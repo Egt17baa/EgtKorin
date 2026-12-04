@@ -8,6 +8,9 @@ use crate::hashset::{Sha256, sha256_reader};
 
 /// Number of leading bytes kept in [`Entry::head`].
 const HEAD_LEN: usize = 4096;
+/// Minimum ratio-based cap: tiny entries that compress extremely well (a few
+/// KB of text deflating to tens of bytes) must not trip `max_ratio`.
+const RATIO_FLOOR: u64 = 1024 * 1024;
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 
 /// Resource limits applied to a walk.
@@ -128,7 +131,8 @@ fn walk_level(
             .min(
                 file.compressed_size()
                     .max(1)
-                    .saturating_mul(st.limits.max_ratio),
+                    .saturating_mul(st.limits.max_ratio)
+                    .max(RATIO_FLOOR),
             )
             .min(remaining);
         let mut data = Vec::new();

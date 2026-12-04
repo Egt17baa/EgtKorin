@@ -78,7 +78,7 @@ fn zip_bomb_total_budget() {
 
 #[test]
 fn high_ratio_entry_rejected() {
-    let z = build(&[("z.bin", &vec![0u8; 2 * 1024 * 1024])]);
+    let z = build(&[("z.bin", &vec![0u8; 4 * 1024 * 1024])]);
     let limits = Limits {
         max_ratio: 10,
         max_total_uncompressed: u64::MAX,
@@ -190,4 +190,16 @@ fn entry_larger_than_max_entry_size_skipped() {
     assert!(w.incomplete);
     assert_eq!(w.entries.len(), 1);
     assert_eq!(w.entries[0].path, "x.zip!/b.bin");
+}
+
+#[test]
+fn small_well_compressed_entry_not_flagged() {
+    let z = build(&[("z.bin", &vec![0u8; 64 * 1024])]);
+    let limits = Limits {
+        max_ratio: 10,
+        ..Limits::default()
+    };
+    let w = walk_zip(&z, "z.zip", &limits, &mut noop());
+    assert!(!w.incomplete);
+    assert_eq!(w.entries.len(), 1);
 }

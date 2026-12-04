@@ -15,9 +15,7 @@ Third-party notices
 - zip (MIT) - https://github.com/zip-rs/zip2
 - flate2 (MIT OR Apache-2.0), transitive - https://github.com/rust-lang/flate2-rs
 - zlib-rs (Zlib), transitive - https://github.com/trifectatechfoundation/zlib-rs
-- zopfli (Apache-2.0), transitive - https://github.com/zopfli-rs/zopfli
 - crc32fast (MIT OR Apache-2.0), transitive - https://github.com/srijs/rust-crc32fast
-- simd-adler32 (MIT), transitive - https://github.com/mcountryman/simd-adler32
 - constant_time_eq (CC0-1.0 OR MIT-0 OR Apache-2.0), transitive - https://codeberg.org/cesarb/constant_time_eq
 - typed-path (MIT OR Apache-2.0), transitive - https://github.com/chipsenkbeil/typed-path
 - indexmap (Apache-2.0 OR MIT), transitive - https://github.com/indexmap-rs/indexmap
