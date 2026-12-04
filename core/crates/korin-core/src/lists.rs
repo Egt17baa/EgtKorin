@@ -34,6 +34,7 @@ const HOSTS_IGNORED: [&str; 5] = [
 
 /// Parse `text` according to `format`.
 pub fn parse_list(text: &str, format: ListFormat) -> ParseReport {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut report = ParseReport::default();
     for line in text.lines() {
         match format {

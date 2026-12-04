@@ -33,6 +33,7 @@ fn compile_hosts_file() {
     let set = DomainSet::from_bytes(&std::fs::read(&out).unwrap()).unwrap();
     assert!(set.matches("ads.a.com"));
     assert!(set.matches("t.b.com"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -48,6 +49,7 @@ fn unknown_format_fails() {
         .unwrap();
     assert_eq!(res.status.code(), Some(2));
     assert!(!res.stderr.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -66,6 +68,23 @@ fn missing_out_and_missing_input_fail() {
         .output()
         .unwrap();
     assert_eq!(res.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn invalid_utf8_input_fails() {
+    let dir = tmp("utf8");
+    let input = dir.join("bad.txt");
+    std::fs::write(&input, [0xff, 0xfe]).unwrap();
+    let res = korin()
+        .args(["lists", "compile", "--format", "domains", "--out"])
+        .arg(dir.join("o.kfl"))
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&res.stderr).contains("not valid UTF-8"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

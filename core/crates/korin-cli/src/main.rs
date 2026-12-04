@@ -64,7 +64,8 @@ fn compile(args: &[String]) -> Result<String, String> {
     let mut skipped = 0;
     for path in inputs {
         let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-        let report = parse_list(&String::from_utf8_lossy(&bytes), format);
+        let text = String::from_utf8(bytes).map_err(|_| format!("{path}: not valid UTF-8"))?;
+        let report = parse_list(&text, format);
         skipped += report.skipped;
         all.extend(report.domains);
     }

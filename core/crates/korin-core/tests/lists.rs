@@ -53,3 +53,37 @@ fn keeps_duplicates_in_order() {
     let r = parse_list("b.com\na.com\nb.com\n", ListFormat::Domains);
     assert_eq!(r.domains, vec!["b.com", "a.com", "b.com"]);
 }
+
+#[test]
+fn bom_is_stripped() {
+    let r = parse_list("\u{feff}0.0.0.0 a.com", ListFormat::Hosts);
+    assert_eq!(r.domains, vec!["a.com"]);
+    assert_eq!(r.skipped, 0);
+}
+
+#[test]
+fn hosts_tabs_and_multiple_spaces() {
+    let r = parse_list("0.0.0.0\ta.com   b.com\t\tc.com\n", ListFormat::Hosts);
+    assert_eq!(r.domains, vec!["a.com", "b.com", "c.com"]);
+    assert_eq!(r.skipped, 0);
+}
+
+#[test]
+fn crlf_domains_and_adblock() {
+    let r = parse_list("a.com\r\nb.com\r\n", ListFormat::Domains);
+    assert_eq!(r.domains, vec!["a.com", "b.com"]);
+    assert_eq!(r.skipped, 0);
+    let r = parse_list(
+        "! c\r\n||a.com^\r\n||b.com^$third-party\r\n",
+        ListFormat::Adblock,
+    );
+    assert_eq!(r.domains, vec!["a.com", "b.com"]);
+    assert_eq!(r.skipped, 0);
+}
+
+#[test]
+fn adblock_other_options_skipped() {
+    let r = parse_list("||a.com^$important\n", ListFormat::Adblock);
+    assert!(r.domains.is_empty());
+    assert_eq!(r.skipped, 1);
+}
