@@ -234,15 +234,21 @@ fn keypair_is_seed_only_and_signature_matches_derived_key() {
     let sig = sign_manifest(b"hello", &seed).unwrap();
     let key = ed25519_compact::PublicKey::new(pk);
     assert!(
-        key.verify(with_context(b"hello"), &ed25519_compact::Signature::new(sig))
-            .is_ok()
+        key.verify(
+            with_context(b"hello"),
+            &ed25519_compact::Signature::new(sig)
+        )
+        .is_ok()
     );
     // A wrong seed gives a signature that does not verify under pk.
     let (_, other) = generate_keypair();
     let sig2 = sign_manifest(b"hello", &other).unwrap();
     assert!(
-        key.verify(with_context(b"hello"), &ed25519_compact::Signature::new(sig2))
-            .is_err()
+        key.verify(
+            with_context(b"hello"),
+            &ed25519_compact::Signature::new(sig2)
+        )
+        .is_err()
     );
 }
 
@@ -268,7 +274,10 @@ fn signature_is_domain_separated() {
     assert!(verify_manifest(&m, ctx.as_ref(), &pk).is_ok());
     let sig = sign_manifest(&m, &seed).unwrap();
     let key = ed25519_compact::PublicKey::new(pk);
-    assert!(key.verify(&m, &ed25519_compact::Signature::new(sig)).is_err());
+    assert!(
+        key.verify(&m, &ed25519_compact::Signature::new(sig))
+            .is_err()
+    );
 }
 
 fn entry(body: &[u8]) -> ListEntry {
