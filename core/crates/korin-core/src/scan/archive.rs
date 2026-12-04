@@ -140,8 +140,17 @@ fn walk_level(
             .take(cap.saturating_add(1))
             .read_to_end(&mut data);
         st.total_read = st.total_read.saturating_add(data.len() as u64);
-        if read.is_err() || data.len() as u64 > cap {
+        if read.is_err() {
             st.walk.incomplete = true;
+            continue;
+        }
+        if data.len() as u64 > cap {
+            st.walk.incomplete = true;
+            if cap == remaining {
+                // The total budget was the binding limit: stop the whole walk.
+                st.stop = true;
+                return;
+            }
             continue;
         }
         drop(file);

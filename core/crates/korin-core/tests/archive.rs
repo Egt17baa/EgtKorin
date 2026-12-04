@@ -203,3 +203,27 @@ fn small_well_compressed_entry_not_flagged() {
     assert!(!w.incomplete);
     assert_eq!(w.entries.len(), 1);
 }
+
+#[test]
+fn budget_exhaustion_stops_walk() {
+    let z = build(&[("big.bin", &[1u8; 5000]), ("empty", b""), ("small", b"x")]);
+    let limits = Limits {
+        max_total_uncompressed: 100,
+        ..Limits::default()
+    };
+    let w = walk_zip(&z, "x.zip", &limits, &mut noop());
+    assert!(w.incomplete);
+    assert!(w.entries.is_empty());
+}
+
+#[test]
+fn exact_budget_fit_is_complete() {
+    let z = build(&[("a", &[1u8; 10]), ("b", &[2u8; 20])]);
+    let limits = Limits {
+        max_total_uncompressed: 30,
+        ..Limits::default()
+    };
+    let w = walk_zip(&z, "x.zip", &limits, &mut noop());
+    assert!(!w.incomplete);
+    assert_eq!(w.entries.len(), 2);
+}
