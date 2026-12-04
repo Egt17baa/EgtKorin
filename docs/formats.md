@@ -213,3 +213,33 @@ Códigos de salida:
 | 0 | Correcto. |
 | 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido…), descarga ausente o demasiado grande, never-block inválido, `--previous` ilegible o inválido. |
 | 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida (el mensaje nombra su `id`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
+
+## Publicación
+
+`python3 scripts/publish_lists.py --repo Egt17baa/EgtKorin --dir <out> [--dry-run]` publica el
+resultado de `korin lists build` + `korin manifest sign` en una única release con tag
+`lists-current`, marcada `prerelease: true` y nunca «latest», para no tapar las releases de la app.
+Requiere `GITHUB_TOKEN` en el entorno; solo `--dry-run` funciona sin él (con token hace únicamente
+lecturas; sin token imprime el plan a partir de `--dir` con el estado previo vacío). El token nunca
+se imprime ni aparece en los mensajes de error.
+
+Antes de tocar nada se valida `--dir`: `manifest.sig` de exactamente 64 bytes, y cada `file` del
+manifiesto debe ser un nombre simple (misma regla que arriba, sin rutas ni `.` inicial), existir y
+coincidir en `size` y `sha256`; si no, error 1. Solo se publican esos ficheros más `manifest.json` y
+`manifest.sig`; los bytes subidos son los ya validados.
+
+Orden obligatorio:
+
+1. Crear la release si no existe.
+2. Subir cada fichero de lista que no exista ya con ese nombre (el nombre lleva su hash: nunca se
+   sobrescribe un fichero). Si algo falla aquí, el manifiesto publicado no se toca.
+3. Borrar `manifest.sig` antiguo y subir el nuevo; después borrar `manifest.json` antiguo y subir el
+   nuevo (firma primero). Un cliente que descargue entre medias obtiene firma y manifiesto que no
+   casan y conserva sus listas (fallo seguro).
+4. Borrar solo los ficheros que no referencia ni el manifiesto nuevo ni el anterior (el
+   `manifest.json` que había en la release antes de publicar). Si no había manifiesto anterior, el
+   conjunto previo es vacío; si no se puede leer, no se borra nada.
+
+Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan
+errores de red y 5xx (3 intentos, con espera creciente); un 4xx falla de inmediato. Cualquier fallo
+termina con una línea `error: …` en stderr y código 1.
