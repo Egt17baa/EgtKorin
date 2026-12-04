@@ -624,3 +624,619 @@ fn scan_apk_with_unparseable_manifest_is_incomplete() {
     assert_eq!(v["report"]["incomplete"], true, "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// korin lists build
+// ---------------------------------------------------------------------------
+
+const GEN_AT: &str = "2026-12-04T04:41:00Z";
+
+/// Build inputs in a temporary directory: `sources.json`, `downloads/`,
+/// `own/`, `never-block.txt` and `out/`.
+struct BuildFixture {
+    dir: PathBuf,
+    sources: Vec<serde_json::Value>,
+}
+
+impl BuildFixture {
+    fn new(name: &str) -> BuildFixture {
+        let dir = tmp(&format!("build-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["downloads", "own", "out"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::write(dir.join("never-block.txt"), "# none\n").unwrap();
+        BuildFixture {
+            dir,
+            sources: Vec::new(),
+        }
+    }
+
+    fn source_json(id: &str, kind: &str, format: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "kind": kind, "format": format,
+            "url": format!("https://lists.example/{id}.txt"),
+            "archive": null, "auth": null, "max_bytes": 1_048_576,
+            "name": format!("Source {id}"), "license": "MIT",
+            "legal": format!("docs/legal/fuentes-de-datos.md#{id}")
+        })
+    }
+
+    /// Adds a source and writes its (already fetched) download.
+    fn source(&mut self, id: &str, kind: &str, format: &str, content: &str) -> &mut Self {
+        self.sources.push(Self::source_json(id, kind, format));
+        std::fs::write(self.dir.join("downloads").join(id), content).unwrap();
+        self
+    }
+
+    fn own(&self, kind: &str, content: &str) {
+        std::fs::write(self.dir.join("own").join(format!("{kind}.txt")), content).unwrap();
+    }
+
+    fn never_block(&self, content: &str) {
+        std::fs::write(self.dir.join("never-block.txt"), content).unwrap();
+    }
+
+    fn write_sources(&self) {
+        let doc = serde_json::json!({"version": 1, "sources": self.sources});
+        std::fs::write(self.dir.join("sources.json"), doc.to_string()).unwrap();
+    }
+
+    fn out(&self) -> PathBuf {
+        self.dir.join("out")
+    }
+
+    /// Runs `korin lists build` into `out` with `extra` arguments appended.
+    fn run_into(&self, out: &std::path::Path, extra: &[&str]) -> std::process::Output {
+        self.write_sources();
+        let d = &self.dir;
+        korin()
+            .args(["lists", "build", "--sources"])
+            .arg(d.join("sources.json"))
+            .arg("--downloads")
+            .arg(d.join("downloads"))
+            .arg("--own")
+            .arg(d.join("own"))
+            .arg("--never-block")
+            .arg(d.join("never-block.txt"))
+            .arg("--out")
+            .arg(out)
+            .args(extra)
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self, extra: &[&str]) -> std::process::Output {
+        let mut args = vec!["--generated-at", GEN_AT];
+        args.extend_from_slice(extra);
+        self.run_into(&self.out(), &args)
+    }
+
+    fn manifest(&self) -> korin_core::manifest::Manifest {
+        let bytes = std::fs::read(self.out().join("manifest.json")).unwrap();
+        korin_core::manifest::validate_manifest_json(&bytes).unwrap()
+    }
+
+    fn list_bytes(&self, id: &str) -> Vec<u8> {
+        let m = self.manifest();
+        let entry = m.lists.iter().find(|l| l.id == id).unwrap();
+        std::fs::read(self.out().join(&entry.file)).unwrap()
+    }
+
+    fn domain_set(&self, id: &str) -> DomainSet {
+        DomainSet::from_bytes(&self.list_bytes(id)).unwrap()
+    }
+}
+
+impl Drop for BuildFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn stdout_line<'a>(out: &'a str, id: &str) -> &'a str {
+    out.lines()
+        .find(|l| l.split_whitespace().next() == Some(id))
+        .unwrap_or_else(|| panic!("no line for {id} in {out:?}"))
+}
+
+fn assert_ok(res: &std::process::Output) -> String {
+    assert!(
+        res.status.success(),
+        "status {:?}, stderr: {}",
+        res.status.code(),
+        String::from_utf8_lossy(&res.stderr)
+    );
+    String::from_utf8(res.stdout.clone()).unwrap()
+}
+
+#[test]
+fn build_unions_sources_and_own_lists() {
+    let mut f = BuildFixture::new("union");
+    f.source("hosts-ads", "ads", "hosts", "0.0.0.0 h.ads.example\n")
+        .source(
+            "adblock-ads",
+            "ads",
+            "adblock",
+            "! c\n||a.ads.example^\n||x.example^$third-party\n",
+        );
+    f.own("ads", "# own\nown.ads.example\n");
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        stdout_line(&out, "ads"),
+        "ads entries=3 skipped=1 removed_never_block=0 bytes=60"
+    );
+    assert_eq!(out.lines().count(), 1, "only kinds with inputs: {out}");
+
+    let m = f.manifest();
+    assert_eq!(m.generated_at, GEN_AT);
+    assert_eq!(m.lists.len(), 1);
+    let ads = &m.lists[0];
+    assert_eq!(ads.id, "ads");
+    assert_eq!(ads.kind, korin_core::manifest::ListKind::Ads);
+    assert!(ads.file.starts_with("ads-") && ads.file.ends_with(".kfl"));
+    assert_eq!(ads.file.len(), "ads-".len() + 16 + ".kfl".len());
+    assert_eq!(&ads.file[4..20], &ads.sha256[..16]);
+    let bytes = f.list_bytes("ads");
+    assert_eq!(ads.size, bytes.len() as u64);
+    ads.check(&bytes[..]).unwrap();
+    let names: Vec<&str> = ads.sources.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Source hosts-ads", "Source adblock-ads", "EgtKorin"]
+    );
+    let own = &ads.sources[2];
+    assert_eq!(own.license, "Apache-2.0");
+    assert_eq!(
+        own.url,
+        "https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/ads.txt"
+    );
+    assert_eq!(ads.sources[0].url, "https://lists.example/hosts-ads.txt");
+    assert_eq!(ads.sources[0].license, "MIT");
+
+    let set = f.domain_set("ads");
+    assert!(set.matches("h.ads.example"));
+    assert!(
+        set.matches("sub.a.ads.example"),
+        "adblock rules are suffixes"
+    );
+    assert!(set.matches("own.ads.example"));
+    assert!(!set.matches("x.example"));
+}
+
+#[test]
+fn lists_follow_fixed_kind_order() {
+    let mut f = BuildFixture::new("order");
+    let hash = "ab".repeat(32);
+    f.source("h", "hashes", "hashes", &format!("{hash}\n"))
+        .source("m", "malware", "domains", "m.example\n")
+        .source("p", "phishing", "domains", "p.example\n")
+        .source("t", "trackers", "domains", "t.example\n");
+    f.own("ads", "a.example\n");
+    assert_ok(&f.run(&[]));
+    let ids: Vec<String> = f.manifest().lists.into_iter().map(|l| l.id).collect();
+    assert_eq!(ids, ["ads", "trackers", "phishing", "malware", "hashes"]);
+}
+
+#[test]
+fn never_block_removes_exact_and_covering_suffix() {
+    let mut f = BuildFixture::new("never");
+    f.source(
+        "ab",
+        "ads",
+        "adblock",
+        "||example.com^\n||other.example.com^\n",
+    )
+    .source(
+        "dl",
+        "ads",
+        "domains",
+        "other.example.com\nwww.example.com\n",
+    );
+    f.never_block("# protected\nwww.example.com\n");
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        stdout_line(&out, "ads"),
+        "ads entries=2 skipped=0 removed_never_block=2 bytes=52"
+    );
+    let set = f.domain_set("ads");
+    assert!(!set.matches("www.example.com"));
+    assert!(
+        !set.matches("example.com"),
+        "covering suffix dropped entirely"
+    );
+    assert!(!set.matches("x.example.com"));
+    assert!(set.matches("other.example.com"));
+    assert!(set.matches("a.other.example.com"));
+}
+
+#[test]
+fn never_block_counts_one_for_a_single_covering_suffix() {
+    let mut f = BuildFixture::new("never-one");
+    f.source("ab", "ads", "adblock", "||example.com^\n||ads.example^\n");
+    f.never_block("www.example.com\n");
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        stdout_line(&out, "ads"),
+        "ads entries=1 skipped=0 removed_never_block=1 bytes=44"
+    );
+    let set = f.domain_set("ads");
+    assert!(!set.matches("www.example.com"));
+    assert!(!set.matches("other.example.com"));
+}
+
+#[test]
+fn real_never_block_protects_github() {
+    let mut f = BuildFixture::new("github");
+    f.source("dl", "ads", "domains", "github.com\nads.example\n")
+        .source("ab", "ads", "adblock", "||githubusercontent.com^\n");
+    let real = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/never-block.txt");
+    f.never_block(&std::fs::read_to_string(real).unwrap());
+    let out = assert_ok(&f.run(&[]));
+    assert!(
+        stdout_line(&out, "ads").contains("removed_never_block=2"),
+        "{out}"
+    );
+    let set = f.domain_set("ads");
+    for name in [
+        "github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+    ] {
+        assert!(!set.matches(name), "{name} must not be blocked");
+    }
+    assert!(set.matches("ads.example"));
+}
+
+#[test]
+fn hashes_from_plain_and_csv_lines() {
+    let mut f = BuildFixture::new("hashes");
+    let a = "a1".repeat(32);
+    let b = "b2".repeat(32);
+    let c = "c3".repeat(32);
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let text = format!(
+        "# ESET-style list\n{a}\n\"2026-01-01\",\"{}\",\"x\"\n{c}  sample.exe\n{empty}\n{a}\n",
+        b.to_uppercase()
+    );
+    f.source("h", "hashes", "hashes", &text);
+    let out = assert_ok(&f.run(&[]));
+    // sha256sum-style line skipped by design; the empty-file hash is dropped
+    // by the set and reported as skipped too.
+    assert_eq!(
+        stdout_line(&out, "hashes"),
+        "hashes entries=2 skipped=2 removed_never_block=0 bytes=76"
+    );
+    let m = f.manifest();
+    let entry = &m.lists[0];
+    assert_eq!(entry.kind, korin_core::manifest::ListKind::Hashes);
+    assert!(entry.file.starts_with("hashes-") && entry.file.ends_with(".khs"));
+    let set = korin_core::hashset::HashSet256::from_bytes(&f.list_bytes("hashes")).unwrap();
+    let h = |s: &str| <[u8; 32]>::try_from(hex::decode(s).unwrap()).unwrap();
+    assert!(set.contains(&h(&a)));
+    assert!(set.contains(&h(&b)));
+    assert!(!set.contains(&h(&c)));
+    assert_eq!(set.len(), 2);
+}
+
+#[test]
+fn empty_list_fails_with_2() {
+    let mut f = BuildFixture::new("empty");
+    f.source("dl", "ads", "domains", "# nothing\nnot a domain\n")
+        .source("t", "trackers", "domains", "t.example\n");
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("ads"));
+    assert!(
+        !f.out().join("manifest.json").exists(),
+        "nothing is written on failure"
+    );
+    assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 0);
+}
+
+#[test]
+fn list_emptied_by_never_block_fails_with_2() {
+    let mut f = BuildFixture::new("empty-nb");
+    f.source("dl", "ads", "domains", "www.example.com\n");
+    f.never_block("www.example.com\n");
+    assert_eq!(f.run(&[]).status.code(), Some(2));
+}
+
+/// Writes a valid previous manifest with the given `generated_at` and lists
+/// `(kind, size)`.
+fn previous_manifest(f: &BuildFixture, generated_at: &str, lists: &[(&str, u64)]) -> String {
+    let lists: Vec<serde_json::Value> = lists
+        .iter()
+        .map(|(kind, size)| {
+            serde_json::json!({
+                "id": kind, "kind": kind, "file": format!("{kind}-old.kfl"),
+                "sha256": "0".repeat(64), "size": size, "sources": []
+            })
+        })
+        .collect();
+    let doc = serde_json::json!({"format": 1, "generated_at": generated_at, "lists": lists});
+    let path = f.dir.join("previous.json");
+    std::fs::write(&path, doc.to_string()).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn shrink_below_ratio_fails_with_2() {
+    let mut f = BuildFixture::new("shrink");
+    f.source("dl", "ads", "domains", "a.example\nb.example\n");
+    // New ads list: 36 + 2 * 8 = 52 bytes.
+    let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 105)]);
+    let res = f.run(&["--previous", &prev]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("ads"));
+    assert!(!f.out().join("manifest.json").exists());
+
+    // Exactly half is allowed; a lower --min-ratio allows more shrinkage.
+    let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 104)]);
+    assert_ok(&f.run(&["--previous", &prev]));
+    let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 500)]);
+    assert_ok(&f.run(&["--previous", &prev, "--min-ratio", "0.1"]));
+}
+
+#[test]
+fn kind_missing_from_new_build_fails_with_2() {
+    let mut f = BuildFixture::new("missing-kind");
+    f.source("dl", "ads", "domains", "a.example\n");
+    let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 44), ("trackers", 44)]);
+    let res = f.run(&["--previous", &prev]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("trackers"));
+}
+
+#[test]
+fn not_newer_than_previous_fails_with_2() {
+    let mut f = BuildFixture::new("rollback");
+    f.source("dl", "ads", "domains", "a.example\n");
+    for prev_at in [GEN_AT, "2026-12-05T00:00:00Z"] {
+        let prev = previous_manifest(&f, prev_at, &[("ads", 44)]);
+        let res = f.run(&["--previous", &prev]);
+        assert_eq!(res.status.code(), Some(2), "{prev_at}: {res:?}");
+    }
+    let prev = previous_manifest(&f, "2026-12-04T04:40:59Z", &[("ads", 44)]);
+    assert_ok(&f.run(&["--previous", &prev]));
+}
+
+#[test]
+fn invalid_previous_manifest_fails_with_1() {
+    let mut f = BuildFixture::new("bad-prev");
+    f.source("dl", "ads", "domains", "a.example\n");
+    let path = f.dir.join("previous.json");
+    std::fs::write(
+        &path,
+        r#"{"format":1,"generated_at":"yesterday","lists":[]}"#,
+    )
+    .unwrap();
+    let res = f.run(&["--previous", path.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+}
+
+#[test]
+fn missing_download_fails_with_1() {
+    let mut f = BuildFixture::new("no-download");
+    f.source("dl", "ads", "domains", "a.example\n");
+    std::fs::remove_file(f.dir.join("downloads").join("dl")).unwrap();
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("dl"));
+}
+
+#[test]
+fn download_larger_than_max_bytes_fails_with_1() {
+    let mut f = BuildFixture::new("too-big");
+    f.source("dl", "ads", "domains", "a.example\n");
+    f.sources[0]["max_bytes"] = serde_json::json!(4);
+    assert_eq!(f.run(&[]).status.code(), Some(1));
+}
+
+/// Runs a build whose single source was modified by `edit`; returns the exit code.
+fn build_with_edited_source(name: &str, edit: impl FnOnce(&mut serde_json::Value)) -> Option<i32> {
+    let mut f = BuildFixture::new(name);
+    f.source("dl", "ads", "domains", "a.example\n");
+    edit(&mut f.sources[0]);
+    f.run(&[]).status.code()
+}
+
+#[test]
+fn unknown_field_in_sources_fails_with_1() {
+    assert_eq!(
+        build_with_edited_source("unknown-field", |s| s["extra"] = serde_json::json!(1)),
+        Some(1)
+    );
+    assert_eq!(
+        build_with_edited_source("missing-field", |s| {
+            s.as_object_mut().unwrap().remove("license");
+        }),
+        Some(1)
+    );
+    let mut f = BuildFixture::new("unknown-top");
+    f.source("dl", "ads", "domains", "a.example\n");
+    f.write_sources();
+    let doc = serde_json::json!({"version": 1, "sources": f.sources, "x": 0});
+    std::fs::write(f.dir.join("sources.json"), doc.to_string()).unwrap();
+    let res = korin()
+        .args(["lists", "build", "--sources"])
+        .arg(f.dir.join("sources.json"))
+        .arg("--downloads")
+        .arg(f.dir.join("downloads"))
+        .arg("--own")
+        .arg(f.dir.join("own"))
+        .arg("--never-block")
+        .arg(f.dir.join("never-block.txt"))
+        .arg("--out")
+        .arg(f.out())
+        .args(["--generated-at", GEN_AT])
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(1));
+}
+
+#[test]
+fn http_url_rejected_with_1() {
+    assert_eq!(
+        build_with_edited_source("http", |s| {
+            s["url"] = serde_json::json!("http://lists.example/a.txt");
+        }),
+        Some(1)
+    );
+}
+
+#[test]
+fn invalid_source_specs_fail_with_1() {
+    type Edit = fn(&mut serde_json::Value);
+    let cases: [(&str, Edit); 10] = [
+        ("auth", |s| s["auth"] = serde_json::json!("ABUSECH")),
+        ("members-no-zip", |s| {
+            s["members"] = serde_json::json!("*/x.txt");
+        }),
+        ("members-empty", |s| {
+            s["archive"] = serde_json::json!("zip");
+            s["members"] = serde_json::json!("");
+        }),
+        ("archive", |s| s["archive"] = serde_json::json!("gzip")),
+        ("kind", |s| s["kind"] = serde_json::json!("spam")),
+        ("format", |s| s["format"] = serde_json::json!("csv")),
+        ("kind-format", |s| s["format"] = serde_json::json!("hashes")),
+        ("id", |s| s["id"] = serde_json::json!("Bad_Id")),
+        ("max-bytes", |s| s["max_bytes"] = serde_json::json!(0)),
+        ("legal", |s| {
+            s["legal"] = serde_json::json!("elsewhere.md#x")
+        }),
+    ];
+    for (name, edit) in cases {
+        assert_eq!(
+            build_with_edited_source(&format!("spec-{name}"), edit),
+            Some(1),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn zip_source_with_members_is_accepted() {
+    let code = build_with_edited_source("zip-members", |s| {
+        s["archive"] = serde_json::json!("zip");
+        s["members"] = serde_json::json!("*/list.txt");
+    });
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn duplicate_source_id_fails_with_1() {
+    let mut f = BuildFixture::new("dup-id");
+    f.source("dl", "ads", "domains", "a.example\n")
+        .source("dl", "ads", "domains", "a.example\n");
+    assert_eq!(f.run(&[]).status.code(), Some(1));
+}
+
+#[test]
+fn bad_arguments_fail_with_1() {
+    let mut f = BuildFixture::new("args");
+    f.source("dl", "ads", "domains", "a.example\n");
+    for extra in [
+        &["--generated-at", "2026-12-04 04:41:00"][..],
+        &["--generated-at", "2026-02-30T00:00:00Z"][..],
+        &["--generated-at", GEN_AT, "--min-ratio", "abc"][..],
+        &["--generated-at", GEN_AT, "--min-ratio", "1.5"][..],
+        &["--generated-at", GEN_AT, "--bogus", "x"][..],
+        &[][..],
+    ] {
+        let res = f.run_into(&f.out(), extra);
+        assert_eq!(res.status.code(), Some(1), "{extra:?}");
+    }
+}
+
+#[test]
+fn invalid_never_block_line_fails_with_1() {
+    let mut f = BuildFixture::new("bad-nb");
+    f.source("dl", "ads", "domains", "a.example\n");
+    f.never_block("not a domain\n");
+    assert_eq!(f.run(&[]).status.code(), Some(1));
+}
+
+#[test]
+fn output_is_deterministic_except_kfl_key() {
+    let mut f = BuildFixture::new("determinism");
+    f.source("dl", "ads", "hosts", "0.0.0.0 a.example b.example\n")
+        .source("h", "hashes", "hashes", &format!("{}\n", "d4".repeat(32)));
+    f.own("trackers", "t.example\n");
+    let out2 = f.dir.join("out2");
+    let args = ["--generated-at", GEN_AT];
+    let o1 = assert_ok(&f.run_into(&f.out(), &args));
+    let o2 = assert_ok(&f.run_into(&out2, &args));
+    assert_eq!(o1, o2);
+    let read = |d: &std::path::Path| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(d.join("manifest.json")).unwrap()).unwrap()
+    };
+    let (mut m1, mut m2) = (read(&f.out()), read(&out2));
+    let khs = m1["lists"][2]["file"].as_str().unwrap().to_owned();
+    assert!(khs.ends_with(".khs"));
+    assert_eq!(
+        std::fs::read(f.out().join(&khs)).unwrap(),
+        std::fs::read(out2.join(&khs)).unwrap()
+    );
+    for m in [&mut m1, &mut m2] {
+        for l in m["lists"].as_array_mut().unwrap() {
+            if l["file"].as_str().unwrap().ends_with(".kfl") {
+                l["file"] = serde_json::Value::Null;
+                l["sha256"] = serde_json::Value::Null;
+            }
+        }
+    }
+    assert_eq!(m1, m2);
+    let n = |d: &std::path::Path| std::fs::read_dir(d).unwrap().count();
+    assert_eq!(
+        n(&f.out()),
+        4,
+        "three lists and manifest.json, no temp files"
+    );
+    assert_eq!(n(&out2), 4);
+}
+
+#[test]
+fn real_data_files_are_accepted() {
+    let f = BuildFixture::new("real-data");
+    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data");
+    let sources: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(format!("{data}/sources.json")).unwrap()).unwrap();
+    for s in sources["sources"].as_array().unwrap() {
+        let content = match s["format"].as_str().unwrap() {
+            "hashes" => format!("{}\n", "f5".repeat(32)),
+            "hosts" => "0.0.0.0 fake.example\n".to_owned(),
+            _ => "fake.example\n".to_owned(),
+        };
+        std::fs::write(
+            f.dir.join("downloads").join(s["id"].as_str().unwrap()),
+            content,
+        )
+        .unwrap();
+    }
+    let res = korin()
+        .args(["lists", "build", "--sources"])
+        .arg(format!("{data}/sources.json"))
+        .arg("--downloads")
+        .arg(f.dir.join("downloads"))
+        .arg("--own")
+        .arg(format!("{data}/lists"))
+        .arg("--never-block")
+        .arg(format!("{data}/never-block.txt"))
+        .arg("--out")
+        .arg(f.out())
+        .args(["--generated-at", GEN_AT])
+        .output()
+        .unwrap();
+    let out = assert_ok(&res);
+    let ids: Vec<String> = f.manifest().lists.into_iter().map(|l| l.id).collect();
+    assert_eq!(
+        ids,
+        ["ads", "trackers", "phishing", "malware", "hashes"],
+        "{out}"
+    );
+    let m = f.manifest();
+    assert!(m.lists[0].sources.iter().any(|s| s.name == "EgtKorin"));
+    assert!(m.lists[0].sources.iter().any(|s| s.license == "Unlicense"));
+}

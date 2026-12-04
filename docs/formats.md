@@ -167,3 +167,45 @@ válido con `archive: "zip"`.
 `malware-ioc-master/`, por eso el `*` debe atravesar `/`). Los miembros se unen en orden de nombre
 con un salto de línea entre ellos, de modo que el último hash de un fichero no se pegue al primero
 del siguiente.
+
+## Compilación de listas
+
+```
+korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> \
+  --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
+  [--previous <manifest.json>] [--min-ratio <0..1, por defecto 0.5>]
+```
+
+- **Entradas.** Cada fuente de `sources.json` se lee de `<downloads>/<id>`, un único fichero de texto
+  ya descomprimido por el descargador (que une los miembros de un zip); un fichero mayor que su
+  `max_bytes` es un error. Los bytes que no son UTF-8 se sustituyen y la línea afectada cuenta como
+  `skipped`. Las listas propias son `<own>/<kind>.txt` en formato `domains` (solo para `ads`,
+  `trackers`, `phishing` y `malware`) y se añaden con `name: "EgtKorin"`, `license: "Apache-2.0"` y
+  `url: https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/<kind>.txt`.
+- **Listas emitidas.** Solo los `kind` con al menos una fuente o una lista propia, en el orden fijo
+  `ads, trackers, phishing, malware, hashes`, con `id` = `kind`. Las fuentes de cada lista aparecen en
+  el orden de `sources.json` y la propia al final. Nombre del fichero:
+  `<kind>-<16 primeros hex del sha256 del fichero>.kfl` (KFL2) o `.khs` (KHS1 para `hashes`).
+- **Never-block.** Cada línea del fichero debe ser un dominio válido (una línea inválida es un error,
+  para que una errata no anule una protección). Tras normalizar y deduplicar, se elimina toda entrada
+  (exacta o sufijo) cuyo nombre esté protegido y toda entrada de **sufijo** que sea padre de un
+  nombre protegido: la regla `||example.com^` desaparece entera si `www.example.com` está protegido,
+  así que `other.example.com` solo queda bloqueado si alguna fuente lo lista por sí mismo. No se
+  aplica a `hashes`.
+- **Hashes.** `parse_hash_lines` (KHS1, arriba); el SHA-256 del fichero vacío se descarta y cuenta
+  en `skipped`.
+- **Salida.** Se calcula todo en memoria y se comprueba antes de escribir: si falla una comprobación,
+  `<out>` no se toca. Cada fichero se escribe de forma atómica (temporal y `rename`); primero las
+  listas y al final `manifest.json` (JSON con sangría y salto de línea final). Por lista se imprime
+  `<id> entries=<n> skipped=<m> removed_never_block=<r> bytes=<b>` (entradas únicas; `removed_never_block`
+  cuenta entradas únicas eliminadas).
+- **Determinismo.** Con las mismas entradas, `manifest.json` y los `.khs` son idénticos byte a byte,
+  salvo `file` y `sha256` de los `.kfl` (la clave SipHash de KFL2 es aleatoria en cada compilación).
+
+Códigos de salida:
+
+| Código | Causa |
+|-------:|-------|
+| 0 | Correcto. |
+| 1 | Uso o E/S: argumentos inválidos (`--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `sources.json` inválido (campo desconocido o ausente, `url` no `https://`, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido…), descarga ausente o demasiado grande, never-block inválido, `--previous` ilegible o inválido. |
+| 2 | Comprobación de seguridad: una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |

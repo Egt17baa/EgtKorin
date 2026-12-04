@@ -2,6 +2,8 @@
 //! EgtKorin command-line tool.
 #![forbid(unsafe_code)]
 
+mod build;
+
 use korin_core::filter::DomainSet;
 use korin_core::hashset::{HashSet256, parse_hash_lines};
 use korin_core::lists::{ListFormat, parse_list};
@@ -12,7 +14,7 @@ use korin_core::scan::{Limits, ScanContext, TrackerDb, Verdict as ScanVerdict, s
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>\n       korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...";
+const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin lists build --sources <sources.json> --downloads <dir> --own <dir> --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> [--previous <manifest.json>] [--min-ratio <0..1>]\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>\n       korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,6 +30,23 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(msg) => fail(&msg),
+            }
+        }
+        Some("lists") if args.get(1).map(String::as_str) == Some("build") => {
+            match build::run(&args[2..]) {
+                Ok(reports) => {
+                    for r in reports {
+                        println!("{r}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e.message());
+                    if matches!(e, build::BuildError::Usage(_)) {
+                        eprintln!("{USAGE}");
+                    }
+                    ExitCode::from(e.exit_code())
+                }
             }
         }
         Some("hashes") if args.get(1).map(String::as_str) == Some("compile") => {
