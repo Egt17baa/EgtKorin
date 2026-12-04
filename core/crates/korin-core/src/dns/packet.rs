@@ -209,27 +209,16 @@ pub(crate) fn parse_packet(packet: &[u8]) -> Parsed<'_> {
     }
 }
 
-/// Structural bounds of a single question whose name failed validation: QDCOUNT 1, plain labels
-/// of at most 63 bytes (no compression pointer or reserved label type), encoded name at most 255
-/// bytes, then QTYPE and QCLASS present. Label contents are not checked. Stub resolvers (bionic,
-/// glibc) ignore a reply whose question does not match the query, so REFUSED must echo it.
+/// Structural bounds of a single question whose name failed validation: QDCOUNT 1, a name that
+/// [`walk_name`] can delimit, then QTYPE and QCLASS present. Label contents are not checked. Stub
+/// resolvers (bionic, glibc) ignore a reply whose question does not match the query, so REFUSED
+/// must echo it.
 fn delimit_question(dns: &[u8]) -> Option<&[u8]> {
     if be16(dns, 4)? != 1 {
         return None;
     }
-    let mut pos = DNS_HEADER;
-    loop {
-        let len = usize::from(*dns.get(pos)?);
-        pos += 1;
-        if len == 0 {
-            break;
-        }
-        if len > 63 || pos + len + 1 - DNS_HEADER > 255 {
-            return None;
-        }
-        pos += len;
-    }
-    dns.get(DNS_HEADER..pos + 4)
+    let end = walk_name(dns, DNS_HEADER, |_| Some(()))?;
+    dns.get(DNS_HEADER..end + 4)
 }
 
 /// IP and UDP headers to port 53 with room for a DNS header whose QR bit is 0. Returns the reply
@@ -307,37 +296,51 @@ fn parse_v6(p: &[u8]) -> Option<(IpAddrPair, &[u8])> {
     Some((IpAddrPair::V6 { src, dst }, p.get(40..40 + payload)?))
 }
 
-/// Reads an uncompressed QNAME at `start`; returns the normalised name and
-/// the offset just after the terminating zero byte.
-fn parse_name(dns: &[u8], start: usize) -> Option<(String, usize)> {
+/// Walks the uncompressed QNAME at `start`: plain labels of at most 63 bytes, at most 255 encoded
+/// bytes including the terminating zero byte. Calls `on_label` with each label's bytes; a `None`
+/// from it rejects the name. Returns the offset just after the terminating zero byte. The one
+/// structural rule shared by [`parse_name`] and [`delimit_question`].
+fn walk_name<'a>(
+    dns: &'a [u8],
+    start: usize,
+    mut on_label: impl FnMut(&'a [u8]) -> Option<()>,
+) -> Option<usize> {
     let mut pos = start;
-    let mut name = String::new();
     loop {
         let len = usize::from(*dns.get(pos)?);
         pos += 1;
         if len == 0 {
-            break;
+            return Some(pos);
         }
         if len > 63 {
             // Compression pointer (0xC0) or reserved label type (0x40/0x80).
-            return None;
-        }
-        let label = dns.get(pos..pos + len)?;
-        if !label.is_ascii() || label.contains(&b'.') {
             return None;
         }
         // Encoded size so far plus the final zero byte must stay <= 255.
         if pos + len + 1 - start > 255 {
             return None;
         }
+        on_label(dns.get(pos..pos + len)?)?;
+        pos += len;
+    }
+}
+
+/// Reads an uncompressed QNAME at `start`; returns the normalised name and
+/// the offset just after the terminating zero byte.
+fn parse_name(dns: &[u8], start: usize) -> Option<(String, usize)> {
+    let mut name = String::new();
+    let end = walk_name(dns, start, |label| {
+        if !label.is_ascii() || label.contains(&b'.') {
+            return None;
+        }
         if !name.is_empty() {
             name.push('.');
         }
         name.push_str(std::str::from_utf8(label).ok()?);
-        pos += len;
-    }
+        Some(())
+    })?;
     if name.is_empty() {
         return None;
     }
-    Some((normalize(&name)?, pos))
+    Some((normalize(&name)?, end))
 }
