@@ -142,6 +142,9 @@ pub fn generate_keypair() -> ([u8; 32], [u8; 32]) {
 }
 
 /// The message actually signed: the context prefix, then the manifest bytes.
+/// Used only on the (offline) signing side, where the copy is harmless; the
+/// streaming signer would derive its nonce without the message, unlike the
+/// one-shot hedged signer used here.
 fn signed_message(manifest_bytes: &[u8]) -> Vec<u8> {
     [MANIFEST_SIGNING_CONTEXT, manifest_bytes].concat()
 }
@@ -172,12 +175,18 @@ pub fn verify_manifest(
     public_key: &[u8; 32],
 ) -> Result<Manifest, ManifestError> {
     let sig = Signature::from_slice(signature).map_err(|_| ManifestError::BadSignature)?;
-    PublicKey::new(*public_key)
-        .verify(signed_message(manifest_bytes), &sig)
-        .map_err(|e| match e {
-            EdError::InvalidPublicKey | EdError::WeakPublicKey => ManifestError::BadKey,
-            _ => ManifestError::BadSignature,
-        })?;
+    let map = |e| match e {
+        EdError::InvalidPublicKey | EdError::WeakPublicKey => ManifestError::BadKey,
+        _ => ManifestError::BadSignature,
+    };
+    // Streamed into the verifier: the (untrusted, caller-sized) manifest is
+    // not copied behind the prefix.
+    let mut state = PublicKey::new(*public_key)
+        .verify_incremental(&sig)
+        .map_err(map)?;
+    state.absorb(MANIFEST_SIGNING_CONTEXT);
+    state.absorb(manifest_bytes);
+    state.verify().map_err(map)?;
     validate_manifest_json(manifest_bytes)
 }
 
