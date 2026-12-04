@@ -530,3 +530,329 @@ fn duplicate_manifest_is_not_parsed() {
     assert_eq!(apk.package, None);
     assert!(apk.permissions.is_empty());
 }
+
+// ---- N1: central-directory entry budget -----------------------------------
+
+fn le16(v: &mut Vec<u8>, x: u16) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+fn le32(v: &mut Vec<u8>, x: u32) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+fn le64(v: &mut Vec<u8>, x: u64) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+/// A hand-built ZIP with `n` empty stored entries named `0000000`, `0000001`...
+/// When `zip64` is set, the counts live in a ZIP64 end record (required above
+/// 65 535 entries) and the classic end record holds `0xFFFF`.
+fn raw_zip(n: u32, zip64: bool) -> Vec<u8> {
+    let mut z = Vec::new();
+    let mut cd = Vec::new();
+    for i in 0..n {
+        let name = format!("{i:07}");
+        let off = z.len() as u32;
+        le32(&mut z, 0x0403_4b50);
+        le16(&mut z, 20);
+        for _ in 0..4 {
+            le16(&mut z, 0); // flags, method, time, date
+        }
+        for _ in 0..3 {
+            le32(&mut z, 0); // crc, compressed, uncompressed
+        }
+        le16(&mut z, name.len() as u16);
+        le16(&mut z, 0);
+        z.extend_from_slice(name.as_bytes());
+
+        le32(&mut cd, 0x0201_4b50);
+        le16(&mut cd, 20);
+        le16(&mut cd, 20);
+        for _ in 0..4 {
+            le16(&mut cd, 0);
+        }
+        for _ in 0..3 {
+            le32(&mut cd, 0);
+        }
+        le16(&mut cd, name.len() as u16);
+        for _ in 0..4 {
+            le16(&mut cd, 0); // extra, comment, disk, internal attrs
+        }
+        le32(&mut cd, 0); // external attrs
+        le32(&mut cd, off);
+        cd.extend_from_slice(name.as_bytes());
+    }
+    let cd_off = z.len() as u64;
+    let cd_len = cd.len() as u64;
+    z.extend_from_slice(&cd);
+    let count16 = if zip64 {
+        0xFFFF
+    } else {
+        u16::try_from(n).expect("zip32 count")
+    };
+    if zip64 {
+        let eocd64 = z.len() as u64;
+        le32(&mut z, 0x0606_4b50);
+        le64(&mut z, 44);
+        le16(&mut z, 45);
+        le16(&mut z, 45);
+        le32(&mut z, 0);
+        le32(&mut z, 0);
+        le64(&mut z, u64::from(n));
+        le64(&mut z, u64::from(n));
+        le64(&mut z, cd_len);
+        le64(&mut z, cd_off);
+        le32(&mut z, 0x0706_4b50);
+        le32(&mut z, 0);
+        le64(&mut z, eocd64);
+        le32(&mut z, 1);
+    }
+    le32(&mut z, 0x0605_4b50);
+    le16(&mut z, 0);
+    le16(&mut z, 0);
+    le16(&mut z, count16);
+    le16(&mut z, count16);
+    le32(&mut z, cd_len as u32);
+    le32(&mut z, cd_off as u32);
+    le16(&mut z, 0);
+    z
+}
+
+#[test]
+fn raw_zip_builder_is_readable() {
+    for zip64 in [false, true] {
+        let z = raw_zip(100, zip64);
+        let w = walk_zip(&z, "t.zip", &Limits::default(), &mut |_, _| {});
+        assert_eq!(w.entries.len(), 100, "zip64 {zip64}");
+        assert!(!w.incomplete, "zip64 {zip64}");
+    }
+}
+
+fn nested(inner: Vec<u8>) -> Vec<u8> {
+    zip_of(&[("in.zip".to_string(), inner)])
+}
+
+#[test]
+fn nested_directory_over_entry_budget_is_skipped() {
+    let limits = Limits {
+        max_entries: 51,
+        ..Limits::default()
+    };
+    for zip64 in [false, true] {
+        // `in.zip` itself is recorded, so 50 entries remain for its contents.
+        let mut visited = 0;
+        let w = walk_zip(
+            &nested(raw_zip(51, zip64)),
+            "t.zip",
+            &limits,
+            &mut |_, _| visited += 1,
+        );
+        assert!(w.incomplete, "zip64 {zip64}");
+        assert_eq!(
+            visited, 1,
+            "zip64 {zip64}: skipped before any entry is read"
+        );
+        assert_eq!(w.entries.len(), 1);
+        // Exactly at the budget is fine.
+        let w = walk_zip(
+            &nested(raw_zip(50, zip64)),
+            "t.zip",
+            &limits,
+            &mut |_, _| {},
+        );
+        assert_eq!(w.entries.len(), 51, "zip64 {zip64}");
+        assert!(!w.incomplete, "zip64 {zip64}");
+    }
+}
+
+#[test]
+fn nested_central_directory_counts_against_remaining_budget() {
+    let limits = Limits {
+        max_entries: 100,
+        ..Limits::default()
+    };
+    let mut files: Vec<(String, Vec<u8>)> =
+        (0..40).map(|i| (format!("f{i}"), b"x".to_vec())).collect();
+    // 41 entries recorded before the nested one is opened: 59 remain, 60 declared.
+    files.push(("in.zip".to_string(), raw_zip(60, false)));
+    let w = walk_zip(&zip_of(&files), "t.zip", &limits, &mut |_, _| {});
+    assert!(w.incomplete);
+    assert_eq!(w.entries.len(), 41);
+    assert!(w.entries.iter().all(|e| !e.path.contains("in.zip!/")));
+}
+
+#[test]
+fn top_level_directory_over_zip32_maximum_is_skipped() {
+    // Over `max_entries` but within the ZIP32 maximum: the first entries are walked.
+    let limits = Limits {
+        max_entries: 50,
+        ..Limits::default()
+    };
+    let w = walk_zip(&raw_zip(100, true), "t.zip", &limits, &mut |_, _| {});
+    assert_eq!(w.entries.len(), 50);
+    assert!(w.incomplete);
+    // Above it: the directory is never parsed.
+    let mut visited = 0;
+    let w = walk_zip(&raw_zip(70_000, true), "t.zip", &limits, &mut |_, _| {
+        visited += 1
+    });
+    assert!(w.incomplete);
+    assert_eq!(visited, 0);
+    assert!(w.entries.is_empty());
+}
+
+/// A later, unparsable end record in the comment must not hide the real one:
+/// the zip crate falls back to the earlier record, so the pre-check must too.
+#[test]
+fn entry_budget_uses_largest_end_record_candidate() {
+    let mut z = raw_zip(100, false);
+    let comment_len_at = z.len() - 2;
+    let mut fake = Vec::new();
+    le32(&mut fake, 0x0605_4b50);
+    le16(&mut fake, 0);
+    le16(&mut fake, 0);
+    le16(&mut fake, 1);
+    le16(&mut fake, 1);
+    le32(&mut fake, 46);
+    le32(&mut fake, 0xFFFF_FF00); // offset past the record: rejected by the crate
+    le16(&mut fake, 0);
+    z[comment_len_at..].copy_from_slice(&(fake.len() as u16).to_le_bytes());
+    z.extend_from_slice(&fake);
+    // The crate still reads the archive through the real record.
+    let w = walk_zip(&z, "t.zip", &Limits::default(), &mut |_, _| {});
+    assert_eq!(w.entries.len(), 100);
+    assert!(!w.incomplete);
+    let limits = Limits {
+        max_entries: 51,
+        ..Limits::default()
+    };
+    let w = walk_zip(&nested(z), "t.zip", &limits, &mut |_, _| {});
+    assert!(w.incomplete);
+    assert_eq!(w.entries.len(), 1);
+}
+
+/// Peak RSS growth (KiB) of `f`, measured in a fresh single-test child process
+/// so other tests' allocations do not interfere. Linux only.
+#[cfg(target_os = "linux")]
+fn peak_rss_growth_kib(test_name: &str, f: impl FnOnce() -> Box<dyn FnOnce()>) -> Option<u64> {
+    fn status_kib(field: &str) -> u64 {
+        let s = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = s.lines().find(|l| l.starts_with(field)).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+    if std::env::var_os("KORIN_RSS_CHILD").is_some() {
+        let run = f();
+        // Resetting the high-water mark needs Linux >= 4.0 and may be denied
+        // by a sandbox; the walk still runs (and asserts) either way.
+        let reset = std::fs::write("/proc/self/clear_refs", "5").is_ok();
+        let base = status_kib("VmRSS:");
+        run();
+        if reset {
+            println!("\nKORIN_PEAK_GROWTH_KIB={}", status_kib("VmHWM:") - base);
+        }
+        return None;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test_name, "--exact", "--nocapture", "--test-threads=1"])
+        .env("KORIN_RSS_CHILD", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "child failed: {stdout}");
+    stdout
+        .lines()
+        .find_map(|l| l.split_once("KORIN_PEAK_GROWTH_KIB=").map(|(_, v)| v))
+        .and_then(|v| v.parse().ok())
+}
+
+/// N1 regression: a deflated nested ZIP declaring 1 M entries used to be
+/// parsed in full (about 300 MB) before `max_entries` applied.
+#[test]
+fn nested_million_entry_directory_stays_small() {
+    let build = || {
+        let inner = raw_zip(1_000_000, true);
+        let top = zip_of(&[("in.zip".to_string(), inner)]);
+        Box::new(move || {
+            let w = walk_zip(&top, "t.apk", &Limits::default(), &mut |_, _| {});
+            assert!(w.incomplete);
+            assert_eq!(w.entries.len(), 1);
+            assert_eq!(w.entries[0].path, "t.apk!/in.zip");
+        }) as Box<dyn FnOnce()>
+    };
+    #[cfg(target_os = "linux")]
+    {
+        let peak = peak_rss_growth_kib("nested_million_entry_directory_stays_small", build);
+        if std::env::var_os("KORIN_RSS_CHILD").is_none() && peak.is_none() {
+            eprintln!("nested 1M-entry directory: peak RSS not measurable here");
+        }
+        if let Some(kib) = peak {
+            eprintln!("nested 1M-entry directory: peak growth {kib} KiB");
+            // The inflated 90 MB entry buffer is unavoidable; the parsed
+            // directory (about 210 MB more) is not.
+            assert!(kib < 140 * 1024, "peak growth {kib} KiB");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    build()();
+}
+
+// ---- N2: compressed sizes are checked against the buffer -------------------
+
+/// 4 MiB of zeros deflated, with both headers claiming `claimed` compressed bytes.
+fn zip_with_claimed_compressed(claimed: u32) -> Vec<u8> {
+    let mut z = zip_of(&[("z.bin".to_string(), vec![0u8; 4 * 1024 * 1024])]);
+    let cd = z.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    z[18..22].copy_from_slice(&claimed.to_le_bytes());
+    z[cd + 20..cd + 24].copy_from_slice(&claimed.to_le_bytes());
+    z
+}
+
+#[test]
+fn compressed_size_past_end_of_buffer_is_rejected() {
+    let limits = Limits {
+        max_ratio: 10,
+        max_total_uncompressed: u64::MAX,
+        max_entry_size: u64::MAX,
+        ..Limits::default()
+    };
+    // Honest headers: 4 MiB of zeros is far above 10:1.
+    let honest = zip_of(&[("z.bin".to_string(), vec![0u8; 4 * 1024 * 1024])]);
+    let w = walk_zip(&honest, "z.zip", &limits, &mut |_, _| {});
+    assert!(w.incomplete && w.entries.is_empty());
+    // Lying headers: a claimed 1 MiB compressed size, past the end of the buffer.
+    let lying = zip_with_claimed_compressed(1024 * 1024);
+    assert!((lying.len() as u64) < 1024 * 1024);
+    let w = walk_zip(&lying, "z.zip", &limits, &mut |_, _| {});
+    assert!(w.incomplete);
+    assert!(w.entries.is_empty(), "lying compressed size accepted");
+}
+
+#[test]
+fn overlapping_compressed_claims_are_rejected() {
+    // Ten entries whose claimed compressed sizes each stay inside the buffer
+    // but together exceed it.
+    let files: Vec<(String, Vec<u8>)> = (0..10)
+        .map(|i| (format!("f{i}"), vec![b'a' + i as u8; 1000]))
+        .collect();
+    let mut z = zip_of(&files);
+    let len = z.len();
+    let mut at = 0;
+    let mut claims = 0;
+    while let Some(p) = z[at..].windows(4).position(|w| w == b"PK\x01\x02") {
+        let cd = at + p;
+        let off = u32::from_le_bytes(z[cd + 42..cd + 46].try_into().unwrap()) as usize;
+        // Claim everything from the data start to the end of the buffer.
+        let data_start = off + 30 + 2;
+        let claim = (len - data_start) as u32;
+        z[cd + 20..cd + 24].copy_from_slice(&claim.to_le_bytes());
+        z[off + 18..off + 22].copy_from_slice(&claim.to_le_bytes());
+        claims += 1;
+        at = cd + 4;
+    }
+    assert_eq!(claims, 10);
+    let w = walk_zip(&z, "z.zip", &Limits::default(), &mut |_, _| {});
+    assert!(w.incomplete, "overlapping claims not detected");
+    let honest = zip_of(&files);
+    let w = walk_zip(&honest, "z.zip", &Limits::default(), &mut |_, _| {});
+    assert!(!w.incomplete);
+    assert_eq!(w.entries.len(), 10);
+}
