@@ -25,7 +25,10 @@ sealed interface Shield {
     /** The startup check is still running. */
     data object Checking : Shield
 
-    /** Only when the engine is ready, the lists verified and every module active. */
+    /**
+     * Only when the engine is ready, the lists verified and every module active. Unreachable until Plans 4 and 5
+     * activate the modules: do not construct it elsewhere, and do not show "You are protected" before then.
+     */
     data object Protected : Shield
 
     data class Partial(

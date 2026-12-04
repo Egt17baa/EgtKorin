@@ -47,7 +47,11 @@ fun ShieldCard(
     val level = GlassLevel.Medium
     val text = colors.onGlass(level)
     val title = stringResource(shieldTitle(state.shield))
-    val description = stringResource(R.string.shield_description, title)
+    val detail = stringResource(shieldDetail(state))
+    val version = (state.engine as? EngineStatus.Ready)?.let { stringResource(R.string.engine_version, it.version) }
+    // TalkBack reads this instead of the child texts, so it carries status, detail and engine version.
+    val status = stringResource(R.string.shield_description, title)
+    val description = listOfNotNull("$status.", detail, version).joinToString(" ")
     Column(
         modifier
             .fillMaxWidth()
@@ -60,14 +64,14 @@ fun ShieldCard(
         ShieldGlyph(state.shield)
         Text(title, color = text, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
         Text(
-            stringResource(shieldDetail(state)),
+            detail,
             color = text,
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
-        (state.engine as? EngineStatus.Ready)?.let {
+        version?.let {
             Text(
-                stringResource(R.string.engine_version, it.version),
+                it,
                 color = text,
                 style = MaterialTheme.typography.labelMedium,
             )

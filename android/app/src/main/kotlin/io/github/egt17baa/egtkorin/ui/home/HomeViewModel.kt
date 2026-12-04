@@ -37,9 +37,18 @@ class HomeViewModel(
 
     init {
         scope.launch {
-            val engine = engineStatus()
-            val lists = bundledLists.verify()
-            mutableState.value = mutableState.value.copy(engine = engine, lists = lists, checking = false)
+            var engine: EngineStatus = EngineStatus.Unavailable
+            var lists: SnapshotState = SnapshotState.EngineUnavailable
+            try {
+                engine = engineStatus()
+                lists = bundledLists.verify()
+            } catch (_: LinkageError) {
+                // NoClassDefFoundError, ExceptionInInitializerError...: the engine cannot be used at all.
+                engine = EngineStatus.Unavailable
+            } finally {
+                // However the check ends, the screen must leave Checking.
+                mutableState.value = mutableState.value.copy(engine = engine, lists = lists, checking = false)
+            }
         }
     }
 
@@ -51,7 +60,7 @@ class HomeViewModel(
         } else {
             try {
                 EngineStatus.Ready(engineVersion())
-            } catch (_: UnsatisfiedLinkError) {
+            } catch (_: LinkageError) {
                 EngineStatus.Unavailable
             } catch (_: KorinException) {
                 EngineStatus.Unavailable

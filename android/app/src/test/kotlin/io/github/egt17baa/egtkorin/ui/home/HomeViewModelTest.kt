@@ -86,6 +86,37 @@ class HomeViewModelTest {
         }
 
     @Test
+    fun `a loader that fails with a linkage error still leaves Checking`() =
+        runTest {
+            val broken = NativeLoader { throw NoClassDefFoundError("io/github/egt17baa/egtkorin/core/KorinNative") }
+            val lists = BundledLists(FakeAssets(), FakeNative())
+            val vm = HomeViewModel(broken, lists, StandardTestDispatcher(testScheduler)) { "1" }
+            testScheduler.advanceUntilIdle()
+            assertEquals(Shield.Unavailable, vm.state.value.shield)
+            assertFalse(vm.state.value.checking)
+            vm.close()
+        }
+
+    @Test
+    fun `an initializer failure while verifying the lists still leaves Checking`() =
+        runTest {
+            val native =
+                object : KorinNativeApi by FakeNative() {
+                    override fun isEngineAvailable(): Boolean = throw ExceptionInInitializerError("init")
+                }
+            val vm =
+                HomeViewModel(
+                    NativeLoader {},
+                    BundledLists(FakeAssets(), native),
+                    StandardTestDispatcher(testScheduler),
+                ) { "1" }
+            testScheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.checking)
+            assertFalse(vm.state.value.shield is Shield.Protected)
+            vm.close()
+        }
+
+    @Test
     fun `an engine whose version call fails is Unavailable`() =
         runTest {
             val vm = viewModel(FakeNative(), version = { throw UnsatisfiedLinkError("no symbol") })

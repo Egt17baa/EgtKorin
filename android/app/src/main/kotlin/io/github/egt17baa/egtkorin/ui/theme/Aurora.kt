@@ -10,8 +10,10 @@ enum class Backdrop { Aurora, Light, Amoled }
 val DefaultSeed = Color(0xFF8B6CFF)
 
 /**
- * Colours derived from the accent [seed] and the [backdrop]. All text colours go through
- * [contentColorFor], so they hold 4.5:1 over the base for any seed.
+ * Colours derived from the accent [seed] and the [backdrop]. The text colours go through
+ * [contentColorFor] against [base] (and [onGlass] against glass over the blobs), so they hold 4.5:1 for the default
+ * seed. Text drawn straight over the blobs and the selected-tab fill is only verified for the default seed: the
+ * Plan 6 seed picker must check those too (see docs/superpowers/plans/2026-12-04-pendientes-plan-3.md).
  */
 data class AuroraColors(
     val seed: Color = DefaultSeed,

@@ -22,3 +22,7 @@ escribir el Plan 3 (app Android).
 
 ## Optimización
 - Los `.kfl` cambian de nombre en cada compilación (clave SipHash aleatoria), así que los clientes vuelven a descargar todas las listas de dominios cada día. Valorar una clave derivada del contenido sin perder la resistencia a HashDoS.
+
+## Interfaz
+- El selector de color de la semilla (Plan 6) debe comprobar el contraste 4,5:1 del texto que se dibuja directamente sobre las manchas (cabecera, «Disponible pronto», botón desactivado) y sobre el relleno de la pestaña seleccionada; hoy solo se verifica para la semilla por defecto.
+- Cabecera con acceso a ajustes y «último análisis» en la tarjeta del escudo (spec §7): no están en el Plan 3.

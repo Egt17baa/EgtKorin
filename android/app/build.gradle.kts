@@ -157,9 +157,40 @@ val buildHostKorinJni =
         commandLine("cargo", "build", "-p", "korin-jni", "--release", "--locked")
     }
 
+// Robolectric would download its android-all jars with its own resolver, outside Gradle's sha256
+// verification. Resolve them through Gradle instead (covered by verification-metadata.xml) and run offline.
+// Keep this list in step with the SDK levels used in @Config(sdk = ...) in the tests (26 and 35).
+// One configuration per SDK level: both artifacts share group and name, so one configuration would keep only
+// the newer version.
+val robolectricSdks =
+    mapOf(
+        "Sdk26" to "org.robolectric:android-all-instrumented:8.0.0_r4-robolectric-r1-i7",
+        "Sdk35" to "org.robolectric:android-all-instrumented:15-robolectric-14663667-2-i7",
+    )
+val robolectricRuntimes =
+    robolectricSdks.map { (suffix, coordinates) ->
+        configurations.create("robolectricRuntime$suffix") {
+            isCanBeConsumed = false
+            isTransitive = false
+            dependencies.add(project.dependencies.create(coordinates))
+        }
+    }
+
+val robolectricDepsDir: Provider<Directory> = layout.buildDirectory.dir("robolectric-deps")
+
+val syncRobolectricRuntime =
+    tasks.register<Sync>("syncRobolectricRuntime") {
+        description = "Copies the verified Robolectric android-all jars where Robolectric looks for them offline."
+        from(robolectricRuntimes)
+        into(robolectricDepsDir)
+    }
+
 tasks.withType<Test>().configureEach {
-    dependsOn(buildHostKorinJni)
+    dependsOn(buildHostKorinJni, syncRobolectricRuntime)
     inputs.files(buildHostKorinJni).withPropertyName("hostKorinJni")
+    inputs.dir(robolectricDepsDir).withPropertyName("robolectricDeps").withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.path)
     systemProperty("korin.jni.libdir", hostLibDir.path)
     jvmArgs("-Djava.library.path=${hostLibDir.path}")
 }

@@ -122,7 +122,13 @@ cd android
   translucidez sin desenfoque.
 - Pruebas de Compose en la JVM con Robolectric 4.18.1 (MIT, solo `testImplementation`; no entra en el APK) y
   `ui-test-junit4` (Apache-2.0). `ui-test-manifest` es `debugImplementation`: no llega al APK de release.
-  Robolectric descarga el `android-all` del SDK que pide `@Config` desde Maven Central la primera vez.
+- Los `android-all-instrumented` de Robolectric (SDK 26 y 35, los de `@Config(sdk = ...)`) son código que se ejecuta en
+  la JVM de las pruebas, así que no se dejan a su resolvedor propio (que no verifica SHA-256): los resuelve Gradle
+  mediante la configuración `robolectricRuntime` (sus SHA-256 están en `verification-metadata.xml`), la tarea
+  `syncRobolectricRuntime` los copia a `app/build/robolectric-deps` y las pruebas se ejecutan con
+  `robolectric.offline=true` y `robolectric.dependency.dir` apuntando ahí. Robolectric no descarga nada ni usa
+  `~/.m2`. Si una prueba pide otro nivel de SDK, añada su `android-all-instrumented` a `robolectricRuntime`
+  (la versión exacta sale del error `offline` de Robolectric) y regenere los metadatos.
 
 ### Wrapper de Gradle
 

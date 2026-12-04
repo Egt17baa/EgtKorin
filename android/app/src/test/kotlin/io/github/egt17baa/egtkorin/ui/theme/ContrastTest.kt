@@ -48,7 +48,7 @@ class ContrastTest {
     }
 
     @Test
-    fun `every seed on every backdrop yields readable text over the base colour`() {
+    fun `the default seed gives readable primary text over the base colour of every backdrop`() {
         for (backdrop in Backdrop.entries) {
             val colors = AuroraColors(seed = Color(0xFF7C5CFF), backdrop = backdrop)
             assertTrue(contrastRatio(colors.onBase, colors.base) >= 4.5)

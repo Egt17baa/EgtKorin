@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.ui.home
 
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -61,6 +62,26 @@ class HomeScreenTest {
         }
         rule.onNodeWithText("Inicio").performClick()
         rule.onNodeWithText("Protección parcial").assertExists()
+    }
+
+    @Test
+    fun `shield card is announced with status, detail and engine version`() {
+        show(partial)
+        rule
+            .onNode(
+                hasContentDescription(
+                    "Estado de la protección: Protección parcial. " +
+                        "Los módulos de protección aún no están activos. Motor 0.1.0",
+                ),
+            ).assertExists()
+    }
+
+    @Test
+    fun `every module card has a content description`() {
+        show(partial)
+        listOf("Antivirus", "Antiphishing", "Anuncios", "Rastreadores").forEach {
+            rule.onNode(hasContentDescription("$it: No activo, Sin datos todavía")).assertExists()
+        }
     }
 
     @Test

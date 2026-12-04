@@ -5,6 +5,7 @@
 
     <string name="shield_checking">Checking protection…</string>
     <string name="shield_partial">Partial protection</string>
+    <!-- Unreachable until Plans 4 and 5 activate the modules (see Shield.Protected). -->
     <string name="shield_protected">You are protected</string>
     <string name="shield_unavailable">Protection unavailable</string>
     <string name="shield_detail_checking">Verifying the engine and the threat lists.</string>
