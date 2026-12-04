@@ -327,13 +327,13 @@ Códigos de salida (distintos de los del resto de órdenes, donde 2 es un error 
 
 | Código | Causa |
 |-------:|-------|
-| 0 | Todas las rutas analizadas dieron `Clean` (con `incomplete` o sin él). |
-| 1 | El peor veredicto entre las rutas analizadas es `Risk`. |
-| 2 | Alguna ruta analizada dio `Malware`. |
-| 3 | Error de uso (opción desconocida, sin valor o repetida, `--max-full-scan` que no es un entero, sin `--hashes`, sin rutas), `--hashes` ilegible o que no es un KHS1 válido, `--trackers` ilegible o inválido; o **ninguna** ruta se pudo analizar. |
+| 0 | Todas las rutas se analizaron y dieron `Clean` (con `incomplete` o sin él). |
+| 1 | Todas las rutas se analizaron y el peor veredicto es `Risk`. |
+| 2 | Alguna ruta analizada dio `Malware`, aunque otras no se pudieran analizar. |
+| 3 | Error de uso (opción desconocida, sin valor o repetida, `--max-full-scan` que no es un entero, sin `--hashes`, sin rutas), `--hashes` ilegible o que no es un KHS1 válido, `--trackers` ilegible o inválido; o, sin ningún `Malware`, **alguna** ruta no se pudo analizar. |
 
-El código es el **peor veredicto entre las rutas que sí se analizaron**: un error de E/S en otra ruta
-no lo tapa (`korin scan malware.exe no-existe` sale con 2, no con 3). El 3 por E/S solo aparece
-cuando no se analizó nada. Quien necesite saber si alguna ruta falló debe mirar stderr o comparar el
-número de líneas de stdout con el de rutas. Ni `incomplete` ni los errores de E/S de otras rutas
-cambian el código; quien consuma la salida debe leer `incomplete` en cada línea.
+Precedencia: `Malware` (2) gana a un error de E/S en otra ruta (`korin scan malware.exe no-existe`
+sale con 2); por debajo de eso, un análisis incompleto nunca sale como limpio: si alguna ruta no se
+pudo analizar, el código es 3 aunque las demás den `Clean` o `Risk` (`korin scan limpio.txt
+no-existe` sale con 3). Cada error se escribe en stderr. El campo `incomplete` de un informe no
+cambia el código; quien consuma la salida debe leerlo en cada línea.

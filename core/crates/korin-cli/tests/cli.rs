@@ -431,7 +431,8 @@ fn scan_usage_and_io_errors_exit_3() {
     assert_eq!(res.status.code(), Some(3));
     assert!(res.stdout.is_empty());
     assert!(!res.stderr.is_empty());
-    // One path scanned: its verdict is the exit code, the error is still on stderr.
+    // An incomplete scan never exits clean: one path failed, so 3 even though
+    // the other path scanned clean. The error is on stderr.
     let res = korin()
         .args(["scan", "--hashes"])
         .arg(&khs)
@@ -439,14 +440,14 @@ fn scan_usage_and_io_errors_exit_3() {
         .arg(&ok)
         .output()
         .unwrap();
-    assert_eq!(res.status.code(), Some(0));
+    assert_eq!(res.status.code(), Some(3));
     assert_eq!(String::from_utf8_lossy(&res.stdout).lines().count(), 1);
     assert!(!res.stderr.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// m9: the worst verdict wins over an I/O error on another path, in either
-/// order; the error is still reported on stderr.
+/// m9: malware (2) wins over an I/O error on another path, in either order;
+/// any other verdict does not hide the error (3). The error is on stderr.
 #[test]
 fn scan_malware_beats_io_error() {
     let dir = tmp("scan-precedence");
@@ -482,7 +483,8 @@ fn scan_malware_beats_io_error() {
             let err_text = String::from_utf8(res.stderr).unwrap();
             assert!(err_text.contains("cannot scan"), "{err_text}");
         }
-        assert_eq!(run(&[&risk, err]).status.code(), Some(1));
+        // Below malware, an I/O error wins: risk + error is 3, not 1.
+        assert_eq!(run(&[&risk, err]).status.code(), Some(3));
     }
     assert_eq!(
         run(&[&missing, &unreadable[unreadable.len() - 1]])
