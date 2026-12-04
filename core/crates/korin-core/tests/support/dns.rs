@@ -8,6 +8,7 @@ fn dns_payload(name: &str, qtype: u16) -> Vec<u8> {
     d.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT
     d.extend_from_slice(&[0; 6]); // AN, NS, AR
     for label in name.split('.').filter(|l| !l.is_empty()) {
+        assert!(label.len() <= 63, "label too long for builder");
         d.push(label.len() as u8);
         d.extend_from_slice(label.as_bytes());
     }

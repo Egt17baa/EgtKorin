@@ -124,7 +124,7 @@ fn parse_name(dns: &[u8], start: usize) -> Option<(String, usize)> {
             return None;
         }
         let label = dns.get(pos..pos + len)?;
-        if !label.is_ascii() {
+        if !label.is_ascii() || label.contains(&b'.') {
             return None;
         }
         // Encoded size so far plus the final zero byte must stay <= 255.

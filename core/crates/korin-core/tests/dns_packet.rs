@@ -175,14 +175,86 @@ fn rejects_non_udp_protocol() {
     let mut p6 = build_query_v6("a.example.com", 28);
     p6[6] = 6;
     assert!(parse_query(&p6).is_none());
-    let _ = V6_DNS;
 }
 
 #[test]
 fn rejects_overlong_label_and_name() {
-    let p = build_query_v4(&"a".repeat(64), 1);
+    // 63 'a' label, then patch the length byte to 64 and insert one more byte.
+    let mut p = build_query_v4(&"a".repeat(63), 1);
+    p[V4_DNS + 12] = 64;
+    p.insert(V4_DNS + 13, b'a');
+    let total = p.len() as u16;
+    p[2..4].copy_from_slice(&total.to_be_bytes());
+    let udp_len = (p.len() - 20) as u16;
+    p[24..26].copy_from_slice(&udp_len.to_be_bytes());
     assert!(parse_query(&p).is_none());
     let long = vec!["a".repeat(60); 5].join(".");
     let p = build_query_v4(&long, 1);
+    assert!(parse_query(&p).is_none());
+}
+
+#[test]
+fn label_containing_dot_is_rejected() {
+    let mut p = build_query_v4("abc.example.com", 1);
+    p[V4_DNS + 14] = b'.';
+    assert!(parse_query(&p).is_none());
+}
+
+#[test]
+fn rejects_ipv4_ihl_below_5() {
+    let mut p = build_query_v4("a.example.com", 1);
+    p[0] = 0x44;
+    assert!(parse_query(&p).is_none());
+}
+
+#[test]
+fn accepts_ipv4_ihl_6_with_option() {
+    let mut p = build_query_v4("a.example.com", 1);
+    p[0] = 0x46;
+    for _ in 0..4 {
+        p.insert(20, 1); // NOP options
+    }
+    let total = p.len() as u16;
+    p[2..4].copy_from_slice(&total.to_be_bytes());
+    let q = parse_query(&p).expect("valid");
+    assert_eq!(q.name, "a.example.com");
+    assert_eq!(q.dns, &p[V4_DNS + 4..]);
+}
+
+#[test]
+fn rejects_udp_length_too_small() {
+    let mut p = build_query_v4("a.example.com", 1);
+    p[24..26].copy_from_slice(&19u16.to_be_bytes());
+    assert!(parse_query(&p).is_none());
+}
+
+#[test]
+fn rejects_udp_length_beyond_payload() {
+    let mut p = build_query_v4("a.example.com", 1);
+    let l = ((p.len() - 20) as u16 + 1).to_be_bytes();
+    p[24..26].copy_from_slice(&l);
+    assert!(parse_query(&p).is_none());
+}
+
+#[test]
+fn ipv6_trailing_padding_is_ignored() {
+    let mut p = build_query_v6("a.example.com", 28);
+    let n = p.len() - V6_DNS;
+    p.extend_from_slice(&[0xAA; 5]);
+    let q = parse_query(&p).expect("valid");
+    assert_eq!(q.dns.len(), n);
+}
+
+#[test]
+fn rejects_qdcount_zero() {
+    let mut p = build_query_v4("a.example.com", 1);
+    p[V4_DNS + 5] = 0;
+    assert!(parse_query(&p).is_none());
+}
+
+#[test]
+fn rejects_ipv6_fragment_header() {
+    let mut p = build_query_v6("a.example.com", 28);
+    p[6] = 44;
     assert!(parse_query(&p).is_none());
 }
