@@ -394,6 +394,58 @@ fn scan_path_above_limit_hashes_only() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// T12: a file whose metadata length is within `max_full_scan` but that
+/// yields more bytes while it is read (here a FIFO, whose length is 0) is
+/// only hashed, over everything it produced, and marked incomplete.
+#[cfg(unix)]
+#[test]
+fn scan_path_file_growing_while_read_hashes_all_of_it() {
+    let dir = std::env::temp_dir().join(format!("korin-scan-grow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fifo = dir.join("grow.pdf.exe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let e = eicar();
+    let hashes = HashSet256::build([sha(&e)]);
+    let trackers = empty_trackers();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    let scan_fed = |max_full_scan: u64| {
+        let (path, data) = (fifo.clone(), e.clone());
+        let writer = std::thread::spawn(move || {
+            // Blocks until scan_path opens the FIFO for reading.
+            let mut w = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+            w.write_all(&data).unwrap();
+        });
+        let r = scan_path(&fifo, &ctx, max_full_scan).unwrap();
+        writer.join().unwrap();
+        r
+    };
+    assert_eq!(std::fs::metadata(&fifo).unwrap().len(), 0);
+    // Grew past the limit: hash of the whole stream, not just the first
+    // `max_full_scan + 1` bytes.
+    let r = scan_fed(10);
+    assert!(r.incomplete);
+    assert!(r.apk.is_none());
+    assert_eq!(r.sha256, hex::encode(sha(&e)));
+    assert_eq!(r.verdict, Verdict::Malware);
+    assert!(r.findings.contains(&Finding::DoubleExtension {
+        path: "grow.pdf.exe".into()
+    }));
+    // Exactly at the limit: fully scanned.
+    let r = scan_fed(e.len() as u64);
+    assert!(!r.incomplete);
+    assert_eq!(r.sha256, hex::encode(sha(&e)));
+    assert_eq!(r.verdict, Verdict::Malware);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn apk_containing_apk_asset_is_clean() {
     let m = axml_writer::build_manifest(true);

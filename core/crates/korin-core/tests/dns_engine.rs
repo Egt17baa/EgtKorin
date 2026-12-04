@@ -563,3 +563,118 @@ fn allowlist_depth_bound_keeps_matches() {
         Decision::Blocked(Category::Ads)
     );
 }
+
+/// Replies with fixed bytes, whatever the query; records what it was sent.
+struct Canned {
+    reply: Vec<u8>,
+    seen: RefCell<Vec<Vec<u8>>>,
+}
+
+impl Upstream for Canned {
+    fn query(&self, dns: &[u8]) -> Option<Vec<u8>> {
+        self.seen.borrow_mut().push(dns.to_vec());
+        Some(self.reply.clone())
+    }
+}
+
+/// Appends `extra` to the DNS payload of a test query, sets ARCOUNT and fixes the IP and UDP
+/// length fields.
+fn with_additional(mut p: Vec<u8>, arcount: u16, extra: &[u8]) -> Vec<u8> {
+    let v4 = p[0] >> 4 == 4;
+    let ip = if v4 { 20 } else { 40 };
+    p[ip + 8 + 10..ip + 8 + 12].copy_from_slice(&arcount.to_be_bytes());
+    p.extend_from_slice(extra);
+    let udp_len = (p.len() - ip) as u16;
+    p[ip + 4..ip + 6].copy_from_slice(&udp_len.to_be_bytes());
+    if v4 {
+        let total = p.len() as u16;
+        p[2..4].copy_from_slice(&total.to_be_bytes());
+    } else {
+        p[4..6].copy_from_slice(&udp_len.to_be_bytes());
+    }
+    p
+}
+
+/// Checks the IP and UDP length fields of a reply built by the engine.
+fn check_lengths(resp: &[u8]) {
+    let be16 = |o: usize| usize::from(u16::from_be_bytes([resp[o], resp[o + 1]]));
+    if resp[0] >> 4 == 4 {
+        assert_eq!(be16(2), resp.len(), "IPv4 total length");
+        assert_eq!(be16(24), resp.len() - 20, "UDP length");
+    } else {
+        assert_eq!(be16(4), resp.len() - 40, "IPv6 payload length");
+        assert_eq!(be16(44), resp.len() - 40, "UDP length");
+    }
+}
+
+/// T8: an upstream "reply" shorter than a DNS header is answered with SERVFAIL through the
+/// engine, never wrapped or dropped.
+#[test]
+fn upstream_reply_shorter_than_a_header_gives_servfail() {
+    let e = engine();
+    for build in [build_query_v4, build_query_v6] {
+        let pkt = build("clean.example.org", 1);
+        let full = reply_for(dns_of(&pkt), 0x1234);
+        for n in 0..12 {
+            let up = Canned {
+                reply: full[..n].to_vec(),
+                seen: RefCell::new(Vec::new()),
+            };
+            let r = e.handle(&pkt, &up);
+            assert_eq!(r.decision, Decision::Allowed);
+            assert_eq!(up.seen.borrow().len(), 1);
+            let resp = r.response.expect("SERVFAIL, not a drop");
+            check_lengths(&resp);
+            assert_eq!(rcode(&resp), 2, "{n} bytes");
+        }
+    }
+}
+
+/// T8: an EDNS query (OPT record in the additional section) reaches the upstream byte for byte,
+/// and the upstream's EDNS reply reaches the client byte for byte, with correct IPv4 and IPv6
+/// length fields.
+#[test]
+fn edns_query_and_reply_pass_through_byte_identical() {
+    // OPT: root name, TYPE 41, UDP payload 1232, extended RCODE/flags (DO), one cookie option.
+    let mut opt = vec![0, 0, 41, 0x04, 0xD0, 0, 0, 0x80, 0, 0, 12, 0, 10, 0, 8];
+    opt.extend_from_slice(b"cookie!!");
+    let e = engine();
+    for build in [build_query_v4, build_query_v6] {
+        let pkt = with_additional(build("clean.example.org", 1), 1, &opt);
+        let question = parse_query(&pkt).unwrap().question().to_vec();
+        // NOERROR, one A answer, then the server's own OPT record.
+        let mut reply = 0x1234u16.to_be_bytes().to_vec();
+        reply.extend_from_slice(&[0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 1]);
+        reply.extend_from_slice(&question);
+        reply.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 7]);
+        reply.extend_from_slice(&opt);
+        let up = Canned {
+            reply: reply.clone(),
+            seen: RefCell::new(Vec::new()),
+        };
+        let r = e.handle(&pkt, &up);
+        assert_eq!(r.decision, Decision::Allowed);
+        assert_eq!(up.seen.borrow().as_slice(), [dns_of(&pkt).to_vec()]);
+        let resp = r.response.unwrap();
+        check_lengths(&resp);
+        assert_eq!(dns_of(&resp), reply.as_slice());
+    }
+}
+
+/// T8: the IPv6 payload length of every kind of engine reply (forwarded, blocked, SERVFAIL,
+/// REFUSED) matches the bytes that follow the IPv6 header.
+#[test]
+fn ipv6_reply_payload_lengths() {
+    let mut e = engine();
+    e.set_list(Category::Ads, set(&["ads.example.com"]));
+    let fwd = e.handle(&build_query_v6("fine.example.com", 28), &Fake::ok());
+    let blocked = e.handle(&build_query_v6("ads.example.com", 28), &Fake::ok());
+    let servfail = e.handle(&build_query_v6("fine.example.com", 28), &Fake::with(None));
+    let refused = e.handle(&build_query_v6("", 1), &Fake::ok());
+    for (r, rc) in [(fwd, 0), (blocked, 0), (servfail, 2), (refused, 5)] {
+        let resp = r.response.unwrap();
+        assert_eq!(resp[0] >> 4, 6);
+        check_lengths(&resp);
+        assert_eq!(rcode(&resp), rc);
+    }
+}

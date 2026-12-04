@@ -494,3 +494,42 @@ fn refused_without_question_when_it_cannot_be_delimited() {
         }
     }
 }
+
+/// C2b boundary: a name of exactly 255 encoded bytes (the limit, terminator included) is valid;
+/// with an invalid character it is still delimitable and echoed. One byte more is neither.
+#[test]
+fn refused_echo_at_the_255_byte_name_limit() {
+    let name_of = |last: usize| {
+        let mut labels = vec!["a".repeat(63); 3];
+        labels.push("a".repeat(last));
+        labels.join(".")
+    };
+    for build in [build_query_v4, build_query_v6] {
+        // 3 x (1 + 63) + (1 + 61) + 1 = 255 encoded bytes, 253 characters.
+        let max = build(&name_of(61), 1);
+        let off = dns_offset(&max);
+        assert_eq!(max.len() - off - 12 - 4, 255);
+        let q = parse_query(&max).expect("255-byte name is valid");
+        assert_eq!(q.name().len(), 253);
+
+        let mut bad = max.clone();
+        let last = bad.len() - 4 - 2; // last character of the last label
+        bad[last] = b'*';
+        assert!(parse_query(&bad).is_none());
+        let r = refused(&bad);
+        assert_eq!(be16(&r.dns, 4), 1, "QDCOUNT");
+        assert_eq!(&r.dns[12..], &bad[off + 12..], "question echoed verbatim");
+
+        let over = build(&name_of(62), 1);
+        assert_eq!(over.len() - off - 12 - 4, 256);
+        assert!(parse_query(&over).is_none());
+        let mut bad = over.clone();
+        let last = bad.len() - 4 - 2;
+        bad[last] = b'*';
+        for pkt in [over, bad] {
+            let r = refused(&pkt);
+            assert_eq!(be16(&r.dns, 4), 0, "QDCOUNT");
+            assert_eq!(r.dns.len(), 12, "no question section");
+        }
+    }
+}
