@@ -55,3 +55,20 @@ pub fn build_dex(names: &[&str]) -> Vec<u8> {
     put_u32(&mut b, FILE_SIZE, len);
     b
 }
+
+/// One string, `n` type_ids all pointing at it.
+pub fn build_dex_aliased(name: &str, n: usize) -> Vec<u8> {
+    let mut b = build_dex(&[name]);
+    let tail = b.split_off(0x70 + 8); // string_id + type_id for the single entry
+    b.truncate(0x70 + 4);
+    let type_off = 0x70 + 4;
+    let data_off = type_off + n * 4;
+    b.extend(std::iter::repeat_n(0u8, n * 4));
+    b.extend_from_slice(&tail);
+    put_u32(&mut b, 0x70, data_off as u32);
+    put_u32(&mut b, TYPE_IDS_SIZE, n as u32);
+    put_u32(&mut b, TYPE_IDS_OFF, type_off as u32);
+    let len = b.len() as u32;
+    put_u32(&mut b, FILE_SIZE, len);
+    b
+}

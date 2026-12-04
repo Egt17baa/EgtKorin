@@ -5,6 +5,8 @@ const HEADER_SIZE: usize = 0x70;
 const ENDIAN_CONSTANT: u32 = 0x1234_5678;
 const MAX_TYPE_IDS: usize = 65535;
 const MAX_NAME_BYTES: usize = 4096;
+/// Cap on total decoded bytes; type_ids may all alias one string.
+const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     let s = b.get(at..at.checked_add(4)?)?;
@@ -35,6 +37,7 @@ fn table(b: &[u8], size_at: usize) -> Option<(usize, usize)> {
 /// Reads one string_data_item; `None` for a malformed ULEB128,
 /// `Some(None)` for an overlong or unterminated string.
 fn read_string(b: &[u8], off: usize) -> Option<Option<String>> {
+    // The ULEB128 utf16_size value is deliberately skipped; only its length matters.
     let mut p = off;
     let mut terminated = false;
     for _ in 0..5 {
@@ -78,6 +81,7 @@ pub fn dex_type_names(bytes: &[u8]) -> Option<Vec<String>> {
         return None;
     }
     let mut out = Vec::with_capacity(type_n);
+    let mut total = 0usize;
     for i in 0..type_n {
         let idx = usize::try_from(u32_at(b, type_off + i * 4)?).ok()?;
         if idx >= str_n {
@@ -85,6 +89,10 @@ pub fn dex_type_names(bytes: &[u8]) -> Option<Vec<String>> {
         }
         let data_off = usize::try_from(u32_at(b, str_off + idx * 4)?).ok()?;
         if let Some(name) = read_string(b, data_off)? {
+            total = total.checked_add(name.len())?;
+            if total > MAX_OUTPUT_BYTES {
+                return None;
+            }
             out.push(name);
         }
     }

@@ -48,7 +48,7 @@ fn validate(t: &TrackerSig) -> Result<(), String> {
         return Err(format!("{id}: no prefixes"));
     }
     for p in &t.prefixes {
-        if !(p.is_ascii() && p.starts_with('L') && p.ends_with('/')) {
+        if !(p.len() >= 3 && p.is_ascii() && p.starts_with('L') && p.ends_with('/')) {
             return Err(format!("{id}: invalid prefix {p:?}"));
         }
     }

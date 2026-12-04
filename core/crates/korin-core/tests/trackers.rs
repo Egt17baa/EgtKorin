@@ -142,8 +142,35 @@ fn overlong_string_is_skipped() {
 fn every_truncation_is_safe() {
     let d = build_dex(&NAMES);
     for n in 0..d.len() {
-        let _ = dex_type_names(&d[..n]);
+        let mut t = d[..n].to_vec();
+        if n >= 0x70 {
+            put_u32(&mut t, FILE_SIZE, n as u32);
+        }
+        let _ = dex_type_names(&t);
     }
+}
+
+#[test]
+fn string_data_offset_past_buffer_is_none() {
+    let mut d = build_dex(&NAMES);
+    put_u32(&mut d, 0x70, 0x00FF_FFFF);
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn malformed_uleb_is_none() {
+    let mut d = build_dex(&NAMES);
+    let off = u32::from_le_bytes(d[0x70..0x74].try_into().unwrap()) as usize;
+    d[off..off + 5].fill(0x80);
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn aliased_type_ids_hit_output_cap() {
+    let d = build_dex_aliased(&"L".repeat(4000), 65535);
+    assert_eq!(dex_type_names(&d), None);
+    let ok = build_dex_aliased("Lcom/a/B;", 100);
+    assert_eq!(dex_type_names(&ok).map(|v| v.len()), Some(100));
 }
 
 #[test]
@@ -164,6 +191,7 @@ fn from_json_rejections() {
             "\"trackers\":[{",
             "\"trackers\":[{\"id\":\"a\",\"name\":\"A\",\"category\":\"ads\",\"prefixes\":[\"Lx/\"]},{",
         ),
+        ok.replace("\"Lcom/a/\"", "\"L/\""),
         "not json".to_string(),
     ];
     for b in bad {
