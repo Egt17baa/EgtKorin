@@ -1,0 +1,316 @@
+# SPDX-License-Identifier: Apache-2.0
+# Android app: build, tests, lint, licence gate, 16 KB alignment, dependency
+# verification, reproducible release build and an emulator smoke test of the
+# native engine. Every third-party action is pinned to a full commit SHA
+# (tag in the comment); licences in docs/android.md ("CI").
+name: android
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+env:
+  # Retries with backoff for transient 429/5xx from Maven Central and Google
+  # Maven. Read by the Gradle build JVM; never set in gradle.properties.
+  GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500
+  RUST_VERSION: "1.97"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: validate gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # Caches ~/.gradle/caches and ~/.gradle/wrapper (MIT basic caching; the
+      # Robolectric jars are re-synced by Gradle from there, no ~/.m2 needed).
+      - name: JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle/libs.versions.toml
+            android/gradle/verification-metadata.xml
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: cache Android SDK
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/android-sdk
+          key: android-sdk-${{ runner.os }}-${{ hashFiles('android/sdk-versions.properties', 'scripts/android-sdk.sh') }}
+      - name: Android SDK and NDK (pinned)
+        run: |
+          set -euo pipefail
+          scripts/android-sdk.sh "$HOME/android-sdk"
+          {
+            echo "ANDROID_HOME=$HOME/android-sdk"
+            echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
+          } >> "$GITHUB_ENV"
+      - name: Rust and cargo-ndk
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update \
+            --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cargo "+$RUST_VERSION" install cargo-ndk --locked \
+            --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
+      # KORIN_REQUIRE_JVM=1: a missing JDK fails the job instead of skipping.
+      - name: korin-jni JVM tests
+        env:
+          KORIN_REQUIRE_JVM: "1"
+        run: cd core && cargo test --locked -p korin-jni --features jvm-test
+      # assembleRelease is unsigned (signing happens outside Gradle) and runs R8.
+      - name: build, unit tests, lint, licences
+        run: cd android && ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee
+      - name: compile instrumented tests
+        run: cd android && ./gradlew --no-daemon :app:assembleDebugAndroidTest
+      # Zip alignment of the uncompressed .so entries (16 KB) and ELF LOAD
+      # segment alignment (>= 0x4000) of every .so, in both APKs.
+      - name: 16 KB alignment
+        run: |
+          set -euo pipefail
+          zipalign="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/zipalign"
+          readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for apk in android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/release/app-release-unsigned.apk; do
+            echo "== $apk"
+            "$zipalign" -c -P 16 -v 4 "$apk"
+            x="$(mktemp -d)"
+            unzip -q "$apk" 'lib/*' -d "$x"
+            for abi in arm64-v8a armeabi-v7a x86_64; do
+              [ -f "$x/lib/$abi/libkorin_jni.so" ] || { echo "::error::$apk has no lib/$abi/libkorin_jni.so"; exit 1; }
+            done
+            while IFS= read -r -d '' so; do
+              aligns="$("$readelf" -lW "$so" | awk '$1 == "LOAD" { print $NF }')"
+              [ -n "$aligns" ] || { echo "::error::$apk: ${so#"$x"/} has no LOAD segment"; exit 1; }
+              for a in $aligns; do
+                if (( a < 0x4000 )); then
+                  echo "::error::$apk: ${so#"$x"/} has a LOAD segment aligned to $a (< 0x4000)"
+                  exit 1
+                fi
+              done
+              echo "ok ${so#"$x"/}: LOAD Align" $aligns
+            done < <(find "$x/lib" -name '*.so' -print0)
+            rm -rf "$x"
+          done
+      # Re-resolves every configuration the CI uses and rewrites the pinned
+      # sha256s from the bytes the repositories serve: any change means the
+      # committed verification-metadata.xml does not match Maven Central/Google.
+      - name: dependency verification metadata is reproducible
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew --no-daemon --write-verification-metadata sha256 :app:assembleDebug :app:assembleRelease \
+            :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee :app:assembleDebugAndroidTest
+          git diff --exit-code gradle/verification-metadata.xml
+      - name: upload debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  # Two release builds from clean copies at different paths must give the same
+  # unsigned APK. Both use one snapshot of the lists (downloaded and verified
+  # once), so a lists publish between the builds cannot make them differ.
+  reproducible:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle/libs.versions.toml
+            android/gradle/verification-metadata.xml
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: cache Android SDK
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/android-sdk
+          key: android-sdk-${{ runner.os }}-${{ hashFiles('android/sdk-versions.properties', 'scripts/android-sdk.sh') }}
+      - name: Android SDK and NDK (pinned)
+        run: |
+          set -euo pipefail
+          scripts/android-sdk.sh "$HOME/android-sdk"
+          {
+            echo "ANDROID_HOME=$HOME/android-sdk"
+            echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
+          } >> "$GITHUB_ENV"
+      - name: Rust and cargo-ndk
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update \
+            --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cargo "+$RUST_VERSION" install cargo-ndk --locked \
+            --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
+      - name: lists snapshot (downloaded and verified once)
+        run: |
+          set -euo pipefail
+          (cd core && cargo build --locked --release -p korin-cli)
+          python3 scripts/fetch_snapshot.py --public data/keys/lists.pub \
+            --korin core/target/release/korin --out "$RUNNER_TEMP/snapshot"
+      # --no-build-cache: the second build must not reuse the first one's outputs.
+      - name: two release builds in clean directories
+        run: |
+          set -euo pipefail
+          # Directory names of different lengths: paths must not leak into the APK.
+          for d in repro-a repro-bb; do
+            mkdir "$RUNNER_TEMP/$d"
+            git archive HEAD | tar -x -C "$RUNNER_TEMP/$d"
+            (cd "$RUNNER_TEMP/$d/android" && ./gradlew --no-daemon --no-build-cache :app:assembleRelease \
+              -PlistsSnapshotDir="$RUNNER_TEMP/snapshot")
+          done
+      - name: compare unsigned APKs
+        run: |
+          set -euo pipefail
+          a="$RUNNER_TEMP/repro-a/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          b="$RUNNER_TEMP/repro-bb/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          sha256sum "$a" "$b"
+          if cmp -s "$a" "$b"; then
+            echo "reproducible: $(sha256sum < "$a" | cut -d' ' -f1)"
+            exit 0
+          fi
+          # diffoscope is not available: unzip both and cmp entry by entry.
+          echo "::error::the two release builds differ"
+          mkdir "$RUNNER_TEMP/ua" "$RUNNER_TEMP/ub"
+          unzip -q "$a" -d "$RUNNER_TEMP/ua"
+          unzip -q "$b" -d "$RUNNER_TEMP/ub"
+          diff <(cd "$RUNNER_TEMP/ua" && find . -type f | sort) <(cd "$RUNNER_TEMP/ub" && find . -type f | sort) || true
+          (cd "$RUNNER_TEMP/ua" && find . -type f | sort) | while IFS= read -r f; do
+            if [ -f "$RUNNER_TEMP/ub/$f" ] && ! cmp -s "$RUNNER_TEMP/ua/$f" "$RUNNER_TEMP/ub/$f"; then
+              echo "differs: $f"
+            fi
+          done
+          diff <(zipinfo -l "$a" | tail -n +3) <(zipinfo -l "$b" | tail -n +3) || true
+          exit 1
+
+  # "The engine must not fail": the debug APK and its instrumented test, built
+  # here with one debug key, run on x86_64 emulators. EngineSmokeTest loads the
+  # real libkorin_jni.so through NativeLoader, calls nativeVersion() and checks
+  # that BundledLists.verify() returns Verified with 5 lists.
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # minSdk
+          - api-level: "26"
+            target: google_apis
+          # Newest API with a stable x86_64 Google APIs image (4 KB pages).
+          - api-level: "37.0"
+            target: google_apis
+          # Newest x86_64 image at all, with 16 KB pages: loads the .so for real.
+          - api-level: "37.2"
+            target: google_apis_ps16k
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle/libs.versions.toml
+            android/gradle/verification-metadata.xml
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: cache Android SDK
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/android-sdk
+          key: android-sdk-${{ runner.os }}-${{ hashFiles('android/sdk-versions.properties', 'scripts/android-sdk.sh') }}
+      # The build uses the pinned SDK through local.properties; ANDROID_HOME is
+      # left to the runner's SDK, where the emulator action installs the
+      # emulator, platform-tools and system image (kept out of the cached SDK).
+      - name: Android SDK and NDK (pinned)
+        run: |
+          set -euo pipefail
+          scripts/android-sdk.sh "$HOME/android-sdk"
+          printf 'sdk.dir=%s\n' "$HOME/android-sdk" > android/local.properties
+          echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)" >> "$GITHUB_ENV"
+      - name: Rust and cargo-ndk
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update \
+            --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cargo "+$RUST_VERSION" install cargo-ndk --locked \
+            --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
+      - name: build debug APK and instrumented test APK
+        run: cd android && ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      # The emulator action runs each script line on its own, so the smoke test
+      # lives in one bash file. am instrument exits 0 even when a test fails:
+      # success is "OK (n tests)" with no failure marker in the output.
+      - name: smoke test script
+        run: |
+          cat > "$RUNNER_TEMP/smoke.sh" <<'EOF'
+          set -euo pipefail
+          apks=android/app/build/outputs/apk
+          adb install -r "$apks/debug/app-debug.apk"
+          adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
+          out="$(adb shell am instrument -w io.github.egt17baa.egtkorin.test/androidx.test.runner.AndroidJUnitRunner 2>&1)"
+          printf '%s\n' "$out"
+          if ! grep -Eq '^OK \([1-9][0-9]* tests?\)' <<<"$out" \
+            || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$out"; then
+            echo "::error::engine smoke test failed on the emulator"
+            adb logcat -d -s AndroidRuntime TestRunner linker DEBUG | tail -n 200 || true
+            exit 1
+          fi
+          EOF
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: engine smoke test (API ${{ matrix.api-level }}, ${{ matrix.target }}, x86_64)
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: bash ${{ runner.temp }}/smoke.sh

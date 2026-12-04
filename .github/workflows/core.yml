@@ -61,7 +61,15 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
+      # test_fetch_snapshot.py runs the real korin CLI: build it here and pass
+      # it in KORIN_BIN instead of letting the test compile it implicitly.
+      - name: build korin
+        run: |
+          rustup toolchain install 1.97 --profile minimal --no-self-update
+          cd core && cargo +1.97 build --locked -p korin-cli
       - name: unit tests
+        env:
+          KORIN_BIN: ${{ github.workspace }}/core/target/debug/korin
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
   fuzz-smoke:
     if: github.event_name != 'push'

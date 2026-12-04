@@ -34,6 +34,8 @@ android {
         targetSdk = sdkVersion("targetSdk").toInt()
         versionCode = 1
         versionName = "0.1.0"
+        // Instrumented smoke test (src/androidTest): loads the real engine on an emulator in CI.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -86,6 +88,9 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }
 
 // --- Native engine -------------------------------------------------------------------------------
@@ -381,7 +386,7 @@ extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { varia
 detekt {
     buildUponDefaultConfig = true
     config.setFrom(rootDir.resolve("detekt.yml"))
-    source.setFrom("src/main/kotlin", "src/test/kotlin")
+    source.setFrom("src/main/kotlin", "src/test/kotlin", "src/androidTest/kotlin")
 }
 
 licensee {

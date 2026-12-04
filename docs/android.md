@@ -71,8 +71,9 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
   --locked`, tarea `buildHostKorinJni`) y la cargan: si falta, `KorinNativeHostTest` falla con un mensaje claro.
 - `assembleRelease` genera un APK **sin firmar** con R8; las reglas `-keep` de `app/proguard-rules.pro`
   protegen `KorinException` y `KorinNative`, que el código nativo busca por nombre.
-- Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa. No hay
-  espejos configurados en el repositorio.
+- Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa, o exporte
+  `GRADLE_OPTS="-Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500"`
+  (lo que hace la CI) para que Gradle reintente. No hay espejos configurados en el repositorio.
 - Compose 2026.12.00 (1.13) exige `compileSdk` 37.1 o superior; por eso la plataforma es `android-37.2`.
 
 ### Instantánea de listas incluida
@@ -112,9 +113,12 @@ plugin, regénerelo con las mismas tareas que ejecuta la CI y revise el diff ant
 ```sh
 cd android
 ./gradlew --write-verification-metadata sha256 :app:assembleDebug :app:assembleRelease \
-  :app:testDebugUnitTest :app:licensee :app:lint detekt ktlintCheck
+  :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee :app:assembleDebugAndroidTest
 ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:licensee detekt ktlintCheck   # con verificación
 ```
+
+La CI ejecuta esa misma orden de escritura tras compilar y exige `git diff --exit-code` sobre el fichero: así
+comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
 
 ### Interfaz y pruebas de interfaz
 
@@ -134,5 +138,66 @@ cd android
 
 `gradlew` usa Gradle 9.9.3 con `distributionSha256Sum` fijado, y `gradle/wrapper/gradle-wrapper.jar` es el de esa
 versión (SHA-256 `621008af...daf8`, igual al publicado en
-`https://services.gradle.org/distributions/gradle-9.9.3-wrapper.jar.sha256`). La CI validará el wrapper
-(`gradle/actions/wrapper-validation`); lo añade la Task 6.
+`https://services.gradle.org/distributions/gradle-9.9.3-wrapper.jar.sha256`). La CI valida el wrapper con
+`gradle/actions/wrapper-validation`.
+
+### Prueba instrumentada del motor
+
+`app/src/androidTest/.../EngineSmokeTest.kt` se ejecuta en un dispositivo o emulador: carga la
+`libkorin_jni.so` real del APK de depuración con `NativeLoader`, llama a `nativeVersion()` y exige que
+`BundledLists.verify()` devuelva `Verified` con 5 listas. No tiene modo de omisión: si el motor no carga,
+falla. Dependencias solo de `androidTestImplementation` (no entran en el APK): `androidx.test:runner` 1.7.0 y
+`androidx.test.ext:junit` 1.3.0 (Apache-2.0); esta última arrastra JUnit 4 (EPL-1.0), que solo vive en el APK
+de pruebas, que no se publica (la CI no lo sube como artefacto).
+
+```sh
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w io.github.egt17baa.egtkorin.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Los dos APK deben compilarse en la misma máquina: van firmados con su clave de depuración, y la
+instrumentación exige que coincida.
+
+## CI (`.github/workflows/android.yml`)
+
+En cada `push` y `pull_request`, con `GRADLE_OPTS` que reintenta 7 veces con espera creciente las descargas que
+fallan con 429/5xx (solo en el flujo, no en `gradle.properties`):
+
+- **build**: checkout SHA-256 manual, validación del wrapper, JDK 21 (Temurin, con la caché de Gradle de
+  `actions/setup-java`), `scripts/android-sdk.sh` con caché por el hash de `sdk-versions.properties` (y del
+  script), Rust 1.97 con `rustup` más los tres targets y `cargo-ndk` fijado; `cargo test --locked -p korin-jni
+  --features jvm-test` con `KORIN_REQUIRE_JVM=1` (sin JVM falla, no se omite); la compilación completa
+  (`assembleDebug`, `assembleRelease` sin firmar con R8, pruebas JVM, `lintDebug`, detekt, ktlint, licensee);
+  la compilación del APK de pruebas instrumentadas; la alineación de 16 KB de ambos APK (`zipalign -c -P 16 -v 4`
+  y, en cada `.so`, `llvm-readelf -lW` con todos los segmentos `LOAD` alineados a 0x4000 o más, y una
+  `libkorin_jni.so` por ABI); la reproducibilidad de `verification-metadata.xml`, y la subida del APK de
+  depuración como artefacto (7 días).
+- **reproducible**: descarga y verifica una vez la instantánea de listas, copia el árbol con `git archive` a dos
+  directorios limpios con rutas de distinta longitud y compila `assembleRelease` en cada uno con
+  `--no-build-cache` y `-PlistsSnapshotDir`. Los dos APK sin firmar deben tener el mismo SHA-256; si no, el job
+  descomprime ambos y lista las entradas que difieren (`unzip` + `cmp`, más `zipinfo`), porque `diffoscope` no
+  está disponible.
+- **emulator**: compila el APK de depuración y el de pruebas y ejecuta `EngineSmokeTest` en emuladores x86_64
+  con KVM (`reactivecircus/android-emulator-runner`): API 26 (`google_apis`, la minSdk), API 37.0
+  (`google_apis`, la imagen x86_64 estable más reciente con páginas de 4 KB) y API 37.2
+  (`google_apis_ps16k`, páginas de 16 KB: el cargador del sistema rechazaría una `.so` mal alineada). La
+  compilación usa el SDK fijado vía `local.properties`; el emulador y la imagen se instalan en el SDK del
+  runner, fuera de la caché.
+
+`core.yml` compila `korin` y lo pasa en `KORIN_BIN` a las pruebas de Python (`scripts/test_fetch_snapshot.py`
+lo necesita), en lugar de dejar que la prueba lo compile.
+
+Acciones de terceros, todas fijadas a un commit (herramientas de CI: no se enlazan ni se distribuyen):
+
+| Acción | Versión | Commit | Licencia |
+|---|---|---|---|
+| `actions/setup-java` | v6.3.0 | `d1374f8ac74474200d16ef8ecee22c7ae7a51880` | MIT |
+| `actions/cache` | v6.1.0 | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | MIT |
+| `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | MIT |
+| `gradle/actions/wrapper-validation` | v6.4.1 | `8da46b539cd8fe6ab27ca75128919a18d757604c` | MIT |
+| `reactivecircus/android-emulator-runner` | v2.38.0 | `a421e43855164a8197daf9d8d40fe71c6996bb0d` | Apache-2.0 |
+
+`gradle/actions/setup-gradle` no se usa: su caché por defecto («enhanced») es un componente propietario
+(`gradle-actions-caching`). La caché de Gradle la da `actions/setup-java` (`cache: gradle`).
