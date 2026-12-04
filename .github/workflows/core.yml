@@ -64,6 +64,6 @@ jobs:
       - name: fuzz smoke (60 s per target)
         run: |
           cd core/fuzz
-          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify; do
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines; do
             cargo fuzz run "$t" -- -max_total_time=60
           done

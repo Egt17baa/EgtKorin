@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::io::{Cursor, Write};
-use std::time::Instant;
 
 use korin_core::hashset::sha256_reader;
 use korin_core::scan::{Limits, walk_zip};
@@ -64,16 +63,19 @@ fn nested_zip_path() {
 #[test]
 fn zip_bomb_total_budget() {
     let big = vec![0u8; 50 * 1024 * 1024];
-    let z = build(&[("bomb.bin", &big)]);
+    let z = build(&[("bomb.bin", &big), ("after.txt", b"after")]);
+    // No ratio cap, so the 10 MiB total budget is the binding limit.
     let limits = Limits {
         max_total_uncompressed: 10 * 1024 * 1024,
+        max_ratio: u64::MAX,
         ..Limits::default()
     };
-    let t = Instant::now();
-    let w = walk_zip(&z, "bomb.zip", &limits, &mut noop());
-    assert!(t.elapsed().as_secs_f64() < 2.0, "took {:?}", t.elapsed());
+    let mut visited = 0;
+    let w = walk_zip(&z, "bomb.zip", &limits, &mut |_, _| visited += 1);
     assert!(w.incomplete);
+    // The walk stops once the budget is spent: no later entry is even read.
     assert!(w.entries.is_empty());
+    assert_eq!(visited, 0);
 }
 
 #[test]

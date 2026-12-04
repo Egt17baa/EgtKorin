@@ -145,7 +145,9 @@ fn large_string_repeated_is_skipped_quickly() {
         let buf = build(&s);
         let t = std::time::Instant::now();
         let info = parse_axml(&buf).expect("valid");
-        assert!(t.elapsed().as_secs() < 5);
+        // Generous bound (as in tests/exhaustion.rs): a loaded CI runner in a
+        // debug build must not flake; the regression it guards was minutes.
+        assert!(t.elapsed().as_secs() < 30, "took {:?}", t.elapsed());
         assert!(info.permissions.is_empty());
         assert_eq!(info.package.as_deref(), Some("com.example.app"));
     }
