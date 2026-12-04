@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: Apache-2.0
+name: lists
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  # A workflow_dispatch can only run once this file is on the default branch,
+  # so pushes also exercise it. A push run is always a dry run (never publishes).
+  push:
+    paths:
+      - '.github/workflows/lists.yml'
+      - 'scripts/**'
+      - 'data/**'
+      - 'core/**'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and sign, but do not publish'
+        type: boolean
+        default: false
+concurrency:
+  group: lists
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  lists:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      KORIN: ${{ github.workspace }}/core/target/release/korin
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      # The `toolchain: "1.97"` input pins the Rust version; the @stable ref
+      # only selects which revision of the action itself is used.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.97"
+      - name: build korin
+        run: cd core && cargo build --locked --release -p korin-cli
+      # Decide what this run may do. Real publishing needs a schedule or a
+      # manual run without dry_run, plus both the signing key and the public key.
+      - name: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          HAS_SECRET: ${{ secrets.LISTS_SIGNING_KEY != '' }}
+        run: |
+          set -eu
+          reason=""
+          add() { if [ -n "$reason" ]; then reason="$reason; $1"; else reason="$1"; fi; }
+          dry=false
+          if [ "$EVENT" = push ]; then dry=true; add "push event (always a dry run)"; fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$INPUT_DRY_RUN" = true ]; then dry=true; add "dry_run requested"; fi
+          has_key=false; has_pub=false
+          [ "$HAS_SECRET" = true ] && has_key=true || add "LISTS_SIGNING_KEY secret is missing"
+          [ -f data/keys/lists.pub ] && has_pub=true || add "data/keys/lists.pub is missing"
+          publish=false
+          if [ "$dry" = false ] && [ "$has_key" = true ] && [ "$has_pub" = true ]; then
+            publish=true; reason="publishing"
+          fi
+          {
+            echo "DRY=$dry"
+            echo "HAS_KEY=$has_key"
+            echo "HAS_PUB=$has_pub"
+            echo "PUBLISH=$publish"
+            echo "REASON=$reason"
+          } >> "$GITHUB_ENV"
+      # No release or no manifest.json asset means a first run. Anything else
+      # unexpected, or assets that do not verify, fails the job: the state is unknown.
+      - name: previous manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          prev="$RUNNER_TEMP/prev"
+          mkdir "$prev"
+          if ! gh api "repos/$REPO/releases/tags/lists-current" >"$RUNNER_TEMP/rel.json" 2>"$RUNNER_TEMP/rel.err"; then
+            if grep -q 'HTTP 404' "$RUNNER_TEMP/rel.err"; then
+              echo "No lists-current release: first run."
+              echo "PREVIOUS=" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::error::cannot query the lists-current release"
+            exit 1
+          fi
+          has() { python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in {a["name"] for a in json.load(open(sys.argv[2])).get("assets",[])} else 1)' "$1" "$RUNNER_TEMP/rel.json"; }
+          if ! has manifest.json; then
+            echo "Release has no manifest.json: first run."
+            echo "PREVIOUS=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if ! has manifest.sig; then
+            echo "::error::published manifest.json has no manifest.sig; unknown state"
+            exit 1
+          fi
+          if [ "$HAS_PUB" != true ]; then
+            echo "::error::lists are published but data/keys/lists.pub is missing; cannot verify the previous manifest"
+            exit 1
+          fi
+          gh release download lists-current --repo "$REPO" --dir "$prev" -p manifest.json -p manifest.sig
+          "$KORIN" manifest verify --public data/keys/lists.pub --sig "$prev/manifest.sig" "$prev/manifest.json"
+          echo "PREVIOUS=$prev/manifest.json" >> "$GITHUB_ENV"
+      - name: fetch sources
+        run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads"
+      - name: build lists
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/out"
+          prev=()
+          if [ -n "${PREVIOUS:-}" ]; then prev=(--previous "$PREVIOUS"); fi
+          "$KORIN" lists build \
+            --sources data/sources.json \
+            --downloads "$RUNNER_TEMP/downloads" \
+            --own data/lists \
+            --never-block data/never-block.txt \
+            --out "$out" \
+            --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --min-ratio 0.5 \
+            "${prev[@]}"
+          ls -l "$out"
+      - name: sign
+        if: env.HAS_KEY == 'true'
+        env:
+          LISTS_SIGNING_KEY: ${{ secrets.LISTS_SIGNING_KEY }}
+        run: |
+          set -eu
+          umask 077
+          printf '%s\n' "$LISTS_SIGNING_KEY" > "$RUNNER_TEMP/lists.key"
+          "$KORIN" manifest sign --secret "$RUNNER_TEMP/lists.key" --out "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      - name: remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/lists.key"
+      - name: verify signature
+        if: env.HAS_KEY == 'true' && env.HAS_PUB == 'true'
+        run: |
+          "$KORIN" manifest verify --public data/keys/lists.pub --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      - name: publish (dry run)
+        if: env.HAS_KEY == 'true' && env.PUBLISH != 'true'
+        run: python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run
+      - name: publish
+        if: env.PUBLISH == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out"
+      - name: summary
+        if: always()
+        run: |
+          {
+            echo "### Lists pipeline"
+            if [ -f "$RUNNER_TEMP/out/manifest.json" ]; then
+              n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["lists"]))' "$RUNNER_TEMP/out/manifest.json")
+              echo "- Lists built: $n"
+            else
+              echo "- Lists built: none (the build did not complete)"
+            fi
+            if [ "${PUBLISH:-}" = true ] && [ "${{ job.status }}" = success ]; then
+              echo "- Result: published to the lists-current release"
+            else
+              echo "- Result: not published (job status: ${{ job.status }}; dry-run publish only if signed)"
+            fi
+            echo "- Reason: ${REASON:-unknown}"
+          } >> "$GITHUB_STEP_SUMMARY"
