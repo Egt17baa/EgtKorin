@@ -2,23 +2,25 @@
 //! Parsers for downloaded blocklists (hosts, plain domain lists, adblock rules).
 
 use crate::domain::normalize;
+use crate::filter::MatchKind;
 
 /// Supported source list formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListFormat {
-    /// `IP domain [domain...]` lines.
+    /// `IP domain [domain...]` lines; each domain is an exact entry.
     Hosts,
-    /// One domain per line.
+    /// One domain per line; each domain is an exact entry.
     Domains,
-    /// Adblock rules; only exact `||domain^` rules are used.
+    /// Adblock rules; only plain `||domain^` rules are used, as suffix entries. Rules with any
+    /// `$` option (`$third-party`, `$important`, ...) are skipped: a DNS filter cannot honour them.
     Adblock,
 }
 
 /// Result of parsing a list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParseReport {
-    /// Normalized domains in input order (not deduplicated).
-    pub domains: Vec<String>,
+    /// Normalized domains with their match kind, in input order (not deduplicated).
+    pub domains: Vec<(String, MatchKind)>,
     /// Number of rejected items.
     pub skipped: usize,
 }
@@ -69,7 +71,7 @@ fn parse_hosts_line(line: &str, report: &mut ParseReport) {
             continue;
         }
         match normalize(token) {
-            Some(d) => report.domains.push(d),
+            Some(d) => report.domains.push((d, MatchKind::Exact)),
             None => report.skipped += 1,
         }
     }
@@ -81,7 +83,7 @@ fn parse_domains_line(line: &str, report: &mut ParseReport) {
         return;
     }
     match normalize(content) {
-        Some(d) => report.domains.push(d),
+        Some(d) => report.domains.push((d, MatchKind::Exact)),
         None => report.skipped += 1,
     }
 }
@@ -91,13 +93,16 @@ fn parse_adblock_line(line: &str, report: &mut ParseReport) {
     if content.is_empty() || content.starts_with('!') {
         return;
     }
-    let rule = content.strip_suffix("$third-party").unwrap_or(content);
-    let domain = rule
+    if content.contains('$') {
+        report.skipped += 1;
+        return;
+    }
+    let domain = content
         .strip_prefix("||")
         .and_then(|r| r.strip_suffix('^'))
         .and_then(normalize);
     match domain {
-        Some(d) => report.domains.push(d),
+        Some(d) => report.domains.push((d, MatchKind::Suffix)),
         None => report.skipped += 1,
     }
 }

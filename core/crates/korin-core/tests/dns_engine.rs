@@ -2,7 +2,7 @@
 use std::cell::{Cell, RefCell};
 
 use korin_core::dns::{BlockMode, Category, Decision, DnsEngine, Upstream};
-use korin_core::filter::DomainSet;
+use korin_core::filter::{DomainSet, MatchKind};
 
 #[path = "support/dns.rs"]
 mod dns_support;
@@ -43,8 +43,14 @@ impl Upstream for Fake {
     }
 }
 
+/// Suffix entries (adblock semantics).
 fn set(domains: &[&str]) -> DomainSet {
-    DomainSet::build(domains.iter().map(|s| s.to_string()))
+    DomainSet::build(domains.iter().map(|s| (s.to_string(), MatchKind::Suffix))).unwrap()
+}
+
+/// Exact entries (hosts semantics).
+fn exact(domains: &[&str]) -> DomainSet {
+    DomainSet::build(domains.iter().map(|s| (s.to_string(), MatchKind::Exact))).unwrap()
 }
 
 fn dns_of(resp: &[u8]) -> &[u8] {
@@ -257,6 +263,92 @@ fn ipv6_query_works() {
     let r = e.handle(&build_query_v6("fine.example.com", 28), &up);
     assert_eq!(r.decision, Decision::Allowed);
     assert_eq!(r.response.unwrap()[0] >> 4, 6);
+}
+
+#[test]
+fn suffix_allow_overrides_ads_on_subdomain() {
+    let mut e = engine();
+    e.set_list(Category::Ads, exact(&["x.ok.com"]));
+    e.set_allowlist(vec!["ok.com".to_string()]);
+    let r = e.handle(&build_query_v4("x.ok.com", 1), &Fake::ok());
+    assert_eq!(r.decision, Decision::AllowedByUser);
+}
+
+#[test]
+fn suffix_allow_does_not_override_more_specific_malware() {
+    let mut e = engine();
+    e.set_list(Category::Malware, exact(&["c2.example.com"]));
+    e.set_allowlist(vec!["example.com".to_string()]);
+    let up = Fake::ok();
+    let r = e.handle(&build_query_v4("c2.example.com", 1), &up);
+    assert_eq!(r.decision, Decision::Blocked(Category::Malware));
+    assert_eq!(up.calls.get(), 0);
+    // Other names under the allowed suffix stay allowed.
+    let r = e.handle(&build_query_v4("www.example.com", 1), &up);
+    assert_eq!(r.decision, Decision::AllowedByUser);
+}
+
+#[test]
+fn equally_specific_allow_overrides_malware() {
+    let mut e = engine();
+    e.set_list(Category::Malware, exact(&["c2.example.com"]));
+    e.set_allowlist(vec!["c2.example.com".to_string()]);
+    let up = Fake::ok();
+    let r = e.handle(&build_query_v4("c2.example.com", 1), &up);
+    assert_eq!(r.decision, Decision::AllowedByUser);
+    assert_eq!(up.calls.get(), 1);
+}
+
+#[test]
+fn more_specific_allow_overrides_phishing_suffix() {
+    let mut e = engine();
+    e.set_list(Category::Phishing, set(&["example.com"]));
+    e.set_allowlist(vec!["safe.example.com".to_string()]);
+    let up = Fake::ok();
+    assert_eq!(
+        e.handle(&build_query_v4("a.safe.example.com", 1), &up)
+            .decision,
+        Decision::AllowedByUser
+    );
+    assert_eq!(
+        e.handle(&build_query_v4("bad.example.com", 1), &up)
+            .decision,
+        Decision::Blocked(Category::Phishing)
+    );
+}
+
+#[test]
+fn overridden_malware_still_checks_deeper_phishing() {
+    let mut e = engine();
+    e.set_list(Category::Malware, set(&["example.com"]));
+    e.set_list(Category::Phishing, exact(&["login.a.example.com"]));
+    e.set_allowlist(vec!["a.example.com".to_string()]);
+    let up = Fake::ok();
+    assert_eq!(
+        e.handle(&build_query_v4("login.a.example.com", 1), &up)
+            .decision,
+        Decision::Blocked(Category::Phishing)
+    );
+    assert_eq!(
+        e.handle(&build_query_v4("x.a.example.com", 1), &up)
+            .decision,
+        Decision::AllowedByUser
+    );
+}
+
+#[test]
+fn hosts_entry_does_not_block_tenants() {
+    let mut e = engine();
+    e.set_list(Category::Malware, exact(&["github.io"]));
+    let up = Fake::ok();
+    assert_eq!(
+        e.handle(&build_query_v4("user.github.io", 1), &up).decision,
+        Decision::Allowed
+    );
+    assert_eq!(
+        e.handle(&build_query_v4("github.io", 1), &up).decision,
+        Decision::Blocked(Category::Malware)
+    );
 }
 
 #[test]

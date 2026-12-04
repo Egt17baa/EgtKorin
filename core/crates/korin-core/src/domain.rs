@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Domain name normalisation and hashing.
+//! Domain name normalisation and label iteration.
 
 /// Normalises a domain: ASCII lowercase, single trailing dot removed.
 /// Returns `None` if empty, longer than 253 bytes, has an empty or >63-byte
@@ -19,12 +19,15 @@ pub fn normalize(raw: &str) -> Option<String> {
     Some(d.to_string())
 }
 
-/// 64-bit FNV-1a hash.
-pub fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
+/// Yields `name` itself, then each proper parent with at least two labels, most specific first,
+/// each with its label count. For `a.b.example.com`: `(a.b.example.com, 4)`, `(b.example.com, 3)`,
+/// `(example.com, 2)`. `name` should be normalised (see [`normalize`]).
+pub fn name_and_parents(name: &str) -> impl Iterator<Item = (&str, usize)> {
+    let labels = name.bytes().filter(|&b| b == b'.').count() + 1;
+    let parents = name
+        .match_indices('.')
+        .zip(1..)
+        .filter_map(move |((dot, _), k)| Some((name.get(dot + 1..)?, labels - k)))
+        .take_while(|&(_, n)| n >= 2);
+    std::iter::once((name, labels)).chain(parents)
 }

@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! DNS decision engine: allowlist, category blocklists and upstream forwarding.
+//!
+//! Precedence: categories are checked in priority order (malware, phishing, trackers, ads). A
+//! user allowlist entry allows its name and all subdomains. It overrides a tracker or ad block
+//! whenever it matches, but a malware or phishing block only when the allowlist entry is at least
+//! as specific (has at least as many labels) as the blocking entry: allowing `example.com` does not
+//! unblock `c2.example.com` listed as malware, while allowing `c2.example.com` does.
+
+use std::collections::HashSet;
 
 use crate::dns::packet::{DnsQuery, parse_query};
 use crate::dns::response::{BlockMode, block_response, servfail_response, wrap_upstream};
+use crate::domain::{name_and_parents, normalize};
 use crate::filter::DomainSet;
 
 /// Blocklist category.
@@ -60,7 +69,9 @@ pub struct HandleResult {
 #[derive(Debug)]
 pub struct DnsEngine {
     sets: [DomainSet; 4],
-    allow: DomainSet,
+    /// Normalised user allowlist entries (suffix semantics). Kept as strings: the list is small,
+    /// local and must not be subject to hash collisions.
+    allow: HashSet<Box<str>>,
     mode: BlockMode,
 }
 
@@ -68,7 +79,7 @@ impl DnsEngine {
     pub fn new(mode: BlockMode) -> Self {
         DnsEngine {
             sets: Default::default(),
-            allow: DomainSet::default(),
+            allow: HashSet::new(),
             mode,
         }
     }
@@ -80,7 +91,45 @@ impl DnsEngine {
 
     /// Replaces the user allowlist; invalid entries are dropped.
     pub fn set_allowlist(&mut self, domains: Vec<String>) {
-        self.allow = DomainSet::build(domains);
+        self.allow = domains
+            .iter()
+            .filter_map(|d| normalize(d))
+            .map(String::into_boxed_str)
+            .collect();
+    }
+
+    /// Label count of the most specific allowlist entry equal to `name` or to a parent of it with at
+    /// least two labels.
+    fn allow_depth(&self, name: &str) -> Option<u8> {
+        if self.allow.is_empty() {
+            return None;
+        }
+        name_and_parents(name)
+            .find(|(p, _)| self.allow.contains(*p))
+            .map(|(_, n)| u8::try_from(n).unwrap_or(u8::MAX))
+    }
+
+    /// Decision for a normalised query name.
+    fn decide(&self, name: &str) -> Decision {
+        let allow = self.allow_depth(name);
+        for cat in PRIORITY {
+            let Some(block) = self.sets[idx(cat)].matches_normalized(name) else {
+                continue;
+            };
+            let overridden = match (allow, cat) {
+                (None, _) => false,
+                (Some(a), Category::Malware | Category::Phishing) => a >= block,
+                (Some(_), Category::Trackers | Category::Ads) => true,
+            };
+            if !overridden {
+                return Decision::Blocked(cat);
+            }
+        }
+        if allow.is_some() {
+            Decision::AllowedByUser
+        } else {
+            Decision::Allowed
+        }
     }
 
     /// Handles one raw IP packet carrying a DNS query.
@@ -92,28 +141,17 @@ impl DnsEngine {
                 domain: None,
             };
         };
-        let domain = Some(q.name.clone());
-        if self.allow.matches(&q.name) {
-            return HandleResult {
-                response: Some(forward(&q, upstream)),
-                decision: Decision::AllowedByUser,
-                domain,
-            };
-        }
-        if let Some(cat) = PRIORITY
-            .into_iter()
-            .find(|&c| self.sets[idx(c)].matches(&q.name))
-        {
-            return HandleResult {
-                response: Some(block_response(&q, self.mode)),
-                decision: Decision::Blocked(cat),
-                domain,
-            };
-        }
+        // `parse_query` yields a normalised name, so it is matched without re-normalising.
+        debug_assert_eq!(normalize(&q.name).as_deref(), Some(q.name.as_str()));
+        let decision = self.decide(&q.name);
+        let response = match decision {
+            Decision::Blocked(_) => block_response(&q, self.mode),
+            _ => forward(&q, upstream),
+        };
         HandleResult {
-            response: Some(forward(&q, upstream)),
-            decision: Decision::Allowed,
-            domain,
+            response: Some(response),
+            decision,
+            domain: Some(q.name),
         }
     }
 }

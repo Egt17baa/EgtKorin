@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `KFL1` domain set: sorted 64-bit hashes of domains, matched by suffix.
+//! `KFL2` domain set: sorted keyed 64-bit hashes of domains, each tagged as an exact or a suffix
+//! entry. The format is specified in `docs/formats.md`.
+//!
+//! Each entry is `v = (SipHash-2-4(key, name) & !1) | kind`, where `kind` is 1 for
+//! [`MatchKind::Suffix`] and 0 for [`MatchKind::Exact`]. The 128-bit key is drawn at random for every
+//! build and stored in the header, so a name submitted to a source list is fixed before the key
+//! exists and cannot be crafted to collide with another name.
 
-use crate::domain::{fnv1a64, normalize};
+use crate::domain::{name_and_parents, normalize};
+use crate::siphash::siphash24;
 
-const MAGIC: &[u8; 4] = b"KFL1";
-const VERSION: u16 = 1;
-const HEADER: usize = 12;
+const MAGIC: &[u8; 4] = b"KFL2";
+const VERSION: u16 = 2;
+/// magic(4) + version(2) + reserved(2) + count(4) + key(16) + max_labels(1) + reserved(7).
+const HEADER: usize = 36;
+const KEY_AT: usize = 12;
+const MAX_LABELS_AT: usize = 28;
 
-/// Errors when parsing a `KFL1` blob.
+/// Errors when building or parsing a `KFL2` set.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum FilterError {
     #[error("bad magic")]
@@ -20,66 +30,153 @@ pub enum FilterError {
     NotSorted,
     #[error("reserved header field is not zero")]
     ReservedNonZero,
+    #[error("max_labels is zero but the set has entries")]
+    MaxLabelsZero,
+    #[error("system random number generator failed")]
+    Rng,
 }
 
-/// Set of domain hashes (sorted, unique).
+/// How a list entry matches query names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MatchKind {
+    /// Only the name itself (hosts files and plain domain lists).
+    Exact,
+    /// The name and all its subdomains (adblock `||name^`).
+    Suffix,
+}
+
+impl MatchKind {
+    fn bit(self) -> u64 {
+        match self {
+            MatchKind::Exact => 0,
+            MatchKind::Suffix => 1,
+        }
+    }
+}
+
+/// Keyed set of domain entries (values sorted, unique).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DomainSet {
-    hashes: Vec<u64>,
+    key: [u8; 16],
+    /// Label count of the deepest entry; parents with more labels are never probed.
+    max_labels: u8,
+    values: Vec<u64>,
+}
+
+fn label_count(normalized: &str) -> usize {
+    normalized.bytes().filter(|&b| b == b'.').count() + 1
+}
+
+fn depth(labels: usize) -> u8 {
+    u8::try_from(labels).unwrap_or(u8::MAX)
 }
 
 impl DomainSet {
-    /// Normalises, drops invalid entries, sorts and deduplicates.
-    pub fn build(domains: impl IntoIterator<Item = String>) -> DomainSet {
-        let mut hashes: Vec<u64> = domains
-            .into_iter()
-            .filter_map(|d| normalize(&d))
-            .map(|d| fnv1a64(d.as_bytes()))
-            .collect();
-        hashes.sort_unstable();
-        hashes.dedup();
-        DomainSet { hashes }
+    /// Builds a set under a fresh random key from the operating system.
+    ///
+    /// Entries are normalised (invalid ones dropped), sorted and deduplicated. Fails only if the
+    /// system random number generator fails.
+    pub fn build(
+        entries: impl IntoIterator<Item = (String, MatchKind)>,
+    ) -> Result<DomainSet, FilterError> {
+        let mut key = [0u8; 16];
+        getrandom::fill(&mut key).map_err(|_| FilterError::Rng)?;
+        Ok(DomainSet::build_with_key(key, entries))
     }
 
-    /// Number of unique domains in the set.
+    /// Like [`DomainSet::build`] with a caller-chosen key. Only for deterministic tests and
+    /// fuzzing: a key known before the source lists are fixed defeats the collision protection.
+    pub fn build_with_key(
+        key: [u8; 16],
+        entries: impl IntoIterator<Item = (String, MatchKind)>,
+    ) -> DomainSet {
+        let mut max_labels = 0u8;
+        let mut values: Vec<u64> = entries
+            .into_iter()
+            .filter_map(|(raw, kind)| {
+                let name = normalize(&raw)?;
+                max_labels = max_labels.max(depth(label_count(&name)));
+                Some((siphash24(&key, name.as_bytes()) & !1) | kind.bit())
+            })
+            .collect();
+        values.sort_unstable();
+        values.dedup();
+        DomainSet {
+            key,
+            max_labels,
+            values,
+        }
+    }
+
+    /// Number of unique entries in the set (an exact and a suffix entry for the same name count
+    /// as two).
     pub fn len(&self) -> usize {
-        self.hashes.len()
+        self.values.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.hashes.is_empty()
+        self.values.is_empty()
     }
 
-    /// Serialises to the `KFL1` format (little-endian).
+    /// Number of `(exact, suffix)` entries.
+    pub fn kind_counts(&self) -> (usize, usize) {
+        let suffix = self.values.iter().filter(|&&v| v & 1 == 1).count();
+        (self.values.len() - suffix, suffix)
+    }
+
+    /// The hashing key stored in the header.
+    pub fn key(&self) -> [u8; 16] {
+        self.key
+    }
+
+    /// Label count of the deepest entry (0 for an empty set).
+    pub fn max_labels(&self) -> u8 {
+        self.max_labels
+    }
+
+    /// Serialises to the `KFL2` format (little-endian).
+    ///
+    /// # Panics
+    /// If the set holds more than `u32::MAX` entries (about 34 GB of input values).
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(HEADER + 8 * self.hashes.len());
+        let mut out = Vec::with_capacity(HEADER + 8 * self.values.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&VERSION.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         let count =
-            u32::try_from(self.hashes.len()).expect("KFL1 supports at most u32::MAX domains");
+            u32::try_from(self.values.len()).expect("KFL2 supports at most u32::MAX entries");
         out.extend_from_slice(&count.to_le_bytes());
-        for h in &self.hashes {
-            out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&self.key);
+        out.push(self.max_labels);
+        out.extend_from_slice(&[0u8; 7]);
+        for v in &self.values {
+            out.extend_from_slice(&v.to_le_bytes());
         }
         out
     }
 
-    /// Parses a `KFL1` blob: the reserved field must be zero, length must be exactly `12 + 8 * count` and
-    /// hashes strictly ascending.
+    /// Parses a `KFL2` blob. Rejects a bad magic or version, any non-zero reserved byte,
+    /// `max_labels == 0` with entries, a length other than exactly `36 + 8 * count`, and values
+    /// that are not strictly ascending.
     pub fn from_bytes(b: &[u8]) -> Result<DomainSet, FilterError> {
-        let header = b.get(..HEADER).ok_or(FilterError::Truncated)?;
-        if header.get(..4) != Some(MAGIC.as_slice()) {
+        let header: &[u8; HEADER] = b.first_chunk().ok_or(FilterError::Truncated)?;
+        if header[..4] != *MAGIC {
             return Err(FilterError::BadMagic);
         }
         let version = u16::from_le_bytes([header[4], header[5]]);
         if version != VERSION {
             return Err(FilterError::UnsupportedVersion(version));
         }
-        if header.get(6..8) != Some([0u8, 0].as_slice()) {
+        if header[6..8] != [0, 0] || header[MAX_LABELS_AT + 1..] != [0; 7] {
             return Err(FilterError::ReservedNonZero);
         }
         let count = u32::from_le_bytes([header[8], header[9], header[10], header[11]]) as usize;
+        let mut key = [0u8; 16];
+        key.copy_from_slice(&header[KEY_AT..MAX_LABELS_AT]);
+        let max_labels = header[MAX_LABELS_AT];
+        if max_labels == 0 && count > 0 {
+            return Err(FilterError::MaxLabelsZero);
+        }
         let expected = count
             .checked_mul(8)
             .and_then(|n| n.checked_add(HEADER))
@@ -87,30 +184,51 @@ impl DomainSet {
         if b.len() != expected {
             return Err(FilterError::Truncated);
         }
-        let hashes: Vec<u64> = b[HEADER..]
+        let values: Vec<u64> = b[HEADER..]
             .chunks_exact(8)
-            .map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+            .filter_map(|c| c.first_chunk::<8>().map(|c| u64::from_le_bytes(*c)))
             .collect();
-        if hashes.windows(2).any(|w| w[0] >= w[1]) {
+        if values.windows(2).any(|w| w[0] >= w[1]) {
             return Err(FilterError::NotSorted);
         }
-        Ok(DomainSet { hashes })
+        Ok(DomainSet {
+            key,
+            max_labels,
+            values,
+        })
     }
 
-    /// True if the normalised domain, or any suffix with at least two labels, is in the set.
+    fn contains(&self, v: u64) -> bool {
+        self.values.binary_search(&v).is_ok()
+    }
+
+    /// Normalises `domain` and reports whether any entry matches it.
     pub fn matches(&self, domain: &str) -> bool {
-        let Some(d) = normalize(domain) else {
-            return false;
-        };
-        let mut s = d.as_str();
-        loop {
-            if self.hashes.binary_search(&fnv1a64(s.as_bytes())).is_ok() {
-                return true;
+        normalize(domain).is_some_and(|d| self.matches_normalized(&d).is_some())
+    }
+
+    /// Matches an already normalised name `q` (see [`normalize`]) and returns the label count of
+    /// the most specific matching entry.
+    ///
+    /// `q` itself matches an exact or a suffix entry; each proper parent of `q` with at least two
+    /// labels and at most `max_labels` labels matches a suffix entry. Each candidate is hashed once.
+    /// A name that is not normalised gives an unspecified result (never a panic).
+    pub fn matches_normalized(&self, q: &str) -> Option<u8> {
+        if self.values.is_empty() {
+            return None;
+        }
+        let max = usize::from(self.max_labels);
+        for (i, (name, labels)) in name_and_parents(q).enumerate() {
+            let is_self = i == 0;
+            if !is_self && labels > max {
+                continue;
             }
-            match s.split_once('.') {
-                Some((_, rest)) if rest.contains('.') => s = rest,
-                _ => return false,
+            let h = siphash24(&self.key, name.as_bytes());
+            let hit = self.contains(h | 1) || (is_self && self.contains(h & !1));
+            if hit {
+                return Some(depth(labels));
             }
         }
+        None
     }
 }

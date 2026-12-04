@@ -28,11 +28,41 @@ fn compile_hosts_file() {
     assert!(res.status.success());
     assert_eq!(
         String::from_utf8_lossy(&res.stdout).trim(),
-        "domains=2 skipped=1"
+        "domains=2 exact=2 suffix=0 skipped=1"
     );
-    let set = DomainSet::from_bytes(&std::fs::read(&out).unwrap()).unwrap();
+    let bytes = std::fs::read(&out).unwrap();
+    assert_eq!(&bytes[..4], b"KFL2");
+    let set = DomainSet::from_bytes(&bytes).unwrap();
     assert!(set.matches("ads.a.com"));
     assert!(set.matches("t.b.com"));
+    assert!(!set.matches("x.ads.a.com"), "hosts entries are exact");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn compile_adblock_file() {
+    let dir = tmp("adblock");
+    let input = dir.join("rules.txt");
+    let out = dir.join("out.kfl");
+    std::fs::write(
+        &input,
+        "! title\n||ads.example^\n||t.example^$third-party\n@@||ok.example^\n",
+    )
+    .unwrap();
+    let res = korin()
+        .args(["lists", "compile", "--format", "adblock", "--out"])
+        .arg(&out)
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(res.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&res.stdout).trim(),
+        "domains=1 exact=0 suffix=1 skipped=2"
+    );
+    let set = DomainSet::from_bytes(&std::fs::read(&out).unwrap()).unwrap();
+    assert!(set.matches("x.ads.example"));
+    assert!(!set.matches("t.example"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

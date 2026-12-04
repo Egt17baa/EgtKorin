@@ -108,9 +108,13 @@ fn compile(args: &[String]) -> Result<String, String> {
         skipped += report.skipped;
         all.extend(report.domains);
     }
-    let set = DomainSet::build(all);
+    let set = DomainSet::build(all).map_err(|e| format!("cannot build domain set: {e}"))?;
     std::fs::write(out, set.to_bytes()).map_err(|e| format!("cannot write {out}: {e}"))?;
-    Ok(format!("domains={} skipped={skipped}", set.len()))
+    let (exact, suffix) = set.kind_counts();
+    Ok(format!(
+        "domains={} exact={exact} suffix={suffix} skipped={skipped}",
+        set.len()
+    ))
 }
 
 fn compile_hashes(args: &[String]) -> Result<String, String> {

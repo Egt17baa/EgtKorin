@@ -8,6 +8,7 @@ Third-party notices
 - thiserror (MIT OR Apache-2.0) - https://github.com/dtolnay/thiserror
 - sha2 (MIT OR Apache-2.0) - https://github.com/RustCrypto/hashes
 - hex (MIT OR Apache-2.0) - https://github.com/KokaKiwi/rust-hex
+- getrandom (MIT OR Apache-2.0) - https://github.com/rust-random/getrandom
 - ed25519-compact (MIT) - https://github.com/jedisct1/rust-ed25519-compact
 - serde (MIT OR Apache-2.0) - https://github.com/serde-rs/serde
 - serde_json (MIT OR Apache-2.0) - https://github.com/serde-rs/json
