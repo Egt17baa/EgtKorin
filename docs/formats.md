@@ -168,6 +168,12 @@ válido con `archive: "zip"`.
 con un salto de línea entre ellos, de modo que el último hash de un fichero no se pegue al primero
 del siguiente.
 
+`scripts/fetch_sources.py` descarga todas las fuentes en modo **todo o nada** (fallo seguro, por
+diseño): si una sola fuente no responde o devuelve algo inválido, no se deja ninguna descarga, la
+ejecución de `lists.yml` falla y ese día no se actualiza **ninguna** lista; los clientes conservan
+las anteriores. Una caída de varios días de una fuente congela así todas las listas (ver
+`docs/claves.md` §1.6).
+
 ## Compilación de listas
 
 ```
@@ -224,23 +230,34 @@ lecturas; sin token imprime el plan a partir de `--dir` con el estado previo vac
 se imprime ni aparece en los mensajes de error.
 
 Antes de tocar nada se valida `--dir`: `manifest.sig` de exactamente 64 bytes, y cada `file` del
-manifiesto debe ser un nombre simple (misma regla que arriba, sin rutas ni `.` inicial), existir y
-coincidir en `size` y `sha256`; si no, error 1. Solo se publican esos ficheros más `manifest.json` y
+manifiesto debe casar exactamente con `<kind>-<16 hex>.kfl|.khs` (`kind` uno de `ads`, `trackers`,
+`phishing`, `malware`, `hashes`; hex en minúsculas; sin rutas), existir y coincidir en `size` y
+`sha256`; si no, error 1. También debe poder leerse el fichero `--notice` (por defecto `NOTICE` del
+repositorio) y no estar vacío. Solo se publican esos ficheros más `manifest.json` y
 `manifest.sig`; los bytes subidos son los ya validados.
 
 Orden obligatorio:
 
-1. Crear la release si no existe.
+1. Crear la release si no existe. Sus notas dicen que las listas derivan de fuentes de terceros, cada
+   una con su licencia, y enlazan `NOTICE` y `docs/legal/fuentes-de-datos.md` en la rama `main` del
+   repositorio; si la release ya existe con otras notas, se actualizan.
 2. Subir cada fichero de lista que no exista ya con ese nombre (el nombre lleva su hash: nunca se
    sobrescribe un fichero). Un fichero ya presente solo se conserva si su `state` es `uploaded` y su
-   tamaño coincide; si no, se borra y se vuelve a subir. Si algo falla aquí, el manifiesto publicado no se toca.
+   tamaño coincide; si no, se borra y se vuelve a subir. Después se adjunta `NOTICE` como asset
+   `NOTICE.txt` (atribución para quien descargue solo la release); se sustituye solo si su contenido
+   cambia. Si algo falla aquí, el manifiesto publicado no se toca.
 3. Borrar `manifest.sig` antiguo y subir el nuevo; después borrar `manifest.json` antiguo y subir el
-   nuevo (firma primero). Un cliente que descargue entre medias obtiene firma y manifiesto que no
-   casan y conserva sus listas (fallo seguro).
+   nuevo (firma primero). Cada subida va justo después de su borrado, sin ninguna otra llamada en
+   medio, para que el hueco sea mínimo. Un cliente que descargue entre medias obtiene firma y
+   manifiesto que no casan y conserva sus listas (fallo seguro). Si la publicación se interrumpe en
+   este paso, la siguiente ejecución de `lists.yml` lo detecta (falta uno de los dos, o solo quedan
+   ficheros de lista) y construye sin `--previous`; si están los dos pero no verifican, falla y
+   remite a `docs/claves.md` §1.11 («Recuperación»).
 4. Borrar solo los ficheros que no referencia ni el manifiesto nuevo ni el anterior (el
    `manifest.json` que había en la release antes de publicar). Si no había manifiesto anterior, el
    conjunto previo es vacío; si no se puede leer, no se borra nada. Solo se borran ficheros con nombre
-   `<kind>-<16 hex>.kfl|.khs`; cualquier otro asset de la release se deja intacto. Los nombres
+   `<kind>-<16 hex>.kfl|.khs`; cualquier otro asset de la release (incluido `NOTICE.txt`) se deja
+   intacto. Los nombres
    duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
 
 Si una subida reintentada responde 422 (`already_exists`), se vuelve a listar y se da por buena si

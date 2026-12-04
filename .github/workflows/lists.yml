@@ -102,7 +102,7 @@ jobs:
       #   still check the signature and their own anti-rollback;
       # - both present: they must verify with lists.pub (or lists-previous.pub
       #   during a rotation), otherwise the job fails and points to the manual
-      #   recovery in docs/claves.md («Recuperación»). Published assets with no
+      #   recovery in docs/claves.md (§1.11 «Recuperación»). Published assets with no
       #   data/keys/lists.pub also fail: the state cannot be verified.
       - name: previous manifest
         env:
@@ -155,7 +155,7 @@ jobs:
             fi
           fi
           if [ "$ok" != true ]; then
-            echo "::error::the published manifest.json and manifest.sig do not verify with lists.pub or lists-previous.pub. Check for a key compromise, then follow docs/claves.md «Recuperación» (delete both assets from lists-current by hand and re-run)."
+            echo "::error::the published manifest.json and manifest.sig do not verify with lists.pub or lists-previous.pub. Check for a key compromise, then follow docs/claves.md §1.11 «Recuperación» (delete both assets from lists-current by hand and re-run)."
             exit 1
           fi
           echo "PREVIOUS=$prev/manifest.json" >> "$GITHUB_ENV"
@@ -302,6 +302,6 @@ jobs:
             if [ "${{ job.status }}" = success ]; then
               echo "- Result: published to the lists-current release"
             else
-              echo "- Result: publish failed (job status: ${{ job.status }}); the next run builds without --previous if the release was left incomplete; if it fails on the previous manifest, see docs/claves.md «Recuperación»"
+              echo "- Result: publish failed (job status: ${{ job.status }}); the next run builds without --previous if the release was left incomplete; if it fails on the previous manifest, see docs/claves.md §1.11 «Recuperación»"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

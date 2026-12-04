@@ -109,6 +109,25 @@ principal (`main`). Por tanto:
    que solo existe durante esa ejecución) y nunca publican. La ejecución programada diaria (04:41 UTC)
    publica cuando existen el secreto y la clave pública.
 
+El flujo tiene dos trabajos: `build` (permiso de solo lectura; único que recibe `LISTS_SIGNING_KEY`)
+compila, firma y verifica, y deja el directorio firmado como artefacto de la ejecución (3 días);
+`publish` (único con permiso de escritura, sin ningún secreto) descarga ese artefacto, vuelve a
+verificar la firma con `data/keys/lists.pub` y lo publica.
+
+Dos comportamientos que conviene conocer:
+
+- **GitHub desactiva los flujos programados tras 60 días sin actividad en el repositorio** (en
+  repositorios públicos; cuenta como actividad, p. ej., un commit). No llega ningún correo de fallo:
+  las listas simplemente dejan de actualizarse. Para reactivarlo: **Actions → lists → Enable
+  workflow** (aparece un aviso en esa página cuando está desactivado), y después **Run workflow**
+  para publicar sin esperar a la siguiente ejecución. Revise la fecha de la release `lists-current`
+  de vez en cuando. (Plan 3: la app mostrará la antigüedad de las listas y avisará cuando estén
+  desfasadas.)
+- **Una sola fuente inaccesible bloquea la actualización de todas las listas ese día.** La descarga
+  es de todo o nada (fallo seguro, por diseño): si una fuente falla, la ejecución falla, no se
+  publica nada y los clientes conservan las listas anteriores. Si una fuente cae varios días, todas
+  las listas se quedan congeladas hasta que vuelva (la única señal es la ejecución fallida).
+
 ### 1.7 Verificar una release a mano
 
 Cualquiera puede comprobar lo publicado, sin confiar en GitHub ni en el flujo:
@@ -165,9 +184,9 @@ Si sospecha que la clave se ha filtrado (equipo infectado, copia perdida, secret
 3. Genere una clave nueva en un equipo limpio.
 4. Publique una app que **revoque** la clave comprometida y acepte la nueva.
 5. **No conserve la clave comprometida como `lists-previous.pub`**: el flujo daría por bueno un
-   manifiesto firmado por quien tenga la clave robada. Use en su lugar la recuperación de «estado
-   desconocido»: borre a mano los ficheros de la release `lists-current` (en la web de GitHub,
-   Releases → editar → quitar los *assets*), ponga la clave nueva en `data/keys/lists.pub` y el
+   manifiesto firmado por quien tenga la clave robada. Haga en su lugar una recuperación como la
+   del apartado 1.11, pero completa: borre a mano todos los ficheros de la release `lists-current`
+   (en la web de GitHub, Releases → editar → quitar los *assets*), ponga la clave nueva en `data/keys/lists.pub` y el
    secreto nuevo, y ejecute el flujo. Sin manifiesto publicado el flujo lo trata como primera
    ejecución. **Riesgo:** esa primera ejecución no aplica `--previous` ni `--min-ratio`, así que no
    detecta una lista que haya perdido entradas por error; revise el resultado con cuidado antes de
@@ -189,6 +208,32 @@ La instantánea de listas que lleve la APK de fábrica debe ser **un artefacto d
 de `lists-current`** (con el procedimiento del apartado 1.7), nunca generada durante la compilación
 de la app. Motivo: KFL2 usa una clave SipHash aleatoria en cada compilación, así que generarla en el
 build rompería la reproducibilidad de la APK.
+
+### 1.11 Recuperación de una publicación interrumpida
+
+La publicación sustituye `manifest.sig` y después `manifest.json`, cada uno subido justo después de
+borrar el anterior. Si se interrumpe en ese hueco (error de red o de GitHub), la release queda a
+medias. Los clientes no corren peligro: una firma que no casa con el manifiesto se rechaza y
+conservan sus listas.
+
+- **Falta uno de los dos** (`manifest.json` o `manifest.sig`), **o no queda ninguno pero sí ficheros
+  de lista**: la siguiente ejecución lo detecta sola, muestra el aviso «estado incompleto de una
+  publicación interrumpida; se construye sin --previous» y continúa. No hace falta hacer nada; esa
+  ejecución no aplica `--previous` ni `--min-ratio` (los clientes siguen comprobando la firma y su
+  propio anti-retroceso).
+- **Están los dos pero no verifican** ni con `lists.pub` ni con `lists-previous.pub` (p. ej. firma
+  nueva junto al manifiesto viejo): el trabajo `build` falla en el paso `previous manifest` y remite
+  aquí. Pasos:
+  1. **Descarte primero un compromiso de la clave**: si los ficheros no los publicó el flujo, o hay
+     algo que no reconoce en la release, en los registros de Actions o en los colaboradores, siga el
+     apartado 1.9 y no este.
+  2. Borre a mano `manifest.json` y `manifest.sig` de la release `lists-current` (en la web:
+     Releases → `lists-current` → editar → quitar esos dos *assets*; o
+     `gh release delete-asset lists-current manifest.json --repo Egt17baa/EgtKorin` y lo mismo con
+     `manifest.sig`). Deje los ficheros de lista.
+  3. Vuelva a ejecutar el flujo (**Actions → lists → Run workflow**). Encontrará solo ficheros de
+     lista, avisará del estado incompleto y publicará sin `--previous` ni `--min-ratio`; revise el
+     resultado (apartado 1.7) antes de fiarse de él.
 
 ## 2. Clave de firma de la APK
 
@@ -241,7 +286,9 @@ En **Settings → Secrets and variables → Actions → New repository secret** 
 
 Alternativa sin portapapeles: `gh secret set APK_KEYSTORE < egtkorin-release.p12.b64` (y lo mismo con
 los demás, p. ej. `gh secret set APK_KEY_ALIAS --body egtkorin`; las contraseñas se pueden dar por
-entrada estándar desde el gestor de contraseñas). Después borre el `.b64` del equipo.
+entrada estándar desde el gestor de contraseñas). En PowerShell, que no tiene `<`:
+`Get-Content -Raw egtkorin-release.p12.b64 | gh secret set APK_KEYSTORE`. Después borre el `.b64` del
+equipo.
 
 ### 2.3 Huella pública y copias de respaldo
 
@@ -274,9 +321,11 @@ apksigner sign --ks egtkorin-release.p12 --next-signer --ks egtkorin-release-2.p
 Limitaciones que debe conocer:
 
 - La rotación v3 solo se aplica en Android 9 (API 28) o superior; por defecto, la clave rotada se
-  usa en el bloque v3.1 de Android 13 (API 33) o superior, de ahí `--rotation-min-sdk-version 28`. En
-  versiones anteriores Android no entiende el lineage y la actualización no funciona: hay que
-  desinstalar e instalar.
+  usa en el bloque v3.1 de Android 13 (API 33) o superior, de ahí `--rotation-min-sdk-version 28`.
+  Con `--next-signer` y `--lineage`, los bloques v1/v2 se firman con la clave **antigua**, así que
+  los dispositivos anteriores a Android 9 (la app admite desde la API 26) siguen actualizando con el
+  certificado antiguo, sin desinstalar: simplemente no ven la rotación. Por eso, en ellos la clave
+  antigua sigue siendo la que cuenta y debe seguir guardándose con el mismo cuidado.
 - La rotación **no protege** a quienes sigan confiando solo en un certificado antiguo filtrado: quien
   tenga la clave robada puede firmar una APK maliciosa con ella y esos usuarios la verían como una
   actualización legítima hasta que pasen a la APK con el lineage. Rotar es útil para sustituir una
@@ -309,5 +358,9 @@ Acciones que solo usted puede hacer:
 - [ ] Crear el secreto `LISTS_SIGNING_KEY` (1.3) y subir `data/keys/lists.pub` (1.5).
 - [ ] Fusionar en `main`, ejecutar **Actions → lists → Run workflow**, verificar la release (1.6, 1.7) y
       solo entonces borrar `lists.key` del equipo (1.4).
+- [ ] De vez en cuando, comprobar que el flujo `lists` sigue activo y que `lists-current` es reciente:
+      GitHub desactiva los flujos programados tras 60 días sin actividad en el repositorio
+      (reactivar en **Actions → lists → Enable workflow**), y una sola fuente caída detiene la
+      actualización de todas las listas (1.6). Si una ejecución remite a «Recuperación», ver 1.11.
 - [ ] Generar el keystore de la APK (2.1), crear los cuatro secretos `APK_*` (2.2), dos copias
       cifradas fuera de línea, y publicar la huella en el README (2.3).
