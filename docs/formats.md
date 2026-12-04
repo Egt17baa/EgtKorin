@@ -144,7 +144,8 @@ línea, `#` comentarios) se aplica después de todas las fuentes.
    "legal":"docs/legal/fuentes-de-datos.md#cert-polska"}]}
 ```
 
-Campos desconocidos o ausentes: error. Todos son obligatorios.
+Campos desconocidos o ausentes: error. Todos son obligatorios salvo `members`, que es opcional y solo
+válido con `archive: "zip"`.
 
 | Campo       | Valores                                                                                  |
 |-------------|------------------------------------------------------------------------------------------|
@@ -154,12 +155,15 @@ Campos desconocidos o ausentes: error. Todos son obligatorios.
 | `format`    | `hosts`, `domains`, `adblock`, `hashes`                                                  |
 | `url`       | solo `https://`                                                                          |
 | `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
+| `members`   | opcional, solo con `archive: "zip"`: patrón *glob* no vacío donde `*` atraviesa `/` (semántica `fnmatch`, p. ej. `*/samples.sha256`). Se extraen los miembros del zip que casan, se ordenan por nombre y se unen con un salto de línea entre ellos |
 | `auth`      | solo `null`: ninguna fuente puede requerir clave (abuse.ch queda fuera, no hay ruta de autenticación) |
 | `max_bytes` | entero positivo, tope de descarga                                                        |
 | `name`      | nombre mostrado en el manifiesto, tal como lo fija el dictamen legal                     |
 | `license`   | identificador SPDX (o `LicenseRef-...`)                                                  |
 | `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
 
-`hashes` es un `kind` válido, pero hoy no hay ninguna fuente de hashes aprobada: `sources.json` no
-tiene entrada `hashes` y la lista de hashes contiene solo lo propio. Se añadirá una entrada cuando el
-usuario apruebe una fuente.
+`hashes` es un `kind` de fuente con `format: "hashes"`; hoy hay una fuente aprobada,
+`eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es
+`malware-ioc-master/`, por eso el `*` debe atravesar `/`). Los miembros se unen en orden de nombre
+con un salto de línea entre ellos, de modo que el último hash de un fichero no se pegue al primero
+del siguiente.

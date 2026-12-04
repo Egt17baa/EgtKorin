@@ -9,9 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 FIELDS = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
+OPTIONAL = {"members"}
 KINDS = {"ads", "trackers", "phishing", "malware", "hashes"}
 FORMATS = {"hosts", "domains", "adblock", "hashes"}
 APPROVED = {
+    "eset-malware-ioc",
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
     "perflyst-android-tracking", "perflyst-session-replay", "cert-polska",
     "shadowwhisperer-malware",
@@ -26,6 +28,28 @@ def domains(path):
         if line:
             out.append((n, line))
     return out
+
+
+def legal_tables():
+    """Rows of the approved-sources table (section 5) and the names of table 2, by id."""
+    rows, names = {}, {}
+    for line in LEGAL.read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        m = re.match(r"^`([a-z0-9-]+)`$", cells[0]) if len(cells) == 7 else None
+        if m:
+            archive = re.match(r"^(null|zip)(?: \(`members: \"(.*)\"`\))?$", cells[3])
+            if archive is None:  # table header
+                continue
+            rows[m.group(1)] = {
+                "kind": cells[1], "format": cells[2],
+                "archive": None if archive.group(1) == "null" else "zip",
+                "members": archive.group(2), "license": cells[5],
+                "url": cells[6].strip("`"),
+            }
+        m = re.match(r"^\[`([a-z0-9-]+)`\]\(#", cells[0]) if len(cells) >= 8 else None
+        if m:
+            names[m.group(1)] = cells[1]
+    return rows, names
 
 
 def legal_anchors():
@@ -51,7 +75,10 @@ class SourcesJson(unittest.TestCase):
         anchors = legal_anchors()
         for s in self.doc["sources"]:
             sid = s.get("id")
-            self.assertEqual(set(s), FIELDS, sid)
+            self.assertTrue(FIELDS <= set(s) <= FIELDS | OPTIONAL, sid)
+            if "members" in s:
+                self.assertEqual(s["archive"], "zip", sid)
+                self.assertTrue(isinstance(s["members"], str) and s["members"], sid)
             self.assertRegex(sid, r"^[a-z0-9-]{1,32}$")
             self.assertIn(s["kind"], KINDS, sid)
             self.assertIn(s["format"], FORMATS, sid)
@@ -66,13 +93,24 @@ class SourcesJson(unittest.TestCase):
             self.assertTrue(s["legal"].startswith(prefix), sid)
             self.assertIn(s["legal"][len(prefix):], anchors, sid)
 
+    def test_matches_legal_document(self):
+        rows, names = legal_tables()
+        self.assertEqual(set(rows), APPROVED)
+        for s in self.doc["sources"]:
+            sid = s["id"]
+            want = rows[sid]
+            for k in ("kind", "format", "url", "archive", "license"):
+                self.assertEqual(s[k], want[k], f"{sid}.{k}")
+            self.assertEqual(s.get("members"), want["members"], f"{sid}.members")
+            self.assertEqual(s["name"], names[sid], f"{sid}.name")
+            self.assertEqual(s["legal"], f"docs/legal/fuentes-de-datos.md#{sid}", sid)
+
     def test_ids_unique_and_approved(self):
         ids = [s["id"] for s in self.doc["sources"]]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(set(ids), APPROVED)
-
-    def test_no_hashes_source_yet(self):
-        self.assertFalse([s for s in self.doc["sources"] if s["kind"] == "hashes"])
+        urls = [s["url"] for s in self.doc["sources"]]
+        self.assertEqual(len(urls), len(set(urls)))
 
 
 class DomainFiles(unittest.TestCase):

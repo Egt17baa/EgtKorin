@@ -84,6 +84,19 @@
       "name": "ShadowWhisperer BlockLists (Malware)",
       "license": "Unlicense",
       "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-malware"
+    },
+    {
+      "id": "eset-malware-ioc",
+      "kind": "hashes",
+      "format": "hashes",
+      "url": "https://github.com/eset/malware-ioc/archive/refs/heads/master.zip",
+      "archive": "zip",
+      "members": "*/samples.sha256",
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "ESET malware-ioc",
+      "license": "BSD-2-Clause",
+      "legal": "docs/legal/fuentes-de-datos.md#eset-malware-ioc"
     }
   ]
 }
