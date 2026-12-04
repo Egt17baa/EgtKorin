@@ -78,7 +78,7 @@ impl ListEntry {
 }
 
 /// Category of a list.
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum ListKind {
     /// Advertising domains.

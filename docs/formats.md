@@ -153,11 +153,11 @@ válido con `archive: "zip"`.
 | `id`        | `[a-z0-9-]{1,32}`, único                                                                 |
 | `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes`                                       |
 | `format`    | `hosts`, `domains`, `adblock`, `hashes`                                                  |
-| `url`       | solo `https://`                                                                          |
+| `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control |
 | `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
 | `members`   | opcional, solo con `archive: "zip"`: patrón *glob* no vacío donde `*` atraviesa `/` (semántica `fnmatch`, p. ej. `*/samples.sha256`). Se extraen los miembros del zip que casan, se ordenan por nombre y se unen con un salto de línea entre ellos |
 | `auth`      | solo `null`: ninguna fuente puede requerir clave (abuse.ch queda fuera, no hay ruta de autenticación) |
-| `max_bytes` | entero positivo, tope de descarga                                                        |
+| `max_bytes` | entero positivo: tope de la descarga **y** del texto ya descomprimido (miembros del zip unidos); el descargador aplica ambos y `korin lists build` rechaza un fichero descargado mayor |
 | `name`      | nombre mostrado en el manifiesto, tal como lo fija el dictamen legal                     |
 | `license`   | identificador SPDX (o `LicenseRef-...`)                                                  |
 | `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
@@ -178,7 +178,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
 
 - **Entradas.** Cada fuente de `sources.json` se lee de `<downloads>/<id>`, un único fichero de texto
   ya descomprimido por el descargador (que une los miembros de un zip); un fichero mayor que su
-  `max_bytes` es un error. Los bytes que no son UTF-8 se sustituyen y la línea afectada cuenta como
+  `max_bytes` es un error. Una fuente descargada que no aporta ninguna entrada válida (antes de
+  never-block; p. ej. una página de error HTML servida con 200) hace fallar la compilación con 2: no
+  se publica una lista que ha perdido una fuente en silencio. Las listas propias están exentas. Los bytes que no son UTF-8 se sustituyen y la línea afectada cuenta como
   `skipped`. Las listas propias son `<own>/<kind>.txt` en formato `domains` (solo para `ads`,
   `trackers`, `phishing` y `malware`) y se añaden con `name: "EgtKorin"`, `license: "Apache-2.0"` y
   `url: https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/<kind>.txt`.
@@ -194,7 +196,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   aplica a `hashes`.
 - **Hashes.** `parse_hash_lines` (KHS1, arriba); el SHA-256 del fichero vacío se descarta y cuenta
   en `skipped`.
-- **Salida.** Se calcula todo en memoria y se comprueba antes de escribir: si falla una comprobación,
+- **Salida.** `--out` no debe existir (se crea, con sus padres) o debe ser un directorio vacío; si no,
+  error 1 sin tocar nada, así nunca se sobrescribe ni se borra nada ni quedan listas viejas junto a
+  las nuevas. Se calcula todo en memoria y se comprueba antes de escribir: si falla una comprobación,
   `<out>` no se toca. Cada fichero se escribe de forma atómica (temporal y `rename`); primero las
   listas y al final `manifest.json` (JSON con sangría y salto de línea final). Por lista se imprime
   `<id> entries=<n> skipped=<m> removed_never_block=<r> bytes=<b>` (entradas únicas; `removed_never_block`
@@ -207,5 +211,5 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (`--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `sources.json` inválido (campo desconocido o ausente, `url` no `https://`, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido…), descarga ausente o demasiado grande, never-block inválido, `--previous` ilegible o inválido. |
-| 2 | Comprobación de seguridad: una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido…), descarga ausente o demasiado grande, never-block inválido, `--previous` ilegible o inválido. |
+| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida (el mensaje nombra su `id`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |

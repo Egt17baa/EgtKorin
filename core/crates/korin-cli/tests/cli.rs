@@ -706,7 +706,10 @@ impl BuildFixture {
             .unwrap()
     }
 
+    /// Runs a build into a fresh (empty) `out` directory.
     fn run(&self, extra: &[&str]) -> std::process::Output {
+        let _ = std::fs::remove_dir_all(self.out());
+        std::fs::create_dir_all(self.out()).unwrap();
         let mut args = vec!["--generated-at", GEN_AT];
         args.extend_from_slice(extra);
         self.run_into(&self.out(), &args)
@@ -921,9 +924,11 @@ fn hashes_from_plain_and_csv_lines() {
 
 #[test]
 fn empty_list_fails_with_2() {
+    // An own list with no entries is still an input for its kind (a broken
+    // downloaded source fails earlier, see source_with_no_valid_entries_fails_with_2).
     let mut f = BuildFixture::new("empty");
-    f.source("dl", "ads", "domains", "# nothing\nnot a domain\n")
-        .source("t", "trackers", "domains", "t.example\n");
+    f.source("t", "trackers", "domains", "t.example\n");
+    f.own("ads", "# nothing\nnot a domain\n");
     let res = f.run(&[]);
     assert_eq!(res.status.code(), Some(2), "{res:?}");
     assert!(String::from_utf8_lossy(&res.stderr).contains("ads"));
@@ -1239,4 +1244,137 @@ fn real_data_files_are_accepted() {
     let m = f.manifest();
     assert!(m.lists[0].sources.iter().any(|s| s.name == "EgtKorin"));
     assert!(m.lists[0].sources.iter().any(|s| s.license == "Unlicense"));
+}
+
+#[test]
+fn source_with_no_valid_entries_fails_with_2() {
+    let mut f = BuildFixture::new("dead-source");
+    f.source("good", "ads", "domains", "a.example\nb.example\n")
+        .source("dead", "ads", "domains", "<html>\n<body>error</body>\n");
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("dead"));
+    assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 0);
+
+    // A source whose only entries are later removed by never-block is not "dead".
+    let mut f = BuildFixture::new("nb-source");
+    f.source("good", "ads", "domains", "a.example\n").source(
+        "prot",
+        "ads",
+        "domains",
+        "www.example.com\n",
+    );
+    f.never_block("www.example.com\n");
+    assert_ok(&f.run(&[]));
+
+    // An empty own list does not fail the build.
+    let mut f = BuildFixture::new("empty-own");
+    f.source("good", "ads", "domains", "a.example\n");
+    f.own("ads", "# nothing yet\n");
+    assert_ok(&f.run(&[]));
+}
+
+#[test]
+fn hash_source_with_no_valid_entries_fails_with_2() {
+    let mut f = BuildFixture::new("dead-hashes");
+    f.source(
+        "good",
+        "hashes",
+        "hashes",
+        &format!("{}\n", "a1".repeat(32)),
+    )
+    .source("dead", "hashes", "hashes", "not a hash\n");
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("dead"));
+}
+
+#[test]
+fn build_without_any_list_fails_with_2() {
+    let f = BuildFixture::new("no-lists");
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 0);
+}
+
+#[test]
+fn malformed_urls_rejected_with_1() {
+    for (i, url) in [
+        "https://",
+        "https:///path",
+        "https:// x",
+        "https://a b/c",
+        "https://user@lists.example/a.txt",
+        "https://user:pw@lists.example/a.txt",
+        "https://lists.example/a\u{7}.txt",
+        "https://lists.example/a.txt\n",
+        "HTTPS://lists.example/a.txt",
+        "ftp://lists.example/a.txt",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            build_with_edited_source(&format!("url-{i}"), |s| s["url"] = serde_json::json!(url)),
+            Some(1),
+            "{url:?}"
+        );
+    }
+    for (i, url) in [
+        "https://lists.example",
+        "https://lists.example:8443/a.txt?x=1#y",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            build_with_edited_source(&format!("url-ok-{i}"), |s| s["url"] =
+                serde_json::json!(url)),
+            Some(0),
+            "{url:?}"
+        );
+    }
+}
+
+#[test]
+fn option_value_starting_with_dashes_is_a_usage_error() {
+    let mut f = BuildFixture::new("dash-value");
+    f.source("dl", "ads", "domains", "a.example\n");
+    f.write_sources();
+    let res = korin()
+        .args(["lists", "build", "--sources", "--downloads"])
+        .arg(f.dir.join("downloads"))
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&res.stderr).contains("--sources needs a value"),
+        "{res:?}"
+    );
+}
+
+#[test]
+fn out_must_be_missing_or_empty() {
+    let mut f = BuildFixture::new("out-check");
+    f.source("dl", "ads", "domains", "a.example\n");
+    let args = ["--generated-at", GEN_AT];
+
+    // Non-empty directory: refused, existing content untouched.
+    let stale = f.out().join("ads-0000000000000000.kfl");
+    std::fs::write(&stale, b"old").unwrap();
+    let res = f.run_into(&f.out(), &args);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert_eq!(std::fs::read(&stale).unwrap(), b"old");
+    assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 1);
+
+    // A regular file: refused.
+    let file = f.dir.join("not-a-dir");
+    std::fs::write(&file, b"x").unwrap();
+    assert_eq!(f.run_into(&file, &args).status.code(), Some(1));
+
+    // Missing (created, including parents) and empty directories are accepted.
+    assert_ok(&f.run_into(&f.dir.join("new/nested"), &args));
+    let empty = f.dir.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    assert_ok(&f.run_into(&empty, &args));
 }

@@ -114,8 +114,10 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
             .iter()
             .position(|n| n == arg)
             .ok_or_else(|| usage(format!("unexpected argument: {arg}")))?;
+        // A value that looks like an option means the real value is missing.
         let v = it
             .next()
+            .filter(|v| !v.starts_with("--"))
             .ok_or_else(|| usage(format!("{arg} needs a value")))?;
         if let Some(slot) = vals.get_mut(i)
             && slot.replace(v).is_some()
@@ -167,47 +169,27 @@ fn manifest_at(generated_at: &str) -> Manifest {
 // ---------------------------------------------------------------------------
 
 /// Kinds in their fixed manifest order.
-const KINDS: [Kind; 5] = [
-    Kind::Ads,
-    Kind::Trackers,
-    Kind::Phishing,
-    Kind::Malware,
-    Kind::Hashes,
+const KINDS: [ListKind; 5] = [
+    ListKind::Ads,
+    ListKind::Trackers,
+    ListKind::Phishing,
+    ListKind::Malware,
+    ListKind::Hashes,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Kind {
-    Ads,
-    Trackers,
-    Phishing,
-    Malware,
-    Hashes,
+/// The `kind` string of `sources.json` and the manifest (`id` = kind).
+fn kind_name(kind: ListKind) -> &'static str {
+    match kind {
+        ListKind::Ads => "ads",
+        ListKind::Trackers => "trackers",
+        ListKind::Phishing => "phishing",
+        ListKind::Malware => "malware",
+        ListKind::Hashes => "hashes",
+    }
 }
 
-impl Kind {
-    fn parse(s: &str) -> Option<Kind> {
-        KINDS.into_iter().find(|k| k.as_str() == s)
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Kind::Ads => "ads",
-            Kind::Trackers => "trackers",
-            Kind::Phishing => "phishing",
-            Kind::Malware => "malware",
-            Kind::Hashes => "hashes",
-        }
-    }
-
-    fn list_kind(self) -> ListKind {
-        match self {
-            Kind::Ads => ListKind::Ads,
-            Kind::Trackers => ListKind::Trackers,
-            Kind::Phishing => ListKind::Phishing,
-            Kind::Malware => ListKind::Malware,
-            Kind::Hashes => ListKind::Hashes,
-        }
-    }
+fn parse_kind(s: &str) -> Option<ListKind> {
+    KINDS.into_iter().find(|k| kind_name(*k) == s)
 }
 
 /// Format of a source file.
@@ -228,7 +210,7 @@ struct SourcesFile {
 #[derive(Debug)]
 struct SourceSpec {
     id: String,
-    kind: Kind,
+    kind: ListKind,
     format: SourceFormat,
     url: String,
     max_bytes: u64,
@@ -282,6 +264,20 @@ fn non_empty_str<'a>(
     }
 }
 
+/// `https://` (lower case), a non-empty authority without userinfo, and no
+/// whitespace or control character anywhere. The fetcher does the real
+/// request; this only rejects obviously malformed configuration.
+fn valid_https_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.split(':').next().unwrap_or_default();
+    !host.is_empty()
+        && !authority.contains('@')
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 fn parse_sources(bytes: &[u8]) -> Result<SourcesFile, String> {
     let doc: Value = serde_json::from_slice(bytes).map_err(|e| format!("invalid JSON: {e}"))?;
     let obj = doc.as_object().ok_or("top level must be an object")?;
@@ -321,7 +317,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     let what = format!("source {id:?}");
 
     let kind_s = non_empty_str(obj, "kind", &what)?;
-    let kind = Kind::parse(kind_s).ok_or(format!("{what}: unknown kind {kind_s:?}"))?;
+    let kind = parse_kind(kind_s).ok_or(format!("{what}: unknown kind {kind_s:?}"))?;
     let format = match non_empty_str(obj, "format", &what)? {
         "hosts" => SourceFormat::Domains(ListFormat::Hosts),
         "domains" => SourceFormat::Domains(ListFormat::Domains),
@@ -329,15 +325,17 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         "hashes" => SourceFormat::Hashes,
         other => return Err(format!("{what}: unknown format {other:?}")),
     };
-    if (kind == Kind::Hashes) != (format == SourceFormat::Hashes) {
+    if (kind == ListKind::Hashes) != (format == SourceFormat::Hashes) {
         return Err(format!(
             "{what}: kind \"hashes\" requires format \"hashes\" and vice versa"
         ));
     }
 
     let url = non_empty_str(obj, "url", &what)?;
-    if url.len() <= "https://".len() || !url.starts_with("https://") {
-        return Err(format!("{what}: url must start with https://"));
+    if !valid_https_url(url) {
+        return Err(format!(
+            "{what}: url must be https://<host>[...] without userinfo, spaces or control characters"
+        ));
     }
 
     let zip = match obj.get("archive") {
@@ -444,22 +442,34 @@ fn collect_inputs(
     sources: &SourcesFile,
     downloads: &Path,
     own: &Path,
-) -> Result<HashMap<Kind, KindInput>, BuildError> {
-    let mut by_kind: HashMap<Kind, KindInput> = HashMap::new();
+) -> Result<HashMap<ListKind, KindInput>, BuildError> {
+    let mut by_kind: HashMap<ListKind, KindInput> = HashMap::new();
     for s in &sources.sources {
         let text = read_text(&downloads.join(&s.id), s.max_bytes)?;
         let acc = by_kind.entry(s.kind).or_default();
-        match s.format {
+        // A downloaded source with no valid entry is broken upstream (format
+        // change, error page, truncation): never publish without it silently.
+        let valid = match s.format {
             SourceFormat::Domains(f) => {
                 let r = parse_list(&text, f);
                 acc.skipped += r.skipped;
+                let n = r.domains.len();
                 acc.domains.extend(r.domains);
+                n
             }
             SourceFormat::Hashes => {
                 let (h, skipped) = parse_hash_lines(&text);
                 acc.skipped += skipped;
+                let n = h.len();
                 acc.hashes.extend(h);
+                n
             }
+        };
+        if valid == 0 {
+            return Err(BuildError::Safety(format!(
+                "source {} has no valid entries: refusing to publish without it",
+                s.id
+            )));
         }
         acc.sources.push(SourceInfo {
             name: s.name.clone(),
@@ -470,8 +480,8 @@ fn collect_inputs(
     if !own.is_dir() {
         return Err(input(format!("--own {} is not a directory", own.display())));
     }
-    for kind in KINDS.into_iter().filter(|k| *k != Kind::Hashes) {
-        let file = format!("{}.txt", kind.as_str());
+    for kind in KINDS.into_iter().filter(|k| *k != ListKind::Hashes) {
+        let file = format!("{}.txt", kind_name(kind));
         let path = own.join(&file);
         if !path.is_file() {
             continue;
@@ -532,8 +542,12 @@ struct Built {
     entry: ListEntry,
 }
 
-fn finish(kind: Kind, input: KindInput, protected: &HashSet<String>) -> Result<Built, BuildError> {
-    let (bytes, entries, skipped, removed, ext) = if kind == Kind::Hashes {
+fn finish(
+    kind: ListKind,
+    input: KindInput,
+    protected: &HashSet<String>,
+) -> Result<Built, BuildError> {
+    let (bytes, entries, skipped, removed, ext) = if kind == ListKind::Hashes {
         let unique: HashSet<Sha256> = input.hashes.into_iter().collect();
         let set = HashSet256::build(unique.iter().copied());
         // The set drops the empty-file SHA-256; report it as skipped.
@@ -553,26 +567,26 @@ fn finish(kind: Kind, input: KindInput, protected: &HashSet<String>) -> Result<B
     if entries == 0 {
         return Err(BuildError::Safety(format!(
             "list {} is empty: refusing to publish it",
-            kind.as_str()
+            kind_name(kind)
         )));
     }
     let sha256 =
         hex::encode(sha256_reader(bytes.as_slice()).map_err(|e| input_err(kind, &e.to_string()))?);
     let file = format!(
         "{}-{}.{ext}",
-        kind.as_str(),
+        kind_name(kind),
         sha256.get(..16).unwrap_or_default()
     );
     let report = ListReport {
-        id: kind.as_str(),
+        id: kind_name(kind),
         entries,
         skipped,
         removed_never_block: removed,
         bytes: bytes.len(),
     };
     let entry = ListEntry {
-        id: kind.as_str().to_owned(),
-        kind: kind.list_kind(),
+        id: kind_name(kind).to_owned(),
+        kind,
         file: file.clone(),
         sha256,
         size: bytes.len() as u64,
@@ -586,8 +600,8 @@ fn finish(kind: Kind, input: KindInput, protected: &HashSet<String>) -> Result<B
     })
 }
 
-fn input_err(kind: Kind, e: &str) -> BuildError {
-    input(format!("cannot build list {}: {e}", kind.as_str()))
+fn input_err(kind: ListKind, e: &str) -> BuildError {
+    input(format!("cannot build list {}: {e}", kind_name(kind)))
 }
 
 /// Anti-rollback, missing-kind and shrinkage checks against the previously
@@ -632,9 +646,29 @@ fn check_previous(
     Ok(())
 }
 
+/// `--out` must not exist or be an empty directory: nothing is ever
+/// overwritten or deleted, and no stale list is left next to the new ones.
+fn check_out_dir(out: &Path) -> Result<(), BuildError> {
+    match std::fs::read_dir(out) {
+        Ok(mut entries) => match entries.next() {
+            None => Ok(()),
+            Some(_) => Err(input(format!(
+                "--out {} is not empty: use a new or empty directory",
+                out.display()
+            ))),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(input(format!(
+            "--out {} is not a usable directory: {e}",
+            out.display()
+        ))),
+    }
+}
+
 /// Runs `korin lists build` with the arguments after `lists build`.
 pub fn run(args: &[String]) -> Result<Vec<ListReport>, BuildError> {
     let a = parse_args(args)?;
+    check_out_dir(&a.out)?;
     let sources = parse_sources(&read_capped(&a.sources, LOCAL_MAX_BYTES)?)
         .map_err(|e| input(format!("{}: {e}", a.sources.display())))?;
     let protected = read_never_block(&a.never_block)?;
@@ -645,6 +679,11 @@ pub fn run(args: &[String]) -> Result<Vec<ListReport>, BuildError> {
         if let Some(i) = inputs.remove(&kind) {
             built.push(finish(kind, i, &protected)?);
         }
+    }
+    if built.is_empty() {
+        return Err(BuildError::Safety(
+            "no list has any input: refusing to publish an empty manifest".into(),
+        ));
     }
     if let Some(prev) = &a.previous {
         check_previous(prev, &a.generated_at, &built, a.min_ratio)?;
