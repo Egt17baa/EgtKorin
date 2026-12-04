@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "korin-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+korin-core = { path = "../crates/korin-core" }
+
+[workspace]
+
+[[bin]]
+name = "dns_parse"
+path = "fuzz_targets/dns_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns_engine"
+path = "fuzz_targets/dns_engine.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "list_parse"
+path = "fuzz_targets/list_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kfl_load"
+path = "fuzz_targets/kfl_load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "axml"
+path = "fuzz_targets/axml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dex"
+path = "fuzz_targets/dex.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zip_walk"
+path = "fuzz_targets/zip_walk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest_verify"
+path = "fuzz_targets/manifest_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hash_lines"
+path = "fuzz_targets/hash_lines.rs"
+test = false
+doc = false
+bench = false

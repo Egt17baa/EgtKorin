@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "korin-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "EgtKorin core library"
+
+[dependencies]
+thiserror = "2"
+sha2 = "0.10"
+hex = "0.4"
+getrandom = "0.4.3"
+ed25519-compact = "2.6.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# Exact pin: `nested_entry_bound` in src/scan/archive.rs mirrors zip 9.9.0's
+# end-record selection line by line. Before bumping, re-check that logic
+# against the new release's source.
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+proptest = "1"

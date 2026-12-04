@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+[workspace]
+resolver = "3"
+members = ["crates/korin-core", "crates/korin-cli"]
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.97"
+
+[profile.release]
+# Pinned on purpose. The Android app calls this library over JNI, and every
+# JNI entry point wraps its work in `std::panic::catch_unwind` so that a panic
+# becomes a Java exception instead of unwinding into the JVM (undefined
+# behaviour) or killing the app. With `panic = "abort"` (a common size
+# optimisation) `catch_unwind` catches nothing and every panic would crash
+# the whole process, including the VPN. Do not change this to "abort".
+# Note: allocation failure still aborts the process regardless of this setting.
+panic = "unwind"

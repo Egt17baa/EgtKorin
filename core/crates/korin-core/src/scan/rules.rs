@@ -1,0 +1,521 @@
+// SPDX-License-Identifier: Apache-2.0
+//! File rules and scan orchestration over untrusted bytes.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
+
+use serde::Serialize;
+
+use super::archive::{Entry, Limits, walk_zip};
+use super::axml::parse_axml;
+use super::dex::dex_type_names;
+use super::trackers::TrackerDb;
+use crate::hashset::{HashSet256, Sha256, sha256_reader};
+
+const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
+/// Maximum findings kept; reaching it marks the report incomplete.
+const MAX_FINDINGS: usize = 1000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub enum Finding {
+    KnownMalware {
+        path: String,
+        sha256: String,
+    },
+    DoubleExtension {
+        path: String,
+    },
+    OfficeMacro {
+        path: String,
+    },
+    EmbeddedApk {
+        path: String,
+    },
+    /// An ELF, or a PE with a valid `e_lfanew` -> `PE\0\0` header, inside a
+    /// container. In a top-level APK, PE files and `lib/<abi>/*.so` are not
+    /// reported.
+    EmbeddedExecutable {
+        path: String,
+    },
+    PdfJavaScript {
+        path: String,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub enum Verdict {
+    Clean,
+    Risk,
+    Malware,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ApkReport {
+    pub package: Option<String>,
+    pub permissions: Vec<String>,
+    pub trackers: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScanReport {
+    pub verdict: Verdict,
+    /// Lowercase hex SHA-256 of the whole file.
+    pub sha256: String,
+    pub findings: Vec<Finding>,
+    pub apk: Option<ApkReport>,
+    /// Part of the file was not analysed: a walk limit was hit, a DEX failed
+    /// to parse, the APK manifest was ambiguous, unreadable or named no
+    /// package, or the findings cap was reached. Never treat it as clean.
+    pub incomplete: bool,
+}
+
+pub struct ScanContext<'a> {
+    pub hashes: &'a HashSet256,
+    pub trackers: &'a TrackerDb,
+    pub limits: Limits,
+}
+
+const DOC_EXTS: &[&str] = &[
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "jpg", "jpeg", "png", "gif", "mp3", "mp4",
+    "txt", "zip",
+];
+const EXEC_EXTS: &[&str] = &[
+    "apk", "exe", "scr", "bat", "cmd", "com", "js", "vbs", "jar", "sh",
+];
+
+fn basename(path: &str) -> &str {
+    let after_bang = path.rsplit("!/").next().unwrap_or(path);
+    after_bang.rsplit('/').next().unwrap_or(after_bang)
+}
+
+fn has_double_extension(path: &str) -> bool {
+    let base = basename(path).to_ascii_lowercase();
+    let Some((rest, last)) = base.rsplit_once('.') else {
+        return false;
+    };
+    let Some((_, second)) = rest.rsplit_once('.') else {
+        return false;
+    };
+    DOC_EXTS.contains(&second) && EXEC_EXTS.contains(&last)
+}
+
+fn is_delim(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, b'/' | b'(' | b'<' | b'[' | b'>' | b']' | b')' | 0)
+}
+
+/// Positions where `needle` occurs in `hay`. Only positions holding the
+/// needle's first byte (`/` for every caller) are compared.
+fn find_all<'a>(hay: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    let first = needle.first().copied();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        let first = first?;
+        while i < hay.len() {
+            let at = i;
+            i += 1;
+            if hay[at] == first && hay[at..].starts_with(needle) {
+                return Some(at);
+            }
+        }
+        None
+    })
+}
+
+fn pdf_has_javascript(bytes: &[u8]) -> bool {
+    if !bytes.starts_with(b"%PDF-") {
+        return false;
+    }
+    if find_all(bytes, b"/JavaScript").next().is_some() {
+        return true;
+    }
+    find_all(bytes, b"/JS").any(|i| bytes.get(i + 3).is_none_or(|&b| is_delim(b)))
+}
+
+/// Executable formats recognised by their headers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExecKind {
+    Elf,
+    /// Windows PE (also .NET assemblies), which Android never executes.
+    Pe,
+}
+
+/// A PE file: the `MZ` DOS header whose `e_lfanew` (offset 0x3C) points, in
+/// bounds, at the `PE\0\0` signature. `MZ` alone also starts text and data.
+fn is_pe(b: &[u8]) -> bool {
+    if !b.starts_with(b"MZ") {
+        return false;
+    }
+    let Some(lfanew) = b
+        .get(0x3C..0x40)
+        .and_then(|s| <[u8; 4]>::try_from(s).ok())
+        .map(u32::from_le_bytes)
+        .and_then(|o| usize::try_from(o).ok())
+    else {
+        return false;
+    };
+    lfanew
+        .checked_add(4)
+        .and_then(|end| b.get(lfanew..end))
+        .is_some_and(|sig| sig == b"PE\0\0")
+}
+
+fn exec_kind(b: &[u8]) -> Option<ExecKind> {
+    if b.starts_with(b"\x7fELF") {
+        Some(ExecKind::Elf)
+    } else if is_pe(b) {
+        Some(ExecKind::Pe)
+    } else {
+        None
+    }
+}
+
+fn ends_with_ci(s: &str, suffix: &str) -> bool {
+    s.len() >= suffix.len()
+        && s.as_bytes()[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+}
+
+/// `lib/<abi>/<name>.so` directly under the top-level archive.
+fn is_native_lib(path: &str, name: &str) -> bool {
+    let Some(rest) = path.strip_prefix(name).and_then(|r| r.strip_prefix("!/")) else {
+        return false;
+    };
+    if rest.contains("!/") {
+        return false;
+    }
+    let mut segs = rest.split('/');
+    matches!(
+        (segs.next(), segs.next(), segs.next(), segs.next()),
+        (Some("lib"), Some(_), Some(file), None) if ends_with_ci(file, ".so")
+    )
+}
+
+fn is_classes_dex(path: &str, name: &str) -> bool {
+    let Some(rest) = path.strip_prefix(name).and_then(|r| r.strip_prefix("!/")) else {
+        return false;
+    };
+    if rest == "classes.dex" {
+        return true;
+    }
+    rest.strip_prefix("classes")
+        .and_then(|r| r.strip_suffix(".dex"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Findings in first-seen order, deduplicated in O(1) and capped.
+///
+/// `KnownMalware` has its own cap so that a flood of lesser findings can
+/// never hide a malware verdict.
+#[derive(Default)]
+struct Findings {
+    list: Vec<Finding>,
+    seen: HashSet<Finding>,
+    malware: usize,
+    capped: bool,
+}
+
+impl Findings {
+    fn push(&mut self, f: Finding) {
+        let is_malware = matches!(f, Finding::KnownMalware { .. });
+        let (count, cap) = if is_malware {
+            (self.malware, MAX_FINDINGS)
+        } else {
+            (self.list.len() - self.malware, MAX_FINDINGS)
+        };
+        if count < cap {
+            if self.seen.insert(f.clone()) {
+                self.malware += usize::from(is_malware);
+                self.list.push(f);
+            }
+        } else if !self.seen.contains(&f) {
+            self.capped = true;
+        }
+    }
+}
+
+fn verdict_of(findings: &[Finding]) -> Verdict {
+    if findings
+        .iter()
+        .any(|f| matches!(f, Finding::KnownMalware { .. }))
+    {
+        Verdict::Malware
+    } else if findings.is_empty() {
+        Verdict::Clean
+    } else {
+        Verdict::Risk
+    }
+}
+
+/// Per-entry finding kinds recorded by the visitor; the paths are looked up
+/// by entry index after the walk instead of being cloned per entry.
+#[derive(Clone, Copy)]
+enum Hit {
+    KnownMalware([u8; 32]),
+    DoubleExtension,
+    OfficeMacro,
+    PdfJavaScript,
+}
+
+fn finding_at(path: &str, hit: Hit) -> Finding {
+    let path = path.to_string();
+    match hit {
+        Hit::KnownMalware(h) => Finding::KnownMalware {
+            path,
+            sha256: hex::encode(h),
+        },
+        Hit::DoubleExtension => Finding::DoubleExtension { path },
+        Hit::OfficeMacro => Finding::OfficeMacro { path },
+        Hit::PdfJavaScript => Finding::PdfJavaScript { path },
+    }
+}
+
+/// Longest display name kept by [`scan_bytes`], in bytes.
+const MAX_DISPLAY_NAME: usize = 255;
+
+/// The display form of a caller-supplied name: its last `/`-separated
+/// component (trailing slashes ignored), cut to its last
+/// [`MAX_DISPLAY_NAME`] bytes on a char boundary so that extensions survive.
+fn display_name(name: &str) -> &str {
+    let trimmed = name.trim_end_matches('/');
+    let base = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    let mut start = base.len().saturating_sub(MAX_DISPLAY_NAME);
+    while !base.is_char_boundary(start) {
+        start += 1;
+    }
+    &base[start..]
+}
+
+/// Scans an in-memory file. Never panics on malformed input.
+///
+/// `name` is a short *display name* (for example the file name the user
+/// picked), not a filesystem path: it prefixes every finding path, and its
+/// length counts against the walker's path limit. It is clamped to its
+/// basename and to its last 255 bytes, so passing a full or SAF-derived path
+/// is harmless but only the last component is reported.
+pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
+    let name = display_name(name);
+    let top: Sha256 = sha256_reader(bytes).unwrap_or([0; 32]);
+    let mut findings = Findings::default();
+
+    if ctx.hashes.contains(&top) {
+        findings.push(Finding::KnownMalware {
+            path: name.to_string(),
+            sha256: hex::encode(top),
+        });
+    }
+    if has_double_extension(name) {
+        findings.push(Finding::DoubleExtension {
+            path: name.to_string(),
+        });
+    }
+    if pdf_has_javascript(bytes) {
+        findings.push(Finding::PdfJavaScript {
+            path: name.to_string(),
+        });
+    }
+
+    let mut incomplete = false;
+    let mut apk = None;
+    if bytes.starts_with(ZIP_MAGIC) {
+        let manifest_path = format!("{name}!/AndroidManifest.xml");
+        let mut manifest: Option<Vec<u8>> = None;
+        let mut manifest_seen = 0usize;
+        let mut dex_failed = false;
+        let mut tracker_ids: BTreeSet<String> = BTreeSet::new();
+        // Entry indices (visit order equals `walk.entries` order).
+        let mut next = 0usize;
+        let mut hits: Vec<(usize, Hit)> = Vec::new();
+        let mut exec_candidates: Vec<(usize, ExecKind)> = Vec::new();
+        let mut apk_named: Vec<usize> = Vec::new();
+
+        let walk = walk_zip(
+            bytes,
+            name,
+            &ctx.limits,
+            &mut |e: &Entry, content: &[u8]| {
+                let idx = next;
+                next += 1;
+                if ctx.hashes.contains(&e.sha256) {
+                    hits.push((idx, Hit::KnownMalware(e.sha256)));
+                }
+                if has_double_extension(&e.path) {
+                    hits.push((idx, Hit::DoubleExtension));
+                }
+                if ends_with_ci(&e.path, "vbaproject.bin") {
+                    hits.push((idx, Hit::OfficeMacro));
+                }
+                if ends_with_ci(&e.path, ".apk") {
+                    apk_named.push(idx);
+                }
+                if let Some(kind) = exec_kind(content) {
+                    exec_candidates.push((idx, kind));
+                }
+                if pdf_has_javascript(content) {
+                    hits.push((idx, Hit::PdfJavaScript));
+                }
+                if e.path == manifest_path {
+                    manifest_seen += 1;
+                    // Copy only the first; duplicates are never parsed.
+                    manifest = (manifest_seen == 1).then(|| content.to_vec());
+                }
+                if is_classes_dex(&e.path, name) {
+                    if let Some(names) = dex_type_names(content) {
+                        // Detect now so only one DEX's descriptors are alive at a time.
+                        tracker_ids.extend(ctx.trackers.detect(&names));
+                    } else {
+                        dex_failed = true;
+                    }
+                }
+            },
+        );
+        incomplete = walk.incomplete || dex_failed;
+        // Entries whose names were too long to record are still hashed.
+        for e in &walk.unrecorded {
+            if ctx.hashes.contains(&e.sha256) {
+                findings.push(Finding::KnownMalware {
+                    path: e.path.clone(),
+                    sha256: hex::encode(e.sha256),
+                });
+            }
+        }
+        let entries = &walk.entries;
+        let path_of = |i: usize| entries.get(i).map_or("", |e| e.path.as_str());
+        let is_apk = manifest_seen > 0;
+
+        for (i, hit) in hits {
+            if findings.capped && !matches!(hit, Hit::KnownMalware(_)) {
+                continue; // nothing new can be kept; avoid building dropped paths
+            }
+            findings.push(finding_at(path_of(i), hit));
+        }
+        // Nested ZIP containing an AndroidManifest.xml (only when top is not an APK).
+        if !is_apk {
+            for &i in &apk_named {
+                findings.push(Finding::EmbeddedApk {
+                    path: path_of(i).to_string(),
+                });
+            }
+            let index: HashMap<&str, usize> = entries
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (e.path.as_str(), i))
+                .collect();
+            let mut parents: Vec<usize> = entries
+                .iter()
+                .filter_map(|e| e.path.strip_suffix("!/AndroidManifest.xml"))
+                .filter_map(|p| index.get(p).copied())
+                .collect();
+            parents.sort_unstable();
+            parents.dedup();
+            for i in parents {
+                findings.push(Finding::EmbeddedApk {
+                    path: path_of(i).to_string(),
+                });
+            }
+        }
+        for (i, kind) in exec_candidates {
+            if findings.capped {
+                break;
+            }
+            let p = path_of(i);
+            // Inside an APK only ELF outside `lib/<abi>/` matters: native
+            // libraries are expected there, and PE files (Unity/Mono and
+            // Xamarin ship .NET assemblies) cannot run on Android.
+            if is_apk && (kind == ExecKind::Pe || is_native_lib(p, name)) {
+                continue;
+            }
+            findings.push(Finding::EmbeddedExecutable {
+                path: p.to_string(),
+            });
+        }
+
+        if is_apk {
+            // A duplicated manifest name is ambiguous: Android may install a
+            // different copy than the one the ZIP reader exposes.
+            let ambiguous = manifest_seen > 1 || walk.top_level_duplicates;
+            if ambiguous {
+                incomplete = true;
+            }
+            let info = if ambiguous {
+                None
+            } else {
+                manifest.as_deref().and_then(parse_axml)
+            };
+            // A manifest that cannot be read, or that names no package (every
+            // installable manifest does), leaves the permission list unknown:
+            // like a DEX that fails to parse, the scan is not complete.
+            let unread = info
+                .as_ref()
+                .is_none_or(|i| i.truncated || i.package.as_deref().is_none_or(str::is_empty));
+            if unread {
+                incomplete = true;
+            }
+            let (package, permissions) = match info {
+                Some(i) => (i.package, i.permissions),
+                None => (None, Vec::new()),
+            };
+            apk = Some(ApkReport {
+                package,
+                permissions,
+                trackers: tracker_ids.into_iter().collect(),
+            });
+        }
+    }
+
+    incomplete |= findings.capped;
+    let findings = findings.list;
+    ScanReport {
+        verdict: verdict_of(&findings),
+        sha256: hex::encode(top),
+        findings,
+        apk,
+        incomplete,
+    }
+}
+
+/// Scans a file on disk. Files larger than `max_full_scan` are only hashed
+/// (streaming) and the report is marked incomplete. The size is enforced on
+/// the bytes actually read, not only on the metadata length.
+pub fn scan_path(path: &Path, ctx: &ScanContext, max_full_scan: u64) -> io::Result<ScanReport> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let mut file = File::open(path)?;
+    if file.metadata()?.len() > max_full_scan {
+        return hash_only(&name, file, ctx);
+    }
+    let mut buf = Vec::new();
+    (&mut file)
+        .take(max_full_scan.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_full_scan {
+        // The file grew past the limit: hash what was read plus the rest.
+        return hash_only(&name, io::Cursor::new(buf).chain(file), ctx);
+    }
+    Ok(scan_bytes(&name, &buf, ctx))
+}
+
+fn hash_only(name: &str, reader: impl Read, ctx: &ScanContext) -> io::Result<ScanReport> {
+    let hash = sha256_reader(reader)?;
+    let mut findings = Vec::new();
+    if ctx.hashes.contains(&hash) {
+        findings.push(Finding::KnownMalware {
+            path: name.to_string(),
+            sha256: hex::encode(hash),
+        });
+    }
+    if has_double_extension(name) {
+        findings.push(Finding::DoubleExtension {
+            path: name.to_string(),
+        });
+    }
+    Ok(ScanReport {
+        verdict: verdict_of(&findings),
+        sha256: hex::encode(hash),
+        findings,
+        apk: None,
+        incomplete: true,
+    })
+}

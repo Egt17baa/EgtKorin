@@ -1,0 +1,128 @@
+# Formatos de fichero de EgtKorin
+
+Especificación de los ficheros que genera `korin` (o el pipeline del plan 2) y que consume el núcleo
+Rust en el móvil. Todos los enteros son **little-endian**. Un lector debe rechazar cualquier fichero
+que no cumpla exactamente estas reglas; no hay campos opcionales ni compatibilidad hacia atrás.
+
+## KFL2: conjunto de dominios
+
+Uno por categoría (`malware`, `phishing`, `trackers`, `ads`). Lo genera
+`korin lists compile --format <hosts|domains|adblock> --out <f.kfl> <entradas>...`, que imprime
+`domains=<n> exact=<e> suffix=<s> skipped=<m>`.
+
+### Cabecera (36 bytes)
+
+| Offset | Tamaño | Campo        | Valor                                                      |
+|-------:|-------:|--------------|------------------------------------------------------------|
+| 0      | 4      | `magic`      | `b"KFL2"`                                                  |
+| 4      | 2      | `version`    | u16 = 2                                                    |
+| 6      | 2      | reservado    | 0                                                          |
+| 8      | 4      | `count`      | u32, número de entradas                                    |
+| 12     | 16     | `key`        | clave SipHash de 128 bits, aleatoria en cada compilación   |
+| 28     | 1      | `max_labels` | u8, número de etiquetas de la entrada más profunda          |
+| 29     | 7      | reservado    | todo ceros                                                 |
+
+Después vienen `count` valores u64 (8 bytes cada uno), **estrictamente ascendentes**. Longitud total
+exacta: `36 + 8 * count`.
+
+### Valor de cada entrada
+
+```
+v = (SipHash-2-4(key, nombre_normalizado) & !1) | tipo
+```
+
+- `tipo = 1` (**suffix**): bloquea el nombre y todos sus subdominios (reglas adblock `||nombre^`).
+- `tipo = 0` (**exact**): bloquea solo ese nombre (ficheros hosts y listas de dominios).
+- SipHash-2-4 con salida de 64 bits; `k0 = key[0..8]`, `k1 = key[8..16]` (little-endian), como en la
+  implementación de referencia.
+- Normalización: minúsculas ASCII, se quita un único punto final; se rechaza si queda vacío, si supera
+  253 bytes, si alguna etiqueta está vacía o supera 63 bytes, o si hay caracteres fuera de
+  `[a-z0-9-_.]`.
+- `max_labels` = máximo número de etiquetas entre las entradas (0 solo si `count = 0`).
+
+La clave se genera con el RNG del sistema **después** de fijar las listas de origen: quien envíe un
+nombre a una lista comunitaria no puede elegirlo para que colisione con el de una víctima. Por eso dos
+compilaciones de la misma entrada producen bytes distintos con el mismo comportamiento.
+
+### Búsqueda
+
+Para un nombre consultado normalizado `q` con `L` etiquetas:
+
+1. `q` coincide si contiene `h(q) | 0` o `h(q) | 1` (entrada exacta o sufijo sobre el propio nombre).
+2. Cada padre propio `p` de `q` con `2 ≤ etiquetas(p) ≤ max_labels` coincide si contiene `h(p) | 1`.
+   Una entrada de una sola etiqueta (`com`) nunca actúa como sufijo.
+
+El resultado es el número de etiquetas de la coincidencia más específica (la primera encontrada,
+de `q` hacia sus padres), que el motor usa para la precedencia frente a la lista blanca.
+
+### Rechazos al cargar
+
+Magic o versión distintos; cualquier byte reservado distinto de cero; longitud distinta de
+`36 + 8 * count` (truncado o bytes sobrantes); valores no estrictamente ascendentes (incluye
+duplicados); `max_labels = 0` con `count > 0`.
+
+Al escribir, un conjunto con más de `u32::MAX` entradas no cabe en `count`: el serializador devuelve
+el error `TooLarge` en lugar de truncar o abortar.
+
+### Reglas de las listas de origen
+
+- **hosts**: `IP nombre [nombre...]` con IP `0.0.0.0`, `127.0.0.1`, `::` o `::1`; entradas exactas. Se
+  ignoran `localhost`, `localhost.localdomain`, `local`, `broadcasthost`, `0.0.0.0` e `ip6-*`.
+- **domains**: un nombre por línea; entradas exactas. `#` inicia comentario en ambos formatos.
+- **adblock**: solo `||nombre^`, como sufijo. Se descartan (y cuentan en `skipped`) las reglas con
+  cualquier opción `$...` (por ejemplo `$third-party`: un filtro DNS no puede distinguir primera y
+  tercera parte), las excepciones `@@`, las reglas cosméticas, rutas y comodines. `!` es comentario.
+
+## KHS1: conjunto de hashes SHA-256 de malware
+
+Lo genera `korin hashes compile --out <f.khs> <entradas>...`.
+
+| Offset | Tamaño | Campo     | Valor                    |
+|-------:|-------:|-----------|--------------------------|
+| 0      | 4      | `magic`   | `b"KHS1"`                |
+| 4      | 2      | `version` | u16 = 1                  |
+| 6      | 2      | reservado | 0                        |
+| 8      | 4      | `count`   | u32                      |
+
+Después, `count` digests SHA-256 de 32 bytes, en orden lexicográfico estrictamente ascendente.
+Longitud exacta `12 + 32 * count`. Se rechaza además un conjunto que contenga el SHA-256 del fichero
+vacío (`e3b0c442…b855`), que coincidiría con cualquier fichero vacío. Al escribir, más de `u32::MAX`
+hashes da el error `TooLarge`.
+
+Entrada: un hash hexadecimal de 64 caracteres por línea, o líneas CSV en las que algún campo
+(opcionalmente entre comillas dobles) es un hash; gana el primero. `#` comenta la línea.
+
+## Manifiesto firmado
+
+`manifest.json` describe las listas publicadas; `manifest.sig` son los 64 bytes crudos de una firma
+Ed25519 sobre el prefijo de contexto `EgtKorin manifest v1\0` (los 20 bytes ASCII
+`EgtKorin manifest v1` seguidos de un byte `0x00`, 21 bytes en total) concatenado con **los bytes
+exactos** del JSON. El prefijo separa dominios: una firma de la misma clave sobre cualquier otro
+artefacto nunca es una firma de manifiesto válida. El cliente verifica la firma antes de analizar
+el JSON.
+
+```json
+{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[
+  {"id":"ads","kind":"ads","file":"ads.kfl","sha256":"<64 hex minúsculas>","size":1234,
+   "sources":[{"name":"…","url":"https://…","license":"…"}]}]}
+```
+
+- Campos desconocidos: error. `format` = 1. `generated_at` exactamente `YYYY-MM-DDTHH:MM:SSZ` (UTC);
+  el cliente rechaza un manifiesto que no sea más reciente que el instalado (anti-rollback).
+- `kind`: `ads`, `trackers`, `phishing`, `malware` (ficheros KFL2) o `hashes` (KHS1).
+- `id` no vacío y único; `file` único, 1–128 caracteres de `[A-Za-z0-9._-]`, sin `.` inicial (sin
+  rutas); `sha256` y `size` del fichero, que el cliente comprueba al descargarlo.
+
+### Claves
+
+- `korin keygen --public <pub> --secret <key>` crea ambos ficheros (sin sobrescribir; el secreto con
+  permisos `0600`) y los vuelca a disco (`fsync` de ambos ficheros y, en Unix, de su directorio) antes de terminar con
+  éxito.
+- En Unix, `korin manifest sign` rechaza un fichero secreto accesible por el grupo o por otros
+  (`modo & 0o077 != 0`) con un mensaje que indica el modo y pide `chmod 600`.
+- Fichero secreto: **solo la semilla** Ed25519 de 32 bytes, exactamente 64 caracteres hexadecimales y
+  opcionalmente un salto de línea final. La clave pública se deriva siempre de la semilla.
+- Fichero público: 64 caracteres hexadecimales (32 bytes) y salto de línea.
+- `korin manifest sign --secret <key> --out manifest.sig manifest.json` valida el JSON, firma (firma
+  con ruido, verificada antes de escribirla) y escribe la firma de forma atómica.
+- `korin manifest verify --public <pub> --sig manifest.sig manifest.json` imprime `OK lists=<n>`.

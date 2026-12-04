@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: Apache-2.0
+use korin_core::manifest::{
+    ListEntry, ListKind, MANIFEST_SIGNING_CONTEXT, Manifest, ManifestError, generate_keypair,
+    sign_manifest, validate_manifest_json, verify_manifest,
+};
+use sha2::{Digest, Sha256};
+
+const SHA: &str = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
+
+fn manifest(format: u32, id: &str, file: &str, sha: &str) -> Vec<u8> {
+    format!(
+        r#"{{"format":{format},"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"{id}","kind":"ads","file":"{file}","sha256":"{sha}","size":12,"sources":[]}}]}}"#
+    )
+    .into_bytes()
+}
+
+fn verify_signed(m: &[u8]) -> Result<korin_core::manifest::Manifest, ManifestError> {
+    let (pk, sk) = generate_keypair();
+    verify_manifest(m, &sign_manifest(m, &sk).unwrap(), &pk)
+}
+
+#[test]
+fn sign_verify_and_tamper() {
+    let (pk, sk) = generate_keypair();
+    let m = br#"{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f","size":12,"sources":[]}]}"#;
+    let sig = sign_manifest(m, &sk).unwrap();
+    assert_eq!(
+        verify_manifest(m, &sig, &pk).unwrap().lists[0].kind,
+        ListKind::Ads
+    );
+    let mut t = m.to_vec();
+    t[20] ^= 1;
+    assert!(matches!(
+        verify_manifest(&t, &sig, &pk),
+        Err(ManifestError::BadSignature)
+    ));
+    let (pk2, _) = generate_keypair();
+    assert!(matches!(
+        verify_manifest(m, &sig, &pk2),
+        Err(ManifestError::BadSignature)
+    ));
+}
+
+#[test]
+fn rejects_path_traversal() {
+    let m = manifest(1, "a", "../x", SHA);
+    assert!(matches!(verify_signed(&m), Err(ManifestError::Invalid(_))));
+}
+
+#[test]
+fn wrong_length_signature_is_bad_signature() {
+    let (pk, sk) = generate_keypair();
+    let m = manifest(1, "a", "a.kfl", SHA);
+    let sig = sign_manifest(&m, &sk).unwrap();
+    assert!(matches!(
+        verify_manifest(&m, &sig[..63], &pk),
+        Err(ManifestError::BadSignature)
+    ));
+    assert!(matches!(
+        verify_manifest(&m, &[], &pk),
+        Err(ManifestError::BadSignature)
+    ));
+}
+
+#[test]
+fn unknown_field_is_rejected() {
+    let m = br#"{"format":1,"generated_at":"x","lists":[],"extra":1}"#;
+    assert!(matches!(verify_signed(m), Err(ManifestError::Json(_))));
+}
+
+#[test]
+fn unsigned_garbage_fails_signature_before_parse() {
+    let (pk, sk) = generate_keypair();
+    let sig = sign_manifest(b"other", &sk).unwrap();
+    assert!(matches!(
+        verify_manifest(b"not json", &sig, &pk),
+        Err(ManifestError::BadSignature)
+    ));
+    assert!(matches!(
+        verify_signed(b"not json"),
+        Err(ManifestError::Json(_))
+    ));
+}
+
+#[test]
+fn validation_rules() {
+    assert!(verify_signed(&manifest(1, "a", "a.kfl", SHA)).is_ok());
+    let invalid = |m: Vec<u8>| matches!(verify_signed(&m), Err(ManifestError::Invalid(_)));
+    assert!(invalid(manifest(1, "a", "a.kfl", &SHA.to_uppercase())));
+    for f in ["a\\u0000b", "C:x", ".hidden", &"a".repeat(129)] {
+        assert!(invalid(manifest(1, "a", f, SHA)), "file {f:?}");
+    }
+    assert!(verify_signed(&manifest(1, "a", &"a".repeat(128), SHA)).is_ok());
+    assert!(invalid(manifest(2, "a", "a.kfl", SHA)));
+    assert!(invalid(manifest(1, "", "a.kfl", SHA)));
+    for f in ["a/b", "a\\\\b", "", "..", "."] {
+        assert!(invalid(manifest(1, "a", f, SHA)), "file {f:?}");
+    }
+    assert!(invalid(manifest(1, "a", "a.kfl", &SHA[..63])));
+    assert!(invalid(manifest(1, "a", "a.kfl", &format!("{SHA}0"))));
+    assert!(invalid(manifest(1, "a", "a.kfl", &SHA.replace('2', "g"))));
+}
+
+#[test]
+fn weak_or_invalid_public_key_is_bad_key() {
+    let (_, sk) = generate_keypair();
+    let m = manifest(1, "a", "a.kfl", SHA);
+    let sig = sign_manifest(&m, &sk).unwrap();
+    let mut identity = [0u8; 32];
+    identity[0] = 1; // identity point: weak key
+    assert!(matches!(
+        verify_manifest(&m, &sig, &identity),
+        Err(ManifestError::BadKey)
+    ));
+}
+
+#[test]
+fn duplicate_id_or_file_is_rejected() {
+    let e = |id: &str, file: &str| {
+        format!(
+            r#"{{"id":"{id}","kind":"ads","file":"{file}","sha256":"{SHA}","size":1,"sources":[]}}"#
+        )
+    };
+    let m = |a: String, b: String| {
+        format!(r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{a},{b}]}}"#)
+            .into_bytes()
+    };
+    assert!(verify_signed(&m(e("a", "a.kfl"), e("b", "b.kfl"))).is_ok());
+    assert!(matches!(
+        verify_signed(&m(e("a", "a.kfl"), e("a", "b.kfl"))),
+        Err(ManifestError::Invalid(_))
+    ));
+    assert!(matches!(
+        verify_signed(&m(e("a", "a.kfl"), e("b", "a.kfl"))),
+        Err(ManifestError::Invalid(_))
+    ));
+}
+
+fn with_generated_at(g: &str) -> Vec<u8> {
+    format!(r#"{{"format":1,"generated_at":"{g}","lists":[]}}"#).into_bytes()
+}
+
+#[test]
+fn generated_at_strict_format() {
+    for ok in [
+        "2026-12-04T00:00:00Z",
+        "2024-02-29T23:59:59Z",
+        "2000-02-29T12:00:00Z",
+        "1970-01-01T00:00:00Z",
+    ] {
+        assert!(verify_signed(&with_generated_at(ok)).is_ok(), "{ok}");
+    }
+    for bad in [
+        "x",
+        "",
+        "2023-02-29T00:00:00Z",
+        "1900-02-29T00:00:00Z",
+        "2026-12-04T24:00:00Z",
+        "2026-12-04T00:60:00Z",
+        "2026-12-04T00:00:60Z",
+        "2026-12-04T00:00:00",
+        "2026-12-04T00:00:00+00:00",
+        "2026-12-04t00:00:00Z",
+        "2026-12-04 00:00:00Z",
+        "2026-13-01T00:00:00Z",
+        "2026-00-01T00:00:00Z",
+        "2026-04-31T00:00:00Z",
+        "2026-12-00T00:00:00Z",
+        "2026-12-04T00:00:00Zz",
+        "+026-12-04T00:00:00Z",
+        "2026-12-04T0a:00:00Z",
+        "２０２６-12-04T00:00:00Z",
+    ] {
+        assert!(
+            matches!(
+                verify_signed(&with_generated_at(bad)),
+                Err(ManifestError::Invalid(_))
+            ),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn generated_at_unix_values() {
+    let at = |g: &str| {
+        validate_manifest_json(&with_generated_at(g))
+            .unwrap()
+            .generated_at_unix()
+    };
+    assert_eq!(at("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(at("2026-12-04T00:00:00Z"), Some(1_796_342_400));
+    assert_eq!(at("2000-02-29T12:34:56Z"), Some(951_827_696));
+    assert_eq!(at("1969-12-31T23:59:59Z"), Some(-1));
+}
+
+#[test]
+fn generated_at_unix_is_none_when_invalid() {
+    // A manifest built in code skips validation; an invalid timestamp must not read as 1970.
+    for bad in ["", "2026-12-04", "2026-02-30T00:00:00Z"] {
+        let m = Manifest {
+            format: 1,
+            generated_at: bad.to_string(),
+            lists: Vec::new(),
+        };
+        assert_eq!(m.generated_at_unix(), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn validate_manifest_json_rejects_bad_input() {
+    assert!(matches!(
+        validate_manifest_json(b"nope"),
+        Err(ManifestError::Json(_))
+    ));
+    assert!(matches!(
+        validate_manifest_json(&with_generated_at("x")),
+        Err(ManifestError::Invalid(_))
+    ));
+}
+
+#[test]
+fn zero_seed_is_rejected_not_panic() {
+    assert!(sign_manifest(b"m", &[0u8; 32]).is_err());
+}
+
+fn with_context(m: &[u8]) -> Vec<u8> {
+    [MANIFEST_SIGNING_CONTEXT, m].concat()
+}
+
+#[test]
+fn keypair_is_seed_only_and_signature_matches_derived_key() {
+    let (pk, seed) = generate_keypair();
+    let sig = sign_manifest(b"hello", &seed).unwrap();
+    let key = ed25519_compact::PublicKey::new(pk);
+    assert!(
+        key.verify(
+            with_context(b"hello"),
+            &ed25519_compact::Signature::new(sig)
+        )
+        .is_ok()
+    );
+    // A wrong seed gives a signature that does not verify under pk.
+    let (_, other) = generate_keypair();
+    let sig2 = sign_manifest(b"hello", &other).unwrap();
+    assert!(
+        key.verify(
+            with_context(b"hello"),
+            &ed25519_compact::Signature::new(sig2)
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn signing_context_is_fixed() {
+    assert_eq!(MANIFEST_SIGNING_CONTEXT, b"EgtKorin manifest v1\0");
+}
+
+/// N6: a signature over the bare bytes (for example the same key signing
+/// another artefact that happens to parse as a manifest) is not a manifest
+/// signature, and a manifest signature does not cover the bare bytes.
+#[test]
+fn signature_is_domain_separated() {
+    let m = manifest(1, "ads", "ads.kfl", SHA);
+    let (pk, seed) = generate_keypair();
+    let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
+    let bare = kp.sk.sign(&m, None);
+    assert_eq!(
+        verify_manifest(&m, bare.as_ref(), &pk),
+        Err(ManifestError::BadSignature)
+    );
+    let ctx = kp.sk.sign(with_context(&m), None);
+    assert!(verify_manifest(&m, ctx.as_ref(), &pk).is_ok());
+    let sig = sign_manifest(&m, &seed).unwrap();
+    let key = ed25519_compact::PublicKey::new(pk);
+    assert!(
+        key.verify(&m, &ed25519_compact::Signature::new(sig))
+            .is_err()
+    );
+}
+
+fn entry(body: &[u8]) -> ListEntry {
+    ListEntry {
+        id: "a".into(),
+        kind: ListKind::Ads,
+        file: "a.kfl".into(),
+        sha256: hex::encode(Sha256::digest(body)),
+        size: body.len() as u64,
+        sources: vec![],
+    }
+}
+
+#[test]
+fn list_entry_check_outcomes() {
+    let body = b"0123456789";
+    let e = entry(body);
+    assert_eq!(e.check(&body[..]), Ok(()));
+    // Same size, different content.
+    assert_eq!(
+        e.check(&b"0123456780"[..]),
+        Err(ManifestError::HashMismatch)
+    );
+    // Too short and too long.
+    assert_eq!(e.check(&body[..9]), Err(ManifestError::SizeMismatch));
+    assert_eq!(
+        e.check(&b"0123456789x"[..]),
+        Err(ManifestError::SizeMismatch)
+    );
+    // Empty file entry works.
+    assert_eq!(entry(b"").check(&b""[..]), Ok(()));
+}
+
+#[test]
+fn list_entry_check_reads_at_most_size_plus_one() {
+    struct Endless(u64);
+    impl std::io::Read for Endless {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0 += buf.len() as u64;
+            buf.fill(b'a');
+            Ok(buf.len())
+        }
+    }
+    let e = entry(b"0123456789");
+    let mut r = Endless(0);
+    assert_eq!(e.check(&mut r), Err(ManifestError::SizeMismatch));
+    assert!(r.0 <= 64 * 1024, "read {} bytes", r.0);
+}
+
+#[test]
+fn list_entry_check_io_error() {
+    struct Boom;
+    impl std::io::Read for Boom {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("boom"))
+        }
+    }
+    assert!(matches!(entry(b"x").check(Boom), Err(ManifestError::Io(_))));
+}

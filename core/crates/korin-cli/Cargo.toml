@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "korin-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "EgtKorin command-line tool"
+
+[[bin]]
+name = "korin"
+path = "src/main.rs"
+
+[dependencies]
+korin-core = { path = "../korin-core" }
+hex = "0.4"
+serde_json = "1.0.154"

@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `KHS1` SHA-256 hash set, streaming SHA-256 and hash-list parsing.
+
+use sha2::Digest;
+use std::io::Read;
+
+const MAGIC: &[u8; 4] = b"KHS1";
+const VERSION: u16 = 1;
+const HEADER: usize = 12;
+const ENTRY: usize = 32;
+const BUF_SIZE: usize = 64 * 1024;
+
+/// A SHA-256 digest.
+pub type Sha256 = [u8; 32];
+
+/// Computes the SHA-256 of everything `r` yields, reading in 64 KiB chunks.
+pub fn sha256_reader(mut r: impl Read) -> std::io::Result<Sha256> {
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = vec![0u8; BUF_SIZE];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(hasher.finalize().into())
+}
+
+/// Errors when parsing a `KHS1` blob.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum HashSetError {
+    #[error("bad magic")]
+    BadMagic,
+    #[error("unsupported version {0}")]
+    UnsupportedVersion(u16),
+    #[error("truncated or wrong length")]
+    Truncated,
+    #[error("hashes not strictly ascending")]
+    NotSorted,
+    #[error("reserved header field is not zero")]
+    ReservedNonZero,
+    #[error("set contains the SHA-256 of the empty file")]
+    EmptyFileHash,
+    /// The set cannot be serialised: `KHS1` stores the count as a u32.
+    #[error("set has more than u32::MAX hashes")]
+    TooLarge,
+}
+
+/// SHA-256 of zero bytes. Never a valid malware hash: every empty file would
+/// match it.
+const EMPTY_SHA256: Sha256 = [
+    0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+    0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
+];
+
+/// Set of SHA-256 hashes (sorted lexicographically, unique).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HashSet256 {
+    hashes: Vec<Sha256>,
+}
+
+impl HashSet256 {
+    /// Sorts and deduplicates the given hashes. The SHA-256 of the empty
+    /// input is silently dropped.
+    pub fn build(hashes: impl IntoIterator<Item = Sha256>) -> HashSet256 {
+        let mut hashes: Vec<Sha256> = hashes.into_iter().filter(|h| *h != EMPTY_SHA256).collect();
+        hashes.sort_unstable();
+        hashes.dedup();
+        HashSet256 { hashes }
+    }
+
+    /// Number of unique hashes in the set.
+    pub fn len(&self) -> usize {
+        self.hashes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hashes.is_empty()
+    }
+
+    /// True if `h` is in the set.
+    pub fn contains(&self, h: &Sha256) -> bool {
+        *h != EMPTY_SHA256 && self.hashes.binary_search(h).is_ok()
+    }
+
+    /// Serialises to the `KHS1` format (little-endian header). Fails with
+    /// [`HashSetError::TooLarge`] if the set holds more than `u32::MAX` hashes.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, HashSetError> {
+        let count = u32::try_from(self.hashes.len()).map_err(|_| HashSetError::TooLarge)?;
+        let mut out = Vec::with_capacity(HEADER + ENTRY * self.hashes.len());
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        for h in &self.hashes {
+            out.extend_from_slice(h);
+        }
+        Ok(out)
+    }
+
+    /// Parses a `KHS1` blob: the reserved field must be zero, length must be
+    /// exactly `12 + 32 * count`, hashes strictly ascending and the empty-file
+    /// hash absent.
+    pub fn from_bytes(b: &[u8]) -> Result<HashSet256, HashSetError> {
+        let header = b.get(..HEADER).ok_or(HashSetError::Truncated)?;
+        if header.get(..4) != Some(MAGIC.as_slice()) {
+            return Err(HashSetError::BadMagic);
+        }
+        let version = u16::from_le_bytes([header[4], header[5]]);
+        if version != VERSION {
+            return Err(HashSetError::UnsupportedVersion(version));
+        }
+        if header.get(6..8) != Some([0u8, 0].as_slice()) {
+            return Err(HashSetError::ReservedNonZero);
+        }
+        let count = u32::from_le_bytes([header[8], header[9], header[10], header[11]]) as usize;
+        let expected = count
+            .checked_mul(ENTRY)
+            .and_then(|n| n.checked_add(HEADER))
+            .ok_or(HashSetError::Truncated)?;
+        if b.len() != expected {
+            return Err(HashSetError::Truncated);
+        }
+        let hashes: Vec<Sha256> = b[HEADER..]
+            .chunks_exact(ENTRY)
+            .filter_map(|c| Sha256::try_from(c).ok())
+            .collect();
+        if hashes.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(HashSetError::NotSorted);
+        }
+        if hashes.binary_search(&EMPTY_SHA256).is_ok() {
+            return Err(HashSetError::EmptyFileHash);
+        }
+        Ok(HashSet256 { hashes })
+    }
+}
+
+/// Parses a hash list: one 64-hex hash per line, or CSV lines where some
+/// field (optionally double-quoted) is a 64-hex hash; the first such field
+/// wins. `#` comment lines and blank lines are ignored, a leading BOM and
+/// CRLF line endings are tolerated.
+///
+/// Returns the hashes in input order (not deduplicated) and the number of
+/// non-empty, non-comment lines that contained no hash.
+pub fn parse_hash_lines(text: &str) -> (Vec<Sha256>, usize) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut hashes = Vec::new();
+    let mut skipped = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let found = line
+            .split(',')
+            .map(|f| f.trim_matches(|c: char| c.is_whitespace() || c == '"'))
+            .find_map(parse_hex64);
+        match found {
+            Some(h) => hashes.push(h),
+            None => skipped += 1,
+        }
+    }
+    (hashes, skipped)
+}
+
+fn parse_hex64(field: &str) -> Option<Sha256> {
+    let mut out = [0u8; 32];
+    hex::decode_to_slice(field, &mut out).ok()?;
+    Some(out)
+}

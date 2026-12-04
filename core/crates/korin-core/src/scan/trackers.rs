@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Project-owned tracker SDK signature list matched against DEX descriptors.
+
+use serde::Deserialize;
+use std::collections::HashSet;
+
+const CATEGORIES: [&str; 4] = ["ads", "analytics", "crash", "marketing"];
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackerSig {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    /// Descriptor prefixes such as `"Lcom/facebook/ads/"`.
+    pub prefixes: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    format: u32,
+    license: String,
+    trackers: Vec<TrackerSig>,
+}
+
+/// Why a tracker signature file was rejected.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TrackerDbError {
+    /// Not well-formed JSON, or unknown or missing fields.
+    #[error("invalid tracker JSON: {0}")]
+    Json(String),
+    #[error("unsupported format {0}")]
+    UnsupportedFormat(u32),
+    #[error("unexpected license {0:?}")]
+    UnexpectedLicense(String),
+    /// An id that is empty or not made of `[a-z0-9-]`.
+    #[error("invalid id {0:?}")]
+    InvalidId(String),
+    #[error("{0}: empty name")]
+    EmptyName(String),
+    #[error("{id}: unknown category {category:?}")]
+    UnknownCategory { id: String, category: String },
+    #[error("{0}: no prefixes")]
+    NoPrefixes(String),
+    /// A prefix that is not an ASCII descriptor prefix `L.../`.
+    #[error("{id}: invalid prefix {prefix:?}")]
+    InvalidPrefix { id: String, prefix: String },
+    #[error("duplicate id {0:?}")]
+    DuplicateId(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct TrackerDb {
+    sigs: Vec<TrackerSig>,
+}
+
+fn validate(t: &TrackerSig) -> Result<(), TrackerDbError> {
+    let id = &t.id;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    {
+        return Err(TrackerDbError::InvalidId(id.clone()));
+    }
+    if t.name.is_empty() {
+        return Err(TrackerDbError::EmptyName(id.clone()));
+    }
+    if !CATEGORIES.contains(&t.category.as_str()) {
+        return Err(TrackerDbError::UnknownCategory {
+            id: id.clone(),
+            category: t.category.clone(),
+        });
+    }
+    if t.prefixes.is_empty() {
+        return Err(TrackerDbError::NoPrefixes(id.clone()));
+    }
+    for p in &t.prefixes {
+        if !(p.len() >= 3 && p.is_ascii() && p.starts_with('L') && p.ends_with('/')) {
+            return Err(TrackerDbError::InvalidPrefix {
+                id: id.clone(),
+                prefix: p.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+impl TrackerDb {
+    /// Parses and validates a tracker signature file (`data/trackers.json` format).
+    pub fn from_json(s: &str) -> Result<TrackerDb, TrackerDbError> {
+        let f: File = serde_json::from_str(s).map_err(|e| TrackerDbError::Json(e.to_string()))?;
+        if f.format != 1 {
+            return Err(TrackerDbError::UnsupportedFormat(f.format));
+        }
+        if f.license != "Apache-2.0" {
+            return Err(TrackerDbError::UnexpectedLicense(f.license));
+        }
+        let mut seen = HashSet::new();
+        for t in &f.trackers {
+            validate(t)?;
+            if !seen.insert(t.id.as_str()) {
+                return Err(TrackerDbError::DuplicateId(t.id.clone()));
+            }
+        }
+        Ok(TrackerDb { sigs: f.trackers })
+    }
+
+    /// Sorted, unique ids of trackers having a prefix of any type name.
+    pub fn detect(&self, type_names: &[String]) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .sigs
+            .iter()
+            .filter(|t| {
+                t.prefixes.iter().any(|p| {
+                    type_names
+                        .iter()
+                        .any(|n| n.as_bytes().starts_with(p.as_bytes()))
+                })
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+}

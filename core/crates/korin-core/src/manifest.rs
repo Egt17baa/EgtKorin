@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Ed25519-signed list manifest.
+//!
+//! The signature covers [`MANIFEST_SIGNING_CONTEXT`] followed by the exact
+//! manifest bytes; the manifest is only parsed (and validated) after the
+//! signature has been verified.
+
+use ed25519_compact::{Error as EdError, KeyPair, Noise, PublicKey, Seed, Signature};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::Read;
+
+/// Domain-separation prefix: signatures cover `MANIFEST_SIGNING_CONTEXT ||
+/// manifest bytes`, so a signature the same key makes over any other artefact
+/// is never a valid manifest signature.
+pub const MANIFEST_SIGNING_CONTEXT: &[u8] = b"EgtKorin manifest v1\0";
+
+/// Signed manifest describing the published lists.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    /// Manifest format version; must be 1.
+    pub format: u32,
+    /// Generation time, exactly `YYYY-MM-DDTHH:MM:SSZ` (UTC). Anti-rollback:
+    /// consumers must reject a manifest whose [`Manifest::generated_at_unix`]
+    /// is not newer than the one already installed (enforced by the Android
+    /// downloader).
+    pub generated_at: String,
+    /// Published lists.
+    pub lists: Vec<ListEntry>,
+}
+
+/// One downloadable list.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ListEntry {
+    /// Stable identifier of the list.
+    pub id: String,
+    /// What the list blocks.
+    pub kind: ListKind,
+    /// File name (no path components).
+    pub file: String,
+    /// Hex SHA-256 of the file.
+    pub sha256: String,
+    /// Size of the file in bytes.
+    pub size: u64,
+    /// Upstream sources the list was built from.
+    pub sources: Vec<SourceInfo>,
+}
+
+impl ListEntry {
+    /// Checks that `r` yields exactly `size` bytes whose SHA-256 equals
+    /// `sha256`. Reads at most `size + 1` bytes.
+    pub fn check(&self, r: impl Read) -> Result<(), ManifestError> {
+        let mut hasher = Sha256::new();
+        let mut limited = r.take(self.size.saturating_add(1));
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut total: u64 = 0;
+        loop {
+            match limited.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    total += n as u64;
+                    hasher.update(buf.get(..n).unwrap_or_default());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(ManifestError::Io(e.to_string())),
+            }
+        }
+        if total != self.size {
+            return Err(ManifestError::SizeMismatch);
+        }
+        if hex::encode(hasher.finalize()) != self.sha256 {
+            return Err(ManifestError::HashMismatch);
+        }
+        Ok(())
+    }
+}
+
+/// Category of a list.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ListKind {
+    /// Advertising domains.
+    Ads,
+    /// Tracking domains.
+    Trackers,
+    /// Phishing domains.
+    Phishing,
+    /// Malware domains.
+    Malware,
+    /// Malware file hashes.
+    Hashes,
+}
+
+/// Upstream source of a list.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SourceInfo {
+    /// Human-readable name.
+    pub name: String,
+    /// Source URL.
+    pub url: String,
+    /// Licence of the source.
+    pub license: String,
+}
+
+/// Why a manifest was rejected.
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum ManifestError {
+    /// The signature is malformed or does not match.
+    #[error("bad signature")]
+    BadSignature,
+    /// The public key is invalid.
+    #[error("bad public key")]
+    BadKey,
+    /// The signed bytes are not a well-formed manifest.
+    #[error("invalid manifest JSON: {0}")]
+    Json(String),
+    /// The manifest parsed but violates a rule.
+    #[error("invalid manifest: {0}")]
+    Invalid(&'static str),
+    /// A downloaded file does not have the size the manifest declares.
+    #[error("file size does not match manifest")]
+    SizeMismatch,
+    /// A downloaded file does not have the SHA-256 the manifest declares.
+    #[error("file hash does not match manifest")]
+    HashMismatch,
+    /// Reading the file failed.
+    #[error("read error: {0}")]
+    Io(String),
+}
+
+/// Generates a new Ed25519 key pair: `(public, seed)`. The secret is the
+/// 32-byte seed only; the public key is always re-derived from it.
+pub fn generate_keypair() -> ([u8; 32], [u8; 32]) {
+    let kp = KeyPair::generate();
+    let mut seed = kp.sk.seed();
+    let out = (*kp.pk, *seed);
+    seed.wipe_mut();
+    out
+}
+
+/// The message actually signed: the context prefix, then the manifest bytes.
+/// Used only on the (offline) signing side, where the copy is harmless; the
+/// streaming signer would derive its nonce without the message, unlike the
+/// one-shot hedged signer used here.
+fn signed_message(manifest_bytes: &[u8]) -> Vec<u8> {
+    [MANIFEST_SIGNING_CONTEXT, manifest_bytes].concat()
+}
+
+/// Signs [`MANIFEST_SIGNING_CONTEXT`] followed by the exact manifest bytes
+/// with the key derived from `seed`, using
+/// hedged (noise) signing, and verifies the result with the derived public
+/// key before returning it. Fails with [`ManifestError::BadKey`] for an
+/// all-zero seed.
+pub fn sign_manifest(manifest_bytes: &[u8], seed: &[u8; 32]) -> Result<[u8; 64], ManifestError> {
+    let mut s = Seed::new(*seed);
+    let kp = KeyPair::try_from_seed(s);
+    s.wipe_mut();
+    let kp = kp.map_err(|_| ManifestError::BadKey)?;
+    let msg = signed_message(manifest_bytes);
+    let sig = kp.sk.sign(&msg, Some(Noise::generate()));
+    kp.pk
+        .verify(&msg, &sig)
+        .map_err(|_| ManifestError::BadSignature)?;
+    Ok(*sig)
+}
+
+/// Verifies the signature over [`MANIFEST_SIGNING_CONTEXT`] followed by the
+/// exact bytes, then parses and validates.
+pub fn verify_manifest(
+    manifest_bytes: &[u8],
+    signature: &[u8],
+    public_key: &[u8; 32],
+) -> Result<Manifest, ManifestError> {
+    let sig = Signature::from_slice(signature).map_err(|_| ManifestError::BadSignature)?;
+    let map = |e| match e {
+        EdError::InvalidPublicKey | EdError::WeakPublicKey => ManifestError::BadKey,
+        _ => ManifestError::BadSignature,
+    };
+    // Streamed into the verifier: the (untrusted, caller-sized) manifest is
+    // not copied behind the prefix.
+    let mut state = PublicKey::new(*public_key)
+        .verify_incremental(&sig)
+        .map_err(map)?;
+    state.absorb(MANIFEST_SIGNING_CONTEXT);
+    state.absorb(manifest_bytes);
+    state.verify().map_err(map)?;
+    validate_manifest_json(manifest_bytes)
+}
+
+/// Parses and validates manifest JSON without any signature check. Use only
+/// for unsigned input you are about to sign yourself; consumers must call
+/// [`verify_manifest`].
+pub fn validate_manifest_json(manifest_bytes: &[u8]) -> Result<Manifest, ManifestError> {
+    let manifest: Manifest =
+        serde_json::from_slice(manifest_bytes).map_err(|e| ManifestError::Json(e.to_string()))?;
+    validate(&manifest)?;
+    Ok(manifest)
+}
+
+impl Manifest {
+    /// `generated_at` as seconds since the Unix epoch, or `None` if the
+    /// string is not a valid timestamp (never the case for a manifest returned
+    /// by [`verify_manifest`] or [`validate_manifest_json`]).
+    pub fn generated_at_unix(&self) -> Option<i64> {
+        parse_timestamp(&self.generated_at)
+    }
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if is_leap(y) => 29,
+        _ => 28,
+    }
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Parses exactly `YYYY-MM-DDTHH:MM:SSZ` into Unix seconds.
+fn parse_timestamp(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() != 20 {
+        return None;
+    }
+    for (i, c) in b.iter().enumerate() {
+        let ok = match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'T',
+            13 | 16 => *c == b':',
+            19 => *c == b'Z',
+            _ => c.is_ascii_digit(),
+        };
+        if !ok {
+            return None;
+        }
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<i64> { s.get(r)?.parse().ok() };
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if !(1..=12).contains(&mo) || d < 1 || d > days_in_month(y, mo) || h > 23 || mi > 59 || sec > 59
+    {
+        return None;
+    }
+    Some(days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + sec)
+}
+
+fn valid_file_name(f: &str) -> bool {
+    (1..=128).contains(&f.len())
+        && !f.starts_with('.')
+        && f.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn validate(m: &Manifest) -> Result<(), ManifestError> {
+    if m.format != 1 {
+        return Err(ManifestError::Invalid("unsupported format"));
+    }
+    if parse_timestamp(&m.generated_at).is_none() {
+        return Err(ManifestError::Invalid(
+            "generated_at must be YYYY-MM-DDTHH:MM:SSZ",
+        ));
+    }
+    let mut ids = std::collections::HashSet::new();
+    let mut files = std::collections::HashSet::new();
+    for l in &m.lists {
+        if l.id.is_empty() {
+            return Err(ManifestError::Invalid("empty list id"));
+        }
+        if !valid_file_name(&l.file) {
+            return Err(ManifestError::Invalid("unsafe file name"));
+        }
+        if l.sha256.len() != 64
+            || !l
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(ManifestError::Invalid(
+                "sha256 must be 64 lowercase hex characters",
+            ));
+        }
+        if !ids.insert(l.id.as_str()) {
+            return Err(ManifestError::Invalid("duplicate list id"));
+        }
+        if !files.insert(l.file.as_str()) {
+            return Err(ManifestError::Invalid("duplicate file name"));
+        }
+    }
+    Ok(())
+}

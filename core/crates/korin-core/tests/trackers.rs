@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+use korin_core::scan::{TrackerDb, TrackerDbError, dex_type_names};
+use proptest::prelude::*;
+
+#[path = "support/dex.rs"]
+mod dex_support;
+use dex_support::*;
+
+const NAMES: [&str; 3] = [
+    "Lcom/appsflyer/AppsFlyerLib;",
+    "Lcom/example/Main;",
+    "Ljava/lang/Object;",
+];
+
+fn db() -> TrackerDb {
+    TrackerDb::from_json(include_str!("../../../../data/trackers.json")).expect("bundled db")
+}
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+#[test]
+fn reads_three_descriptors() {
+    let dex = build_dex(&NAMES);
+    assert_eq!(dex_type_names(&dex), Some(s(&NAMES)));
+}
+
+#[test]
+fn detects_appsflyer() {
+    let names = dex_type_names(&build_dex(&NAMES)).unwrap();
+    assert_eq!(db().detect(&names), vec!["appsflyer".to_string()]);
+}
+
+#[test]
+fn facebook_via_appevents() {
+    let n = s(&["Lcom/facebook/appevents/AppEventsLogger;"]);
+    assert_eq!(db().detect(&n), vec!["facebook".to_string()]);
+}
+
+#[test]
+fn near_miss_not_detected() {
+    assert!(db().detect(&s(&["Lcom/appsflyerx/Foo;"])).is_empty());
+}
+
+#[test]
+fn detect_sorted_and_unique() {
+    let n = s(&[
+        "Lio/sentry/A;",
+        "Lcom/appsflyer/B;",
+        "Lio/sentry/C;",
+        "Lcom/adjust/sdk/D;",
+    ]);
+    assert_eq!(db().detect(&n), s(&["adjust", "appsflyer", "sentry"]));
+}
+
+#[test]
+fn bundled_db_has_eleven_sdks() {
+    let all = [
+        "Lcom/google/android/gms/ads/X;",
+        "Lcom/google/firebase/analytics/X;",
+        "Lcom/facebook/ads/X;",
+        "Lcom/appsflyer/X;",
+        "Lcom/adjust/sdk/X;",
+        "Lcom/unity3d/ads/X;",
+        "Lcom/applovin/X;",
+        "Lio/branch/X;",
+        "Lcom/onesignal/X;",
+        "Lio/sentry/X;",
+        "Lcom/mixpanel/X;",
+    ];
+    assert_eq!(db().detect(&s(&all)).len(), 11);
+}
+
+#[test]
+fn bad_version_is_none() {
+    let mut d = build_dex(&NAMES);
+    d[..8].copy_from_slice(b"dex\n099\0");
+    assert_eq!(dex_type_names(&d), None);
+    d[..8].copy_from_slice(b"dex\n042\0");
+    assert_eq!(dex_type_names(&d), None);
+    d[..8].copy_from_slice(b"dex\n035\0");
+    assert!(dex_type_names(&d).is_some());
+    d[..8].copy_from_slice(b"dex\n04x\0");
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn bad_header_fields_are_none() {
+    let mut d = build_dex(&NAMES);
+    put_u32(&mut d, 0x24, 0x71);
+    assert_eq!(dex_type_names(&d), None);
+    let mut d = build_dex(&NAMES);
+    put_u32(&mut d, 0x28, 0x7856_3412);
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn file_size_beyond_buffer_is_none() {
+    let mut d = build_dex(&NAMES);
+    let len = d.len() as u32 + 1;
+    put_u32(&mut d, FILE_SIZE, len);
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn string_ids_out_of_range_is_none() {
+    let mut d = build_dex(&NAMES);
+    put_u32(&mut d, STRING_IDS_OFF, u32::MAX);
+    assert_eq!(dex_type_names(&d), None);
+    let mut d = build_dex(&NAMES);
+    put_u32(&mut d, STRING_IDS_SIZE, 0x3FFF_FFFF);
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn type_ids_limits() {
+    let mut d = build_dex(&NAMES);
+    put_u32(&mut d, TYPE_IDS_SIZE, 70000);
+    assert_eq!(dex_type_names(&d), None);
+    let mut d = build_dex(&NAMES);
+    put_u32(&mut d, TYPE_IDS_OFF, u32::MAX);
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn descriptor_idx_out_of_range_is_none() {
+    let mut d = build_dex(&NAMES);
+    let at = 0x70 + 3 * 4;
+    put_u32(&mut d, at, 3);
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn overlong_string_is_skipped() {
+    let long = "L".repeat(5000);
+    let d = build_dex(&[NAMES[0], &long, NAMES[2]]);
+    assert_eq!(dex_type_names(&d), Some(s(&[NAMES[0], NAMES[2]])));
+}
+
+#[test]
+fn every_truncation_is_safe() {
+    let d = build_dex(&NAMES);
+    for n in 0..d.len() {
+        let mut t = d[..n].to_vec();
+        if n >= 0x70 {
+            put_u32(&mut t, FILE_SIZE, n as u32);
+        }
+        let _ = dex_type_names(&t);
+    }
+}
+
+#[test]
+fn string_data_offset_past_buffer_is_none() {
+    let mut d = build_dex(&NAMES);
+    put_u32(&mut d, 0x70, 0x00FF_FFFF);
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn malformed_uleb_is_none() {
+    let mut d = build_dex(&NAMES);
+    let off = u32::from_le_bytes(d[0x70..0x74].try_into().unwrap()) as usize;
+    d[off..off + 5].fill(0x80);
+    assert_eq!(dex_type_names(&d), None);
+}
+
+#[test]
+fn aliased_type_ids_hit_output_cap() {
+    let d = build_dex_aliased(&"L".repeat(4000), 65535);
+    assert_eq!(dex_type_names(&d), None);
+    let ok = build_dex_aliased("Lcom/a/B;", 100);
+    // Duplicate descriptor indices violate the DEX spec and are rejected.
+    assert_eq!(dex_type_names(&ok), None);
+}
+
+#[test]
+fn from_json_rejections() {
+    let ok = r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"a","name":"A","category":"ads","prefixes":["Lcom/a/"]}]}"#;
+    assert!(TrackerDb::from_json(ok).is_ok());
+    let bad = [
+        (
+            ok.replace("\"format\":1", "\"format\":2"),
+            TrackerDbError::UnsupportedFormat(2),
+        ),
+        (
+            ok.replace("\"ads\"", "\"spyware\""),
+            TrackerDbError::UnknownCategory {
+                id: "a".into(),
+                category: "spyware".into(),
+            },
+        ),
+        (
+            ok.replace("\"Lcom/a/\"", "\"Lcom/a\""),
+            TrackerDbError::InvalidPrefix {
+                id: "a".into(),
+                prefix: "Lcom/a".into(),
+            },
+        ),
+        (
+            ok.replace("Apache-2.0", "MIT"),
+            TrackerDbError::UnexpectedLicense("MIT".into()),
+        ),
+        (
+            ok.replace("\"id\":\"a\"", "\"id\":\"A_\""),
+            TrackerDbError::InvalidId("A_".into()),
+        ),
+        (
+            ok.replace("\"Lcom/a/\"", "\"com/a/\""),
+            TrackerDbError::InvalidPrefix {
+                id: "a".into(),
+                prefix: "com/a/".into(),
+            },
+        ),
+        (
+            ok.replace("\"Lcom/a/\"", ""),
+            TrackerDbError::NoPrefixes("a".into()),
+        ),
+        (
+            ok.replace("\"name\":\"A\"", "\"name\":\"\""),
+            TrackerDbError::EmptyName("a".into()),
+        ),
+        (
+            ok.replace(
+                "\"trackers\":[{",
+                "\"trackers\":[{\"id\":\"a\",\"name\":\"A\",\"category\":\"ads\",\"prefixes\":[\"Lx/\"]},{",
+            ),
+            TrackerDbError::DuplicateId("a".into()),
+        ),
+        (
+            ok.replace("\"Lcom/a/\"", "\"L/\""),
+            TrackerDbError::InvalidPrefix {
+                id: "a".into(),
+                prefix: "L/".into(),
+            },
+        ),
+    ];
+    for (b, want) in bad {
+        assert_eq!(TrackerDb::from_json(&b).err(), Some(want), "input: {b}");
+    }
+    for b in [
+        "not json".to_string(),
+        ok.replace("\"name\"", "\"nom\",\"extra\":1,\"name\""),
+    ] {
+        assert!(
+            matches!(TrackerDb::from_json(&b), Err(TrackerDbError::Json(_))),
+            "input: {b}"
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+    #[test]
+    fn random_bytes_never_panic(b in proptest::collection::vec(any::<u8>(), 0..512)) {
+        let _ = dex_type_names(&b);
+    }
+
+    #[test]
+    fn mutated_dex_never_panics(
+        muts in proptest::collection::vec((0usize..400, any::<u8>()), 1..8)
+    ) {
+        let mut d = build_dex(&NAMES);
+        for (i, v) in muts {
+            if let Some(x) = d.get_mut(i) { *x = v; }
+        }
+        let _ = dex_type_names(&d);
+    }
+}
