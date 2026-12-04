@@ -183,7 +183,9 @@ API de Android** e interfaz.
 Para cada app instalada (y para cada instalación/actualización):
 
 1. **Hash del APK** (base + splits) con SHA-256 en Rust → se compara con el
-   conjunto de hashes Android de **MalwareBazaar** (abuse.ch, CC0).
+   conjunto de hashes de la lista firmada `hashes` (hoy **ESET
+   `malware-ioc`**, BSD-2-Clause, excepción nominativa del §5; ver §8.4, §11
+   y `docs/legal/fuentes-de-datos.md#eset-malware-ioc`).
    Coincidencia ⇒ **"Malware conocido"**.
 2. **Heurística de riesgo** (nunca dice "virus"): combinaciones peligrosas
    de permisos y capacidades (servicio de accesibilidad + superposición +
@@ -228,8 +230,9 @@ activos, y si no, "Protección parcial" con lo que falta.
     trabajo periódico analiza lo nuevo desde el último análisis (por fecha
     de modificación).
 - **Detección (en Rust)**:
-  1. SHA-256 del archivo contra el conjunto de hashes de **MalwareBazaar**
-     (CC0) ⇒ "Malware conocido".
+  1. SHA-256 del archivo contra el conjunto de hashes de la lista firmada
+     `hashes` (hoy **ESET `malware-ioc`**, BSD-2-Clause, excepción nominativa
+     del §5; ver §8.4) ⇒ "Malware conocido".
   2. **APK sin instalar**: mismo análisis que las apps instaladas (manifiesto
      binario AXML, permisos, rastreadores en DEX) además del hash.
   3. **Comprimidos y contenedores** (ZIP, APK, documentos Office modernos):
@@ -370,7 +373,8 @@ Presente en todo el proyecto. Entregables de la v1:
 1. Verificación de licencia y condiciones de uso de **cada fuente de datos**
    y **cada dependencia** antes de incorporarla (incluye las fuentes de la
    lista propia de anuncios/rastreo, Phishing.Database, base de rastreadores
-   de Exodus Privacy y las condiciones de acceso de abuse.ch).
+   de Exodus Privacy y las condiciones de acceso de abuse.ch; resultado del
+   dictamen de 2026-12-04: URLhaus y MalwareBazaar rechazadas, ver §8.4 y §11).
 2. `LICENSE` (Apache-2.0, ya existe), `NOTICE` y atribuciones de terceros
    visibles en la app ("Licencias").
 3. Política de privacidad (RGPD/LOPDGDD): sin datos personales fuera del
