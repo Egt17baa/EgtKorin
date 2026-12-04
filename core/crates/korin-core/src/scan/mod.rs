@@ -3,6 +3,10 @@
 
 pub mod archive;
 pub mod axml;
+pub mod dex;
+pub mod trackers;
 
 pub use archive::{Entry, Limits, Walk, walk_zip};
 pub use axml::{ManifestInfo, parse_axml};
+pub use dex::dex_type_names;
+pub use trackers::{TrackerDb, TrackerSig};

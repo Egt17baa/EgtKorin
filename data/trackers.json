@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "license": "Apache-2.0",
+  "trackers": [
+    {"id": "admob", "name": "Google AdMob", "category": "ads", "prefixes": ["Lcom/google/android/gms/ads/"]},
+    {"id": "firebase-analytics", "name": "Firebase Analytics", "category": "analytics", "prefixes": ["Lcom/google/firebase/analytics/"]},
+    {"id": "facebook", "name": "Facebook SDK / Audience Network", "category": "ads", "prefixes": ["Lcom/facebook/ads/", "Lcom/facebook/appevents/"]},
+    {"id": "appsflyer", "name": "AppsFlyer", "category": "marketing", "prefixes": ["Lcom/appsflyer/"]},
+    {"id": "adjust", "name": "Adjust", "category": "marketing", "prefixes": ["Lcom/adjust/sdk/"]},
+    {"id": "unity-ads", "name": "Unity Ads", "category": "ads", "prefixes": ["Lcom/unity3d/ads/"]},
+    {"id": "applovin", "name": "AppLovin", "category": "ads", "prefixes": ["Lcom/applovin/"]},
+    {"id": "branch", "name": "Branch", "category": "marketing", "prefixes": ["Lio/branch/"]},
+    {"id": "onesignal", "name": "OneSignal", "category": "marketing", "prefixes": ["Lcom/onesignal/"]},
+    {"id": "sentry", "name": "Sentry", "category": "crash", "prefixes": ["Lio/sentry/"]},
+    {"id": "mixpanel", "name": "Mixpanel", "category": "analytics", "prefixes": ["Lcom/mixpanel/"]}
+  ]
+}
