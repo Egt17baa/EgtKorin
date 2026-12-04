@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+name: core
+on:
+  push:
+  pull_request:
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.97"
+          components: rustfmt, clippy
+      - name: fmt
+        run: cd core && cargo fmt --check
+      - name: clippy
+        run: cd core && cargo clippy --all-targets -- -D warnings
+      - name: test
+        run: cd core && cargo test
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: core/Cargo.toml
+          command: check
+      - name: direct licences
+        run: python3 scripts/check_direct_licenses.py

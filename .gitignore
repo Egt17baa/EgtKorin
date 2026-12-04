@@ -1,0 +1,8 @@
+target/
+core/fuzz/target/
+core/fuzz/corpus/
+core/fuzz/artifacts/
+.superpowers/
+*.kfl
+*.khs
+*.key
