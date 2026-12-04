@@ -9,24 +9,32 @@ El entorno de compilación Android es reproducible: las versiones están fijadas
 | Componente | Versión | Fuente |
 |---|---|---|
 | command-line tools | 24.0 (`commandlinetools-linux-17093898`) | `repository2-3.xml` de dl.google.com, canal estable |
-| plataforma | `android-36` (compileSdk/targetSdk 36, minSdk 26) | idem |
-| build-tools | 36.0.0 | idem |
-| NDK | 29.0.14206865 (r29) | idem |
+| plataforma | `android-37.0` (compileSdk/targetSdk 37, minSdk 26) | idem |
+| build-tools | 37.0.0 | idem |
+| NDK | 30.0.16248370 (r30) | idem |
 | cargo-ndk | 4.1.2 (Apache-2.0 OR MIT) | crates.io |
 
 El manifiesto de Google solo publica SHA-1 de las command-line tools. El `cmdlineToolsSha256` fijado
 se calculó al descargar el zip por TLS desde dl.google.com tras comprobar que su SHA-1 coincidía con
 el del manifiesto. El script aborta si el SHA-256 no coincide.
 
+### Requisitos previos
+
+- JDK 17 o superior (se probó con OpenJDK 21), necesario para `sdkmanager` y Gradle.
+- `curl` y `unzip`.
+- Linux x86_64 (el script descarga las command-line tools de Linux).
+
 ### Instalación
 
 ```sh
 scripts/android-sdk.sh "$HOME/android-sdk"      # idempotente; imprime ANDROID_HOME=<dir>
 export ANDROID_HOME="$HOME/android-sdk"
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
 ```
 
-Si cambias `ndk` en `sdk-versions.properties`, ajusta también `ANDROID_NDK_HOME`.
+`ANDROID_NDK_HOME` se deriva de `sdk-versions.properties`, de modo que no queda desfasado al subir el NDK.
+Si cambia `cmdlineToolsSha256`, el script reinstala las command-line tools (marcador
+`cmdline-tools/.pinned-sha256`). No se instala `platform-tools`: la compilación no lo necesita.
 
 ### Licencia del SDK
 

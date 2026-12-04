@@ -20,14 +20,15 @@ prop() {
   printf '%s' "$v"
 }
 
-compile_sdk="$(prop compileSdk)"
+platform_pkg="$(prop platformPackage)"
 build_tools="$(prop buildTools)"
 ndk="$(prop ndk)"
 url="$(prop cmdlineToolsUrl)"
 sha256="$(prop cmdlineToolsSha256)"
 
 sdkmanager="$dir/cmdline-tools/latest/bin/sdkmanager"
-if [ ! -x "$sdkmanager" ]; then
+marker="$dir/cmdline-tools/.pinned-sha256"
+if [ ! -x "$sdkmanager" ] || [ "$(cat "$marker" 2>/dev/null || true)" != "$sha256" ]; then
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL --retry 3 -o "$tmp/clt.zip" "$url"
@@ -37,6 +38,7 @@ if [ ! -x "$sdkmanager" ]; then
   mkdir -p "$dir/cmdline-tools"
   rm -rf "$dir/cmdline-tools/latest"
   mv "$tmp/x/cmdline-tools" "$dir/cmdline-tools/latest"
+  printf '%s' "$sha256" > "$marker"
 fi
 
 # Licencias del SDK: herramienta de compilacion que no se distribuye (ver docs/android.md).
@@ -44,7 +46,7 @@ fi
 { yes || true; } | "$sdkmanager" --sdk_root="$dir" --licenses >/dev/null
 
 "$sdkmanager" --sdk_root="$dir" \
-  "platform-tools" "platforms;android-$compile_sdk" "build-tools;$build_tools" "ndk;$ndk" >&2
+  "platforms;$platform_pkg" "build-tools;$build_tools" "ndk;$ndk" >&2
 
 test -d "$dir/ndk/$ndk/toolchains/llvm" || { echo "NDK $ndk incompleto" >&2; exit 1; }
 echo "ANDROID_HOME=$dir"
