@@ -25,10 +25,16 @@
    canal diario. Además, las condiciones de uso aceptadas para descargar son un **contrato**
    que vincula con independencia de la propiedad intelectual. Por eso se exige una licencia
    expresa compatible y se leen también los términos de acceso.
-3. **Dedicaciones al dominio público.** La *Unlicense* es una renuncia al dominio público con
-   licencia permisiva subsidiaria para los ordenamientos que no admiten la renuncia (como el
-   español respecto de los derechos morales, art. 14 TRLPI). Se trata como «dominio público» a
-   efectos del §5. CC0-1.0 tiene la misma estructura.
+3. **Dedicaciones al dominio público.** La *Unlicense* tiene dos piezas: (a) una concesión
+   amplia en su primer párrafo («Anyone is free to copy, modify, publish, use, compile, sell, or
+   distribute this software… for any purpose, commercial or non-commercial, and by any means»),
+   y (b) una dedicación al dominio público de «any and all copyright interest in the software»
+   «in jurisdictions that recognize copyright laws». **No contiene una cláusula expresa de
+   licencia subsidiaria** para los ordenamientos que no admiten la renuncia, a diferencia de
+   CC0-1.0 (cuya cláusula 3 sí la tiene, y cuya cláusula 1 nombra expresamente los derechos
+   *sui generis* sobre bases de datos). Aun así se declara «released into the public domain»,
+   por lo que se trata como «dominio público» a efectos del §5; la concesión del primer párrafo
+   opera, en la práctica, como licencia permisiva. Riesgo residual en §4.6.
 4. **Verificación.** Cada veredicto se basa en las páginas primarias leídas hoy (URL y fecha en
    cada ficha). Donde no se pudo leer la fuente, se dice. No se ha resuelto nada de memoria.
 
@@ -78,11 +84,17 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
     2026-12-03.
 - **Descarga:** `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Ads`,
   formato `domains`, sin comprimir, sin clave, sin límites publicados.
-- **Licencia:** `Unlicense` (dominio público con licencia subsidiaria). Encaja en el §5.
+- **Licencia:** `Unlicense` (dedicación al dominio público más concesión amplia «for any
+  purpose»). Encaja en el §5; riesgo residual sobre derechos *sui generis* en §4.6.
 - **Condiciones:** (a) el README declara que no incorpora listas ajenas; si eso cambia (aviso en
   el README o cabeceras que citen otras listas), la fuente se suspende hasta nueva revisión;
   (b) lista agresiva: pasa siempre por `data/never-block.txt`; (c) atribución de cortesía (la
-  Unlicense no la exige).
+  Unlicense no la exige); (d) **no alarmismo (§4) en las tres listas de ShadowWhisperer**
+  (`ads`, `trackers`, `malware`): incluyen dominios de PUP, soporte remoto, estafas y
+  rastreo agresivo (Tracking tiene 134 479 entradas); la app nunca afirma que un sitio «es
+  malware» o «es un rastreador», solo que «está bloqueado porque figura en la lista X»; (e)
+  pedir al mantenedor, de forma opcional, una declaración expresa o un aviso CC0 que cubra
+  también los derechos *sui generis* (§4.6).
 - **Atribución.** Manifiesto: `name: "ShadowWhisperer BlockLists (Ads)"`,
   `license: "Unlicense"`, `url` = la de descarga. `NOTICE`:
   `- ShadowWhisperer BlockLists: Ads, Tracking, Malware (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists`
@@ -108,16 +120,19 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
   `domains`, sin comprimir, sin clave.
 - **Licencia, condiciones y `NOTICE`:** idénticas. Manifiesto:
   `name: "ShadowWhisperer BlockLists (Malware)"`, `license: "Unlicense"`.
-- **Condición adicional:** se cataloga como `malware` (mezcla malware, PUP y phishing). Por el
-  §4 (no alarmismo), la notificación debe decir «web bloqueada por estar en la lista X», no
-  afirmar que el sitio «es malware».
+- **Condición adicional:** se cataloga como `malware` (mezcla malware, PUP, secuestradores de
+  navegador, soporte remoto, estafas y phishing). Rige la condición (d) de
+  `shadowwhisperer-ads`: la notificación dice «web bloqueada por estar en la lista X», no que el
+  sitio «es malware».
 - **Veredicto:** aprobada con condiciones.
 
 ### anudeep-adservers
 
 - **Fuente primaria consultada (2026-12-04):**
   - Licencia: `https://raw.githubusercontent.com/anudeepND/blacklist/master/LICENSE` — MIT,
-    «Copyright (c) 2018 Anudeep ND <anudeep@protonmail.com>».
+    «Copyright (c) 2018 Anudeep ND» seguido de una dirección de correo personal del autor, que
+    este dictamen no reproduce (la MIT solo exige el aviso de copyright y el de permiso; no hace
+    falta difundir datos personales de terceros).
   - Procedencia: `https://raw.githubusercontent.com/anudeepND/blacklist/master/README.md` —
     «I collect these domains from my Pi-Hole and I test them for a few days before adding to the
     list».
@@ -131,8 +146,13 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
   (compilada), luego el aviso debe ir en `NOTICE` y en la pantalla «Licencias» de la app.
 - **Condiciones:** (a) aviso MIT completo en `NOTICE`; (b) vigilar la frescura (casi un año sin
   *commit*): si pasa de 18 meses sin actualizar, retirarla; (c) la procedencia es la
-  observación propia del autor; riesgo residual bajo de que su Pi-hole usara listas ajenas como
-  detector (un dato fáctico observado no hereda la licencia de la lista que lo detectó).
+  observación propia del autor. Riesgo residual: un Pi-hole suele funcionar con listas de
+  terceros (su configuración por defecto incluye StevenBlack, excluida aquí), y el revisor midió
+  un 9 % de solape con StevenBlack. **A juicio de este despacho** (no es doctrina consolidada ni
+  hay jurisprudencia que lo resuelva), un dominio que el autor observa y comprueba en su propio
+  tráfico es un dato fáctico que no hereda la licencia de la lista que lo hizo visible, y un
+  solape del 9 % no supone extracción de una parte sustancial de otra base de datos (art. 7.1
+  Directiva 96/9/CE); el riesgo se considera bajo y se revisa cada seis meses.
 - **Atribución.** Manifiesto: `name: "Anudeep's Blacklist (adservers)"`, `license: "MIT"`.
   `NOTICE`: `- Anudeep's Blacklist, adservers.txt (MIT) - Copyright (c) 2018 Anudeep ND - https://github.com/anudeepND/blacklist`
   seguido del texto de permiso MIT.
@@ -227,6 +247,10 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
   `https://urlhaus-api.abuse.ch/v2/files/exports/<AUTH-KEY>/hostfile.txt` (formato `hosts`, sin
   comprimir). **La clave va en la ruta de la URL, no en una cabecera `Auth-Key`**, según la API
   de URLhaus y la especificación de Spamhaus («On the v2 forms above, put the key in the path»).
+  **Para Task 4:** el esquema puede conservar `auth: "abusech"` sin que ninguna fuente lo use;
+  si algún día se usa, la URL que contiene la clave **nunca** se escribe en registros, salidas
+  de error, excepciones ni artefactos (se registra solo el `id` de la fuente), porque la propia
+  Spamhaus advierte que una clave en la URL queda en los registros de todo proxy.
   Límite: cada exportación «full» solo puede servirse 4 veces su tamaño por cuenta y día UTC;
   después, `429` con `Retry-After`.
 - **Veredicto:** rechazada. Solo podría reconsiderarse con una autorización escrita de abuse.ch y
@@ -373,11 +397,24 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
 3. **Cambios de licencia de las fuentes.** Las licencias se revisan en cada nueva fuente y, al
    menos, cada seis meses. Si una fuente cambia a una licencia no permitida, sale de
    `data/sources.json` y la siguiente compilación la elimina. Los datos ya publicados bajo la
-   licencia anterior siguen amparados por ella (la MIT y la Unlicense son irrevocables), pero no
-   se descargan más.
+   licencia anterior siguen amparados por ella (la Unlicense se declara «in perpetuity» y la MIT
+   no prevé revocación), pero no se descargan más. La revisión semestral incluye el riesgo del
+   §4.6.
 4. **Procedencia no auditable al 100 %.** ShadowWhisperer y Anudeep declaran que sus listas son
    propias; no es verificable línea a línea. El riesgo es bajo (datos fácticos sueltos no son
    obras) y se mitiga con la revisión periódica y con el canal de reclamación.
+6. **Unlicense, derechos *sui generis* y derechos morales.** La Unlicense dedica el «copyright
+   interest» en el «software»; no menciona el derecho *sui generis* del fabricante de bases de
+   datos (art. 7 Directiva 96/9/CE; arts. 133 a 137 TRLPI), que es el derecho relevante para una
+   lista (§1.2). Además, en España los derechos morales son irrenunciables e inalienables
+   (art. 14 TRLPI), de modo que la renuncia no puede ser total. Valoración: la concesión «for any
+   purpose… by any means» del primer párrafo y el carácter fáctico de una lista de dominios
+   cubren el uso previsto (descargar, compilar y redistribuir), y los derechos morales tienen
+   aquí un alcance mínimo (se respeta la paternidad con la atribución de cortesía). No he
+   encontrado jurisprudencia ni doctrina españolas sobre la Unlicense; para datos, la práctica
+   recomienda CC0 o PDDL precisamente por esto. **Condición:** la aprobación se mantiene; el
+   riesgo se revisa cada seis meses (§4.3) y, de forma opcional, se pide a ShadowWhisperer una
+   declaración expresa que cubra los derechos sobre bases de datos o un aviso CC0.
 5. **abuse.ch.** Si el proyecto ya creó una cuenta en abuse.ch, el uso no comercial con
    autenticación no está prohibido, pero **la redistribución de derivados sí**, sin
    consentimiento expreso; no debe publicarse ningún dato de URLhaus ni de MalwareBazaar.
