@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publish_lists as pl  # noqa: E402
 
 TOKEN = "ghp_SENTINEL-TOKEN-9876"
+NOTICE = b"Fake NOTICE for tests\n- Example list (MIT) - https://lists.example/\n"
 
 
 def manifest_for(files):
@@ -38,9 +39,11 @@ def make_dir(root, files, sig=b"s" * 64):
 class FakeApi:
     """Records every call. Assets are dicts; duplicates and non-"uploaded" states can be seeded."""
 
-    def __init__(self, store=None, release=True, fail_upload=None, extra=(), states=None, fail_after=None):
+    def __init__(self, store=None, release=True, fail_upload=None, extra=(), states=None, fail_after=None,
+                 body=None):
         self.calls = []
         self.release = release
+        self.body = pl.release_body("o/r") if body is None else body
         self.fail_upload = fail_upload
         self.fail_after = fail_after  # upload this name fails with 5xx-style ApiError
         self.next_id = 100
@@ -58,12 +61,17 @@ class FakeApi:
 
     def get_release_by_tag(self, tag):
         self.calls.append(("get_release", tag))
-        return {"id": 5} if self.release else None
+        return {"id": 5, "body": self.body} if self.release else None
 
-    def create_release(self, tag):
+    def create_release(self, tag, body):
         self.calls.append(("create_release", tag))
         self.release = True
-        return {"id": 5}
+        self.body = body
+        return {"id": 5, "body": body}
+
+    def update_release_body(self, rid, body):
+        self.calls.append(("update_release", rid))
+        self.body = body
 
     def list_assets(self, rid):
         self.calls.append(("list_assets", rid))
@@ -89,7 +97,7 @@ class FakeApi:
         self.assets = [a for a in self.assets if a["id"] != aid]
 
     def ops(self):
-        return [c for c in self.calls if c[0] in ("create_release", "upload", "delete")]
+        return [c for c in self.calls if c[0] in ("create_release", "update_release", "upload", "delete")]
 
 
 def run(argv, **kw):
@@ -105,9 +113,14 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "malware-bbbbbbbbbbbbbbbb.khs": b"BBBB"}
         self.dir = make_dir(self.tmp.name, self.files)
+        self.notice_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.notice_dir.cleanup)
+        self.notice = Path(self.notice_dir.name) / "NOTICE"
+        self.notice.write_bytes(NOTICE)
 
     def go(self, api, *extra, env=None):
-        return run(["--repo", "o/r", "--dir", str(self.dir), *extra], api=api, environ=env or {})
+        return run(["--repo", "o/r", "--dir", str(self.dir), "--notice", str(self.notice), *extra],
+                   api=api, environ=env or {})
 
     def test_missing_release_is_created_then_exact_order(self):
         api = FakeApi(release=False)
@@ -116,6 +129,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(api.ops(), [
             ("create_release", "lists-current"),
             ("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
+            ("upload", "NOTICE.txt"),
             ("upload", "manifest.sig"), ("upload", "manifest.json")])
 
     def test_release_is_prerelease_not_latest(self):
@@ -136,16 +150,40 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         api = pl.GitHubApi("o/r", TOKEN, api_base="http://127.0.0.1:%d" % srv.server_port)
-        self.assertEqual(api.create_release("lists-current"), {"id": 1})
+        self.assertEqual(api.create_release("lists-current", pl.release_body("o/r")), {"id": 1})
+        self.assertEqual(seen["body"]["body"], pl.release_body("o/r"))
         self.assertIs(seen["body"]["prerelease"], True)
         self.assertEqual(seen["body"]["tag_name"], "lists-current")
         self.assertEqual(seen["body"]["make_latest"], "false")
+
+    def test_update_release_body_patches_only_the_body(self):
+        seen = {}
+
+        class H(BaseHTTPRequestHandler):
+            def do_PATCH(self):
+                seen["path"] = self.path
+                seen["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        api = pl.GitHubApi("o/r", TOKEN, api_base="http://127.0.0.1:%d" % srv.server_port)
+        api.update_release_body(5, "notes")
+        self.assertEqual(seen, {"path": "/repos/o/r/releases/5", "body": {"body": "notes"}})
 
     def test_existing_file_not_reuploaded_and_old_manifest_files_kept(self):
         old = {"ads-1111111111111111.kfl": b"o"}
         store = {"manifest.json": manifest_for(old), "manifest.sig": b"x" * 64,
                  "ads-1111111111111111.kfl": b"o", "trackers-2222222222222222.kfl": b"z",
-                 "ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"}
+                 "ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "NOTICE.txt": NOTICE}
         api = FakeApi(store)
         self.assertEqual(self.go(api)[0], 0)
         self.assertEqual(api.ops(), [
@@ -188,10 +226,12 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(api.ops(), [])
         self.assertIn("would create release", out)
         self.assertIn("would upload manifest.json", out)
-        # no api at all (no token): plan from --dir alone
+        self.assertIn("would upload NOTICE.txt", out)
+        # no api at all (no token): plan from --dir alone, with the repository's own NOTICE
         code, out, _ = run(["--repo", "o/r", "--dir", str(self.dir), "--dry-run"], environ={})
         self.assertEqual(code, 0)
         self.assertIn("would upload ads-aaaaaaaaaaaaaaaa.kfl", out)
+        self.assertIn("would upload NOTICE.txt", out)
 
     def test_real_run_without_token_fails(self):
         code, _, err = run(["--repo", "o/r", "--dir", str(self.dir)], environ={})
@@ -272,6 +312,82 @@ class PublishTests(unittest.TestCase):
         self.assertIn("would delete manifest.sig", out)
         self.assertNotIn("would delete ads-1111111111111111.kfl", out)
 
+    def test_notice_uploaded_after_lists_and_before_signature(self):
+        api = FakeApi()
+        self.assertEqual(self.go(api)[0], 0)
+        names = [c[1] for c in api.ops() if c[0] == "upload"]
+        self.assertLess(names.index("malware-bbbbbbbbbbbbbbbb.khs"), names.index("NOTICE.txt"))
+        self.assertLess(names.index("NOTICE.txt"), names.index("manifest.sig"))
+        self.assertEqual(api.store["NOTICE.txt"], NOTICE)
+
+    def test_identical_notice_is_kept(self):
+        api = FakeApi({"NOTICE.txt": NOTICE})
+        code, out, _ = self.go(api)
+        self.assertEqual(code, 0)
+        self.assertNotIn(("upload", "NOTICE.txt"), api.ops())
+        self.assertNotIn(("delete", "NOTICE.txt"), api.ops())
+        self.assertIn("keep NOTICE.txt", out)
+
+    def test_changed_or_unfinished_notice_is_replaced(self):
+        for data, state in ((b"old notice\n", "uploaded"), (NOTICE, "starter")):
+            api = FakeApi({"NOTICE.txt": data}, states={"NOTICE.txt": state})
+            self.assertEqual(self.go(api)[0], 0)
+            ops = api.ops()
+            i = ops.index(("delete", "NOTICE.txt"))
+            self.assertEqual(ops[i + 1], ("upload", "NOTICE.txt"))
+            self.assertEqual(api.store["NOTICE.txt"], NOTICE)
+
+    def test_dry_run_reports_notice_replacement_without_writes(self):
+        api = FakeApi({"NOTICE.txt": b"old"})
+        code, out, _ = self.go(api, "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual(api.ops(), [])
+        self.assertIn("would delete NOTICE.txt", out)
+        self.assertIn("would upload NOTICE.txt", out)
+
+    def test_step4_never_deletes_notice(self):
+        api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64,
+                       "NOTICE.txt": NOTICE, "trackers-2222222222222222.kfl": b"z"})
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertIn(("delete", "trackers-2222222222222222.kfl"), api.ops())
+        self.assertNotIn(("delete", "NOTICE.txt"), api.ops())
+        self.assertEqual(api.store["NOTICE.txt"], NOTICE)
+        self.assertFalse(pl.FILE_RE.match(pl.NOTICE_ASSET))
+
+    def test_missing_or_empty_notice_fails_before_any_call(self):
+        for mutate in (lambda: self.notice.unlink(), lambda: self.notice.write_bytes(b"")):
+            mutate()
+            api = FakeApi()
+            code, _, err = self.go(api)
+            self.assertEqual(code, 1)
+            self.assertIn("NOTICE", err)
+            self.assertEqual(api.calls, [])
+
+    def test_release_body_points_to_notice_and_legal_opinion(self):
+        body = pl.release_body("Owner/Repo")
+        self.assertIn("https://github.com/Owner/Repo/blob/main/NOTICE", body)
+        self.assertIn("https://github.com/Owner/Repo/blob/main/docs/legal/fuentes-de-datos.md", body)
+        self.assertIn("NOTICE.txt", body)
+        self.assertIn("third-party", body)
+
+    def test_stale_release_body_is_updated(self):
+        api = FakeApi(body="Signed EgtKorin lists (automatic). Not an app release.")
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual(api.ops()[0], ("update_release", 5))
+        self.assertEqual(api.body, pl.release_body("o/r"))
+        api = FakeApi(body="old")
+        code, out, _ = self.go(api, "--dry-run")
+        self.assertEqual(api.ops(), [])
+        self.assertIn("would update release notes", out)
+
+    def test_signature_and_manifest_replaced_back_to_back(self):
+        """I2: the window without a matching pair is only delete+upload, nothing in between."""
+        api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64, "NOTICE.txt": b"old"})
+        self.assertEqual(self.go(api)[0], 0)
+        i = api.calls.index(("delete", "manifest.sig"))
+        self.assertEqual(api.calls[i:i + 4], [("delete", "manifest.sig"), ("upload", "manifest.sig"),
+                                              ("delete", "manifest.json"), ("upload", "manifest.json")])
+
     def test_bad_repo_rejected(self):
         code, _, err = run(["--repo", "nope", "--dir", str(self.dir)], api=FakeApi(), environ={})
         self.assertEqual(code, 1)
@@ -343,7 +459,7 @@ class HttpTests(unittest.TestCase):
         self.assertNotIn(TOKEN, out + err)
         uploads = [e for e in s.log if e[1].startswith("/repos/o/r/releases/7/assets?name=")]
         self.assertEqual([e[1].split("=")[1] for e in uploads],
-                         ["ads-aaaaaaaaaaaaaaaa.kfl", "manifest.sig", "manifest.json"])
+                         ["ads-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "manifest.sig", "manifest.json"])
         self.assertTrue(all(e[2] == "application/octet-stream" for e in uploads))
         self.assertTrue(all(e[3] == "Bearer " + TOKEN for e in s.log))
 

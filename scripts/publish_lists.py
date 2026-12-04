@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Publish the built and signed lists to the `lists-current` GitHub release.
 
-Input --dir holds manifest.json, manifest.sig and the list files the manifest references.
-Order: (1) create the release if missing, (2) upload new list files, (3) replace the
-signature then the manifest, (4) delete assets referenced by neither the new nor the
-previous manifest. Reads GITHUB_TOKEN from the environment; the token is never printed.
+Input --dir holds manifest.json, manifest.sig and the list files the manifest references;
+--notice (default: the repository's NOTICE) is attached as NOTICE.txt.
+Order: (1) create the release if missing (or refresh its notes), (2) upload new list files,
+then NOTICE.txt if it changed, (3) replace the signature then the manifest, each upload
+right after its delete, (4) delete assets referenced by neither the new nor the previous
+manifest. Reads GITHUB_TOKEN from the environment; the token is never printed.
 Exit 0 on success, 1 on any failure. Standard library only.
 """
 import argparse
@@ -24,6 +26,8 @@ from pathlib import Path
 TAG = "lists-current"
 MANIFEST = "manifest.json"
 SIGNATURE = "manifest.sig"
+NOTICE_ASSET = "NOTICE.txt"
+DEFAULT_NOTICE = Path(__file__).resolve().parent.parent / "NOTICE"
 API_BASE = "https://api.github.com"
 UPLOAD_BASE = "https://uploads.github.com"
 TIMEOUT = 120
@@ -33,6 +37,15 @@ REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # <kind>-<16 hex>.kfl|.khs (docs/formats.md); also the only names step 4 may delete.
 FILE_RE = re.compile(r"^(ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def release_body(repo):
+    """Release notes: attribution pointers for people who download only the release assets."""
+    base = "https://github.com/%s/blob/main" % repo
+    return ("Signed EgtKorin lists (automatic). Not an app release.\n\n"
+            "The lists derive from third-party sources, each under its own licence. "
+            "Attribution and licence notices: %s/NOTICE (also attached here as %s). "
+            "Source-by-source licence review: %s/docs/legal/fuentes-de-datos.md" % (base, NOTICE_ASSET, base))
 
 
 class PublishError(Exception):
@@ -103,12 +116,16 @@ class GitHubApi:
         status, body = self._request("GET", url)
         return None if status == 404 else self._json(status, body, "release")
 
-    def create_release(self, tag):
+    def create_release(self, tag, body):
         payload = {"tag_name": tag, "name": tag, "prerelease": True, "draft": False, "make_latest": "false",
-                   "body": "Signed EgtKorin lists (automatic). Not an app release."}
-        status, body = self._request("POST", "%s/repos/%s/releases" % (self._api, self.repo),
+                   "body": body}
+        status, resp = self._request("POST", "%s/repos/%s/releases" % (self._api, self.repo),
                                      json.dumps(payload).encode(), "application/json")
-        return self._json(status, body, "create release")
+        return self._json(status, resp, "create release")
+
+    def update_release_body(self, release_id, body):
+        self._request("PATCH", "%s/repos/%s/releases/%d" % (self._api, self.repo, release_id),
+                      json.dumps({"body": body}).encode(), "application/json")
 
     def list_assets(self, release_id):
         out, page = [], 1
@@ -202,8 +219,20 @@ def previous_files(api, assets, warn):
     return names
 
 
-def publish(api, directory, dry_run, out=print):
+def load_notice(path):
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        raise PublishError("NOTICE file is missing or unreadable")
+    if not data:
+        raise PublishError("NOTICE file is empty")
+    return data
+
+
+def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print):
     manifest, sig, files = load_local(directory)
+    notice = load_notice(notice_path)
+    body = release_body(repo)
     new_names = set(files)
     verb = "would " if dry_run else ""
     release = api.get_release_by_tag(TAG) if api else None
@@ -212,7 +241,11 @@ def publish(api, directory, dry_run, out=print):
         if dry_run:
             release = {"id": None}
         else:
-            release = api.create_release(TAG)
+            release = api.create_release(TAG, body)
+    elif release.get("body") != body:
+        out("%supdate release notes" % verb)
+        if not dry_run:
+            api.update_release_body(release.get("id"), body)
     rid = release.get("id")
     assets = api.list_assets(rid) if api and rid is not None else []
     by_name = {}
@@ -246,7 +279,17 @@ def publish(api, directory, dry_run, out=print):
         else:
             delete(name)  # a partial or wrong-size leftover with the same name
             upload(name, files[name])
-    for name, data in ((SIGNATURE, sig), (MANIFEST, manifest)):  # step 3: signature first
+    # NOTICE.txt: replaced only when its bytes differ (attribution for release-only downloaders).
+    old_notice = by_name.get(NOTICE_ASSET, [])
+    if len(old_notice) == 1 and intact(old_notice[0], len(notice)) and api.download_asset(old_notice[0]["id"]) == notice:
+        out("keep %s (unchanged)" % NOTICE_ASSET)
+    else:
+        delete(NOTICE_ASSET)
+        upload(NOTICE_ASSET, notice)
+    # Step 3, signature first. Each upload follows its delete with no other call in between, so
+    # the window in which an interruption leaves the release without a matching pair stays as
+    # short as possible; lists.yml builds without --previous from such a state.
+    for name, data in ((SIGNATURE, sig), (MANIFEST, manifest)):
         delete(name)
         upload(name, data)
     if prev is not None:  # step 4: only list files nobody references; anything else is left alone
@@ -262,6 +305,7 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
     ap.add_argument("--repo", required=True)
     ap.add_argument("--dir", required=True)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--notice", default=str(DEFAULT_NOTICE), help="attached as NOTICE.txt (default: repo NOTICE)")
     args = ap.parse_args(argv)
     try:
         if not REPO_RE.match(args.repo):
@@ -272,7 +316,7 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
                 api = GitHubApi(args.repo, token, sleep, api_base, upload_base)
             elif not args.dry_run:
                 raise PublishError("GITHUB_TOKEN is not set")
-        return publish(api, args.dir, args.dry_run)
+        return publish(api, args.dir, args.dry_run, args.repo, notice_path=args.notice)
     except PublishError as e:
         print("error: %s" % e, file=sys.stderr)
     except Exception as e:  # any other failure must still end cleanly with exit 1
