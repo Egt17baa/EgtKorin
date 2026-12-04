@@ -9,6 +9,7 @@ pub mod hashset;
 pub mod lists;
 pub mod manifest;
 pub mod scan;
+pub mod siphash;
 
 /// Version of the core library.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
