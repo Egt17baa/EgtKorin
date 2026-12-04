@@ -200,6 +200,29 @@ fn create_new(path: &str, secret: bool) -> Result<std::fs::File, String> {
         .map_err(|e| format!("cannot create {path}: {e}"))
 }
 
+/// Directory holding `path` (`.` for a bare file name).
+fn parent_dir(path: &str) -> &std::path::Path {
+    match std::path::Path::new(path).parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    }
+}
+
+/// Flushes the directory holding `path` to stable storage, so that a newly
+/// created file survives a power loss (Unix; a no-op elsewhere).
+#[cfg(unix)]
+fn sync_parent_dir(path: &str) -> Result<(), String> {
+    let dir = parent_dir(path);
+    std::fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| format!("cannot sync directory {}: {e}", dir.display()))
+}
+
+#[cfg(not(unix))]
+fn sync_parent_dir(_path: &str) -> Result<(), String> {
+    Ok(())
+}
+
 fn keygen(args: &[String]) -> Result<(), String> {
     let (v, _) = parse_opts(args, &["--public", "--secret"], false)?;
     let (pub_path, sec_path) = (v[0], v[1]);
@@ -234,6 +257,14 @@ fn keygen(args: &[String]) -> Result<(), String> {
     // Overwrite the in-memory copy of the secret before it is dropped.
     let mut bytes = line.into_bytes();
     bytes.fill(0);
+    // The files' own fsync does not persist their directory entries.
+    let res = res.and_then(|()| sync_parent_dir(pub_path)).and_then(|()| {
+        if parent_dir(sec_path) == parent_dir(pub_path) {
+            Ok(())
+        } else {
+            sync_parent_dir(sec_path)
+        }
+    });
     if res.is_err() {
         let _ = std::fs::remove_file(pub_path);
         let _ = std::fs::remove_file(sec_path);
@@ -307,10 +338,7 @@ fn read_seed(path: &str) -> Result<[u8; 32], String> {
 /// `dest`, so a reader never sees a partial signature.
 fn write_atomic(dest: &str, data: &[u8]) -> Result<(), String> {
     let dest_path = std::path::Path::new(dest);
-    let dir = match dest_path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => std::path::Path::new("."),
-    };
+    let dir = parent_dir(dest);
     let name = dest_path
         .file_name()
         .ok_or_else(|| format!("invalid output path {dest}"))?
