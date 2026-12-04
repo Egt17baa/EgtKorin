@@ -1,0 +1,307 @@
+# SPDX-License-Identifier: Apache-2.0
+name: lists
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  # A workflow_dispatch can only run once this file is on the default branch,
+  # so pushes also exercise it. A push run is always a dry run (never publishes).
+  push:
+    paths:
+      - '.github/workflows/lists.yml'
+      - 'scripts/**'
+      - 'data/**'
+      - 'core/**'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and sign, but do not publish'
+        type: boolean
+        default: false
+# Push runs get a group per ref so a burst of pushes cannot displace the
+# pending scheduled publish; every publishing run shares the single 'publish'
+# group. github.ref is only used here, never interpolated into a run script.
+concurrency:
+  group: lists-${{ github.event_name == 'push' && format('push-{0}', github.ref) || 'publish' }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  # Builds, signs and verifies with a read-only token. The signing key is
+  # referenced by the single `sign` step; the artifact holds only the out dir.
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    env:
+      KORIN: ${{ github.workspace }}/core/target/release/korin
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      # Only sources approved in docs/legal/fuentes-de-datos.md may be built:
+      # this check runs here too, so a failing core.yml cannot be bypassed.
+      - name: check data files (approved sources only)
+        run: python3 -m unittest scripts/test_data_files.py
+      # Plain rustup (preinstalled on ubuntu-latest): no third-party action
+      # runs in the job that receives the signing key.
+      - name: rust toolchain
+        run: rustup toolchain install 1.97 --profile minimal --no-self-update && rustup default 1.97
+      - name: build korin
+        run: cd core && cargo build --locked --release -p korin-cli
+      # Decide what this run may do. Real publishing needs a schedule or a
+      # manual run without dry_run, plus both the signing key and the public key.
+      - name: plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          HAS_SECRET: ${{ github.event_name != 'push' && secrets.LISTS_SIGNING_KEY != '' }}
+        run: |
+          set -eu
+          reason=""
+          add() { if [ -n "$reason" ]; then reason="$reason; $1"; else reason="$1"; fi; }
+          dry=false
+          if [ "$EVENT" = push ]; then dry=true; add "push event (always a dry run)"; fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$INPUT_DRY_RUN" = true ]; then dry=true; add "dry_run requested"; fi
+          has_key=false; has_pub=false
+          if [ "$HAS_SECRET" = true ]; then
+            has_key=true
+          elif [ "$EVENT" = push ]; then
+            add "LISTS_SIGNING_KEY is deliberately withheld on push runs (a throwaway key signs instead)"
+          else
+            add "LISTS_SIGNING_KEY secret is missing"
+          fi
+          [ -f data/keys/lists.pub ] && has_pub=true || add "data/keys/lists.pub is missing"
+          publish=false
+          if [ "$dry" = false ] && [ "$has_key" = true ] && [ "$has_pub" = true ]; then
+            publish=true; reason="publishing"
+          fi
+          {
+            echo "DRY=$dry"
+            echo "HAS_KEY=$has_key"
+            echo "HAS_PUB=$has_pub"
+            echo "PUBLISH=$publish"
+            echo "REASON=$reason"
+          } >> "$GITHUB_ENV"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      # Chooses --previous (read-only token). States of the lists-current release:
+      # - no release, or no manifest.json, manifest.sig nor list file: first run;
+      # - exactly one of manifest.json/manifest.sig, or only list files: what an
+      #   interrupted publish leaves. Warn and build without --previous; clients
+      #   still check the signature and their own anti-rollback;
+      # - both present: they must verify with lists.pub (or lists-previous.pub
+      #   during a rotation), otherwise the job fails and points to the manual
+      #   recovery in docs/claves.md (§1.11 «Recuperación»). Published assets with no
+      #   data/keys/lists.pub also fail: the state cannot be verified.
+      - name: previous manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          prev="$RUNNER_TEMP/prev"
+          mkdir "$prev"
+          if ! gh api "repos/$REPO/releases/tags/lists-current" >"$RUNNER_TEMP/rel.json" 2>"$RUNNER_TEMP/rel.err"; then
+            if grep -q 'HTTP 404' "$RUNNER_TEMP/rel.err"; then
+              echo "No lists-current release: first run."
+              echo "PREVIOUS=" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::error::cannot query the lists-current release"
+            exit 1
+          fi
+          state=$(python3 -c 'import json,sys; sys.path.insert(0, "scripts"); from publish_lists import release_state; print(release_state(a["name"] for a in json.load(open(sys.argv[1])).get("assets", [])))' "$RUNNER_TEMP/rel.json")
+          case "$state" in
+            first)
+              echo "Release has no manifest and no lists: first run."
+              echo "PREVIOUS=" >> "$GITHUB_ENV"
+              exit 0
+              ;;
+            incomplete)
+              msg="estado incompleto de una publicación interrumpida; se construye sin --previous"
+              echo "::warning::lists-current: $msg"
+              echo "- Aviso: $msg" >> "$GITHUB_STEP_SUMMARY"
+              echo "PREVIOUS=" >> "$GITHUB_ENV"
+              exit 0
+              ;;
+            complete) ;;
+            *) echo "::error::unknown release state"; exit 1 ;;
+          esac
+          if [ "$HAS_PUB" != true ]; then
+            echo "::error::lists are published but data/keys/lists.pub is missing; cannot verify the previous manifest"
+            exit 1
+          fi
+          gh release download lists-current --repo "$REPO" --dir "$prev" -p manifest.json -p manifest.sig
+          # Key rotation: the published manifest may still be signed by the old key,
+          # kept as data/keys/lists-previous.pub for exactly one publish (docs/claves.md).
+          ok=false
+          if "$KORIN" manifest verify --public data/keys/lists.pub --sig "$prev/manifest.sig" "$prev/manifest.json"; then
+            ok=true
+          elif [ -f data/keys/lists-previous.pub ]; then
+            echo "Current key did not verify the published manifest; trying lists-previous.pub (rotation)."
+            if "$KORIN" manifest verify --public data/keys/lists-previous.pub --sig "$prev/manifest.sig" "$prev/manifest.json"; then
+              ok=true
+            fi
+          fi
+          if [ "$ok" != true ]; then
+            echo "::error::the published manifest.json and manifest.sig do not verify with lists.pub or lists-previous.pub. Check for a key compromise, then follow docs/claves.md §1.11 «Recuperación» (delete both assets from lists-current by hand and re-run)."
+            exit 1
+          fi
+          echo "PREVIOUS=$prev/manifest.json" >> "$GITHUB_ENV"
+      - name: fetch sources
+        run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads"
+      - name: build lists
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/out"
+          prev=()
+          if [ -n "${PREVIOUS:-}" ]; then prev=(--previous "$PREVIOUS"); fi
+          "$KORIN" lists build \
+            --sources data/sources.json \
+            --downloads "$RUNNER_TEMP/downloads" \
+            --own data/lists \
+            --never-block data/never-block.txt \
+            --out "$out" \
+            --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --min-ratio 0.5 \
+            "${prev[@]}"
+          ls -l "$out"
+      # Push runs never receive the production key: this step is skipped on
+      # push, and the secret is referenced by no other step or job.
+      - name: sign
+        if: github.event_name != 'push' && env.HAS_KEY == 'true'
+        env:
+          LISTS_SIGNING_KEY: ${{ secrets.LISTS_SIGNING_KEY }}
+        run: |
+          set -eu
+          umask 077
+          # Strip all whitespace (a pasted secret may carry spaces or CR/LF); never echoed.
+          key=${LISTS_SIGNING_KEY//[$' \t\r\n']/}
+          printf '%s\n' "$key" > "$RUNNER_TEMP/lists.key"
+          unset key
+          "$KORIN" manifest sign --secret "$RUNNER_TEMP/lists.key" --out "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      # Push runs still exercise sign and verify end to end, with a throwaway
+      # keypair that exists only in this run.
+      - name: sign and verify (throwaway key, push only)
+        if: github.event_name == 'push'
+        run: |
+          set -eu
+          umask 077
+          "$KORIN" keygen --public "$RUNNER_TEMP/push.pub" --secret "$RUNNER_TEMP/push.key"
+          "$KORIN" manifest sign --secret "$RUNNER_TEMP/push.key" --out "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+          "$KORIN" manifest verify --public "$RUNNER_TEMP/push.pub" --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      - name: remove signing keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/lists.key" "$RUNNER_TEMP/push.key" "$RUNNER_TEMP/push.pub"
+      - name: verify signature
+        if: github.event_name != 'push' && env.HAS_KEY == 'true' && env.HAS_PUB == 'true'
+        run: |
+          "$KORIN" manifest verify --public data/keys/lists.pub --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      # Read-only token: the dry run lists what it would change in the release.
+      - name: publish (dry run)
+        if: env.PUBLISH != 'true' && (github.event_name == 'push' || env.HAS_KEY == 'true')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run
+      # The artifact is the out dir alone. Keys live in $RUNNER_TEMP, outside it,
+      # and are already deleted; anything but the expected names aborts.
+      - name: check artifact contents
+        if: env.PUBLISH == 'true'
+        run: |
+          set -eu
+          shopt -s dotglob nullglob
+          re='^((ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)|manifest\.json|manifest\.sig)$'
+          for f in "$RUNNER_TEMP/out"/*; do
+            n=${f##*/}
+            if [ ! -f "$f" ] || [ -L "$f" ] || ! [[ $n =~ $re ]]; then
+              echo "::error::unexpected entry in the out dir; nothing is uploaded"
+              exit 1
+            fi
+          done
+      - name: upload signed lists
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-lists
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+      - name: summary
+        if: always()
+        run: |
+          {
+            echo "### Lists pipeline: build"
+            if [ -f "$RUNNER_TEMP/out/manifest.json" ]; then
+              n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["lists"]))' "$RUNNER_TEMP/out/manifest.json")
+              echo "- Lists built: $n"
+            else
+              echo "- Lists built: none (the build did not complete)"
+            fi
+            if [ "${PUBLISH:-}" = true ] && [ "${{ job.status }}" = success ]; then
+              echo "- Result: signed and verified; the publish job uploads it to the lists-current release"
+            else
+              echo "- Result: not published (job status: ${{ job.status }}; dry-run publish only if signed)"
+            fi
+            echo "- Reason: ${REASON:-unknown}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The only job with a write token. It receives no secret, re-verifies the
+  # downloaded artifact with data/keys/lists.pub and publishes it.
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true' && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      KORIN: ${{ github.workspace }}/core/target/release/korin
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: rust toolchain
+        run: rustup toolchain install 1.97 --profile minimal --no-self-update && rustup default 1.97
+      - name: build korin
+        run: cd core && cargo build --locked --release -p korin-cli
+      - name: download signed lists
+        uses: actions/download-artifact@v4
+        with:
+          name: signed-lists
+          path: ${{ runner.temp }}/out
+      - name: verify signature
+        run: |
+          "$KORIN" manifest verify --public data/keys/lists.pub --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      - name: publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out"
+      - name: summary
+        if: always()
+        run: |
+          {
+            echo "### Lists pipeline: publish"
+            if [ "${{ job.status }}" = success ]; then
+              echo "- Result: published to the lists-current release"
+            else
+              echo "- Result: publish failed (job status: ${{ job.status }}); the next run builds without --previous if the release was left incomplete; if it fails on the previous manifest, see docs/claves.md §1.11 «Recuperación»"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

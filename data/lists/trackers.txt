@@ -1,0 +1,42 @@
+# EgtKorin own list: analytics, attribution and tracking endpoints
+# License: Apache-2.0 (see LICENSE). Written by the project; not copied from any other list.
+# Format: one domain per line (exact name), '#' starts a comment.
+# Inclusion criterion: hostname that the vendor's public documentation or SDK identifies
+# as a telemetry, analytics, attribution or measurement collection endpoint, whose only
+# function is to receive usage data about the user. Coherent with the SDKs listed in
+# data/trackers.json. Crash reporting and push delivery hosts (Sentry, OneSignal) are
+# left out on purpose: blocking them breaks app features users may want.
+# Blocking is reported as "blocked because it appears in list X", never as a claim
+# that a site is malicious.
+
+# Google Analytics / Firebase Analytics / Tag Manager
+www.google-analytics.com
+ssl.google-analytics.com
+app-measurement.com
+www.googletagservices.com
+
+# Attribution and marketing measurement
+t.appsflyer.com
+launches.appsflyersdk.com
+register.appsflyer.com
+sdk-services.appsflyer.com
+app.adjust.com
+app.adjust.io
+
+# Product analytics
+api.mixpanel.com
+api-js.mixpanel.com
+api.amplitude.com
+api2.amplitude.com
+api.segment.io
+cdn.segment.com
+data.flurry.com
+cdn.flurry.com
+
+# Audience measurement
+sb.scorecardresearch.com
+b.scorecardresearch.com
+pixel.quantserve.com
+edge.quantserve.com
+z.moatads.com
+px.moatads.com

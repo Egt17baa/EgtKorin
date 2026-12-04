@@ -10,13 +10,15 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-04-egtkorin-v1-design.md` (§4, §5, §8.4, §9, §10). Formatos: `docs/formats.md`. Hallazgos aparcados del Plan 1: `.superpowers/sdd/2026-12-04-plan-1-nucleo-rust/final-review.md` (filas «Plan 2»).
 
+> **Enmienda (2026-12-04, revisión final):** se han quitado de este plan las menciones al secreto `ABUSECH_AUTH_KEY`. El dictamen legal rechazó URLhaus y MalwareBazaar (spec §8.4 y §11), así que ninguna fuente aprobada necesita clave de acceso (`auth` siempre `null`) y el secreto no existe.
+
 ## Global Constraints
 
 - Datos: solo MIT, Apache-2.0, CC0, dominio público o datos propios (Apache-2.0). **Ninguna fuente entra en `data/sources.json` sin el visto bueno escrito del abogado digital** en `docs/legal/fuentes-de-datos.md`.
 - Excluidas siempre: StevenBlack unificada, EasyList, AdGuard, Hagezi, Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish, y cualquier fuente GPL/LGPL/AGPL/MPL/CC-BY/CC-BY-SA/NC.
 - Dependencias directas Rust nuevas: ninguna salvo aprobación; si hace falta una, solo Apache-2.0/MIT. Scripts: Python 3 solo con biblioteca estándar.
 - Formatos sin cambios: KFL2, KHS1 y manifiesto `format: 1` tal como en `docs/formats.md` (firma sobre `EgtKorin manifest v1\0` ‖ bytes).
-- La clave privada es del usuario: secreto de repositorio `LISTS_SIGNING_KEY` (64 hex). Nunca se imprime, nunca se escribe fuera de un fichero temporal con modo 0600, nunca en artefactos. Las claves de abuse.ch: secreto `ABUSECH_AUTH_KEY`, nunca en la app.
+- La clave privada es del usuario: secreto de repositorio `LISTS_SIGNING_KEY` (64 hex). Nunca se imprime, nunca se escribe fuera de un fichero temporal con modo 0600, nunca en artefactos.
 - Clave pública versionada en `data/keys/lists.pub` (formato de `korin keygen`).
 - Firma de la app (decisión del usuario 2026-12-04: «Me refiero a GitHub»): las APK de GitHub Releases se firman en GitHub Actions con una clave de firma Android del usuario guardada como secretos de repositorio `APK_KEYSTORE` (keystore PKCS12 en base64), `APK_KEYSTORE_PASSWORD`, `APK_KEY_ALIAS` y `APK_KEY_PASSWORD`. Es una clave distinta de la de las listas. La APK nunca contiene secretos: solo la clave pública de las listas. El flujo que firma la APK es del Plan 3; aquí solo se documenta la clave.
 - El repositorio usa objetos SHA-256: todo flujo hace el checkout manual de `core.yml`.
@@ -71,7 +73,7 @@
      "auth":"abusech","max_bytes":67108864,"name":"URLhaus (abuse.ch)","license":"CC0-1.0",
      "legal":"docs/legal/fuentes-de-datos.md#urlhaus"}]}
   ```
-  `kind` ∈ `ads|trackers|phishing|malware|hashes`; `format` ∈ `hosts|domains|adblock|hashes`; `archive` ∈ `null|"zip"`; `auth` ∈ `null|"abusech"`; `url` solo `https://`; `id` `[a-z0-9-]{1,32}` único. Campos desconocidos: error. Las listas propias **no** van en `sources.json`: `korin lists build` las añade siempre a su `kind` con `name: "EgtKorin"`, `license: "Apache-2.0"`, `url` al fichero en el repositorio.
+  `kind` ∈ `ads|trackers|phishing|malware|hashes`; `format` ∈ `hosts|domains|adblock|hashes`; `archive` ∈ `null|"zip"`; `members` (solo con `archive: "zip"`, opcional): patrón glob de los miembros a extraer y concatenar en orden de nombre, p. ej. `"*/samples.sha256"` (sin `members`, el zip debe tener exactamente un miembro); `auth` ∈ `null` (decisión 2026-12-04: ninguna fuente aprobada necesita clave); `url` solo `https://`; `id` `[a-z0-9-]{1,32}` único. Campos desconocidos: error. Las listas propias **no** van en `sources.json`: `korin lists build` las añade siempre a su `kind` con `name: "EgtKorin"`, `license: "Apache-2.0"`, `url` al fichero en el repositorio.
 - `data/never-block.txt`: un dominio por línea (formato `domains`), `#` comentarios.
 
 - [ ] **Step 1:** Escribir `sources.json` solo con las fuentes aprobadas en Task 1 (si una no está aprobada, no aparece; si `hashes` no tiene ninguna, el plan sigue y la lista `hashes` queda solo con lo propio, ver Task 3).
@@ -109,7 +111,7 @@
 **Interfaces:** `python3 scripts/fetch_sources.py --sources data/sources.json --out <dir> [--allow-insecure-localhost]` → escribe `<dir>/<id>` por fuente (descomprimido si `archive: "zip"`), sale 0 si todas, 1 si alguna falla (y entonces no deja ficheros a medias). Funciones testeables: `load_sources(path) -> list[Source]`, `fetch(source, out_dir, opener) -> Path`.
 
 - [ ] **Step 1: tests (fallan)** con `http.server` local en un hilo y `--allow-insecure-localhost`:
-  - descarga correcta; `max_bytes` superado → falla sin fichero; HTTP 404/500 → reintenta 3 veces con espera corta (inyectable) y falla; zip con un miembro → se extrae; zip con 0 o >1 miembros, o miembro mayor que `max_bytes` → falla; `auth: "abusech"` envía cabecera `Auth-Key` con el valor de `ABUSECH_AUTH_KEY` y falla con mensaje claro si la variable falta; URL `http://` no local → rechazada; el valor del secreto nunca aparece en stdout/stderr (capturados).
+  - descarga correcta; `max_bytes` superado → falla sin fichero; HTTP 404/500 → reintenta 3 veces con espera corta (inyectable) y falla; zip con un miembro → se extrae; zip sin `members` con 0 o >1 miembros → falla; zip con `members` → concatena (separados por salto de línea, en orden de nombre) solo los miembros que casan con el patrón, rechaza nombres con `..` o absolutos, falla si ninguno casa y si el total descomprimido supera `max_bytes` (comprobado mientras se descomprime, no por la cabecera); URL `http://` no local → rechazada; el valor del secreto nunca aparece en stdout/stderr (capturados).
 - [ ] **Step 2:** Implementar con `urllib.request`, timeout 60 s, `User-Agent: EgtKorin-lists` (sin datos personales), escritura a temporal + `os.replace`.
 - [ ] **Step 3:** Tests pasan; commit `feat(scripts): fetch approved list sources`.
 
@@ -133,7 +135,7 @@ Orden obligatorio:
 
 **Files:** Create `.github/workflows/lists.yml`.
 
-**Interfaces:** Consumes Tasks 3–5, `data/keys/lists.pub`, secretos `LISTS_SIGNING_KEY` y `ABUSECH_AUTH_KEY`.
+**Interfaces:** Consumes Tasks 3–5, `data/keys/lists.pub`, secreto `LISTS_SIGNING_KEY`.
 
 Pasos: `schedule` diario (`41 4 * * *`) + `workflow_dispatch`; `concurrency: lists` sin cancelar en curso; `permissions: contents: write` solo en este job; checkout SHA-256 manual (igual que `core.yml`); toolchain 1.97; `cargo build --locked --release -p korin-cli`; descargar `manifest.json`/`manifest.sig` publicados si existen y verificarlos con `korin manifest verify --public data/keys/lists.pub` (si no verifican, fallar: no se construye sobre un estado desconocido); `fetch_sources.py`; `korin lists build --generated-at $(date -u +%Y-%m-%dT%H:%M:%SZ) --previous …`; escribir la clave con `umask 077` en `$RUNNER_TEMP/lists.key`, `korin manifest sign`, borrar el fichero (`if: always()`); `korin manifest verify` con la clave pública del repositorio; `publish_lists.py`. Si falta `LISTS_SIGNING_KEY` o `data/keys/lists.pub`: compilar igualmente, escribir un resumen en `$GITHUB_STEP_SUMMARY` y terminar sin publicar (éxito, con aviso).
 
@@ -148,7 +150,7 @@ Pasos: `schedule` diario (`41 4 * * *`) + `workflow_dispatch`; `concurrency: lis
 - [ ] **Step 1:** Invocar `doctor-rust-phd:seguridad-cripto-rust`. Redactar `docs/claves.md`: generar la clave en un equipo de confianza con `korin keygen`; guardar el contenido del fichero secreto como secreto `LISTS_SIGNING_KEY` (Settings → Secrets and variables → Actions); dos copias de respaldo fuera de línea; borrar el fichero del equipo; commit de `lists.pub`. Rotación planificada (nueva clave; la app del Plan 3 aceptará una lista de claves públicas, así que primero se publica una app con ambas claves y después se cambia el secreto). Compromiso de la clave: retirar el secreto, publicar app con la clave revocada, nota en `SECURITY.md`. Instantánea inicial de la APK (Plan 3): debe ser un artefacto descargado y verificado de `lists-current`, nunca compilado en el build de la app (KFL2 usa clave aleatoria y rompería la reproducibilidad).
 - [ ] **Step 2:** Sección «Clave de firma de la APK» en `docs/claves.md`: generarla con `keytool -genkeypair -keystore egtkorin-release.p12 -storetype PKCS12 -keyalg RSA -keysize 4096 -validity 10000 -alias egtkorin` (o EC P-256), sin nombre real en el certificado (CN=Egt17baa); codificar el keystore en base64 y crear los secretos `APK_KEYSTORE`, `APK_KEYSTORE_PASSWORD`, `APK_KEY_ALIAS`, `APK_KEY_PASSWORD`; publicar la huella SHA-256 del certificado en el README para que los usuarios verifiquen la APK; dos copias de respaldo fuera de línea (perderla impide actualizar la app: los usuarios tendrían que desinstalar); rotación con APK Signature Scheme v3 (`apksigner rotate`); compromiso: retirar secretos, rotar, aviso en `SECURITY.md`. Advertencia: los secretos de Actions no están disponibles en PR de forks; el flujo de firma solo corre en tags del repositorio. Relación con F-Droid: queda para el Plan 3 (firma propia de F-Droid o compilación reproducible con la firma del usuario).
 - [ ] **Step 3:** Commit `docs: signing keys runbook (lists and APK)`.
-- [ ] **Step 4 (acción del usuario, no la hace un agente):** el usuario genera ambas claves y crea los secretos `LISTS_SIGNING_KEY`, los cuatro `APK_*` y, si Task 1 lo exige, `ABUSECH_AUTH_KEY`; sube `data/keys/lists.pub`. Después, `workflow_dispatch` de `lists.yml` debe publicar la primera release `lists-current` y un cliente de prueba (`korin manifest verify` + `ListEntry::check` sobre cada fichero descargado) debe validarla.
+- [ ] **Step 4 (acción del usuario, no la hace un agente):** el usuario genera ambas claves y crea los secretos `LISTS_SIGNING_KEY`, y los cuatro `APK_*`; sube `data/keys/lists.pub`. Después, `workflow_dispatch` de `lists.yml` debe publicar la primera release `lists-current` y un cliente de prueba (`korin manifest verify` + `ListEntry::check` sobre cada fichero descargado) debe validarla.
 
 ### Task 8: Limpieza aparcada del Plan 1
 

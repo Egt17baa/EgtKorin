@@ -34,8 +34,17 @@ const EOCD64_MAGIC: &[u8] = b"PK\x06\x06";
 const EOCD64_FIXED_LEN: usize = 56;
 /// Signature and record-size field preceding a ZIP64 end record's body.
 const EOCD64_OVERHEAD: u64 = 12;
-/// Smallest `record_size` zip accepts in a ZIP64 end record.
-const EOCD64_MIN_RECORD_SIZE: u64 = 44;
+/// Smallest `record_size` zip 9.9.0 accepts in a ZIP64 end record. APPNOTE
+/// 4.3.14.1 defines the field as the record length minus its leading 12 bytes
+/// (signature and the field itself), so a record without extensible data has
+/// 56 - 12 = 44. zip checks `record_size < 44 - 4` (`blocks.rs`), so it also
+/// accepts 40..=43; the bound must accept whatever zip does. Such a record
+/// ends 52..=55 bytes after its signature, where the locator starts, so the
+/// top byte of its little-endian 8-byte `cd_offset` field (bytes 48..56) is
+/// a byte of the locator signature `PK\x06\x07`: 0x07, 0x06, 0x4B or 0x50
+/// for sizes 40, 41, 42 and 43. `cd_offset` is then at least `0x06 << 56`,
+/// far beyond any buffer, and the room check rejects it in zip and here.
+const EOCD64_MIN_RECORD_SIZE: u64 = 40;
 const CDFH_MAGIC: &[u8] = b"PK\x01\x02";
 /// Smallest central-directory record (signature and fixed part).
 const CDFH_MIN_LEN: u64 = 46;
@@ -47,7 +56,14 @@ pub struct Limits {
     pub max_depth: u32,
     /// Maximum recorded entries across the whole walk.
     pub max_entries: u32,
-    /// Maximum uncompressed bytes read across the whole walk.
+    /// Maximum uncompressed bytes read across the whole walk, nested levels
+    /// included. Each entry is read up to its cap plus one probe byte (to tell
+    /// an entry over its cap from one that fits exactly), and every byte read
+    /// counts, the probe byte too. Below the budget that byte fits in what is
+    /// left; when the remaining budget is itself the entry's cap, the probe
+    /// byte can be the one byte past it, and the walk then stops. So at most
+    /// `max_total_uncompressed + 1` bytes are read, and recorded entries
+    /// never exceed `max_total_uncompressed` in total.
     pub max_total_uncompressed: u64,
     /// Maximum uncompressed size of a single entry.
     pub max_entry_size: u64,
@@ -153,6 +169,30 @@ fn le_u64(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(v.try_into().ok()?))
 }
 
+// Work counter for tests: buffer positions and end-record candidates
+// examined by `nested_entry_bound`, so a test can assert that it stays linear
+// without timing it. Compiled out of non-test builds (`probe` is then empty).
+#[cfg(test)]
+thread_local! {
+    static PROBES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[inline(always)]
+fn probe() {
+    #[cfg(test)]
+    PROBES.with(|p| p.set(p.get() + 1));
+}
+
+#[cfg(test)]
+fn reset_probes() {
+    PROBES.with(|p| p.set(0));
+}
+
+#[cfg(test)]
+fn probes() -> u64 {
+    PROBES.with(std::cell::Cell::get)
+}
+
 /// The fields of a ZIP64 end record that the bound needs.
 struct Eocd64 {
     disk_with_cd: u64,
@@ -198,6 +238,7 @@ fn eocd64_at(bytes: &[u8], at: usize, locator: usize) -> Option<Eocd64> {
 fn eocd64_counts_by_locator(bytes: &[u8], locators: &HashSet<u64>) -> HashMap<u64, u64> {
     let mut counts = HashMap::new();
     for (at, w) in bytes.windows(4).enumerate() {
+        probe();
         if w != EOCD64_MAGIC {
             continue;
         }
@@ -236,6 +277,7 @@ fn nested_entry_bound(bytes: &[u8]) -> u64 {
     let tail = bytes.get(start..).unwrap_or_default();
     let candidates: Vec<usize> = tail
         .windows(4)
+        .inspect(|_| probe())
         .enumerate()
         .filter(|(_, w)| *w == EOCD_MAGIC)
         .map(|(i, _)| start + i)
@@ -251,6 +293,7 @@ fn nested_entry_bound(bytes: &[u8]) -> u64 {
     let mut by_locator: Option<HashMap<u64, u64>> = None;
     let mut max = 0u64;
     for &at in candidates.iter().rev() {
+        probe();
         let Some(comment_len) = le_u16(bytes, at + 20) else {
             continue;
         };
@@ -437,6 +480,9 @@ fn walk_level(
         // The declared size is only a capacity hint, bounded by `cap`.
         let hint = usize::try_from(file.size().min(cap)).unwrap_or(0);
         let mut data = Vec::with_capacity(hint.saturating_add(1));
+        // One byte past `cap` tells "over the cap" from "exactly the cap". It
+        // is counted below; see `Limits::max_total_uncompressed` for why the
+        // total stays within the budget plus that single byte.
         let read = (&mut file)
             .take(cap.saturating_add(1))
             .read_to_end(&mut data);
@@ -485,5 +531,120 @@ fn walk_level(
                 st.walk.incomplete = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, data) in files {
+            w.start_file(*name, opts).unwrap();
+            w.write_all(data).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    /// Bytes read by a walk of `zip` with a total budget of `max` (the ratio
+    /// and entry caps out of the way).
+    fn total_read(zip: &[u8], max: u64) -> (u64, Walk) {
+        let limits = Limits {
+            max_total_uncompressed: max,
+            max_ratio: u64::MAX,
+            ..Limits::default()
+        };
+        let mut st = State {
+            limits: &limits,
+            walk: Walk::default(),
+            total_read: 0,
+            stop: false,
+        };
+        walk_level(zip, "t.zip", 1, &mut st, &mut |_, _| {});
+        (st.total_read, st.walk)
+    }
+
+    /// T9: the probe byte read past a cap counts toward the total budget,
+    /// which is therefore exceeded by at most that one byte, once: the walk
+    /// stops when the budget is the binding cap.
+    #[test]
+    fn total_budget_is_exceeded_by_at_most_the_probe_byte() {
+        let (a, b) = ([1u8; 60], [2u8; 60]);
+        // Second entry over the remaining 40 bytes: 60 + 41 read, then stop.
+        let (read, w) = total_read(&stored_zip(&[("a", &a), ("b", &b), ("c", b"c")]), 100);
+        assert_eq!(read, 101);
+        assert!(w.incomplete);
+        assert_eq!(w.entries.len(), 1);
+        // Exact fit, then a budget of 0 left: one probe byte, then stop.
+        let (read, w) = total_read(&stored_zip(&[("a", &[1u8; 100]), ("b", b"bb")]), 100);
+        assert_eq!(read, 101);
+        assert!(w.incomplete);
+        assert_eq!(w.entries.len(), 1);
+        // Entries over their own (smaller) cap never push past the budget.
+        let (read, w) = total_read(&stored_zip(&[("a", &a), ("b", &b)]), 1000);
+        assert_eq!(read, 120);
+        assert!(!w.incomplete);
+    }
+
+    /// A ZIP64 end record at offset 0 with `record_size` = `size`, every
+    /// count and offset 0, followed by room for a locator.
+    fn eocd64_record(size: u64) -> Vec<u8> {
+        let mut r = EOCD64_MAGIC.to_vec();
+        r.extend_from_slice(&size.to_le_bytes());
+        r.resize(EOCD64_FIXED_LEN + EOCD64_LOCATOR_LEN, 0);
+        r
+    }
+
+    /// Wave D m1: zip 9.9.0 accepts a `record_size` down to 40 (its check is
+    /// `record_size < MIN_SIZE - 4` with `MIN_SIZE` = 44), so the bound must
+    /// too, even though APPNOTE 4.3.14 makes 44 the smallest valid value.
+    #[test]
+    fn eocd64_min_record_size_matches_zip() {
+        for size in [40, 43, 44] {
+            let r = eocd64_record(size);
+            let locator = usize::try_from(EOCD64_OVERHEAD + size).unwrap();
+            assert!(eocd64_at(&r, 0, locator).is_some(), "record_size {size}");
+        }
+        let r = eocd64_record(39);
+        assert!(eocd64_at(&r, 0, 51).is_none());
+    }
+
+    /// Wave D m3 (was a wall-clock assertion; I1 regression): a nested
+    /// buffer dense with ZIP64 signatures and an end window of thousands of
+    /// (EOCD, locator) pairs used to cost O(buffer x locators). The work
+    /// counter must stay linear in the buffer.
+    #[test]
+    fn dense_zip64_signatures_bound_is_linear() {
+        let mut inner = ZIP_MAGIC.to_vec();
+        while inner.len() < 1024 * 1024 {
+            inner.extend_from_slice(EOCD64_MAGIC);
+        }
+        // (locator, EOCD) pairs filling the end window. Each EOCD claims
+        // ZIP64 (16-bit count 0xFFFF); its locator points at offset 0, which
+        // is not a ZIP64 end record, so every candidate falls through to the
+        // search for any record ending at its locator.
+        let pairs = 66_000 / 42;
+        for _ in 0..pairs {
+            inner.extend_from_slice(EOCD64_LOCATOR_MAGIC);
+            inner.extend_from_slice(&0u32.to_le_bytes()); // disk with the record
+            inner.extend_from_slice(&0u64.to_le_bytes()); // record offset
+            inner.extend_from_slice(&1u32.to_le_bytes()); // total disks
+            inner.extend_from_slice(EOCD_MAGIC);
+            inner.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0xFF, 0xFF]); // disks, counts
+            inner.extend_from_slice(&[0; 10]); // size, offset, comment length
+        }
+        reset_probes();
+        assert_eq!(nested_entry_bound(&inner), 0);
+        let probes = probes();
+        let len = inner.len() as u64;
+        // One pass over the buffer, one over the end window, one step per
+        // candidate: well under 2 x len. The quadratic version did one pass
+        // per locator (about `pairs` x len).
+        assert!(probes >= len, "the buffer pass is counted: {probes}");
+        assert!(probes <= 2 * len, "{probes} probes for {len} bytes");
     }
 }

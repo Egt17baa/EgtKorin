@@ -1031,9 +1031,11 @@ fn stray_end_record_count_is_clamped_by_available_bytes() {
 
 /// I1 regression: a nested buffer dense with ZIP64 signatures and an end
 /// window of thousands of (EOCD, locator) pairs used to cost
-/// O(buffer x locators): about 1.5 s per MiB in release.
+/// O(buffer x locators): about 1.5 s per MiB in release. Linearity is pinned
+/// by a work counter in the `scan::archive` unit test
+/// `dense_zip64_signatures_bound_is_linear`; this checks the walk result.
 #[test]
-fn dense_zip64_signatures_scan_in_linear_time() {
+fn dense_zip64_signatures_walk_result() {
     let mut inner = b"PK\x03\x04".to_vec();
     while inner.len() < 4 * 1024 * 1024 {
         inner.extend_from_slice(b"PK\x06\x06");
@@ -1042,11 +1044,7 @@ fn dense_zip64_signatures_scan_in_linear_time() {
         inner.extend_from_slice(b"PK\x05\x06PK\x06\x07\x00\x00\xff\xff");
     }
     let top = zip_with(&[("in.zip".to_string(), inner)], CompressionMethod::Stored);
-    let t = Instant::now();
     let w = walk_zip(&top, "t.apk", &Limits::default(), &mut |_, _| {});
-    let el = t.elapsed();
-    eprintln!("dense zip64 signatures: {} B in {el:?}", top.len());
     assert!(w.incomplete);
     assert_eq!(w.entries.len(), 1);
-    assert!(el < Duration::from_secs(10), "took {el:?}");
 }

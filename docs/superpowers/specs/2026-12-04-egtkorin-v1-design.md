@@ -16,6 +16,18 @@ avanzado opcional**.
 Se distribuye por **GitHub y F-Droid**, sin Google Play. Eso permite usar
 permisos que Play restringe y obliga a no incluir nada propietario.
 
+**Principios del proyecto (decididos por el usuario, 2026-12-04), para
+todas las versiones:**
+
+- **No copiar a nadie**: ni código, ni reglas, ni listas, ni diseño de otros
+  productos (AdGuard, NetGuard, Blokada, etc.). Todo es propio o procede de
+  fuentes con licencia permitida (§5) y aprobadas por el abogado digital.
+- **Gratis**: sin precio, sin suscripciones, sin compras dentro de la app y
+  sin funciones de pago.
+- **Código abierto**: todo el código y los datos propios bajo Apache-2.0.
+- **Sin ánimo de lucro**: sin publicidad, sin venta ni cesión de datos, sin
+  patrocinios que condicionen el producto. Titular: el seudónimo Egt17baa.
+
 ## 2. Objetivos de la v1
 
 1. **Antivirus de apps**: analiza todas las apps instaladas y cada app nueva
@@ -44,6 +56,18 @@ permisos que Play restringe y obliga a no incluir nada propietario.
 - Análisis en la nube o envío de muestras.
 - iOS u otras plataformas.
 
+### 3.1 Hoja de ruta (decidida por el usuario, 2026-12-04)
+
+Cada versión tendrá su propio diseño, revisión legal (abogado digital) y de
+seguridad. Nada se copia de AdGuard ni de otros productos: código y reglas
+propios, con las licencias de §5.
+
+| Versión | Alcance |
+|---|---|
+| v1 | Lo de este documento: filtro DNS (anuncios, rastreadores, phishing, malware), antivirus de apps y antimalware de archivos. |
+| v2 | VPN de túnel completo (pila de red en el motor Rust) y **cortafuegos por app**; base técnica para lo siguiente. |
+| v3 | **Extensión de navegador propia** para Firefox (Android y escritorio) y Chrome de escritorio (Manifest V3; también Edge/Brave de escritorio con cambios mínimos): bloqueo por dirección completa y ocultación de huecos de anuncios con reglas propias, usando las listas firmadas. Chrome para Android no admite extensiones. Opcional en modo avanzado: descifrado HTTPS solo para navegadores, con avisos claros y auditoría de seguridad previa. |
+
 ## 4. Anti-objetivos (fracaso aunque "funcione")
 
 - **Incluir cualquier componente GPL/LGPL/AGPL/MPL/CC-BY-SA/no comercial**,
@@ -70,7 +94,13 @@ permisos que Play restringe y obliga a no incluir nada propietario.
     BSD-2/3, ISC, Zlib, 0BSD y Unicode-3.0 (permisivas sin copyleft), con
     atribución en `NOTICE`. Ninguna otra sin aprobación del usuario.
   - **Datos (listas y bases)**: solo MIT, Apache-2.0, CC0 o dominio
-    público, o datos creados por el proyecto (Apache-2.0).
+    público, o datos creados por el proyecto (Apache-2.0). **Excepciones
+    nominativas** (decisiones del usuario, 2026-12-04): (1) la licencia propia
+    de la Lista de advertencias de CERT Polska (cualquier uso, incluso
+    comercial; sin compartir igual); (2) los datos de ESET `malware-ioc` bajo
+    BSD-2-Clause (fuente de `hashes`). No se extienden a otras fuentes ni
+    licencias: cada una necesita su propia decisión del usuario. Dictamen:
+    `docs/legal/fuentes-de-datos.md`.
 - Sin Google Play Services, Firebase, ni SDK propietarios (requisito F-Droid).
 - Compilación reproducible apta para F-Droid (incluida la parte Rust).
 - Sin root.
@@ -153,7 +183,9 @@ API de Android** e interfaz.
 Para cada app instalada (y para cada instalación/actualización):
 
 1. **Hash del APK** (base + splits) con SHA-256 en Rust → se compara con el
-   conjunto de hashes Android de **MalwareBazaar** (abuse.ch, CC0).
+   conjunto de hashes de la lista firmada `hashes` (hoy **ESET
+   `malware-ioc`**, BSD-2-Clause, excepción nominativa del §5; ver §8.4, §11
+   y `docs/legal/fuentes-de-datos.md#eset-malware-ioc`).
    Coincidencia ⇒ **"Malware conocido"**.
 2. **Heurística de riesgo** (nunca dice "virus"): combinaciones peligrosas
    de permisos y capacidades (servicio de accesibilidad + superposición +
@@ -198,8 +230,9 @@ activos, y si no, "Protección parcial" con lo que falta.
     trabajo periódico analiza lo nuevo desde el último análisis (por fecha
     de modificación).
 - **Detección (en Rust)**:
-  1. SHA-256 del archivo contra el conjunto de hashes de **MalwareBazaar**
-     (CC0) ⇒ "Malware conocido".
+  1. SHA-256 del archivo contra el conjunto de hashes de la lista firmada
+     `hashes` (hoy **ESET `malware-ioc`**, BSD-2-Clause, excepción nominativa
+     del §5; ver §8.4) ⇒ "Malware conocido".
   2. **APK sin instalar**: mismo análisis que las apps instaladas (manifiesto
      binario AXML, permisos, rastreadores en DEX) además del hash.
   3. **Comprimidos y contenedores** (ZIP, APK, documentos Office modernos):
@@ -247,12 +280,19 @@ rastreo, con lo que esas cookies no llegan a cargarse.
 
 ### 8.4 Listas (bases de datos) y su canal de distribución
 
+Estado tras el dictamen del abogado digital (`docs/legal/fuentes-de-datos.md`,
+2026-12-04):
+
 | Uso | Fuente | Licencia | Estado |
 |---|---|---|---|
-| Anuncios + rastreo | **Lista propia del proyecto**, construida solo con fuentes que el abogado digital confirme como MIT/Apache/CC0, más dominios añadidos por el proyecto | Apache-2.0 (+ atribuciones) | Crear |
-| Phishing | Phishing.Database (mitchellkrogza) — solo si se confirma que sus fuentes no imponen condiciones restrictivas | MIT | Verificar |
-| Malware/phishing URL | URLhaus (abuse.ch) | CC0 | Verificar condiciones de acceso |
-| Hashes de malware (apps y archivos) | MalwareBazaar (abuse.ch) | CC0 | Verificar condiciones de acceso |
+| Anuncios | Lista propia del proyecto + ShadowWhisperer BlockLists (Ads) + Anudeep's Blacklist (adservers) | Apache-2.0 + Unlicense + MIT | Aprobadas |
+| Rastreo | Lista propia del proyecto + ShadowWhisperer BlockLists (Tracking) + Perflyst PiHoleBlocklist (Android Tracking, Session Replay) | Apache-2.0 + Unlicense + MIT | Aprobadas |
+| Phishing | CERT Polska Warning List (NASK-PIB) | Licencia propia (excepción nominativa del §5) | Aprobada |
+| Phishing | Phishing.Database (mitchellkrogza) | MIT del repositorio; orígenes no declarados | Rechazada (no verificable) |
+| Malware (dominios) | ShadowWhisperer BlockLists (Malware) | Unlicense | Aprobada |
+| Malware/phishing URL | URLhaus (abuse.ch) | Ya no es CC0: uso libre solo sin ánimo de lucro, sin obras derivadas sin consentimiento (condiciones de abuse.ch actualizadas el 21-10-2026) | Rechazada (2026-12-04) |
+| Hashes de malware (apps y archivos) | MalwareBazaar (abuse.ch) | Igual que URLhaus | Rechazada (2026-12-04) |
+| Hashes de malware (apps y archivos) | ESET malware-ioc (ficheros `samples.sha256` del zip del repositorio) | BSD-2-Clause (excepción nominativa del §5) | Aprobada (2026-12-04) |
 | Firmas de rastreadores en apps | Propia del proyecto | Apache-2.0 | Crear |
 | Reglas de archivos | Propias del proyecto | Apache-2.0 | Crear |
 | Excluidas | StevenBlack unificada (incluye fuentes CC-BY y CC BY-NC-SA), EasyList, AdGuard, Hagezi, Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish | CC-BY / NC / GPL / CC-BY-SA / restrictivas | No usar |
@@ -260,8 +300,9 @@ rastreo, con lo que esas cookies no llegan a cargarse.
 **Canal de distribución (aprobado por el usuario):**
 
 - Un **flujo de GitHub Actions en `Egt17baa/EgtKorin`** se ejecuta a diario:
-  descarga las fuentes (las claves de acceso de abuse.ch, si se necesitan,
-  se guardan como secretos del repositorio y **nunca van en la app**),
+  descarga las fuentes (ninguna fuente aprobada necesita clave de acceso;
+  el secreto `ABUSECH_AUTH_KEY` no es necesario; cualquier clave futura iría
+  como secreto del repositorio y **nunca en la app**),
   filtra, deduplica, aplica la lista de licencias permitidas, compila las
   listas al formato binario del motor y las **firma** (Ed25519).
 - Publica el resultado en **GitHub Releases** con un manifiesto (versión,
@@ -332,7 +373,8 @@ Presente en todo el proyecto. Entregables de la v1:
 1. Verificación de licencia y condiciones de uso de **cada fuente de datos**
    y **cada dependencia** antes de incorporarla (incluye las fuentes de la
    lista propia de anuncios/rastreo, Phishing.Database, base de rastreadores
-   de Exodus Privacy y las condiciones de acceso de abuse.ch).
+   de Exodus Privacy y las condiciones de acceso de abuse.ch; resultado del
+   dictamen de 2026-12-04: URLhaus y MalwareBazaar rechazadas, ver §8.4 y §11).
 2. `LICENSE` (Apache-2.0, ya existe), `NOTICE` y atribuciones de terceros
    visibles en la app ("Licencias").
 3. Política de privacidad (RGPD/LOPDGDD): sin datos personales fuera del
@@ -363,6 +405,13 @@ Presente en todo el proyecto. Entregables de la v1:
   clave de firma del usuario.
 - Política de licencias de §5 (BSD/ISC/Zlib/0BSD/Unicode-3.0 solo en
   dependencias indirectas o de compilación).
+- Fuentes de datos tras el dictamen legal (2026-12-04): URLhaus y
+  MalwareBazaar quedan fuera (sin pedir permiso a abuse.ch/Spamhaus);
+  excepción nominativa del §5 para la licencia de CERT Polska, aprobada para
+  phishing; Phishing.Database sigue rechazada (sin abrir *issue*); hashes:
+  tras una segunda búsqueda, excepción nominativa del §5 para ESET
+  `malware-ioc` (BSD-2-Clause), aprobada como fuente de `hashes` (respuesta
+  «Si», 2026-12-04).
 - Enfoque B: Kotlin + Compose para la app, Rust para el motor.
 - Licencias Apache-2.0/MIT en todo; abogado digital presente; agentes de
   revisión en cada fase.

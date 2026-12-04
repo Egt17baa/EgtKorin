@@ -126,3 +126,235 @@ el JSON.
 - `korin manifest sign --secret <key> --out manifest.sig manifest.json` valida el JSON, firma (firma
   con ruido, verificada antes de escribirla) y escribe la firma de forma atómica.
 - `korin manifest verify --public <pub> --sig manifest.sig manifest.json` imprime `OK lists=<n>`.
+
+## sources.json
+
+Configuración de las fuentes de listas que descarga `korin lists build`. Solo pueden figurar fuentes
+aprobadas en `docs/legal/fuentes-de-datos.md`. Las listas propias (`data/lists/*.txt`) **no** se
+declaran aquí: `korin lists build` las añade siempre a su `kind` con `name: "EgtKorin"`,
+`license: "Apache-2.0"` y `url` al fichero en el repositorio. `data/never-block.txt` (un dominio por
+línea, `#` comentarios) se aplica después de todas las fuentes.
+
+```json
+{"version":1,"sources":[
+  {"id":"cert-polska","kind":"phishing","format":"domains",
+   "url":"https://hole.cert.pl/domains/v2/domains.txt","archive":null,"auth":null,
+   "max_bytes":16777216,"name":"CERT Polska Warning List (NASK-PIB)",
+   "license":"LicenseRef-CERT-Polska-Warning-List",
+   "legal":"docs/legal/fuentes-de-datos.md#cert-polska"}]}
+```
+
+Campos desconocidos o ausentes: error. Todos son obligatorios salvo `members`, que es opcional y solo
+válido con `archive: "zip"`.
+
+| Campo       | Valores                                                                                  |
+|-------------|------------------------------------------------------------------------------------------|
+| `version`   | entero 1                                                                                 |
+| `id`        | `[a-z0-9-]{1,32}`, único                                                                 |
+| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes`                                       |
+| `format`    | `hosts`, `domains`, `adblock`, `hashes`                                                  |
+| `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control |
+| `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
+| `members`   | opcional, solo con `archive: "zip"`: patrón *glob* no vacío donde `*` atraviesa `/` (semántica `fnmatch`, p. ej. `*/samples.sha256`). Se extraen los miembros del zip que casan, se ordenan por nombre y se unen con un salto de línea entre ellos |
+| `auth`      | solo `null`: ninguna fuente puede requerir clave (abuse.ch queda fuera, no hay ruta de autenticación) |
+| `max_bytes` | entero positivo: tope de la descarga **y** del texto ya descomprimido (miembros del zip unidos); el descargador aplica ambos y `korin lists build` rechaza un fichero descargado mayor |
+| `name`      | nombre mostrado en el manifiesto, tal como lo fija el dictamen legal                     |
+| `license`   | identificador SPDX (o `LicenseRef-...`)                                                  |
+| `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
+
+`hashes` es un `kind` de fuente con `format: "hashes"`; hoy hay una fuente aprobada,
+`eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es
+`malware-ioc-master/`, por eso el `*` debe atravesar `/`). Los miembros se unen en orden de nombre
+con un salto de línea entre ellos, de modo que el último hash de un fichero no se pegue al primero
+del siguiente.
+
+`scripts/fetch_sources.py` descarga todas las fuentes en modo **todo o nada** (fallo seguro, por
+diseño): si una sola fuente no responde o devuelve algo inválido, no se deja ninguna descarga, la
+ejecución de `lists.yml` falla y ese día no se actualiza **ninguna** lista; los clientes conservan
+las anteriores. Una caída de varios días de una fuente congela así todas las listas (ver
+`docs/claves.md` §1.6).
+
+## Compilación de listas
+
+```
+korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> \
+  --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
+  [--previous <manifest.json>] [--min-ratio <0..1, por defecto 0.5>]
+```
+
+- **Entradas.** Cada fuente de `sources.json` se lee de `<downloads>/<id>`, un único fichero de texto
+  ya descomprimido por el descargador (que une los miembros de un zip); un fichero mayor que su
+  `max_bytes` es un error. Una fuente descargada que no aporta ninguna entrada válida (antes de
+  never-block; p. ej. una página de error HTML servida con 200) hace fallar la compilación con 2: no
+  se publica una lista que ha perdido una fuente en silencio. Las listas propias están exentas. Los bytes que no son UTF-8 se sustituyen y la línea afectada cuenta como
+  `skipped`. Las listas propias son `<own>/<kind>.txt` en formato `domains` (solo para `ads`,
+  `trackers`, `phishing` y `malware`) y se añaden con `name: "EgtKorin"`, `license: "Apache-2.0"` y
+  `url: https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/<kind>.txt`.
+- **Listas emitidas.** Solo los `kind` con al menos una fuente o una lista propia, en el orden fijo
+  `ads, trackers, phishing, malware, hashes`, con `id` = `kind`. Las fuentes de cada lista aparecen en
+  el orden de `sources.json` y la propia al final. Nombre del fichero:
+  `<kind>-<16 primeros hex del sha256 del fichero>.kfl` (KFL2) o `.khs` (KHS1 para `hashes`).
+- **Never-block.** Cada línea del fichero debe ser un dominio válido (una línea inválida es un error,
+  para que una errata no anule una protección). Tras normalizar y deduplicar, se elimina toda entrada
+  (exacta o sufijo) cuyo nombre esté protegido y toda entrada de **sufijo** que sea padre de un
+  nombre protegido: la regla `||example.com^` desaparece entera si `www.example.com` está protegido,
+  así que `other.example.com` solo queda bloqueado si alguna fuente lo lista por sí mismo. No se
+  aplica a `hashes`.
+- **Hashes.** `parse_hash_lines` (KHS1, arriba); el SHA-256 del fichero vacío se descarta y cuenta
+  en `skipped`.
+- **Salida.** `--out` no debe existir (se crea, con sus padres) o debe ser un directorio vacío; si no,
+  error 1 sin tocar nada, así nunca se sobrescribe ni se borra nada ni quedan listas viejas junto a
+  las nuevas. Se calcula todo en memoria y se comprueba antes de escribir: si falla una comprobación,
+  `<out>` no se toca. Cada fichero se escribe de forma atómica (temporal y `rename`); primero las
+  listas y al final `manifest.json` (JSON con sangría y salto de línea final). Por lista se imprime
+  `<id> entries=<n> skipped=<m> removed_never_block=<r> bytes=<b>` (entradas únicas; `removed_never_block`
+  cuenta entradas únicas eliminadas).
+- **Determinismo.** Con las mismas entradas, `manifest.json` y los `.khs` son idénticos byte a byte,
+  salvo `file` y `sha256` de los `.kfl` (la clave SipHash de KFL2 es aleatoria en cada compilación).
+
+Códigos de salida:
+
+| Código | Causa |
+|-------:|-------|
+| 0 | Correcto. |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido…), descarga ausente o demasiado grande, never-block inválido, `--previous` ilegible o inválido. |
+| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida (el mensaje nombra su `id`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
+
+## Publicación
+
+`python3 scripts/publish_lists.py --repo Egt17baa/EgtKorin --dir <out> [--dry-run]` publica el
+resultado de `korin lists build` + `korin manifest sign` en una única release con tag
+`lists-current`, marcada `prerelease: true` y nunca «latest», para no tapar las releases de la app.
+Requiere `GITHUB_TOKEN` en el entorno; solo `--dry-run` funciona sin él (con token hace únicamente
+lecturas; sin token imprime el plan a partir de `--dir` con el estado previo vacío). El token nunca
+se imprime ni aparece en los mensajes de error.
+
+Antes de tocar nada se valida `--dir`: `manifest.sig` de exactamente 64 bytes, y cada `file` del
+manifiesto debe casar exactamente con `<kind>-<16 hex>.kfl|.khs` (`kind` uno de `ads`, `trackers`,
+`phishing`, `malware`, `hashes`; hex en minúsculas; sin rutas), existir y coincidir en `size` y
+`sha256`; si no, error 1. También debe poder leerse el fichero `--notice` (por defecto `NOTICE` del
+repositorio) y no estar vacío. Solo se publican esos ficheros más `manifest.json` y
+`manifest.sig`; los bytes subidos son los ya validados.
+
+Orden obligatorio:
+
+1. Crear la release si no existe. Sus notas dicen que las listas derivan de fuentes de terceros, cada
+   una con su licencia, y enlazan `NOTICE` y `docs/legal/fuentes-de-datos.md` en la rama `main` del
+   repositorio; si la release ya existe con otras notas, se actualizan.
+2. Subir cada fichero de lista que no exista ya con ese nombre (el nombre lleva su hash: nunca se
+   sobrescribe un fichero). Un fichero ya presente solo se conserva si su `state` es `uploaded` y su
+   tamaño coincide; si no, se borra y se vuelve a subir. Después se adjunta `NOTICE` como asset
+   `NOTICE.txt` (atribución para quien descargue solo la release); se sustituye solo si su contenido
+   cambia. Si algo falla aquí, el manifiesto publicado no se toca.
+3. Borrar `manifest.sig` antiguo y subir el nuevo; después borrar `manifest.json` antiguo y subir el
+   nuevo (firma primero). Cada subida va justo después de su borrado, sin ninguna otra llamada en
+   medio, para que el hueco sea mínimo. Un cliente que descargue entre medias obtiene firma y
+   manifiesto que no casan y conserva sus listas (fallo seguro). Si la publicación se interrumpe en
+   este paso, la siguiente ejecución de `lists.yml` lo detecta (falta uno de los dos, o solo quedan
+   ficheros de lista) y construye sin `--previous`; si están los dos pero no verifican, falla y
+   remite a `docs/claves.md` §1.11 («Recuperación»).
+4. Borrar solo los ficheros que no referencia ni el manifiesto nuevo ni el anterior (el
+   `manifest.json` que había en la release antes de publicar). Si no había manifiesto anterior, el
+   conjunto previo es vacío; si no se puede leer, no se borra nada. Solo se borran ficheros con nombre
+   `<kind>-<16 hex>.kfl|.khs`; cualquier otro asset de la release (incluido `NOTICE.txt`) se deja
+   intacto. Los nombres
+   duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
+
+Si una subida reintentada responde 422 (`already_exists`), se vuelve a listar y se da por buena si
+existe un asset del mismo nombre, `uploaded` y del mismo tamaño. Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan
+errores de red y 5xx (3 intentos, con espera creciente); un 4xx falla de inmediato. Cualquier fallo
+termina con una línea `error: …` en stderr y código 1.
+
+## trackers.json: firmas de SDK de rastreo
+
+`data/trackers.json` es una lista propia del proyecto (no copiada de terceros). El núcleo **no** la
+incluye en el binario: `korin scan` solo la carga con `--trackers <f>`; sin esa opción la base de
+firmas está vacía y `apk.trackers` es siempre `[]`. **El plan 3 (la app) debe empaquetar
+`data/trackers.json` y cargarla** con `TrackerDb::from_json`; si no, la app nunca detectará
+rastreadores. `TrackerDb::from_json` la rechaza entera si no cumple todas estas reglas:
+
+```json
+{
+  "format": 1,
+  "license": "Apache-2.0",
+  "trackers": [
+    {"id": "admob", "name": "Google AdMob", "category": "ads",
+     "prefixes": ["Lcom/google/android/gms/ads/"]}
+  ]
+}
+```
+
+- Solo existen estos campos, en el objeto raíz y en cada firma: un campo desconocido o ausente es
+  un error.
+- `format`: entero, exactamente `1`.
+- `license`: obligatorio y exactamente `"Apache-2.0"`, la licencia del proyecto; así una lista de
+  firmas con otra licencia no se puede cargar por error.
+- `id`: no vacío, solo `[a-z0-9-]`, único en el fichero. Es lo que aparece en `apk.trackers` del
+  informe de `korin scan`.
+- `name`: nombre para la interfaz, no vacío.
+- `category`: una de `ads`, `analytics`, `crash`, `marketing`.
+- `prefixes`: al menos uno. Cada prefijo es ASCII, de 3 bytes o más, empieza por `L` y acaba en `/`:
+  un prefijo de descriptor de tipo DEX con el paquete separado por `/` (`Lcom/facebook/ads/`).
+- **Coincidencia.** Una firma se detecta cuando algún descriptor de tipo de algún DEX del APK
+  (`Lcom/facebook/ads/AdView;`) empieza, byte a byte y con distinción de mayúsculas, por alguno de
+  sus prefijos. Como el prefijo acaba en `/`, `Lcom/adjust/sdk/` no coincide con
+  `Lcom/adjust/sdkx/…`. `apk.trackers` lista los `id` detectados, ordenados y sin repetir.
+
+## Salida de `korin scan`
+
+```
+korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...
+```
+
+Por cada ruta analizada se imprime en stdout una línea JSON, en el orden de los argumentos. Las
+claves de cada objeto salen en orden alfabético:
+
+```json
+{"path":"e.com","report":{"apk":null,"findings":[{"KnownMalware":{"path":"e.com","sha256":"275a…fd0f"}}],"incomplete":false,"sha256":"275a…fd0f","verdict":"Malware"}}
+```
+
+- `path`: la ruta tal y como se pasó en la línea de órdenes.
+- `report.verdict`: `"Clean"`, `"Risk"` o `"Malware"`. Es `Malware` si hay algún `KnownMalware`,
+  `Risk` si hay cualquier otro hallazgo y `Clean` si no hay ninguno.
+- `report.sha256`: SHA-256 del fichero entero en hex minúscula.
+- `report.findings`: lista de hallazgos con **etiqueta externa** (el formato por defecto de serde):
+  cada uno es un objeto con una sola clave, el tipo, cuyo valor lleva los campos:
+
+  | Tipo | Campos | Significado |
+  |------|--------|-------------|
+  | `KnownMalware` | `path`, `sha256` | El SHA-256 del fichero o de una entrada está en el KHS1. |
+  | `DoubleExtension` | `path` | Nombre con doble extensión engañosa (`factura.pdf.exe`). |
+  | `OfficeMacro` | `path` | Documento Office con macros. |
+  | `EmbeddedApk` | `path` | APK dentro de un contenedor que no es un APK. |
+  | `EmbeddedExecutable` | `path` | ELF, o PE con cabecera `PE\0\0` válida, dentro de un contenedor. En un APK no se informa de PE ni de `lib/<abi>/*.so`. |
+  | `PdfJavaScript` | `path` | PDF con `/JavaScript` o `/JS`. |
+
+  `path` es el nombre del fichero (solo el último componente, como mucho 255 bytes) y, dentro de
+  archivos, `<nombre>!/<entrada>`, anidado (`a.zip!/b.zip!/c.exe`). Una entrada con un nombre
+  demasiado largo se recorta a 256 bytes y termina en `…`. Los hallazgos no se repiten y hay dos topes
+independientes: como mucho 1000 `KnownMalware` y como mucho 1000 del resto de tipos (hasta 2000 en
+total). Si se descarta un hallazgo nuevo por un tope, el informe queda `incomplete`.
+- `report.apk`: `null` si el fichero no es un APK; si lo es, `{"package": <string o null>,
+  "permissions": [<string>...], "trackers": [<id>...]}` (ver trackers.json; `[]` sin `--trackers`).
+- `report.incomplete`: `true` si parte del fichero no se analizó (fichero mayor que
+  `--max-full-scan`, 256 MiB por defecto, del que solo se calcula el hash; un límite del recorrido de
+  ZIP; un DEX que no se pudo leer; un manifiesto ambiguo, ilegible o sin paquete; el tope de
+  hallazgos). Un informe `Clean` con `incomplete: true` **no** significa limpio.
+
+Una ruta que no se puede leer no produce línea en stdout: se escribe
+`error: cannot scan <ruta>: <causa>` en stderr y se sigue con las demás.
+
+Códigos de salida (distintos de los del resto de órdenes, donde 2 es un error de uso):
+
+| Código | Causa |
+|-------:|-------|
+| 0 | Todas las rutas se analizaron y dieron `Clean` (con `incomplete` o sin él). |
+| 1 | Todas las rutas se analizaron y el peor veredicto es `Risk`. |
+| 2 | Alguna ruta analizada dio `Malware`, aunque otras no se pudieran analizar. |
+| 3 | Error de uso (opción desconocida, sin valor o repetida, `--max-full-scan` que no es un entero, sin `--hashes`, sin rutas), `--hashes` ilegible o que no es un KHS1 válido, `--trackers` ilegible o inválido; o, sin ningún `Malware`, **alguna** ruta no se pudo analizar. |
+
+Precedencia: `Malware` (2) gana a un error de E/S en otra ruta (`korin scan malware.exe no-existe`
+sale con 2); por debajo de eso, un análisis incompleto nunca sale como limpio: si alguna ruta no se
+pudo analizar, el código es 3 aunque las demás den `Clean` o `Risk` (`korin scan limpio.txt
+no-existe` sale con 3). Cada error se escribe en stderr. El campo `incomplete` de un informe no
+cambia el código; quien consuma la salida debe leerlo en cada línea.

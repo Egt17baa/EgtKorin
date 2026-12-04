@@ -1,0 +1,29 @@
+# EgtKorin never-block list (allow-list applied after every source list)
+# License: Apache-2.0 (see LICENSE).
+# Format: one domain per line, '#' starts a comment.
+# A name listed here is never blocked even if a source list contains it.
+
+# Project update and list channel (GitHub): the app must always reach its own signed lists
+github.com
+api.github.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+raw.githubusercontent.com
+
+# Encrypted DNS resolvers the app may use
+dns.quad9.net
+one.one.one.one
+cloudflare-dns.com
+
+# App store used to distribute the app
+f-droid.org
+
+# Android and iOS connectivity checks: blocking them makes the system report "no internet"
+connectivitycheck.gstatic.com
+clients3.google.com
+
+# Core sites whose blocking would break large parts of the web or the operating system
+google.com
+apple.com
+microsoft.com
+wikipedia.org
