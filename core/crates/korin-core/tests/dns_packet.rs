@@ -12,30 +12,31 @@ const V6_DNS: usize = 48; // 40 IP + 8 UDP
 fn parses_a_query_v4() {
     let p = build_query_v4("Ads.Example.com", 1);
     let q = parse_query(&p).expect("valid");
-    assert_eq!(q.name, "ads.example.com");
-    assert_eq!(q.qtype, 1);
-    assert_eq!(q.qclass, 1);
-    assert_eq!(q.dst_port, 53);
-    assert_eq!(q.src_port, 40000);
-    assert_eq!(q.id, 0x1234);
+    assert_eq!(q.name(), "ads.example.com");
+    assert_eq!(q.qtype(), 1);
+    assert_eq!(q.qclass(), 1);
+    assert_eq!(q.dst_port(), 53);
+    assert_eq!(q.src_port(), 40000);
+    assert_eq!(q.id(), 0x1234);
     assert_eq!(
-        q.ip,
+        *q.ip(),
         IpAddrPair::V4 {
             src: [10, 0, 0, 2],
             dst: [10, 111, 222, 1]
         }
     );
-    assert_eq!(q.dns, &p[V4_DNS..]);
-    assert_eq!(q.question_end, q.dns.len());
+    assert_eq!(q.dns(), &p[V4_DNS..]);
+    assert_eq!(q.question_end(), q.dns().len());
+    assert_eq!(q.question(), &q.dns()[12..]);
 }
 
 #[test]
 fn parses_aaaa_query_v6() {
     let p = build_query_v6("example.org", 28);
     let q = parse_query(&p).expect("valid");
-    assert_eq!(q.qtype, 28);
-    assert_eq!(q.name, "example.org");
-    assert!(matches!(q.ip, IpAddrPair::V6 { .. }));
+    assert_eq!(q.qtype(), 28);
+    assert_eq!(q.name(), "example.org");
+    assert!(matches!(q.ip(), IpAddrPair::V6 { .. }));
 }
 
 #[test]
@@ -56,7 +57,7 @@ fn trailing_padding_is_ignored_v4() {
     let len = p.len();
     p.extend_from_slice(&[0xAA; 7]);
     let q = parse_query(&p).expect("valid");
-    assert_eq!(q.dns.len(), len - V4_DNS);
+    assert_eq!(q.dns().len(), len - V4_DNS);
 }
 
 #[test]
@@ -71,8 +72,8 @@ fn edns_arcount_still_parses() {
     let udp_len = (p.len() - 20) as u16;
     p[24..26].copy_from_slice(&udp_len.to_be_bytes());
     let q = parse_query(&p).expect("valid");
-    assert_eq!(q.question_end, q_end);
-    assert!(q.dns.len() > q.question_end);
+    assert_eq!(q.question_end(), q_end);
+    assert!(q.dns().len() > q.question_end());
 }
 
 #[test]
@@ -217,8 +218,8 @@ fn accepts_ipv4_ihl_6_with_option() {
     let total = p.len() as u16;
     p[2..4].copy_from_slice(&total.to_be_bytes());
     let q = parse_query(&p).expect("valid");
-    assert_eq!(q.name, "a.example.com");
-    assert_eq!(q.dns, &p[V4_DNS + 4..]);
+    assert_eq!(q.name(), "a.example.com");
+    assert_eq!(q.dns(), &p[V4_DNS + 4..]);
 }
 
 #[test]
@@ -242,7 +243,7 @@ fn ipv6_trailing_padding_is_ignored() {
     let n = p.len() - V6_DNS;
     p.extend_from_slice(&[0xAA; 5]);
     let q = parse_query(&p).expect("valid");
-    assert_eq!(q.dns.len(), n);
+    assert_eq!(q.dns().len(), n);
 }
 
 #[test]

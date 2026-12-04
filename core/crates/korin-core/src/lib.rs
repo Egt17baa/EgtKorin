@@ -11,6 +11,16 @@ pub mod manifest;
 pub mod scan;
 pub mod siphash;
 
+// Types shared across threads by the JNI layer must stay `Send + Sync`; a field that breaks this
+// (an `Rc`, a `Cell`, a raw pointer) fails the build here instead of at the JNI boundary.
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<dns::DnsEngine>();
+    assert_send_sync::<filter::DomainSet>();
+    assert_send_sync::<hashset::HashSet256>();
+    assert_send_sync::<scan::TrackerDb>();
+};
+
 /// Version of the core library.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

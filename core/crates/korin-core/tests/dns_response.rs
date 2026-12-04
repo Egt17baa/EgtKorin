@@ -118,18 +118,18 @@ fn check_answer(d: &[u8], qend: usize, rtype: u16, rdata: &[u8]) {
 
 fn run_block(pkt: &[u8], mode: BlockMode, an: u16, rc: u16, rdata: Option<(u16, Vec<u8>)>) {
     let q = parse_query(pkt).expect("valid query");
-    let resp = block_response(&q, mode);
+    let resp = block_response(&q, mode).expect("local reply fits");
     let r = parse(&resp);
     check_swapped(&r, pkt);
     check_header(&r.dns, true, an, rc);
     // Question copied verbatim.
-    assert_eq!(&r.dns[12..q.question_end], &q.dns[12..q.question_end]);
+    assert_eq!(&r.dns[12..q.question_end()], &q.dns()[12..q.question_end()]);
     match rdata {
         Some((t, data)) => {
-            assert_eq!(r.dns.len(), q.question_end + 12 + data.len());
-            check_answer(&r.dns, q.question_end, t, &data);
+            assert_eq!(r.dns.len(), q.question_end() + 12 + data.len());
+            check_answer(&r.dns, q.question_end(), t, &data);
         }
-        None => assert_eq!(r.dns.len(), q.question_end),
+        None => assert_eq!(r.dns.len(), q.question_end()),
     }
 }
 
@@ -174,10 +174,10 @@ fn servfail_v4_v6() {
     for build in [build_query_v4, build_query_v6] {
         let pkt = build("ads.example.com", 1);
         let q = parse_query(&pkt).unwrap();
-        let r = parse(&servfail_response(&q));
+        let r = parse(&servfail_response(&q).unwrap());
         check_swapped(&r, &pkt);
         check_header(&r.dns, true, 0, 2);
-        assert_eq!(r.dns.len(), q.question_end);
+        assert_eq!(r.dns.len(), q.question_end());
     }
 }
 
@@ -188,9 +188,9 @@ fn rd_copying_is_honoured() {
         let off = if pkt[0] >> 4 == 4 { 28 } else { 48 };
         pkt[off + 2] &= !0x01; // clear RD
         let q = parse_query(&pkt).unwrap();
-        let r = parse(&block_response(&q, BlockMode::NullIp));
+        let r = parse(&block_response(&q, BlockMode::NullIp).unwrap());
         check_header(&r.dns, false, 1, 0);
-        let r = parse(&servfail_response(&q));
+        let r = parse(&servfail_response(&q).unwrap());
         check_header(&r.dns, false, 0, 2);
     }
 }
@@ -291,4 +291,20 @@ fn udp_checksum_does_not_overflow_on_huge_input() {
     };
     let _ = udp_checksum(&v4, &udp);
     let _ = udp_checksum(&v6, &udp);
+}
+
+#[test]
+fn replies_are_built_in_one_exact_allocation() {
+    for build in [build_query_v4, build_query_v6] {
+        let pkt = build("example.com", 1);
+        let q = parse_query(&pkt).unwrap();
+        for out in [
+            block_response(&q, BlockMode::NullIp).unwrap(),
+            block_response(&q, BlockMode::NxDomain).unwrap(),
+            servfail_response(&q).unwrap(),
+            wrap_upstream(&q, &upstream_reply(0x1234, 21)).unwrap(),
+        ] {
+            assert_eq!(out.capacity(), out.len());
+        }
+    }
 }

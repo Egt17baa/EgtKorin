@@ -11,4 +11,4 @@ pub use archive::{Entry, Limits, Walk, walk_zip};
 pub use axml::{ManifestInfo, parse_axml};
 pub use dex::dex_type_names;
 pub use rules::{ApkReport, Finding, ScanContext, ScanReport, Verdict, scan_bytes, scan_path};
-pub use trackers::{TrackerDb, TrackerSig};
+pub use trackers::{TrackerDb, TrackerDbError, TrackerSig};

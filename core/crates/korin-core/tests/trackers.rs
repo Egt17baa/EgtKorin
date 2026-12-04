@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use korin_core::scan::{TrackerDb, dex_type_names};
+use korin_core::scan::{TrackerDb, TrackerDbError, dex_type_names};
 use proptest::prelude::*;
 
 #[path = "support/dex.rs"]
@@ -179,24 +179,73 @@ fn from_json_rejections() {
     let ok = r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"a","name":"A","category":"ads","prefixes":["Lcom/a/"]}]}"#;
     assert!(TrackerDb::from_json(ok).is_ok());
     let bad = [
-        ok.replace("\"format\":1", "\"format\":2"),
-        ok.replace("\"ads\"", "\"spyware\""),
-        ok.replace("\"Lcom/a/\"", "\"Lcom/a\""),
-        ok.replace("\"name\"", "\"nom\",\"extra\":1,\"name\""),
-        ok.replace("Apache-2.0", "MIT"),
-        ok.replace("\"id\":\"a\"", "\"id\":\"A_\""),
-        ok.replace("\"Lcom/a/\"", "\"com/a/\""),
-        ok.replace("\"Lcom/a/\"", ""),
-        ok.replace("\"name\":\"A\"", "\"name\":\"\""),
-        ok.replace(
-            "\"trackers\":[{",
-            "\"trackers\":[{\"id\":\"a\",\"name\":\"A\",\"category\":\"ads\",\"prefixes\":[\"Lx/\"]},{",
+        (
+            ok.replace("\"format\":1", "\"format\":2"),
+            TrackerDbError::UnsupportedFormat(2),
         ),
-        ok.replace("\"Lcom/a/\"", "\"L/\""),
-        "not json".to_string(),
+        (
+            ok.replace("\"ads\"", "\"spyware\""),
+            TrackerDbError::UnknownCategory {
+                id: "a".into(),
+                category: "spyware".into(),
+            },
+        ),
+        (
+            ok.replace("\"Lcom/a/\"", "\"Lcom/a\""),
+            TrackerDbError::InvalidPrefix {
+                id: "a".into(),
+                prefix: "Lcom/a".into(),
+            },
+        ),
+        (
+            ok.replace("Apache-2.0", "MIT"),
+            TrackerDbError::UnexpectedLicense("MIT".into()),
+        ),
+        (
+            ok.replace("\"id\":\"a\"", "\"id\":\"A_\""),
+            TrackerDbError::InvalidId("A_".into()),
+        ),
+        (
+            ok.replace("\"Lcom/a/\"", "\"com/a/\""),
+            TrackerDbError::InvalidPrefix {
+                id: "a".into(),
+                prefix: "com/a/".into(),
+            },
+        ),
+        (
+            ok.replace("\"Lcom/a/\"", ""),
+            TrackerDbError::NoPrefixes("a".into()),
+        ),
+        (
+            ok.replace("\"name\":\"A\"", "\"name\":\"\""),
+            TrackerDbError::EmptyName("a".into()),
+        ),
+        (
+            ok.replace(
+                "\"trackers\":[{",
+                "\"trackers\":[{\"id\":\"a\",\"name\":\"A\",\"category\":\"ads\",\"prefixes\":[\"Lx/\"]},{",
+            ),
+            TrackerDbError::DuplicateId("a".into()),
+        ),
+        (
+            ok.replace("\"Lcom/a/\"", "\"L/\""),
+            TrackerDbError::InvalidPrefix {
+                id: "a".into(),
+                prefix: "L/".into(),
+            },
+        ),
     ];
-    for b in bad {
-        assert!(TrackerDb::from_json(&b).is_err(), "accepted: {b}");
+    for (b, want) in bad {
+        assert_eq!(TrackerDb::from_json(&b).err(), Some(want), "input: {b}");
+    }
+    for b in [
+        "not json".to_string(),
+        ok.replace("\"name\"", "\"nom\",\"extra\":1,\"name\""),
+    ] {
+        assert!(
+            matches!(TrackerDb::from_json(&b), Err(TrackerDbError::Json(_))),
+            "input: {b}"
+        );
     }
 }
 

@@ -7,27 +7,96 @@
 use crate::domain::normalize;
 
 /// Source and destination addresses of a parsed packet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IpAddrPair {
     V4 { src: [u8; 4], dst: [u8; 4] },
     V6 { src: [u8; 16], dst: [u8; 16] },
 }
 
-/// A validated DNS query.
-#[derive(Debug)]
+/// Addressing and DNS header fields shared by every reply to one query.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Header {
+    pub(crate) ip: IpAddrPair,
+    pub(crate) src_port: u16,
+    pub(crate) dst_port: u16,
+    pub(crate) id: u16,
+    /// DNS header flags of the query (opcode, RD and CD are echoed in replies).
+    pub(crate) flags: u16,
+}
+
+/// A validated DNS query borrowing the packet it was parsed from.
+///
+/// Fields are private so that every value is internally consistent: `question` is always the
+/// complete, validated question section of `dns`.
+#[derive(Debug, Clone)]
 pub struct DnsQuery<'a> {
-    pub ip: IpAddrPair,
-    pub src_port: u16,
-    pub dst_port: u16,
-    /// Complete DNS payload.
-    pub dns: &'a [u8],
-    pub id: u16,
-    /// Normalised query name.
-    pub name: String,
-    pub qtype: u16,
-    pub qclass: u16,
-    /// Offset in `dns` just after the question section.
-    pub question_end: usize,
+    hdr: Header,
+    dns: &'a [u8],
+    question: &'a [u8],
+    name: String,
+    qtype: u16,
+    qclass: u16,
+}
+
+impl<'a> DnsQuery<'a> {
+    /// Source and destination addresses of the query packet.
+    pub fn ip(&self) -> &IpAddrPair {
+        &self.hdr.ip
+    }
+
+    /// UDP source port (the client's port).
+    pub fn src_port(&self) -> u16 {
+        self.hdr.src_port
+    }
+
+    /// UDP destination port (always 53).
+    pub fn dst_port(&self) -> u16 {
+        self.hdr.dst_port
+    }
+
+    /// DNS transaction ID.
+    pub fn id(&self) -> u16 {
+        self.hdr.id
+    }
+
+    /// Normalised query name (lowercase, no trailing dot).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Consumes the query and returns its normalised name without copying it.
+    pub fn into_name(self) -> String {
+        self.name
+    }
+
+    /// QTYPE of the question.
+    pub fn qtype(&self) -> u16 {
+        self.qtype
+    }
+
+    /// QCLASS of the question.
+    pub fn qclass(&self) -> u16 {
+        self.qclass
+    }
+
+    /// Complete DNS payload (what is sent to the upstream resolver).
+    pub fn dns(&self) -> &'a [u8] {
+        self.dns
+    }
+
+    /// Raw question section, `dns()[12..question_end()]`, with the name in its original case.
+    pub fn question(&self) -> &'a [u8] {
+        self.question
+    }
+
+    /// Offset in [`DnsQuery::dns`] just after the question section.
+    pub fn question_end(&self) -> usize {
+        DNS_HEADER + self.question.len()
+    }
+
+    pub(crate) fn header(&self) -> &Header {
+        &self.hdr
+    }
 }
 
 const UDP_HEADER: usize = 8;
@@ -68,15 +137,18 @@ pub fn parse_query(packet: &[u8]) -> Option<DnsQuery<'_>> {
     let qclass = be16(dns, pos)?;
     pos += 2;
     Some(DnsQuery {
-        ip,
-        src_port,
-        dst_port,
+        hdr: Header {
+            ip,
+            src_port,
+            dst_port,
+            id,
+            flags,
+        },
         dns,
-        id,
+        question: dns.get(DNS_HEADER..pos)?,
         name,
         qtype,
         qclass,
-        question_end: pos,
     })
 }
 

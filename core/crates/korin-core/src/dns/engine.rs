@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use crate::dns::packet::{DnsQuery, parse_query};
+use crate::dns::packet::parse_query;
 use crate::dns::response::{BlockMode, block_response, servfail_response, wrap_upstream};
 use crate::domain::{name_and_parents, normalize};
 use crate::filter::DomainSet;
@@ -57,8 +57,9 @@ pub enum Decision {
 
 /// Result of [`DnsEngine::handle`].
 #[derive(Debug, PartialEq)]
+#[non_exhaustive]
 pub struct HandleResult {
-    /// Full IP packet to send back to the client, if any.
+    /// Full IP packet to send back to the client; `None` means drop silently.
     pub response: Option<Vec<u8>>,
     pub decision: Decision,
     /// Normalised query name; `None` for invalid packets.
@@ -66,6 +67,12 @@ pub struct HandleResult {
 }
 
 /// Decides block/allow for DNS query packets.
+///
+/// The engine is immutable while it serves queries (every query method takes `&self`) and is
+/// `Send + Sync`. To apply list or allowlist updates at runtime, build a new `DnsEngine` off the
+/// hot path and publish it by swapping an `Arc<DnsEngine>` (for example behind a
+/// `Mutex<Arc<DnsEngine>>` whose `Arc` each worker clones per batch). Readers never block on an
+/// update and every query sees one consistent set of lists.
 #[derive(Debug)]
 pub struct DnsEngine {
     sets: [DomainSet; 4],
@@ -142,23 +149,19 @@ impl DnsEngine {
             };
         };
         // `parse_query` yields a normalised name, so it is matched without re-normalising.
-        debug_assert_eq!(normalize(&q.name).as_deref(), Some(q.name.as_str()));
-        let decision = self.decide(&q.name);
+        debug_assert_eq!(normalize(q.name()).as_deref(), Some(q.name()));
+        let decision = self.decide(q.name());
         let response = match decision {
             Decision::Blocked(_) => block_response(&q, self.mode),
-            _ => forward(&q, upstream),
-        };
+            _ => upstream
+                .query(q.dns())
+                .and_then(|reply| wrap_upstream(&q, &reply)),
+        }
+        .or_else(|| servfail_response(&q));
         HandleResult {
-            response: Some(response),
+            response,
             decision,
-            domain: Some(q.name),
+            domain: Some(q.into_name()),
         }
     }
-}
-
-fn forward(q: &DnsQuery, upstream: &dyn Upstream) -> Vec<u8> {
-    upstream
-        .query(q.dns)
-        .and_then(|reply| wrap_upstream(q, &reply))
-        .unwrap_or_else(|| servfail_response(q))
 }

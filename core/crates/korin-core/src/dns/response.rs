@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Builders for IP+UDP DNS replies written back into the TUN device.
 
-use super::packet::{DnsQuery, IpAddrPair};
+use super::packet::{DnsQuery, Header, IpAddrPair};
 
 const DNS_HEADER: usize = 12;
 const UDP_HEADER: usize = 8;
+const IPV4_HEADER: usize = 20;
+const IPV6_HEADER: usize = 40;
+const RCODE_SERVFAIL: u8 = 2;
+const RCODE_NXDOMAIN: u8 = 3;
 const TYPE_A: u16 = 1;
 const TYPE_AAAA: u16 = 28;
 const ANSWER_TTL: u32 = 300;
@@ -42,131 +46,141 @@ pub fn ipv4_checksum(header: &[u8]) -> u16 {
     fold(sum_words(header, 0))
 }
 
+/// One's-complement checksum over the UDP pseudo-header (`src`, `dst`, protocol 17, length) plus
+/// `udp`. The IPv4 and IPv6 pseudo-headers sum to the same expression.
+fn pseudo_checksum(src: &[u8], dst: &[u8], udp: &[u8]) -> u16 {
+    let len = udp.len() as u64;
+    let s = sum_words(dst, sum_words(src, 0)) + 17 + (len & 0xFFFF) + (len >> 16);
+    fold(sum_words(udp, s))
+}
+
 /// UDP checksum: pseudo-header for `ip` plus `udp` as given (checksum field
 /// included). Over a finished packet this yields 0.
 pub fn udp_checksum(ip: &IpAddrPair, udp: &[u8]) -> u16 {
-    let len = udp.len() as u64;
-    let sum = match ip {
-        IpAddrPair::V4 { src, dst } => {
-            let s = sum_words(src, 0);
-            let s = sum_words(dst, s);
-            s + 17 + (len & 0xFFFF) + (len >> 16)
-        }
-        IpAddrPair::V6 { src, dst } => {
-            let s = sum_words(src, 0);
-            let s = sum_words(dst, s);
-            s + (len >> 16) + (len & 0xFFFF) + 17
-        }
-    };
-    fold(sum_words(udp, sum))
+    match ip {
+        IpAddrPair::V4 { src, dst } => pseudo_checksum(src, dst, udp),
+        IpAddrPair::V6 { src, dst } => pseudo_checksum(src, dst, udp),
+    }
 }
 
-/// Builds the full IP+UDP packet for `dns`, answering from the query's
-/// destination back to its source. `None` if it does not fit the length fields.
-fn build_packet(q: &DnsQuery, dns: &[u8]) -> Option<Vec<u8>> {
-    let udp_len = u16::try_from(UDP_HEADER + dns.len()).ok()?;
-    let mut udp = Vec::with_capacity(usize::from(udp_len));
-    udp.extend_from_slice(&q.dst_port.to_be_bytes());
-    udp.extend_from_slice(&q.src_port.to_be_bytes());
-    udp.extend_from_slice(&udp_len.to_be_bytes());
-    udp.extend_from_slice(&[0, 0]);
-    udp.extend_from_slice(dns);
-
-    let (ip, mut out) = match &q.ip {
+/// Builds the full IP+UDP packet answering from the query's destination back to its source, in a
+/// single allocation of the exact size: IP and UDP headers are written with zero checksums,
+/// `write_dns` appends exactly `dns_len` payload bytes, then both checksums are patched in place.
+/// `None` if the packet does not fit the IP/UDP length fields or `write_dns` broke its contract.
+fn build_packet(
+    hdr: &Header,
+    dns_len: usize,
+    write_dns: impl FnOnce(&mut Vec<u8>),
+) -> Option<Vec<u8>> {
+    let udp_len = u16::try_from(UDP_HEADER.checked_add(dns_len)?).ok()?;
+    let ip_len = match hdr.ip {
+        IpAddrPair::V4 { .. } => IPV4_HEADER,
+        IpAddrPair::V6 { .. } => IPV6_HEADER,
+    };
+    let total = ip_len + usize::from(udp_len);
+    let mut out = Vec::with_capacity(total);
+    match &hdr.ip {
         IpAddrPair::V4 { src, dst } => {
-            let total = u16::try_from(20 + udp.len()).ok()?;
-            let mut h = vec![0x45, 0];
-            h.extend_from_slice(&total.to_be_bytes());
-            h.extend_from_slice(&[0, 0, 0x40, 0, 64, 17, 0, 0]);
-            h.extend_from_slice(dst);
-            h.extend_from_slice(src);
-            let c = ipv4_checksum(&h);
-            h[10..12].copy_from_slice(&c.to_be_bytes());
-            (
-                IpAddrPair::V4 {
-                    src: *dst,
-                    dst: *src,
-                },
-                h,
-            )
+            let total16 = u16::try_from(total).ok()?;
+            out.extend_from_slice(&[0x45, 0]);
+            out.extend_from_slice(&total16.to_be_bytes());
+            // ID 0, DF, TTL 64, protocol UDP, checksum patched below.
+            out.extend_from_slice(&[0, 0, 0x40, 0, 64, 17, 0, 0]);
+            out.extend_from_slice(dst);
+            out.extend_from_slice(src);
         }
         IpAddrPair::V6 { src, dst } => {
-            let mut h = vec![0x60, 0, 0, 0];
-            h.extend_from_slice(&udp_len.to_be_bytes());
-            h.extend_from_slice(&[17, 64]);
-            h.extend_from_slice(dst);
-            h.extend_from_slice(src);
-            (
-                IpAddrPair::V6 {
-                    src: *dst,
-                    dst: *src,
-                },
-                h,
-            )
+            out.extend_from_slice(&[0x60, 0, 0, 0]);
+            out.extend_from_slice(&udp_len.to_be_bytes());
+            out.extend_from_slice(&[17, 64]);
+            out.extend_from_slice(dst);
+            out.extend_from_slice(src);
         }
+    }
+    out.extend_from_slice(&hdr.dst_port.to_be_bytes());
+    out.extend_from_slice(&hdr.src_port.to_be_bytes());
+    out.extend_from_slice(&udp_len.to_be_bytes());
+    out.extend_from_slice(&[0, 0]);
+    write_dns(&mut out);
+    if out.len() != total {
+        return None;
+    }
+    let (reply_src, reply_dst): (&[u8], &[u8]) = match &hdr.ip {
+        IpAddrPair::V4 { src, dst } => {
+            let c = ipv4_checksum(out.get(..IPV4_HEADER)?);
+            out.get_mut(10..12)?.copy_from_slice(&c.to_be_bytes());
+            (dst, src)
+        }
+        IpAddrPair::V6 { src, dst } => (dst, src),
     };
-    let c = match udp_checksum(&ip, &udp) {
+    let c = match pseudo_checksum(reply_src, reply_dst, out.get(ip_len..)?) {
         0 => 0xFFFF,
         c => c,
     };
-    udp[6..8].copy_from_slice(&c.to_be_bytes());
-    out.extend_from_slice(&udp);
+    out.get_mut(ip_len + 6..ip_len + 8)?
+        .copy_from_slice(&c.to_be_bytes());
     Some(out)
 }
 
-/// DNS reply header + copied question, optionally followed by one answer.
-fn local_reply(q: &DnsQuery, rcode: u16, answer: Option<(u16, &[u8])>) -> Vec<u8> {
-    let question = q.dns.get(DNS_HEADER..q.question_end).unwrap_or(&[]);
-    let rd = q.dns.get(2).map_or(0, |b| b & 0x01);
-    let cd = q.dns.get(3).map_or(0, |b| b & 0x10);
-    let mut d = Vec::with_capacity(DNS_HEADER + question.len() + 28);
-    d.extend_from_slice(&q.id.to_be_bytes());
-    d.push(0x80 | rd); // QR=1, opcode 0, AA=0, TC=0, RD
-    d.push(0x80 | cd | (rcode & 0x0F) as u8); // RA=1, AD=0, CD, RCODE
-    d.extend_from_slice(&1u16.to_be_bytes());
-    d.extend_from_slice(&u16::from(answer.is_some()).to_be_bytes());
-    d.extend_from_slice(&[0; 4]);
-    d.extend_from_slice(question);
-    if let Some((rtype, rdata)) = answer {
-        d.extend_from_slice(&0xC00Cu16.to_be_bytes());
-        d.extend_from_slice(&rtype.to_be_bytes());
-        d.extend_from_slice(&1u16.to_be_bytes());
-        d.extend_from_slice(&ANSWER_TTL.to_be_bytes());
-        d.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
-        d.extend_from_slice(rdata);
-    }
-    d
-}
-
-/// Local replies are tiny (question <= 259 bytes), so packing cannot fail.
-fn local_packet(q: &DnsQuery, dns: Vec<u8>) -> Vec<u8> {
-    build_packet(q, &dns).unwrap_or_default()
-}
-
-/// Answers a blocked query according to `mode`.
-pub fn block_response(q: &DnsQuery, mode: BlockMode) -> Vec<u8> {
-    let dns = match mode {
-        BlockMode::NxDomain => local_reply(q, 3, None),
-        BlockMode::NullIp => match q.qtype {
-            TYPE_A => local_reply(q, 0, Some((TYPE_A, &[0; 4]))),
-            TYPE_AAAA => local_reply(q, 0, Some((TYPE_AAAA, &[0; 16]))),
-            _ => local_reply(q, 0, None),
-        },
+/// Local DNS reply packet: header echoing ID, opcode, RD and CD, then `question` (QDCOUNT 1, or 0
+/// when `question` is empty), optionally followed by one answer pointing at the question name.
+fn local_reply(
+    hdr: &Header,
+    question: &[u8],
+    rcode: u8,
+    answer: Option<(u16, &[u8])>,
+) -> Option<Vec<u8>> {
+    let answer = match answer {
+        Some((rtype, rdata)) => Some((rtype, u16::try_from(rdata.len()).ok()?, rdata)),
+        None => None,
     };
-    local_packet(q, dns)
+    let dns_len = DNS_HEADER + question.len() + answer.map_or(0, |(_, _, r)| 12 + r.len());
+    let [hi, lo] = hdr.flags.to_be_bytes();
+    build_packet(hdr, dns_len, |d| {
+        d.extend_from_slice(&hdr.id.to_be_bytes());
+        d.push(0x80 | (hi & 0x78) | (hi & 0x01)); // QR=1, opcode echoed, AA=0, TC=0, RD
+        d.push(0x80 | (lo & 0x10) | (rcode & 0x0F)); // RA=1, AD=0, CD, RCODE
+        d.extend_from_slice(&u16::from(!question.is_empty()).to_be_bytes());
+        d.extend_from_slice(&u16::from(answer.is_some()).to_be_bytes());
+        d.extend_from_slice(&[0; 4]);
+        d.extend_from_slice(question);
+        if let Some((rtype, rdlen, rdata)) = answer {
+            d.extend_from_slice(&0xC00Cu16.to_be_bytes());
+            d.extend_from_slice(&rtype.to_be_bytes());
+            d.extend_from_slice(&1u16.to_be_bytes());
+            d.extend_from_slice(&ANSWER_TTL.to_be_bytes());
+            d.extend_from_slice(&rdlen.to_be_bytes());
+            d.extend_from_slice(rdata);
+        }
+    })
 }
 
-/// SERVFAIL reply (RCODE 2) for `q`.
-pub fn servfail_response(q: &DnsQuery) -> Vec<u8> {
-    local_packet(q, local_reply(q, 2, None))
+/// Answers a blocked query according to `mode`. `None` only if the reply cannot be packed, which
+/// does not happen for a parsed query; callers fall back to SERVFAIL, then to dropping.
+pub fn block_response(q: &DnsQuery, mode: BlockMode) -> Option<Vec<u8>> {
+    let (hdr, question) = (q.header(), q.question());
+    match mode {
+        BlockMode::NxDomain => local_reply(hdr, question, RCODE_NXDOMAIN, None),
+        BlockMode::NullIp => match q.qtype() {
+            TYPE_A => local_reply(hdr, question, 0, Some((TYPE_A, &[0; 4]))),
+            TYPE_AAAA => local_reply(hdr, question, 0, Some((TYPE_AAAA, &[0; 16]))),
+            _ => local_reply(hdr, question, 0, None),
+        },
+    }
+}
+
+/// SERVFAIL reply (RCODE 2) for `q`. `None` only if the reply cannot be packed.
+pub fn servfail_response(q: &DnsQuery) -> Option<Vec<u8>> {
+    local_reply(q.header(), q.question(), RCODE_SERVFAIL, None)
 }
 
 /// Wraps an upstream DNS reply into an IP+UDP packet back to the client.
 /// `None` if the reply is shorter than a DNS header, its ID differs from the
 /// query's, or it does not fit the IP/UDP length fields.
 pub fn wrap_upstream(q: &DnsQuery, dns_reply: &[u8]) -> Option<Vec<u8>> {
-    if dns_reply.len() < DNS_HEADER || u16::from_be_bytes([dns_reply[0], dns_reply[1]]) != q.id {
+    let hdr = q.header();
+    if dns_reply.len() < DNS_HEADER || dns_reply.get(..2)? != hdr.id.to_be_bytes() {
         return None;
     }
-    build_packet(q, dns_reply)
+    build_packet(hdr, dns_reply.len(), |d| d.extend_from_slice(dns_reply))
 }
