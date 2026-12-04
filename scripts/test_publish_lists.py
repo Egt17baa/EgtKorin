@@ -393,6 +393,21 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+class ReleaseStateTests(unittest.TestCase):
+    """Classification lists.yml uses to choose --previous (final review I2)."""
+
+    def test_states(self):
+        st = pl.release_state
+        self.assertEqual(st([]), "first")
+        self.assertEqual(st(["NOTICE.txt", "notes.txt"]), "first")
+        self.assertEqual(st(["manifest.json", "manifest.sig", "ads-aaaaaaaaaaaaaaaa.kfl"]), "complete")
+        self.assertEqual(st(["manifest.json", "manifest.sig"]), "complete")
+        self.assertEqual(st(["manifest.json", "ads-aaaaaaaaaaaaaaaa.kfl"]), "incomplete")
+        self.assertEqual(st(["manifest.sig", "ads-aaaaaaaaaaaaaaaa.kfl"]), "incomplete")
+        self.assertEqual(st(["manifest.sig"]), "incomplete")
+        self.assertEqual(st(["phishing-3333333333333333.kfl", "NOTICE.txt"]), "incomplete")
+
+
 class Server:
     """Minimal GitHub stand-in. Records (method, path, content-type); reflects auth in errors."""
 

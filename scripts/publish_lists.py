@@ -170,6 +170,22 @@ def _manifest_files(doc):
     return names
 
 
+def release_state(names):
+    """State of the published release, from its asset names (used by lists.yml).
+
+    "complete": manifest.json and manifest.sig are both present (they must then verify).
+    "first": neither is present and no list file either.
+    "incomplete": anything else, i.e. what an interrupted publish leaves behind.
+    """
+    names = set(names)
+    has_manifest, has_sig = MANIFEST in names, SIGNATURE in names
+    if has_manifest and has_sig:
+        return "complete"
+    if not has_manifest and not has_sig and not any(FILE_RE.match(n) for n in names):
+        return "first"
+    return "incomplete"
+
+
 def load_local(directory):
     """Validate --dir. Returns (manifest_bytes, sig_bytes, {name: bytes}). Raises PublishError."""
     d = Path(directory)
