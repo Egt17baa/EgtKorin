@@ -63,7 +63,8 @@ impl<'a> StringPool<'a> {
         })
     }
 
-    fn get(&self, idx: u32) -> Option<String> {
+    /// Absolute position of string `idx` in the chunk.
+    fn locate(&self, idx: u32) -> Option<usize> {
         if idx >= self.count {
             return None;
         }
@@ -71,36 +72,25 @@ impl<'a> StringPool<'a> {
             .offsets_start
             .checked_add((idx as usize).checked_mul(4)?)?;
         let rel = usize::try_from(u32_at(self.chunk, off_pos)?).ok()?;
-        let pos = self.strings_start.checked_add(rel)?;
-        if self.utf8 {
-            self.get_utf8(pos)
-        } else {
-            self.get_utf16(pos)
-        }
+        self.strings_start.checked_add(rel)
     }
 
-    fn get_utf16(&self, pos: usize) -> Option<String> {
+    /// Raw bytes of the UTF-16 string at `pos` (two bytes per unit).
+    fn raw_utf16(&self, pos: usize) -> Option<&'a [u8]> {
         let first = u16_at(self.chunk, pos)?;
         let (len, data) = if first & 0x8000 != 0 {
             let second = u16_at(self.chunk, pos.checked_add(2)?)?;
             (
                 (usize::from(first & 0x7fff) << 16) | usize::from(second),
-                pos + 4,
+                pos.checked_add(4)?,
             )
         } else {
-            (usize::from(first), pos + 2)
+            (usize::from(first), pos.checked_add(2)?)
         };
         if len > MAX_STR {
             return None;
         }
-        let bytes = self
-            .chunk
-            .get(data..data.checked_add(len.checked_mul(2)?)?)?;
-        let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
-        String::from_utf16(&units).ok()
+        self.chunk.get(data..data.checked_add(len.checked_mul(2)?)?)
     }
 
     fn varint8(&self, pos: usize) -> Option<(usize, usize)> {
@@ -113,7 +103,8 @@ impl<'a> StringPool<'a> {
         }
     }
 
-    fn get_utf8(&self, pos: usize) -> Option<String> {
+    /// Raw bytes of the UTF-8 string at `pos`.
+    fn raw_utf8(&self, pos: usize) -> Option<&'a [u8]> {
         let (_chars, n1) = self.varint8(pos)?;
         let p2 = pos.checked_add(n1)?;
         let (blen, n2) = self.varint8(p2)?;
@@ -121,8 +112,43 @@ impl<'a> StringPool<'a> {
         if blen > MAX_STR {
             return None;
         }
-        let bytes = self.chunk.get(data..data.checked_add(blen)?)?;
-        std::str::from_utf8(bytes).ok().map(str::to_owned)
+        self.chunk.get(data..data.checked_add(blen)?)
+    }
+
+    /// Decodes string `idx`. Only call this for values that are kept.
+    fn get(&self, idx: u32) -> Option<String> {
+        let pos = self.locate(idx)?;
+        if self.utf8 {
+            std::str::from_utf8(self.raw_utf8(pos)?)
+                .ok()
+                .map(str::to_owned)
+        } else {
+            let units: Vec<u16> = self
+                .raw_utf16(pos)?
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            String::from_utf16(&units).ok()
+        }
+    }
+
+    /// True when string `idx` equals the ASCII bytes `want`, compared in
+    /// place without allocating (cost is bounded by `want.len()`).
+    fn eq_ascii(&self, idx: u32, want: &[u8]) -> bool {
+        let Some(pos) = self.locate(idx) else {
+            return false;
+        };
+        if self.utf8 {
+            self.raw_utf8(pos).is_some_and(|raw| raw == want)
+        } else {
+            self.raw_utf16(pos).is_some_and(|raw| {
+                raw.len() == want.len() * 2
+                    && raw
+                        .chunks_exact(2)
+                        .zip(want)
+                        .all(|(c, &w)| c[0] == w && c[1] == 0)
+            })
+        }
     }
 }
 
@@ -132,11 +158,15 @@ enum Kind {
     Permission,
 }
 
-fn element_kind(name: &str) -> Option<Kind> {
-    match name {
-        "manifest" => Some(Kind::Manifest),
-        "uses-permission" | "uses-permission-sdk-23" => Some(Kind::Permission),
-        _ => None,
+fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
+    if pool.eq_ascii(idx, b"manifest") {
+        Some(Kind::Manifest)
+    } else if pool.eq_ascii(idx, b"uses-permission")
+        || pool.eq_ascii(idx, b"uses-permission-sdk-23")
+    {
+        Some(Kind::Permission)
+    } else {
+        None
     }
 }
 
@@ -154,8 +184,7 @@ fn handle_start(
     perms: &mut BTreeSet<String>,
 ) -> Option<()> {
     let ext = header_size;
-    let el_name = pool.get(u32_at(chunk, ext.checked_add(4)?)?)?;
-    let kind = element_kind(&el_name)?;
+    let kind = element_kind(pool, u32_at(chunk, ext.checked_add(4)?)?)?;
     let attr_start = usize::from(u16_at(chunk, ext.checked_add(8)?)?);
     let attr_size = usize::from(u16_at(chunk, ext.checked_add(10)?)?);
     let attr_count = usize::from(u16_at(chunk, ext.checked_add(12)?)?);
@@ -172,11 +201,11 @@ fn handle_start(
         let raw = u32_at(chunk, a + 8)?;
         let data_type = *chunk.get(a + 15)?;
         let data = u32_at(chunk, a + 16)?;
-        let attr_name = pool.get(name_idx).unwrap_or_default();
         let wanted = match kind {
-            Kind::Manifest => attr_name == "package",
+            Kind::Manifest => pool.eq_ascii(name_idx, b"package"),
             Kind::Permission => {
-                attr_name == "name" || res_id(res_map, name_idx) == Some(ANDROID_NAME_RES_ID)
+                pool.eq_ascii(name_idx, b"name")
+                    || res_id(res_map, name_idx) == Some(ANDROID_NAME_RES_ID)
             }
         };
         if !wanted {

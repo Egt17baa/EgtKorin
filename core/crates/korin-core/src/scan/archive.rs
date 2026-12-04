@@ -12,6 +12,12 @@ const HEAD_LEN: usize = 4096;
 /// KB of text deflating to tens of bytes) must not trip `max_ratio`.
 const RATIO_FLOOR: u64 = 1024 * 1024;
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
+/// Longest entry name accepted; longer names are skipped (walk incomplete).
+const MAX_NAME: usize = 1024;
+/// Longest full `outer!/inner!/name` path accepted.
+const MAX_PATH: usize = 4096;
+/// Per-entry size cap inside nested archives (depth >= 2).
+const NESTED_ENTRY_CAP: u64 = 32 * 1024 * 1024;
 
 /// Resource limits applied to a walk.
 #[derive(Debug, Clone)]
@@ -58,6 +64,10 @@ pub struct Walk {
     pub entries: Vec<Entry>,
     /// True when any limit was hit or any entry/branch could not be read.
     pub incomplete: bool,
+    /// True when the top-level archive repeats an entry name. The ZIP reader
+    /// keeps only one of them, and Android may pick another, so callers must
+    /// not trust name-based lookups (for example the manifest).
+    pub top_level_duplicates: bool,
 }
 
 struct State<'a> {
@@ -96,6 +106,12 @@ fn walk_level(
         st.walk.incomplete = true;
         return;
     };
+    if archive.has_duplicate_names() {
+        st.walk.incomplete = true;
+        if depth == 1 {
+            st.walk.top_level_duplicates = true;
+        }
+    }
     for i in 0..archive.len() {
         if st.stop {
             return;
@@ -120,14 +136,27 @@ fn walk_level(
             st.walk.incomplete = true;
             continue;
         };
+        if entry_name.len() > MAX_NAME
+            || prefix
+                .len()
+                .saturating_add(2)
+                .saturating_add(entry_name.len())
+                > MAX_PATH
+        {
+            st.walk.incomplete = true;
+            continue;
+        }
         let path = format!("{prefix}!/{entry_name}");
         let remaining = st
             .limits
             .max_total_uncompressed
             .saturating_sub(st.total_read);
-        let cap = st
-            .limits
-            .max_entry_size
+        let size_cap = if depth >= 2 {
+            st.limits.max_entry_size.min(NESTED_ENTRY_CAP)
+        } else {
+            st.limits.max_entry_size
+        };
+        let cap = size_cap
             .min(
                 file.compressed_size()
                     .max(1)
@@ -135,7 +164,9 @@ fn walk_level(
                     .max(RATIO_FLOOR),
             )
             .min(remaining);
-        let mut data = Vec::new();
+        // The declared size is only a capacity hint, bounded by `cap`.
+        let hint = usize::try_from(file.size().min(cap)).unwrap_or(0);
+        let mut data = Vec::with_capacity(hint.saturating_add(1));
         let read = (&mut file)
             .take(cap.saturating_add(1))
             .read_to_end(&mut data);

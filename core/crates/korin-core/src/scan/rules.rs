@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! File rules and scan orchestration over untrusted bytes.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
@@ -14,8 +15,10 @@ use super::trackers::TrackerDb;
 use crate::hashset::{HashSet256, Sha256, sha256_reader};
 
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
+/// Maximum findings kept; reaching it marks the report incomplete.
+const MAX_FINDINGS: usize = 1000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Finding {
     KnownMalware { path: String, sha256: String },
     DoubleExtension { path: String },
@@ -83,11 +86,22 @@ fn is_delim(b: u8) -> bool {
     b.is_ascii_whitespace() || matches!(b, b'/' | b'(' | b'<' | b'[' | b'>' | b']' | b')' | 0)
 }
 
+/// Positions where `needle` occurs in `hay`. Only positions holding the
+/// needle's first byte (`/` for every caller) are compared.
 fn find_all<'a>(hay: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
-    hay.windows(needle.len())
-        .enumerate()
-        .filter(move |(_, w)| *w == needle)
-        .map(|(i, _)| i)
+    let first = needle.first().copied();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        let first = first?;
+        while i < hay.len() {
+            let at = i;
+            i += 1;
+            if hay[at] == first && hay[at..].starts_with(needle) {
+                return Some(at);
+            }
+        }
+        None
+    })
 }
 
 fn pdf_has_javascript(bytes: &[u8]) -> bool {
@@ -104,6 +118,11 @@ fn is_exec_header(b: &[u8]) -> bool {
     b.starts_with(b"\x7fELF") || b.starts_with(b"MZ")
 }
 
+fn ends_with_ci(s: &str, suffix: &str) -> bool {
+    s.len() >= suffix.len()
+        && s.as_bytes()[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+}
+
 /// `lib/<abi>/<name>.so` directly under the top-level archive.
 fn is_native_lib(path: &str, name: &str) -> bool {
     let Some(rest) = path.strip_prefix(name).and_then(|r| r.strip_prefix("!/")) else {
@@ -112,8 +131,11 @@ fn is_native_lib(path: &str, name: &str) -> bool {
     if rest.contains("!/") {
         return false;
     }
-    let segs: Vec<&str> = rest.split('/').collect();
-    segs.len() == 3 && segs[0] == "lib" && segs[2].to_ascii_lowercase().ends_with(".so")
+    let mut segs = rest.split('/');
+    matches!(
+        (segs.next(), segs.next(), segs.next(), segs.next()),
+        (Some("lib"), Some(_), Some(file), None) if ends_with_ci(file, ".so")
+    )
 }
 
 fn is_classes_dex(path: &str, name: &str) -> bool {
@@ -128,9 +150,25 @@ fn is_classes_dex(path: &str, name: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn push_unique(findings: &mut Vec<Finding>, f: Finding) {
-    if !findings.contains(&f) {
-        findings.push(f);
+/// Findings in first-seen order, deduplicated in O(1) and capped.
+#[derive(Default)]
+struct Findings {
+    list: Vec<Finding>,
+    seen: HashSet<Finding>,
+    capped: bool,
+}
+
+impl Findings {
+    fn push(&mut self, f: Finding) {
+        if self.seen.contains(&f) {
+            return;
+        }
+        if self.list.len() >= MAX_FINDINGS {
+            self.capped = true;
+            return;
+        }
+        self.seen.insert(f.clone());
+        self.list.push(f);
     }
 }
 
@@ -147,35 +185,49 @@ fn verdict_of(findings: &[Finding]) -> Verdict {
     }
 }
 
+/// Per-entry finding kinds recorded by the visitor; the paths are looked up
+/// by entry index after the walk instead of being cloned per entry.
+#[derive(Clone, Copy)]
+enum Hit {
+    KnownMalware([u8; 32]),
+    DoubleExtension,
+    OfficeMacro,
+    PdfJavaScript,
+}
+
+fn finding_at(path: &str, hit: Hit) -> Finding {
+    let path = path.to_string();
+    match hit {
+        Hit::KnownMalware(h) => Finding::KnownMalware {
+            path,
+            sha256: hex::encode(h),
+        },
+        Hit::DoubleExtension => Finding::DoubleExtension { path },
+        Hit::OfficeMacro => Finding::OfficeMacro { path },
+        Hit::PdfJavaScript => Finding::PdfJavaScript { path },
+    }
+}
+
 /// Scans an in-memory file. Never panics on malformed input.
 pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
     let top: Sha256 = sha256_reader(bytes).unwrap_or([0; 32]);
-    let mut findings = Vec::new();
+    let mut findings = Findings::default();
 
     if ctx.hashes.contains(&top) {
-        push_unique(
-            &mut findings,
-            Finding::KnownMalware {
-                path: name.to_string(),
-                sha256: hex::encode(top),
-            },
-        );
+        findings.push(Finding::KnownMalware {
+            path: name.to_string(),
+            sha256: hex::encode(top),
+        });
     }
     if has_double_extension(name) {
-        push_unique(
-            &mut findings,
-            Finding::DoubleExtension {
-                path: name.to_string(),
-            },
-        );
+        findings.push(Finding::DoubleExtension {
+            path: name.to_string(),
+        });
     }
     if pdf_has_javascript(bytes) {
-        push_unique(
-            &mut findings,
-            Finding::PdfJavaScript {
-                path: name.to_string(),
-            },
-        );
+        findings.push(Finding::PdfJavaScript {
+            path: name.to_string(),
+        });
     }
 
     let mut incomplete = false;
@@ -183,90 +235,113 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
     if bytes.starts_with(ZIP_MAGIC) {
         let manifest_path = format!("{name}!/AndroidManifest.xml");
         let mut manifest: Option<Vec<u8>> = None;
-        let mut type_names: Vec<Vec<String>> = Vec::new();
-        let mut exec_candidates: Vec<String> = Vec::new();
-        let mut per_entry: Vec<Finding> = Vec::new();
-        let mut apk_named: Vec<String> = Vec::new();
-        let mut paths: Vec<String> = Vec::new();
+        let mut manifest_seen = 0usize;
+        let mut tracker_ids: BTreeSet<String> = BTreeSet::new();
+        // Entry indices (visit order equals `walk.entries` order).
+        let mut next = 0usize;
+        let mut hits: Vec<(usize, Hit)> = Vec::new();
+        let mut exec_candidates: Vec<usize> = Vec::new();
+        let mut apk_named: Vec<usize> = Vec::new();
 
         let walk = walk_zip(
             bytes,
             name,
             &ctx.limits,
             &mut |e: &Entry, content: &[u8]| {
-                paths.push(e.path.clone());
+                let idx = next;
+                next += 1;
                 if ctx.hashes.contains(&e.sha256) {
-                    per_entry.push(Finding::KnownMalware {
-                        path: e.path.clone(),
-                        sha256: hex::encode(e.sha256),
-                    });
+                    hits.push((idx, Hit::KnownMalware(e.sha256)));
                 }
                 if has_double_extension(&e.path) {
-                    per_entry.push(Finding::DoubleExtension {
-                        path: e.path.clone(),
-                    });
+                    hits.push((idx, Hit::DoubleExtension));
                 }
-                let lower = e.path.to_ascii_lowercase();
-                if lower.ends_with("vbaproject.bin") {
-                    per_entry.push(Finding::OfficeMacro {
-                        path: e.path.clone(),
-                    });
+                if ends_with_ci(&e.path, "vbaproject.bin") {
+                    hits.push((idx, Hit::OfficeMacro));
                 }
-                if lower.ends_with(".apk") {
-                    apk_named.push(e.path.clone());
+                if ends_with_ci(&e.path, ".apk") {
+                    apk_named.push(idx);
                 }
                 if is_exec_header(content) {
-                    exec_candidates.push(e.path.clone());
+                    exec_candidates.push(idx);
                 }
                 if pdf_has_javascript(content) {
-                    per_entry.push(Finding::PdfJavaScript {
-                        path: e.path.clone(),
-                    });
+                    hits.push((idx, Hit::PdfJavaScript));
                 }
                 if e.path == manifest_path {
-                    manifest = Some(content.to_vec());
+                    manifest_seen += 1;
+                    // Copy only the first; duplicates are never parsed.
+                    manifest = (manifest_seen == 1).then(|| content.to_vec());
                 }
                 if is_classes_dex(&e.path, name)
                     && let Some(names) = dex_type_names(content)
                 {
-                    type_names.push(names);
+                    // Detect now so only one DEX's descriptors are alive at a time.
+                    tracker_ids.extend(ctx.trackers.detect(&names));
                 }
             },
         );
         incomplete = walk.incomplete;
-        let is_apk = paths.contains(&manifest_path);
+        let entries = &walk.entries;
+        let path_of = |i: usize| entries.get(i).map_or("", |e| e.path.as_str());
+        let is_apk = manifest_seen > 0;
 
+        for (i, hit) in hits {
+            if findings.capped {
+                break; // nothing new can be kept; avoid building dropped paths
+            }
+            findings.push(finding_at(path_of(i), hit));
+        }
         // Nested ZIP containing an AndroidManifest.xml (only when top is not an APK).
         if !is_apk {
-            for p in apk_named {
-                per_entry.push(Finding::EmbeddedApk { path: p });
+            for &i in &apk_named {
+                findings.push(Finding::EmbeddedApk {
+                    path: path_of(i).to_string(),
+                });
             }
-            let set: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
-            for p in &paths {
-                let want = format!("{p}!/AndroidManifest.xml");
-                if set.contains(want.as_str()) {
-                    per_entry.push(Finding::EmbeddedApk { path: p.clone() });
-                }
+            let index: HashMap<&str, usize> = entries
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (e.path.as_str(), i))
+                .collect();
+            let mut parents: Vec<usize> = entries
+                .iter()
+                .filter_map(|e| e.path.strip_suffix("!/AndroidManifest.xml"))
+                .filter_map(|p| index.get(p).copied())
+                .collect();
+            parents.sort_unstable();
+            parents.dedup();
+            for i in parents {
+                findings.push(Finding::EmbeddedApk {
+                    path: path_of(i).to_string(),
+                });
             }
         }
-        for p in exec_candidates {
-            if is_apk && is_native_lib(&p, name) {
+        for i in exec_candidates {
+            if findings.capped {
+                break;
+            }
+            let p = path_of(i);
+            if is_apk && is_native_lib(p, name) {
                 continue;
             }
-            per_entry.push(Finding::EmbeddedExecutable { path: p });
-        }
-        for f in per_entry {
-            push_unique(&mut findings, f);
+            findings.push(Finding::EmbeddedExecutable {
+                path: p.to_string(),
+            });
         }
 
         if is_apk {
-            let info = manifest.as_deref().and_then(parse_axml);
-            let mut all: Vec<String> = Vec::new();
-            for names in &type_names {
-                all.extend(ctx.trackers.detect(names));
+            // A duplicated manifest name is ambiguous: Android may install a
+            // different copy than the one the ZIP reader exposes.
+            let ambiguous = manifest_seen > 1 || walk.top_level_duplicates;
+            if ambiguous {
+                incomplete = true;
             }
-            all.sort();
-            all.dedup();
+            let info = if ambiguous {
+                None
+            } else {
+                manifest.as_deref().and_then(parse_axml)
+            };
             let (package, permissions) = match info {
                 Some(i) => (i.package, i.permissions),
                 None => (None, Vec::new()),
@@ -274,11 +349,13 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
             apk = Some(ApkReport {
                 package,
                 permissions,
-                trackers: all,
+                trackers: tracker_ids.into_iter().collect(),
             });
         }
     }
 
+    incomplete |= findings.capped;
+    let findings = findings.list;
     ScanReport {
         verdict: verdict_of(&findings),
         sha256: hex::encode(top),
@@ -321,12 +398,9 @@ fn hash_only(name: &str, reader: impl Read, ctx: &ScanContext) -> io::Result<Sca
         });
     }
     if has_double_extension(name) {
-        push_unique(
-            &mut findings,
-            Finding::DoubleExtension {
-                path: name.to_string(),
-            },
-        );
+        findings.push(Finding::DoubleExtension {
+            path: name.to_string(),
+        });
     }
     Ok(ScanReport {
         verdict: verdict_of(&findings),

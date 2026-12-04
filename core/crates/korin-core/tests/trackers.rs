@@ -170,7 +170,8 @@ fn aliased_type_ids_hit_output_cap() {
     let d = build_dex_aliased(&"L".repeat(4000), 65535);
     assert_eq!(dex_type_names(&d), None);
     let ok = build_dex_aliased("Lcom/a/B;", 100);
-    assert_eq!(dex_type_names(&ok).map(|v| v.len()), Some(100));
+    // Duplicate descriptor indices violate the DEX spec and are rejected.
+    assert_eq!(dex_type_names(&ok), None);
 }
 
 #[test]
