@@ -20,12 +20,28 @@ const MAX_FINDINGS: usize = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Finding {
-    KnownMalware { path: String, sha256: String },
-    DoubleExtension { path: String },
-    OfficeMacro { path: String },
-    EmbeddedApk { path: String },
-    EmbeddedExecutable { path: String },
-    PdfJavaScript { path: String },
+    KnownMalware {
+        path: String,
+        sha256: String,
+    },
+    DoubleExtension {
+        path: String,
+    },
+    OfficeMacro {
+        path: String,
+    },
+    EmbeddedApk {
+        path: String,
+    },
+    /// An ELF, or a PE with a valid `e_lfanew` -> `PE\0\0` header, inside a
+    /// container. In a top-level APK, PE files and `lib/<abi>/*.so` are not
+    /// reported.
+    EmbeddedExecutable {
+        path: String,
+    },
+    PdfJavaScript {
+        path: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -117,8 +133,42 @@ fn pdf_has_javascript(bytes: &[u8]) -> bool {
     find_all(bytes, b"/JS").any(|i| bytes.get(i + 3).is_none_or(|&b| is_delim(b)))
 }
 
-fn is_exec_header(b: &[u8]) -> bool {
-    b.starts_with(b"\x7fELF") || b.starts_with(b"MZ")
+/// Executable formats recognised by their headers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExecKind {
+    Elf,
+    /// Windows PE (also .NET assemblies), which Android never executes.
+    Pe,
+}
+
+/// A PE file: the `MZ` DOS header whose `e_lfanew` (offset 0x3C) points, in
+/// bounds, at the `PE\0\0` signature. `MZ` alone also starts text and data.
+fn is_pe(b: &[u8]) -> bool {
+    if !b.starts_with(b"MZ") {
+        return false;
+    }
+    let Some(lfanew) = b
+        .get(0x3C..0x40)
+        .and_then(|s| <[u8; 4]>::try_from(s).ok())
+        .map(u32::from_le_bytes)
+        .and_then(|o| usize::try_from(o).ok())
+    else {
+        return false;
+    };
+    lfanew
+        .checked_add(4)
+        .and_then(|end| b.get(lfanew..end))
+        .is_some_and(|sig| sig == b"PE\0\0")
+}
+
+fn exec_kind(b: &[u8]) -> Option<ExecKind> {
+    if b.starts_with(b"\x7fELF") {
+        Some(ExecKind::Elf)
+    } else if is_pe(b) {
+        Some(ExecKind::Pe)
+    } else {
+        None
+    }
 }
 
 fn ends_with_ci(s: &str, suffix: &str) -> bool {
@@ -276,7 +326,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
         // Entry indices (visit order equals `walk.entries` order).
         let mut next = 0usize;
         let mut hits: Vec<(usize, Hit)> = Vec::new();
-        let mut exec_candidates: Vec<usize> = Vec::new();
+        let mut exec_candidates: Vec<(usize, ExecKind)> = Vec::new();
         let mut apk_named: Vec<usize> = Vec::new();
 
         let walk = walk_zip(
@@ -298,8 +348,8 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                 if ends_with_ci(&e.path, ".apk") {
                     apk_named.push(idx);
                 }
-                if is_exec_header(content) {
-                    exec_candidates.push(idx);
+                if let Some(kind) = exec_kind(content) {
+                    exec_candidates.push((idx, kind));
                 }
                 if pdf_has_javascript(content) {
                     hits.push((idx, Hit::PdfJavaScript));
@@ -364,12 +414,15 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                 });
             }
         }
-        for i in exec_candidates {
+        for (i, kind) in exec_candidates {
             if findings.capped {
                 break;
             }
             let p = path_of(i);
-            if is_apk && is_native_lib(p, name) {
+            // Inside an APK only ELF outside `lib/<abi>/` matters: native
+            // libraries are expected there, and PE files (Unity/Mono and
+            // Xamarin ship .NET assemblies) cannot run on Android.
+            if is_apk && (kind == ExecKind::Pe || is_native_lib(p, name)) {
                 continue;
             }
             findings.push(Finding::EmbeddedExecutable {

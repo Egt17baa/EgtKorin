@@ -195,8 +195,80 @@ fn elf_in_plain_zip_is_embedded_executable() {
             path: "t.zip!/bin/tool".into()
         }]
     );
-    let z = zip_of(&[("setup.dat", b"MZ\x90\x00")]);
-    assert_eq!(run("t.zip", &z, &[]).findings.len(), 1);
+    let pe = minimal_pe();
+    let z = zip_of(&[("setup.dat", &pe)]);
+    assert_eq!(
+        run("t.zip", &z, &[]).findings,
+        vec![Finding::EmbeddedExecutable {
+            path: "t.zip!/setup.dat".into()
+        }]
+    );
+}
+
+/// The smallest header shape the PE check accepts: a DOS header whose
+/// `e_lfanew` (offset 0x3C) points at the `PE\0\0` signature, followed by a
+/// (zeroed) COFF header.
+fn minimal_pe() -> Vec<u8> {
+    let mut pe = vec![0u8; 0x40];
+    pe[..2].copy_from_slice(b"MZ");
+    pe[0x3C..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+    pe.extend_from_slice(b"PE\0\0");
+    pe.extend_from_slice(&[0u8; 20]);
+    pe
+}
+
+#[test]
+fn mz_prefix_alone_is_not_an_executable() {
+    // Text and data that merely start with "MZ" are not PE files.
+    let text: &[u8] = b"MZ notes: buy milk, call the bank, renew the passport.\n";
+    // A DOS header whose e_lfanew points past the end of the entry.
+    let mut out_of_bounds = minimal_pe();
+    out_of_bounds[0x3C..0x40].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+    // A DOS header whose e_lfanew points at something other than PE\0\0.
+    let mut wrong_sig = minimal_pe();
+    wrong_sig[0x40..0x44].copy_from_slice(b"NE\0\0");
+    // Too short to hold e_lfanew at all.
+    let short: &[u8] = b"MZ\x90\x00";
+    let z = zip_of(&[
+        ("readme.txt", text),
+        ("a.bin", &out_of_bounds),
+        ("b.bin", &wrong_sig),
+        ("c.bin", short),
+    ]);
+    let r = run("t.zip", &z, &[]);
+    assert_eq!(r.verdict, Verdict::Clean, "{:?}", r.findings);
+    assert!(r.findings.is_empty());
+}
+
+#[test]
+fn pe_assemblies_in_an_apk_are_not_flagged() {
+    // Unity (Mono backend) and Xamarin ship .NET assemblies, which are PE
+    // files that Android never executes.
+    let m = axml_writer::build_manifest(true);
+    let pe = minimal_pe();
+    let z = zip_of(&apk_files(
+        &m,
+        &[
+            ("assets/bin/Data/Managed/Assembly-CSharp.dll", &pe),
+            ("assemblies/Mono.Android.dll", &pe),
+            ("assets/tool.exe", &pe),
+        ],
+    ));
+    let r = run("game.apk", &z, &[]);
+    assert_eq!(r.verdict, Verdict::Clean, "{:?}", r.findings);
+    assert!(!r.incomplete);
+    // ELF outside lib/ in an APK is still reported.
+    let elf: &[u8] = b"\x7fELF\x02\x01\x01";
+    let z = zip_of(&apk_files(
+        &m,
+        &[("assets/bin/Data/Managed/x.dll", &pe), ("assets/x", elf)],
+    ));
+    assert_eq!(
+        run("game.apk", &z, &[]).findings,
+        vec![Finding::EmbeddedExecutable {
+            path: "game.apk!/assets/x".into()
+        }]
+    );
 }
 
 fn apk_files<'a>(manifest: &'a [u8], extra: &'a [(&'a str, &'a [u8])]) -> Vec<(&'a str, &'a [u8])> {
