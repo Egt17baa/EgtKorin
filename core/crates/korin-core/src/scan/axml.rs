@@ -31,8 +31,9 @@ pub struct ManifestInfo {
     pub package: Option<String>,
     /// Sorted, deduplicated, non-empty (at most 1024 distinct).
     pub permissions: Vec<String>,
-    /// Parsing stopped collecting early: the decode budget ran out or more than 1024 distinct
-    /// permissions were declared. What was found is kept, but the list may be incomplete.
+    /// Parsing stopped collecting early: the decode budget ran out, more than 1024 distinct
+    /// permissions were declared, or a malformed chunk ended the walk. What was found is kept,
+    /// but the list may be incomplete.
     pub truncated: bool,
 }
 
@@ -342,6 +343,8 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     if !clean && info.package.is_none() && info.permissions.is_empty() {
         return None;
     }
+    // A malformed chunk stopped the walk: whatever followed it was never seen.
+    info.truncated |= !clean;
     Some(info)
 }
 

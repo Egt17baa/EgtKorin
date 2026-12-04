@@ -114,6 +114,10 @@ fn corrupt_chunk_size_returns_partial_result() {
     let info = parse_axml(&m).expect("partial");
     assert_eq!(info.package.as_deref(), Some("com.example.app"));
     assert!(info.permissions.is_empty());
+    assert!(
+        info.truncated,
+        "entries after the corrupt chunk may be missing"
+    );
 }
 
 fn le32(b: &[u8], off: usize) -> usize {
