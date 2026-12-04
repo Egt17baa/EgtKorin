@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Defaults plus the adjustments Compose needs.
+style:
+  MagicNumber:
+    ignorePropertyDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: true
+naming:
+  FunctionNaming:
+    ignoreAnnotated: ['Composable']

@@ -54,3 +54,23 @@ cargo +1.97 install cargo-ndk --version 4.1.2 --locked   # versión = cargoNdk e
 
 `cargo-ndk` es una herramienta de compilación (no se enlaza ni se distribuye), por lo que no entra en
 `NOTICE` ni en la comprobación de licencias directas.
+
+## Compilar
+
+Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `android/local.properties` con `sdk.dir=...`):
+
+```sh
+./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:licensee detekt ktlintCheck
+```
+
+- `buildRustLibs` (conectada a `preBuild`) ejecuta `cargo ndk` desde `core/`, de modo que se aplican
+  las opciones de enlazado de 16 KB de `core/.cargo/config.toml`, y deja las `.so` en
+  `app/build/generated/jniLibs`. `-Pegtkorin.abis=x86_64` compila una sola ABI (por defecto,
+  `arm64-v8a,armeabi-v7a,x86_64`). Una `RUSTFLAGS` exportada se descarta para no perder esas opciones.
+- Las pruebas JVM compilan antes la `libkorin_jni.so` del equipo (`cargo build -p korin-jni --release
+  --locked`, tarea `buildHostKorinJni`) y la cargan: si falta, `KorinNativeHostTest` falla con un mensaje claro.
+- `assembleRelease` genera un APK **sin firmar** con R8; las reglas `-keep` de `app/proguard-rules.pro`
+  protegen `KorinException` y `KorinNative`, que el código nativo busca por nombre.
+- Si Maven Central responde 429 (límite de peticiones), exporte `EGTKORIN_MAVEN_MIRROR=<url de un espejo de
+  Central>` (p. ej. `https://maven-central.storage-download.googleapis.com/maven2`); sin definir, solo se usa Central.
+- Compose 2026.09.00 es la última BOM que compila con `android-37.0`; las posteriores exigen `android-37.1`.
