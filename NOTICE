@@ -8,7 +8,6 @@ Third-party notices
 - thiserror (MIT OR Apache-2.0) - https://github.com/dtolnay/thiserror
 - sha2 (MIT OR Apache-2.0) - https://github.com/RustCrypto/hashes
 - hex (MIT OR Apache-2.0) - https://github.com/KokaKiwi/rust-hex
-- proptest (MIT OR Apache-2.0), dev-dependency - https://github.com/proptest-rs/proptest
 - ed25519-compact (MIT) - https://github.com/jedisct1/rust-ed25519-compact
 - serde (MIT OR Apache-2.0) - https://github.com/serde-rs/serde
 - serde_json (MIT OR Apache-2.0) - https://github.com/serde-rs/json
@@ -20,3 +19,9 @@ Third-party notices
 - typed-path (MIT OR Apache-2.0), transitive - https://github.com/chipsenkbeil/typed-path
 - indexmap (Apache-2.0 OR MIT), transitive - https://github.com/indexmap-rs/indexmap
 - zeroize (Apache-2.0 OR MIT), transitive - https://github.com/RustCrypto/utils
+- unicode-ident ((MIT OR Apache-2.0) AND Unicode-3.0), transitive - https://github.com/dtolnay/unicode-ident
+
+Development only (not distributed)
+----------------------------------
+These are used only to build and test; they are not part of any shipped artifact.
+- proptest (MIT OR Apache-2.0), dev-dependency - https://github.com/proptest-rs/proptest
