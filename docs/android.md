@@ -116,6 +116,14 @@ cd android
 ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:licensee detekt ktlintCheck   # con verificación
 ```
 
+### Interfaz y pruebas de interfaz
+
+- Desenfoque de cristal: Haze (`haze` + `haze-blur`, Apache-2.0), solo en Android 12+ (API 31); por debajo se usa
+  translucidez sin desenfoque.
+- Pruebas de Compose en la JVM con Robolectric 4.18.1 (MIT, solo `testImplementation`; no entra en el APK) y
+  `ui-test-junit4` (Apache-2.0). `ui-test-manifest` es `debugImplementation`: no llega al APK de release.
+  Robolectric descarga el `android-all` del SDK que pide `@Config` desde Maven Central la primera vez.
+
 ### Wrapper de Gradle
 
 `gradlew` usa Gradle 9.9.3 con `distributionSha256Sum` fijado, y `gradle/wrapper/gradle-wrapper.jar` es el de esa

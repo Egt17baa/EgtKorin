@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="app_name">EgtKorin</string>
+
+    <string name="shield_checking">Comprobando la protección…</string>
+    <string name="shield_partial">Protección parcial</string>
+    <string name="shield_protected">Estás protegido</string>
+    <string name="shield_unavailable">Protección no disponible</string>
+    <string name="shield_detail_checking">Verificando el motor y las listas de amenazas.</string>
+    <string name="shield_detail_modules">Los módulos de protección aún no están activos.</string>
+    <string name="shield_detail_lists">No se pudieron verificar las listas de amenazas incluidas.</string>
+    <string name="shield_detail_protected">El motor, las listas y todos los módulos están activos.</string>
+    <string name="shield_detail_unavailable">El motor de seguridad no pudo iniciarse en este dispositivo.</string>
+    <string name="shield_description">Estado de la protección: %1$s</string>
+    <string name="engine_version">Motor %1$s</string>
+
+    <string name="scan_now">Analizar ahora</string>
+    <string name="available_soon">Disponible pronto</string>
+
+    <string name="module_antivirus">Antivirus</string>
+    <string name="module_antiphishing">Antiphishing</string>
+    <string name="module_ads">Anuncios</string>
+    <string name="module_trackers">Rastreadores</string>
+    <string name="module_status_not_active">No activo</string>
+    <string name="module_status_active">Activo</string>
+    <string name="module_count_placeholder">—</string>
+    <string name="module_count_none">Sin datos todavía</string>
+    <string name="module_description">%1$s: %2$s</string>
+
+    <string name="tab_home">Inicio</string>
+    <string name="tab_network">Red</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_advanced">Avanzado</string>
+    <string name="coming_soon">Próximamente</string>
+    <string name="coming_soon_detail">Esta sección llegará en una versión posterior.</string>
+</resources>

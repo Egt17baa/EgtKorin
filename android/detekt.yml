@@ -2,6 +2,7 @@
 # Defaults plus the adjustments Compose needs.
 style:
   MagicNumber:
+    excludes: ['**/test/**', '**/androidTest/**', '**/ui/**'] # Compose geometry, alphas and colour literals are the design, not magic
     ignorePropertyDeclaration: true
     ignoreCompanionObjectPropertyDeclaration: true
 naming:

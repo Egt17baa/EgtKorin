@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+root = true
+
+[*.{kt,kts}]
+# Composable functions are named like types (PascalCase), by Compose convention.
+ktlint_function_naming_ignore_when_annotated_with = Composable
