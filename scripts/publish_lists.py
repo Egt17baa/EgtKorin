@@ -30,7 +30,8 @@ TIMEOUT = 120
 ATTEMPTS = 3
 USER_AGENT = "EgtKorin-lists"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-FILE_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$")  # docs/formats.md: no leading dot
+# <kind>-<16 hex>.kfl|.khs (docs/formats.md); also the only names step 4 may delete.
+FILE_RE = re.compile(r"^(ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -214,31 +215,43 @@ def publish(api, directory, dry_run, out=print):
             release = api.create_release(TAG)
     rid = release.get("id")
     assets = api.list_assets(rid) if api and rid is not None else []
-    by_name = {a["name"]: a["id"] for a in assets}
+    by_name = {}
+    for a in assets:
+        by_name.setdefault(a["name"], []).append(a)
     prev = previous_files(api, assets, lambda m: print(m, file=sys.stderr)) if api else set()
+
+    def intact(a, size):
+        return a.get("state") == "uploaded" and a.get("size") == size
 
     def upload(name, data):
         out("%supload %s" % (verb, name))
-        if not dry_run:
+        if dry_run:
+            return
+        try:
             api.upload_asset(rid, name, data)
+        except ApiError as e:
+            # A retried upload whose first attempt really landed answers 422 already_exists.
+            if e.status != 422 or not any(intact(a, len(data)) for a in api.list_assets(rid) if a["name"] == name):
+                raise
 
     def delete(name):
-        out("%sdelete %s" % (verb, name))
-        if not dry_run:
-            api.delete_asset(by_name[name])
+        for a in by_name.get(name, []):
+            out("%sdelete %s" % (verb, name))
+            if not dry_run:
+                api.delete_asset(a["id"])
 
     for name in sorted(new_names):  # step 2: list files carry their hash, never overwritten
-        if name in by_name:
+        if any(intact(a, len(files[name])) for a in by_name.get(name, [])):
             out("keep %s (already published)" % name)
         else:
+            delete(name)  # a partial or wrong-size leftover with the same name
             upload(name, files[name])
     for name, data in ((SIGNATURE, sig), (MANIFEST, manifest)):  # step 3: signature first
-        if name in by_name:
-            delete(name)
+        delete(name)
         upload(name, data)
-    if prev is not None:  # step 4
-        keep = new_names | prev | {MANIFEST, SIGNATURE}
-        for name in sorted(n for n in by_name if n not in keep):
+    if prev is not None:  # step 4: only list files nobody references; anything else is left alone
+        keep = new_names | prev
+        for name in sorted(n for n in by_name if FILE_RE.match(n) and n not in keep):
             delete(name)
     return 0
 

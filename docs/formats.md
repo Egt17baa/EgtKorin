@@ -232,14 +232,18 @@ Orden obligatorio:
 
 1. Crear la release si no existe.
 2. Subir cada fichero de lista que no exista ya con ese nombre (el nombre lleva su hash: nunca se
-   sobrescribe un fichero). Si algo falla aquí, el manifiesto publicado no se toca.
+   sobrescribe un fichero). Un fichero ya presente solo se conserva si su `state` es `uploaded` y su
+   tamaño coincide; si no, se borra y se vuelve a subir. Si algo falla aquí, el manifiesto publicado no se toca.
 3. Borrar `manifest.sig` antiguo y subir el nuevo; después borrar `manifest.json` antiguo y subir el
    nuevo (firma primero). Un cliente que descargue entre medias obtiene firma y manifiesto que no
    casan y conserva sus listas (fallo seguro).
 4. Borrar solo los ficheros que no referencia ni el manifiesto nuevo ni el anterior (el
    `manifest.json` que había en la release antes de publicar). Si no había manifiesto anterior, el
-   conjunto previo es vacío; si no se puede leer, no se borra nada.
+   conjunto previo es vacío; si no se puede leer, no se borra nada. Solo se borran ficheros con nombre
+   `<kind>-<16 hex>.kfl|.khs`; cualquier otro asset de la release se deja intacto. Los nombres
+   duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
 
-Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan
+Si una subida reintentada responde 422 (`already_exists`), se vuelve a listar y se da por buena si
+existe un asset del mismo nombre, `uploaded` y del mismo tamaño. Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan
 errores de red y 5xx (3 intentos, con espera creciente); un 4xx falla de inmediato. Cualquier fallo
 termina con una línea `error: …` en stderr y código 1.

@@ -36,15 +36,25 @@ def make_dir(root, files, sig=b"s" * 64):
 
 
 class FakeApi:
-    """Records every call. `store` maps asset name -> bytes; None release = not created yet."""
+    """Records every call. Assets are dicts; duplicates and non-"uploaded" states can be seeded."""
 
-    def __init__(self, store=None, release=True, fail_upload=None):
+    def __init__(self, store=None, release=True, fail_upload=None, extra=(), states=None, fail_after=None):
         self.calls = []
-        self.store = dict(store or {})
         self.release = release
         self.fail_upload = fail_upload
-        self.ids = {n: i for i, n in enumerate(self.store, 100)}  # ids stay stable, like GitHub's
-        self.next_id = 1000
+        self.fail_after = fail_after  # upload this name fails with 5xx-style ApiError
+        self.next_id = 100
+        self.assets = []
+        for n, d in list(dict(store or {}).items()) + list(extra):
+            self._add(n, d, (states or {}).get(n, "uploaded"))
+
+    def _add(self, name, data, state="uploaded"):
+        self.assets.append({"id": self.next_id, "name": name, "state": state, "size": len(data), "data": data})
+        self.next_id += 1
+
+    @property
+    def store(self):
+        return {a["name"]: a["data"] for a in self.assets}
 
     def get_release_by_tag(self, tag):
         self.calls.append(("get_release", tag))
@@ -57,24 +67,26 @@ class FakeApi:
 
     def list_assets(self, rid):
         self.calls.append(("list_assets", rid))
-        return [{"id": self.ids[n], "name": n} for n in self.store]
+        return [{k: v for k, v in a.items() if k != "data"} for a in self.assets]
 
     def download_asset(self, aid):
         self.calls.append(("download", aid))
-        return next(self.store[n] for n in self.store if self.ids[n] == aid)
+        return next(a["data"] for a in self.assets if a["id"] == aid)
 
     def upload_asset(self, rid, name, data):
         if name == self.fail_upload:
             raise pl.ApiError("boom")
+        if name == self.fail_after:
+            self.calls.append(("upload", name))
+            self._add(name, data)
+            raise pl.ApiError("POST: already_exists", 422)
         self.calls.append(("upload", name))
-        self.store[name] = data
-        self.ids[name] = self.next_id
-        self.next_id += 1
+        self._add(name, data)
 
     def delete_asset(self, aid):
-        name = next(n for n in self.store if self.ids[n] == aid)
+        name = next(a["name"] for a in self.assets if a["id"] == aid)
         self.calls.append(("delete", name))
-        del self.store[name]
+        self.assets = [a for a in self.assets if a["id"] != aid]
 
     def ops(self):
         return [c for c in self.calls if c[0] in ("create_release", "upload", "delete")]
@@ -130,9 +142,9 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(seen["body"]["make_latest"], "false")
 
     def test_existing_file_not_reuploaded_and_old_manifest_files_kept(self):
-        old = {"old-1111111111111111.kfl": b"o"}
+        old = {"ads-1111111111111111.kfl": b"o"}
         store = {"manifest.json": manifest_for(old), "manifest.sig": b"x" * 64,
-                 "old-1111111111111111.kfl": b"o", "ancient-2222222222222222.kfl": b"z",
+                 "ads-1111111111111111.kfl": b"o", "trackers-2222222222222222.kfl": b"z",
                  "ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"}
         api = FakeApi(store)
         self.assertEqual(self.go(api)[0], 0)
@@ -140,23 +152,24 @@ class PublishTests(unittest.TestCase):
             ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
             ("delete", "manifest.sig"), ("upload", "manifest.sig"),
             ("delete", "manifest.json"), ("upload", "manifest.json"),
-            ("delete", "ancient-2222222222222222.kfl")])
-        self.assertIn("old-1111111111111111.kfl", api.store)
-        self.assertNotIn("ancient-2222222222222222.kfl", api.store)
+            ("delete", "trackers-2222222222222222.kfl")])
+        self.assertIn("ads-1111111111111111.kfl", api.store)
+        self.assertNotIn("trackers-2222222222222222.kfl", api.store)
         self.assertEqual(api.store["manifest.json"], (self.dir / "manifest.json").read_bytes())
 
     def test_unparseable_previous_manifest_deletes_nothing(self):
-        api = FakeApi({"manifest.json": b"not json", "stray-3333333333333333.kfl": b"?"})
+        api = FakeApi({"manifest.json": b"not json", "phishing-3333333333333333.kfl": b"?"})
         code, _, err = self.go(api)
         self.assertEqual(code, 0)
-        self.assertIn("stray-3333333333333333.kfl", api.store)
-        self.assertNotIn(("delete", "stray-3333333333333333.kfl"), api.ops())
+        self.assertIn("phishing-3333333333333333.kfl", api.store)
+        self.assertNotIn(("delete", "phishing-3333333333333333.kfl"), api.ops())
         self.assertIn("warning", err)
 
     def test_no_previous_manifest_asset_means_empty_previous_set(self):
-        api = FakeApi({"stray-3333333333333333.kfl": b"?"})
+        api = FakeApi({"phishing-3333333333333333.kfl": b"?", "notes.txt": b"hi"})
         self.assertEqual(self.go(api)[0], 0)
-        self.assertNotIn("stray-3333333333333333.kfl", api.store)
+        self.assertNotIn("phishing-3333333333333333.kfl", api.store)
+        self.assertIn("notes.txt", api.store)  # not a list file: never deleted
 
     def test_step2_failure_leaves_published_manifest_untouched(self):
         store = {"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64}
@@ -200,12 +213,64 @@ class PublishTests(unittest.TestCase):
         attempt(lambda d: (d / "ads-aaaaaaaaaaaaaaaa.kfl").write_bytes(b"AAAA"))  # size differs
         attempt(lambda d: (d / "manifest.sig").write_bytes(b"short"))
         attempt(lambda d: (d / "manifest.sig").unlink())
-        for bad in ("../x.kfl", "a/b.kfl", ".hidden", "manifest.json"):
+        for bad in ("../x.kfl", "a/b.kfl", ".hidden", "manifest.json", "ads.kfl", "ads-AAAAAAAAAAAAAAAA.kfl"):
             def m(d, bad=bad):
                 doc = json.loads((d / "manifest.json").read_text())
                 doc["lists"][0]["file"] = bad
                 (d / "manifest.json").write_text(json.dumps(doc))
             attempt(m)
+
+    def test_wrong_size_or_unfinished_existing_asset_is_replaced(self):
+        for state, data in (("uploaded", b"AA"), ("starter", b"AAA")):
+            api = FakeApi({"ads-aaaaaaaaaaaaaaaa.kfl": data}, states={"ads-aaaaaaaaaaaaaaaa.kfl": state})
+            self.assertEqual(self.go(api)[0], 0)
+            self.assertEqual(api.ops()[:2], [("delete", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "ads-aaaaaaaaaaaaaaaa.kfl")])
+            self.assertEqual(api.store["ads-aaaaaaaaaaaaaaaa.kfl"], b"AAA")
+
+    def test_upload_422_after_landed_retry_counts_as_success(self):
+        api = FakeApi(fail_after="malware-bbbbbbbbbbbbbbbb.khs")
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual(api.ops()[-1], ("upload", "manifest.json"))
+
+    def test_upload_422_without_matching_asset_fails(self):
+        class A(FakeApi):
+            def upload_asset(self, rid, name, data):
+                raise pl.ApiError("POST: HTTP status 422", 422)
+
+        self.assertEqual(self.go(A())[0], 1)
+
+    def test_duplicate_manifest_assets_are_all_deleted(self):
+        api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64},
+                      extra=[("manifest.json", b"{}"), ("manifest.sig", b"y" * 64)])
+        self.assertEqual(self.go(api)[0], 0)
+        ops = api.ops()
+        self.assertEqual(ops.count(("delete", "manifest.sig")), 2)
+        self.assertEqual(ops.count(("delete", "manifest.json")), 2)
+        self.assertEqual(sorted(a["name"] for a in api.assets).count("manifest.json"), 1)
+
+    def test_step3_manifest_upload_failure_aborts_before_cleanup(self):
+        store = {"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64,
+                 "trackers-2222222222222222.kfl": b"z"}
+        api = FakeApi(store, fail_upload="manifest.json")
+        code, _, err = self.go(api)
+        self.assertEqual(code, 1)
+        self.assertIn(("upload", "manifest.sig"), api.ops())
+        self.assertNotIn(("upload", "manifest.json"), api.ops())
+        self.assertIn("trackers-2222222222222222.kfl", api.store)  # step 4 never ran
+
+    def test_dry_run_against_existing_release_reports_deletes_without_writes(self):
+        old = {"ads-1111111111111111.kfl": b"o"}
+        store = {"manifest.json": manifest_for(old), "manifest.sig": b"x" * 64,
+                 "ads-1111111111111111.kfl": b"o", "trackers-2222222222222222.kfl": b"z"}
+        api = FakeApi(store)
+        before = dict(api.store)
+        code, out, _ = self.go(api, "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual(api.ops(), [])
+        self.assertEqual(api.store, before)
+        self.assertIn("would delete trackers-2222222222222222.kfl", out)
+        self.assertIn("would delete manifest.sig", out)
+        self.assertNotIn("would delete ads-1111111111111111.kfl", out)
 
     def test_bad_repo_rejected(self):
         code, _, err = run(["--repo", "nope", "--dir", str(self.dir)], api=FakeApi(), environ={})
@@ -322,6 +387,56 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(H.hits, 3)
         self.assertEqual(sleeps, [1, 2])
         self.assertNotIn(TOKEN, str(cm.exception))
+
+    def test_upload_retries_5xx_then_succeeds(self):
+        sleeps, seen = [], []
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers["Content-Length"])
+                seen.append((self.path, self.rfile.read(n), self.headers["Content-Type"]))
+                self.send_response(502 if len(seen) < 3 else 201)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        api = pl.GitHubApi("o/r", TOKEN, sleep=sleeps.append, upload_base="http://127.0.0.1:%d" % srv.server_port)
+        api.upload_asset(9, "ads-aaaaaaaaaaaaaaaa.kfl", b"DATA")
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(sleeps, [1, 2])
+        self.assertTrue(all(x == ("/repos/o/r/releases/9/assets?name=ads-aaaaaaaaaaaaaaaa.kfl", b"DATA",
+                                  "application/octet-stream") for x in seen))
+
+    def test_list_assets_paginates_beyond_100(self):
+        pages = []
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                page = int(self.path.rsplit("&page=", 1)[1])
+                pages.append(page)
+                n = {1: 100, 2: 100, 3: 7}[page]
+                body = json.dumps([{"id": page * 1000 + i, "name": "x"} for i in range(n)]).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        api = pl.GitHubApi("o/r", TOKEN, api_base="http://127.0.0.1:%d" % srv.server_port)
+        self.assertEqual(len(api.list_assets(3)), 207)
+        self.assertEqual(pages, [1, 2, 3])
 
     def test_redirect_to_other_host_drops_authorization(self):
         h = pl._Redirects()
