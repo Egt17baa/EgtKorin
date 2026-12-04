@@ -421,6 +421,17 @@ fn scan_usage_and_io_errors_exit_3() {
         .output()
         .unwrap();
     assert_eq!(res.status.code(), Some(3));
+    // Nothing could be scanned: 3.
+    let res = korin()
+        .args(["scan", "--hashes"])
+        .arg(&khs)
+        .arg(dir.join("missing"))
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(3));
+    assert!(res.stdout.is_empty());
+    assert!(!res.stderr.is_empty());
+    // One path scanned: its verdict is the exit code, the error is still on stderr.
     let res = korin()
         .args(["scan", "--hashes"])
         .arg(&khs)
@@ -428,9 +439,57 @@ fn scan_usage_and_io_errors_exit_3() {
         .arg(&ok)
         .output()
         .unwrap();
-    assert_eq!(res.status.code(), Some(3));
+    assert_eq!(res.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&res.stdout).lines().count(), 1);
     assert!(!res.stderr.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// m9: the worst verdict wins over an I/O error on another path, in either
+/// order; the error is still reported on stderr.
+#[test]
+fn scan_malware_beats_io_error() {
+    let dir = tmp("scan-precedence");
+    let khs = hashes_file(&dir, &eicar());
+    let bad = dir.join("e.com");
+    let risk = dir.join("factura.pdf.exe");
+    std::fs::write(&bad, eicar()).unwrap();
+    std::fs::write(&risk, "hello").unwrap();
+    let missing = dir.join("missing");
+    let mut unreadable = vec![missing.clone()];
+    #[cfg(unix)]
+    {
+        let dangling = dir.join("dangling");
+        std::os::unix::fs::symlink(dir.join("nowhere"), &dangling).unwrap();
+        unreadable.push(dangling);
+    }
+    let run = |paths: &[&PathBuf]| {
+        let mut c = korin();
+        c.args(["scan", "--hashes"]).arg(&khs);
+        for p in paths {
+            c.arg(p);
+        }
+        c.output().unwrap()
+    };
+    for err in &unreadable {
+        for paths in [[&bad, err], [err, &bad]] {
+            let res = run(&paths);
+            assert_eq!(res.status.code(), Some(2), "{paths:?}");
+            let out = String::from_utf8(res.stdout).unwrap();
+            assert_eq!(out.lines().count(), 1);
+            let v: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap();
+            assert_eq!(v["report"]["verdict"], "Malware");
+            let err_text = String::from_utf8(res.stderr).unwrap();
+            assert!(err_text.contains("cannot scan"), "{err_text}");
+        }
+        assert_eq!(run(&[&risk, err]).status.code(), Some(1));
+    }
+    assert_eq!(
+        run(&[&missing, &unreadable[unreadable.len() - 1]])
+            .status
+            .code(),
+        Some(3)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

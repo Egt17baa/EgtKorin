@@ -491,8 +491,11 @@ fn scan(args: &[String]) -> ExitCode {
         limits: Limits::default(),
     };
 
-    let mut worst = 0u8;
-    let mut io_error = false;
+    // Exit code: the worst verdict among the paths that were scanned (0 clean,
+    // 1 risk, 2 malware), so a malware hit is never hidden by an unreadable
+    // path; 3 only when no path could be scanned. Every I/O error is still
+    // reported on stderr.
+    let mut worst: Option<u8> = None;
     for path in &a.paths {
         match scan_path(std::path::Path::new(path), &ctx, a.max_full_scan) {
             Ok(report) => {
@@ -501,17 +504,16 @@ fn scan(args: &[String]) -> ExitCode {
                     ScanVerdict::Risk => 1,
                     ScanVerdict::Malware => 2,
                 };
-                worst = worst.max(code);
+                worst = worst.max(Some(code));
                 let line = serde_json::json!({ "path": path, "report": report });
                 println!("{line}");
             }
             Err(e) => {
                 eprintln!("error: cannot scan {path}: {e}");
-                io_error = true;
             }
         }
     }
-    ExitCode::from(if io_error { 3 } else { worst })
+    ExitCode::from(worst.unwrap_or(3))
 }
 
 fn scan_fail(msg: &str) -> ExitCode {
