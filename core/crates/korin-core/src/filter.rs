@@ -18,6 +18,8 @@ pub enum FilterError {
     Truncated,
     #[error("hashes not strictly ascending")]
     NotSorted,
+    #[error("reserved header field is not zero")]
+    ReservedNonZero,
 }
 
 /// Set of domain hashes (sorted, unique).
@@ -63,7 +65,7 @@ impl DomainSet {
         out
     }
 
-    /// Parses a `KFL1` blob: length must be exactly `12 + 8 * count` and
+    /// Parses a `KFL1` blob: the reserved field must be zero, length must be exactly `12 + 8 * count` and
     /// hashes strictly ascending.
     pub fn from_bytes(b: &[u8]) -> Result<DomainSet, FilterError> {
         let header = b.get(..HEADER).ok_or(FilterError::Truncated)?;
@@ -71,9 +73,11 @@ impl DomainSet {
             return Err(FilterError::BadMagic);
         }
         let version = u16::from_le_bytes([header[4], header[5]]);
-        // The reserved field (bytes 6..8) is ignored for forward compatibility.
         if version != VERSION {
             return Err(FilterError::UnsupportedVersion(version));
+        }
+        if header.get(6..8) != Some([0u8, 0].as_slice()) {
+            return Err(FilterError::ReservedNonZero);
         }
         let count = u32::from_le_bytes([header[8], header[9], header[10], header[11]]) as usize;
         let expected = count

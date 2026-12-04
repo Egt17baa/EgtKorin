@@ -5,7 +5,9 @@
 use korin_core::filter::DomainSet;
 use korin_core::hashset::{HashSet256, parse_hash_lines};
 use korin_core::lists::{ListFormat, parse_list};
-use korin_core::manifest::{generate_keypair, sign_manifest, verify_manifest};
+use korin_core::manifest::{
+    generate_keypair, sign_manifest, validate_manifest_json, verify_manifest,
+};
 use korin_core::scan::{Limits, ScanContext, TrackerDb, Verdict as ScanVerdict, scan_path};
 use std::io::Write;
 use std::process::ExitCode;
@@ -191,7 +193,7 @@ fn create_new(path: &str, secret: bool) -> Result<std::fs::File, String> {
 fn keygen(args: &[String]) -> Result<(), String> {
     let (v, _) = parse_opts(args, &["--public", "--secret"], false)?;
     let (pub_path, sec_path) = (v[0], v[1]);
-    let (pk, sk) = generate_keypair();
+    let (pk, mut seed) = generate_keypair();
     let mut pub_file = create_new(pub_path, false)?;
     let mut sec_file = match create_new(sec_path, true) {
         Ok(f) => f,
@@ -200,12 +202,19 @@ fn keygen(args: &[String]) -> Result<(), String> {
             return Err(e);
         }
     };
+    let mut line = hex::encode(seed);
+    seed.fill(0);
+    line.push('\n');
     let res = writeln!(pub_file, "{}", hex::encode(pk))
         .map_err(|e| format!("cannot write {pub_path}: {e}"))
         .and_then(|()| {
-            writeln!(sec_file, "{}", hex::encode(sk))
+            sec_file
+                .write_all(line.as_bytes())
                 .map_err(|e| format!("cannot write {sec_path}: {e}"))
         });
+    // Overwrite the in-memory copy of the secret before it is dropped.
+    let mut bytes = line.into_bytes();
+    bytes.fill(0);
     if res.is_err() {
         let _ = std::fs::remove_file(pub_path);
         let _ = std::fs::remove_file(sec_path);
@@ -223,13 +232,67 @@ fn read_hex_key<const N: usize>(path: &str) -> Result<[u8; N], String> {
         .map_err(|_| format!("{path}: wrong key length (expected {N} bytes)"))
 }
 
+/// Reads the secret key file: exactly 64 hex characters (the 32-byte seed),
+/// optionally followed by one newline. Buffers holding the secret are
+/// overwritten before returning.
+fn read_seed(path: &str) -> Result<[u8; 32], String> {
+    let mut bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let text = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+    let text = text.strip_suffix(b"\r").unwrap_or(text);
+    let mut seed = [0u8; 32];
+    let res = if text.len() == 64 && hex::decode_to_slice(text, &mut seed).is_ok() {
+        Ok(seed)
+    } else {
+        Err(format!(
+            "{path}: secret key must be exactly 64 hex characters (32-byte seed)"
+        ))
+    };
+    bytes.fill(0);
+    if res.is_err() {
+        seed.fill(0);
+    }
+    res
+}
+
+/// Writes `data` to a temporary file next to `dest`, then renames it over
+/// `dest`, so a reader never sees a partial signature.
+fn write_atomic(dest: &str, data: &[u8]) -> Result<(), String> {
+    let dest_path = std::path::Path::new(dest);
+    let dir = match dest_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    };
+    let name = dest_path
+        .file_name()
+        .ok_or_else(|| format!("invalid output path {dest}"))?
+        .to_string_lossy();
+    let tmp = dir.join(format!(".{name}.tmp{}", std::process::id()));
+    let tmp_str = tmp.to_string_lossy().into_owned();
+    let mut f = create_new(&tmp_str, false)?;
+    let res = f
+        .write_all(data)
+        .and_then(|()| f.sync_all())
+        .map_err(|e| format!("cannot write {tmp_str}: {e}"))
+        .and_then(|()| {
+            drop(f);
+            std::fs::rename(&tmp, dest_path).map_err(|e| format!("cannot write {dest}: {e}"))
+        });
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
 fn manifest_sign(args: &[String]) -> Result<(), String> {
     let (v, input) = parse_opts(args, &["--secret", "--out"], true)?;
     let input = input.ok_or("missing input file")?;
-    let sk: [u8; 64] = read_hex_key(v[0])?;
+    let mut seed = read_seed(v[0])?;
     let bytes = std::fs::read(input).map_err(|e| format!("cannot read {input}: {e}"))?;
-    let sig = sign_manifest(&bytes, &sk);
-    std::fs::write(v[1], sig).map_err(|e| format!("cannot write {}: {e}", v[1]))
+    let res = validate_manifest_json(&bytes)
+        .map_err(|e| format!("{input}: {e}"))
+        .and_then(|_| sign_manifest(&bytes, &seed).map_err(|e| format!("signing failed: {e}")));
+    seed.fill(0);
+    write_atomic(v[1], &res?)
 }
 
 enum Verdict {

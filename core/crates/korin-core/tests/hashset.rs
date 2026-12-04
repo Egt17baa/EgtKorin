@@ -157,10 +157,38 @@ fn bad_magic_and_version() {
 }
 
 #[test]
-fn reserved_field_is_ignored() {
-    let mut b = blob(1, 0, &[]);
-    b[6] = 0xAA;
-    assert!(HashSet256::from_bytes(&b).is_ok());
+fn nonzero_reserved_field_is_rejected() {
+    for idx in [6, 7] {
+        let mut b = blob(1, 0, &[]);
+        b[idx] = 0xAA;
+        assert_eq!(
+            HashSet256::from_bytes(&b),
+            Err(HashSetError::ReservedNonZero)
+        );
+    }
+}
+
+const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+fn empty_hash() -> Sha256 {
+    hex::decode(EMPTY_SHA256).unwrap().try_into().unwrap()
+}
+
+#[test]
+fn build_drops_empty_file_hash() {
+    let s = HashSet256::build([empty_hash(), eicar_hash()]);
+    assert_eq!(s.len(), 1);
+    assert!(!s.contains(&empty_hash()));
+    assert!(s.contains(&eicar_hash()));
+    assert!(HashSet256::build([empty_hash()]).is_empty());
+}
+
+#[test]
+fn from_bytes_rejects_empty_file_hash() {
+    let mut entries = [empty_hash(), eicar_hash()];
+    entries.sort();
+    let b = blob(1, 2, &entries);
+    assert_eq!(HashSet256::from_bytes(&b), Err(HashSetError::EmptyFileHash));
 }
 
 #[test]

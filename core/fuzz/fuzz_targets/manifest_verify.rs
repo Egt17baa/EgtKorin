@@ -9,9 +9,11 @@ use std::sync::OnceLock;
 // keypair, so the JSON parser and validator behind the signature check are
 // reached.
 fuzz_target!(|data: &[u8]| {
-    static KEYS: OnceLock<([u8; 32], [u8; 64])> = OnceLock::new();
+    static KEYS: OnceLock<([u8; 32], [u8; 32])> = OnceLock::new();
     let (pk, sk) = KEYS.get_or_init(generate_keypair);
-    let sig = sign_manifest(data, sk);
+    let Ok(sig) = sign_manifest(data, sk) else {
+        return;
+    };
     let _ = verify_manifest(data, &sig, pk);
 
     if data.len() < 96 {

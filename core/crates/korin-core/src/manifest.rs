@@ -4,8 +4,10 @@
 //! The signature covers the exact manifest bytes; the manifest is only parsed
 //! (and validated) after the signature has been verified.
 
-use ed25519_compact::{Error as EdError, KeyPair, PublicKey, SecretKey, Signature};
+use ed25519_compact::{Error as EdError, KeyPair, Noise, PublicKey, Seed, Signature};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::Read;
 
 /// Signed manifest describing the published lists.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -13,9 +15,10 @@ use serde::{Deserialize, Serialize};
 pub struct Manifest {
     /// Manifest format version; must be 1.
     pub format: u32,
-    /// Generation time, RFC 3339 UTC. Anti-rollback: consumers must reject a
-    /// manifest whose `generated_at` is not newer than the one already
-    /// installed (enforced by the Android downloader).
+    /// Generation time, exactly `YYYY-MM-DDTHH:MM:SSZ` (UTC). Anti-rollback:
+    /// consumers must reject a manifest whose [`Manifest::generated_at_unix`]
+    /// is not newer than the one already installed (enforced by the Android
+    /// downloader).
     pub generated_at: String,
     /// Published lists.
     pub lists: Vec<ListEntry>,
@@ -37,6 +40,35 @@ pub struct ListEntry {
     pub size: u64,
     /// Upstream sources the list was built from.
     pub sources: Vec<SourceInfo>,
+}
+
+impl ListEntry {
+    /// Checks that `r` yields exactly `size` bytes whose SHA-256 equals
+    /// `sha256`. Reads at most `size + 1` bytes.
+    pub fn check(&self, r: impl Read) -> Result<(), ManifestError> {
+        let mut hasher = Sha256::new();
+        let mut limited = r.take(self.size.saturating_add(1));
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut total: u64 = 0;
+        loop {
+            match limited.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    total += n as u64;
+                    hasher.update(buf.get(..n).unwrap_or_default());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(ManifestError::Io(e.to_string())),
+            }
+        }
+        if total != self.size {
+            return Err(ManifestError::SizeMismatch);
+        }
+        if hex::encode(hasher.finalize()) != self.sha256 {
+            return Err(ManifestError::HashMismatch);
+        }
+        Ok(())
+    }
 }
 
 /// Category of a list.
@@ -82,17 +114,41 @@ pub enum ManifestError {
     /// The manifest parsed but violates a rule.
     #[error("invalid manifest: {0}")]
     Invalid(&'static str),
+    /// A downloaded file does not have the size the manifest declares.
+    #[error("file size does not match manifest")]
+    SizeMismatch,
+    /// A downloaded file does not have the SHA-256 the manifest declares.
+    #[error("file hash does not match manifest")]
+    HashMismatch,
+    /// Reading the file failed.
+    #[error("read error: {0}")]
+    Io(String),
 }
 
-/// Generates a new Ed25519 key pair: `(public, secret)`.
-pub fn generate_keypair() -> ([u8; 32], [u8; 64]) {
+/// Generates a new Ed25519 key pair: `(public, seed)`. The secret is the
+/// 32-byte seed only; the public key is always re-derived from it.
+pub fn generate_keypair() -> ([u8; 32], [u8; 32]) {
     let kp = KeyPair::generate();
-    (*kp.pk, *kp.sk)
+    let mut seed = kp.sk.seed();
+    let out = (*kp.pk, *seed);
+    seed.wipe_mut();
+    out
 }
 
-/// Signs the exact manifest bytes.
-pub fn sign_manifest(manifest_bytes: &[u8], secret_key: &[u8; 64]) -> [u8; 64] {
-    *SecretKey::new(*secret_key).sign(manifest_bytes, None)
+/// Signs the exact manifest bytes with the key derived from `seed`, using
+/// hedged (noise) signing, and verifies the result with the derived public
+/// key before returning it. Fails with [`ManifestError::BadKey`] for an
+/// all-zero seed.
+pub fn sign_manifest(manifest_bytes: &[u8], seed: &[u8; 32]) -> Result<[u8; 64], ManifestError> {
+    let mut s = Seed::new(*seed);
+    let kp = KeyPair::try_from_seed(s);
+    s.wipe_mut();
+    let kp = kp.map_err(|_| ManifestError::BadKey)?;
+    let sig = kp.sk.sign(manifest_bytes, Some(Noise::generate()));
+    kp.pk
+        .verify(manifest_bytes, &sig)
+        .map_err(|_| ManifestError::BadSignature)?;
+    Ok(*sig)
 }
 
 /// Verifies the signature over the exact bytes, then parses and validates.
@@ -108,10 +164,78 @@ pub fn verify_manifest(
             EdError::InvalidPublicKey | EdError::WeakPublicKey => ManifestError::BadKey,
             _ => ManifestError::BadSignature,
         })?;
+    validate_manifest_json(manifest_bytes)
+}
+
+/// Parses and validates manifest JSON without any signature check. Use only
+/// for unsigned input you are about to sign yourself; consumers must call
+/// [`verify_manifest`].
+pub fn validate_manifest_json(manifest_bytes: &[u8]) -> Result<Manifest, ManifestError> {
     let manifest: Manifest =
         serde_json::from_slice(manifest_bytes).map_err(|e| ManifestError::Json(e.to_string()))?;
     validate(&manifest)?;
     Ok(manifest)
+}
+
+impl Manifest {
+    /// `generated_at` as seconds since the Unix epoch. Returns 0 if the
+    /// string is not a valid timestamp (never the case for a validated
+    /// manifest).
+    pub fn generated_at_unix(&self) -> i64 {
+        parse_timestamp(&self.generated_at).unwrap_or(0)
+    }
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if is_leap(y) => 29,
+        _ => 28,
+    }
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Parses exactly `YYYY-MM-DDTHH:MM:SSZ` into Unix seconds.
+fn parse_timestamp(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() != 20 {
+        return None;
+    }
+    for (i, c) in b.iter().enumerate() {
+        let ok = match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'T',
+            13 | 16 => *c == b':',
+            19 => *c == b'Z',
+            _ => c.is_ascii_digit(),
+        };
+        if !ok {
+            return None;
+        }
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<i64> { s.get(r)?.parse().ok() };
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if !(1..=12).contains(&mo) || d < 1 || d > days_in_month(y, mo) || h > 23 || mi > 59 || sec > 59
+    {
+        return None;
+    }
+    Some(days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + sec)
 }
 
 fn valid_file_name(f: &str) -> bool {
@@ -124,6 +248,11 @@ fn valid_file_name(f: &str) -> bool {
 fn validate(m: &Manifest) -> Result<(), ManifestError> {
     if m.format != 1 {
         return Err(ManifestError::Invalid("unsupported format"));
+    }
+    if parse_timestamp(&m.generated_at).is_none() {
+        return Err(ManifestError::Invalid(
+            "generated_at must be YYYY-MM-DDTHH:MM:SSZ",
+        ));
     }
     let mut ids = std::collections::HashSet::new();
     let mut files = std::collections::HashSet::new();

@@ -39,7 +39,18 @@ pub enum HashSetError {
     Truncated,
     #[error("hashes not strictly ascending")]
     NotSorted,
+    #[error("reserved header field is not zero")]
+    ReservedNonZero,
+    #[error("set contains the SHA-256 of the empty file")]
+    EmptyFileHash,
 }
+
+/// SHA-256 of zero bytes. Never a valid malware hash: every empty file would
+/// match it.
+const EMPTY_SHA256: Sha256 = [
+    0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+    0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
+];
 
 /// Set of SHA-256 hashes (sorted lexicographically, unique).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -48,9 +59,10 @@ pub struct HashSet256 {
 }
 
 impl HashSet256 {
-    /// Sorts and deduplicates the given hashes.
+    /// Sorts and deduplicates the given hashes. The SHA-256 of the empty
+    /// input is silently dropped.
     pub fn build(hashes: impl IntoIterator<Item = Sha256>) -> HashSet256 {
-        let mut hashes: Vec<Sha256> = hashes.into_iter().collect();
+        let mut hashes: Vec<Sha256> = hashes.into_iter().filter(|h| *h != EMPTY_SHA256).collect();
         hashes.sort_unstable();
         hashes.dedup();
         HashSet256 { hashes }
@@ -67,7 +79,7 @@ impl HashSet256 {
 
     /// True if `h` is in the set.
     pub fn contains(&self, h: &Sha256) -> bool {
-        self.hashes.binary_search(h).is_ok()
+        *h != EMPTY_SHA256 && self.hashes.binary_search(h).is_ok()
     }
 
     /// Serialises to the `KHS1` format (little-endian header).
@@ -85,17 +97,20 @@ impl HashSet256 {
         out
     }
 
-    /// Parses a `KHS1` blob: length must be exactly `12 + 32 * count` and
-    /// hashes strictly ascending.
+    /// Parses a `KHS1` blob: the reserved field must be zero, length must be
+    /// exactly `12 + 32 * count`, hashes strictly ascending and the empty-file
+    /// hash absent.
     pub fn from_bytes(b: &[u8]) -> Result<HashSet256, HashSetError> {
         let header = b.get(..HEADER).ok_or(HashSetError::Truncated)?;
         if header.get(..4) != Some(MAGIC.as_slice()) {
             return Err(HashSetError::BadMagic);
         }
         let version = u16::from_le_bytes([header[4], header[5]]);
-        // The reserved field (bytes 6..8) is ignored for forward compatibility.
         if version != VERSION {
             return Err(HashSetError::UnsupportedVersion(version));
+        }
+        if header.get(6..8) != Some([0u8, 0].as_slice()) {
+            return Err(HashSetError::ReservedNonZero);
         }
         let count = u32::from_le_bytes([header[8], header[9], header[10], header[11]]) as usize;
         let expected = count
@@ -111,6 +126,9 @@ impl HashSet256 {
             .collect();
         if hashes.windows(2).any(|w| w[0] >= w[1]) {
             return Err(HashSetError::NotSorted);
+        }
+        if hashes.binary_search(&EMPTY_SHA256).is_ok() {
+            return Err(HashSetError::EmptyFileHash);
         }
         Ok(HashSet256 { hashes })
     }

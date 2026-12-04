@@ -135,3 +135,16 @@ fn normalize_boundaries() {
     assert!(normalize(&format!("{d254}.")).is_none());
     assert!(normalize("a..").is_none());
 }
+
+#[test]
+fn nonzero_reserved_field_is_rejected() {
+    for idx in [6, 7] {
+        let mut b = header(0);
+        b[idx] = 1;
+        assert!(matches!(
+            DomainSet::from_bytes(&b),
+            Err(FilterError::ReservedNonZero)
+        ));
+    }
+    assert!(DomainSet::from_bytes(&header(0)).is_ok());
+}

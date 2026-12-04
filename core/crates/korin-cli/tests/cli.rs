@@ -222,7 +222,7 @@ fn keygen_sign_verify_roundtrip_and_tamper() {
     let dir = tmp("manifest");
     let (p, s) = keygen(&dir);
     assert_eq!(std::fs::read_to_string(&p).unwrap().trim().len(), 64);
-    assert_eq!(std::fs::read_to_string(&s).unwrap().trim().len(), 128);
+    assert_eq!(std::fs::read_to_string(&s).unwrap().trim().len(), 64);
     let m = dir.join("manifest.json");
     std::fs::write(&m, MANIFEST).unwrap();
     let sig = sign(&dir, &s, &m);
@@ -401,5 +401,86 @@ fn scan_usage_and_io_errors_exit_3() {
     assert_eq!(res.status.code(), Some(3));
     assert_eq!(String::from_utf8_lossy(&res.stdout).lines().count(), 1);
     assert!(!res.stderr.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn sign_raw(
+    secret: &std::path::Path,
+    out: &std::path::Path,
+    m: &std::path::Path,
+) -> std::process::Output {
+    korin()
+        .args(["manifest", "sign", "--secret"])
+        .arg(secret)
+        .arg("--out")
+        .arg(out)
+        .arg(m)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn sign_rejects_secret_that_is_not_64_hex() {
+    let dir = tmp("sign-badsecret");
+    let m = dir.join("manifest.json");
+    std::fs::write(&m, MANIFEST).unwrap();
+    let out = dir.join("m.sig");
+    let k = dir.join("bad.key");
+    for content in [
+        "ab".repeat(64),                // legacy 128-hex
+        "ab".repeat(31),                // too short
+        format!("{}g", "a".repeat(63)), // not hex
+        String::new(),
+    ] {
+        std::fs::write(&k, format!("{content}\n")).unwrap();
+        let res = sign_raw(&k, &out, &m);
+        assert_eq!(res.status.code(), Some(2), "{content:?}");
+        assert!(!out.exists());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sign_rejects_invalid_manifest_and_keeps_existing_sig() {
+    let dir = tmp("sign-invalid");
+    let (_, s) = keygen(&dir);
+    let out = dir.join("m.sig");
+    std::fs::write(&out, b"previous").unwrap();
+    for bad in [
+        "not json".to_string(),
+        MANIFEST.replace("2026-12-04T00:00:00Z", "x"),
+        MANIFEST.replace("\"ads.kfl\"", "\"../x\""),
+    ] {
+        let m = dir.join("bad.json");
+        std::fs::write(&m, &bad).unwrap();
+        let res = sign_raw(&s, &out, &m);
+        assert_eq!(res.status.code(), Some(2), "{bad}");
+        assert_eq!(std::fs::read(&out).unwrap(), b"previous");
+    }
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sign_replaces_existing_sig_atomically_without_leftovers() {
+    let dir = tmp("sign-atomic");
+    let (p, s) = keygen(&dir);
+    let m = dir.join("manifest.json");
+    std::fs::write(&m, MANIFEST).unwrap();
+    let out = dir.join("m.sig");
+    std::fs::write(&out, b"previous").unwrap();
+    let res = sign_raw(&s, &out, &m);
+    assert!(res.status.success());
+    assert!(verify(&p, &out, &m).status.success());
+    let names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), 4, "{names:?}"); // k.pub k.key manifest.json m.sig
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -292,3 +292,30 @@ fn apk_containing_apk_asset_is_clean() {
     assert_eq!(r.verdict, Verdict::Clean, "{:?}", r.findings);
     assert!(r.findings.is_empty());
 }
+
+#[test]
+fn zero_byte_file_is_never_known_malware() {
+    let empty = sha(b"");
+    // build() drops the empty hash, so even a poisoned input stays clean.
+    let r = run("empty.bin", b"", &[empty]);
+    assert_eq!(r.verdict, Verdict::Clean);
+    assert!(r.findings.is_empty());
+
+    let dir = std::env::temp_dir().join(format!("korin-scan-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("empty.bin");
+    std::fs::write(&f, b"").unwrap();
+    let hashes = HashSet256::build([empty]);
+    let trackers = empty_trackers();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    assert_eq!(
+        scan_path(&f, &ctx, 1 << 20).unwrap().verdict,
+        Verdict::Clean
+    );
+    assert_eq!(scan_path(&f, &ctx, 0).unwrap().verdict, Verdict::Clean);
+    let _ = std::fs::remove_dir_all(&dir);
+}
