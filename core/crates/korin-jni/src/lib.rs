@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! JNI bridge for the Kotlin class `io.github.egt17baa.egtkorin.core.KorinNative`.
+//! JNI bridge for the Kotlin `object io.github.egt17baa.egtkorin.core.KorinNative`.
+//!
+//! `KorinNative` is a Kotlin `object` whose `external fun`s are not
+//! `@JvmStatic`, so they are *instance* methods of the singleton: the second
+//! JNI argument is the receiver (`this`, a `jobject`), not a `jclass`. The
+//! entry points take it as `JObject` and ignore it (a `jclass` is also a
+//! `jobject`, so the same symbols would serve `@JvmStatic` declarations).
 //!
 //! This crate is the only place in the workspace that is allowed `unsafe`,
 //! and the only `unsafe` it uses is the `#[unsafe(no_mangle)]` attribute that
@@ -23,12 +29,19 @@
 //! Java input is never unwrapped: null references, oversize arrays and
 //! malformed strings all become `KorinException`.
 
+#[cfg(all(feature = "jvm-test", target_os = "android"))]
+compile_error!(
+    "feature `jvm-test` is host-only: it exports the panic-forcing `nativeForcePanic` and pulls in \
+     the JVM invocation code; never enable it for an Android build (e.g. via --all-features)"
+);
+
 pub mod api;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{JByteArray, JClass, JString};
+use jni::objects::{JByteArray, JObject, JString};
+use jni::refs::Reference;
 use jni::sys::jlong;
 use jni::{Env, EnvUnowned, jni_str};
 
@@ -103,30 +116,44 @@ where
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// Copies a Java `byte[]` into a `Vec`, rejecting it before copying if it is
-/// longer than `max` bytes.
+/// Fails with `null argument: <name>` if `obj` is a Java `null`, giving
+/// Kotlin a clear message instead of the `jni` crate's internal one.
+fn non_null(obj: &impl Reference, name: &str) -> Result<(), Failure> {
+    if obj.is_null() {
+        return Err(Failure::Message(format!("null argument: {name}")));
+    }
+    Ok(())
+}
+
+/// Copies a Java `byte[]` into a `Vec`. `check_len` sees the array length
+/// first (one `GetArrayLength`, no allocation) and can reject it before
+/// anything is copied.
 fn read_bytes(
     env: &Env<'_>,
     array: &JByteArray<'_>,
-    max: usize,
-    too_large: &str,
+    name: &str,
+    check_len: impl FnOnce(usize) -> Result<(), String>,
 ) -> Result<Vec<u8>, Failure> {
-    let len = array.len(env)?;
-    if len > max {
-        return Err(Failure::Message(too_large.to_owned()));
-    }
+    non_null(array, name)?;
+    check_len(array.len(env)?)?;
     Ok(env.convert_byte_array(array)?)
+}
+
+/// Reads a non-null Java `String`.
+fn read_string(env: &Env<'_>, s: &JString<'_>, name: &str) -> Result<String, Failure> {
+    non_null(s, name)?;
+    Ok(s.try_to_string(env)?)
 }
 
 /// `KorinNative.nativeVersion(): String`.
 // SAFETY (`no_mangle`): the symbol name is unique to this crate (the JNI
 // mangled name of a method of a class this project owns), so it cannot clash
 // with another exported symbol; the signature matches the JNI calling
-// convention for a static native method `()Ljava/lang/String;`.
+// convention for a native method `()Ljava/lang/String;` (receiver, no args).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeVersion<'local>(
     unowned: EnvUnowned<'local>,
-    _class: JClass<'local>,
+    _this: JObject<'local>,
 ) -> JString<'local> {
     entry(unowned, |env| Ok(env.new_string(api::version())?))
 }
@@ -135,33 +162,34 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
 /// manifest: ByteArray): String`. Returns the compact JSON of
 /// [`api::ManifestInfo`].
 // SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
-// `(Ljava/lang/String;[B[B)Ljava/lang/String;` for a static native method.
+// `(Ljava/lang/String;[B[B)Ljava/lang/String;` (receiver first).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeVerifyManifest<
     'local,
 >(
     unowned: EnvUnowned<'local>,
-    _class: JClass<'local>,
+    _this: JObject<'local>,
     public_hex: JString<'local>,
     sig: JByteArray<'local>,
     manifest: JByteArray<'local>,
 ) -> JString<'local> {
     entry(unowned, |env| {
-        let public_hex = public_hex.try_to_string(env)?;
-        // A wrong-length signature is rejected by `api`; the bound here only
-        // avoids copying a huge array first.
-        let sig = read_bytes(
-            env,
-            &sig,
-            api::SIGNATURE_BYTES,
-            "signature must be 64 bytes",
-        )?;
-        let manifest = read_bytes(
-            env,
-            &manifest,
-            api::MAX_MANIFEST_BYTES,
-            "manifest larger than 1 MiB",
-        )?;
+        let public_hex = read_string(env, &public_hex, "publicHex")?;
+        // Bounds checked before copying; `api` re-checks the exact length.
+        let sig = read_bytes(env, &sig, "sig", |len| {
+            if len == api::SIGNATURE_BYTES {
+                Ok(())
+            } else {
+                Err("signature must be 64 bytes".into())
+            }
+        })?;
+        let manifest = read_bytes(env, &manifest, "manifest", |len| {
+            if len <= api::MAX_MANIFEST_BYTES {
+                Ok(())
+            } else {
+                Err("manifest larger than 1 MiB".into())
+            }
+        })?;
         let info = api::verify_manifest(&public_hex, &sig, &manifest)?;
         let json = serde_json::to_string(&info).map_err(|e| Failure::Message(e.to_string()))?;
         Ok(env.new_string(json)?)
@@ -171,21 +199,29 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
 /// `KorinNative.nativeCheckListFile(sha256Hex: String, size: Long, bytes:
 /// ByteArray)`. Returns normally if the file matches.
 // SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
-// `(Ljava/lang/String;J[B)V` for a static native method.
+// `(Ljava/lang/String;J[B)V` (receiver first).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeCheckListFile<
     'local,
 >(
     unowned: EnvUnowned<'local>,
-    _class: JClass<'local>,
+    _this: JObject<'local>,
     sha256_hex: JString<'local>,
     size: jlong,
     bytes: JByteArray<'local>,
 ) {
     entry(unowned, |env| {
-        let sha256_hex = sha256_hex.try_to_string(env)?;
+        let sha256_hex = read_string(env, &sha256_hex, "sha256Hex")?;
         let size = u64::try_from(size).map_err(|_| Failure::Message("negative size".into()))?;
-        let bytes = env.convert_byte_array(&bytes)?;
+        // A wrong-length array is rejected before it is copied, so an
+        // oversized one never costs a native allocation.
+        let bytes = read_bytes(env, &bytes, "bytes", |len| {
+            if u64::try_from(len).is_ok_and(|l| l == size) {
+                Ok(())
+            } else {
+                Err("file size does not match manifest".into())
+            }
+        })?;
         api::check_list_file(&sha256_hex, size, &bytes)?;
         Ok(())
     });
@@ -193,16 +229,16 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeC
 
 /// Test-only `KorinNative.nativeForcePanic()`: panics inside [`entry`] so the
 /// JVM test can check that a panic becomes `KorinException`. Not compiled
-/// into release builds (feature `jvm-test` only).
+/// into release builds (feature `jvm-test` only, refused for Android).
 // SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
-// `()V` for a static native method.
+// `()V` (receiver only).
 #[cfg(feature = "jvm-test")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeForcePanic<
     'local,
 >(
     unowned: EnvUnowned<'local>,
-    _class: JClass<'local>,
+    _this: JObject<'local>,
 ) {
     entry(unowned, |_env| -> Result<(), Failure> {
         panic!("forced panic for the jvm-test");

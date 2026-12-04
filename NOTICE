@@ -28,6 +28,19 @@ Third-party notices
 - simd_cesu8 (Apache-2.0 OR MIT), transitive - https://github.com/seancroach/simd_cesu8
 - simdutf8 (MIT OR Apache-2.0), transitive - https://github.com/rusticstuff/simdutf8
 - log (MIT OR Apache-2.0), transitive - https://github.com/rust-lang/log
+- memchr (Unlicense OR MIT, used under MIT), transitive - https://github.com/BurntSushi/memchr
+- cfg-if (MIT OR Apache-2.0), transitive - https://github.com/rust-lang/cfg-if
+- libc (MIT OR Apache-2.0), transitive - https://github.com/rust-lang/libc
+- block-buffer, cpufeatures (MIT OR Apache-2.0), transitive - https://github.com/RustCrypto/utils
+- crypto-common, digest (MIT OR Apache-2.0), transitive - https://github.com/RustCrypto/traits
+- ct-codecs (MIT), transitive - https://github.com/jedisct1/rust-ct-codecs
+- generic-array (MIT), transitive - https://github.com/fizyk20/generic-array
+- typenum (MIT OR Apache-2.0), transitive - https://github.com/paholg/typenum
+- equivalent (Apache-2.0 OR MIT), transitive - https://github.com/indexmap-rs/equivalent
+- hashbrown (MIT OR Apache-2.0), transitive - https://github.com/rust-lang/hashbrown
+- itoa (MIT OR Apache-2.0), transitive - https://github.com/dtolnay/itoa
+- serde_core (MIT OR Apache-2.0), transitive - https://github.com/serde-rs/serde
+- zmij (MIT), transitive - https://github.com/dtolnay/zmij
 
 Development only (not distributed)
 ----------------------------------

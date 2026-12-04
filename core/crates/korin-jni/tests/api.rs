@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests for the safe API behind the JNI entry points.
 
-use korin_core::manifest::{ListKind, generate_keypair, sign_manifest};
+use korin_core::manifest::{ListKind, SourceInfo, generate_keypair, sign_manifest};
 use korin_jni::api::{ListInfo, ManifestInfo, check_list_file, verify_manifest, version};
 
 const SHA_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -40,6 +40,11 @@ fn valid_manifest_is_summarised() {
                 file: "ads-0123456789abcdef.kfl".into(),
                 sha256: SHA_ABC.into(),
                 size: 3,
+                sources: vec![SourceInfo {
+                    name: "own".into(),
+                    url: "https://example.invalid/".into(),
+                    license: "Apache-2.0".into(),
+                }],
             }],
         }
     );
@@ -53,7 +58,7 @@ fn manifest_info_json_is_compact_and_mirrors_manifest() {
     assert_eq!(
         serde_json::to_string(&info).expect("json"),
         format!(
-            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3}}]}}"#
+            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}]}}"#
         )
     );
 }

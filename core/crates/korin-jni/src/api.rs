@@ -3,7 +3,7 @@
 //! untrusted input from the app and reports failures as `Err(message)`; the
 //! message becomes the text of the `KorinException` thrown to Kotlin.
 
-use korin_core::manifest::{self, ListEntry, ListKind};
+use korin_core::manifest::{self, ListEntry, ListKind, SourceInfo};
 use serde::Serialize;
 
 /// Largest manifest accepted, checked before any signature work.
@@ -20,8 +20,8 @@ pub struct ManifestInfo {
     pub lists: Vec<ListInfo>,
 }
 
-/// One list of the manifest: the per-list fields of the manifest the app
-/// needs to download and check the file (`sources` is left out).
+/// One list of the manifest, with exactly the per-list fields the manifest
+/// has (the JSON mirrors the manifest's list entries).
 #[derive(Serialize, Debug, PartialEq)]
 pub struct ListInfo {
     /// Stable identifier.
@@ -34,6 +34,8 @@ pub struct ListInfo {
     pub sha256: String,
     /// Size of the file in bytes.
     pub size: u64,
+    /// Upstream sources (name, URL, licence), shown in the app.
+    pub sources: Vec<SourceInfo>,
 }
 
 /// Workspace version.
@@ -83,6 +85,7 @@ pub fn verify_manifest(
             file: l.file,
             sha256: l.sha256,
             size: l.size,
+            sources: l.sources,
         })
         .collect();
     Ok(ManifestInfo {

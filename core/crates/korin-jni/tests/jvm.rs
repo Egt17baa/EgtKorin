@@ -35,7 +35,7 @@ const SHA_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f
 
 fn manifest_json() -> Vec<u8> {
     format!(
-        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[]}}]}}"#
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}]}}"#
     )
     .into_bytes()
 }
@@ -124,13 +124,27 @@ fn harness_version() -> Option<String> {
     )
 }
 
-fn harness_verify(public_hex: &str, sig: &[u8], manifest: &[u8]) -> Option<String> {
+/// Calls `JvmHarness.verifyManifest`; `None` passes a Java `null`.
+fn harness_verify_opt(
+    public_hex: Option<&str>,
+    sig: Option<&[u8]>,
+    manifest: Option<&[u8]>,
+) -> Option<String> {
     let vm = jvm()?;
     Some(
         vm.attach_current_thread(|env| -> jni::errors::Result<String> {
-            let p = env.new_string(public_hex)?;
-            let s = env.byte_array_from_slice(sig)?;
-            let m = env.byte_array_from_slice(manifest)?;
+            let p: JObject = match public_hex {
+                Some(v) => env.new_string(v)?.into(),
+                None => JObject::null(),
+            };
+            let s: JObject = match sig {
+                Some(v) => env.byte_array_from_slice(v)?.into(),
+                None => JObject::null(),
+            };
+            let m: JObject = match manifest {
+                Some(v) => env.byte_array_from_slice(v)?.into(),
+                None => JObject::null(),
+            };
             let r = env.call_static_method(
                 jni_str!("io/github/egt17baa/egtkorin/core/JvmHarness"),
                 jni_str!("verifyManifest"),
@@ -143,12 +157,23 @@ fn harness_verify(public_hex: &str, sig: &[u8], manifest: &[u8]) -> Option<Strin
     )
 }
 
-fn harness_check(sha_hex: &str, size: i64, bytes: &[u8]) -> Option<String> {
+fn harness_verify(public_hex: &str, sig: &[u8], manifest: &[u8]) -> Option<String> {
+    harness_verify_opt(Some(public_hex), Some(sig), Some(manifest))
+}
+
+/// Calls `JvmHarness.checkListFile`; `None` passes a Java `null`.
+fn harness_check_opt(sha_hex: Option<&str>, size: i64, bytes: Option<&[u8]>) -> Option<String> {
     let vm = jvm()?;
     Some(
         vm.attach_current_thread(|env| -> jni::errors::Result<String> {
-            let h = env.new_string(sha_hex)?;
-            let b = env.byte_array_from_slice(bytes)?;
+            let h: JObject = match sha_hex {
+                Some(v) => env.new_string(v)?.into(),
+                None => JObject::null(),
+            };
+            let b: JObject = match bytes {
+                Some(v) => env.byte_array_from_slice(v)?.into(),
+                None => JObject::null(),
+            };
             let r = env.call_static_method(
                 jni_str!("io/github/egt17baa/egtkorin/core/JvmHarness"),
                 jni_str!("checkListFile"),
@@ -159,6 +184,10 @@ fn harness_check(sha_hex: &str, size: i64, bytes: &[u8]) -> Option<String> {
         })
         .expect("call checkListFile"),
     )
+}
+
+fn harness_check(sha_hex: &str, size: i64, bytes: &[u8]) -> Option<String> {
+    harness_check_opt(Some(sha_hex), size, Some(bytes))
 }
 
 fn harness_force_panic() -> Option<String> {
@@ -194,7 +223,7 @@ fn verify_manifest_over_jni_returns_json() {
     assert_eq!(
         out,
         format!(
-            r#"OK {{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3}}]}}"#
+            r#"OK {{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}]}}"#
         )
     );
 }
@@ -212,7 +241,7 @@ fn tampered_signature_over_jni_throws_korin_exception() {
 }
 
 #[test]
-fn oversize_manifest_over_jni_throws_before_copying() {
+fn oversize_manifest_over_jni_throws_korin_exception() {
     let m = vec![b' '; 1024 * 1024 + 1];
     let Some(out) = harness_verify(&"00".repeat(32), &[0; 64], &m) else {
         return;
@@ -229,6 +258,31 @@ fn oversize_signature_over_jni_throws() {
 }
 
 #[test]
+fn null_arguments_over_jni_throw_korin_exception() {
+    let sig = [0u8; 64];
+    let Some(out) = harness_verify_opt(None, Some(&sig), Some(b"{}")) else {
+        return;
+    };
+    assert_eq!(out, "KorinException: null argument: publicHex");
+    assert_eq!(
+        harness_verify_opt(Some("00"), None, Some(b"{}")).expect("jvm"),
+        "KorinException: null argument: sig"
+    );
+    assert_eq!(
+        harness_verify_opt(Some("00"), Some(&sig), None).expect("jvm"),
+        "KorinException: null argument: manifest"
+    );
+    assert_eq!(
+        harness_check_opt(None, 3, Some(b"abc")).expect("jvm"),
+        "KorinException: null argument: sha256Hex"
+    );
+    assert_eq!(
+        harness_check_opt(Some(SHA_ABC), 3, None).expect("jvm"),
+        "KorinException: null argument: bytes"
+    );
+}
+
+#[test]
 fn check_list_file_over_jni() {
     let Some(ok) = harness_check(SHA_ABC, 3, b"abc") else {
         return;
@@ -237,6 +291,10 @@ fn check_list_file_over_jni() {
     assert_eq!(
         harness_check(SHA_ABC, 3, b"abd").expect("jvm"),
         "KorinException: file hash does not match manifest"
+    );
+    assert_eq!(
+        harness_check(SHA_ABC, 4, b"abc").expect("jvm"),
+        "KorinException: file size does not match manifest"
     );
     assert_eq!(
         harness_check(SHA_ABC, -1, b"abc").expect("jvm"),

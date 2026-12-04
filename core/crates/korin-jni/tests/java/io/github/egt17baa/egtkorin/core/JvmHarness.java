@@ -15,7 +15,7 @@ public final class JvmHarness {
 
     public static String version() {
         try {
-            return "OK " + KorinNative.nativeVersion();
+            return "OK " + KorinNative.INSTANCE.nativeVersion();
         } catch (Throwable t) {
             return describe(t);
         }
@@ -23,7 +23,7 @@ public final class JvmHarness {
 
     public static String verifyManifest(String publicHex, byte[] sig, byte[] manifest) {
         try {
-            return "OK " + KorinNative.nativeVerifyManifest(publicHex, sig, manifest);
+            return "OK " + KorinNative.INSTANCE.nativeVerifyManifest(publicHex, sig, manifest);
         } catch (Throwable t) {
             return describe(t);
         }
@@ -31,7 +31,7 @@ public final class JvmHarness {
 
     public static String checkListFile(String sha256Hex, long size, byte[] bytes) {
         try {
-            KorinNative.nativeCheckListFile(sha256Hex, size, bytes);
+            KorinNative.INSTANCE.nativeCheckListFile(sha256Hex, size, bytes);
             return "OK";
         } catch (Throwable t) {
             return describe(t);
@@ -40,7 +40,7 @@ public final class JvmHarness {
 
     public static String forcePanic() {
         try {
-            KorinNative.nativeForcePanic();
+            KorinNative.INSTANCE.nativeForcePanic();
             return "OK";
         } catch (Throwable t) {
             return describe(t);
