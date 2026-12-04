@@ -95,7 +95,11 @@ Entrada: un hash hexadecimal de 64 caracteres por línea, o líneas CSV en las q
 ## Manifiesto firmado
 
 `manifest.json` describe las listas publicadas; `manifest.sig` son los 64 bytes crudos de una firma
-Ed25519 sobre **los bytes exactos** del JSON. El cliente verifica la firma antes de analizar el JSON.
+Ed25519 sobre el prefijo de contexto `EgtKorin manifest v1\0` (los 20 bytes ASCII
+`EgtKorin manifest v1` seguidos de un byte `0x00`, 21 bytes en total) concatenado con **los bytes
+exactos** del JSON. El prefijo separa dominios: una firma de la misma clave sobre cualquier otro
+artefacto nunca es una firma de manifiesto válida. El cliente verifica la firma antes de analizar
+el JSON.
 
 ```json
 {"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[

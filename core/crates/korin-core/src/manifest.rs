@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ed25519-signed list manifest.
 //!
-//! The signature covers the exact manifest bytes; the manifest is only parsed
-//! (and validated) after the signature has been verified.
+//! The signature covers [`MANIFEST_SIGNING_CONTEXT`] followed by the exact
+//! manifest bytes; the manifest is only parsed (and validated) after the
+//! signature has been verified.
 
 use ed25519_compact::{Error as EdError, KeyPair, Noise, PublicKey, Seed, Signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
+
+/// Domain-separation prefix: signatures cover `MANIFEST_SIGNING_CONTEXT ||
+/// manifest bytes`, so a signature the same key makes over any other artefact
+/// is never a valid manifest signature.
+pub const MANIFEST_SIGNING_CONTEXT: &[u8] = b"EgtKorin manifest v1\0";
 
 /// Signed manifest describing the published lists.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -135,7 +141,13 @@ pub fn generate_keypair() -> ([u8; 32], [u8; 32]) {
     out
 }
 
-/// Signs the exact manifest bytes with the key derived from `seed`, using
+/// The message actually signed: the context prefix, then the manifest bytes.
+fn signed_message(manifest_bytes: &[u8]) -> Vec<u8> {
+    [MANIFEST_SIGNING_CONTEXT, manifest_bytes].concat()
+}
+
+/// Signs [`MANIFEST_SIGNING_CONTEXT`] followed by the exact manifest bytes
+/// with the key derived from `seed`, using
 /// hedged (noise) signing, and verifies the result with the derived public
 /// key before returning it. Fails with [`ManifestError::BadKey`] for an
 /// all-zero seed.
@@ -144,14 +156,16 @@ pub fn sign_manifest(manifest_bytes: &[u8], seed: &[u8; 32]) -> Result<[u8; 64],
     let kp = KeyPair::try_from_seed(s);
     s.wipe_mut();
     let kp = kp.map_err(|_| ManifestError::BadKey)?;
-    let sig = kp.sk.sign(manifest_bytes, Some(Noise::generate()));
+    let msg = signed_message(manifest_bytes);
+    let sig = kp.sk.sign(&msg, Some(Noise::generate()));
     kp.pk
-        .verify(manifest_bytes, &sig)
+        .verify(&msg, &sig)
         .map_err(|_| ManifestError::BadSignature)?;
     Ok(*sig)
 }
 
-/// Verifies the signature over the exact bytes, then parses and validates.
+/// Verifies the signature over [`MANIFEST_SIGNING_CONTEXT`] followed by the
+/// exact bytes, then parses and validates.
 pub fn verify_manifest(
     manifest_bytes: &[u8],
     signature: &[u8],
@@ -159,7 +173,7 @@ pub fn verify_manifest(
 ) -> Result<Manifest, ManifestError> {
     let sig = Signature::from_slice(signature).map_err(|_| ManifestError::BadSignature)?;
     PublicKey::new(*public_key)
-        .verify(manifest_bytes, &sig)
+        .verify(signed_message(manifest_bytes), &sig)
         .map_err(|e| match e {
             EdError::InvalidPublicKey | EdError::WeakPublicKey => ManifestError::BadKey,
             _ => ManifestError::BadSignature,

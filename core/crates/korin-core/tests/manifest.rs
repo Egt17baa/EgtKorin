@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use korin_core::manifest::{
-    ListEntry, ListKind, Manifest, ManifestError, generate_keypair, sign_manifest,
-    validate_manifest_json, verify_manifest,
+    ListEntry, ListKind, MANIFEST_SIGNING_CONTEXT, Manifest, ManifestError, generate_keypair,
+    sign_manifest, validate_manifest_json, verify_manifest,
 };
 use sha2::{Digest, Sha256};
 
@@ -224,22 +224,51 @@ fn zero_seed_is_rejected_not_panic() {
     assert!(sign_manifest(b"m", &[0u8; 32]).is_err());
 }
 
+fn with_context(m: &[u8]) -> Vec<u8> {
+    [MANIFEST_SIGNING_CONTEXT, m].concat()
+}
+
 #[test]
 fn keypair_is_seed_only_and_signature_matches_derived_key() {
     let (pk, seed) = generate_keypair();
     let sig = sign_manifest(b"hello", &seed).unwrap();
     let key = ed25519_compact::PublicKey::new(pk);
     assert!(
-        key.verify(b"hello", &ed25519_compact::Signature::new(sig))
+        key.verify(with_context(b"hello"), &ed25519_compact::Signature::new(sig))
             .is_ok()
     );
     // A wrong seed gives a signature that does not verify under pk.
     let (_, other) = generate_keypair();
     let sig2 = sign_manifest(b"hello", &other).unwrap();
     assert!(
-        key.verify(b"hello", &ed25519_compact::Signature::new(sig2))
+        key.verify(with_context(b"hello"), &ed25519_compact::Signature::new(sig2))
             .is_err()
     );
+}
+
+#[test]
+fn signing_context_is_fixed() {
+    assert_eq!(MANIFEST_SIGNING_CONTEXT, b"EgtKorin manifest v1\0");
+}
+
+/// N6: a signature over the bare bytes (for example the same key signing
+/// another artefact that happens to parse as a manifest) is not a manifest
+/// signature, and a manifest signature does not cover the bare bytes.
+#[test]
+fn signature_is_domain_separated() {
+    let m = manifest(1, "ads", "ads.kfl", SHA);
+    let (pk, seed) = generate_keypair();
+    let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
+    let bare = kp.sk.sign(&m, None);
+    assert_eq!(
+        verify_manifest(&m, bare.as_ref(), &pk),
+        Err(ManifestError::BadSignature)
+    );
+    let ctx = kp.sk.sign(with_context(&m), None);
+    assert!(verify_manifest(&m, ctx.as_ref(), &pk).is_ok());
+    let sig = sign_manifest(&m, &seed).unwrap();
+    let key = ed25519_compact::PublicKey::new(pk);
+    assert!(key.verify(&m, &ed25519_compact::Signature::new(sig)).is_err());
 }
 
 fn entry(body: &[u8]) -> ListEntry {
