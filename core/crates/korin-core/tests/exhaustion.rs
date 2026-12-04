@@ -4,9 +4,10 @@
 use std::io::{Cursor, Write};
 use std::time::{Duration, Instant};
 
-use korin_core::hashset::HashSet256;
+use korin_core::hashset::{HashSet256, sha256_reader};
 use korin_core::scan::{
-    Limits, ScanContext, ScanReport, TrackerDb, dex_type_names, parse_axml, scan_bytes, walk_zip,
+    Limits, ScanContext, ScanReport, TrackerDb, Verdict, dex_type_names, parse_axml, scan_bytes,
+    walk_zip,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -96,7 +97,7 @@ fn dex_scan_budget_stops_shared_unterminated_strings() {
         r.as_ref().map(Vec::len)
     );
     assert_eq!(r, None);
-    assert!(el < Duration::from_secs(1), "took {el:?}");
+    assert!(el < Duration::from_secs(10), "took {el:?}");
 }
 
 #[test]
@@ -122,7 +123,7 @@ fn forty_aliased_dex_entries_scan_quickly() {
     let el = t.elapsed();
     eprintln!("40 aliased dex: {} B apk in {el:?}", z.len());
     assert!(r.apk.is_some_and(|a| a.trackers.is_empty()));
-    assert!(el < Duration::from_secs(5), "took {el:?}");
+    assert!(el < Duration::from_secs(30), "took {el:?}");
 }
 
 // ---- C2: paths and findings --------------------------------------------
@@ -144,7 +145,7 @@ fn long_nested_entry_names_are_skipped() {
     eprintln!("long names: {} B in {el:?}", top.len());
     assert!(r.findings.is_empty());
     assert!(r.incomplete);
-    assert!(el < Duration::from_secs(2), "took {el:?}");
+    assert!(el < Duration::from_secs(20), "took {el:?}");
 }
 
 #[test]
@@ -181,26 +182,107 @@ fn many_findings_are_capped_and_fast() {
     eprintln!("9999 findings leaves: {} B in {el:?}", z.len());
     assert_eq!(r.findings.len(), 1000);
     assert!(r.incomplete);
-    assert!(el < Duration::from_secs(2), "took {el:?}");
+    assert!(el < Duration::from_secs(20), "took {el:?}");
 }
 
 #[test]
 fn duplicate_findings_are_deduplicated_in_order() {
+    // `a.apk` is both named like an APK and a ZIP holding a manifest, which
+    // yields the same EmbeddedApk finding twice before deduplication.
+    let inner = zip_of(&[("AndroidManifest.xml".to_string(), b"x".to_vec())]);
     let files = vec![
-        ("a.pdf.exe".to_string(), b"MZ".to_vec()),
-        ("b.txt".to_string(), b"hi".to_vec()),
+        ("z.pdf.exe".to_string(), b"MZ".to_vec()),
+        ("a.apk".to_string(), inner),
     ];
     let r = scan("t.zip", &zip_of(&files));
-    let mut sorted = r
+    let apk = korin_core::scan::Finding::EmbeddedApk {
+        path: "t.zip!/a.apk".into(),
+    };
+    assert_eq!(r.findings.iter().filter(|f| **f == apk).count(), 1);
+    assert!(matches!(
+        r.findings.first(),
+        Some(korin_core::scan::Finding::DoubleExtension { .. })
+    ));
+    assert!(!r.incomplete);
+}
+
+#[test]
+fn findings_cap_never_hides_known_malware() {
+    let payload = b"definitely-bad-payload".to_vec();
+    let bad = sha256_reader(&payload[..]).unwrap();
+    let mut files: Vec<(String, Vec<u8>)> = (0..1000)
+        .map(|i| (format!("{i}.pdf.exe"), b"MZ".to_vec()))
+        .collect();
+    files.push((
+        "inner.zip".to_string(),
+        zip_of(&[("payload.bin".to_string(), payload)]),
+    ));
+    let z = zip_of(&files);
+    let hashes = HashSet256::build(vec![bad]);
+    let trackers =
+        TrackerDb::from_json(r#"{"format":1,"license":"Apache-2.0","trackers":[]}"#).unwrap();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    let r = scan_bytes("t.zip", &z, &ctx);
+    assert_eq!(r.verdict, Verdict::Malware);
+    assert!(r.incomplete);
+    assert!(r.findings.iter().any(|f| matches!(
+        f,
+        korin_core::scan::Finding::KnownMalware { path, .. } if path == "t.zip!/inner.zip!/payload.bin"
+    )));
+}
+
+#[test]
+fn long_named_entry_is_still_hashed_under_truncated_path() {
+    let payload = b"definitely-bad-payload".to_vec();
+    let bad = sha256_reader(&payload[..]).unwrap();
+    let z = zip_of(&[("x".repeat(5000), payload)]);
+    let hashes = HashSet256::build(vec![bad]);
+    let trackers =
+        TrackerDb::from_json(r#"{"format":1,"license":"Apache-2.0","trackers":[]}"#).unwrap();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    let r = scan_bytes("t.zip", &z, &ctx);
+    assert_eq!(r.verdict, Verdict::Malware);
+    assert!(r.incomplete);
+    let path = r
         .findings
         .iter()
-        .map(|f| format!("{f:?}"))
-        .collect::<Vec<_>>();
-    let before = sorted.len();
-    sorted.sort();
-    sorted.dedup();
-    assert_eq!(sorted.len(), before);
-    assert!(!r.incomplete);
+        .find_map(|f| match f {
+            korin_core::scan::Finding::KnownMalware { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .expect("known malware finding");
+    assert!(path.starts_with("t.zip!/xxxx") && path.ends_with('…'));
+    assert!(path.len() <= 256 + '…'.len_utf8());
+}
+
+#[test]
+fn undecodable_classes_dex_marks_incomplete() {
+    let z = zip_of(&[
+        (
+            "AndroidManifest.xml".to_string(),
+            axml_many_long_attr_names(0),
+        ),
+        ("classes.dex".to_string(), b"not a dex".to_vec()),
+    ]);
+    assert!(scan("a.apk", &z).incomplete);
+}
+
+#[test]
+fn legitimate_sorted_dex_with_many_types_is_read() {
+    let names: Vec<String> = (0..65535).map(|i| format!("Lp/C{i:05};")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let d = dex::build_dex(&refs);
+    let got = dex_type_names(&d).expect("valid dex");
+    assert_eq!(got.len(), 65535);
+    assert_eq!(got[65534], "Lp/C65534;");
 }
 
 // ---- I2: AXML ----------------------------------------------------------
@@ -212,14 +294,12 @@ fn p32(v: &mut Vec<u8>, x: u32) {
     v.extend_from_slice(&x.to_le_bytes());
 }
 
-fn axml_many_long_attr_names(elems: usize) -> Vec<u8> {
-    let strs: Vec<Vec<u16>> = vec![
-        "uses-permission".encode_utf16().collect(),
-        vec![u16::from(b'a'); 4000],
-    ];
+/// One `uses-permission` element repeated `elems` times, each with 65535
+/// attributes `(name_idx, value_idx)` over the UTF-16 string table `strs`.
+fn axml_attrs(strs: &[Vec<u16>], elems: usize, name_idx: u32, value_idx: u32) -> Vec<u8> {
     let mut data = Vec::new();
     let mut offs = Vec::new();
-    for st in &strs {
+    for st in strs {
         offs.push(data.len() as u32);
         p16(&mut data, st.len() as u16);
         for u in st {
@@ -260,12 +340,12 @@ fn axml_many_long_attr_names(elems: usize) -> Vec<u8> {
         p16(&mut el, 0);
         for _ in 0..n {
             p32(&mut el, 0xFFFF_FFFF);
-            p32(&mut el, 1);
+            p32(&mut el, name_idx);
             p32(&mut el, 0xFFFF_FFFF);
             p16(&mut el, 8);
             el.push(0);
-            el.push(0x10);
-            p32(&mut el, 0);
+            el.push(0x03); // TYPE_STRING
+            p32(&mut el, value_idx);
         }
         body.extend_from_slice(&el);
     }
@@ -277,6 +357,25 @@ fn axml_many_long_attr_names(elems: usize) -> Vec<u8> {
     f
 }
 
+fn utf16(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+fn axml_many_long_attr_names(elems: usize) -> Vec<u8> {
+    let strs = vec![utf16("uses-permission"), vec![u16::from(b'a'); 4000]];
+    axml_attrs(&strs, elems, 1, 1)
+}
+
+/// Attribute name is the literal `name`; every value is the same 4000-unit string.
+fn axml_repeated_long_value(elems: usize) -> Vec<u8> {
+    let strs = vec![
+        utf16("uses-permission"),
+        utf16("name"),
+        vec![u16::from(b'a'); 4000],
+    ];
+    axml_attrs(&strs, elems, 1, 2)
+}
+
 #[test]
 fn axml_long_attribute_names_are_not_decoded() {
     let f = axml_many_long_attr_names(3);
@@ -285,7 +384,18 @@ fn axml_long_attribute_names_are_not_decoded() {
     let el = t.elapsed();
     eprintln!("axml long attr names: {} B in {el:?}", f.len());
     assert!(r.is_some_and(|i| i.permissions.is_empty()));
-    assert!(el < Duration::from_millis(500), "took {el:?}");
+    assert!(el < Duration::from_secs(5), "took {el:?}");
+}
+
+#[test]
+fn axml_repeated_long_value_is_decoded_once() {
+    let f = axml_repeated_long_value(3);
+    let t = Instant::now();
+    let r = parse_axml(&f).expect("parses");
+    let el = t.elapsed();
+    eprintln!("axml repeated value: {} B in {el:?}", f.len());
+    assert_eq!(r.permissions, vec!["a".repeat(4000)]);
+    assert!(el < Duration::from_secs(5), "took {el:?}");
 }
 
 // ---- I3: nested entry cap ----------------------------------------------

@@ -4,7 +4,7 @@
 //! The input is attacker-controlled: every offset is bounds-checked and
 //! nothing is allocated from declared counts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 const RES_XML: u16 = 0x0003;
 const RES_STRING_POOL: u16 = 0x0001;
@@ -17,6 +17,11 @@ const ANDROID_NAME_RES_ID: u32 = 0x0101_0003;
 const ATTR_MIN_SIZE: usize = 20;
 /// Longest string (code units for UTF-16, bytes for UTF-8) that is decoded.
 const MAX_STR: usize = 4096;
+/// Budget for decoded attribute values per parse; each distinct value index
+/// is charged its decoded length plus `VALUE_COST`. Parsing stops, keeping
+/// what was found, when it is exhausted.
+const MAX_DECODED: usize = 4 * 1024 * 1024;
+const VALUE_COST: usize = 16;
 /// Maximum distinct permissions kept.
 const MAX_PERMISSIONS: usize = 1024;
 
@@ -152,7 +157,7 @@ impl<'a> StringPool<'a> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     Manifest,
     Permission,
@@ -175,6 +180,19 @@ fn res_id(map: Option<&[u8]>, name_idx: u32) -> Option<u32> {
     u32_at(map?, off)
 }
 
+/// Tracks value string indices already decoded and the decode budget spent.
+#[derive(Default)]
+struct Decoded {
+    seen: HashSet<(Kind, u32)>,
+    spent: usize,
+}
+
+impl Decoded {
+    fn exhausted(&self) -> bool {
+        self.spent > MAX_DECODED
+    }
+}
+
 fn handle_start(
     chunk: &[u8],
     header_size: usize,
@@ -182,6 +200,7 @@ fn handle_start(
     res_map: Option<&[u8]>,
     info: &mut ManifestInfo,
     perms: &mut BTreeSet<String>,
+    dec: &mut Decoded,
 ) -> Option<()> {
     let ext = header_size;
     let kind = element_kind(pool, u32_at(chunk, ext.checked_add(4)?)?)?;
@@ -220,9 +239,18 @@ fn handle_start(
         } else {
             continue;
         };
+        if dec.exhausted() {
+            return None;
+        }
+        // A repeated value index yields the same string: skip it undecoded.
+        if !dec.seen.insert((kind, value_idx)) {
+            continue;
+        }
+        dec.spent = dec.spent.saturating_add(VALUE_COST);
         let Some(value) = pool.get(value_idx) else {
             continue;
         };
+        dec.spent = dec.spent.saturating_add(value.len());
         match kind {
             Kind::Manifest => {
                 if info.package.is_none() {
@@ -256,6 +284,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     let mut perms = BTreeSet::new();
     let mut pool: Option<StringPool<'_>> = None;
     let mut res_map: Option<&[u8]> = None;
+    let mut dec = Decoded::default();
     let mut pos = file_header;
     let mut clean = true;
 
@@ -281,6 +310,9 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             clean = false;
             break;
         }
+        if dec.exhausted() {
+            break; // stop collecting, keep what was found
+        }
         match ty {
             RES_STRING_POOL => {
                 if pool.is_none() {
@@ -290,7 +322,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             RES_XML_RESOURCE_MAP => res_map = chunk.get(hs..),
             RES_XML_START_ELEMENT if hs >= 16 => {
                 if let Some(p) = pool.as_ref() {
-                    let _ = handle_start(chunk, hs, p, res_map, &mut info, &mut perms);
+                    let _ = handle_start(chunk, hs, p, res_map, &mut info, &mut perms, &mut dec);
                 }
             }
             _ => {}
@@ -303,4 +335,109 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
         return None;
     }
     Some(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Builds a string-pool chunk from pre-encoded string records.
+    fn pool_chunk(utf8: bool, records: &[Vec<u8>]) -> Vec<u8> {
+        let strings_start = 28 + 4 * records.len();
+        let mut data = Vec::new();
+        let mut offs = Vec::new();
+        for r in records {
+            offs.push(data.len() as u32);
+            data.extend_from_slice(r);
+        }
+        let mut c = Vec::new();
+        c.extend_from_slice(&1u16.to_le_bytes());
+        c.extend_from_slice(&28u16.to_le_bytes());
+        c.extend_from_slice(&((strings_start + data.len()) as u32).to_le_bytes());
+        c.extend_from_slice(&(records.len() as u32).to_le_bytes());
+        c.extend_from_slice(&0u32.to_le_bytes());
+        c.extend_from_slice(&(if utf8 { UTF8_FLAG } else { 0 }).to_le_bytes());
+        c.extend_from_slice(&(strings_start as u32).to_le_bytes());
+        c.extend_from_slice(&0u32.to_le_bytes());
+        for o in offs {
+            c.extend_from_slice(&o.to_le_bytes());
+        }
+        c.extend_from_slice(&data);
+        c
+    }
+
+    fn utf8_rec(s: &str, long_form: bool) -> Vec<u8> {
+        let n = s.len();
+        let mut r = Vec::new();
+        for _ in 0..2 {
+            // char count, then byte count
+            if long_form {
+                r.push(0x80 | (n >> 8) as u8);
+            }
+            r.push((n & 0xff) as u8);
+        }
+        r.extend_from_slice(s.as_bytes());
+        r.push(0);
+        r
+    }
+
+    fn utf16_rec(units: &[u16], long_form: bool) -> Vec<u8> {
+        let mut r = Vec::new();
+        if long_form {
+            r.extend_from_slice(&(0x8000u16 | (units.len() >> 16) as u16).to_le_bytes());
+            r.extend_from_slice(&(units.len() as u16).to_le_bytes());
+        } else {
+            r.extend_from_slice(&(units.len() as u16).to_le_bytes());
+        }
+        for u in units {
+            r.extend_from_slice(&u.to_le_bytes());
+        }
+        r.extend_from_slice(&0u16.to_le_bytes());
+        r
+    }
+
+    #[test]
+    fn eq_ascii_utf8() {
+        for long_form in [false, true] {
+            let chunk = pool_chunk(
+                true,
+                &[
+                    utf8_rec("name", long_form),
+                    utf8_rec("names", long_form),
+                    utf8_rec("héllo", long_form),
+                ],
+            );
+            let pool = StringPool::parse(&chunk, 28).unwrap();
+            assert!(pool.eq_ascii(0, b"name"));
+            assert!(!pool.eq_ascii(1, b"name"));
+            assert!(!pool.eq_ascii(2, b"hello"));
+            assert!(!pool.eq_ascii(0, b"nam"));
+            assert!(!pool.eq_ascii(9, b"name"));
+            assert_eq!(pool.get(0).as_deref(), Some("name"));
+        }
+    }
+
+    #[test]
+    fn eq_ascii_utf16_short_and_0x8000_prefix() {
+        let name: Vec<u16> = "name".encode_utf16().collect();
+        let wide: Vec<u16> = vec![u16::from(b'n') | 0x0100, 97, 109, 101];
+        for long_form in [false, true] {
+            let chunk = pool_chunk(
+                false,
+                &[
+                    utf16_rec(&name, long_form),
+                    utf16_rec(&wide, long_form),
+                    utf16_rec(&name[..3], long_form),
+                ],
+            );
+            let pool = StringPool::parse(&chunk, 28).unwrap();
+            assert!(pool.eq_ascii(0, b"name"), "long_form={long_form}");
+            // A unit with a non-zero high byte never matches an ASCII byte.
+            assert!(!pool.eq_ascii(1, b"name"));
+            assert!(!pool.eq_ascii(2, b"name"));
+            assert!(pool.eq_ascii(2, b"nam"));
+            assert!(!pool.eq_ascii(7, b"name"));
+            assert_eq!(pool.get(0).as_deref(), Some("name"));
+        }
+    }
 }

@@ -151,24 +151,33 @@ fn is_classes_dex(path: &str, name: &str) -> bool {
 }
 
 /// Findings in first-seen order, deduplicated in O(1) and capped.
+///
+/// `KnownMalware` has its own cap so that a flood of lesser findings can
+/// never hide a malware verdict.
 #[derive(Default)]
 struct Findings {
     list: Vec<Finding>,
     seen: HashSet<Finding>,
+    malware: usize,
     capped: bool,
 }
 
 impl Findings {
     fn push(&mut self, f: Finding) {
-        if self.seen.contains(&f) {
-            return;
-        }
-        if self.list.len() >= MAX_FINDINGS {
+        let is_malware = matches!(f, Finding::KnownMalware { .. });
+        let (count, cap) = if is_malware {
+            (self.malware, MAX_FINDINGS)
+        } else {
+            (self.list.len() - self.malware, MAX_FINDINGS)
+        };
+        if count < cap {
+            if self.seen.insert(f.clone()) {
+                self.malware += usize::from(is_malware);
+                self.list.push(f);
+            }
+        } else if !self.seen.contains(&f) {
             self.capped = true;
-            return;
         }
-        self.seen.insert(f.clone());
-        self.list.push(f);
     }
 }
 
@@ -236,6 +245,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
         let manifest_path = format!("{name}!/AndroidManifest.xml");
         let mut manifest: Option<Vec<u8>> = None;
         let mut manifest_seen = 0usize;
+        let mut dex_failed = false;
         let mut tracker_ids: BTreeSet<String> = BTreeSet::new();
         // Entry indices (visit order equals `walk.entries` order).
         let mut next = 0usize;
@@ -273,22 +283,33 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                     // Copy only the first; duplicates are never parsed.
                     manifest = (manifest_seen == 1).then(|| content.to_vec());
                 }
-                if is_classes_dex(&e.path, name)
-                    && let Some(names) = dex_type_names(content)
-                {
-                    // Detect now so only one DEX's descriptors are alive at a time.
-                    tracker_ids.extend(ctx.trackers.detect(&names));
+                if is_classes_dex(&e.path, name) {
+                    if let Some(names) = dex_type_names(content) {
+                        // Detect now so only one DEX's descriptors are alive at a time.
+                        tracker_ids.extend(ctx.trackers.detect(&names));
+                    } else {
+                        dex_failed = true;
+                    }
                 }
             },
         );
-        incomplete = walk.incomplete;
+        incomplete = walk.incomplete || dex_failed;
+        // Entries whose names were too long to record are still hashed.
+        for e in &walk.unrecorded {
+            if ctx.hashes.contains(&e.sha256) {
+                findings.push(Finding::KnownMalware {
+                    path: e.path.clone(),
+                    sha256: hex::encode(e.sha256),
+                });
+            }
+        }
         let entries = &walk.entries;
         let path_of = |i: usize| entries.get(i).map_or("", |e| e.path.as_str());
         let is_apk = manifest_seen > 0;
 
         for (i, hit) in hits {
-            if findings.capped {
-                break; // nothing new can be kept; avoid building dropped paths
+            if findings.capped && !matches!(hit, Hit::KnownMalware(_)) {
+                continue; // nothing new can be kept; avoid building dropped paths
             }
             findings.push(finding_at(path_of(i), hit));
         }

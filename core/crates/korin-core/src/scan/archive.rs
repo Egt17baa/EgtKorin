@@ -68,6 +68,10 @@ pub struct Walk {
     /// keeps only one of them, and Android may pick another, so callers must
     /// not trust name-based lookups (for example the manifest).
     pub top_level_duplicates: bool,
+    /// Entries skipped because their name or path was too long. They are
+    /// hashed (so known-malware lookups still work) but never visited or
+    /// recursed into; `path` is truncated for display and `head` is empty.
+    pub unrecorded: Vec<Entry>,
 }
 
 struct State<'a> {
@@ -93,6 +97,26 @@ pub fn walk_zip(
     };
     walk_level(bytes, name, 1, &mut st, visit);
     st.walk
+}
+
+/// Longest prefix of `s` that fits in `n` bytes on a char boundary.
+fn truncate_str(s: &str, n: usize) -> &str {
+    let mut end = n.min(s.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// First 256 bytes of `prefix!/name` followed by an ellipsis.
+fn display_path(prefix: &str, name: &str) -> String {
+    let mut d = String::with_capacity(264);
+    for part in [prefix, "!/", name] {
+        let room = 256 - d.len();
+        d.push_str(truncate_str(part, room));
+    }
+    d.push('…');
+    d
 }
 
 fn walk_level(
@@ -127,7 +151,8 @@ fn walk_level(
         if file.is_dir() {
             continue;
         }
-        if st.walk.entries.len() as u64 >= u64::from(st.limits.max_entries) {
+        let recorded = st.walk.entries.len() + st.walk.unrecorded.len();
+        if recorded as u64 >= u64::from(st.limits.max_entries) {
             st.walk.incomplete = true;
             st.stop = true;
             return;
@@ -136,17 +161,17 @@ fn walk_level(
             st.walk.incomplete = true;
             continue;
         };
-        if entry_name.len() > MAX_NAME
+        let too_long = entry_name.len() > MAX_NAME
             || prefix
                 .len()
                 .saturating_add(2)
                 .saturating_add(entry_name.len())
-                > MAX_PATH
-        {
-            st.walk.incomplete = true;
-            continue;
-        }
-        let path = format!("{prefix}!/{entry_name}");
+                > MAX_PATH;
+        let path = if too_long {
+            display_path(prefix, &entry_name)
+        } else {
+            format!("{prefix}!/{entry_name}")
+        };
         let remaining = st
             .limits
             .max_total_uncompressed
@@ -190,6 +215,16 @@ fn walk_level(
             st.walk.incomplete = true;
             continue;
         };
+        if too_long {
+            st.walk.incomplete = true;
+            st.walk.unrecorded.push(Entry {
+                path,
+                size: data.len() as u64,
+                sha256,
+                head: Vec::new(),
+            });
+            continue;
+        }
         let entry = Entry {
             path,
             size: data.len() as u64,
