@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::cell::{Cell, RefCell};
 
-use korin_core::dns::{BlockMode, Category, Decision, DnsEngine, Upstream};
+use korin_core::dns::{
+    BlockMode, Category, Decision, DnsEngine, Outcome, ReplyCtx, Upstream, parse_query,
+    servfail_ctx, servfail_response, wrap_upstream, wrap_upstream_ctx,
+};
 use korin_core::filter::{DomainSet, MatchKind};
 
 #[path = "support/dns.rs"]
@@ -355,4 +358,155 @@ fn hosts_entry_does_not_block_tenants() {
 fn engine_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<DnsEngine>();
+}
+
+#[test]
+fn decide_blocked_is_a_local_reply() {
+    let mut e = engine();
+    e.set_list(Category::Ads, set(&["ads.example.com"]));
+    let pkt = build_query_v4("ads.example.com", 1);
+    match e.decide_packet(&pkt) {
+        Outcome::Reply {
+            packet,
+            decision,
+            domain,
+        } => {
+            assert_eq!(decision, Decision::Blocked(Category::Ads));
+            assert_eq!(domain.as_deref(), Some("ads.example.com"));
+            assert_eq!(packet, e.handle(&pkt, &Fake::ok()).response.unwrap());
+        }
+        other => panic!("expected Reply, got {other:?}"),
+    }
+}
+
+#[test]
+fn decide_allowed_is_forward_without_io() {
+    let mut e = engine();
+    e.set_allowlist(vec!["ok.com".to_string()]);
+    for (name, want) in [
+        ("clean.example.org", Decision::Allowed),
+        ("x.ok.com", Decision::AllowedByUser),
+    ] {
+        let pkt = build_query_v4(name, 1);
+        match e.decide_packet(&pkt) {
+            Outcome::Forward { query, decision } => {
+                assert_eq!(decision, want);
+                assert_eq!(query.name(), name);
+                assert_eq!(query.dns(), &pkt[28..]);
+            }
+            other => panic!("expected Forward, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn decide_unparsable_drops() {
+    let e = engine();
+    let good = build_query_v4("a.example.com", 1);
+    let mut wrong_port = good.clone();
+    wrong_port[22..24].copy_from_slice(&80u16.to_be_bytes());
+    let mut response = good.clone();
+    response[28 + 2] |= 0x80; // QR=1: never answer a response
+    let mut short_udp = good.clone();
+    short_udp[24..26].copy_from_slice(&19u16.to_be_bytes()); // no room for a DNS header
+    for p in [
+        &[1u8, 2, 3][..],
+        &[],
+        &wrong_port,
+        &response,
+        &short_udp,
+        &good[..30],
+    ] {
+        assert!(matches!(e.decide_packet(p), Outcome::Drop), "{p:?}");
+    }
+}
+
+/// Well-formed IP/UDP/DNS headers whose question is rejected.
+fn rejected_questions() -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for build in [build_query_v4, build_query_v6] {
+        let off = if build("a.b", 1)[0] >> 4 == 4 { 28 } else { 48 };
+        out.push(build("", 1)); // root name
+        let mut p = build("a.example.com", 1);
+        p[off + 13] = b'*'; // character outside the hostname set
+        out.push(p);
+        let mut p = build("a.example.com", 1);
+        p[off + 5] = 2; // QDCOUNT 2
+        out.push(p);
+        let mut p = build("a.example.com", 1);
+        p[off + 5] = 0; // QDCOUNT 0
+        out.push(p);
+        let mut p = build("a.example.com", 1);
+        p[off + 2] |= 0x08; // opcode 1
+        out.push(p);
+        let mut p = build("a.example.com", 1);
+        p[off + 12] = 0xC0; // compression pointer
+        out.push(p);
+        out.push(build(&vec!["a".repeat(60); 5].join("."), 1)); // name over 255 bytes
+    }
+    out
+}
+
+#[test]
+fn rejected_question_is_refused_not_dropped() {
+    let e = engine();
+    for pkt in rejected_questions() {
+        match e.decide_packet(&pkt) {
+            Outcome::Reply {
+                packet,
+                decision,
+                domain,
+            } => {
+                assert_eq!(decision, Decision::Invalid);
+                assert_eq!(domain, None);
+                assert_eq!(rcode(&packet), 5, "REFUSED");
+            }
+            other => panic!("expected REFUSED, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn handle_answers_rejected_question_with_refused() {
+    let e = engine();
+    let up = Fake::ok();
+    for pkt in rejected_questions() {
+        let r = e.handle(&pkt, &up);
+        assert_eq!(r.decision, Decision::Invalid);
+        assert_eq!(r.domain, None);
+        assert_eq!(rcode(&r.response.expect("REFUSED reply")), 5);
+    }
+    assert_eq!(up.calls.get(), 0);
+}
+
+#[test]
+fn owned_reply_ctx_matches_borrowed_path() {
+    for build in [build_query_v4, build_query_v6] {
+        let pkt = build("clean.example.org", 1);
+        let q = parse_query(&pkt).unwrap();
+        let reply = Fake::ok().query(q.dns()).unwrap();
+        let (sf, wrapped) = (servfail_response(&q), wrap_upstream(&q, &reply));
+        let ctx: ReplyCtx = q.reply_ctx();
+        drop(q);
+        drop(pkt); // the context owns everything it needs
+        assert_eq!(ctx.id(), 0x1234);
+        assert_eq!(ctx.src_port(), 40000);
+        assert_eq!(ctx.dst_port(), 53);
+        assert_eq!(servfail_ctx(&ctx), sf);
+        assert_eq!(wrap_upstream_ctx(&ctx, &reply), wrapped);
+        assert!(wrapped.is_some());
+    }
+}
+
+#[test]
+fn reply_ctx_can_cross_threads() {
+    fn assert_owned<T: Send + Sync + 'static>() {}
+    assert_owned::<ReplyCtx>();
+    let ctx = parse_query(&build_query_v4("a.example.com", 1))
+        .unwrap()
+        .reply_ctx();
+    let sf = std::thread::spawn(move || servfail_ctx(&ctx))
+        .join()
+        .unwrap();
+    assert_eq!(rcode(&sf.unwrap()), 2);
 }

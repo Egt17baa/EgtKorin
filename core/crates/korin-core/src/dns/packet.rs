@@ -107,8 +107,101 @@ fn be16(b: &[u8], off: usize) -> Option<u16> {
     Some(u16::from_be_bytes([*b.get(off)?, *b.get(off + 1)?]))
 }
 
+/// Owned reply context of a query, for answering it after the packet buffer is gone (for example
+/// when the upstream reply arrives asynchronously). Holds the address pair, ports, DNS ID and
+/// flags, and the raw question section (at most 259 bytes).
+///
+/// Build it with [`DnsQuery::reply_ctx`]; answer with
+/// [`wrap_upstream_ctx`](super::response::wrap_upstream_ctx) or
+/// [`servfail_ctx`](super::response::servfail_ctx). A pending-query map can key on
+/// `(ip(), src_port(), id())`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ReplyCtx {
+    hdr: Header,
+    question: Box<[u8]>,
+}
+
+impl ReplyCtx {
+    /// Source and destination addresses of the original query.
+    pub fn ip(&self) -> &IpAddrPair {
+        &self.hdr.ip
+    }
+
+    /// UDP source port of the original query.
+    pub fn src_port(&self) -> u16 {
+        self.hdr.src_port
+    }
+
+    /// UDP destination port of the original query.
+    pub fn dst_port(&self) -> u16 {
+        self.hdr.dst_port
+    }
+
+    /// DNS transaction ID of the original query.
+    pub fn id(&self) -> u16 {
+        self.hdr.id
+    }
+
+    /// Raw question section of the original query.
+    pub fn question(&self) -> &[u8] {
+        &self.question
+    }
+
+    pub(crate) fn header(&self) -> &Header {
+        &self.hdr
+    }
+}
+
+impl DnsQuery<'_> {
+    /// Copies what is needed to answer this query into an owned, `'static` context.
+    pub fn reply_ctx(&self) -> ReplyCtx {
+        ReplyCtx {
+            hdr: self.hdr.clone(),
+            question: self.question.into(),
+        }
+    }
+}
+
+/// Result of the staged parse of one packet.
+pub(crate) enum Parsed<'a> {
+    /// A valid query.
+    Query(DnsQuery<'a>),
+    /// IP/UDP and the DNS header parsed (a query to port 53), but the question was rejected: the
+    /// client is answered with REFUSED instead of being left to time out.
+    Rejected(Header),
+    /// Not an IP/UDP DNS query that can be answered: dropped without a reply.
+    Unparsable,
+}
+
 /// Parses `packet` as an IPv4 or IPv6 UDP DNS query to port 53.
 pub fn parse_query(packet: &[u8]) -> Option<DnsQuery<'_>> {
+    match parse_packet(packet) {
+        Parsed::Query(q) => Some(q),
+        Parsed::Rejected(_) | Parsed::Unparsable => None,
+    }
+}
+
+/// Staged parse: IP/UDP and DNS header first, then the question.
+pub(crate) fn parse_packet(packet: &[u8]) -> Parsed<'_> {
+    let Some((hdr, dns)) = parse_header(packet) else {
+        return Parsed::Unparsable;
+    };
+    match parse_question(dns, hdr.flags) {
+        Some((name, qtype, qclass, question)) => Parsed::Query(DnsQuery {
+            hdr,
+            dns,
+            question,
+            name,
+            qtype,
+            qclass,
+        }),
+        None => Parsed::Rejected(hdr),
+    }
+}
+
+/// IP and UDP headers to port 53 with room for a DNS header whose QR bit is 0. Returns the reply
+/// header context and the DNS payload.
+fn parse_header(packet: &[u8]) -> Option<(Header, &[u8])> {
     let (ip, udp) = match packet.first()? >> 4 {
         4 => parse_v4(packet)?,
         6 => parse_v6(packet)?,
@@ -124,32 +217,33 @@ pub fn parse_query(packet: &[u8]) -> Option<DnsQuery<'_>> {
         return None;
     }
     let dns = udp.get(UDP_HEADER..udp_len)?;
-
     let id = be16(dns, 0)?;
     let flags = be16(dns, 2)?;
-    // QR (bit 15) and opcode (bits 14..11) must be zero.
-    if flags & 0xF800 != 0 || be16(dns, 4)? != 1 {
+    // QR (bit 15) set: a response, never answered.
+    if flags & 0x8000 != 0 {
         return None;
     }
-    let (name, mut pos) = parse_name(dns, DNS_HEADER)?;
+    let hdr = Header {
+        ip,
+        src_port,
+        dst_port,
+        id,
+        flags,
+    };
+    Some((hdr, dns))
+}
+
+/// Opcode 0, exactly one question, a valid name, QTYPE and QCLASS. Returns the normalised name,
+/// QTYPE, QCLASS and the raw question section.
+fn parse_question(dns: &[u8], flags: u16) -> Option<(String, u16, u16, &[u8])> {
+    // Opcode (bits 14..11) must be QUERY.
+    if flags & 0x7800 != 0 || be16(dns, 4)? != 1 {
+        return None;
+    }
+    let (name, pos) = parse_name(dns, DNS_HEADER)?;
     let qtype = be16(dns, pos)?;
-    pos += 2;
-    let qclass = be16(dns, pos)?;
-    pos += 2;
-    Some(DnsQuery {
-        hdr: Header {
-            ip,
-            src_port,
-            dst_port,
-            id,
-            flags,
-        },
-        dns,
-        question: dns.get(DNS_HEADER..pos)?,
-        name,
-        qtype,
-        qclass,
-    })
+    let qclass = be16(dns, pos + 2)?;
+    Some((name, qtype, qclass, dns.get(DNS_HEADER..pos + 4)?))
 }
 
 fn parse_v4(p: &[u8]) -> Option<(IpAddrPair, &[u8])> {

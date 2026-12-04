@@ -9,8 +9,10 @@
 
 use std::collections::HashSet;
 
-use crate::dns::packet::parse_query;
-use crate::dns::response::{BlockMode, block_response, servfail_response, wrap_upstream};
+use crate::dns::packet::{DnsQuery, Parsed, parse_packet};
+use crate::dns::response::{
+    BlockMode, block_response, refused_response, servfail_response, wrap_upstream,
+};
 use crate::domain::{name_and_parents, normalize};
 use crate::filter::DomainSet;
 
@@ -40,19 +42,47 @@ fn idx(cat: Category) -> usize {
     }
 }
 
-/// Resolver used for non-blocked queries.
+/// Synchronous resolver used by [`DnsEngine::handle`] for non-blocked queries.
+///
+/// For non-blocking forwarding use [`DnsEngine::decide_packet`] and send
+/// [`DnsQuery::dns`] yourself. An implementation shared between threads must also be
+/// `Send + Sync`; the trait does not require it so that single-threaded callers and tests may
+/// use interior mutability.
 pub trait Upstream {
     /// Sends the full DNS payload; `None` means timeout or error.
     fn query(&self, dns: &[u8]) -> Option<Vec<u8>>;
 }
 
 /// Outcome of handling one packet.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Blocked(Category),
     Allowed,
     AllowedByUser,
     Invalid,
+}
+
+/// What to do with one packet, decided without any I/O by [`DnsEngine::decide_packet`].
+#[derive(Debug)]
+pub enum Outcome<'a> {
+    /// Write `packet` back into the TUN device: a block reply, or REFUSED for a query whose
+    /// question was rejected (`decision` is then [`Decision::Invalid`] and `domain` is `None`).
+    Reply {
+        packet: Vec<u8>,
+        decision: Decision,
+        domain: Option<String>,
+    },
+    /// Send [`DnsQuery::dns`] to the upstream resolver, then answer with
+    /// [`wrap_upstream`](crate::dns::wrap_upstream) (or, after
+    /// [`DnsQuery::reply_ctx`], [`wrap_upstream_ctx`](crate::dns::wrap_upstream_ctx)); on timeout or
+    /// error answer with [`servfail_response`] / [`servfail_ctx`](crate::dns::servfail_ctx).
+    /// `decision` is [`Decision::Allowed`] or [`Decision::AllowedByUser`].
+    Forward {
+        query: DnsQuery<'a>,
+        decision: Decision,
+    },
+    /// Not an IP/UDP DNS query that can be answered: drop it without a reply.
+    Drop,
 }
 
 /// Result of [`DnsEngine::handle`].
@@ -139,29 +169,74 @@ impl DnsEngine {
         }
     }
 
-    /// Handles one raw IP packet carrying a DNS query.
+    /// Decides what to do with one raw IP packet, without any I/O.
+    ///
+    /// Unparsable IP/UDP, non-53 ports and DNS responses are dropped. A query whose IP/UDP and
+    /// DNS headers parse but whose question is rejected (opcode not QUERY, QDCOUNT not 1, invalid
+    /// name) is answered with REFUSED. A blocked name is answered locally; anything else is
+    /// forwarded by the caller.
+    pub fn decide_packet<'a>(&self, packet: &'a [u8]) -> Outcome<'a> {
+        let q = match parse_packet(packet) {
+            Parsed::Query(q) => q,
+            Parsed::Rejected(hdr) => {
+                return match refused_response(&hdr) {
+                    Some(packet) => Outcome::Reply {
+                        packet,
+                        decision: Decision::Invalid,
+                        domain: None,
+                    },
+                    None => Outcome::Drop,
+                };
+            }
+            Parsed::Unparsable => return Outcome::Drop,
+        };
+        // `parse_packet` yields a normalised name, so it is matched without re-normalising.
+        debug_assert_eq!(normalize(q.name()).as_deref(), Some(q.name()));
+        let decision = self.decide(q.name());
+        if !matches!(decision, Decision::Blocked(_)) {
+            return Outcome::Forward { query: q, decision };
+        }
+        match block_response(&q, self.mode).or_else(|| servfail_response(&q)) {
+            Some(packet) => Outcome::Reply {
+                packet,
+                decision,
+                domain: Some(q.into_name()),
+            },
+            None => Outcome::Drop,
+        }
+    }
+
+    /// Handles one raw IP packet carrying a DNS query, forwarding allowed queries synchronously
+    /// through `upstream`. Convenience wrapper over [`DnsEngine::decide_packet`]; on the TUN
+    /// reader thread prefer `decide_packet` with asynchronous forwarding, so one slow upstream
+    /// does not stall every other query.
     pub fn handle(&self, packet: &[u8], upstream: &dyn Upstream) -> HandleResult {
-        let Some(q) = parse_query(packet) else {
-            return HandleResult {
+        match self.decide_packet(packet) {
+            Outcome::Reply {
+                packet,
+                decision,
+                domain,
+            } => HandleResult {
+                response: Some(packet),
+                decision,
+                domain,
+            },
+            Outcome::Forward { query, decision } => {
+                let response = upstream
+                    .query(query.dns())
+                    .and_then(|reply| wrap_upstream(&query, &reply))
+                    .or_else(|| servfail_response(&query));
+                HandleResult {
+                    response,
+                    decision,
+                    domain: Some(query.into_name()),
+                }
+            }
+            Outcome::Drop => HandleResult {
                 response: None,
                 decision: Decision::Invalid,
                 domain: None,
-            };
-        };
-        // `parse_query` yields a normalised name, so it is matched without re-normalising.
-        debug_assert_eq!(normalize(q.name()).as_deref(), Some(q.name()));
-        let decision = self.decide(q.name());
-        let response = match decision {
-            Decision::Blocked(_) => block_response(&q, self.mode),
-            _ => upstream
-                .query(q.dns())
-                .and_then(|reply| wrap_upstream(&q, &reply)),
-        }
-        .or_else(|| servfail_response(&q));
-        HandleResult {
-            response,
-            decision,
-            domain: Some(q.into_name()),
+            },
         }
     }
 }

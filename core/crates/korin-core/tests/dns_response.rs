@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use korin_core::dns::{
-    BlockMode, IpAddrPair, block_response, ipv4_checksum, parse_query, servfail_response,
-    udp_checksum, wrap_upstream,
+    BlockMode, DnsEngine, IpAddrPair, Outcome, block_response, ipv4_checksum, parse_query,
+    servfail_response, udp_checksum, wrap_upstream,
 };
 
 #[path = "support/dns.rs"]
@@ -305,6 +305,33 @@ fn replies_are_built_in_one_exact_allocation() {
             wrap_upstream(&q, &upstream_reply(0x1234, 21)).unwrap(),
         ] {
             assert_eq!(out.capacity(), out.len());
+        }
+    }
+}
+
+#[test]
+fn refused_reply_format_v4_v6() {
+    let e = DnsEngine::new(BlockMode::NullIp);
+    for build in [build_query_v4, build_query_v6] {
+        let mut pkt = build("a.example.com", 1);
+        let off = if pkt[0] >> 4 == 4 { 28 } else { 48 };
+        pkt[off + 2] |= 0x08; // opcode 1 (IQUERY), RD stays set
+        pkt[off + 3] |= 0x10; // CD
+        let Outcome::Reply { packet, .. } = e.decide_packet(&pkt) else {
+            panic!("expected a reply");
+        };
+        let r = parse(&packet); // verifies lengths and checksums
+        check_swapped(&r, &pkt);
+        assert_eq!(r.dns.len(), 12, "no question section");
+        assert_eq!(be16(&r.dns, 0), 0x1234);
+        let f = flags(&r.dns);
+        assert_eq!(f & 0x8000, 0x8000, "QR");
+        assert_eq!(f & 0x7800, 0x0800, "opcode echoed");
+        assert_eq!(f & 0x0100, 0x0100, "RD echoed");
+        assert_eq!(f & 0x0010, 0x0010, "CD echoed");
+        assert_eq!(f & 0x000F, 5, "REFUSED");
+        for count in [4, 6, 8, 10] {
+            assert_eq!(be16(&r.dns, count), 0);
         }
     }
 }

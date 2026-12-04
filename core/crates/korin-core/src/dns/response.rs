@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Builders for IP+UDP DNS replies written back into the TUN device.
 
-use super::packet::{DnsQuery, Header, IpAddrPair};
+use super::packet::{DnsQuery, Header, IpAddrPair, ReplyCtx};
 
 const DNS_HEADER: usize = 12;
 const UDP_HEADER: usize = 8;
@@ -9,6 +9,7 @@ const IPV4_HEADER: usize = 20;
 const IPV6_HEADER: usize = 40;
 const RCODE_SERVFAIL: u8 = 2;
 const RCODE_NXDOMAIN: u8 = 3;
+const RCODE_REFUSED: u8 = 5;
 const TYPE_A: u16 = 1;
 const TYPE_AAAA: u16 = 28;
 const ANSWER_TTL: u32 = 300;
@@ -174,11 +175,30 @@ pub fn servfail_response(q: &DnsQuery) -> Option<Vec<u8>> {
     local_reply(q.header(), q.question(), RCODE_SERVFAIL, None)
 }
 
+/// [`servfail_response`] for an owned [`ReplyCtx`] (upstream timeout or error).
+pub fn servfail_ctx(ctx: &ReplyCtx) -> Option<Vec<u8>> {
+    local_reply(ctx.header(), ctx.question(), RCODE_SERVFAIL, None)
+}
+
+/// REFUSED reply (RCODE 5) with no question section, for a query whose header parsed but whose
+/// question was rejected.
+pub(crate) fn refused_response(hdr: &Header) -> Option<Vec<u8>> {
+    local_reply(hdr, &[], RCODE_REFUSED, None)
+}
+
 /// Wraps an upstream DNS reply into an IP+UDP packet back to the client.
 /// `None` if the reply is shorter than a DNS header, its ID differs from the
 /// query's, or it does not fit the IP/UDP length fields.
 pub fn wrap_upstream(q: &DnsQuery, dns_reply: &[u8]) -> Option<Vec<u8>> {
-    let hdr = q.header();
+    wrap(q.header(), dns_reply)
+}
+
+/// [`wrap_upstream`] for an owned [`ReplyCtx`].
+pub fn wrap_upstream_ctx(ctx: &ReplyCtx, dns_reply: &[u8]) -> Option<Vec<u8>> {
+    wrap(ctx.header(), dns_reply)
+}
+
+fn wrap(hdr: &Header, dns_reply: &[u8]) -> Option<Vec<u8>> {
     if dns_reply.len() < DNS_HEADER || dns_reply.get(..2)? != hdr.id.to_be_bytes() {
         return None;
     }
