@@ -70,7 +70,12 @@ permisos que Play restringe y obliga a no incluir nada propietario.
     BSD-2/3, ISC, Zlib, 0BSD y Unicode-3.0 (permisivas sin copyleft), con
     atribución en `NOTICE`. Ninguna otra sin aprobación del usuario.
   - **Datos (listas y bases)**: solo MIT, Apache-2.0, CC0 o dominio
-    público, o datos creados por el proyecto (Apache-2.0).
+    público, o datos creados por el proyecto (Apache-2.0). **Excepción
+    nominativa** (decisión del usuario, 2026-12-04): la licencia propia de la
+    Lista de advertencias de CERT Polska (cualquier uso, incluso comercial;
+    sin compartir igual). No se extiende a otras licencias propias: cada una
+    necesita su propia decisión del usuario. Dictamen:
+    `docs/legal/fuentes-de-datos.md`.
 - Sin Google Play Services, Firebase, ni SDK propietarios (requisito F-Droid).
 - Compilación reproducible apta para F-Droid (incluida la parte Rust).
 - Sin root.
@@ -247,12 +252,19 @@ rastreo, con lo que esas cookies no llegan a cargarse.
 
 ### 8.4 Listas (bases de datos) y su canal de distribución
 
+Estado tras el dictamen del abogado digital (`docs/legal/fuentes-de-datos.md`,
+2026-12-04):
+
 | Uso | Fuente | Licencia | Estado |
 |---|---|---|---|
-| Anuncios + rastreo | **Lista propia del proyecto**, construida solo con fuentes que el abogado digital confirme como MIT/Apache/CC0, más dominios añadidos por el proyecto | Apache-2.0 (+ atribuciones) | Crear |
-| Phishing | Phishing.Database (mitchellkrogza) — solo si se confirma que sus fuentes no imponen condiciones restrictivas | MIT | Verificar |
-| Malware/phishing URL | URLhaus (abuse.ch) | CC0 | Verificar condiciones de acceso |
-| Hashes de malware (apps y archivos) | MalwareBazaar (abuse.ch) | CC0 | Verificar condiciones de acceso |
+| Anuncios | Lista propia del proyecto + ShadowWhisperer BlockLists (Ads) + Anudeep's Blacklist (adservers) | Apache-2.0 + Unlicense + MIT | Aprobadas |
+| Rastreo | Lista propia del proyecto + ShadowWhisperer BlockLists (Tracking) + Perflyst PiHoleBlocklist (Android Tracking, Session Replay) | Apache-2.0 + Unlicense + MIT | Aprobadas |
+| Phishing | CERT Polska Warning List (NASK-PIB) | Licencia propia (excepción nominativa del §5) | Aprobada |
+| Phishing | Phishing.Database (mitchellkrogza) | MIT del repositorio; orígenes no declarados | Rechazada (no verificable) |
+| Malware (dominios) | ShadowWhisperer BlockLists (Malware) | Unlicense | Aprobada |
+| Malware/phishing URL | URLhaus (abuse.ch) | Ya no es CC0: uso libre solo sin ánimo de lucro, sin obras derivadas sin consentimiento (condiciones de abuse.ch actualizadas el 21-10-2026) | Rechazada (2026-12-04) |
+| Hashes de malware (apps y archivos) | MalwareBazaar (abuse.ch) | Igual que URLhaus | Rechazada (2026-12-04) |
+| Hashes de malware (apps y archivos) | Pendiente: ninguna fuente aprobada; candidata ESET malware-ioc (BSD-2-Clause) a la espera de decisión del usuario | — | Pendiente: la lista `hashes` queda inactiva |
 | Firmas de rastreadores en apps | Propia del proyecto | Apache-2.0 | Crear |
 | Reglas de archivos | Propias del proyecto | Apache-2.0 | Crear |
 | Excluidas | StevenBlack unificada (incluye fuentes CC-BY y CC BY-NC-SA), EasyList, AdGuard, Hagezi, Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish | CC-BY / NC / GPL / CC-BY-SA / restrictivas | No usar |
@@ -260,8 +272,9 @@ rastreo, con lo que esas cookies no llegan a cargarse.
 **Canal de distribución (aprobado por el usuario):**
 
 - Un **flujo de GitHub Actions en `Egt17baa/EgtKorin`** se ejecuta a diario:
-  descarga las fuentes (las claves de acceso de abuse.ch, si se necesitan,
-  se guardan como secretos del repositorio y **nunca van en la app**),
+  descarga las fuentes (ninguna fuente aprobada necesita clave de acceso;
+  el secreto `ABUSECH_AUTH_KEY` no es necesario; cualquier clave futura iría
+  como secreto del repositorio y **nunca en la app**),
   filtra, deduplica, aplica la lista de licencias permitidas, compila las
   listas al formato binario del motor y las **firma** (Ed25519).
 - Publica el resultado en **GitHub Releases** con un manifiesto (versión,
@@ -363,6 +376,12 @@ Presente en todo el proyecto. Entregables de la v1:
   clave de firma del usuario.
 - Política de licencias de §5 (BSD/ISC/Zlib/0BSD/Unicode-3.0 solo en
   dependencias indirectas o de compilación).
+- Fuentes de datos tras el dictamen legal (2026-12-04): URLhaus y
+  MalwareBazaar quedan fuera (sin pedir permiso a abuse.ch/Spamhaus);
+  excepción nominativa del §5 para la licencia de CERT Polska, aprobada para
+  phishing; Phishing.Database sigue rechazada (sin abrir *issue*); hashes:
+  se sigue buscando y la lista `hashes` queda inactiva hasta que se apruebe
+  una fuente.
 - Enfoque B: Kotlin + Compose para la app, Rust para el motor.
 - Licencias Apache-2.0/MIT en todo; abogado digital presente; agentes de
   revisión en cada fase.
