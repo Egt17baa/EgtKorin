@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Download the approved blocklist sources listed in sources.json.
+
+Writes <out>/<id> for every source (zip archives are unpacked to one text file).
+Exit 0 if all sources were fetched, 1 otherwise; on failure every file written by
+this run is removed. Standard library only. Never prints URLs, queries or secrets.
+"""
+import argparse
+import fnmatch
+import http.client
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+
+TIMEOUT = 60
+ATTEMPTS = 3
+USER_AGENT = "EgtKorin-lists"
+CHUNK = 64 * 1024
+LOCAL_HOSTS = {"127.0.0.1"}
+REQUIRED = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
+OPTIONAL = {"members"}
+ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+
+
+class FetchError(Exception):
+    """A source cannot be fetched or validated. The message never holds a URL."""
+
+
+@dataclass(frozen=True)
+class Source:
+    id: str
+    url: str
+    archive: object
+    members: object
+    max_bytes: int
+
+
+def url_allowed(url, allow_insecure_localhost):
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return False
+    if not host or parts.username is not None or any(c.isspace() or ord(c) < 32 for c in url):
+        return False
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and allow_insecure_localhost and host in LOCAL_HOSTS
+
+
+def load_sources(path, allow_insecure_localhost=False):
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise FetchError("cannot read sources file: %s" % type(e).__name__)
+    if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(doc.get("sources"), list):
+        raise FetchError("sources file: bad structure or version")
+    out, seen = [], set()
+    for raw in doc["sources"]:
+        if not isinstance(raw, dict):
+            raise FetchError("source entry is not an object")
+        keys = set(raw)
+        sid = raw.get("id")
+        label = sid if isinstance(sid, str) and ID_RE.match(sid) else "?"
+        if not REQUIRED <= keys or not keys <= REQUIRED | OPTIONAL:
+            raise FetchError("source %s: unknown or missing fields" % label)
+        if label == "?" or sid in seen:
+            raise FetchError("source %s: invalid or duplicate id" % label)
+        seen.add(sid)
+        if raw["auth"] is not None:
+            raise FetchError("source %s: auth is not supported (must be null)" % sid)
+        url = raw["url"]
+        if not isinstance(url, str) or not url_allowed(url, allow_insecure_localhost):
+            raise FetchError("source %s: url must be https" % sid)
+        if raw["archive"] not in (None, "zip"):
+            raise FetchError("source %s: archive must be null or zip" % sid)
+        members = raw.get("members")
+        if "members" in raw and (raw["archive"] != "zip" or not isinstance(members, str) or not members):
+            raise FetchError("source %s: members needs archive zip and a non-empty pattern" % sid)
+        mb = raw["max_bytes"]
+        if not isinstance(mb, int) or isinstance(mb, bool) or mb <= 0:
+            raise FetchError("source %s: max_bytes must be a positive integer" % sid)
+        out.append(Source(sid, url, raw["archive"], members, mb))
+    return out
+
+
+def build_opener(allow_insecure_localhost=False):
+    class Redirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not url_allowed(urllib.parse.urljoin(req.full_url, newurl), allow_insecure_localhost):
+                raise FetchError("redirect to a non-https url refused")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(Redirects)
+    opener.addheaders = [("User-Agent", USER_AGENT)]
+    return opener
+
+
+def _download(source, opener, dest, sleep):
+    """Stream the body to dest, at most max_bytes. Retry network errors and 5xx."""
+    for attempt in range(ATTEMPTS):
+        try:
+            with opener.open(source.url, timeout=TIMEOUT) as resp, open(dest, "wb") as f:
+                total = 0
+                while True:
+                    chunk = resp.read(min(CHUNK, source.max_bytes + 1 - total))
+                    if not chunk:
+                        return
+                    total += len(chunk)
+                    if total > source.max_bytes:
+                        raise FetchError("download exceeds max_bytes")
+                    f.write(chunk)
+        except FetchError:
+            raise
+        except urllib.error.HTTPError as e:
+            if e.code < 500:
+                raise FetchError("HTTP status %d" % e.code)
+            reason = "HTTP status %d" % e.code
+        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as e:
+            reason = "network error (%s)" % type(e).__name__
+        if attempt + 1 < ATTEMPTS:
+            sleep(attempt + 1)
+    raise FetchError("%s after %d attempts" % (reason, ATTEMPTS))
+
+
+def _safe_name(name):
+    parts = name.replace("\\", "/").split("/")
+    return not name.startswith(("/", "\\")) and ".." not in parts and not re.match(r"^[A-Za-z]:", name)
+
+
+def _read_limited(zf, info, budget):
+    data = bytearray()
+    with zf.open(info) as f:
+        while True:
+            chunk = f.read(min(CHUNK, budget + 1 - len(data)))
+            if not chunk:
+                return bytes(data)
+            data += chunk
+            if len(data) > budget:
+                raise FetchError("decompressed size exceeds max_bytes")
+
+
+def _unzip(source, archive_path):
+    try:
+        zf = zipfile.ZipFile(archive_path)
+    except (zipfile.BadZipFile, OSError):
+        raise FetchError("not a valid zip archive")
+    with zf:
+        infos = [i for i in zf.infolist() if not i.is_dir()]
+        for i in infos:
+            if not _safe_name(i.filename):
+                raise FetchError("zip member name refused")
+        if source.members is None:
+            if len(infos) != 1:
+                raise FetchError("zip must hold exactly one member without 'members'")
+            chosen = infos
+        else:
+            chosen = sorted((i for i in infos if fnmatch.fnmatchcase(i.filename, source.members)),
+                            key=lambda i: i.filename)
+            if not chosen:
+                raise FetchError("no zip member matches 'members'")
+        parts, used = [], 0
+        for i in chosen:
+            budget = source.max_bytes - used - (1 if parts else 0)
+            if budget < 0:
+                raise FetchError("decompressed size exceeds max_bytes")
+            data = _read_limited(zf, i, budget)
+            used += len(data) + (1 if parts else 0)
+            parts.append(data)
+        return b"\n".join(parts)
+
+
+def fetch(source, out_dir, opener, sleep=time.sleep):
+    """Download one source to <out_dir>/<id>; returns the path. Raises FetchError."""
+    out_dir = Path(out_dir)
+    fd, raw = tempfile.mkstemp(prefix=".%s." % source.id, suffix=".part", dir=out_dir)
+    os.close(fd)
+    tmp = Path(raw)
+    try:
+        _download(source, opener, tmp, sleep)
+        if source.archive == "zip":
+            tmp.write_bytes(_unzip(source, tmp))
+        final = out_dir / source.id
+        os.replace(tmp, final)
+        return final
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def main(argv=None, sleep=time.sleep):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--sources", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--allow-insecure-localhost", action="store_true")
+    args = ap.parse_args(argv)
+    out = Path(args.out)
+    try:
+        sources = load_sources(args.sources, args.allow_insecure_localhost)
+        if out.exists() and (not out.is_dir() or any(out.iterdir())):
+            raise FetchError("--out must not exist or be an empty directory")
+    except FetchError as e:
+        print("error: %s" % e, file=sys.stderr)
+        return 1
+    created = not out.exists()
+    out.mkdir(parents=True, exist_ok=True)
+    opener = build_opener(args.allow_insecure_localhost)
+    written, failed = [], False
+    for s in sources:
+        try:
+            p = fetch(s, out, opener, sleep=sleep)
+            written.append(p)
+            print("%s ok bytes=%d" % (s.id, p.stat().st_size))
+        except FetchError as e:
+            failed = True
+            print("error: %s: %s" % (s.id, e), file=sys.stderr)
+            break
+    if failed:
+        for p in written:
+            p.unlink(missing_ok=True)
+        if created:
+            try:
+                out.rmdir()
+            except OSError:
+                pass
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
