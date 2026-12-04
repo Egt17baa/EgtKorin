@@ -8,3 +8,7 @@ rust-version.workspace = true
 description = "EgtKorin core library"
 
 [dependencies]
+thiserror = "2"
+
+[dev-dependencies]
+proptest = "1"
