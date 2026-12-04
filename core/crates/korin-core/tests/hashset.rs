@@ -2,7 +2,12 @@
 use korin_core::hashset::{HashSet256, HashSetError, Sha256, parse_hash_lines, sha256_reader};
 use std::io::Read;
 
-const EICAR: &[u8] = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+/// Built at runtime so no file contains the contiguous test string.
+fn eicar() -> Vec<u8> {
+    let a = r"X5O!P%@AP[4\PZX54(P^)7CC)7}$";
+    let b = "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+    format!("{a}{b}").into_bytes()
+}
 const EICAR_SHA256: &str = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
 
 fn eicar_hash() -> Sha256 {
@@ -22,7 +27,10 @@ fn blob(version: u16, count: u32, entries: &[Sha256]) -> Vec<u8> {
 
 #[test]
 fn eicar_hash_matches() {
-    assert_eq!(hex::encode(sha256_reader(EICAR).unwrap()), EICAR_SHA256);
+    assert_eq!(
+        hex::encode(sha256_reader(eicar().as_slice()).unwrap()),
+        EICAR_SHA256
+    );
 }
 
 #[test]

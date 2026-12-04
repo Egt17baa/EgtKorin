@@ -283,3 +283,12 @@ fn scan_path_above_limit_hashes_only() {
     assert!(scan_path(&dir.join("nope"), &ctx, 4).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn apk_containing_apk_asset_is_clean() {
+    let m = axml_writer::build_manifest(true);
+    let z = zip_of(&apk_files(&m, &[("assets/x.apk", b"whatever")]));
+    let r = run("a.apk", &z, &[]);
+    assert_eq!(r.verdict, Verdict::Clean, "{:?}", r.findings);
+    assert!(r.findings.is_empty());
+}

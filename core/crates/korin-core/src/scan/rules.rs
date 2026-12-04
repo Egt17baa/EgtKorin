@@ -2,7 +2,7 @@
 //! File rules and scan orchestration over untrusted bytes.
 
 use std::fs::File;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 
 use serde::Serialize;
@@ -186,6 +186,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
         let mut type_names: Vec<Vec<String>> = Vec::new();
         let mut exec_candidates: Vec<String> = Vec::new();
         let mut per_entry: Vec<Finding> = Vec::new();
+        let mut apk_named: Vec<String> = Vec::new();
         let mut paths: Vec<String> = Vec::new();
 
         let walk = walk_zip(
@@ -212,9 +213,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                     });
                 }
                 if lower.ends_with(".apk") {
-                    per_entry.push(Finding::EmbeddedApk {
-                        path: e.path.clone(),
-                    });
+                    apk_named.push(e.path.clone());
                 }
                 if is_exec_header(content) {
                     exec_candidates.push(e.path.clone());
@@ -239,9 +238,13 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
 
         // Nested ZIP containing an AndroidManifest.xml (only when top is not an APK).
         if !is_apk {
+            for p in apk_named {
+                per_entry.push(Finding::EmbeddedApk { path: p });
+            }
+            let set: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
             for p in &paths {
                 let want = format!("{p}!/AndroidManifest.xml");
-                if paths.contains(&want) {
+                if set.contains(want.as_str()) {
                     per_entry.push(Finding::EmbeddedApk { path: p.clone() });
                 }
             }
@@ -286,33 +289,50 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
 }
 
 /// Scans a file on disk. Files larger than `max_full_scan` are only hashed
-/// (streaming) and the report is marked incomplete.
+/// (streaming) and the report is marked incomplete. The size is enforced on
+/// the bytes actually read, not only on the metadata length.
 pub fn scan_path(path: &Path, ctx: &ScanContext, max_full_scan: u64) -> io::Result<ScanReport> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".to_string());
-    let len = std::fs::metadata(path)?.len();
-    if len > max_full_scan {
-        let hash = sha256_reader(File::open(path)?)?;
-        let mut findings = Vec::new();
-        if ctx.hashes.contains(&hash) {
-            findings.push(Finding::KnownMalware {
-                path: name.clone(),
-                sha256: hex::encode(hash),
-            });
-        }
-        if has_double_extension(&name) {
-            push_unique(&mut findings, Finding::DoubleExtension { path: name });
-        }
-        return Ok(ScanReport {
-            verdict: verdict_of(&findings),
+    let mut file = File::open(path)?;
+    if file.metadata()?.len() > max_full_scan {
+        return hash_only(&name, file, ctx);
+    }
+    let mut buf = Vec::new();
+    (&mut file)
+        .take(max_full_scan.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_full_scan {
+        // The file grew past the limit: hash what was read plus the rest.
+        return hash_only(&name, io::Cursor::new(buf).chain(file), ctx);
+    }
+    Ok(scan_bytes(&name, &buf, ctx))
+}
+
+fn hash_only(name: &str, reader: impl Read, ctx: &ScanContext) -> io::Result<ScanReport> {
+    let hash = sha256_reader(reader)?;
+    let mut findings = Vec::new();
+    if ctx.hashes.contains(&hash) {
+        findings.push(Finding::KnownMalware {
+            path: name.to_string(),
             sha256: hex::encode(hash),
-            findings,
-            apk: None,
-            incomplete: true,
         });
     }
-    let bytes = std::fs::read(path)?;
-    Ok(scan_bytes(&name, &bytes, ctx))
+    if has_double_extension(name) {
+        push_unique(
+            &mut findings,
+            Finding::DoubleExtension {
+                path: name.to_string(),
+            },
+        );
+    }
+    Ok(ScanReport {
+        verdict: verdict_of(&findings),
+        sha256: hex::encode(hash),
+        findings,
+        apk: None,
+        incomplete: true,
+    })
 }
