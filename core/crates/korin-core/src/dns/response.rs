@@ -187,20 +187,48 @@ pub(crate) fn refused_response(hdr: &Header) -> Option<Vec<u8>> {
 }
 
 /// Wraps an upstream DNS reply into an IP+UDP packet back to the client.
-/// `None` if the reply is shorter than a DNS header, its ID differs from the
-/// query's, or it does not fit the IP/UDP length fields.
+///
+/// `None` (answer SERVFAIL instead) unless the reply is a response (QR=1) with the query's ID,
+/// exactly one question (QDCOUNT 1) equal to the query's question, and it fits the IP/UDP length
+/// fields. The name is compared ASCII case-insensitively, because resolvers may preserve or
+/// randomise its case (DNS 0x20); QTYPE and QCLASS must match exactly. This is defence in depth
+/// against spoofed or misrouted replies when the upstream transport is plain UDP.
+///
+/// Replies larger than the 1232-byte safe EDNS payload are passed through unchanged and never
+/// truncated here: the TUN interface MTU must be at least 1280 (the IPv6 minimum), and IPv4
+/// packets above the MTU are left to the network stack.
 pub fn wrap_upstream(q: &DnsQuery, dns_reply: &[u8]) -> Option<Vec<u8>> {
-    wrap(q.header(), dns_reply)
+    wrap(q.header(), q.question(), dns_reply)
 }
 
-/// [`wrap_upstream`] for an owned [`ReplyCtx`].
+/// [`wrap_upstream`] for an owned [`ReplyCtx`], with the same checks.
 pub fn wrap_upstream_ctx(ctx: &ReplyCtx, dns_reply: &[u8]) -> Option<Vec<u8>> {
-    wrap(ctx.header(), dns_reply)
+    wrap(ctx.header(), ctx.question(), dns_reply)
 }
 
-fn wrap(hdr: &Header, dns_reply: &[u8]) -> Option<Vec<u8>> {
-    if dns_reply.len() < DNS_HEADER || dns_reply.get(..2)? != hdr.id.to_be_bytes() {
+fn wrap(hdr: &Header, question: &[u8], dns_reply: &[u8]) -> Option<Vec<u8>> {
+    let (header, rest) = dns_reply.split_first_chunk::<DNS_HEADER>()?;
+    let id = u16::from_be_bytes([header[0], header[1]]);
+    let qr = header[2] & 0x80 != 0;
+    let qdcount = u16::from_be_bytes([header[4], header[5]]);
+    if id != hdr.id || !qr || qdcount != 1 || !same_question(question, rest) {
         return None;
     }
     build_packet(hdr, dns_reply.len(), |d| d.extend_from_slice(dns_reply))
+}
+
+/// True when `reply` starts with `question`: the name (label lengths and bytes) compared ASCII
+/// case-insensitively, the trailing QTYPE and QCLASS byte-exact. Label length bytes are at most 63
+/// and so never change under ASCII case folding.
+fn same_question(question: &[u8], reply: &[u8]) -> bool {
+    let (Some((q_name, q_tail)), Some(echoed)) = (
+        question.split_last_chunk::<4>(),
+        reply.get(..question.len()),
+    ) else {
+        return false;
+    };
+    let Some((r_name, r_tail)) = echoed.split_last_chunk::<4>() else {
+        return false;
+    };
+    q_tail == r_tail && q_name.eq_ignore_ascii_case(r_name)
 }

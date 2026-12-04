@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use korin_core::dns::{
-    BlockMode, DnsEngine, IpAddrPair, Outcome, block_response, ipv4_checksum, parse_query,
-    servfail_response, udp_checksum, wrap_upstream,
+    BlockMode, DnsEngine, DnsQuery, IpAddrPair, Outcome, block_response, ipv4_checksum,
+    parse_query, servfail_response, udp_checksum, wrap_upstream, wrap_upstream_ctx,
 };
 
 #[path = "support/dns.rs"]
@@ -195,15 +195,24 @@ fn rd_copying_is_honoured() {
     }
 }
 
-fn upstream_reply(id: u16, extra: usize) -> Vec<u8> {
-    let mut d = vec![0u8; 12 + extra];
+/// A NOERROR reply to `q` with ID `id`: QR=1, QDCOUNT 1, the query's question echoed, then
+/// `extra` filler bytes.
+fn upstream_reply(q: &DnsQuery, id: u16, extra: usize) -> Vec<u8> {
+    let mut d = vec![0u8; 12];
     d[0..2].copy_from_slice(&id.to_be_bytes());
     d[2] = 0x81;
     d[3] = 0x80;
-    for (i, b) in d[12..].iter_mut().enumerate() {
-        *b = (i as u8).wrapping_mul(31).wrapping_add(7);
-    }
+    d[5] = 1;
+    d.extend_from_slice(q.question());
+    d.extend((0..extra).map(|i| (i as u8).wrapping_mul(31).wrapping_add(7)));
     d
+}
+
+/// Both the borrowed and the owned wrapper, which must always agree.
+fn wrap_both(q: &DnsQuery, reply: &[u8]) -> Option<Vec<u8>> {
+    let borrowed = wrap_upstream(q, reply);
+    assert_eq!(wrap_upstream_ctx(&q.reply_ctx(), reply), borrowed);
+    borrowed
 }
 
 #[test]
@@ -211,8 +220,8 @@ fn wrap_upstream_success_v4_v6() {
     for build in [build_query_v4, build_query_v6] {
         let pkt = build("example.com", 1);
         let q = parse_query(&pkt).unwrap();
-        let reply = upstream_reply(0x1234, 21);
-        let out = wrap_upstream(&q, &reply).expect("wrapped");
+        let reply = upstream_reply(&q, 0x1234, 21);
+        let out = wrap_both(&q, &reply).expect("wrapped");
         let r = parse(&out);
         check_swapped(&r, &pkt);
         assert_eq!(r.dns, reply);
@@ -225,7 +234,7 @@ fn wrap_upstream_even_and_odd_lengths_have_valid_checksums() {
         let pkt = build("example.com", 1);
         let q = parse_query(&pkt).unwrap();
         for extra in [20, 21] {
-            let out = wrap_upstream(&q, &upstream_reply(0x1234, extra)).unwrap();
+            let out = wrap_both(&q, &upstream_reply(&q, 0x1234, extra)).unwrap();
             parse(&out); // verifies checksums
         }
     }
@@ -236,28 +245,97 @@ fn wrap_upstream_rejects_bad_input() {
     for build in [build_query_v4, build_query_v6] {
         let pkt = build("example.com", 1);
         let q = parse_query(&pkt).unwrap();
-        assert!(wrap_upstream(&q, &upstream_reply(0x4321, 5)).is_none());
-        assert!(wrap_upstream(&q, &upstream_reply(0x1234, 0)[..11]).is_none());
-        assert!(wrap_upstream(&q, &[]).is_none());
+        assert!(wrap_both(&q, &upstream_reply(&q, 0x4321, 5)).is_none());
+        assert!(wrap_both(&q, &upstream_reply(&q, 0x1234, 0)[..11]).is_none());
+        assert!(wrap_both(&q, &[]).is_none());
         // Too large for the IP/UDP length fields.
-        assert!(wrap_upstream(&q, &upstream_reply(0x1234, 65535)).is_none());
+        assert!(wrap_both(&q, &upstream_reply(&q, 0x1234, 65535)).is_none());
     }
+}
+
+#[test]
+fn wrap_upstream_requires_qr() {
+    for build in [build_query_v4, build_query_v6] {
+        let pkt = build("example.com", 1);
+        let q = parse_query(&pkt).unwrap();
+        let mut reply = upstream_reply(&q, 0x1234, 4);
+        reply[2] &= 0x7F;
+        assert!(wrap_both(&q, &reply).is_none());
+    }
+}
+
+#[test]
+fn wrap_upstream_requires_exactly_one_question() {
+    let pkt = build_query_v4("example.com", 1);
+    let q = parse_query(&pkt).unwrap();
+    for qd in [0u8, 2] {
+        let mut reply = upstream_reply(&q, 0x1234, 4);
+        reply[5] = qd;
+        assert!(wrap_both(&q, &reply).is_none(), "QDCOUNT {qd}");
+    }
+}
+
+#[test]
+fn wrap_upstream_requires_the_same_question() {
+    let pkt = build_query_v4("example.com", 1);
+    let q = parse_query(&pkt).unwrap();
+    // Different name, same length.
+    let other = build_query_v4("exampla.com", 1);
+    let oq = parse_query(&other).unwrap();
+    assert!(wrap_both(&q, &upstream_reply(&oq, 0x1234, 4)).is_none());
+    // Different QTYPE and QCLASS.
+    for (t, c) in [(28, 1), (1, 3)] {
+        let mut reply = upstream_reply(&q, 0x1234, 0);
+        let n = reply.len();
+        reply[n - 4..n - 2].copy_from_slice(&(t as u16).to_be_bytes());
+        reply[n - 2..].copy_from_slice(&(c as u16).to_be_bytes());
+        assert!(wrap_both(&q, &reply).is_none(), "type {t} class {c}");
+    }
+    // Question cut short.
+    let reply = upstream_reply(&q, 0x1234, 0);
+    assert!(wrap_both(&q, &reply[..reply.len() - 1]).is_none());
+}
+
+#[test]
+fn wrap_upstream_accepts_0x20_case_in_the_name_only() {
+    // The query is sent in mixed case; the resolver may echo it in another case.
+    let pkt = build_query_v4("ExAmple.com", 65);
+    let q = parse_query(&pkt).unwrap();
+    let mut reply = upstream_reply(&q, 0x1234, 4);
+    let name_end = 12 + q.question().len() - 4;
+    reply[12..name_end].make_ascii_uppercase();
+    assert!(wrap_both(&q, &reply).is_some());
+    // QTYPE 65 (0x0041) must not be confused with QTYPE 97 (0x0061) by case folding.
+    let mut reply = upstream_reply(&q, 0x1234, 4);
+    reply[name_end + 1] = 0x61;
+    assert!(wrap_both(&q, &reply).is_none());
+}
+
+#[test]
+fn wrap_upstream_passes_large_replies_through() {
+    // Larger than the 1232-byte safe EDNS payload: passed through unchanged (TUN MTU >= 1280 is
+    // the caller's job; IPv4 fragmentation is left to the stack).
+    let pkt = build_query_v6("example.com", 1);
+    let q = parse_query(&pkt).unwrap();
+    let reply = upstream_reply(&q, 0x1234, 4000);
+    assert_eq!(parse(&wrap_both(&q, &reply).unwrap()).dns, reply);
 }
 
 #[test]
 fn wrap_upstream_largest_fitting_reply() {
     let v6 = build_query_v6("example.com", 1);
     let q = parse_query(&v6).unwrap();
+    let fixed = 12 + q.question().len();
     // IPv6 payload = 8 + dns <= 65535.
     let max = 65535 - 8;
-    assert!(wrap_upstream(&q, &upstream_reply(0x1234, max - 12)).is_some());
-    assert!(wrap_upstream(&q, &upstream_reply(0x1234, max - 11)).is_none());
+    assert!(wrap_both(&q, &upstream_reply(&q, 0x1234, max - fixed)).is_some());
+    assert!(wrap_both(&q, &upstream_reply(&q, 0x1234, max - fixed + 1)).is_none());
     let v4 = build_query_v4("example.com", 1);
     let q = parse_query(&v4).unwrap();
     // IPv4 total = 20 + 8 + dns <= 65535.
     let max = 65535 - 28;
-    assert!(wrap_upstream(&q, &upstream_reply(0x1234, max - 12)).is_some());
-    assert!(wrap_upstream(&q, &upstream_reply(0x1234, max - 11)).is_none());
+    assert!(wrap_both(&q, &upstream_reply(&q, 0x1234, max - fixed)).is_some());
+    assert!(wrap_both(&q, &upstream_reply(&q, 0x1234, max - fixed + 1)).is_none());
 }
 
 #[test]
@@ -302,7 +380,7 @@ fn replies_are_built_in_one_exact_allocation() {
             block_response(&q, BlockMode::NullIp).unwrap(),
             block_response(&q, BlockMode::NxDomain).unwrap(),
             servfail_response(&q).unwrap(),
-            wrap_upstream(&q, &upstream_reply(0x1234, 21)).unwrap(),
+            wrap_upstream(&q, &upstream_reply(&q, 0x1234, 21)).unwrap(),
         ] {
             assert_eq!(out.capacity(), out.len());
         }

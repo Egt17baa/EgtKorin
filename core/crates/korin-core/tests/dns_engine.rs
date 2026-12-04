@@ -11,29 +11,32 @@ use korin_core::filter::{DomainSet, MatchKind};
 mod dns_support;
 use dns_support::{build_query_v4, build_query_v6};
 
-/// Replies with a fixed DNS payload whose ID is `id`; records calls.
+/// Answers with ID `reply_id` (or not at all), echoing the question; records calls.
 struct Fake {
     calls: Cell<usize>,
     seen: RefCell<Vec<Vec<u8>>>,
-    reply: Option<Vec<u8>>,
+    reply_id: Option<u16>,
 }
 
-fn reply_with_id(id: u16) -> Vec<u8> {
+/// A NOERROR reply to `query` (a DNS payload without EDNS) with ID `id`: the question is echoed
+/// and followed by fixed bytes.
+fn reply_for(query: &[u8], id: u16) -> Vec<u8> {
     let mut r = id.to_be_bytes().to_vec();
-    r.extend_from_slice(&[0x81, 0x80, 0, 0, 0, 0, 0, 0, 0, 0]);
+    r.extend_from_slice(&[0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0]);
+    r.extend_from_slice(&query[12..]);
     r.extend_from_slice(b"fixed-reply");
     r
 }
 
 impl Fake {
     fn ok() -> Fake {
-        Fake::with(Some(reply_with_id(0x1234)))
+        Fake::with(Some(0x1234))
     }
-    fn with(reply: Option<Vec<u8>>) -> Fake {
+    fn with(reply_id: Option<u16>) -> Fake {
         Fake {
             calls: Cell::new(0),
             seen: RefCell::new(Vec::new()),
-            reply,
+            reply_id,
         }
     }
 }
@@ -42,7 +45,7 @@ impl Upstream for Fake {
     fn query(&self, dns: &[u8]) -> Option<Vec<u8>> {
         self.calls.set(self.calls.get() + 1);
         self.seen.borrow_mut().push(dns.to_vec());
-        self.reply.clone()
+        self.reply_id.map(|id| reply_for(dns, id))
     }
 }
 
@@ -136,7 +139,7 @@ fn clean_domain_is_allowed_and_wrapped() {
     assert_eq!(r.decision, Decision::Allowed);
     assert_eq!(up.calls.get(), 1);
     let resp = r.response.unwrap();
-    assert_eq!(dns_of(&resp), reply_with_id(0x1234).as_slice());
+    assert_eq!(dns_of(&resp), reply_for(&pkt[28..], 0x1234).as_slice());
     // Upstream received the original DNS payload unchanged.
     assert_eq!(up.seen.borrow()[0], pkt[28..].to_vec());
 }
@@ -153,7 +156,7 @@ fn upstream_none_gives_servfail() {
 #[test]
 fn upstream_id_mismatch_gives_servfail() {
     let e = engine();
-    let up = Fake::with(Some(reply_with_id(0x9999)));
+    let up = Fake::with(Some(0x9999));
     let r = e.handle(&build_query_v4("clean.example.org", 1), &up);
     assert_eq!(r.decision, Decision::Allowed);
     assert_eq!(rcode(&r.response.unwrap()), 2);
@@ -509,4 +512,19 @@ fn reply_ctx_can_cross_threads() {
         .join()
         .unwrap();
     assert_eq!(rcode(&sf.unwrap()), 2);
+}
+
+#[test]
+fn upstream_reply_with_wrong_question_gives_servfail() {
+    struct Other;
+    impl Upstream for Other {
+        fn query(&self, _dns: &[u8]) -> Option<Vec<u8>> {
+            // A well-formed reply for a different name (spoofed or misrouted).
+            let other = build_query_v4("evil.example.net", 1);
+            Some(reply_for(&other[28..], 0x1234))
+        }
+    }
+    let r = engine().handle(&build_query_v4("clean.example.org", 1), &Other);
+    assert_eq!(r.decision, Decision::Allowed);
+    assert_eq!(rcode(&r.response.unwrap()), 2);
 }
