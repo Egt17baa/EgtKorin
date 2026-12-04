@@ -276,3 +276,19 @@ fn checksum_primitives() {
     };
     assert_ne!(udp_checksum(&ip, &[0, 53, 0, 8, 0, 0, 0, 0]), 0);
 }
+
+#[test]
+fn udp_checksum_does_not_overflow_on_huge_input() {
+    // 200 KiB of 0xFF words would overflow a u32 accumulator.
+    let udp = vec![0xFFu8; 200 * 1024];
+    let v4 = IpAddrPair::V4 {
+        src: [255; 4],
+        dst: [255; 4],
+    };
+    let v6 = IpAddrPair::V6 {
+        src: [255; 16],
+        dst: [255; 16],
+    };
+    let _ = udp_checksum(&v4, &udp);
+    let _ = udp_checksum(&v6, &udp);
+}

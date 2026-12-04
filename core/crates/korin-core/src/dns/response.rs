@@ -18,18 +18,18 @@ pub enum BlockMode {
     NxDomain,
 }
 
-fn sum_words(data: &[u8], mut sum: u32) -> u32 {
+fn sum_words(data: &[u8], mut sum: u64) -> u64 {
     let mut chunks = data.chunks_exact(2);
     for c in &mut chunks {
-        sum += u32::from(u16::from_be_bytes([c[0], c[1]]));
+        sum += u64::from(u16::from_be_bytes([c[0], c[1]]));
     }
     if let [last] = chunks.remainder() {
-        sum += u32::from(*last) << 8;
+        sum += u64::from(*last) << 8;
     }
     sum
 }
 
-fn fold(mut sum: u32) -> u16 {
+fn fold(mut sum: u64) -> u16 {
     while sum > 0xFFFF {
         sum = (sum & 0xFFFF) + (sum >> 16);
     }
@@ -45,7 +45,7 @@ pub fn ipv4_checksum(header: &[u8]) -> u16 {
 /// UDP checksum: pseudo-header for `ip` plus `udp` as given (checksum field
 /// included). Over a finished packet this yields 0.
 pub fn udp_checksum(ip: &IpAddrPair, udp: &[u8]) -> u16 {
-    let len = udp.len() as u32;
+    let len = udp.len() as u64;
     let sum = match ip {
         IpAddrPair::V4 { src, dst } => {
             let s = sum_words(src, 0);
