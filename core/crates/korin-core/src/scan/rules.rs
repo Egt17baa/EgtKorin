@@ -49,6 +49,9 @@ pub struct ScanReport {
     pub sha256: String,
     pub findings: Vec<Finding>,
     pub apk: Option<ApkReport>,
+    /// Part of the file was not analysed: a walk limit was hit, a DEX failed
+    /// to parse, the APK manifest was ambiguous, unreadable or named no
+    /// package, or the findings cap was reached. Never treat it as clean.
     pub incomplete: bool,
 }
 
@@ -386,7 +389,13 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
             } else {
                 manifest.as_deref().and_then(parse_axml)
             };
-            if info.as_ref().is_some_and(|i| i.truncated) {
+            // A manifest that cannot be read, or that names no package (every
+            // installable manifest does), leaves the permission list unknown:
+            // like a DEX that fails to parse, the scan is not complete.
+            let unread = info
+                .as_ref()
+                .is_none_or(|i| i.truncated || i.package.as_deref().is_none_or(str::is_empty));
+            if unread {
                 incomplete = true;
             }
             let (package, permissions) = match info {

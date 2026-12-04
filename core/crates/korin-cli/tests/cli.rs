@@ -554,3 +554,73 @@ fn sign_refuses_group_or_world_accessible_secret() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    !crc
+}
+
+/// A one-entry ZIP (stored, no compression) built by hand.
+fn stored_zip(name: &str, data: &[u8]) -> Vec<u8> {
+    let (n, len, crc) = (name.len() as u16, data.len() as u32, crc32(data));
+    let mut z = Vec::new();
+    z.extend_from_slice(b"PK\x03\x04");
+    for v in [20u16, 0, 0, 0, 0] {
+        z.extend_from_slice(&v.to_le_bytes()); // version, flags, method, time, date
+    }
+    for v in [crc, len, len] {
+        z.extend_from_slice(&v.to_le_bytes());
+    }
+    z.extend_from_slice(&n.to_le_bytes());
+    z.extend_from_slice(&0u16.to_le_bytes());
+    z.extend_from_slice(name.as_bytes());
+    z.extend_from_slice(data);
+    let cd = z.len() as u32;
+    z.extend_from_slice(b"PK\x01\x02");
+    for v in [20u16, 20, 0, 0, 0, 0] {
+        z.extend_from_slice(&v.to_le_bytes()); // made by, needed, flags, method, time, date
+    }
+    for v in [crc, len, len] {
+        z.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [n, 0, 0, 0, 0] {
+        z.extend_from_slice(&v.to_le_bytes()); // name, extra, comment, disk, int attrs
+    }
+    z.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+    z.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+    z.extend_from_slice(name.as_bytes());
+    let cd_len = z.len() as u32 - cd;
+    z.extend_from_slice(b"PK\x05\x06");
+    for v in [0u16, 0, 1, 1] {
+        z.extend_from_slice(&v.to_le_bytes());
+    }
+    z.extend_from_slice(&cd_len.to_le_bytes());
+    z.extend_from_slice(&cd.to_le_bytes());
+    z.extend_from_slice(&0u16.to_le_bytes());
+    z
+}
+
+#[test]
+fn scan_apk_with_unparseable_manifest_is_incomplete() {
+    let dir = tmp("scan-bad-manifest");
+    let khs = hashes_file(&dir, b"x");
+    let apk = dir.join("bad.apk");
+    std::fs::write(&apk, stored_zip("AndroidManifest.xml", b"\x03\x00\x08\x00")).unwrap();
+    let res = korin()
+        .args(["scan", "--hashes"])
+        .arg(&khs)
+        .arg(&apk)
+        .output()
+        .unwrap();
+    let out = String::from_utf8(res.stdout).unwrap();
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["report"]["apk"]["package"], serde_json::Value::Null);
+    assert_eq!(v["report"]["incomplete"], true, "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

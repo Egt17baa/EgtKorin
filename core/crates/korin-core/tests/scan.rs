@@ -248,6 +248,44 @@ fn fabricated_apk_is_clean_with_report() {
 }
 
 #[test]
+fn apk_with_unparseable_manifest_is_incomplete() {
+    // A chunk header the strict AXML parser rejects.
+    let z = zip_of(&apk_files(b"\x03\x00\x08\x00", &[]));
+    let r = run("bad.apk", &z, &[]);
+    let apk = r.apk.as_ref().expect("still reported as an APK");
+    assert_eq!(apk.package, None);
+    assert!(apk.permissions.is_empty());
+    assert!(r.incomplete, "an unread manifest must not look complete");
+}
+
+#[test]
+fn apk_manifest_without_package_is_incomplete() {
+    let m = axml_writer::build(&axml_writer::Spec {
+        package: "",
+        ..axml_writer::Spec::standard(true)
+    });
+    let z = zip_of(&apk_files(&m, &[]));
+    let r = run("nopkg.apk", &z, &[]);
+    assert!(r.apk.is_some());
+    assert!(r.incomplete, "empty package: {:?}", r.apk);
+
+    // Rename the attribute "package" so that the manifest parses (with its
+    // permissions) but declares no package at all.
+    let mut m = axml_writer::build_manifest(true);
+    let at = m
+        .windows(7)
+        .position(|w| w == b"package")
+        .expect("attribute name in the string pool");
+    m[at + 6] = b'f';
+    let z = zip_of(&apk_files(&m, &[]));
+    let r = run("nopkg.apk", &z, &[]);
+    let apk = r.apk.as_ref().expect("apk report");
+    assert_eq!(apk.package, None);
+    assert!(!apk.permissions.is_empty(), "the rest still parses");
+    assert!(r.incomplete, "missing package: {:?}", r.apk);
+}
+
+#[test]
 fn plain_text_is_clean_and_not_incomplete() {
     let r = run("notes.txt", b"hello world", &[]);
     assert_eq!(r.verdict, Verdict::Clean);
