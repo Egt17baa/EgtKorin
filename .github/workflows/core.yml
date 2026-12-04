@@ -3,10 +3,13 @@ name: core
 on:
   push:
   pull_request:
+  schedule:
+    - cron: '17 3 * * 1'
 permissions:
   contents: read
 jobs:
   core:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       # The repository uses git's SHA-256 object format, which actions/checkout
@@ -21,6 +24,8 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
+      # The `toolchain: "1.97"` input pins the Rust version; the @stable ref
+      # only selects which revision of the action itself is used.
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.97"
@@ -37,3 +42,28 @@ jobs:
           command: check
       - name: direct licences
         run: python3 scripts/check_direct_licenses.py
+  fuzz-smoke:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: fuzz smoke (60 s per target)
+        run: |
+          cd core/fuzz
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify; do
+            cargo fuzz run "$t" -- -max_total_time=60
+          done

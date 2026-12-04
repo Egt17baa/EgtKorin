@@ -4,13 +4,16 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
 
 ALLOWED = {"MIT", "Apache-2.0", "MIT OR Apache-2.0", "Apache-2.0 OR MIT"}
 
 
 def main() -> int:
     out = subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--manifest-path", "core/Cargo.toml"],
+        ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(REPO / "core" / "Cargo.toml")],
         check=True, capture_output=True, text=True,
     ).stdout
     meta = json.loads(out)
