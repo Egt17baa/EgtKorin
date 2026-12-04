@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import java.net.URI
 import java.util.Properties
+import javax.inject.Inject
 
 plugins {
     alias(libs.plugins.android.application)
@@ -147,6 +150,173 @@ tasks.withType<Test>().configureEach {
     inputs.files(buildHostKorinJni).withPropertyName("hostKorinJni")
     systemProperty("korin.jni.libdir", hostLibDir.path)
     jvmArgs("-Djava.library.path=${hostLibDir.path}")
+}
+
+// --- Bundled lists snapshot ----------------------------------------------------------------------
+// The APK ships a snapshot of the threat lists: the real `lists-current` release, verified by the korin
+// CLI (signature against data/keys/lists.pub, then size and sha256 of every list) before it is packaged.
+// There is no way to skip that verification. Offline builds point -PlistsSnapshotDir=<dir> at a local
+// folder, which goes through the very same checks (fetch_snapshot.py --from).
+
+val listsRepo = "Egt17baa/EgtKorin"
+val listsPublicKey: File = rootDir.resolve("../data/keys/lists.pub").canonicalFile
+val fetchSnapshotScript: File = rootDir.resolve("../scripts/fetch_snapshot.py").canonicalFile
+val korinCli: File = coreDir.resolve("target/release/korin")
+
+/** Fetches only manifest.json and yields its `generated_at`: the cache key of the snapshot task. */
+abstract class RemoteManifestStamp : ValueSource<String, RemoteManifestStamp.Params> {
+    interface Params : ValueSourceParameters {
+        val url: Property<String>
+    }
+
+    override fun obtain(): String {
+        val connection = URI(parameters.url.get()).toURL().openConnection()
+        connection.connectTimeout = 30_000
+        connection.readTimeout = 30_000
+        val body = connection.getInputStream().use { it.readNBytes(MAX_BYTES + 1) }
+        if (body.size > MAX_BYTES) throw GradleException("remote manifest.json is larger than 1 MiB")
+        // Only a cache key: the content is verified by the snapshot task, never trusted from here.
+        return Regex("\"generated_at\"\\s*:\\s*\"([^\"]{1,64})\"").find(body.decodeToString())?.groupValues?.get(1)
+            ?: throw GradleException("remote manifest.json has no generated_at")
+    }
+
+    private companion object {
+        const val MAX_BYTES = 1 shl 20
+    }
+}
+
+abstract class FetchListsSnapshot : DefaultTask() {
+    @get:Input
+    abstract val repo: Property<String>
+
+    /** Remote mode only: `generated_at` of the release manifest. Unchanged means up to date. */
+    @get:Input
+    @get:Optional
+    abstract val generatedAt: Property<String>
+
+    /** Local mode only: folder to verify and copy instead of downloading. */
+    @get:InputDirectory
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val localDir: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val publicKey: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val script: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val korin: RegularFileProperty
+
+    /** Assets root; the verified snapshot lands in its `lists/` folder. */
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun fetch() {
+        exec.exec {
+            commandLine(
+                buildList {
+                    add("python3")
+                    add(script.get().asFile.path)
+                    addAll(listOf("--repo", repo.get()))
+                    addAll(listOf("--public", publicKey.get().asFile.path))
+                    addAll(listOf("--korin", korin.get().asFile.path))
+                    addAll(
+                        listOf(
+                            "--out",
+                            outputDir
+                                .get()
+                                .asFile
+                                .resolve("lists")
+                                .path,
+                        ),
+                    )
+                    if (localDir.isPresent) addAll(listOf("--from", localDir.get().asFile.path))
+                },
+            )
+        }
+    }
+}
+
+/** Turns data/keys/lists.pub into the `raw/lists_pub` resource, so the key is never copied by hand. */
+abstract class GenerateListsPublicKey : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val publicKey: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val hex =
+            publicKey
+                .get()
+                .asFile
+                .readText()
+                .trim()
+        if (!Regex("[0-9a-f]{64}").matches(hex)) throw GradleException("lists.pub is not 64 lowercase hex characters")
+        val raw = outputDir.get().asFile.resolve("raw")
+        raw.deleteRecursively()
+        raw.mkdirs()
+        raw.resolve("lists_pub.txt").writeText(hex + "\n")
+    }
+}
+
+val buildKorinCli =
+    tasks.register<Exec>("buildKorinCli") {
+        group = "build"
+        description = "Builds the host korin CLI that verifies the bundled lists snapshot."
+        workingDir = coreDir
+        inputs.files(rustSources).withPropertyName("rustSources").withPathSensitivity(PathSensitivity.RELATIVE)
+        outputs.file(korinCli)
+        cleanCargoEnvironment()
+        commandLine("cargo", "build", "-p", "korin-cli", "--release", "--locked")
+    }
+
+val localSnapshotDir: String? = providers.gradleProperty("listsSnapshotDir").orNull
+
+val fetchListsSnapshot =
+    tasks.register<FetchListsSnapshot>("fetchListsSnapshot") {
+        group = "build"
+        description = "Downloads (or, with -PlistsSnapshotDir, reads) the lists snapshot and verifies it."
+        repo.set(listsRepo)
+        publicKey.set(listsPublicKey)
+        script.set(fetchSnapshotScript)
+        korin.set(layout.file(buildKorinCli.map { korinCli }))
+        dependsOn(buildKorinCli)
+        outputDir.set(layout.buildDirectory.dir("generated/assets/lists"))
+        if (localSnapshotDir != null) {
+            localDir.set(File(localSnapshotDir).absoluteFile)
+        } else {
+            generatedAt.set(
+                providers.of(RemoteManifestStamp::class) {
+                    parameters.url.set("https://github.com/$listsRepo/releases/download/lists-current/manifest.json")
+                },
+            )
+        }
+    }
+
+val generateListsPublicKey =
+    tasks.register<GenerateListsPublicKey>("generateListsPublicKey") {
+        group = "build"
+        description = "Generates the raw/lists_pub resource from data/keys/lists.pub."
+        publicKey.set(listsPublicKey)
+        outputDir.set(layout.buildDirectory.dir("generated/res/listsPublicKey"))
+    }
+
+extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { variant ->
+    // Generated source directories make every merge*Assets / merge*Resources / lint task depend on them.
+    variant.sources.assets?.addGeneratedSourceDirectory(fetchListsSnapshot, FetchListsSnapshot::outputDir)
+    variant.sources.res?.addGeneratedSourceDirectory(generateListsPublicKey, GenerateListsPublicKey::outputDir)
 }
 
 // --- Static analysis and licences ----------------------------------------------------------------

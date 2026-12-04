@@ -75,6 +75,33 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
   espejos configurados en el repositorio.
 - Compose 2026.12.00 (1.13) exige `compileSdk` 37.1 o superior; por eso la plataforma es `android-37.2`.
 
+### Instantánea de listas incluida
+
+El APK lleva una copia de las listas de la release `lists-current`, verificada antes de empaquetarla.
+
+- La tarea `fetchListsSnapshot` (conectada a las variantes como directorio de assets generado, de modo que
+  `assemble*`, `lint` y compañía dependen de ella) construye el CLI `korin` (`buildKorinCli`) y ejecuta
+  `scripts/fetch_snapshot.py`: descarga `manifest.json`, `manifest.sig` y cada lista de
+  `https://github.com/Egt17baa/EgtKorin/releases/download/lists-current/`, comprueba la firma con
+  `korin manifest verify --public data/keys/lists.pub` y, después, tamaño y SHA-256 de cada lista contra el
+  manifiesto firmado. Solo si todo pasa se escribe `app/build/generated/assets/lists/lists/` (el APK las
+  incluye en `assets/lists/`); si algo falla, el script sale con 1 y no deja salida parcial. No existe ningún
+  modo para omitir la verificación.
+- Caché: la entrada de la tarea es el `generated_at` de `manifest.json` remoto (una petición de menos de
+  1 MiB, vía `ValueSource`). Si no cambia, la tarea sigue al día y no descarga nada. Ese valor solo es una
+  clave de caché: nunca se confía en él, la tarea verifica todo lo que descarga.
+- Compilación sin red: `./gradlew :app:assembleDebug -PlistsSnapshotDir=<carpeta>` ejecuta
+  `fetch_snapshot.py --from <carpeta>`, con las mismas comprobaciones, sobre una carpeta local (por ejemplo,
+  una descarga previa). La CI usa siempre la release real.
+- La clave pública del manifiesto se genera en la compilación (`generateListsPublicKey`) como recurso
+  `raw/lists_pub` a partir de `data/keys/lists.pub`; no hay copia manual en `android/`.
+- En la app, `BundledLists.verify()` repite la comprobación en el dispositivo con el motor nativo
+  (`nativeVerifyManifest` y `nativeCheckListFile`) y devuelve `Verified`, `Invalid(motivo)` o
+  `EngineUnavailable`; nunca lanza excepciones. Lee y calcula el hash de todas las listas, así que debe
+  llamarse fuera del hilo principal. El JSON del motor se lee con un lector mínimo propio
+  (`MiniJson`), porque `org.json` es solo un stub en las pruebas JVM y no hay biblioteca JSON entre las
+  dependencias.
+
 ### Verificación de dependencias
 
 `android/gradle/verification-metadata.xml` fija el SHA-256 de cada artefacto (plugins, classpaths de la app,

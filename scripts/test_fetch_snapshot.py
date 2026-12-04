@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for fetch_snapshot.py. Network: only a local http.server on 127.0.0.1.
+Uses the real `korin` CLI (built on demand) and a throwaway key generated per run."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fetch_snapshot as fsn  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+KORIN = None
+TMP = None
+
+
+def setUpModule():
+    global KORIN, TMP
+    KORIN = Path(os.environ.get("KORIN_BIN", ROOT / "core/target/debug/korin"))
+    if not KORIN.is_file():
+        subprocess.run(["cargo", "build", "-p", "korin-cli", "--locked"], cwd=ROOT / "core", check=True)
+    TMP = tempfile.TemporaryDirectory()
+    keys = Path(TMP.name)
+    subprocess.run([str(KORIN), "keygen", "--public", str(keys / "pub"), "--secret", str(keys / "sec")],
+                   check=True, capture_output=True)
+    subprocess.run([str(KORIN), "keygen", "--public", str(keys / "pub2"), "--secret", str(keys / "sec2")],
+                   check=True, capture_output=True)
+
+
+def tearDownModule():
+    TMP.cleanup()
+
+
+def sign(manifest_path, sig_path, secret="sec"):
+    subprocess.run([str(KORIN), "manifest", "sign", "--secret", str(Path(TMP.name) / secret),
+                    "--out", str(sig_path), str(manifest_path)], check=True, capture_output=True)
+
+
+def make_release(dest, lists, secret="sec", size_override=None, sha_override=None):
+    """Write manifest.json, manifest.sig and the list files (fabricated bytes) to dest."""
+    dest.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for i, (name, data) in enumerate(lists.items()):
+        (dest / name).write_bytes(data)
+        entries.append({
+            "id": "l%d" % i, "kind": "ads", "file": name,
+            "sha256": (sha_override or {}).get(name, hashlib.sha256(data).hexdigest()),
+            "size": (size_override or {}).get(name, len(data)),
+            "sources": [{"name": "Test", "url": "https://example.org/x", "license": "MIT"}],
+        })
+    doc = {"format": 1, "generated_at": "2026-12-04T00:00:00Z", "lists": entries}
+    (dest / "manifest.json").write_text(json.dumps(doc, indent=2) + "\n")
+    sign(dest / "manifest.json", dest / "manifest.sig", secret)
+
+
+LISTS = {"ads-aaaa.kfl": b"fabricated list one\n", "phish-bbbb.kfl": b"fabricated list two\n" * 10}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = self.server.files.get(self.path)
+        if body is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        self.out = self.root / "out"
+
+    def cli(self, *extra):
+        argv = ["--public", str(Path(TMP.name) / "pub"), "--korin", str(KORIN), "--out", str(self.out), *extra]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = fsn.main(argv)
+        return code, err.getvalue()
+
+    def listing(self):
+        return sorted(p.name for p in self.out.iterdir()) if self.out.exists() else None
+
+    def assertNothingWritten(self):
+        self.assertFalse(self.out.exists())
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith("out")], [])
+
+
+class FromDirTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.rel = self.root / "rel"
+        make_release(self.rel, LISTS)
+
+    def test_valid_directory_is_copied(self):
+        code, _ = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *LISTS]))
+        for name, data in LISTS.items():
+            self.assertEqual((self.out / name).read_bytes(), data)
+
+    def test_altered_signature_writes_nothing(self):
+        sig = bytearray((self.rel / "manifest.sig").read_bytes())
+        sig[0] ^= 1
+        (self.rel / "manifest.sig").write_bytes(bytes(sig))
+        code, err = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertIn("verification failed", err)
+        self.assertNothingWritten()
+
+    def test_signed_with_another_key_is_rejected(self):
+        make_release(self.rel, LISTS, secret="sec2")
+        code, _ = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertNothingWritten()
+
+    def test_altered_manifest_is_rejected(self):
+        m = self.rel / "manifest.json"
+        m.write_text(m.read_text().replace("2026-12-04", "2026-12-05"))
+        code, _ = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertNothingWritten()
+
+    def test_different_sha256_is_rejected(self):
+        make_release(self.rel, LISTS, sha_override={"ads-aaaa.kfl": "0" * 64})
+        code, err = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertIn("sha256", err)
+        self.assertNothingWritten()
+
+    def test_tampered_list_bytes_are_rejected(self):
+        (self.rel / "ads-aaaa.kfl").write_bytes(b"fabricated list ONE\n")  # same length
+        code, err = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertIn("sha256", err)
+        self.assertNothingWritten()
+
+    def test_size_mismatch_is_rejected(self):
+        make_release(self.rel, LISTS, size_override={"ads-aaaa.kfl": 3})
+        code, err = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertIn("size", err)
+        self.assertNothingWritten()
+
+    def test_missing_list_is_rejected(self):
+        (self.rel / "phish-bbbb.kfl").unlink()
+        code, _ = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertNothingWritten()
+
+    def test_oversized_manifest_is_rejected_before_reading(self):
+        (self.rel / "manifest.json").write_bytes(b" " * (fsn.MAX_MANIFEST + 1))
+        code, err = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertIn("size", err)
+        self.assertNothingWritten()
+
+    def test_symlinked_list_is_rejected(self):
+        (self.rel / "ads-aaaa.kfl").unlink()
+        (self.root / "elsewhere").write_bytes(LISTS["ads-aaaa.kfl"])
+        (self.rel / "ads-aaaa.kfl").symlink_to(self.root / "elsewhere")
+        code, _ = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertNothingWritten()
+
+    def test_failure_keeps_a_previous_output_intact(self):
+        self.assertEqual(self.cli("--from", str(self.rel))[0], 0)
+        (self.rel / "manifest.sig").write_bytes(b"\0" * 64)
+        self.assertEqual(self.cli("--from", str(self.rel))[0], 1)
+        self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *LISTS]))
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith("out")], ["out"])
+
+    def test_success_replaces_a_previous_output(self):
+        self.out.mkdir()
+        (self.out / "stale.kfl").write_bytes(b"old")
+        self.assertEqual(self.cli("--from", str(self.rel))[0], 0)
+        self.assertNotIn("stale.kfl", self.listing())
+
+    def test_missing_directory_is_an_error(self):
+        code, _ = self.cli("--from", str(self.root / "nope"))
+        self.assertEqual(code, 1)
+        self.assertNothingWritten()
+
+
+class DownloadTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.rel = self.root / "rel"
+        make_release(self.rel, LISTS)
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server.files = {"/lists-current/" + p.name: p.read_bytes() for p in self.rel.iterdir()}
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = "http://127.0.0.1:%d/lists-current/" % self.server.server_port
+
+    def test_download_ok(self):
+        code, _ = self.cli("--base-url", self.base)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *LISTS]))
+        self.assertEqual((self.out / "ads-aaaa.kfl").read_bytes(), LISTS["ads-aaaa.kfl"])
+
+    def test_altered_signature_writes_nothing(self):
+        self.server.files["/lists-current/manifest.sig"] = b"\x01" * 64
+        code, _ = self.cli("--base-url", self.base)
+        self.assertEqual(code, 1)
+        self.assertNothingWritten()
+
+    def test_different_sha256_writes_nothing(self):
+        self.server.files["/lists-current/phish-bbbb.kfl"] = b"x" * len(LISTS["phish-bbbb.kfl"])
+        code, err = self.cli("--base-url", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("sha256", err)
+        self.assertNothingWritten()
+
+    def test_longer_body_than_declared_size_is_rejected(self):
+        self.server.files["/lists-current/ads-aaaa.kfl"] = LISTS["ads-aaaa.kfl"] + b"extra"
+        code, err = self.cli("--base-url", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("larger", err)
+        self.assertNothingWritten()
+
+    def test_oversized_manifest_is_rejected(self):
+        self.server.files["/lists-current/manifest.json"] = b" " * (fsn.MAX_MANIFEST + 10)
+        code, err = self.cli("--base-url", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("larger", err)
+        self.assertNothingWritten()
+
+    def test_missing_file_is_404(self):
+        del self.server.files["/lists-current/ads-aaaa.kfl"]
+        code, _ = self.cli("--base-url", self.base)
+        self.assertEqual(code, 1)
+        self.assertNothingWritten()
+
+    def test_plain_http_to_a_remote_host_is_refused(self):
+        code, err = self.cli("--base-url", "http://example.org/lists-current/")
+        self.assertEqual(code, 1)
+        self.assertIn("https", err)
+        self.assertNothingWritten()
+
+    def test_invalid_repo_is_refused(self):
+        code, _ = self.cli("--repo", "a/b/../c")
+        self.assertEqual(code, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

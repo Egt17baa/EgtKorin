@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.lists
+
+import java.time.Instant
+
+data class ListSource(
+    val name: String,
+    val url: String,
+    val license: String,
+)
+
+data class ListInfo(
+    val id: String,
+    val kind: String,
+    val file: String,
+    val sha256: String,
+    val size: Long,
+    val sources: List<ListSource>,
+)
+
+/** Outcome of checking the snapshot bundled in the APK. */
+sealed interface SnapshotState {
+    /** Signature and every list file checked out. */
+    data class Verified(
+        val generatedAt: Instant,
+        val lists: List<ListInfo>,
+    ) : SnapshotState
+
+    /** The snapshot is missing, malformed or fails verification. */
+    data class Invalid(
+        val reason: String,
+    ) : SnapshotState
+
+    /** The native engine could not be loaded, so nothing can be verified. */
+    data object EngineUnavailable : SnapshotState
+}
