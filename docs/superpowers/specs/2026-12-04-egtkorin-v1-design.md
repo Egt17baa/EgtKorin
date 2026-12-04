@@ -337,6 +337,10 @@ Presente en todo el proyecto. Entregables de la v1:
    visibles en la app ("Licencias").
 3. Política de privacidad (RGPD/LOPDGDD): sin datos personales fuera del
    dispositivo; qué se descarga y de dónde.
+   **La redacta el plugin abogado digital** cuando haga falta (antes de la
+   primera publicación de la app en GitHub/F-Droid). Titular y desarrollador:
+   el seudónimo **Egt17baa** (sin nombre real ni datos personales en la
+   política, la app ni el repositorio).
 4. Revisión de Cyber Resilience Act / NIS2 aplicables a un proyecto de código
    abierto sin ánimo de lucro, y `SECURITY.md` con política de divulgación
    de vulnerabilidades.
