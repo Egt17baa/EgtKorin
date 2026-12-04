@@ -1,6 +1,6 @@
 # EgtKorin v1 — Documento de diseño
 
-Fecha: 2026-12-04 · Estado: borrador para aprobación
+Fecha: 2026-12-04 · Estado: borrador v2 para aprobación
 
 ## 1. Intención y porqué
 
@@ -20,21 +20,26 @@ permisos que Play restringe y obliga a no incluir nada propietario.
 
 1. **Antivirus de apps**: analiza todas las apps instaladas y cada app nueva
    o actualizada, y explica lo que encuentra en lenguaje llano.
-2. **Antiphishing**: bloquea dominios de phishing y malware conocidos en
+2. **Antimalware de archivos**: analiza APKs sin instalar, documentos,
+   PDFs y comprimidos bajo demanda y vigila la carpeta Descargas en tiempo
+   real (ver §8.2).
+3. **Antiphishing**: bloquea dominios de phishing y malware conocidos en
    todo el móvil.
-3. **Bloqueo de anuncios y rastreadores**: bloquea dominios de publicidad y
+4. **Bloqueo de anuncios y rastreadores**: bloquea dominios de publicidad y
    rastreo en todo el móvil, y señala los rastreadores incluidos dentro de
    cada app instalada.
-4. **Diseño Aurora oscuro** con colores elegidos por el usuario y menús de
+5. **Diseño Aurora oscuro** con colores elegidos por el usuario y menús de
    cristal translúcido (ver §7).
-5. **Cero telemetría**: la app solo sale a internet para descargar las bases
-   de datos y para reenviar las consultas DNS del propio usuario.
+6. **Cero telemetría**: la app solo sale a internet para descargar las bases
+   de datos (desde GitHub, ver §8.4) y para reenviar las consultas DNS del
+   propio usuario. Ningún archivo ni dato del usuario sale del móvil.
 
 ## 3. No objetivos (para versiones siguientes)
 
 - Cortafuegos por app (bloquear internet a una app).
 - Antispam de llamadas y SMS.
-- Análisis de archivos descargados o de todo el almacenamiento.
+- Lista de certificados de firma de malware (sin fuente CC0 y con riesgo
+  de acusar a apps legítimas por certificados filtrados).
 - Funciones con root.
 - Análisis en la nube o envío de muestras.
 - iOS u otras plataformas.
@@ -58,10 +63,14 @@ permisos que Play restringe y obliga a no incluir nada propietario.
 
 - Lenguajes: **Kotlin** (interfaz y plataforma Android) y **Rust** (motor).
 - Interfaz: **Jetpack Compose** + Material 3.
-- Licencias: todo Apache-2.0, MIT, o equivalentes permisivos sin
-  obligaciones de copyleft (BSD-2/3, ISC, Zlib, Unicode, CC0, dominio público)
-  **solo tras aprobación explícita del usuario**, caso por caso. Mientras no
-  se apruebe, solo Apache-2.0, MIT y CC0/dominio público (CC0 para datos).
+- Licencias (aprobado por el usuario):
+  - **Código propio**: Apache-2.0.
+  - **Dependencias directas**: solo Apache-2.0 o MIT (o dual MIT/Apache).
+  - **Dependencias indirectas o solo de compilación**: además se permiten
+    BSD-2/3, ISC, Zlib, 0BSD y Unicode-3.0 (permisivas sin copyleft), con
+    atribución en `NOTICE`. Ninguna otra sin aprobación del usuario.
+  - **Datos (listas y bases)**: solo MIT, Apache-2.0, CC0 o dominio
+    público, o datos creados por el proyecto (Apache-2.0).
 - Sin Google Play Services, Firebase, ni SDK propietarios (requisito F-Droid).
 - Compilación reproducible apta para F-Droid (incluida la parte Rust).
 - Sin root.
@@ -146,16 +155,13 @@ Para cada app instalada (y para cada instalación/actualización):
 1. **Hash del APK** (base + splits) con SHA-256 en Rust → se compara con el
    conjunto de hashes Android de **MalwareBazaar** (abuse.ch, CC0).
    Coincidencia ⇒ **"Malware conocido"**.
-2. **Certificado de firma** (huella SHA-256) → se compara con una lista de
-   certificados de malware (de las mismas fuentes CC0 si existe, o mantenida
-   por el proyecto). Coincidencia ⇒ "Malware conocido".
-3. **Heurística de riesgo** (nunca dice "virus"): combinaciones peligrosas
+2. **Heurística de riesgo** (nunca dice "virus"): combinaciones peligrosas
    de permisos y capacidades (servicio de accesibilidad + superposición +
    SMS; administrador de dispositivo; instalación de paquetes; acceso a
    notificaciones), origen de instalación (desconocido vs. tienda) y app
    oculta del lanzador. Resultado: riesgo bajo / medio / alto con la lista
    de motivos en lenguaje llano.
-4. **Rastreadores incluidos**: Rust lee los DEX del APK y busca prefijos de
+3. **Rastreadores incluidos**: Rust lee los DEX del APK y busca prefijos de
    paquetes de SDK de rastreo/publicidad conocidos. La lista de firmas de
    rastreadores se **crea y mantiene en el proyecto bajo Apache-2.0** salvo
    que el abogado digital confirme una fuente externa compatible (la base de
@@ -163,14 +169,56 @@ Para cada app instalada (y para cada instalación/actualización):
 
 Acciones ofrecidas: desinstalar (diálogo del sistema), abrir ajustes de la
 app, marcar como "confío en esta app" (silencia avisos heurísticos, nunca
-los de malware conocido).
+los de malware conocido). (La comprobación de certificados de firma queda
+fuera de la v1.)
 
 Detección de apps nuevas: mientras la VPN está activa (servicio en primer
-plano) se registra un receptor dinámico de `PACKAGE_ADDED/REPLACED`; además,
-un trabajo periódico usa `PackageManager.getChangedPackages()` para no perder
-cambios ocurridos con la protección apagada.
+plano) se registra un receptor dinámico de `PACKAGE_ADDED/REPLACED` y el
+análisis es inmediato. Con la VPN apagada (pausada o porque el usuario usa
+otra VPN) **no hay servicio en primer plano adicional**: un trabajo
+periódico (WorkManager, cada 15 min, el mínimo de Android) y la apertura de
+la app usan `PackageManager.getChangedPackages()` para analizar lo nuevo.
+La pantalla de inicio muestra el estado de cada módulo por separado; el
+escudo dice "Estás protegido" solo si todos los módulos de la v1 están
+activos, y si no, "Protección parcial" con lo que falta.
 
-### 8.2 Filtro DNS (antiphishing + anuncios + rastreadores)
+### 8.2 Antimalware de archivos
+
+- **Permisos**: "Acceso a todos los archivos" (`MANAGE_EXTERNAL_STORAGE`,
+  Android 11+) o `READ/WRITE_EXTERNAL_STORAGE` (Android 8–10). Se pide con
+  una explicación clara; sin él, solo funciona el análisis de archivos
+  elegidos a mano.
+- **Formas de analizar**:
+  - "Analizar archivo": selector del sistema (SAF) y "Compartir con
+    EgtKorin" desde otras apps.
+  - "Análisis completo": todo el almacenamiento compartido, en segundo
+    plano, con progreso y cancelable.
+  - **Tiempo real en Descargas** (y carpetas de medios de mensajería si
+    existen): `FileObserver` mientras el servicio está activo; si no, el
+    trabajo periódico analiza lo nuevo desde el último análisis (por fecha
+    de modificación).
+- **Detección (en Rust)**:
+  1. SHA-256 del archivo contra el conjunto de hashes de **MalwareBazaar**
+     (CC0) ⇒ "Malware conocido".
+  2. **APK sin instalar**: mismo análisis que las apps instaladas (manifiesto
+     binario AXML, permisos, rastreadores en DEX) además del hash.
+  3. **Comprimidos y contenedores** (ZIP, APK, documentos Office modernos):
+     se inspeccionan las entradas y se calcula su hash, con **límites
+     estrictos** de profundidad, número de entradas, tamaño descomprimido y
+     ratio de compresión (protección contra bombas ZIP).
+  4. **Reglas propias** del proyecto (Apache-2.0), sencillas y declarativas:
+     doble extensión engañosa (`factura.pdf.apk`), macros en documentos
+     Office (`vbaProject.bin`), APK o ejecutables escondidos dentro de
+     documentos/comprimidos, JavaScript en PDF. Resultado: "riesgo", nunca
+     "malware".
+- **Cuarentena**: el archivo se mueve al almacenamiento interno privado de
+  la app (fuera del alcance de otras apps), con opción de restaurar o
+  borrar. Nada se borra sin confirmación.
+- **Límites de recursos**: tamaño máximo por archivo analizado completo
+  (por encima, solo hash), análisis completo solo con batería suficiente o
+  cargando (configurable), tiempo máximo por archivo.
+
+### 8.3 Filtro DNS (antiphishing + anuncios + rastreadores)
 
 - **VPN local solo-DNS**: `VpnService` declara un servidor DNS virtual
   (dirección privada propia) y enruta **solo esa dirección** por el túnel.
@@ -197,42 +245,60 @@ el filtro; la app detecta el DNS privado estricto y avisa. Las **cookies** de
 otras apps no se pueden borrar ni bloquear: se bloquean los dominios de
 rastreo, con lo que esas cookies no llegan a cargarse.
 
-### 8.3 Listas (bases de datos)
+### 8.4 Listas (bases de datos) y su canal de distribución
 
 | Uso | Fuente | Licencia | Estado |
 |---|---|---|---|
-| Anuncios + rastreo | StevenBlack/hosts (lista base unificada) | MIT | Usar |
-| Phishing | Phishing.Database (mitchellkrogza) | MIT | Verificar |
-| Malware/phishing URL | URLhaus (abuse.ch) | CC0 | Usar |
-| Hashes de malware Android | MalwareBazaar (abuse.ch) | CC0 | Usar |
+| Anuncios + rastreo | **Lista propia del proyecto**, construida solo con fuentes que el abogado digital confirme como MIT/Apache/CC0, más dominios añadidos por el proyecto | Apache-2.0 (+ atribuciones) | Crear |
+| Phishing | Phishing.Database (mitchellkrogza) — solo si se confirma que sus fuentes no imponen condiciones restrictivas | MIT | Verificar |
+| Malware/phishing URL | URLhaus (abuse.ch) | CC0 | Verificar condiciones de acceso |
+| Hashes de malware (apps y archivos) | MalwareBazaar (abuse.ch) | CC0 | Verificar condiciones de acceso |
 | Firmas de rastreadores en apps | Propia del proyecto | Apache-2.0 | Crear |
-| Excluidas | EasyList, AdGuard, Hagezi, Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish | GPL / CC-BY-SA / NC / restrictivas | No usar |
+| Reglas de archivos | Propias del proyecto | Apache-2.0 | Crear |
+| Excluidas | StevenBlack unificada (incluye fuentes CC-BY y CC BY-NC-SA), EasyList, AdGuard, Hagezi, Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish | CC-BY / NC / GPL / CC-BY-SA / restrictivas | No usar |
 
-- Descarga por HTTPS con WorkManager (por defecto: diaria, solo Wi-Fi,
-  configurable). Se valida el contenido (tamaño máximo, formato), Rust lo
-  compila a un formato binario compacto y se cambia de forma atómica; si
-  algo falla se mantiene la lista anterior.
+**Canal de distribución (aprobado por el usuario):**
+
+- Un **flujo de GitHub Actions en `Egt17baa/EgtKorin`** se ejecuta a diario:
+  descarga las fuentes (las claves de acceso de abuse.ch, si se necesitan,
+  se guardan como secretos del repositorio y **nunca van en la app**),
+  filtra, deduplica, aplica la lista de licencias permitidas, compila las
+  listas al formato binario del motor y las **firma** (Ed25519).
+- Publica el resultado en **GitHub Releases** con un manifiesto (versión,
+  fecha, hash y tamaño de cada lista, fuentes y licencias).
+- La app solo contacta con GitHub: descarga el manifiesto, verifica la
+  **firma con la clave pública incluida en la app**, descarga las listas,
+  verifica sus hashes y las cambia de forma atómica. Si algo falla, mantiene
+  las anteriores. Por defecto: diaria, solo Wi-Fi, configurable.
+- **La clave privada de firma pertenece al usuario** (secreto del
+  repositorio); el plan incluye cómo generarla, guardarla y rotarla.
+- La herramienta que compila las listas es el mismo código Rust del motor
+  (binario de línea de comandos en el mismo workspace), para que el formato
+  sea idéntico en el servidor y en el móvil.
 - La APK incluye una instantánea inicial de las listas para que funcione
   sin conexión desde el primer arranque.
 - Cada lista muestra en la app su fuente, licencia y fecha.
 - **Ninguna lista se incorpora sin el visto bueno del abogado digital**
   sobre su licencia y condiciones de uso.
 
-### 8.4 Datos y almacenamiento
+### 8.5 Datos y almacenamiento
 
 - **Room** (Apache-2.0, sobre SQLite de dominio público): resultados de
-  análisis, eventos de bloqueo (con rotación/caducidad), excepciones, apps
-  de confianza.
+  análisis de apps y archivos, cuarentena, eventos de bloqueo (con
+  rotación/caducidad), excepciones, apps de confianza.
 - **DataStore** (Apache-2.0): ajustes y tema.
 - Listas compiladas: archivos binarios en almacenamiento interno de la app.
 - Copias de seguridad desactivadas para datos sensibles (registro DNS).
 
-### 8.5 Dependencias previstas (todas a verificar en el plan)
+### 8.6 Dependencias previstas (todas a verificar en el plan)
 
 Kotlin: AndroidX/Jetpack Compose, Material 3, Room, DataStore, WorkManager,
 Hilt (o inyección manual), Kotlin Coroutines, Haze — Apache-2.0.
-Rust: `jni`, `sha2`, `zip` (o lector propio), crates de parseo propios o
-MIT/Apache — se permite solo MIT, Apache-2.0 o dual MIT/Apache.
+Rust: `jni`, `sha2`, `ed25519-dalek` (o equivalente MIT/Apache),
+`zip` (o lector propio), crates de parseo propios o MIT/Apache.
+Política de licencias: la de §5 (directas MIT/Apache; indirectas también
+BSD/ISC/Zlib/0BSD/Unicode-3.0). Nota: DataStore incluye protobuf-lite
+(BSD-3) como dependencia interna, permitido por esa política.
 Herramientas (no se distribuyen): Gradle, cargo-ndk, detekt, ktlint,
 cargo-deny, clippy.
 
@@ -240,8 +306,13 @@ cargo-deny, clippy.
 
 - **TDD**: pruebas primero en ambos lados.
   - Rust: pruebas unitarias del parser DNS, motor de dominios, compilador de
-    listas y lector APK/DEX; **fuzzing** (cargo-fuzz) del parser DNS, del
-    compilador de listas y del lector APK.
+    listas, verificación de firmas, lector APK/AXML/DEX, inspector de
+    comprimidos y reglas de archivos; **fuzzing** (cargo-fuzz) del parser
+    DNS, del compilador de listas, del lector APK y del inspector de
+    comprimidos.
+  - Muestras de prueba: solo archivos inofensivos creados por el proyecto
+    (p. ej. el archivo de prueba EICAR y APK/ZIP fabricados para los tests);
+    **nunca malware real en el repositorio**.
   - Kotlin: pruebas unitarias de ViewModels, puntuación de riesgo y
     actualizador; pruebas de interfaz Compose de las pantallas principales.
 - **CI en GitHub Actions**: compilación Kotlin + Rust, pruebas, Android
@@ -258,9 +329,10 @@ cargo-deny, clippy.
 
 Presente en todo el proyecto. Entregables de la v1:
 
-1. Verificación de licencia y condiciones de uso de **cada lista** y **cada
-   dependencia** antes de incorporarla (incluye Phishing.Database, base de
-   rastreadores de Exodus Privacy, StevenBlack, abuse.ch).
+1. Verificación de licencia y condiciones de uso de **cada fuente de datos**
+   y **cada dependencia** antes de incorporarla (incluye las fuentes de la
+   lista propia de anuncios/rastreo, Phishing.Database, base de rastreadores
+   de Exodus Privacy y las condiciones de acceso de abuse.ch).
 2. `LICENSE` (Apache-2.0, ya existe), `NOTICE` y atribuciones de terceros
    visibles en la app ("Licencias").
 3. Política de privacidad (RGPD/LOPDGDD): sin datos personales fuera del
@@ -270,6 +342,8 @@ Presente en todo el proyecto. Entregables de la v1:
    de vulnerabilidades.
 5. Textos de la app que hablan de "malware"/"riesgo" (evitar afirmaciones
    difamatorias sobre apps de terceros).
+6. Permiso de acceso a todos los archivos y cuarentena: explicación al
+   usuario y tratamiento de datos (todo local).
 
 ## 11. Decidido por el usuario
 
@@ -277,8 +351,14 @@ Presente en todo el proyecto. Entregables de la v1:
 - Público general con modo avanzado opcional.
 - Estilo Aurora oscuro, selector de color libre, menús entre cristal y
   transparente.
-- v1 = antivirus de apps + antiphishing + bloqueo de anuncios y
-  rastreadores. Cortafuegos, antispam y demás, después.
+- v1 = antivirus de apps + **antimalware de archivos** + antiphishing +
+  bloqueo de anuncios y rastreadores. Cortafuegos, antispam y demás, después.
+- Lista de anuncios/rastreadores propia, solo de fuentes permisivas
+  verificadas (StevenBlack unificada descartada).
+- Listas generadas, firmadas y publicadas desde GitHub (Actions + Releases);
+  clave de firma del usuario.
+- Política de licencias de §5 (BSD/ISC/Zlib/0BSD/Unicode-3.0 solo en
+  dependencias indirectas o de compilación).
 - Enfoque B: Kotlin + Compose para la app, Rust para el motor.
 - Licencias Apache-2.0/MIT en todo; abogado digital presente; agentes de
   revisión en cada fase.
@@ -291,7 +371,13 @@ Presente en todo el proyecto. Entregables de la v1:
 - minSdk 26, español + inglés.
 - Fondos Claro y Negro como opciones; contraste automático; Haze para el
   desenfoque.
-- Lista de firmas de rastreadores propia (Apache-2.0).
+- Lista de firmas de rastreadores y reglas de archivos propias (Apache-2.0).
+- Sin comprobación de certificados de malware en v1.
+- Con la VPN apagada, análisis de apps/archivos nuevos cada 15 min y al
+  abrir la app, sin notificación permanente adicional.
+- Cuarentena en almacenamiento interno de la app, sin cifrar (el
+  almacenamiento interno ya es privado y el dispositivo lo cifra).
+- Firma de listas con Ed25519.
 - Política de "malware" solo con coincidencia exacta; heurística = "riesgo".
 
 ## 13. Queda para quien construye
