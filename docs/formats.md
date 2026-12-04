@@ -358,3 +358,39 @@ sale con 2); por debajo de eso, un análisis incompleto nunca sale como limpio: 
 pudo analizar, el código es 3 aunque las demás den `Clean` o `Risk` (`korin scan limpio.txt
 no-existe` sale con 3). Cada error se escribe en stderr. El campo `incomplete` de un informe no
 cambia el código; quien consuma la salida debe leerlo en cada línea.
+
+## Interfaz JNI
+
+La librería nativa de la app es `libkorin_jni.so` (crate `core/crates/korin-jni`), que se carga con
+`System.loadLibrary("korin_jni")`. Expone métodos estáticos `native` de la clase Kotlin
+`io.github.egt17baa.egtkorin.core.KorinNative` (símbolos `Java_io_github_egt17baa_egtkorin_core_KorinNative_*`):
+
+| Método | Firma JNI | Resultado |
+|--------|-----------|-----------|
+| `nativeVersion(): String` | `()Ljava/lang/String;` | Versión del workspace (`0.1.0`). |
+| `nativeVerifyManifest(publicHex: String, sig: ByteArray, manifest: ByteArray): String` | `(Ljava/lang/String;[B[B)Ljava/lang/String;` | JSON compacto de `ManifestInfo`. |
+| `nativeCheckListFile(sha256Hex: String, size: Long, bytes: ByteArray)` | `(Ljava/lang/String;J[B)V` | Nada si `bytes` tiene exactamente `size` bytes y ese SHA-256. |
+
+`nativeVerifyManifest` verifica la firma (ver «Manifiesto firmado») y después valida el JSON. Su
+resultado refleja el manifiesto, con `generated_at` convertido a segundos Unix y sin `format` ni
+`sources`:
+
+```json
+{"generated_at_unix":1796342400,"lists":[{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"<64 hex>","size":1234}]}
+```
+
+Límites, comprobados antes de copiar el array de Java: `manifest` como máximo 1 MiB
+(1 048 576 bytes) y `sig` exactamente 64 bytes. `publicHex` son 64 caracteres hexadecimales (32
+bytes); `sha256Hex` 64 caracteres hexadecimales en minúsculas; `size` no negativo.
+
+Errores: cualquier fallo (firma o JSON inválidos, límites, argumento `null`, error de JNI) y
+cualquier pánico de Rust lanzan `io.github.egt17baa.egtkorin.core.KorinException(message)`, con
+constructor `(String)`. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
+(`catch_unwind`) y el perfil `release` mantiene `panic = "unwind"`. El mensaje de un pánico es
+`internal error (panic in native code)`; el resto de mensajes son los de `korin-core` (p. ej.
+`bad signature`, `file hash does not match manifest`). Si ya hay una excepción Java pendiente (p.
+ej. `OutOfMemoryError`), se deja esa.
+
+Las `.so` de Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `minSdk` 26) se enlazan con
+`-z max-page-size=16384` (`core/.cargo/config.toml`): todos los segmentos `LOAD` tienen alineación
+`0x4000` (páginas de 16 KB).

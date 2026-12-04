@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [workspace]
 resolver = "3"
-members = ["crates/korin-core", "crates/korin-cli"]
+members = ["crates/korin-core", "crates/korin-cli", "crates/korin-jni"]
 exclude = ["fuzz"]
 
 [workspace.package]
