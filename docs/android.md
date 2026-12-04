@@ -9,7 +9,7 @@ El entorno de compilación Android es reproducible: las versiones están fijadas
 | Componente | Versión | Fuente |
 |---|---|---|
 | command-line tools | 24.0 (`commandlinetools-linux-17093898`) | `repository2-3.xml` de dl.google.com, canal estable |
-| plataforma | `android-37.0` (compileSdk/targetSdk 37, minSdk 26) | idem |
+| plataforma | `android-37.2` (compileSdk 37.2, targetSdk 37, minSdk 26) | idem |
 | build-tools | 37.0.0 | idem |
 | NDK | 30.0.16248370 (r30) | idem |
 | cargo-ndk | 4.1.2 (Apache-2.0 OR MIT) | crates.io |
@@ -71,6 +71,26 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
   --locked`, tarea `buildHostKorinJni`) y la cargan: si falta, `KorinNativeHostTest` falla con un mensaje claro.
 - `assembleRelease` genera un APK **sin firmar** con R8; las reglas `-keep` de `app/proguard-rules.pro`
   protegen `KorinException` y `KorinNative`, que el código nativo busca por nombre.
-- Si Maven Central responde 429 (límite de peticiones), exporte `EGTKORIN_MAVEN_MIRROR=<url de un espejo de
-  Central>` (p. ej. `https://maven-central.storage-download.googleapis.com/maven2`); sin definir, solo se usa Central.
-- Compose 2026.09.00 es la última BOM que compila con `android-37.0`; las posteriores exigen `android-37.1`.
+- Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa. No hay
+  espejos configurados en el repositorio.
+- Compose 2026.12.00 (1.13) exige `compileSdk` 37.1 o superior; por eso la plataforma es `android-37.2`.
+
+### Verificación de dependencias
+
+`android/gradle/verification-metadata.xml` fija el SHA-256 de cada artefacto (plugins, classpaths de la app,
+lint, detekt y ktlint): si los bytes cambian, la compilación falla. Al cambiar o añadir una dependencia o
+plugin, regénerelo con las mismas tareas que ejecuta la CI y revise el diff antes de confirmarlo:
+
+```sh
+cd android
+./gradlew --write-verification-metadata sha256 :app:assembleDebug :app:assembleRelease \
+  :app:testDebugUnitTest :app:licensee :app:lint detekt ktlintCheck
+./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:licensee detekt ktlintCheck   # con verificación
+```
+
+### Wrapper de Gradle
+
+`gradlew` usa Gradle 9.9.3 con `distributionSha256Sum` fijado, y `gradle/wrapper/gradle-wrapper.jar` es el de esa
+versión (SHA-256 `621008af...daf8`, igual al publicado en
+`https://services.gradle.org/distributions/gradle-9.9.3-wrapper.jar.sha256`). La CI validará el wrapper
+(`gradle/actions/wrapper-validation`); lo añade la Task 6.

@@ -21,7 +21,7 @@ val generatedJniLibs: Provider<Directory> = layout.buildDirectory.dir("generated
 
 android {
     namespace = "io.github.egt17baa.egtkorin"
-    compileSdk { version = release(sdkVersion("compileSdk").toInt()) }
+    compileSdk { version = release(sdkVersion("compileSdk").toInt()) { minorApiLevel = sdkVersion("compileSdkMinor").toInt() } }
     buildToolsVersion = sdkVersion("buildTools")
     ndkVersion = sdkVersion("ndk")
 
