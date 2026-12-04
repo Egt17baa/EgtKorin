@@ -7,6 +7,9 @@ pestaña **Security** del repositorio → **Report a vulnerability** (avisos de 
 qué versión afecta, cómo reproducirlo y el impacto que cree que tiene. Se responderá en cuanto sea
 posible y se acordará con usted cuándo publicar la corrección.
 
+Nota para la persona propietaria: el enlace «Report a vulnerability» solo existe si se activa en
+**Settings → Code security → Private vulnerability reporting**.
+
 English: please report vulnerabilities privately through the repository's Security tab
 ("Report a vulnerability"); do not open a public issue.
 
