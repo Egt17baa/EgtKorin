@@ -17,8 +17,11 @@ on:
         description: 'Build and sign, but do not publish'
         type: boolean
         default: false
+# Push runs get a group per ref so a burst of pushes cannot displace the
+# pending scheduled publish; every publishing run shares the single 'publish'
+# group. github.ref is only used here, never interpolated into a run script.
 concurrency:
-  group: lists
+  group: lists-${{ github.event_name == 'push' && format('push-{0}', github.ref) || 'publish' }}
   cancel-in-progress: false
 permissions:
   contents: read
@@ -55,7 +58,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
-          HAS_SECRET: ${{ secrets.LISTS_SIGNING_KEY != '' }}
+          HAS_SECRET: ${{ github.event_name != 'push' && secrets.LISTS_SIGNING_KEY != '' }}
         run: |
           set -eu
           reason=""
@@ -79,6 +82,11 @@ jobs:
           } >> "$GITHUB_ENV"
       # No release or no manifest.json asset means a first run. Anything else
       # unexpected, or assets that do not verify, fails the job: the state is unknown.
+      # Accepted choices: (a) published assets with no data/keys/lists.pub fail
+      # the job rather than skipping the check, since the state cannot be
+      # verified; (b) a release without manifest.json counts as a first run, so
+      # a crashed first publish (signature uploaded, manifest not) can recover;
+      # this bypasses the --previous/--min-ratio guards for that one build.
       - name: previous manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,8 +139,10 @@ jobs:
             --min-ratio 0.5 \
             "${prev[@]}"
           ls -l "$out"
+      # Push runs never receive the production key: this step is skipped on
+      # push, and the secret is referenced by no other step.
       - name: sign
-        if: env.HAS_KEY == 'true'
+        if: github.event_name != 'push' && env.HAS_KEY == 'true'
         env:
           LISTS_SIGNING_KEY: ${{ secrets.LISTS_SIGNING_KEY }}
         run: |
@@ -140,15 +150,25 @@ jobs:
           umask 077
           printf '%s\n' "$LISTS_SIGNING_KEY" > "$RUNNER_TEMP/lists.key"
           "$KORIN" manifest sign --secret "$RUNNER_TEMP/lists.key" --out "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
-      - name: remove signing key
+      # Push runs still exercise sign and verify end to end, with a throwaway
+      # keypair that exists only in this run.
+      - name: sign and verify (throwaway key, push only)
+        if: github.event_name == 'push'
+        run: |
+          set -eu
+          umask 077
+          "$KORIN" keygen --public "$RUNNER_TEMP/push.pub" --secret "$RUNNER_TEMP/push.key"
+          "$KORIN" manifest sign --secret "$RUNNER_TEMP/push.key" --out "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+          "$KORIN" manifest verify --public "$RUNNER_TEMP/push.pub" --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      - name: remove signing keys
         if: always()
-        run: rm -f "$RUNNER_TEMP/lists.key"
+        run: rm -f "$RUNNER_TEMP/lists.key" "$RUNNER_TEMP/push.key" "$RUNNER_TEMP/push.pub"
       - name: verify signature
-        if: env.HAS_KEY == 'true' && env.HAS_PUB == 'true'
+        if: github.event_name != 'push' && env.HAS_KEY == 'true' && env.HAS_PUB == 'true'
         run: |
           "$KORIN" manifest verify --public data/keys/lists.pub --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
       - name: publish (dry run)
-        if: env.HAS_KEY == 'true' && env.PUBLISH != 'true'
+        if: env.PUBLISH != 'true' && (github.event_name == 'push' || env.HAS_KEY == 'true')
         run: python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run
       - name: publish
         if: env.PUBLISH == 'true'
