@@ -39,6 +39,7 @@ impl DomainSet {
         DomainSet { hashes }
     }
 
+    /// Number of unique domains in the set.
     pub fn len(&self) -> usize {
         self.hashes.len()
     }
@@ -47,13 +48,14 @@ impl DomainSet {
         self.hashes.is_empty()
     }
 
+    /// Serialises to the `KFL1` format (little-endian).
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER + 8 * self.hashes.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&VERSION.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        // count fits u32 for any realistic list; saturate defensively.
-        let count = u32::try_from(self.hashes.len()).unwrap_or(u32::MAX);
+        let count =
+            u32::try_from(self.hashes.len()).expect("KFL1 supports at most u32::MAX domains");
         out.extend_from_slice(&count.to_le_bytes());
         for h in &self.hashes {
             out.extend_from_slice(&h.to_le_bytes());
@@ -61,12 +63,15 @@ impl DomainSet {
         out
     }
 
+    /// Parses a `KFL1` blob: length must be exactly `12 + 8 * count` and
+    /// hashes strictly ascending.
     pub fn from_bytes(b: &[u8]) -> Result<DomainSet, FilterError> {
         let header = b.get(..HEADER).ok_or(FilterError::Truncated)?;
         if header.get(..4) != Some(MAGIC.as_slice()) {
             return Err(FilterError::BadMagic);
         }
         let version = u16::from_le_bytes([header[4], header[5]]);
+        // The reserved field (bytes 6..8) is ignored for forward compatibility.
         if version != VERSION {
             return Err(FilterError::UnsupportedVersion(version));
         }

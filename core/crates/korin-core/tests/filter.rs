@@ -78,3 +78,60 @@ proptest! {
         }
     }
 }
+
+fn header(count: u32) -> Vec<u8> {
+    let mut v = b"KFL1".to_vec();
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&0u16.to_le_bytes());
+    v.extend_from_slice(&count.to_le_bytes());
+    v
+}
+
+#[test]
+fn duplicate_hashes_rejected() {
+    let mut b = header(2);
+    b.extend_from_slice(&7u64.to_le_bytes());
+    b.extend_from_slice(&7u64.to_le_bytes());
+    assert!(matches!(
+        DomainSet::from_bytes(&b),
+        Err(FilterError::NotSorted)
+    ));
+}
+
+#[test]
+fn huge_count_with_short_body_is_truncated() {
+    let mut b = header(u32::MAX);
+    b.extend_from_slice(&[0u8; 8]);
+    assert!(matches!(
+        DomainSet::from_bytes(&b),
+        Err(FilterError::Truncated)
+    ));
+}
+
+#[test]
+fn short_inputs_are_truncated() {
+    let full = header(0);
+    for n in [0, 4, 11] {
+        assert!(matches!(
+            DomainSet::from_bytes(&full[..n]),
+            Err(FilterError::Truncated)
+        ));
+    }
+}
+
+#[test]
+fn normalize_boundaries() {
+    let l63 = "a".repeat(63);
+    assert!(normalize(&l63).is_some());
+    assert!(normalize(&"a".repeat(64)).is_none());
+    // 63+1+63+1+63+1+61 = 253
+    let d253 = format!("{l63}.{l63}.{l63}.{}", "a".repeat(61));
+    assert_eq!(d253.len(), 253);
+    assert!(normalize(&d253).is_some());
+    assert!(normalize(&format!("{d253}.")).is_some());
+    let d254 = format!("{l63}.{l63}.{l63}.{}", "a".repeat(62));
+    assert_eq!(d254.len(), 254);
+    assert!(normalize(&d254).is_none());
+    assert!(normalize(&format!("{d254}.")).is_none());
+    assert!(normalize("a..").is_none());
+}
