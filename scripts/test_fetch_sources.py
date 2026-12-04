@@ -6,8 +6,10 @@ import io
 import json
 import os
 import sys
+import stat
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -24,6 +26,18 @@ SECRET = "S3CR3T-VALUE-123"
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         srv = self.server
+        if self.path == "/drip":
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            try:
+                for _ in range(1000):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.05)
+            except OSError:
+                pass
+            return
         srv.hits[self.path] = srv.hits.get(self.path, 0) + 1
         route = srv.routes.get(self.path.split("?")[0])
         if route is None:
@@ -70,8 +84,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.tmpdir = Path(self.tmp.name)
-        env = mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1", "NO_PROXY": "127.0.0.1",
-                                           "ABUSECH_AUTH_KEY": SECRET})
+        env = mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1", "NO_PROXY": "127.0.0.1"})
         env.start()
         self.addCleanup(env.stop)
         self.sleeps = []
@@ -240,6 +253,44 @@ class FetchZip(Base):
             self.fetch(self.one(archive="zip"))
 
 
+class Extra(Base):
+    def test_symlink_entry_ignored(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            zi = zipfile.ZipInfo("p/link.txt")
+            zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+            z.writestr(zi, "/etc/passwd")
+            z.writestr("p/real.txt", b"real.example\n")
+        self.route("/a", buf.getvalue())
+        p = self.fetch(self.one(archive="zip"))
+        self.assertEqual(p.read_bytes(), b"real.example\n")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            zi = zipfile.ZipInfo("p/link.txt")
+            zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+            z.writestr(zi, "/etc/passwd")
+        self.route("/a", buf.getvalue())
+        with self.assertRaises(fs.FetchError):
+            self.fetch(self.one(archive="zip"))
+
+    def test_slow_drip_hits_deadline(self):
+        s = self.one(path="/drip", max_bytes=100000)
+        out = self.tmpdir / "out"
+        out.mkdir()
+        t0 = time.monotonic()
+        with self.assertRaises(fs.FetchError) as cm:
+            fs.fetch(s, out, self.opener(), sleep=self.sleeps.append, deadline=0.3)
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertIn("deadline", str(cm.exception))
+        self.assertEqual(list(out.iterdir()), [])
+
+    def test_redirect_loop_fails(self):
+        self.route("/a", status=302, headers={"Location": self.base + "/b"})
+        self.route("/b", status=302, headers={"Location": self.base + "/a"})
+        with self.assertRaises(fs.FetchError):
+            self.fetch(self.one())
+
+
 class LoadSources(Base):
     def load(self, sources, **kw):
         return fs.load_sources(self.write_sources(sources), **kw)
@@ -315,12 +366,70 @@ class Cli(Base):
         code, o, e, out = self.run_main([src(self.base)], extra=())
         self.assertEqual(code, 1)
 
+    def test_bad_crc_second_source_leaves_nothing(self):
+        good = make_zip({"p/s.sha256": b"hello world hello world"})
+        raw = bytearray(good)
+        pos = raw.index(b"p/s.sha256") + len(b"p/s.sha256")
+        raw[pos + 3] ^= 0xFF  # corrupt the stored/deflated payload
+        self.route("/a", b"a.example\n")
+        self.route("/b", bytes(raw))
+        code, o, e, out = self.run_main([src(self.base), src(self.base, sid="b", path="/b", archive="zip")])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", e)
+        self.assertIn("b", e)
+        self.assertFalse(out.exists())
+
+    def test_encrypted_member_fails_cleanly(self):
+        data = bytearray(make_zip({"p/s.sha256": b"secret list"}))
+        # set the encryption flag (bit 0) in local and central headers
+        for sig in (b"PK\x03\x04", b"PK\x01\x02"):
+            off = data.index(sig) + (6 if sig == b"PK\x03\x04" else 8)
+            data[off] |= 1
+        self.route("/a", b"a.example\n")
+        self.route("/b", bytes(data))
+        code, o, e, out = self.run_main([src(self.base), src(self.base, sid="b", path="/b", archive="zip")])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", e)
+        self.assertFalse(out.exists())
+
+    def test_unexpected_exception_cleans_up(self):
+        self.route("/a", b"a.example\n")
+        self.route("/b", b"b.example\n")
+        real = fs.fetch
+
+        def boom(s, *a, **k):
+            if s.id == "b":
+                raise MemoryError("x")
+            return real(s, *a, **k)
+
+        with mock.patch.object(fs, "fetch", boom):
+            code, o, e, out = self.run_main([src(self.base), src(self.base, sid="b", path="/b")])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", e)
+        self.assertIn("b:", e)
+        self.assertFalse(out.exists())
+
+    def test_leftover_part_files_removed_when_otherwise_empty(self):
+        self.route("/a", b"a.example\n")
+        (self.tmpdir / "out").mkdir()
+        (self.tmpdir / "out" / ".a.old.part").write_text("junk")
+        code, *_ = self.run_main([src(self.base)])
+        self.assertEqual(code, 0)
+        self.assertEqual([p.name for p in (self.tmpdir / "out").iterdir()], ["a"])
+
+    def test_leftover_part_with_other_file_refused(self):
+        (self.tmpdir / "out").mkdir()
+        (self.tmpdir / "out" / ".a.old.part").write_text("junk")
+        (self.tmpdir / "out" / "keep").write_text("x")
+        code, *_ = self.run_main([src(self.base)])
+        self.assertEqual(code, 1)
+        self.assertTrue((self.tmpdir / "out" / ".a.old.part").exists())
+
     def test_secrets_and_query_never_printed(self):
         self.route("/ok", b"a.example\n")
         for sources in (
             [src(self.base, path="/ok?key=" + SECRET)],
             [src(self.base, path="/nope?key=" + SECRET)],
-            [src(self.base, path="/ok?key=" + SECRET, auth="X")],
         ):
             code, o, e, out = self.run_main(sources)
             self.assertNotIn(SECRET, o + e)

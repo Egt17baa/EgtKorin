@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import time
@@ -19,10 +20,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
 TIMEOUT = 60
+DEADLINE = 300
 ATTEMPTS = 3
 USER_AGENT = "EgtKorin-lists"
 CHUNK = 64 * 1024
@@ -106,14 +109,16 @@ def build_opener(allow_insecure_localhost=False):
     return opener
 
 
-def _download(source, opener, dest, sleep):
+def _download(source, opener, dest, sleep, deadline_at, clock):
     """Stream the body to dest, at most max_bytes. Retry network errors and 5xx."""
     for attempt in range(ATTEMPTS):
         try:
             with opener.open(source.url, timeout=TIMEOUT) as resp, open(dest, "wb") as f:
                 total = 0
                 while True:
-                    chunk = resp.read(min(CHUNK, source.max_bytes + 1 - total))
+                    if clock() > deadline_at:
+                        raise FetchError("download deadline exceeded")
+                    chunk = resp.read1(min(CHUNK, source.max_bytes + 1 - total))
                     if not chunk:
                         return
                     total += len(chunk)
@@ -128,6 +133,8 @@ def _download(source, opener, dest, sleep):
             reason = "HTTP status %d" % e.code
         except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as e:
             reason = "network error (%s)" % type(e).__name__
+        if clock() > deadline_at:
+            raise FetchError("download deadline exceeded")
         if attempt + 1 < ATTEMPTS:
             sleep(attempt + 1)
     raise FetchError("%s after %d attempts" % (reason, ATTEMPTS))
@@ -140,14 +147,17 @@ def _safe_name(name):
 
 def _read_limited(zf, info, budget):
     data = bytearray()
-    with zf.open(info) as f:
-        while True:
-            chunk = f.read(min(CHUNK, budget + 1 - len(data)))
-            if not chunk:
-                return bytes(data)
-            data += chunk
-            if len(data) > budget:
-                raise FetchError("decompressed size exceeds max_bytes")
+    try:
+        with zf.open(info) as f:
+            while True:
+                chunk = f.read(min(CHUNK, budget + 1 - len(data)))
+                if not chunk:
+                    return bytes(data)
+                data += chunk
+                if len(data) > budget:
+                    raise FetchError("decompressed size exceeds max_bytes")
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error, EOFError, OSError):
+        raise FetchError("corrupt or unsupported zip member")
 
 
 def _unzip(source, archive_path):
@@ -160,6 +170,8 @@ def _unzip(source, archive_path):
         for i in infos:
             if not _safe_name(i.filename):
                 raise FetchError("zip member name refused")
+        # Symlink entries are ignored: their target text must never become list content.
+        infos = [i for i in infos if not stat.S_ISLNK(i.external_attr >> 16)]
         if source.members is None:
             if len(infos) != 1:
                 raise FetchError("zip must hold exactly one member without 'members'")
@@ -180,16 +192,20 @@ def _unzip(source, archive_path):
         return b"\n".join(parts)
 
 
-def fetch(source, out_dir, opener, sleep=time.sleep):
+def fetch(source, out_dir, opener, sleep=time.sleep, deadline=DEADLINE, clock=time.monotonic):
     """Download one source to <out_dir>/<id>; returns the path. Raises FetchError."""
     out_dir = Path(out_dir)
     fd, raw = tempfile.mkstemp(prefix=".%s." % source.id, suffix=".part", dir=out_dir)
     os.close(fd)
     tmp = Path(raw)
     try:
-        _download(source, opener, tmp, sleep)
+        _download(source, opener, tmp, sleep, clock() + deadline, clock)
         if source.archive == "zip":
-            tmp.write_bytes(_unzip(source, tmp))
+            try:
+                data = _unzip(source, tmp)
+                tmp.write_bytes(data)
+            except OSError:
+                raise FetchError("cannot write unpacked file")
         final = out_dir / source.id
         os.replace(tmp, final)
         return final
@@ -197,7 +213,7 @@ def fetch(source, out_dir, opener, sleep=time.sleep):
         tmp.unlink(missing_ok=True)
 
 
-def main(argv=None, sleep=time.sleep):
+def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sources", required=True)
     ap.add_argument("--out", required=True)
@@ -206,34 +222,46 @@ def main(argv=None, sleep=time.sleep):
     out = Path(args.out)
     try:
         sources = load_sources(args.sources, args.allow_insecure_localhost)
-        if out.exists() and (not out.is_dir() or any(out.iterdir())):
-            raise FetchError("--out must not exist or be an empty directory")
-    except FetchError as e:
-        print("error: %s" % e, file=sys.stderr)
+        if out.exists():
+            if not out.is_dir():
+                raise FetchError("--out must not exist or be an empty directory")
+            entries = list(out.iterdir())
+            # A killed earlier run can leave temp files (.<id>.*.part); they do not count.
+            if any(not (e.is_file() and e.name.startswith(".") and e.name.endswith(".part")) for e in entries):
+                raise FetchError("--out must not exist or be an empty directory")
+            for e in entries:
+                e.unlink()
+    except (FetchError, OSError) as e:
+        print("error: %s" % (e if isinstance(e, FetchError) else "cannot prepare --out"), file=sys.stderr)
         return 1
     created = not out.exists()
-    out.mkdir(parents=True, exist_ok=True)
-    opener = build_opener(args.allow_insecure_localhost)
-    written, failed = [], False
-    for s in sources:
+    ok = False
+    try:
+        current = "?"
         try:
-            p = fetch(s, out, opener, sleep=sleep)
-            written.append(p)
-            print("%s ok bytes=%d" % (s.id, p.stat().st_size))
+            out.mkdir(parents=True, exist_ok=True)
+            opener = build_opener(args.allow_insecure_localhost)
+            for s in sources:
+                current = s.id
+                p = fetch(s, out, opener, sleep=sleep, deadline=deadline)
+                print("%s ok bytes=%d" % (s.id, p.stat().st_size))
+            ok = True
         except FetchError as e:
-            failed = True
-            print("error: %s: %s" % (s.id, e), file=sys.stderr)
-            break
-    if failed:
-        for p in written:
-            p.unlink(missing_ok=True)
-        if created:
-            try:
-                out.rmdir()
-            except OSError:
-                pass
-        return 1
-    return 0
+            print("error: %s: %s" % (current, e), file=sys.stderr)
+        except Exception as e:  # any other failure must still end cleanly with exit 1
+            print("error: %s: unexpected %s" % (current, type(e).__name__), file=sys.stderr)
+    finally:
+        if not ok:
+            for p in out.glob("*") if out.is_dir() else []:
+                p.unlink(missing_ok=True)
+            for p in out.glob(".*.part") if out.is_dir() else []:
+                p.unlink(missing_ok=True)
+            if created:
+                try:
+                    out.rmdir()
+                except OSError:
+                    pass
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
