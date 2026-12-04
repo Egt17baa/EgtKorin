@@ -13,3 +13,4 @@ path = "src/main.rs"
 
 [dependencies]
 korin-core = { path = "../korin-core" }
+hex = "0.4"

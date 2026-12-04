@@ -168,3 +168,146 @@ fn hashes_compile_missing_args_fail() {
         .unwrap();
     assert_eq!(res.status.code(), Some(2));
 }
+
+const MANIFEST: &str = r#"{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f","size":12,"sources":[]}]}"#;
+
+fn keygen(dir: &std::path::Path) -> (PathBuf, PathBuf) {
+    let (p, s) = (dir.join("k.pub"), dir.join("k.key"));
+    let res = korin()
+        .args(["keygen", "--public"])
+        .arg(&p)
+        .arg("--secret")
+        .arg(&s)
+        .output()
+        .unwrap();
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    (p, s)
+}
+
+fn sign(dir: &std::path::Path, secret: &std::path::Path, m: &std::path::Path) -> PathBuf {
+    let sig = dir.join("m.sig");
+    let res = korin()
+        .args(["manifest", "sign", "--secret"])
+        .arg(secret)
+        .arg("--out")
+        .arg(&sig)
+        .arg(m)
+        .output()
+        .unwrap();
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    sig
+}
+
+fn verify(p: &std::path::Path, sig: &std::path::Path, m: &std::path::Path) -> std::process::Output {
+    korin()
+        .args(["manifest", "verify", "--public"])
+        .arg(p)
+        .arg("--sig")
+        .arg(sig)
+        .arg(m)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn keygen_sign_verify_roundtrip_and_tamper() {
+    let dir = tmp("manifest");
+    let (p, s) = keygen(&dir);
+    assert_eq!(std::fs::read_to_string(&p).unwrap().trim().len(), 64);
+    assert_eq!(std::fs::read_to_string(&s).unwrap().trim().len(), 128);
+    let m = dir.join("manifest.json");
+    std::fs::write(&m, MANIFEST).unwrap();
+    let sig = sign(&dir, &s, &m);
+    assert_eq!(std::fs::read(&sig).unwrap().len(), 64);
+    let res = verify(&p, &sig, &m);
+    assert!(res.status.success());
+    assert_eq!(String::from_utf8_lossy(&res.stdout).trim(), "OK lists=1");
+
+    let mut bytes = std::fs::read(&m).unwrap();
+    bytes[20] ^= 1;
+    std::fs::write(&m, bytes).unwrap();
+    let res = verify(&p, &sig, &m);
+    assert_eq!(res.status.code(), Some(1));
+    assert!(!res.stderr.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn verify_with_wrong_key_exits_1_and_missing_file_exits_2() {
+    let dir = tmp("manifest-wrongkey");
+    let (_, s) = keygen(&dir);
+    let m = dir.join("manifest.json");
+    std::fs::write(&m, MANIFEST).unwrap();
+    let sig = sign(&dir, &s, &m);
+    let other = tmp("manifest-wrongkey-other");
+    let (p2, _) = keygen(&other);
+    assert_eq!(verify(&p2, &sig, &m).status.code(), Some(1));
+    assert_eq!(
+        verify(&p2, &sig, &dir.join("nope.json")).status.code(),
+        Some(2)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+#[test]
+fn keygen_refuses_to_overwrite() {
+    let dir = tmp("keygen-overwrite");
+    let (p, s) = keygen(&dir);
+    let before = std::fs::read(&s).unwrap();
+    let res = korin()
+        .args(["keygen", "--public"])
+        .arg(dir.join("other.pub"))
+        .arg("--secret")
+        .arg(&s)
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(2));
+    assert_eq!(std::fs::read(&s).unwrap(), before);
+    assert!(!dir.join("other.pub").exists());
+    let res = korin()
+        .args(["keygen", "--public"])
+        .arg(&p)
+        .arg("--secret")
+        .arg(dir.join("other.key"))
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(2));
+    assert!(!dir.join("other.key").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn secret_key_file_is_mode_600() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("keygen-mode");
+    let (_, s) = keygen(&dir);
+    let mode = std::fs::metadata(&s).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keygen_never_prints_secret() {
+    let dir = tmp("keygen-quiet");
+    let res = korin()
+        .args(["keygen", "--public"])
+        .arg(dir.join("k.pub"))
+        .arg("--secret")
+        .arg(dir.join("k.key"))
+        .output()
+        .unwrap();
+    let secret = std::fs::read_to_string(dir.join("k.key")).unwrap();
+    let all = [res.stdout, res.stderr].concat();
+    assert!(!String::from_utf8_lossy(&all).contains(secret.trim()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
