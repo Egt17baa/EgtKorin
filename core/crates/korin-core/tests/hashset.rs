@@ -34,24 +34,30 @@ fn empty_input_hash() {
 }
 
 #[test]
-fn large_input_spans_multiple_buffers() {
-    let data = vec![0x61u8; 200_000];
-    let streamed = sha256_reader(&data[..]).unwrap();
-    let again = sha256_reader(std::io::Cursor::new(&data)).unwrap();
-    assert_eq!(streamed, again);
-    // Known value for 200000 x 'a' computed independently below via chunking.
-    let mut one_byte_at_a_time = data.as_slice();
-    struct Slow<'a>(&'a mut &'a [u8]);
-    impl Read for Slow<'_> {
+fn nist_million_a_vector_with_small_chunks() {
+    // NIST FIPS 180 test vector: one million repetitions of 'a'.
+    struct Chunked {
+        remaining: usize,
+    }
+    impl Read for Chunked {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let n = buf.len().min(1).min(self.0.len());
-            buf[..n].copy_from_slice(&self.0[..n]);
-            *self.0 = &self.0[n..];
+            let n = buf.len().min(7).min(self.remaining);
+            buf[..n].fill(b'a');
+            self.remaining -= n;
             Ok(n)
         }
     }
-    let slow = Slow(&mut one_byte_at_a_time);
-    assert_eq!(sha256_reader(slow).unwrap(), streamed);
+    let h = sha256_reader(Chunked {
+        remaining: 1_000_000,
+    })
+    .unwrap();
+    assert_eq!(
+        hex::encode(h),
+        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+    );
+    // Same input in one large slice (spans several 64 KiB buffers).
+    let data = vec![b'a'; 1_000_000];
+    assert_eq!(sha256_reader(&data[..]).unwrap(), h);
 }
 
 #[test]
@@ -186,4 +192,20 @@ fn wrong_length_hex_is_skipped() {
     let (v, skipped) = parse_hash_lines(&txt);
     assert!(v.is_empty());
     assert_eq!(skipped, 2);
+}
+
+#[test]
+fn doubled_hex_is_not_a_hash() {
+    let txt = format!("{EICAR_SHA256}{EICAR_SHA256}\n");
+    let (v, skipped) = parse_hash_lines(&txt);
+    assert!(v.is_empty());
+    assert_eq!(skipped, 1);
+}
+
+#[test]
+fn csv_long_hex_field_then_valid_hash() {
+    let txt = format!("\"{EICAR_SHA256}{EICAR_SHA256}\",{EICAR_SHA256}\n");
+    let (v, skipped) = parse_hash_lines(&txt);
+    assert_eq!(skipped, 0);
+    assert_eq!(v, vec![eicar_hash()]);
 }
