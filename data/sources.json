@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "shadowwhisperer-ads",
+      "kind": "ads",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Ads",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "ShadowWhisperer BlockLists (Ads)",
+      "license": "Unlicense",
+      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-ads"
+    },
+    {
+      "id": "anudeep-adservers",
+      "kind": "ads",
+      "format": "hosts",
+      "url": "https://raw.githubusercontent.com/anudeepND/blacklist/master/adservers.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "Anudeep's Blacklist (adservers)",
+      "license": "MIT",
+      "legal": "docs/legal/fuentes-de-datos.md#anudeep-adservers"
+    },
+    {
+      "id": "shadowwhisperer-tracking",
+      "kind": "trackers",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Tracking",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "ShadowWhisperer BlockLists (Tracking)",
+      "license": "Unlicense",
+      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-tracking"
+    },
+    {
+      "id": "perflyst-android-tracking",
+      "kind": "trackers",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/android-tracking.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "name": "Perflyst PiHoleBlocklist (Android Tracking)",
+      "license": "MIT",
+      "legal": "docs/legal/fuentes-de-datos.md#perflyst-android-tracking"
+    },
+    {
+      "id": "perflyst-session-replay",
+      "kind": "trackers",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SessionReplay.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "name": "Perflyst PiHoleBlocklist (Session Replay)",
+      "license": "MIT",
+      "legal": "docs/legal/fuentes-de-datos.md#perflyst-session-replay"
+    },
+    {
+      "id": "cert-polska",
+      "kind": "phishing",
+      "format": "domains",
+      "url": "https://hole.cert.pl/domains/v2/domains.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "CERT Polska Warning List (NASK-PIB)",
+      "license": "LicenseRef-CERT-Polska-Warning-List",
+      "legal": "docs/legal/fuentes-de-datos.md#cert-polska"
+    },
+    {
+      "id": "shadowwhisperer-malware",
+      "kind": "malware",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "ShadowWhisperer BlockLists (Malware)",
+      "license": "Unlicense",
+      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-malware"
+    }
+  ]
+}

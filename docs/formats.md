@@ -126,3 +126,40 @@ el JSON.
 - `korin manifest sign --secret <key> --out manifest.sig manifest.json` valida el JSON, firma (firma
   con ruido, verificada antes de escribirla) y escribe la firma de forma atómica.
 - `korin manifest verify --public <pub> --sig manifest.sig manifest.json` imprime `OK lists=<n>`.
+
+## sources.json
+
+Configuración de las fuentes de listas que descarga `korin lists build`. Solo pueden figurar fuentes
+aprobadas en `docs/legal/fuentes-de-datos.md`. Las listas propias (`data/lists/*.txt`) **no** se
+declaran aquí: `korin lists build` las añade siempre a su `kind` con `name: "EgtKorin"`,
+`license: "Apache-2.0"` y `url` al fichero en el repositorio. `data/never-block.txt` (un dominio por
+línea, `#` comentarios) se aplica después de todas las fuentes.
+
+```json
+{"version":1,"sources":[
+  {"id":"cert-polska","kind":"phishing","format":"domains",
+   "url":"https://hole.cert.pl/domains/v2/domains.txt","archive":null,"auth":null,
+   "max_bytes":16777216,"name":"CERT Polska Warning List (NASK-PIB)",
+   "license":"LicenseRef-CERT-Polska-Warning-List",
+   "legal":"docs/legal/fuentes-de-datos.md#cert-polska"}]}
+```
+
+Campos desconocidos o ausentes: error. Todos son obligatorios.
+
+| Campo       | Valores                                                                                  |
+|-------------|------------------------------------------------------------------------------------------|
+| `version`   | entero 1                                                                                 |
+| `id`        | `[a-z0-9-]{1,32}`, único                                                                 |
+| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes`                                       |
+| `format`    | `hosts`, `domains`, `adblock`, `hashes`                                                  |
+| `url`       | solo `https://`                                                                          |
+| `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
+| `auth`      | solo `null`: ninguna fuente puede requerir clave (abuse.ch queda fuera, no hay ruta de autenticación) |
+| `max_bytes` | entero positivo, tope de descarga                                                        |
+| `name`      | nombre mostrado en el manifiesto, tal como lo fija el dictamen legal                     |
+| `license`   | identificador SPDX (o `LicenseRef-...`)                                                  |
+| `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
+
+`hashes` es un `kind` válido, pero hoy no hay ninguna fuente de hashes aprobada: `sources.json` no
+tiene entrada `hashes` y la lista de hashes contiene solo lo propio. Se añadirá una entrada cuando el
+usuario apruebe una fuente.
