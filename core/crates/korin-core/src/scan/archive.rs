@@ -10,8 +10,6 @@ use std::io::{Cursor, Read};
 
 use crate::hashset::{Sha256, sha256_reader};
 
-/// Number of leading bytes kept in [`Entry::head`].
-const HEAD_LEN: usize = 4096;
 /// Minimum ratio-based cap: tiny entries that compress extremely well (a few
 /// KB of text deflating to tens of bytes) must not trip `max_ratio`.
 const RATIO_FLOOR: u64 = 1024 * 1024;
@@ -70,8 +68,6 @@ pub struct Entry {
     /// Actual uncompressed size (as read).
     pub size: u64,
     pub sha256: Sha256,
-    /// First 4 KiB of the content.
-    pub head: Vec<u8>,
 }
 
 /// Result of a walk.
@@ -86,7 +82,7 @@ pub struct Walk {
     pub top_level_duplicates: bool,
     /// Entries skipped because their name or path was too long. They are
     /// hashed (so known-malware lookups still work) but never visited or
-    /// recursed into; `path` is truncated for display and `head` is empty.
+    /// recursed into; `path` is truncated for display.
     pub unrecorded: Vec<Entry>,
 }
 
@@ -349,7 +345,6 @@ fn walk_level(
                 path,
                 size: data.len() as u64,
                 sha256,
-                head: Vec::new(),
             });
             continue;
         }
@@ -357,7 +352,6 @@ fn walk_level(
             path,
             size: data.len() as u64,
             sha256,
-            head: data[..data.len().min(HEAD_LEN)].to_vec(),
         };
         visit(&entry, &data);
         let nested = data.starts_with(ZIP_MAGIC);

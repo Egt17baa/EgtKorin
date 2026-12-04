@@ -319,3 +319,52 @@ fn zero_byte_file_is_never_known_malware() {
     assert_eq!(scan_path(&f, &ctx, 0).unwrap().verdict, Verdict::Clean);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- N4: the caller's name is a display name ------------------------------
+
+#[test]
+fn long_caller_path_is_clamped_to_its_basename() {
+    let m = axml_writer::build_manifest(true);
+    let long = "x".repeat(300);
+    let entry = format!("assets/{long}/x.so");
+    let elf: &[u8] = b"\x7fELF\x02\x01\x01";
+    let z = zip_of(&apk_files(&m, &[(entry.as_str(), elf)]));
+    // A SAF-style path far longer than MAX_PATH.
+    let name = format!("/storage/emulated/0/{}a.apk", "dir/".repeat(1100));
+    let r = run(&name, &z, &[]);
+    assert!(!r.incomplete, "entries must not become unrecorded");
+    assert_eq!(
+        r.apk.expect("apk").package.as_deref(),
+        Some("com.example.app")
+    );
+    assert_eq!(
+        r.findings,
+        vec![Finding::EmbeddedExecutable {
+            path: format!("a.apk!/{entry}")
+        }]
+    );
+}
+
+#[test]
+fn long_basename_keeps_its_last_255_bytes_on_a_char_boundary() {
+    // 'é' is two bytes: 408 bytes in all, so the cut lands inside a char at
+    // byte 153 and moves forward to 154. The extensions survive.
+    let base = format!("{}.pdf.exe", "é".repeat(200));
+    let r = run(&format!("/sdcard/{base}"), b"MZ", &[]);
+    let [Finding::DoubleExtension { path }] = r.findings.as_slice() else {
+        panic!("{:?}", r.findings);
+    };
+    assert_eq!(path.len(), 254);
+    assert!(base.ends_with(path.as_str()));
+}
+
+#[test]
+fn display_name_keeps_short_basenames() {
+    let r = run("/sdcard/Download/invoice.pdf.exe", b"MZ", &[]);
+    assert_eq!(
+        r.findings,
+        vec![Finding::DoubleExtension {
+            path: "invoice.pdf.exe".into()
+        }]
+    );
+}

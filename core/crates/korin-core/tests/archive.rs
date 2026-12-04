@@ -156,13 +156,12 @@ fn truncated_zip() {
 }
 
 #[test]
-fn head_is_capped_at_4096() {
+fn entry_size_is_the_actual_size() {
     let data: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
     let z = build(&[("big.bin", &data), ("small.bin", b"abc")]);
     let w = walk_zip(&z, "x.zip", &Limits::default(), &mut noop());
-    assert_eq!(w.entries[0].head, data[..4096]);
     assert_eq!(w.entries[0].size, 10_000);
-    assert_eq!(w.entries[1].head, b"abc");
+    assert_eq!(w.entries[1].size, 3);
 }
 
 #[test]

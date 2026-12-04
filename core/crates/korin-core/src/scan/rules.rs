@@ -217,8 +217,31 @@ fn finding_at(path: &str, hit: Hit) -> Finding {
     }
 }
 
+/// Longest display name kept by [`scan_bytes`], in bytes.
+const MAX_DISPLAY_NAME: usize = 255;
+
+/// The display form of a caller-supplied name: its last `/`-separated
+/// component (trailing slashes ignored), cut to its last
+/// [`MAX_DISPLAY_NAME`] bytes on a char boundary so that extensions survive.
+fn display_name(name: &str) -> &str {
+    let trimmed = name.trim_end_matches('/');
+    let base = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    let mut start = base.len().saturating_sub(MAX_DISPLAY_NAME);
+    while !base.is_char_boundary(start) {
+        start += 1;
+    }
+    &base[start..]
+}
+
 /// Scans an in-memory file. Never panics on malformed input.
+///
+/// `name` is a short *display name* (for example the file name the user
+/// picked), not a filesystem path: it prefixes every finding path, and its
+/// length counts against the walker's path limit. It is clamped to its
+/// basename and to its last 255 bytes, so passing a full or SAF-derived path
+/// is harmless but only the last component is reported.
 pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
+    let name = display_name(name);
     let top: Sha256 = sha256_reader(bytes).unwrap_or([0; 32]);
     let mut findings = Findings::default();
 
