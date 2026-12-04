@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: Apache-2.0
+use std::io::{Cursor, Write};
+
+use korin_core::hashset::{HashSet256, Sha256, sha256_reader};
+use korin_core::scan::{Finding, Limits, ScanContext, TrackerDb, Verdict, scan_bytes, scan_path};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
+
+#[path = "support/axml_writer.rs"]
+mod axml_writer;
+#[path = "support/dex.rs"]
+mod dex;
+
+/// The standard antivirus test string, assembled at runtime so that no
+/// scanner flags this source file.
+fn eicar() -> Vec<u8> {
+    let a = r"X5O!P%@AP[4\PZX54(P^)7CC)7}$";
+    let b = "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+    format!("{a}{b}").into_bytes()
+}
+
+fn sha(bytes: &[u8]) -> Sha256 {
+    sha256_reader(bytes).unwrap()
+}
+
+fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (name, data) in files {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+fn empty_trackers() -> TrackerDb {
+    TrackerDb::from_json(r#"{"format":1,"license":"Apache-2.0","trackers":[]}"#).unwrap()
+}
+
+fn run(name: &str, bytes: &[u8], bad: &[Sha256]) -> korin_core::scan::ScanReport {
+    let hashes = HashSet256::build(bad.iter().copied());
+    let trackers = empty_trackers();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    scan_bytes(name, bytes, &ctx)
+}
+
+#[test]
+fn eicar_file_is_malware() {
+    let e = eicar();
+    let r = run("eicar.com", &e, &[sha(&e)]);
+    assert_eq!(r.verdict, Verdict::Malware);
+    assert_eq!(r.sha256, hex::encode(sha(&e)));
+    assert!(r.findings.contains(&Finding::KnownMalware {
+        path: "eicar.com".into(),
+        sha256: hex::encode(sha(&e)),
+    }));
+}
+
+#[test]
+fn eicar_inside_zip_is_malware_with_entry_path() {
+    let e = eicar();
+    let z = zip_of(&[("eicar.com", &e)]);
+    let r = run("t.zip", &z, &[sha(&e)]);
+    assert_eq!(r.verdict, Verdict::Malware);
+    assert!(r.findings.contains(&Finding::KnownMalware {
+        path: "t.zip!/eicar.com".into(),
+        sha256: hex::encode(sha(&e)),
+    }));
+}
+
+#[test]
+fn double_extension_is_risk() {
+    let r = run("factura.pdf.apk", b"hello", &[]);
+    assert_eq!(r.verdict, Verdict::Risk);
+    assert_eq!(
+        r.findings,
+        vec![Finding::DoubleExtension {
+            path: "factura.pdf.apk".into()
+        }]
+    );
+    assert_eq!(run("FOTO.JPG.EXE", b"x", &[]).verdict, Verdict::Risk);
+    assert_eq!(run("a.apk.pdf", b"x", &[]).verdict, Verdict::Clean);
+    assert_eq!(run("a.pdf", b"x", &[]).verdict, Verdict::Clean);
+    assert_eq!(run("a.mp5.exe", b"x", &[]).verdict, Verdict::Clean);
+}
+
+#[test]
+fn double_extension_inside_zip_entry() {
+    let z = zip_of(&[("docs/foto.png.scr", b"x")]);
+    let r = run("t.zip", &z, &[]);
+    assert!(r.findings.contains(&Finding::DoubleExtension {
+        path: "t.zip!/docs/foto.png.scr".into()
+    }));
+}
+
+#[test]
+fn office_macro() {
+    let z = zip_of(&[("word/vbaProject.bin", b"x"), ("word/document.xml", b"y")]);
+    let r = run("d.docm", &z, &[]);
+    assert_eq!(r.verdict, Verdict::Risk);
+    assert_eq!(
+        r.findings,
+        vec![Finding::OfficeMacro {
+            path: "d.docm!/word/vbaProject.bin".into()
+        }]
+    );
+}
+
+#[test]
+fn pdf_javascript() {
+    let r = run(
+        "a.pdf",
+        b"%PDF-1.7\n1 0 obj << /S /JavaScript /JS (x) >>",
+        &[],
+    );
+    assert_eq!(r.verdict, Verdict::Risk);
+    assert_eq!(
+        r.findings,
+        vec![Finding::PdfJavaScript {
+            path: "a.pdf".into()
+        }]
+    );
+    assert_eq!(run("a.pdf", b"%PDF-1.7 /JS (x)", &[]).findings.len(), 1);
+    assert_eq!(run("a.pdf", b"%PDF-1.7 /JS", &[]).findings.len(), 1);
+}
+
+#[test]
+fn pdf_near_miss_not_flagged() {
+    assert_eq!(
+        run("a.pdf", b"%PDF-1.7 /JSON /JSFoo /Java", &[]).verdict,
+        Verdict::Clean
+    );
+    assert_eq!(
+        run("a.txt", b"not a pdf /JavaScript", &[]).verdict,
+        Verdict::Clean
+    );
+}
+
+#[test]
+fn pdf_inside_zip() {
+    let z = zip_of(&[("x.pdf", b"%PDF-1.4 /JavaScript")]);
+    let r = run("t.zip", &z, &[]);
+    assert_eq!(
+        r.findings,
+        vec![Finding::PdfJavaScript {
+            path: "t.zip!/x.pdf".into()
+        }]
+    );
+}
+
+#[test]
+fn embedded_apk_by_extension() {
+    let z = zip_of(&[("x.apk", b"whatever")]);
+    let r = run("t.zip", &z, &[]);
+    assert_eq!(r.verdict, Verdict::Risk);
+    assert_eq!(
+        r.findings,
+        vec![Finding::EmbeddedApk {
+            path: "t.zip!/x.apk".into()
+        }]
+    );
+}
+
+#[test]
+fn embedded_apk_by_nested_manifest_reported_once() {
+    let inner = zip_of(&[("AndroidManifest.xml", b"m")]);
+    let z = zip_of(&[("payload.apk", &inner), ("other.bin", &inner)]);
+    let r = run("t.zip", &z, &[]);
+    let apks: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| matches!(f, Finding::EmbeddedApk { .. }))
+        .collect();
+    assert_eq!(apks.len(), 2);
+    assert!(r.findings.contains(&Finding::EmbeddedApk {
+        path: "t.zip!/payload.apk".into()
+    }));
+    assert!(r.findings.contains(&Finding::EmbeddedApk {
+        path: "t.zip!/other.bin".into()
+    }));
+}
+
+#[test]
+fn elf_in_plain_zip_is_embedded_executable() {
+    let z = zip_of(&[("bin/tool", b"\x7fELF\x02\x01\x01")]);
+    let r = run("t.zip", &z, &[]);
+    assert_eq!(r.verdict, Verdict::Risk);
+    assert_eq!(
+        r.findings,
+        vec![Finding::EmbeddedExecutable {
+            path: "t.zip!/bin/tool".into()
+        }]
+    );
+    let z = zip_of(&[("setup.dat", b"MZ\x90\x00")]);
+    assert_eq!(run("t.zip", &z, &[]).findings.len(), 1);
+}
+
+fn apk_files<'a>(manifest: &'a [u8], extra: &'a [(&'a str, &'a [u8])]) -> Vec<(&'a str, &'a [u8])> {
+    let mut v: Vec<(&str, &[u8])> = vec![("AndroidManifest.xml", manifest)];
+    v.extend_from_slice(extra);
+    v
+}
+
+#[test]
+fn apk_native_lib_exempt_but_assets_so_flagged() {
+    let m = axml_writer::build_manifest(true);
+    let elf: &[u8] = b"\x7fELF\x02\x01\x01";
+    let ok = zip_of(&apk_files(&m, &[("lib/arm64-v8a/libx.so", elf)]));
+    let r = run("a.apk", &ok, &[]);
+    assert_eq!(r.verdict, Verdict::Clean, "{:?}", r.findings);
+    let bad = zip_of(&apk_files(&m, &[("assets/x.so", elf)]));
+    let r = run("a.apk", &bad, &[]);
+    assert_eq!(
+        r.findings,
+        vec![Finding::EmbeddedExecutable {
+            path: "a.apk!/assets/x.so".into()
+        }]
+    );
+    let deep = zip_of(&apk_files(&m, &[("lib/arm64-v8a/sub/libx.so", elf)]));
+    assert_eq!(run("a.apk", &deep, &[]).findings.len(), 1);
+}
+
+#[test]
+fn fabricated_apk_is_clean_with_report() {
+    let m = axml_writer::build_manifest(true);
+    let d = dex::build_dex(&["Lcom/appsflyer/AppsFlyerLib;", "Lcom/example/Main;"]);
+    let z = zip_of(&apk_files(&m, &[("classes.dex", &d), ("classes2.dex", &d)]));
+    let hashes = HashSet256::build([]);
+    let trackers = TrackerDb::from_json(include_str!("../../../../data/trackers.json")).unwrap();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    let r = scan_bytes("app.apk", &z, &ctx);
+    assert_eq!(r.verdict, Verdict::Clean, "{:?}", r.findings);
+    let apk = r.apk.expect("apk report");
+    assert_eq!(apk.package.as_deref(), Some("com.example.app"));
+    assert!(
+        apk.permissions
+            .contains(&"android.permission.READ_SMS".to_string())
+    );
+    assert_eq!(apk.trackers, vec!["appsflyer".to_string()]);
+}
+
+#[test]
+fn plain_text_is_clean_and_not_incomplete() {
+    let r = run("notes.txt", b"hello world", &[]);
+    assert_eq!(r.verdict, Verdict::Clean);
+    assert!(r.findings.is_empty());
+    assert!(r.apk.is_none());
+    assert!(!r.incomplete);
+    assert_eq!(r.sha256, hex::encode(sha(b"hello world")));
+}
+
+#[test]
+fn scan_path_above_limit_hashes_only() {
+    let dir = std::env::temp_dir().join(format!("korin-scan-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("big.pdf.exe");
+    let e = eicar();
+    std::fs::write(&f, &e).unwrap();
+    let hashes = HashSet256::build([sha(&e)]);
+    let trackers = empty_trackers();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    let r = scan_path(&f, &ctx, 4).unwrap();
+    assert!(r.incomplete);
+    assert_eq!(r.verdict, Verdict::Malware);
+    assert!(r.findings.contains(&Finding::DoubleExtension {
+        path: "big.pdf.exe".into()
+    }));
+    let r = scan_path(&f, &ctx, 1 << 20).unwrap();
+    assert!(!r.incomplete);
+    assert_eq!(r.verdict, Verdict::Malware);
+    assert!(scan_path(&dir.join("nope"), &ctx, 4).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

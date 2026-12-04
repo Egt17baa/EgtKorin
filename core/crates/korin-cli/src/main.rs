@@ -6,10 +6,11 @@ use korin_core::filter::DomainSet;
 use korin_core::hashset::{HashSet256, parse_hash_lines};
 use korin_core::lists::{ListFormat, parse_list};
 use korin_core::manifest::{generate_keypair, sign_manifest, verify_manifest};
+use korin_core::scan::{Limits, ScanContext, TrackerDb, Verdict as ScanVerdict, scan_path};
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>";
+const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>\n       korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
                 Err(msg) => fail(&msg),
             }
         }
+        Some("scan") => scan(&args[1..]),
         _ => fail("unknown or missing command"),
     }
 }
@@ -245,4 +247,115 @@ fn manifest_verify(args: &[String]) -> Result<Verdict, String> {
         Ok(m) => Verdict::Ok(format!("OK lists={}", m.lists.len())),
         Err(e) => Verdict::Rejected(e.to_string()),
     })
+}
+
+const DEFAULT_MAX_FULL_SCAN: u64 = 268_435_456;
+const EMPTY_TRACKERS: &str = r#"{"format":1,"license":"Apache-2.0","trackers":[]}"#;
+
+struct ScanArgs<'a> {
+    hashes: &'a str,
+    trackers: Option<&'a str>,
+    max_full_scan: u64,
+    paths: Vec<&'a str>,
+}
+
+fn parse_scan_args(args: &[String]) -> Result<ScanArgs<'_>, String> {
+    let mut hashes = None;
+    let mut trackers = None;
+    let mut max_full_scan = None;
+    let mut paths = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--hashes" => {
+                let v = it.next().ok_or("--hashes needs a value")?;
+                if hashes.replace(v.as_str()).is_some() {
+                    return Err("--hashes given twice".into());
+                }
+            }
+            "--trackers" => {
+                let v = it.next().ok_or("--trackers needs a value")?;
+                if trackers.replace(v.as_str()).is_some() {
+                    return Err("--trackers given twice".into());
+                }
+            }
+            "--max-full-scan" => {
+                let v = it.next().ok_or("--max-full-scan needs a value")?;
+                let n: u64 = v
+                    .parse()
+                    .map_err(|_| format!("invalid --max-full-scan: {v}"))?;
+                if max_full_scan.replace(n).is_some() {
+                    return Err("--max-full-scan given twice".into());
+                }
+            }
+            s if s.starts_with("--") => return Err(format!("unknown option: {s}")),
+            _ => paths.push(arg.as_str()),
+        }
+    }
+    if paths.is_empty() {
+        return Err("no input paths".into());
+    }
+    Ok(ScanArgs {
+        hashes: hashes.ok_or("missing --hashes")?,
+        trackers,
+        max_full_scan: max_full_scan.unwrap_or(DEFAULT_MAX_FULL_SCAN),
+        paths,
+    })
+}
+
+fn scan(args: &[String]) -> ExitCode {
+    let a = match parse_scan_args(args) {
+        Ok(a) => a,
+        Err(msg) => return scan_fail(&msg),
+    };
+    let hashes = match std::fs::read(a.hashes)
+        .map_err(|e| format!("cannot read {}: {e}", a.hashes))
+        .and_then(|b| HashSet256::from_bytes(&b).map_err(|e| format!("{}: {e}", a.hashes)))
+    {
+        Ok(h) => h,
+        Err(msg) => return scan_fail(&msg),
+    };
+    let tracker_json = match a.trackers {
+        Some(p) => match std::fs::read_to_string(p) {
+            Ok(t) => t,
+            Err(e) => return scan_fail(&format!("cannot read {p}: {e}")),
+        },
+        None => EMPTY_TRACKERS.to_string(),
+    };
+    let trackers = match TrackerDb::from_json(&tracker_json) {
+        Ok(t) => t,
+        Err(e) => return scan_fail(&format!("invalid trackers: {e}")),
+    };
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+
+    let mut worst = 0u8;
+    let mut io_error = false;
+    for path in &a.paths {
+        match scan_path(std::path::Path::new(path), &ctx, a.max_full_scan) {
+            Ok(report) => {
+                let code = match report.verdict {
+                    ScanVerdict::Clean => 0,
+                    ScanVerdict::Risk => 1,
+                    ScanVerdict::Malware => 2,
+                };
+                worst = worst.max(code);
+                let line = serde_json::json!({ "path": path, "report": report });
+                println!("{line}");
+            }
+            Err(e) => {
+                eprintln!("error: cannot scan {path}: {e}");
+                io_error = true;
+            }
+        }
+    }
+    ExitCode::from(if io_error { 3 } else { worst })
+}
+
+fn scan_fail(msg: &str) -> ExitCode {
+    eprintln!("error: {msg}\n{USAGE}");
+    ExitCode::from(3)
 }

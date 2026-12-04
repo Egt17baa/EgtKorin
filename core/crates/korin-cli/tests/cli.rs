@@ -311,3 +311,95 @@ fn keygen_never_prints_secret() {
     assert!(!String::from_utf8_lossy(&all).contains(secret.trim()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn eicar() -> Vec<u8> {
+    let a = r"X5O!P%@AP[4\PZX54(P^)7CC)7}$";
+    let b = "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+    format!("{a}{b}").into_bytes()
+}
+
+fn hashes_file(dir: &std::path::Path, content: &[u8]) -> PathBuf {
+    let txt = dir.join("h.txt");
+    let khs = dir.join("h.khs");
+    std::fs::write(
+        &txt,
+        format!(
+            "{}\n",
+            hex::encode(korin_core::hashset::sha256_reader(content).unwrap())
+        ),
+    )
+    .unwrap();
+    let res = korin()
+        .args(["hashes", "compile", "--out"])
+        .arg(&khs)
+        .arg(&txt)
+        .output()
+        .unwrap();
+    assert!(res.status.success());
+    khs
+}
+
+#[test]
+fn scan_exit_codes_and_json_output() {
+    let dir = tmp("scan");
+    let khs = hashes_file(&dir, &eicar());
+    let bad = dir.join("e.com");
+    let ok = dir.join("ok.txt");
+    let risk = dir.join("factura.pdf.exe");
+    std::fs::write(&bad, eicar()).unwrap();
+    std::fs::write(&ok, "hello").unwrap();
+    std::fs::write(&risk, "hello").unwrap();
+
+    let run = |paths: &[&PathBuf]| {
+        let mut c = korin();
+        c.args(["scan", "--hashes"]).arg(&khs);
+        for p in paths {
+            c.arg(p);
+        }
+        c.output().unwrap()
+    };
+    assert_eq!(run(&[&ok]).status.code(), Some(0));
+    assert_eq!(run(&[&risk]).status.code(), Some(1));
+    let res = run(&[&bad]);
+    assert_eq!(res.status.code(), Some(2));
+    let res = run(&[&ok, &risk, &bad]);
+    assert_eq!(res.status.code(), Some(2));
+    let out = String::from_utf8(res.stdout).unwrap();
+    let lines: Vec<_> = out.lines().collect();
+    assert_eq!(lines.len(), 3);
+    let v: serde_json::Value = serde_json::from_str(lines[2]).unwrap();
+    assert_eq!(v["report"]["verdict"], "Malware");
+    assert_eq!(v["path"], bad.to_str().unwrap());
+    let v: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(v["report"]["verdict"], "Clean");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_usage_and_io_errors_exit_3() {
+    let dir = tmp("scan-err");
+    let khs = hashes_file(&dir, b"x");
+    let ok = dir.join("ok.txt");
+    std::fs::write(&ok, "hello").unwrap();
+    assert_eq!(
+        korin().arg("scan").arg(&ok).output().unwrap().status.code(),
+        Some(3)
+    );
+    let res = korin()
+        .args(["scan", "--hashes"])
+        .arg(&khs)
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(3));
+    let res = korin()
+        .args(["scan", "--hashes"])
+        .arg(&khs)
+        .arg(dir.join("missing"))
+        .arg(&ok)
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(3));
+    assert_eq!(String::from_utf8_lossy(&res.stdout).lines().count(), 1);
+    assert!(!res.stderr.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
