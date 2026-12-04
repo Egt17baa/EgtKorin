@@ -115,6 +115,85 @@ fn corrupt_chunk_size_returns_partial_result() {
     assert!(info.permissions.is_empty());
 }
 
+fn le32(b: &[u8], off: usize) -> usize {
+    u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]) as usize
+}
+
+fn first_start_element(b: &[u8]) -> usize {
+    let mut pos = 8;
+    while pos + 8 <= b.len() {
+        if u16::from_le_bytes([b[pos], b[pos + 1]]) == 0x0102 {
+            return pos;
+        }
+        pos += le32(b, pos + 4);
+    }
+    panic!("no start element");
+}
+
+#[test]
+fn large_string_repeated_is_skipped_quickly() {
+    for utf8 in [false, true] {
+        let big: &'static str = Box::leak("A".repeat(8192).into_boxed_str());
+        let mut s = Spec::standard(utf8);
+        s.perms = vec![big; 200];
+        s.attrs_per_perm = 300;
+        let buf = build(&s);
+        let t = std::time::Instant::now();
+        let info = parse_axml(&buf).expect("valid");
+        assert!(t.elapsed().as_secs() < 5);
+        assert!(info.permissions.is_empty());
+        assert_eq!(info.package.as_deref(), Some("com.example.app"));
+    }
+}
+
+#[test]
+fn distinct_permissions_are_capped() {
+    let names: Vec<&'static str> = (0..3000)
+        .map(|i| &*Box::leak(format!("p.{i:05}").into_boxed_str()))
+        .collect();
+    let mut s = Spec::standard(true);
+    s.perms = names;
+    let info = parse_axml(&build(&s)).expect("valid");
+    assert_eq!(info.permissions.len(), 1024);
+}
+
+#[test]
+fn huge_declared_string_length_does_not_panic() {
+    for utf8 in [false, true] {
+        let mut b = build_manifest(utf8);
+        let strings_start = 8 + le32(&b, 8 + 20);
+        let first = strings_start + le32(&b, 8 + 28);
+        b[first..first + 4].copy_from_slice(&[0xFF; 4]);
+        let _ = parse_axml(&b);
+    }
+}
+
+#[test]
+fn pool_offset_out_of_range_does_not_panic() {
+    for utf8 in [false, true] {
+        let mut b = build_manifest(utf8);
+        for i in 0..8 {
+            let o = 8 + 28 + i * 4;
+            b[o..o + 4].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+        }
+        assert_eq!(parse_axml(&b), Some(ManifestInfo::default()));
+    }
+}
+
+#[test]
+fn hostile_attribute_geometry_does_not_panic() {
+    for utf8 in [false, true] {
+        let base = build_manifest(utf8);
+        let ext = first_start_element(&base) + 16;
+        let mut b = base.clone();
+        b[ext + 10..ext + 12].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        let _ = parse_axml(&b);
+        let mut b = base.clone();
+        b[ext + 12..ext + 14].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        let _ = parse_axml(&b);
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 

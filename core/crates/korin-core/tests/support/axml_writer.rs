@@ -13,6 +13,8 @@ pub struct Spec {
     pub perm_element: &'static str,
     /// Blank the attribute-name string "name" (resource map still maps it).
     pub obfuscate_name: bool,
+    /// Number of identical name attributes per permission element.
+    pub attrs_per_perm: usize,
 }
 
 impl Spec {
@@ -23,6 +25,7 @@ impl Spec {
             perms: vec!["android.permission.READ_SMS", "android.permission.INTERNET"],
             perm_element: "uses-permission",
             obfuscate_name: false,
+            attrs_per_perm: 1,
         }
     }
 }
@@ -179,7 +182,11 @@ pub fn build(spec: &Spec) -> Vec<u8> {
         &[(NONE, package_attr, package)],
     ));
     for &v in &perm_vals {
-        chunks.extend(start_element(NONE, perm_el, &[(uri, name_attr, v)]));
+        chunks.extend(start_element(
+            NONE,
+            perm_el,
+            &vec![(uri, name_attr, v); spec.attrs_per_perm],
+        ));
         chunks.extend(end_element(NONE, perm_el));
     }
     chunks.extend(end_element(NONE, manifest));

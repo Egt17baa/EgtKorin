@@ -4,6 +4,8 @@
 //! The input is attacker-controlled: every offset is bounds-checked and
 //! nothing is allocated from declared counts.
 
+use std::collections::BTreeSet;
+
 const RES_XML: u16 = 0x0003;
 const RES_STRING_POOL: u16 = 0x0001;
 const RES_XML_START_ELEMENT: u16 = 0x0102;
@@ -13,12 +15,16 @@ const TYPE_STRING: u8 = 0x03;
 const NO_VALUE: u32 = 0xFFFF_FFFF;
 const ANDROID_NAME_RES_ID: u32 = 0x0101_0003;
 const ATTR_MIN_SIZE: usize = 20;
+/// Longest string (code units for UTF-16, bytes for UTF-8) that is decoded.
+const MAX_STR: usize = 4096;
+/// Maximum distinct permissions kept.
+const MAX_PERMISSIONS: usize = 1024;
 
 /// Facts extracted from a binary manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ManifestInfo {
     pub package: Option<String>,
-    /// Sorted, deduplicated, non-empty.
+    /// Sorted, deduplicated, non-empty (at most 1024 distinct).
     pub permissions: Vec<String>,
 }
 
@@ -84,6 +90,9 @@ impl<'a> StringPool<'a> {
         } else {
             (usize::from(first), pos + 2)
         };
+        if len > MAX_STR {
+            return None;
+        }
         let bytes = self
             .chunk
             .get(data..data.checked_add(len.checked_mul(2)?)?)?;
@@ -109,6 +118,9 @@ impl<'a> StringPool<'a> {
         let p2 = pos.checked_add(n1)?;
         let (blen, n2) = self.varint8(p2)?;
         let data = p2.checked_add(n2)?;
+        if blen > MAX_STR {
+            return None;
+        }
         let bytes = self.chunk.get(data..data.checked_add(blen)?)?;
         std::str::from_utf8(bytes).ok().map(str::to_owned)
     }
@@ -139,6 +151,7 @@ fn handle_start(
     pool: &StringPool<'_>,
     res_map: Option<&[u8]>,
     info: &mut ManifestInfo,
+    perms: &mut BTreeSet<String>,
 ) -> Option<()> {
     let ext = header_size;
     let el_name = pool.get(u32_at(chunk, ext.checked_add(4)?)?)?;
@@ -169,6 +182,8 @@ fn handle_start(
         if !wanted {
             continue;
         }
+        // When dataType is 0x03 and the data index is invalid there is no
+        // rawValue fallback: the attribute is skipped.
         let value_idx = if data_type == TYPE_STRING {
             data
         } else if raw != NO_VALUE {
@@ -186,8 +201,8 @@ fn handle_start(
                 }
             }
             Kind::Permission => {
-                if !value.is_empty() {
-                    info.permissions.push(value);
+                if !value.is_empty() && (perms.len() < MAX_PERMISSIONS || perms.contains(&value)) {
+                    perms.insert(value);
                 }
             }
         }
@@ -209,6 +224,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     let buf = &bytes[..total];
 
     let mut info = ManifestInfo::default();
+    let mut perms = BTreeSet::new();
     let mut pool: Option<StringPool<'_>> = None;
     let mut res_map: Option<&[u8]> = None;
     let mut pos = file_header;
@@ -245,7 +261,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             RES_XML_RESOURCE_MAP => res_map = chunk.get(hs..),
             RES_XML_START_ELEMENT if hs >= 16 => {
                 if let Some(p) = pool.as_ref() {
-                    let _ = handle_start(chunk, hs, p, res_map, &mut info);
+                    let _ = handle_start(chunk, hs, p, res_map, &mut info, &mut perms);
                 }
             }
             _ => {}
@@ -253,8 +269,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
         pos = end;
     }
 
-    info.permissions.sort();
-    info.permissions.dedup();
+    info.permissions = perms.into_iter().collect();
     if !clean && info.package.is_none() && info.permissions.is_empty() {
         return None;
     }
