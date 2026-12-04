@@ -14,7 +14,11 @@
    tener licencia MIT, Apache-2.0, CC0 o dominio público, o ser creados por el proyecto
    (Apache-2.0). Se excluyen siempre StevenBlack (unificada), EasyList, AdGuard, Hagezi,
    Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish y cualquier fuente
-   GPL/LGPL/AGPL/MPL/CC-BY/CC-BY-SA/NC (§4 y §8.4). Una fuente que **incorpora** una excluida
+   GPL/LGPL/AGPL/MPL/CC-BY/CC-BY-SA/NC (§4 y §8.4). **Excepción nominativa** (decisión del
+   usuario de 2026-12-04, recogida en el §5 y el §11 del diseño): la licencia propia de la
+   Lista de advertencias de CERT Polska (`cert-polska`). La excepción no se extiende a otras
+   licencias propias, aunque sean parecidas: cada una necesita su propia decisión del usuario.
+   Una fuente que **incorpora** una excluida
    queda también excluida: su licencia no puede conceder sobre los datos ajenos más derechos de
    los que tiene (*nemo dat quod non habet*).
 2. **Por qué importa la licencia aunque un dominio suelto no sea obra.** Un nombre de dominio o
@@ -51,7 +55,7 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
 | [`anudeep-adservers`](#anudeep-adservers) | Anudeep's Blacklist (adservers) | ads | `https://raw.githubusercontent.com/anudeepND/blacklist/master/adservers.txt` | hosts | MIT | libre, sin registro | **aprobada con condiciones** |
 | [`perflyst-android-tracking`](#perflyst-android-tracking) | Perflyst PiHoleBlocklist (Android Tracking) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/android-tracking.txt` | domains | MIT | libre, sin registro | **aprobada con condiciones** |
 | [`perflyst-session-replay`](#perflyst-session-replay) | Perflyst PiHoleBlocklist (Session Replay) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SessionReplay.txt` | domains | MIT | libre, sin registro | **aprobada con condiciones** |
-| [`cert-polska`](#cert-polska) | CERT Polska – Lista ostrzeżeń | phishing | `https://hole.cert.pl/domains/v2/domains.txt` | domains | licencia propia (no SPDX) | libre, sin registro | **rechazada mientras el usuario no amplíe el §5** (recomendada) |
+| [`cert-polska`](#cert-polska) | CERT Polska Warning List (NASK-PIB) | phishing | `https://hole.cert.pl/domains/v2/domains.txt` | domains | `LicenseRef-CERT-Polska-Warning-List` (licencia propia; excepción nominativa del usuario) | libre, sin registro | **aprobada** |
 | [`urlhaus`](#urlhaus) | URLhaus (abuse.ch) | malware | — | — | sin licencia libre | Auth-Key | **rechazada** |
 | [`malwarebazaar`](#malwarebazaar) | MalwareBazaar (abuse.ch) | hashes | — | — | sin licencia libre | Auth-Key | **rechazada** |
 | [`phishing-database`](#phishing-database) | Phishing.Database | phishing | — | — | MIT (repositorio); orígenes no declarados | libre | **rechazada** (no verificable) |
@@ -65,8 +69,9 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
 | [`virusshare`](#virusshare) | VirusShare | — | — | — | no consta | solo por invitación | **rechazada** |
 | [`feodotracker`](#feodotracker) | Feodo Tracker (abuse.ch) | — | — | — | CC0 | libre | **rechazada** (no pertinente: solo IP) |
 
-**Resultado por tipo de lista:** `ads` y `trackers` y `malware` tienen fuentes aprobadas;
-**`phishing` y `hashes` no tienen ninguna** (ver §5, decisiones del usuario).
+**Resultado por tipo de lista:** `ads`, `trackers`, `malware` y `phishing` tienen fuentes
+aprobadas; **`hashes` no tiene ninguna** (ver §6, fuentes de hashes): la lista `hashes` queda
+inactiva hasta que se apruebe una.
 
 ## 3. Fichas por fuente
 
@@ -147,7 +152,9 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
 - **Condiciones:** (a) aviso MIT completo en `NOTICE`; (b) vigilar la frescura (casi un año sin
   *commit*): si pasa de 18 meses sin actualizar, retirarla; (c) la procedencia es la
   observación propia del autor. Riesgo residual: un Pi-hole suele funcionar con listas de
-  terceros (su configuración por defecto incluye StevenBlack, excluida aquí), y el revisor midió
+  terceros (el instalador de Pi-hole ofrece por defecto la lista unificada de StevenBlack,
+  excluida aquí: `https://raw.githubusercontent.com/pi-hole/pi-hole/master/automated%20install/basic-install.sh`,
+  consultado el 2026-12-04), y el revisor midió
   un 9 % de solape con StevenBlack. **A juicio de este despacho** (no es doctrina consolidada ni
   hay jurisprudencia que lo resuelva), un dominio que el autor observa y comprueba en su propio
   tráfico es un dato fáctico que no hereda la licencia de la lista que lo hizo visible, y un
@@ -206,14 +213,27 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
     127 078 dominios válidos, uno por línea.
 - **Análisis:** permite cualquier uso, incluso comercial, sin atribución. Es funcionalmente tan
   permisiva como CC0, pero **no es** MIT, Apache-2.0, CC0 ni una dedicación al dominio público:
-  es una licencia propia. El §5 es una lista cerrada; ampliarla es decisión del usuario.
-  Tampoco dice nada expreso sobre la redistribución, aunque «any purpose» la comprende.
-- **Si el usuario la aprueba:** `id: "cert-polska"`, `kind: "phishing"`, `format: "domains"`,
-  URL anterior, `archive: null`, `auth: null`; manifiesto
-  `name: "CERT Polska Warning List (NASK-PIB)"`, `license: "LicenseRef-CERT-Polska-Warning-List"`;
-  `NOTICE`: `- CERT Polska Warning List (NASK-PIB), used under its data usage policy; no endorsement by NASK-PIB or CERT Polska is implied - https://cert.pl/en/warning-list/`.
-  Sin logotipos. Lista centrada en estafas dirigidas a Polonia: útil pero parcial.
-- **Veredicto:** rechazada mientras el usuario no amplíe el §5; recomendada como excepción.
+  es una licencia propia. No dice nada expreso sobre la redistribución, aunque «any purpose» la
+  comprende. Tampoco tiene cláusula de compartir igual.
+- **Decisión del usuario (2026-12-04):** se amplía el §5 con una excepción nominativa para esta
+  licencia (ver §1.1 de este dictamen y §5 y §11 del diseño). Con ello la fuente encaja en la
+  política.
+- **Entrada para `data/sources.json`:** `id: "cert-polska"`, `kind: "phishing"`,
+  `format: "domains"`, `url: "https://hole.cert.pl/domains/v2/domains.txt"`, `archive: null`,
+  `auth: null`, `name: "CERT Polska Warning List (NASK-PIB)"`,
+  `license: "LicenseRef-CERT-Polska-Warning-List"`,
+  `legal: "docs/legal/fuentes-de-datos.md#cert-polska"`. Tamaño actual ≈ 2,7 MB
+  (`content-length: 2675902`).
+- **Atribución.** No es obligatoria, pero se pone para que la app muestre fuente y licencia
+  (§8.4 del diseño). `NOTICE`:
+  `- CERT Polska Warning List (NASK-PIB), used under its data usage policy (https://cert.pl/en/warning-list/). No cooperation, partnership, endorsement, certification or support by NASK-PIB or CERT Polska is implied.`
+- **Condiciones:** (a) sin logotipos ni nombres de NASK-PIB/CERT Polska fuera de la atribución
+  anterior; la app y la web nunca presentan a CERT Polska como socio o avalista; (b) no
+  alarmismo (§4): «bloqueado porque figura en la Lista de advertencias de CERT Polska»; (c) si
+  cambia la «Data usage policy», la fuente se suspende hasta nueva revisión; (d) la lista se
+  centra en estafas dirigidas a usuarios de Polonia: protección útil pero parcial, y así se
+  dice en la app.
+- **Veredicto:** aprobada (por excepción nominativa del usuario).
 
 ### urlhaus
 
@@ -253,9 +273,8 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
   Spamhaus advierte que una clave en la URL queda en los registros de todo proxy.
   Límite: cada exportación «full» solo puede servirse 4 veces su tamaño por cuenta y día UTC;
   después, `429` con `Retry-After`.
-- **Veredicto:** rechazada. Solo podría reconsiderarse con una autorización escrita de abuse.ch y
-  Spamhaus para redistribuir datos derivados en un proyecto Apache-2.0 **y** una excepción
-  expresa del usuario al §5 (no sería CC0).
+- **Veredicto:** rechazada. El usuario decidió el 2026-12-04 no pedir permiso a abuse.ch ni a
+  Spamhaus: URLhaus queda fuera.
 
 ### malwarebazaar
 
@@ -270,8 +289,8 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
   (zip, actualizado cada hora) o `…/sha256_recent.txt` (últimas 48 h, cada 5 minutos). La página
   de exportación menciona un parámetro `auth-key` pero su ejemplo y la especificación ponen la
   clave en la ruta. Mismo límite diario de las exportaciones «full».
-- **Veredicto:** rechazada. La lista `hashes` queda solo con datos propios del proyecto hasta
-  encontrar una fuente CC0 o MIT (ver §5).
+- **Veredicto:** rechazada. El usuario decidió el 2026-12-04 no pedir permiso: MalwareBazaar
+  queda fuera. Ver §6 para la búsqueda de alternativas.
 
 ### phishing-database
 
@@ -294,9 +313,9 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
   sugiere fuentes con condiciones restrictivas y el autor de una recopilación no puede
   relicenciar en MIT datos ajenos (*nemo dat*). El README tampoco se ha actualizado desde el
   2026-10-02 y el servidor de descargas no responde.
-- **Veredicto:** rechazada (no verificable). Se reconsideraría si los mantenedores publican la
-  lista de orígenes y sus licencias (pregunta posible vía un *issue* de GitHub firmado por
-  Egt17baa, sin datos personales).
+- **Veredicto:** rechazada (no verificable). El usuario decidió el 2026-12-04 no abrir un
+  *issue* a los mantenedores. Solo se reconsideraría si ellos publican por su cuenta los orígenes
+  y sus licencias.
 
 ### blocklistproject
 
@@ -418,36 +437,144 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
 5. **abuse.ch.** Si el proyecto ya creó una cuenta en abuse.ch, el uso no comercial con
    autenticación no está prohibido, pero **la redistribución de derivados sí**, sin
    consentimiento expreso; no debe publicarse ningún dato de URLhaus ni de MalwareBazaar.
-   El secreto `ABUSECH_AUTH_KEY` no es necesario.
+   **Ninguna fuente aprobada necesita clave de acceso: el secreto de repositorio
+   `ABUSECH_AUTH_KEY` no es necesario y no debe crearse** (Task 7, paso 4, queda sin ese
+   secreto). Todas las entradas de `data/sources.json` llevan `auth: null`.
 
 ## 5. Conclusión
 
 **Fuentes aprobadas para Task 2 (`data/sources.json`):**
 
-| `id` | `kind` | `format` | `archive` | `auth` | `license` |
-|---|---|---|---|---|---|
-| `shadowwhisperer-ads` | ads | domains | null | null | Unlicense |
-| `anudeep-adservers` | ads | hosts | null | null | MIT |
-| `shadowwhisperer-tracking` | trackers | domains | null | null | Unlicense |
-| `perflyst-android-tracking` | trackers | domains | null | null | MIT |
-| `perflyst-session-replay` | trackers | domains | null | null | MIT |
-| `shadowwhisperer-malware` | malware | domains | null | null | Unlicense |
+| `id` | `kind` | `format` | `archive` | `auth` | `license` | URL |
+|---|---|---|---|---|---|---|
+| `shadowwhisperer-ads` | ads | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Ads` |
+| `anudeep-adservers` | ads | hosts | null | null | MIT | `https://raw.githubusercontent.com/anudeepND/blacklist/master/adservers.txt` |
+| `shadowwhisperer-tracking` | trackers | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Tracking` |
+| `perflyst-android-tracking` | trackers | domains | null | null | MIT | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/android-tracking.txt` |
+| `perflyst-session-replay` | trackers | domains | null | null | MIT | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SessionReplay.txt` |
+| `cert-polska` | phishing | domains | null | null | LicenseRef-CERT-Polska-Warning-List | `https://hole.cert.pl/domains/v2/domains.txt` |
+| `shadowwhisperer-malware` | malware | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware` |
 
 Cada entrada enlaza a `docs/legal/fuentes-de-datos.md#<id>`.
 
-**Sin fuente aprobada:** `phishing` y `hashes`. Ninguna fuente usa `auth: "abusech"`.
+**Sin fuente aprobada:** `hashes` (lista inactiva hasta que se apruebe una; §6). Ninguna fuente
+usa `auth: "abusech"` y el secreto `ABUSECH_AUTH_KEY` no es necesario.
 
-**Decisiones que corresponden al usuario:**
+**Decisiones del usuario aplicadas (2026-12-04):**
 
-1. **Corrección del §8.4 del diseño:** URLhaus y MalwareBazaar ya no son CC0 (condiciones de
-   abuse.ch actualizadas el 21 de octubre de 2026). Quedan rechazadas. Opciones: aceptarlo, o
-   pedir por escrito a abuse.ch/Spamhaus (`https://www.spamhaus.com/abuse-ch/#contact-us`)
-   permiso para redistribuir derivados en un proyecto Apache-2.0, sabiendo que, aun con permiso,
-   haría falta una excepción al §5.
-2. **CERT Polska:** ¿se amplía el §5 para admitir licencias propias que permitan «cualquier uso,
-   incluso comercial» sin compartir igual (caso de CERT Polska)? Es la única fuente de phishing
-   viable encontrada hoy.
-3. **Phishing.Database:** rechazada por no poder verificar sus orígenes. ¿Se pregunta a los
-   mantenedores con un *issue* público firmado por Egt17baa?
-4. **Lista `hashes`:** sin fuente externa compatible; queda solo con los hashes propios del
-   proyecto. Confirmar que la v1 se publica así.
+1. URLhaus y MalwareBazaar quedan fuera; no se pide permiso a abuse.ch/Spamhaus.
+2. Excepción nominativa al §5 para la licencia de CERT Polska; `cert-polska` aprobada para
+   `phishing`.
+3. Phishing.Database sigue rechazada; no se abre *issue*.
+4. Hashes: se sigue buscando (§6); la lista `hashes` queda inactiva hasta que se apruebe una
+   fuente.
+
+**Decisión pendiente del usuario:** ¿excepción nominativa al §5 para ESET `malware-ioc`
+(BSD-2-Clause, licencia permisiva equivalente)? Ver §6. Aun aprobada, necesita un cambio
+técnico en el canal (varios ficheros por fuente).
+
+## 6. Fuentes de hashes
+
+Segunda búsqueda (2026-12-04) de listas de hashes de ficheros de malware con licencia MIT,
+Apache-2.0, CC0 o dominio público, o claramente equivalente (señalada para decisión del usuario,
+como CERT Polska). Criterios adicionales, por el §4 del diseño (solo una coincidencia exacta con
+una base de malware se presenta como «malware»): (a) la fuente debe afirmar que los hashes son
+de **muestras maliciosas**, no de cualquier fichero analizado; (b) SHA-256; (c) actualización
+viva; (d) descarga automatizable sin clave.
+
+| `id` | Licencia | Veredicto |
+|---|---|---|
+| [`eset-malware-ioc`](#eset-malware-ioc) | BSD-2-Clause | **pendiente de decisión del usuario** (recomendada; requiere cambio técnico) |
+| [`unit42-iocs`](#unit42-iocs) | MIT | **rechazada** como fuente del canal |
+| [`unit42-timely-threat-intel`](#unit42-timely-threat-intel) | GPL-3.0 | **rechazada** |
+| [`yaraify`](#yaraify) | CC0 | **rechazada** (no pertinente) |
+| [`malshare`](#malshare) | licencia propia restrictiva | **rechazada** |
+| [`cisa-advisories`](#cisa-advisories) | obra del Gobierno de EE. UU. | **rechazada** como fuente del canal |
+| `malwarebazaar`, `virusshare` | ver §3 | **rechazadas** |
+
+**Conclusión:** hoy **ninguna** fuente de hashes cumple la política sin una decisión adicional
+del usuario. La lista `hashes` queda inactiva (el canal no la emite) hasta que se apruebe una.
+
+### eset-malware-ioc
+
+- **Fuentes primarias consultadas (2026-12-04)** (repositorio `https://github.com/eset/malware-ioc`,
+  leído con git; último *commit* 2026-12-01, actividad continua 2023–2026):
+  - `LICENSE`: «Copyright (c) 2014-2018 ESET spol. s r.o. All rights reserved. Redistribution and
+    use in source and binary forms, with or without modification, are permitted provided that
+    the following conditions are met: 1. Redistributions of source code must retain the above
+    copyright notice… 2. Redistributions in binary form must reproduce the above copyright
+    notice…» (BSD-2-Clause).
+  - `README.adoc`: «`samples.md5`, `samples.sha1` and `samples.sha256` files are newline separated
+    list of hexadecimal digests of malware samples» y «These are licensed under the permissive
+    BSD two-clause license».
+  - Contenido: 152 ficheros `*/samples.sha256` con 6 178 SHA-256 en total, uno por línea
+    (formato `hashes` de `docs/formats.md`), incluidas campañas de *spyware* Android (p. ej.
+    `aridspy/`, `dazzlespy/`, `promptspy/`).
+- **Análisis jurídico:** la BSD-2-Clause es permisiva, sin compartir igual ni restricción de uso;
+  solo exige reproducir el aviso de copyright, las dos condiciones y la exención de garantía. Es
+  equivalente en efectos a la MIT, pero **no figura** en la lista cerrada de datos del §5 (sí en
+  la de dependencias indirectas). Necesita, como CERT Polska, una excepción nominativa del
+  usuario. La afirmación expresa de ESET de que son «malware samples» satisface el §4.
+- **Obstáculo técnico:** no hay un fichero único. El canal descarga una URL por fuente y, si es
+  zip, exige un solo miembro (Task 4). Opciones: (a) que el canal acepte el zip del repositorio
+  (`https://github.com/eset/malware-ioc/archive/refs/heads/master.zip`) y extraiga solo los
+  miembros `*/samples.sha256`; o (b) una entrada por fichero (152, inviable). La opción (a) es
+  un cambio de plan (Task 4 y esquema de `sources.json`), no una cuestión jurídica.
+- **Si el usuario la aprueba:** `kind: "hashes"`, `format: "hashes"`, `auth: null`,
+  `name: "ESET malware-ioc"`, `license: "BSD-2-Clause"`; `NOTICE`:
+  `- ESET malware-ioc (BSD-2-Clause) - Copyright (c) 2014-2018 ESET spol. s r.o. - https://github.com/eset/malware-ioc`
+  seguido del texto completo de la licencia (condición 2: la APK y las listas compiladas son
+  «binary form»). Sin logotipos de ESET; nunca se presenta a ESET como avalista.
+- **Veredicto:** pendiente de decisión del usuario; recomendada.
+
+### unit42-iocs
+
+- **Fuentes primarias consultadas (2026-12-04):** `https://github.com/pan-unit42/iocs` (git):
+  `LICENSE` MIT «Copyright (c) 2018 Palo Alto Networks»; `README.md`: «indicators related to
+  Unit 42 Public Reports». Último *commit*: 2025-08-17.
+- **Análisis:** licencia compatible. Pero son 332 ficheros heterogéneos (txt, json, csv, php…)
+  que mezclan dominios, URL, IP y hashes; varios informes describen binarios **legítimos**
+  usados en *side-loading* junto a los maliciosos (p. ej. ficheros `TA551/*-IOCs-for-IcedID.txt`
+  mencionan «legitimate»), y extraer cualquier cadena de 64 hex podría marcar como malware un
+  binario legítimo (§4). Sin actividad desde agosto de 2025.
+- **Veredicto:** rechazada como fuente del canal. La licencia permitiría, con aviso MIT, usar
+  hashes concretos revisados a mano en una lista propia del proyecto.
+
+### unit42-timely-threat-intel
+
+- **Fuente primaria consultada (2026-12-04):** `https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel`
+  (git): `LICENSE` = GNU GPL v3.
+- **Veredicto:** rechazada (GPL, excluida por el §4).
+
+### yaraify
+
+- **Fuentes primarias consultadas (2026-12-04):** `https://abuse.ch/terms-of-use/` (cláusula 3.4,
+  CC0), `https://yaraify.abuse.ch/api/` y `https://yaraify.abuse.ch/faq/`.
+- **Análisis:** licencia CC0, pero YARAify es un servicio de análisis de ficheros con reglas YARA:
+  solo ofrece consultas por API con clave, sin exportación de hashes de malware, y los ficheros
+  enviados no son necesariamente maliciosos. Recolectar hashes por API sería además el uso
+  automático masivo que limita la cláusula 7.3.
+- **Veredicto:** rechazada (no pertinente).
+
+### malshare
+
+- **Fuentes primarias consultadas (2026-12-04):** `https://malshare.com/about.php` («Not all files
+  in our system are malicious») y `https://malshare.com/tos.php`: licencia de uso que prohíbe
+  «reuse site for distribution to third parties», exige notificar el uso comercial y es
+  revocable.
+- **Veredicto:** rechazada.
+
+### cisa-advisories
+
+- **Fuentes primarias consultadas (2026-12-04):** `https://cisa.gov/intellectual-property-policy`
+  (solo trata marcas) y `https://www.cisa.gov/privacy-policy` (sin declaración de copyright).
+  Por búsqueda web: la política de enlaces de CISA califica el sitio de «public domain website»,
+  y su guía de código abierto dice que las obras del Gobierno federal no son protegibles en
+  EE. UU. y que CISA renuncia con CC0 fuera de EE. UU. **para su código**. No he leído una
+  declaración equivalente para los avisos.
+- **Análisis:** los avisos de CISA son obras del Gobierno federal (17 U.S.C. § 105), de dominio
+  público en EE. UU.; fuera de EE. UU. no consta una renuncia para los avisos, y muchos son
+  conjuntos con agencias extranjeras (no son obra federal en su totalidad). Además, los IOC van
+  aviso por aviso (STIX/PDF), sin una lista consolidada de hashes.
+- **Veredicto:** rechazada como fuente del canal (estatus fuera de EE. UU. no confirmado, sin
+  fichero consolidado).
