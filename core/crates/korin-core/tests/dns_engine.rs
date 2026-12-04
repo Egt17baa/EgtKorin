@@ -523,3 +523,43 @@ fn upstream_reply_with_wrong_question_gives_servfail() {
     assert_eq!(r.decision, Decision::Allowed);
     assert_eq!(rcode(&r.response.unwrap()), 2);
 }
+
+/// N5 guard: the allowlist lookup skips parents deeper than its deepest entry;
+/// entries at that exact depth and shallower must still match deep names.
+#[test]
+fn allowlist_depth_bound_keeps_matches() {
+    let deep_name = format!("{}.d.c.b.a.org", vec!["x"; 120].join("."));
+    let mut e = engine();
+    e.set_list(Category::Ads, set(&["a.org"]));
+    e.set_allowlist(vec!["a.org".to_string(), "d.c.b.a.org".to_string()]);
+    let up = Fake::ok();
+    for q in [deep_name.as_str(), "d.c.b.a.org", "c.b.a.org", "a.org"] {
+        assert_eq!(
+            e.handle(&build_query_v4(q, 1), &up).decision,
+            Decision::AllowedByUser,
+            "{q}"
+        );
+    }
+    // A malware block at depth 5 is only overridden by the 5-label entry.
+    e.set_list(Category::Malware, set(&["d.c.b.a.org"]));
+    assert_eq!(
+        e.handle(&build_query_v4(&deep_name, 1), &up).decision,
+        Decision::AllowedByUser
+    );
+    // Replacing the allowlist with a shallower one recomputes the bound.
+    e.set_allowlist(vec!["b.a.org".to_string()]);
+    assert_eq!(
+        e.handle(&build_query_v4(&deep_name, 1), &up).decision,
+        Decision::Blocked(Category::Malware)
+    );
+    e.set_list(Category::Malware, DomainSet::default());
+    assert_eq!(
+        e.handle(&build_query_v4(&deep_name, 1), &up).decision,
+        Decision::AllowedByUser
+    );
+    e.set_allowlist(Vec::new());
+    assert_eq!(
+        e.handle(&build_query_v4(&deep_name, 1), &up).decision,
+        Decision::Blocked(Category::Ads)
+    );
+}

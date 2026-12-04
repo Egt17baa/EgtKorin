@@ -114,6 +114,9 @@ pub struct DnsEngine {
     /// Normalised user allowlist entries (suffix semantics). Kept as strings: the list is small,
     /// local and must not be subject to hash collisions.
     allow: HashSet<Box<str>>,
+    /// Label count of the deepest allowlist entry: deeper parents of a query cannot match and are
+    /// never hashed.
+    allow_max_labels: usize,
     mode: BlockMode,
 }
 
@@ -122,6 +125,7 @@ impl DnsEngine {
         DnsEngine {
             sets: Default::default(),
             allow: HashSet::new(),
+            allow_max_labels: 0,
             mode,
         }
     }
@@ -138,6 +142,12 @@ impl DnsEngine {
             .filter_map(|d| normalize(d))
             .map(String::into_boxed_str)
             .collect();
+        self.allow_max_labels = self
+            .allow
+            .iter()
+            .map(|d| d.bytes().filter(|&b| b == b'.').count() + 1)
+            .max()
+            .unwrap_or(0);
     }
 
     /// Label count of the most specific allowlist entry equal to `name` or to a parent of it with at
@@ -147,6 +157,7 @@ impl DnsEngine {
             return None;
         }
         name_and_parents(name)
+            .skip_while(|&(_, n)| n > self.allow_max_labels)
             .find(|(p, _)| self.allow.contains(*p))
             .map(|(_, n)| u8::try_from(n).unwrap_or(u8::MAX))
     }
