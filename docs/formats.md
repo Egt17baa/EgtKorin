@@ -247,3 +247,93 @@ Si una subida reintentada responde 422 (`already_exists`), se vuelve a listar y 
 existe un asset del mismo nombre, `uploaded` y del mismo tamaño. Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan
 errores de red y 5xx (3 intentos, con espera creciente); un 4xx falla de inmediato. Cualquier fallo
 termina con una línea `error: …` en stderr y código 1.
+
+## trackers.json: firmas de SDK de rastreo
+
+`data/trackers.json` es una lista propia del proyecto (no copiada de terceros) que el núcleo incluye
+en el binario y que `korin scan --trackers <f>` acepta. `TrackerDb::from_json` la rechaza entera si
+no cumple todas estas reglas:
+
+```json
+{
+  "format": 1,
+  "license": "Apache-2.0",
+  "trackers": [
+    {"id": "admob", "name": "Google AdMob", "category": "ads",
+     "prefixes": ["Lcom/google/android/gms/ads/"]}
+  ]
+}
+```
+
+- Solo existen estos campos, en el objeto raíz y en cada firma: un campo desconocido o ausente es
+  un error.
+- `format`: entero, exactamente `1`.
+- `license`: obligatorio y exactamente `"Apache-2.0"`, la licencia del proyecto; así una lista de
+  firmas con otra licencia no se puede cargar por error.
+- `id`: no vacío, solo `[a-z0-9-]`, único en el fichero. Es lo que aparece en `apk.trackers` del
+  informe de `korin scan`.
+- `name`: nombre para la interfaz, no vacío.
+- `category`: una de `ads`, `analytics`, `crash`, `marketing`.
+- `prefixes`: al menos uno. Cada prefijo es ASCII, de 3 bytes o más, empieza por `L` y acaba en `/`:
+  un prefijo de descriptor de tipo DEX con el paquete separado por `/` (`Lcom/facebook/ads/`).
+- **Coincidencia.** Una firma se detecta cuando algún descriptor de tipo de algún DEX del APK
+  (`Lcom/facebook/ads/AdView;`) empieza, byte a byte y con distinción de mayúsculas, por alguno de
+  sus prefijos. Como el prefijo acaba en `/`, `Lcom/adjust/sdk/` no coincide con
+  `Lcom/adjust/sdkx/…`. `apk.trackers` lista los `id` detectados, ordenados y sin repetir.
+
+## Salida de `korin scan`
+
+```
+korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...
+```
+
+Por cada ruta analizada se imprime en stdout una línea JSON, en el orden de los argumentos. Las
+claves de cada objeto salen en orden alfabético:
+
+```json
+{"path":"e.com","report":{"apk":null,"findings":[{"KnownMalware":{"path":"e.com","sha256":"275a…fd0f"}}],"incomplete":false,"sha256":"275a…fd0f","verdict":"Malware"}}
+```
+
+- `path`: la ruta tal y como se pasó en la línea de órdenes.
+- `report.verdict`: `"Clean"`, `"Risk"` o `"Malware"`. Es `Malware` si hay algún `KnownMalware`,
+  `Risk` si hay cualquier otro hallazgo y `Clean` si no hay ninguno.
+- `report.sha256`: SHA-256 del fichero entero en hex minúscula.
+- `report.findings`: lista de hallazgos con **etiqueta externa** (el formato por defecto de serde):
+  cada uno es un objeto con una sola clave, el tipo, cuyo valor lleva los campos:
+
+  | Tipo | Campos | Significado |
+  |------|--------|-------------|
+  | `KnownMalware` | `path`, `sha256` | El SHA-256 del fichero o de una entrada está en el KHS1. |
+  | `DoubleExtension` | `path` | Nombre con doble extensión engañosa (`factura.pdf.exe`). |
+  | `OfficeMacro` | `path` | Documento Office con macros. |
+  | `EmbeddedApk` | `path` | APK dentro de un contenedor que no es un APK. |
+  | `EmbeddedExecutable` | `path` | ELF, o PE con cabecera `PE\0\0` válida, dentro de un contenedor. En un APK no se informa de PE ni de `lib/<abi>/*.so`. |
+  | `PdfJavaScript` | `path` | PDF con `/JavaScript` o `/JS`. |
+
+  `path` es el nombre del fichero (solo el último componente, como mucho 255 bytes) y, dentro de
+  archivos, `<nombre>!/<entrada>`, anidado (`a.zip!/b.zip!/c.exe`). Una entrada con un nombre
+  demasiado largo se recorta a 256 bytes y termina en `…`. Se guardan como mucho 1000 hallazgos.
+- `report.apk`: `null` si el fichero no es un APK; si lo es, `{"package": <string o null>,
+  "permissions": [<string>...], "trackers": [<id>...]}` (ver trackers.json).
+- `report.incomplete`: `true` si parte del fichero no se analizó (fichero mayor que
+  `--max-full-scan`, 256 MiB por defecto, del que solo se calcula el hash; un límite del recorrido de
+  ZIP; un DEX que no se pudo leer; un manifiesto ambiguo, ilegible o sin paquete; el tope de
+  hallazgos). Un informe `Clean` con `incomplete: true` **no** significa limpio.
+
+Una ruta que no se puede leer no produce línea en stdout: se escribe
+`error: cannot scan <ruta>: <causa>` en stderr y se sigue con las demás.
+
+Códigos de salida (distintos de los del resto de órdenes, donde 2 es un error de uso):
+
+| Código | Causa |
+|-------:|-------|
+| 0 | Todas las rutas analizadas dieron `Clean` (con `incomplete` o sin él). |
+| 1 | El peor veredicto entre las rutas analizadas es `Risk`. |
+| 2 | Alguna ruta analizada dio `Malware`. |
+| 3 | Error de uso (opción desconocida, sin valor o repetida, `--max-full-scan` que no es un entero, sin `--hashes`, sin rutas), `--hashes` ilegible o que no es un KHS1 válido, `--trackers` ilegible o inválido; o **ninguna** ruta se pudo analizar. |
+
+El código es el **peor veredicto entre las rutas que sí se analizaron**: un error de E/S en otra ruta
+no lo tapa (`korin scan malware.exe no-existe` sale con 2, no con 3). El 3 por E/S solo aparece
+cuando no se analizó nada. Quien necesite saber si alguna ruta falló debe mirar stderr o comparar el
+número de líneas de stdout con el de rutas. Ni `incomplete` ni los errores de E/S de otras rutas
+cambian el código; quien consuma la salida debe leer `incomplete` en cada línea.
