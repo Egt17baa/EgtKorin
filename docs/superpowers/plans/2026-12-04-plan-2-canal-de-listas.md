@@ -71,7 +71,7 @@
      "auth":"abusech","max_bytes":67108864,"name":"URLhaus (abuse.ch)","license":"CC0-1.0",
      "legal":"docs/legal/fuentes-de-datos.md#urlhaus"}]}
   ```
-  `kind` ∈ `ads|trackers|phishing|malware|hashes`; `format` ∈ `hosts|domains|adblock|hashes`; `archive` ∈ `null|"zip"`; `auth` ∈ `null|"abusech"`; `url` solo `https://`; `id` `[a-z0-9-]{1,32}` único. Campos desconocidos: error. Las listas propias **no** van en `sources.json`: `korin lists build` las añade siempre a su `kind` con `name: "EgtKorin"`, `license: "Apache-2.0"`, `url` al fichero en el repositorio.
+  `kind` ∈ `ads|trackers|phishing|malware|hashes`; `format` ∈ `hosts|domains|adblock|hashes`; `archive` ∈ `null|"zip"`; `members` (solo con `archive: "zip"`, opcional): patrón glob de los miembros a extraer y concatenar en orden de nombre, p. ej. `"*/samples.sha256"` (sin `members`, el zip debe tener exactamente un miembro); `auth` ∈ `null` (decisión 2026-12-04: ninguna fuente aprobada necesita clave); `url` solo `https://`; `id` `[a-z0-9-]{1,32}` único. Campos desconocidos: error. Las listas propias **no** van en `sources.json`: `korin lists build` las añade siempre a su `kind` con `name: "EgtKorin"`, `license: "Apache-2.0"`, `url` al fichero en el repositorio.
 - `data/never-block.txt`: un dominio por línea (formato `domains`), `#` comentarios.
 
 - [ ] **Step 1:** Escribir `sources.json` solo con las fuentes aprobadas en Task 1 (si una no está aprobada, no aparece; si `hashes` no tiene ninguna, el plan sigue y la lista `hashes` queda solo con lo propio, ver Task 3).
@@ -109,7 +109,7 @@
 **Interfaces:** `python3 scripts/fetch_sources.py --sources data/sources.json --out <dir> [--allow-insecure-localhost]` → escribe `<dir>/<id>` por fuente (descomprimido si `archive: "zip"`), sale 0 si todas, 1 si alguna falla (y entonces no deja ficheros a medias). Funciones testeables: `load_sources(path) -> list[Source]`, `fetch(source, out_dir, opener) -> Path`.
 
 - [ ] **Step 1: tests (fallan)** con `http.server` local en un hilo y `--allow-insecure-localhost`:
-  - descarga correcta; `max_bytes` superado → falla sin fichero; HTTP 404/500 → reintenta 3 veces con espera corta (inyectable) y falla; zip con un miembro → se extrae; zip con 0 o >1 miembros, o miembro mayor que `max_bytes` → falla; `auth: "abusech"` envía cabecera `Auth-Key` con el valor de `ABUSECH_AUTH_KEY` y falla con mensaje claro si la variable falta; URL `http://` no local → rechazada; el valor del secreto nunca aparece en stdout/stderr (capturados).
+  - descarga correcta; `max_bytes` superado → falla sin fichero; HTTP 404/500 → reintenta 3 veces con espera corta (inyectable) y falla; zip con un miembro → se extrae; zip sin `members` con 0 o >1 miembros → falla; zip con `members` → concatena (separados por salto de línea, en orden de nombre) solo los miembros que casan con el patrón, rechaza nombres con `..` o absolutos, falla si ninguno casa y si el total descomprimido supera `max_bytes` (comprobado mientras se descomprime, no por la cabecera); URL `http://` no local → rechazada; el valor del secreto nunca aparece en stdout/stderr (capturados).
 - [ ] **Step 2:** Implementar con `urllib.request`, timeout 60 s, `User-Agent: EgtKorin-lists` (sin datos personales), escritura a temporal + `os.replace`.
 - [ ] **Step 3:** Tests pasan; commit `feat(scripts): fetch approved list sources`.
 
