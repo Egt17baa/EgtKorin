@@ -101,6 +101,10 @@ propios, con las licencias de §5.
     BSD-2-Clause (fuente de `hashes`). No se extienden a otras fuentes ni
     licencias: cada una necesita su propia decisión del usuario. Dictamen:
     `docs/legal/fuentes-de-datos.md`.
+  - **Excepción nominativa de herramientas de prueba** (decisión del usuario,
+    2026-12-04): JUnit 4 (EPL-1.0) solo como dependencia de pruebas
+    (`testImplementation`); nunca entra en la APK ni se redistribuye.
+    No se extiende a otras dependencias ni licencias.
 - Sin Google Play Services, Firebase, ni SDK propietarios (requisito F-Droid).
 - Compilación reproducible apta para F-Droid (incluida la parte Rust).
 - Sin root.
@@ -412,6 +416,8 @@ Presente en todo el proyecto. Entregables de la v1:
   tras una segunda búsqueda, excepción nominativa del §5 para ESET
   `malware-ioc` (BSD-2-Clause), aprobada como fuente de `hashes` (respuesta
   «Si», 2026-12-04).
+- Excepción nominativa del §5 para JUnit 4 (EPL-1.0), solo en pruebas y fuera
+  de la APK (2026-12-04).
 - Enfoque B: Kotlin + Compose para la app, Rust para el motor.
 - Licencias Apache-2.0/MIT en todo; abogado digital presente; agentes de
   revisión en cada fase.
