@@ -4,6 +4,7 @@
 
 pub mod domain;
 pub mod filter;
+pub mod hashset;
 pub mod lists;
 
 /// Version of the core library.

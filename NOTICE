@@ -6,4 +6,6 @@ Licensed under the Apache License, Version 2.0.
 Third-party notices
 -------------------
 - thiserror (MIT OR Apache-2.0) - https://github.com/dtolnay/thiserror
+- sha2 (MIT OR Apache-2.0) - https://github.com/RustCrypto/hashes
+- hex (MIT OR Apache-2.0) - https://github.com/KokaKiwi/rust-hex
 - proptest (MIT OR Apache-2.0), dev-dependency - https://github.com/proptest-rs/proptest

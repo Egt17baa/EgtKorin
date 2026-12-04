@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: Apache-2.0
+use korin_core::hashset::{HashSet256, HashSetError, Sha256, parse_hash_lines, sha256_reader};
+use std::io::Read;
+
+const EICAR: &[u8] = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+const EICAR_SHA256: &str = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
+
+fn eicar_hash() -> Sha256 {
+    hex::decode(EICAR_SHA256).unwrap().try_into().unwrap()
+}
+
+fn blob(version: u16, count: u32, entries: &[Sha256]) -> Vec<u8> {
+    let mut b = b"KHS1".to_vec();
+    b.extend_from_slice(&version.to_le_bytes());
+    b.extend_from_slice(&0u16.to_le_bytes());
+    b.extend_from_slice(&count.to_le_bytes());
+    for e in entries {
+        b.extend_from_slice(e);
+    }
+    b
+}
+
+#[test]
+fn eicar_hash_matches() {
+    assert_eq!(hex::encode(sha256_reader(EICAR).unwrap()), EICAR_SHA256);
+}
+
+#[test]
+fn empty_input_hash() {
+    assert_eq!(
+        hex::encode(sha256_reader(&b""[..]).unwrap()),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+}
+
+#[test]
+fn large_input_spans_multiple_buffers() {
+    let data = vec![0x61u8; 200_000];
+    let streamed = sha256_reader(&data[..]).unwrap();
+    let again = sha256_reader(std::io::Cursor::new(&data)).unwrap();
+    assert_eq!(streamed, again);
+    // Known value for 200000 x 'a' computed independently below via chunking.
+    let mut one_byte_at_a_time = data.as_slice();
+    struct Slow<'a>(&'a mut &'a [u8]);
+    impl Read for Slow<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(1).min(self.0.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            *self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+    let slow = Slow(&mut one_byte_at_a_time);
+    assert_eq!(sha256_reader(slow).unwrap(), streamed);
+}
+
+#[test]
+fn reader_error_propagates() {
+    struct Bad;
+    impl Read for Bad {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("boom"))
+        }
+    }
+    let err = sha256_reader(Bad).unwrap_err();
+    assert_eq!(err.to_string(), "boom");
+}
+
+#[test]
+fn set_roundtrip_and_corruption() {
+    let h = eicar_hash();
+    let s = HashSet256::build([h, h, [0u8; 32]]);
+    assert_eq!(s.len(), 2);
+    assert!(!s.is_empty());
+    let b = s.to_bytes();
+    let back = HashSet256::from_bytes(&b).unwrap();
+    assert!(back.contains(&h));
+    assert!(back.contains(&[0u8; 32]));
+    assert!(!back.contains(&[1u8; 32]));
+    assert_eq!(back, s);
+    assert!(matches!(
+        HashSet256::from_bytes(&b[..b.len() - 3]),
+        Err(HashSetError::Truncated)
+    ));
+}
+
+#[test]
+fn empty_set_roundtrip() {
+    let s = HashSet256::build([]);
+    assert!(s.is_empty());
+    assert_eq!(HashSet256::from_bytes(&s.to_bytes()).unwrap(), s);
+}
+
+#[test]
+fn duplicate_entries_rejected() {
+    let b = blob(1, 2, &[[5u8; 32], [5u8; 32]]);
+    assert_eq!(HashSet256::from_bytes(&b), Err(HashSetError::NotSorted));
+}
+
+#[test]
+fn descending_entries_rejected() {
+    let b = blob(1, 2, &[[6u8; 32], [5u8; 32]]);
+    assert_eq!(HashSet256::from_bytes(&b), Err(HashSetError::NotSorted));
+}
+
+#[test]
+fn ordering_is_lexicographic() {
+    let mut a = [0u8; 32];
+    a[0] = 1;
+    let mut b = [0u8; 32];
+    b[31] = 255;
+    // b < a lexicographically.
+    let s = HashSet256::build([a, b]);
+    let bytes = s.to_bytes();
+    assert_eq!(&bytes[12..44], &b);
+    assert_eq!(&bytes[44..76], &a);
+}
+
+#[test]
+fn huge_count_short_body_is_truncated() {
+    let b = blob(1, u32::MAX, &[]);
+    assert_eq!(HashSet256::from_bytes(&b), Err(HashSetError::Truncated));
+}
+
+#[test]
+fn tiny_inputs_are_truncated() {
+    for n in [0usize, 4, 11] {
+        let b = vec![b'K'; n];
+        assert_eq!(HashSet256::from_bytes(&b), Err(HashSetError::Truncated));
+    }
+}
+
+#[test]
+fn bad_magic_and_version() {
+    let mut b = blob(1, 0, &[]);
+    b[0] = b'X';
+    assert_eq!(HashSet256::from_bytes(&b), Err(HashSetError::BadMagic));
+    let b = blob(2, 0, &[]);
+    assert_eq!(
+        HashSet256::from_bytes(&b),
+        Err(HashSetError::UnsupportedVersion(2))
+    );
+}
+
+#[test]
+fn reserved_field_is_ignored() {
+    let mut b = blob(1, 0, &[]);
+    b[6] = 0xAA;
+    assert!(HashSet256::from_bytes(&b).is_ok());
+}
+
+#[test]
+fn csv_and_plain_lines() {
+    let txt = format!(
+        "# h\n{EICAR_SHA256}\n\"2024-01-01\",\"{}\",\"x\"\nnope\n",
+        EICAR_SHA256.to_uppercase()
+    );
+    let (v, skipped) = parse_hash_lines(&txt);
+    assert_eq!(v.len(), 2);
+    assert_eq!(skipped, 1);
+    assert_eq!(v[0], eicar_hash());
+    assert_eq!(v[1], eicar_hash());
+}
+
+#[test]
+fn crlf_and_bom_tolerated() {
+    let txt = format!("\u{feff}{EICAR_SHA256}\r\n\r\n# c\r\nnope\r\n  {EICAR_SHA256}  \r\n");
+    let (v, skipped) = parse_hash_lines(&txt);
+    assert_eq!(v.len(), 2);
+    assert_eq!(skipped, 1);
+}
+
+#[test]
+fn csv_fields_trimmed_and_first_hash_wins() {
+    let other = "ab".repeat(32);
+    let txt = format!("x, \"{other}\" ,{EICAR_SHA256}\n");
+    let (v, skipped) = parse_hash_lines(&txt);
+    assert_eq!(skipped, 0);
+    let expected: Sha256 = hex::decode(&other).unwrap().try_into().unwrap();
+    assert_eq!(v, vec![expected]);
+}
+
+#[test]
+fn wrong_length_hex_is_skipped() {
+    let txt = format!("{}\n{}0\n", &EICAR_SHA256[..63], EICAR_SHA256);
+    let (v, skipped) = parse_hash_lines(&txt);
+    assert!(v.is_empty());
+    assert_eq!(skipped, 2);
+}

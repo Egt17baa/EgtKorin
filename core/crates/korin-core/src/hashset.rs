@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `KHS1` SHA-256 hash set, streaming SHA-256 and hash-list parsing.
+
+use sha2::Digest;
+use std::io::Read;
+
+const MAGIC: &[u8; 4] = b"KHS1";
+const VERSION: u16 = 1;
+const HEADER: usize = 12;
+const ENTRY: usize = 32;
+const BUF_SIZE: usize = 64 * 1024;
+
+/// A SHA-256 digest.
+pub type Sha256 = [u8; 32];
+
+/// Computes the SHA-256 of everything `r` yields, reading in 64 KiB chunks.
+pub fn sha256_reader(mut r: impl Read) -> std::io::Result<Sha256> {
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = vec![0u8; BUF_SIZE];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(hasher.finalize().into())
+}
+
+/// Errors when parsing a `KHS1` blob.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum HashSetError {
+    #[error("bad magic")]
+    BadMagic,
+    #[error("unsupported version {0}")]
+    UnsupportedVersion(u16),
+    #[error("truncated or wrong length")]
+    Truncated,
+    #[error("hashes not strictly ascending")]
+    NotSorted,
+}
+
+/// Set of SHA-256 hashes (sorted lexicographically, unique).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HashSet256 {
+    hashes: Vec<Sha256>,
+}
+
+impl HashSet256 {
+    /// Sorts and deduplicates the given hashes.
+    pub fn build(hashes: impl IntoIterator<Item = Sha256>) -> HashSet256 {
+        let mut hashes: Vec<Sha256> = hashes.into_iter().collect();
+        hashes.sort_unstable();
+        hashes.dedup();
+        HashSet256 { hashes }
+    }
+
+    /// Number of unique hashes in the set.
+    pub fn len(&self) -> usize {
+        self.hashes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hashes.is_empty()
+    }
+
+    /// True if `h` is in the set.
+    pub fn contains(&self, h: &Sha256) -> bool {
+        self.hashes.binary_search(h).is_ok()
+    }
+
+    /// Serialises to the `KHS1` format (little-endian header).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEADER + ENTRY * self.hashes.len());
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        let count =
+            u32::try_from(self.hashes.len()).expect("KHS1 supports at most u32::MAX hashes");
+        out.extend_from_slice(&count.to_le_bytes());
+        for h in &self.hashes {
+            out.extend_from_slice(h);
+        }
+        out
+    }
+
+    /// Parses a `KHS1` blob: length must be exactly `12 + 32 * count` and
+    /// hashes strictly ascending.
+    pub fn from_bytes(b: &[u8]) -> Result<HashSet256, HashSetError> {
+        let header = b.get(..HEADER).ok_or(HashSetError::Truncated)?;
+        if header.get(..4) != Some(MAGIC.as_slice()) {
+            return Err(HashSetError::BadMagic);
+        }
+        let version = u16::from_le_bytes([header[4], header[5]]);
+        // The reserved field (bytes 6..8) is ignored for forward compatibility.
+        if version != VERSION {
+            return Err(HashSetError::UnsupportedVersion(version));
+        }
+        let count = u32::from_le_bytes([header[8], header[9], header[10], header[11]]) as usize;
+        let expected = count
+            .checked_mul(ENTRY)
+            .and_then(|n| n.checked_add(HEADER))
+            .ok_or(HashSetError::Truncated)?;
+        if b.len() != expected {
+            return Err(HashSetError::Truncated);
+        }
+        let hashes: Vec<Sha256> = b[HEADER..]
+            .chunks_exact(ENTRY)
+            .filter_map(|c| Sha256::try_from(c).ok())
+            .collect();
+        if hashes.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(HashSetError::NotSorted);
+        }
+        Ok(HashSet256 { hashes })
+    }
+}
+
+/// Parses a hash list: one 64-hex hash per line, or CSV lines where some
+/// field (optionally double-quoted) is a 64-hex hash; the first such field
+/// wins. `#` comment lines and blank lines are ignored, a leading BOM and
+/// CRLF line endings are tolerated.
+///
+/// Returns the hashes in input order (not deduplicated) and the number of
+/// non-empty, non-comment lines that contained no hash.
+pub fn parse_hash_lines(text: &str) -> (Vec<Sha256>, usize) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut hashes = Vec::new();
+    let mut skipped = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let found = line
+            .split(',')
+            .map(|f| f.trim_matches(|c: char| c.is_whitespace() || c == '"'))
+            .find_map(parse_hex64);
+        match found {
+            Some(h) => hashes.push(h),
+            None => skipped += 1,
+        }
+    }
+    (hashes, skipped)
+}
+
+fn parse_hex64(field: &str) -> Option<Sha256> {
+    let mut out = [0u8; 32];
+    hex::decode_to_slice(field, &mut out).ok()?;
+    Some(out)
+}
