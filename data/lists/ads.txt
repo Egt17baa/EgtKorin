@@ -33,7 +33,6 @@ rt.applovin.com
 ms.applovin.com
 
 # Other mobile ad networks and mediation
-ads.mopub.com
 ads.api.vungle.com
 live.chartboost.com
 init.supersonicads.com

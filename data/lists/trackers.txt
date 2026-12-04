@@ -13,7 +13,6 @@
 www.google-analytics.com
 ssl.google-analytics.com
 app-measurement.com
-www.googletagmanager.com
 www.googletagservices.com
 
 # Attribution and marketing measurement
@@ -23,9 +22,6 @@ register.appsflyer.com
 sdk-services.appsflyer.com
 app.adjust.com
 app.adjust.io
-gdpr.adjust.com
-api2.branch.io
-api.branch.io
 
 # Product analytics
 api.mixpanel.com
