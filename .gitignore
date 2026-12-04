@@ -6,3 +6,6 @@ core/fuzz/artifacts/
 *.kfl
 *.khs
 *.key
+
+# Python bytecode
+__pycache__/
