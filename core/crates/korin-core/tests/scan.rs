@@ -401,6 +401,8 @@ fn scan_path_above_limit_hashes_only() {
 #[test]
 fn scan_path_file_growing_while_read_hashes_all_of_it() {
     let dir = std::env::temp_dir().join(format!("korin-scan-grow-{}", std::process::id()));
+    // A leftover FIFO from an interrupted run (same pid) would make mkfifo fail.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let fifo = dir.join("grow.pdf.exe");
     let made = std::process::Command::new("mkfifo")

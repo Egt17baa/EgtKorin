@@ -250,9 +250,11 @@ termina con una línea `error: …` en stderr y código 1.
 
 ## trackers.json: firmas de SDK de rastreo
 
-`data/trackers.json` es una lista propia del proyecto (no copiada de terceros) que el núcleo incluye
-en el binario y que `korin scan --trackers <f>` acepta. `TrackerDb::from_json` la rechaza entera si
-no cumple todas estas reglas:
+`data/trackers.json` es una lista propia del proyecto (no copiada de terceros). El núcleo **no** la
+incluye en el binario: `korin scan` solo la carga con `--trackers <f>`; sin esa opción la base de
+firmas está vacía y `apk.trackers` es siempre `[]`. **El plan 3 (la app) debe empaquetar
+`data/trackers.json` y cargarla** con `TrackerDb::from_json`; si no, la app nunca detectará
+rastreadores. `TrackerDb::from_json` la rechaza entera si no cumple todas estas reglas:
 
 ```json
 {
@@ -312,9 +314,11 @@ claves de cada objeto salen en orden alfabético:
 
   `path` es el nombre del fichero (solo el último componente, como mucho 255 bytes) y, dentro de
   archivos, `<nombre>!/<entrada>`, anidado (`a.zip!/b.zip!/c.exe`). Una entrada con un nombre
-  demasiado largo se recorta a 256 bytes y termina en `…`. Se guardan como mucho 1000 hallazgos.
+  demasiado largo se recorta a 256 bytes y termina en `…`. Los hallazgos no se repiten y hay dos topes
+independientes: como mucho 1000 `KnownMalware` y como mucho 1000 del resto de tipos (hasta 2000 en
+total). Si se descarta un hallazgo nuevo por un tope, el informe queda `incomplete`.
 - `report.apk`: `null` si el fichero no es un APK; si lo es, `{"package": <string o null>,
-  "permissions": [<string>...], "trackers": [<id>...]}` (ver trackers.json).
+  "permissions": [<string>...], "trackers": [<id>...]}` (ver trackers.json; `[]` sin `--trackers`).
 - `report.incomplete`: `true` si parte del fichero no se analizó (fichero mayor que
   `--max-full-scan`, 256 MiB por defecto, del que solo se calcula el hash; un límite del recorrido de
   ZIP; un DEX que no se pudo leer; un manifiesto ambiguo, ilegible o sin paquete; el tope de

@@ -39,9 +39,11 @@ const EOCD64_OVERHEAD: u64 = 12;
 /// (signature and the field itself), so a record without extensible data has
 /// 56 - 12 = 44. zip checks `record_size < 44 - 4` (`blocks.rs`), so it also
 /// accepts 40..=43; the bound must accept whatever zip does. Such a record
-/// ends 52..=55 bytes after its signature, where the locator starts, so its
-/// 8-byte `cd_offset` field (bytes 48..56) overlaps the locator signature
-/// and is at least `0x07 << 56`: the room check rejects it in zip and here.
+/// ends 52..=55 bytes after its signature, where the locator starts, so the
+/// top byte of its little-endian 8-byte `cd_offset` field (bytes 48..56) is
+/// a byte of the locator signature `PK\x06\x07`: 0x07, 0x06, 0x4B or 0x50
+/// for sizes 40, 41, 42 and 43. `cd_offset` is then at least `0x06 << 56`,
+/// far beyond any buffer, and the room check rejects it in zip and here.
 const EOCD64_MIN_RECORD_SIZE: u64 = 40;
 const CDFH_MAGIC: &[u8] = b"PK\x01\x02";
 /// Smallest central-directory record (signature and fixed part).
