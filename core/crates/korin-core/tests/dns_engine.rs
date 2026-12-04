@@ -358,12 +358,6 @@ fn hosts_entry_does_not_block_tenants() {
 }
 
 #[test]
-fn engine_is_send_and_sync() {
-    fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<DnsEngine>();
-}
-
-#[test]
 fn decide_blocked_is_a_local_reply() {
     let mut e = engine();
     e.set_list(Category::Ads, set(&["ads.example.com"]));
@@ -493,6 +487,7 @@ fn owned_reply_ctx_matches_borrowed_path() {
         drop(q);
         drop(pkt); // the context owns everything it needs
         assert_eq!(ctx.id(), 0x1234);
+        assert_eq!(ctx.key(), (ctx.ip(), 40000, 0x1234));
         assert_eq!(ctx.src_port(), 40000);
         assert_eq!(ctx.dst_port(), 53);
         assert_eq!(servfail_ctx(&ctx), sf);

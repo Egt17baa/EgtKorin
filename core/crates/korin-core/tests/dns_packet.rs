@@ -19,7 +19,7 @@ fn parses_a_query_v4() {
     assert_eq!(q.src_port(), 40000);
     assert_eq!(q.id(), 0x1234);
     assert_eq!(
-        *q.ip(),
+        q.ip(),
         IpAddrPair::V4 {
             src: [10, 0, 0, 2],
             dst: [10, 111, 222, 1]

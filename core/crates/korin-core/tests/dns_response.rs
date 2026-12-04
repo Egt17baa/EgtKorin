@@ -387,29 +387,110 @@ fn replies_are_built_in_one_exact_allocation() {
     }
 }
 
+/// REFUSED reply to `pkt` from the engine, parsed with lengths and checksums verified and the
+/// common header fields checked (ID, QR, RA, RD echoed, AN/NS/AR zero, RCODE 5).
+fn refused(pkt: &[u8]) -> Parsed {
+    let e = DnsEngine::new(BlockMode::NullIp);
+    let Outcome::Reply { packet, .. } = e.decide_packet(pkt) else {
+        panic!("expected a reply");
+    };
+    let r = parse(&packet);
+    check_swapped(&r, pkt);
+    assert_eq!(be16(&r.dns, 0), 0x1234);
+    let f = flags(&r.dns);
+    assert_eq!(f & 0x8000, 0x8000, "QR");
+    assert_eq!(f & 0x0080, 0x0080, "RA");
+    assert_eq!(f & 0x0100, 0x0100, "RD echoed");
+    assert_eq!(f & 0x000F, 5, "REFUSED");
+    for count in [6, 8, 10] {
+        assert_eq!(be16(&r.dns, count), 0);
+    }
+    r
+}
+
+fn dns_offset(pkt: &[u8]) -> usize {
+    if pkt[0] >> 4 == 4 { 28 } else { 48 }
+}
+
+/// Removes the last `n` bytes of a test query and fixes the IP and UDP length fields.
+fn shrink(mut p: Vec<u8>, n: usize) -> Vec<u8> {
+    p.truncate(p.len() - n);
+    let v4 = p[0] >> 4 == 4;
+    let ip = if v4 { 20 } else { 40 };
+    let udp_len = (p.len() - ip) as u16;
+    p[ip + 4..ip + 6].copy_from_slice(&udp_len.to_be_bytes());
+    if v4 {
+        let total = p.len() as u16;
+        p[2..4].copy_from_slice(&total.to_be_bytes());
+    } else {
+        p[4..6].copy_from_slice(&udp_len.to_be_bytes());
+    }
+    p
+}
+
 #[test]
 fn refused_reply_format_v4_v6() {
-    let e = DnsEngine::new(BlockMode::NullIp);
     for build in [build_query_v4, build_query_v6] {
         let mut pkt = build("a.example.com", 1);
-        let off = if pkt[0] >> 4 == 4 { 28 } else { 48 };
+        let off = dns_offset(&pkt);
         pkt[off + 2] |= 0x08; // opcode 1 (IQUERY), RD stays set
         pkt[off + 3] |= 0x10; // CD
-        let Outcome::Reply { packet, .. } = e.decide_packet(&pkt) else {
-            panic!("expected a reply");
-        };
-        let r = parse(&packet); // verifies lengths and checksums
-        check_swapped(&r, &pkt);
-        assert_eq!(r.dns.len(), 12, "no question section");
-        assert_eq!(be16(&r.dns, 0), 0x1234);
+        let r = refused(&pkt);
         let f = flags(&r.dns);
-        assert_eq!(f & 0x8000, 0x8000, "QR");
         assert_eq!(f & 0x7800, 0x0800, "opcode echoed");
-        assert_eq!(f & 0x0100, 0x0100, "RD echoed");
         assert_eq!(f & 0x0010, 0x0010, "CD echoed");
-        assert_eq!(f & 0x000F, 5, "REFUSED");
-        for count in [4, 6, 8, 10] {
-            assert_eq!(be16(&r.dns, count), 0);
+        // The question is echoed so stub resolvers (bionic, glibc) accept the reply.
+        assert_eq!(be16(&r.dns, 4), 1, "QDCOUNT");
+        assert_eq!(&r.dns[12..], &pkt[off + 12..], "question echoed verbatim");
+    }
+}
+
+#[test]
+fn refused_echoes_a_delimitable_rejected_question() {
+    for build in [build_query_v4, build_query_v6] {
+        let mut bad_char = build("Bad.example.com", 1);
+        let off = dns_offset(&bad_char);
+        bad_char[off + 14] = b'*';
+        let mut non_ascii = build("a.example.com", 1);
+        non_ascii[off + 13] = 0xE9;
+        let mut dotted = build("abc.example.com", 1);
+        dotted[off + 14] = b'.';
+        for pkt in [build("", 1), bad_char, non_ascii, dotted] {
+            let r = refused(&pkt);
+            assert_eq!(be16(&r.dns, 4), 1, "QDCOUNT");
+            assert_eq!(&r.dns[12..], &pkt[off + 12..], "question echoed verbatim");
+        }
+    }
+}
+
+#[test]
+fn refused_without_question_when_it_cannot_be_delimited() {
+    for build in [build_query_v4, build_query_v6] {
+        let base = build("a.example.com", 1);
+        let off = dns_offset(&base);
+        let mut qd2 = base.clone();
+        qd2[off + 5] = 2;
+        let mut qd0 = base.clone();
+        qd0[off + 5] = 0;
+        let mut pointer = base.clone();
+        pointer[off + 12] = 0xC0;
+        let mut reserved = base.clone();
+        reserved[off + 12] = 0x40;
+        let overlong = build(&vec!["a".repeat(60); 5].join("."), 1);
+        let no_qclass = shrink(base.clone(), 2);
+        let no_terminator = shrink(base.clone(), 5);
+        for pkt in [
+            qd2,
+            qd0,
+            pointer,
+            reserved,
+            overlong,
+            no_qclass,
+            no_terminator,
+        ] {
+            let r = refused(&pkt);
+            assert_eq!(be16(&r.dns, 4), 0, "QDCOUNT");
+            assert_eq!(r.dns.len(), 12, "no question section");
         }
     }
 }

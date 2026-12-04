@@ -40,8 +40,8 @@ pub struct DnsQuery<'a> {
 
 impl<'a> DnsQuery<'a> {
     /// Source and destination addresses of the query packet.
-    pub fn ip(&self) -> &IpAddrPair {
-        &self.hdr.ip
+    pub fn ip(&self) -> IpAddrPair {
+        self.hdr.ip
     }
 
     /// UDP source port (the client's port).
@@ -113,8 +113,8 @@ fn be16(b: &[u8], off: usize) -> Option<u16> {
 ///
 /// Build it with [`DnsQuery::reply_ctx`]; answer with
 /// [`wrap_upstream_ctx`](super::response::wrap_upstream_ctx) or
-/// [`servfail_ctx`](super::response::servfail_ctx). A pending-query map can key on
-/// `(ip(), src_port(), id())`.
+/// [`servfail_ctx`](super::response::servfail_ctx). A pending-query map should key on
+/// [`ReplyCtx::key`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ReplyCtx {
     hdr: Header,
@@ -123,8 +123,17 @@ pub struct ReplyCtx {
 
 impl ReplyCtx {
     /// Source and destination addresses of the original query.
-    pub fn ip(&self) -> &IpAddrPair {
-        &self.hdr.ip
+    pub fn ip(&self) -> IpAddrPair {
+        self.hdr.ip
+    }
+
+    /// Pending-query key `(ip(), src_port(), id())`: what identifies the query a reply belongs to.
+    ///
+    /// Prefer this over hashing the whole `ReplyCtx`, whose `Hash`/`Eq` also cover the DNS flags
+    /// and the raw question bytes (so a retransmission differing only in name case is a different
+    /// value).
+    pub fn key(&self) -> (IpAddrPair, u16, u16) {
+        (self.hdr.ip, self.hdr.src_port, self.hdr.id)
     }
 
     /// UDP source port of the original query.
@@ -167,8 +176,9 @@ pub(crate) enum Parsed<'a> {
     /// A valid query.
     Query(DnsQuery<'a>),
     /// IP/UDP and the DNS header parsed (a query to port 53), but the question was rejected: the
-    /// client is answered with REFUSED instead of being left to time out.
-    Rejected(Header),
+    /// client is answered with REFUSED instead of being left to time out. Carries the raw question
+    /// section when it can still be delimited, so the reply can echo it.
+    Rejected(Header, Option<&'a [u8]>),
     /// Not an IP/UDP DNS query that can be answered: dropped without a reply.
     Unparsable,
 }
@@ -177,7 +187,7 @@ pub(crate) enum Parsed<'a> {
 pub fn parse_query(packet: &[u8]) -> Option<DnsQuery<'_>> {
     match parse_packet(packet) {
         Parsed::Query(q) => Some(q),
-        Parsed::Rejected(_) | Parsed::Unparsable => None,
+        Parsed::Rejected(..) | Parsed::Unparsable => None,
     }
 }
 
@@ -195,8 +205,31 @@ pub(crate) fn parse_packet(packet: &[u8]) -> Parsed<'_> {
             qtype,
             qclass,
         }),
-        None => Parsed::Rejected(hdr),
+        None => Parsed::Rejected(hdr, delimit_question(dns)),
     }
+}
+
+/// Structural bounds of a single question whose name failed validation: QDCOUNT 1, plain labels
+/// of at most 63 bytes (no compression pointer or reserved label type), encoded name at most 255
+/// bytes, then QTYPE and QCLASS present. Label contents are not checked. Stub resolvers (bionic,
+/// glibc) ignore a reply whose question does not match the query, so REFUSED must echo it.
+fn delimit_question(dns: &[u8]) -> Option<&[u8]> {
+    if be16(dns, 4)? != 1 {
+        return None;
+    }
+    let mut pos = DNS_HEADER;
+    loop {
+        let len = usize::from(*dns.get(pos)?);
+        pos += 1;
+        if len == 0 {
+            break;
+        }
+        if len > 63 || pos + len + 1 - DNS_HEADER > 255 {
+            return None;
+        }
+        pos += len;
+    }
+    dns.get(DNS_HEADER..pos + 4)
 }
 
 /// IP and UDP headers to port 53 with room for a DNS header whose QR bit is 0. Returns the reply

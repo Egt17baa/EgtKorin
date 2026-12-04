@@ -180,10 +180,11 @@ pub fn servfail_ctx(ctx: &ReplyCtx) -> Option<Vec<u8>> {
     local_reply(ctx.header(), ctx.question(), RCODE_SERVFAIL, None)
 }
 
-/// REFUSED reply (RCODE 5) with no question section, for a query whose header parsed but whose
-/// question was rejected.
-pub(crate) fn refused_response(hdr: &Header) -> Option<Vec<u8>> {
-    local_reply(hdr, &[], RCODE_REFUSED, None)
+/// REFUSED reply (RCODE 5) for a query whose header parsed but whose question was rejected. The
+/// question is echoed verbatim with QDCOUNT 1 when it could be delimited, otherwise the reply has
+/// QDCOUNT 0 and no question section.
+pub(crate) fn refused_response(hdr: &Header, question: Option<&[u8]>) -> Option<Vec<u8>> {
+    local_reply(hdr, question.unwrap_or(&[]), RCODE_REFUSED, None)
 }
 
 /// Wraps an upstream DNS reply into an IP+UDP packet back to the client.

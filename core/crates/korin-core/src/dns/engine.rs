@@ -63,10 +63,15 @@ pub enum Decision {
 }
 
 /// What to do with one packet, decided without any I/O by [`DnsEngine::decide_packet`].
+///
+/// Exhaustive on purpose: the JNI layer matches every variant, so a new one must be a compile
+/// error there rather than fall into a wildcard arm.
 #[derive(Debug)]
+#[must_use = "dropping an Outcome leaves the client waiting for its DNS timeout"]
 pub enum Outcome<'a> {
     /// Write `packet` back into the TUN device: a block reply, or REFUSED for a query whose
-    /// question was rejected (`decision` is then [`Decision::Invalid`] and `domain` is `None`).
+    /// question was rejected (`decision` is then [`Decision::Invalid`] and `domain` is `None`;
+    /// the question is echoed whenever it can be delimited).
     Reply {
         packet: Vec<u8>,
         decision: Decision,
@@ -178,8 +183,8 @@ impl DnsEngine {
     pub fn decide_packet<'a>(&self, packet: &'a [u8]) -> Outcome<'a> {
         let q = match parse_packet(packet) {
             Parsed::Query(q) => q,
-            Parsed::Rejected(hdr) => {
-                return match refused_response(&hdr) {
+            Parsed::Rejected(hdr, question) => {
+                return match refused_response(&hdr, question) {
                     Some(packet) => Outcome::Reply {
                         packet,
                         decision: Decision::Invalid,
