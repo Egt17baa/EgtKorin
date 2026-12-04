@@ -34,6 +34,9 @@ pub enum FilterError {
     MaxLabelsZero,
     #[error("system random number generator failed")]
     Rng,
+    /// The set cannot be serialised: `KFL2` stores the count as a u32.
+    #[error("set has more than u32::MAX entries")]
+    TooLarge,
 }
 
 /// How a list entry matches query names.
@@ -84,8 +87,12 @@ impl DomainSet {
         Ok(DomainSet::build_with_key(key, entries))
     }
 
-    /// Like [`DomainSet::build`] with a caller-chosen key. Only for deterministic tests and
-    /// fuzzing: a key known before the source lists are fixed defeats the collision protection.
+    /// Like [`DomainSet::build`] with a caller-chosen key.
+    ///
+    /// **For tests and fuzzing only.** A key known before the source lists are fixed lets anyone
+    /// who can submit a name to a source list craft collisions with other names, which defeats the
+    /// purpose of the keyed hash. Production sets must use [`DomainSet::build`].
+    #[doc(hidden)]
     pub fn build_with_key(
         key: [u8; 16],
         entries: impl IntoIterator<Item = (String, MatchKind)>,
@@ -134,17 +141,14 @@ impl DomainSet {
         self.max_labels
     }
 
-    /// Serialises to the `KFL2` format (little-endian).
-    ///
-    /// # Panics
-    /// If the set holds more than `u32::MAX` entries (about 34 GB of input values).
-    pub fn to_bytes(&self) -> Vec<u8> {
+    /// Serialises to the `KFL2` format (little-endian). Fails with [`FilterError::TooLarge`] if
+    /// the set holds more than `u32::MAX` entries.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, FilterError> {
+        let count = u32::try_from(self.values.len()).map_err(|_| FilterError::TooLarge)?;
         let mut out = Vec::with_capacity(HEADER + 8 * self.values.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&VERSION.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        let count =
-            u32::try_from(self.values.len()).expect("KFL2 supports at most u32::MAX entries");
         out.extend_from_slice(&count.to_le_bytes());
         out.extend_from_slice(&self.key);
         out.push(self.max_labels);
@@ -152,7 +156,7 @@ impl DomainSet {
         for v in &self.values {
             out.extend_from_slice(&v.to_le_bytes());
         }
-        out
+        Ok(out)
     }
 
     /// Parses a `KFL2` blob. Rejects a bad magic or version, any non-zero reserved byte,
@@ -223,6 +227,8 @@ impl DomainSet {
             if !is_self && labels > max {
                 continue;
             }
+            #[cfg(test)]
+            tests::PROBES.with(|c| c.set(c.get() + 1));
             let h = siphash24(&self.key, name.as_bytes());
             let hit = self.contains(h | 1) || (is_self && self.contains(h & !1));
             if hit {
@@ -230,5 +236,35 @@ impl DomainSet {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DomainSet, MatchKind};
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Names hashed by `matches_normalized` on this thread.
+        pub(super) static PROBES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn probes_for(s: &DomainSet, q: &str) -> usize {
+        PROBES.with(|c| c.set(0));
+        assert_eq!(s.matches_normalized(q), None);
+        PROBES.with(Cell::get)
+    }
+
+    #[test]
+    fn deep_query_hashes_only_names_up_to_max_labels() {
+        let entries = (0..1000).map(|i| (format!("host{i}.example{i}.com"), MatchKind::Suffix));
+        let s = DomainSet::build_with_key([3; 16], entries);
+        assert_eq!(s.max_labels(), 3);
+        // 127 one-character labels: the name itself plus its 3- and 2-label parents are hashed;
+        // the 123 deeper parents are skipped without hashing.
+        let q = vec!["a"; 127].join(".");
+        assert_eq!(probes_for(&s, &q), 3);
+        assert_eq!(probes_for(&s, "x.y.z.w.example.com"), 3);
+        assert_eq!(probes_for(&DomainSet::default(), &q), 0);
     }
 }

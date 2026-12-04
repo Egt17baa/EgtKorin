@@ -108,8 +108,8 @@ fn matches_normalized_reports_most_specific_depth() {
 
 #[test]
 fn entry_value_is_keyed_siphash_with_kind_bit() {
-    let e = set(&[("a.com", MatchKind::Exact)]).to_bytes();
-    let s = set(&[("a.com", MatchKind::Suffix)]).to_bytes();
+    let e = set(&[("a.com", MatchKind::Exact)]).to_bytes().unwrap();
+    let s = set(&[("a.com", MatchKind::Suffix)]).to_bytes().unwrap();
     let h = siphash24(&KEY, b"a.com");
     assert_eq!(e[HEADER..], (h & !1).to_le_bytes());
     assert_eq!(s[HEADER..], (h | 1).to_le_bytes());
@@ -137,7 +137,7 @@ fn kfl2_layout_and_roundtrip() {
     assert_eq!(s.len(), 2);
     assert_eq!(s.key(), KEY);
     assert_eq!(s.max_labels(), 3);
-    let b = s.to_bytes();
+    let b = s.to_bytes().unwrap();
     assert_eq!(b.len(), HEADER + 16);
     assert_eq!(&b[..4], b"KFL2");
     assert_eq!(b[4..6], 2u16.to_le_bytes());
@@ -157,7 +157,7 @@ fn kfl2_layout_and_roundtrip() {
 fn empty_set_roundtrips() {
     let s = set(&[]);
     assert_eq!(s.max_labels(), 0);
-    let b = s.to_bytes();
+    let b = s.to_bytes().unwrap();
     assert_eq!(b.len(), HEADER);
     assert_eq!(DomainSet::from_bytes(&b).unwrap(), s);
 }
@@ -257,7 +257,7 @@ fn zero_max_labels_with_entries_rejected() {
 fn max_labels_prunes_deeper_parents() {
     let s = suffix(&["a.b.c"]);
     assert_eq!(s.max_labels(), 3);
-    let mut b = s.to_bytes();
+    let mut b = s.to_bytes().unwrap();
     b[28] = 2;
     let pruned = DomainSet::from_bytes(&b).unwrap();
     assert!(
@@ -292,7 +292,7 @@ fn two_builds_differ_in_key_but_not_behaviour() {
     let a = DomainSet::build(entries.clone()).unwrap();
     let b = DomainSet::build(entries).unwrap();
     assert_ne!(a.key(), b.key());
-    assert_ne!(a.to_bytes(), b.to_bytes());
+    assert_ne!(a.to_bytes().unwrap(), b.to_bytes().unwrap());
     for q in [
         "ads.example",
         "x.ads.example",
@@ -305,26 +305,6 @@ fn two_builds_differ_in_key_but_not_behaviour() {
     ] {
         assert_eq!(a.matches_normalized(q), b.matches_normalized(q), "{q}");
     }
-}
-
-#[test]
-fn deep_query_is_cheap() {
-    let entries = (0..50_000).map(|i| (format!("host{i}.example{i}.com"), MatchKind::Suffix));
-    let s = DomainSet::build_with_key(KEY, entries);
-    let q = vec!["a"; 127].join(".");
-    assert_eq!(normalize(&q).as_deref(), Some(q.as_str()));
-    let start = std::time::Instant::now();
-    for _ in 0..2_000 {
-        assert_eq!(s.matches_normalized(std::hint::black_box(&q)), None);
-    }
-    // With max_labels = 3 only the name itself and one parent are hashed. Generous bound so that
-    // unoptimised debug builds on slow CI machines pass; a regression to hashing all 126 parents
-    // costs about 40x more.
-    let per_query = start.elapsed() / 2_000;
-    assert!(
-        per_query < std::time::Duration::from_micros(200),
-        "{per_query:?}"
-    );
 }
 
 /// Reference semantics: label count of the most specific entry matching `q`.
@@ -346,7 +326,7 @@ proptest! {
     #[test]
     fn roundtrip_matches(domains in prop::collection::vec("[a-z0-9]{1,8}(\\.[a-z0-9]{1,8}){1,3}", 0..20)) {
         let s = DomainSet::build(domains.iter().map(|d| (d.clone(), MatchKind::Suffix))).unwrap();
-        let r = DomainSet::from_bytes(&s.to_bytes()).unwrap();
+        let r = DomainSet::from_bytes(&s.to_bytes().unwrap()).unwrap();
         prop_assert_eq!(&s, &r);
         for d in &domains {
             prop_assert!(r.matches(d));
@@ -370,4 +350,15 @@ proptest! {
             prop_assert_eq!(s.matches_normalized(q), reference(&map, q), "query {}", q);
         }
     }
+}
+
+#[test]
+fn to_bytes_is_fallible_not_panicking() {
+    let s = DomainSet::build_with_key(KEY, [("a.com".to_string(), MatchKind::Exact)]);
+    let r: Result<Vec<u8>, FilterError> = s.to_bytes();
+    assert_eq!(DomainSet::from_bytes(&r.unwrap()).unwrap(), s);
+    assert_eq!(
+        FilterError::TooLarge.to_string(),
+        "set has more than u32::MAX entries"
+    );
 }

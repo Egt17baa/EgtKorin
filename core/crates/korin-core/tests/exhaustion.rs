@@ -12,6 +12,8 @@ use korin_core::scan::{
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+#[path = "support/axml_writer.rs"]
+mod axml_writer;
 #[path = "support/dex.rs"]
 mod dex;
 
@@ -210,8 +212,10 @@ fn duplicate_findings_are_deduplicated_in_order() {
 fn findings_cap_never_hides_known_malware() {
     let payload = b"definitely-bad-payload".to_vec();
     let bad = sha256_reader(&payload[..]).unwrap();
-    let mut files: Vec<(String, Vec<u8>)> = (0..1000)
-        .map(|i| (format!("{i}.pdf.exe"), b"MZ".to_vec()))
+    // 1001 leaves that each yield a risk finding, so the cap of 1000 is hit by risk findings
+    // alone before the malware leaf is visited.
+    let mut files: Vec<(String, Vec<u8>)> = (0..1001)
+        .map(|i| (format!("{i}.pdf.exe"), b"plain".to_vec()))
         .collect();
     files.push((
         "inner.zip".to_string(),
@@ -233,6 +237,12 @@ fn findings_cap_never_hides_known_malware() {
         f,
         korin_core::scan::Finding::KnownMalware { path, .. } if path == "t.zip!/inner.zip!/payload.bin"
     )));
+    let risk = r
+        .findings
+        .iter()
+        .filter(|f| !matches!(f, korin_core::scan::Finding::KnownMalware { .. }))
+        .count();
+    assert_eq!(risk, 1000, "risk findings are capped");
 }
 
 #[test]
@@ -296,7 +306,12 @@ fn p32(v: &mut Vec<u8>, x: u32) {
 
 /// One `uses-permission` element repeated `elems` times, each with 65535
 /// attributes `(name_idx, value_idx)` over the UTF-16 string table `strs`.
-fn axml_attrs(strs: &[Vec<u16>], elems: usize, name_idx: u32, value_idx: u32) -> Vec<u8> {
+fn axml_attrs(
+    strs: &[Vec<u16>],
+    elems: usize,
+    name_idx: u32,
+    value_idx: impl Fn(u32) -> u32,
+) -> Vec<u8> {
     let mut data = Vec::new();
     let mut offs = Vec::new();
     for st in strs {
@@ -338,14 +353,14 @@ fn axml_attrs(strs: &[Vec<u16>], elems: usize, name_idx: u32, value_idx: u32) ->
         p16(&mut el, 0);
         p16(&mut el, 0);
         p16(&mut el, 0);
-        for _ in 0..n {
+        for i in 0..n {
             p32(&mut el, 0xFFFF_FFFF);
             p32(&mut el, name_idx);
             p32(&mut el, 0xFFFF_FFFF);
             p16(&mut el, 8);
             el.push(0);
             el.push(0x03); // TYPE_STRING
-            p32(&mut el, value_idx);
+            p32(&mut el, value_idx(i));
         }
         body.extend_from_slice(&el);
     }
@@ -363,7 +378,7 @@ fn utf16(s: &str) -> Vec<u16> {
 
 fn axml_many_long_attr_names(elems: usize) -> Vec<u8> {
     let strs = vec![utf16("uses-permission"), vec![u16::from(b'a'); 4000]];
-    axml_attrs(&strs, elems, 1, 1)
+    axml_attrs(&strs, elems, 1, |_| 1)
 }
 
 /// Attribute name is the literal `name`; every value is the same 4000-unit string.
@@ -373,7 +388,7 @@ fn axml_repeated_long_value(elems: usize) -> Vec<u8> {
         utf16("name"),
         vec![u16::from(b'a'); 4000],
     ];
-    axml_attrs(&strs, elems, 1, 2)
+    axml_attrs(&strs, elems, 1, |_| 2)
 }
 
 #[test]
@@ -395,7 +410,47 @@ fn axml_repeated_long_value_is_decoded_once() {
     let el = t.elapsed();
     eprintln!("axml repeated value: {} B in {el:?}", f.len());
     assert_eq!(r.permissions, vec!["a".repeat(4000)]);
+    assert!(!r.truncated);
     assert!(el < Duration::from_secs(5), "took {el:?}");
+}
+
+/// 1100 copies of the same 4000-unit value at distinct string indices: each index is charged to
+/// the decode budget (over 4 MiB in total) although only one distinct permission results.
+fn axml_budget_exhausting() -> Vec<u8> {
+    let mut strs = vec![utf16("uses-permission"), utf16("name")];
+    strs.extend((0..1100).map(|_| vec![u16::from(b'a'); 4000]));
+    axml_attrs(&strs, 1, 1, |i| 2 + i % 1100)
+}
+
+#[test]
+fn axml_decode_budget_marks_truncated() {
+    let r = parse_axml(&axml_budget_exhausting()).expect("parses");
+    assert_eq!(r.permissions, vec!["a".repeat(4000)]);
+    assert!(r.truncated);
+}
+
+fn apk_with_manifest(manifest: Vec<u8>) -> Vec<u8> {
+    zip_of(&[("AndroidManifest.xml".to_string(), manifest)])
+}
+
+#[test]
+fn truncated_manifest_marks_scan_incomplete() {
+    let clean = scan(
+        "a.apk",
+        &apk_with_manifest(axml_writer::build_manifest(true)),
+    );
+    assert!(!clean.incomplete);
+    assert!(clean.apk.is_some());
+    let r = scan("a.apk", &apk_with_manifest(axml_budget_exhausting()));
+    assert!(r.incomplete, "decode budget hit");
+    let names: Vec<&'static str> = (0..1025)
+        .map(|i| &*Box::leak(format!("p.{i:05}").into_boxed_str()))
+        .collect();
+    let mut spec = axml_writer::Spec::standard(true);
+    spec.perms = names;
+    let r = scan("a.apk", &apk_with_manifest(axml_writer::build(&spec)));
+    assert!(r.incomplete, "permissions cap hit");
+    assert_eq!(r.apk.unwrap().permissions.len(), 1024);
 }
 
 // ---- I3: nested entry cap ----------------------------------------------

@@ -13,6 +13,7 @@ fn expected() -> ManifestInfo {
             "android.permission.INTERNET".to_string(),
             "android.permission.READ_SMS".to_string(),
         ],
+        truncated: false,
     }
 }
 
@@ -155,6 +156,19 @@ fn distinct_permissions_are_capped() {
     s.perms = names;
     let info = parse_axml(&build(&s)).expect("valid");
     assert_eq!(info.permissions.len(), 1024);
+    assert!(info.truncated, "permissions cap must be reported");
+}
+
+#[test]
+fn exactly_1024_permissions_is_not_truncated() {
+    let names: Vec<&'static str> = (0..1024)
+        .map(|i| &*Box::leak(format!("p.{i:05}").into_boxed_str()))
+        .collect();
+    let mut s = Spec::standard(true);
+    s.perms = names;
+    let info = parse_axml(&build(&s)).expect("valid");
+    assert_eq!(info.permissions.len(), 1024);
+    assert!(!info.truncated);
 }
 
 #[test]

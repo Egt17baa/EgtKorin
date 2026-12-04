@@ -86,7 +86,7 @@ fn set_roundtrip_and_corruption() {
     let s = HashSet256::build([h, h, [0u8; 32]]);
     assert_eq!(s.len(), 2);
     assert!(!s.is_empty());
-    let b = s.to_bytes();
+    let b = s.to_bytes().unwrap();
     let back = HashSet256::from_bytes(&b).unwrap();
     assert!(back.contains(&h));
     assert!(back.contains(&[0u8; 32]));
@@ -102,7 +102,7 @@ fn set_roundtrip_and_corruption() {
 fn empty_set_roundtrip() {
     let s = HashSet256::build([]);
     assert!(s.is_empty());
-    assert_eq!(HashSet256::from_bytes(&s.to_bytes()).unwrap(), s);
+    assert_eq!(HashSet256::from_bytes(&s.to_bytes().unwrap()).unwrap(), s);
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn ordering_is_lexicographic() {
     b[31] = 255;
     // b < a lexicographically.
     let s = HashSet256::build([a, b]);
-    let bytes = s.to_bytes();
+    let bytes = s.to_bytes().unwrap();
     assert_eq!(&bytes[12..44], &b);
     assert_eq!(&bytes[44..76], &a);
 }
@@ -244,4 +244,15 @@ fn csv_long_hex_field_then_valid_hash() {
     let (v, skipped) = parse_hash_lines(&txt);
     assert_eq!(skipped, 0);
     assert_eq!(v, vec![eicar_hash()]);
+}
+
+#[test]
+fn to_bytes_is_fallible_not_panicking() {
+    let s = HashSet256::build([[7u8; 32]]);
+    let r: Result<Vec<u8>, HashSetError> = s.to_bytes();
+    assert_eq!(HashSet256::from_bytes(&r.unwrap()).unwrap(), s);
+    assert_eq!(
+        HashSetError::TooLarge.to_string(),
+        "set has more than u32::MAX hashes"
+    );
 }

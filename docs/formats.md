@@ -61,6 +61,9 @@ Magic o versión distintos; cualquier byte reservado distinto de cero; longitud 
 `36 + 8 * count` (truncado o bytes sobrantes); valores no estrictamente ascendentes (incluye
 duplicados); `max_labels = 0` con `count > 0`.
 
+Al escribir, un conjunto con más de `u32::MAX` entradas no cabe en `count`: el serializador devuelve
+el error `TooLarge` en lugar de truncar o abortar.
+
 ### Reglas de las listas de origen
 
 - **hosts**: `IP nombre [nombre...]` con IP `0.0.0.0`, `127.0.0.1`, `::` o `::1`; entradas exactas. Se
@@ -83,7 +86,8 @@ Lo genera `korin hashes compile --out <f.khs> <entradas>...`.
 
 Después, `count` digests SHA-256 de 32 bytes, en orden lexicográfico estrictamente ascendente.
 Longitud exacta `12 + 32 * count`. Se rechaza además un conjunto que contenga el SHA-256 del fichero
-vacío (`e3b0c442…b855`), que coincidiría con cualquier fichero vacío.
+vacío (`e3b0c442…b855`), que coincidiría con cualquier fichero vacío. Al escribir, más de `u32::MAX`
+hashes da el error `TooLarge`.
 
 Entrada: un hash hexadecimal de 64 caracteres por línea, o líneas CSV en las que algún campo
 (opcionalmente entre comillas dobles) es un hash; gana el primero. `#` comenta la línea.

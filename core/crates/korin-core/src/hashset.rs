@@ -43,6 +43,9 @@ pub enum HashSetError {
     ReservedNonZero,
     #[error("set contains the SHA-256 of the empty file")]
     EmptyFileHash,
+    /// The set cannot be serialised: `KHS1` stores the count as a u32.
+    #[error("set has more than u32::MAX hashes")]
+    TooLarge,
 }
 
 /// SHA-256 of zero bytes. Never a valid malware hash: every empty file would
@@ -82,19 +85,19 @@ impl HashSet256 {
         *h != EMPTY_SHA256 && self.hashes.binary_search(h).is_ok()
     }
 
-    /// Serialises to the `KHS1` format (little-endian header).
-    pub fn to_bytes(&self) -> Vec<u8> {
+    /// Serialises to the `KHS1` format (little-endian header). Fails with
+    /// [`HashSetError::TooLarge`] if the set holds more than `u32::MAX` hashes.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, HashSetError> {
+        let count = u32::try_from(self.hashes.len()).map_err(|_| HashSetError::TooLarge)?;
         let mut out = Vec::with_capacity(HEADER + ENTRY * self.hashes.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&VERSION.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        let count =
-            u32::try_from(self.hashes.len()).expect("KHS1 supports at most u32::MAX hashes");
         out.extend_from_slice(&count.to_le_bytes());
         for h in &self.hashes {
             out.extend_from_slice(h);
         }
-        out
+        Ok(out)
     }
 
     /// Parses a `KHS1` blob: the reserved field must be zero, length must be

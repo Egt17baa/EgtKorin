@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! SipHash-2-4 (64-bit output, 128-bit key), Aumasson and Bernstein 2012.
-
 //!
 //! Used as a keyed PRF over domain names in `KFL2` sets: with a secret, per-build random key an
 //! attacker who submits a name to a source list cannot choose it to collide with a victim name.
@@ -51,6 +50,8 @@ pub fn siphash24(key: &[u8; 16], msg: &[u8]) -> u64 {
     let mut last = [0u8; 8];
     let rest = blocks.remainder();
     last[..rest.len()].copy_from_slice(rest);
+    // The specification takes the length modulo 256: the shift keeps only its low byte (`as u64`
+    // is lossless on every supported target, and bits shifted past bit 63 are discarded).
     let m = le_u64(&last) | ((msg.len() as u64) << 56);
     v[3] ^= m;
     sip_round(&mut v);

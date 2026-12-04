@@ -178,11 +178,11 @@ pub fn validate_manifest_json(manifest_bytes: &[u8]) -> Result<Manifest, Manifes
 }
 
 impl Manifest {
-    /// `generated_at` as seconds since the Unix epoch. Returns 0 if the
-    /// string is not a valid timestamp (never the case for a validated
-    /// manifest).
-    pub fn generated_at_unix(&self) -> i64 {
-        parse_timestamp(&self.generated_at).unwrap_or(0)
+    /// `generated_at` as seconds since the Unix epoch, or `None` if the
+    /// string is not a valid timestamp (never the case for a manifest returned
+    /// by [`verify_manifest`] or [`validate_manifest_json`]).
+    pub fn generated_at_unix(&self) -> Option<i64> {
+        parse_timestamp(&self.generated_at)
     }
 }
 

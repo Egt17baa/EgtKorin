@@ -363,6 +363,9 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
             } else {
                 manifest.as_deref().and_then(parse_axml)
             };
+            if info.as_ref().is_some_and(|i| i.truncated) {
+                incomplete = true;
+            }
             let (package, permissions) = match info {
                 Some(i) => (i.package, i.permissions),
                 None => (None, Vec::new()),

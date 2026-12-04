@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use korin_core::manifest::{
-    ListEntry, ListKind, ManifestError, generate_keypair, sign_manifest, validate_manifest_json,
-    verify_manifest,
+    ListEntry, ListKind, Manifest, ManifestError, generate_keypair, sign_manifest,
+    validate_manifest_json, verify_manifest,
 };
 use sha2::{Digest, Sha256};
 
@@ -188,10 +188,23 @@ fn generated_at_unix_values() {
             .unwrap()
             .generated_at_unix()
     };
-    assert_eq!(at("1970-01-01T00:00:00Z"), 0);
-    assert_eq!(at("2026-12-04T00:00:00Z"), 1_796_342_400);
-    assert_eq!(at("2000-02-29T12:34:56Z"), 951_827_696);
-    assert_eq!(at("1969-12-31T23:59:59Z"), -1);
+    assert_eq!(at("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(at("2026-12-04T00:00:00Z"), Some(1_796_342_400));
+    assert_eq!(at("2000-02-29T12:34:56Z"), Some(951_827_696));
+    assert_eq!(at("1969-12-31T23:59:59Z"), Some(-1));
+}
+
+#[test]
+fn generated_at_unix_is_none_when_invalid() {
+    // A manifest built in code skips validation; an invalid timestamp must not read as 1970.
+    for bad in ["", "2026-12-04", "2026-02-30T00:00:00Z"] {
+        let m = Manifest {
+            format: 1,
+            generated_at: bad.to_string(),
+            lists: Vec::new(),
+        };
+        assert_eq!(m.generated_at_unix(), None, "{bad:?}");
+    }
 }
 
 #[test]

@@ -9,7 +9,9 @@ fuzz_target!(|data: &[u8]| {
         let _ = set.matches("a.example.com");
         let _ = set.matches_normalized("x.y.z.example.com");
         // A loaded set serialises back to exactly the input.
-        assert_eq!(set.to_bytes(), data);
+        assert_eq!(set.to_bytes().ok().as_deref(), Some(data));
     }
-    let _ = HashSet256::from_bytes(data);
+    if let Ok(set) = HashSet256::from_bytes(data) {
+        assert_eq!(set.to_bytes().ok().as_deref(), Some(data));
+    }
 });

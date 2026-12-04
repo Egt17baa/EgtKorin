@@ -109,7 +109,10 @@ fn compile(args: &[String]) -> Result<String, String> {
         all.extend(report.domains);
     }
     let set = DomainSet::build(all).map_err(|e| format!("cannot build domain set: {e}"))?;
-    std::fs::write(out, set.to_bytes()).map_err(|e| format!("cannot write {out}: {e}"))?;
+    let bytes = set
+        .to_bytes()
+        .map_err(|e| format!("cannot serialise: {e}"))?;
+    std::fs::write(out, bytes).map_err(|e| format!("cannot write {out}: {e}"))?;
     let (exact, suffix) = set.kind_counts();
     Ok(format!(
         "domains={} exact={exact} suffix={suffix} skipped={skipped}",
@@ -143,7 +146,10 @@ fn compile_hashes(args: &[String]) -> Result<String, String> {
         all.extend(hashes);
     }
     let set = HashSet256::build(all);
-    std::fs::write(out, set.to_bytes()).map_err(|e| format!("cannot write {out}: {e}"))?;
+    let bytes = set
+        .to_bytes()
+        .map_err(|e| format!("cannot serialise: {e}"))?;
+    std::fs::write(out, bytes).map_err(|e| format!("cannot write {out}: {e}"))?;
     Ok(format!("hashes={} skipped={skipped}", set.len()))
 }
 

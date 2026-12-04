@@ -31,6 +31,9 @@ pub struct ManifestInfo {
     pub package: Option<String>,
     /// Sorted, deduplicated, non-empty (at most 1024 distinct).
     pub permissions: Vec<String>,
+    /// Parsing stopped collecting early: the decode budget ran out or more than 1024 distinct
+    /// permissions were declared. What was found is kept, but the list may be incomplete.
+    pub truncated: bool,
 }
 
 fn u16_at(b: &[u8], off: usize) -> Option<u16> {
@@ -240,6 +243,7 @@ fn handle_start(
             continue;
         };
         if dec.exhausted() {
+            info.truncated = true;
             return None;
         }
         // A repeated value index yields the same string: skip it undecoded.
@@ -257,9 +261,12 @@ fn handle_start(
                     info.package = Some(value);
                 }
             }
+            Kind::Permission if value.is_empty() => {}
             Kind::Permission => {
-                if !value.is_empty() && (perms.len() < MAX_PERMISSIONS || perms.contains(&value)) {
+                if perms.len() < MAX_PERMISSIONS || perms.contains(&value) {
                     perms.insert(value);
+                } else {
+                    info.truncated = true;
                 }
             }
         }
@@ -311,6 +318,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             break;
         }
         if dec.exhausted() {
+            info.truncated = true;
             break; // stop collecting, keep what was found
         }
         match ty {
