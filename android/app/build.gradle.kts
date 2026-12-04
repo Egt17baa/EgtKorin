@@ -221,6 +221,19 @@ abstract class FetchListsSnapshot : DefaultTask() {
 
     @TaskAction
     fun fetch() {
+        val root = outputDir.get().asFile
+
+        // The assets root must only ever hold lists/: drop anything a crashed earlier run left beside it.
+        fun removeStrays() = root.listFiles()?.filter { it.name != "lists" }?.forEach { it.deleteRecursively() }
+        removeStrays()
+        try {
+            run()
+        } finally {
+            removeStrays()
+        }
+    }
+
+    private fun run() {
         exec.exec {
             commandLine(
                 buildList {
@@ -295,7 +308,8 @@ val fetchListsSnapshot =
         dependsOn(buildKorinCli)
         outputDir.set(layout.buildDirectory.dir("generated/assets/lists"))
         if (localSnapshotDir != null) {
-            localDir.set(File(localSnapshotDir).absoluteFile)
+            // A relative path is relative to the root project directory (android/), not the daemon's cwd.
+            localDir.set(rootProject.file(localSnapshotDir))
         } else {
             generatedAt.set(
                 providers.of(RemoteManifestStamp::class) {

@@ -84,7 +84,7 @@ El APK lleva una copia de las listas de la release `lists-current`, verificada a
   `scripts/fetch_snapshot.py`: descarga `manifest.json`, `manifest.sig` y cada lista de
   `https://github.com/Egt17baa/EgtKorin/releases/download/lists-current/`, comprueba la firma con
   `korin manifest verify --public data/keys/lists.pub` y, después, tamaño y SHA-256 de cada lista contra el
-  manifiesto firmado. Solo si todo pasa se escribe `app/build/generated/assets/lists/lists/` (el APK las
+  manifiesto firmado. La tarea elimina de la raíz de assets cualquier resto que no sea `lists/`. Solo si todo pasa se escribe `app/build/generated/assets/lists/lists/` (el APK las
   incluye en `assets/lists/`); si algo falla, el script sale con 1 y no deja salida parcial. No existe ningún
   modo para omitir la verificación.
 - Caché: la entrada de la tarea es el `generated_at` de `manifest.json` remoto (una petición de menos de
@@ -92,7 +92,8 @@ El APK lleva una copia de las listas de la release `lists-current`, verificada a
   clave de caché: nunca se confía en él, la tarea verifica todo lo que descarga.
 - Compilación sin red: `./gradlew :app:assembleDebug -PlistsSnapshotDir=<carpeta>` ejecuta
   `fetch_snapshot.py --from <carpeta>`, con las mismas comprobaciones, sobre una carpeta local (por ejemplo,
-  una descarga previa). La CI usa siempre la release real.
+  una descarga previa). Una ruta relativa se interpreta respecto al directorio del proyecto raíz de Gradle
+  (`android/`), no respecto al directorio desde el que se lanzó el demonio. La CI usa siempre la release real.
 - La clave pública del manifiesto se genera en la compilación (`generateListsPublicKey`) como recurso
   `raw/lists_pub` a partir de `data/keys/lists.pub`; no hay copia manual en `android/`.
 - En la app, `BundledLists.verify()` repite la comprobación en el dispositivo con el motor nativo

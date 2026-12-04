@@ -171,4 +171,35 @@ class BundledListsTest {
         val state = BundledLists(fullAssets(), FakeNative(manifestJson = json)).verify()
         assertTrue(state is SnapshotState.Invalid)
     }
+
+    @Test
+    fun `a negative list size is Invalid`() {
+        val json = MANIFEST_INFO.replace("\"size\":5", "\"size\":-1")
+        assertTrue(BundledLists(fullAssets(), FakeNative(manifestJson = json)).verify() is SnapshotState.Invalid)
+    }
+
+    @Test
+    fun `a size above the cap is Invalid`() {
+        val json = MANIFEST_INFO.replace("\"size\":5", "\"size\":${64L * 1024 * 1024 + 1}")
+        assertTrue(BundledLists(fullAssets(), FakeNative(manifestJson = json)).verify() is SnapshotState.Invalid)
+    }
+
+    @Test
+    fun `an out-of-range generated_at is Invalid`() {
+        val json = MANIFEST_INFO.replace("1796342400", "9223372036854775807")
+        assertTrue(BundledLists(fullAssets(), FakeNative(manifestJson = json)).verify() is SnapshotState.Invalid)
+    }
+
+    @Test
+    fun `an unexpected runtime failure from the engine is Invalid, not thrown`() {
+        val native =
+            object : KorinNativeApi by FakeNative() {
+                override fun nativeCheckListFile(
+                    sha256Hex: String,
+                    size: Long,
+                    bytes: ByteArray,
+                ): Unit = error("surprise")
+            }
+        assertTrue(BundledLists(fullAssets(), native).verify() is SnapshotState.Invalid)
+    }
 }

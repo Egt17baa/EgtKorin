@@ -193,6 +193,23 @@ class FromDirTests(Base):
         self.assertEqual(self.cli("--from", str(self.rel))[0], 0)
         self.assertNotIn("stale.kfl", self.listing())
 
+    def test_output_root_holds_only_the_output_dir_after_success_and_failure(self):
+        root = self.root / "assets"
+        self.out = root / "lists"
+        self.assertEqual(self.cli("--from", str(self.rel))[0], 0)
+        self.assertEqual(self.cli("--from", str(self.rel))[0], 0)  # replacing an existing output
+        self.assertEqual([p.name for p in root.iterdir()], ["lists"])
+        (self.rel / "manifest.sig").write_bytes(b"\0" * 64)
+        self.assertEqual(self.cli("--from", str(self.rel))[0], 1)
+        self.assertEqual([p.name for p in root.iterdir()], ["lists"])
+
+    def test_failed_first_run_leaves_the_output_root_empty(self):
+        root = self.root / "assets"
+        self.out = root / "lists"
+        (self.rel / "manifest.sig").write_bytes(b"\0" * 64)
+        self.assertEqual(self.cli("--from", str(self.rel))[0], 1)
+        self.assertEqual(list(root.iterdir()), [])
+
     def test_missing_directory_is_an_error(self):
         code, _ = self.cli("--from", str(self.root / "nope"))
         self.assertEqual(code, 1)

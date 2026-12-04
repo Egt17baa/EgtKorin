@@ -20,6 +20,8 @@ class BundledLists(
     private val assets: AssetSource,
     private val native: KorinNativeApi,
 ) {
+    // The catch of RuntimeException is deliberate: verify() promises never to throw.
+    @Suppress("TooGenericExceptionCaught")
     fun verify(): SnapshotState =
         try {
             if (native.isEngineAvailable()) check() else SnapshotState.EngineUnavailable
@@ -33,6 +35,11 @@ class BundledLists(
             SnapshotState.Invalid("cannot read the bundled snapshot: ${e.message}")
         } catch (e: JsonException) {
             SnapshotState.Invalid("malformed manifest data: ${e.message}")
+        } catch (e: OutOfMemoryError) {
+            SnapshotState.Invalid("not enough memory to verify the snapshot: ${e.message}")
+        } catch (e: RuntimeException) {
+            // Last resort so that verify() never throws (e.g. DateTimeException from an absurd timestamp).
+            SnapshotState.Invalid("unexpected failure: ${e::class.java.simpleName}")
         }
 
     private fun check(): SnapshotState {
@@ -41,7 +48,7 @@ class BundledLists(
         val sig = read(SIGNATURE, SIGNATURE_BYTES)
         val info = parseManifestInfo(native.nativeVerifyManifest(publicHex, sig, manifest))
         for (list in info.lists) {
-            if (list.size > MAX_LIST_BYTES) throw IOException("list ${list.file} is too large")
+            if (list.size !in 0..MAX_LIST_BYTES) throw IOException("list ${list.file} has an invalid size")
             native.nativeCheckListFile(list.sha256, list.size, read(list.file, list.size.toInt()))
         }
         return info
@@ -88,6 +95,8 @@ class BundledLists(
         const val SIGNATURE = "manifest.sig"
         const val MAX_MANIFEST_BYTES = 1 shl 20
         const val SIGNATURE_BYTES = 64
-        const val MAX_LIST_BYTES = 256L shl 20
+
+        // The bundled lists total about 3 MB; 64 MiB leaves ample headroom yet bounds memory on small devices.
+        const val MAX_LIST_BYTES = 64L shl 20
     }
 }

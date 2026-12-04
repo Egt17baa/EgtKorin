@@ -5,8 +5,6 @@ import android.content.res.AssetManager
 import android.content.res.Resources
 import io.github.egt17baa.egtkorin.R
 import java.io.FileNotFoundException
-import java.io.IOException
-import java.io.InputStream
 
 /** [AssetSource] over the APK: `assets/lists/<name>` and the `raw/lists_pub` resource. */
 class AndroidAssetSource(
@@ -33,15 +31,6 @@ class AndroidAssetSource(
         } catch (_: Resources.NotFoundException) {
             null
         }
-
-    private fun readBounded(
-        input: InputStream,
-        maxBytes: Int,
-    ): ByteArray {
-        val data = input.readNBytes(maxBytes + 1)
-        if (data.size > maxBytes) throw IOException("asset longer than $maxBytes bytes")
-        return data
-    }
 
     private companion object {
         const val DIR = "lists"

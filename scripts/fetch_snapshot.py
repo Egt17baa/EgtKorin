@@ -27,7 +27,7 @@ from pathlib import Path
 
 MAX_MANIFEST = 1 << 20  # same cap as the native verifier
 SIG_SIZE = 64
-MAX_LIST = 256 << 20  # sanity cap on a size claimed by the (already signed) manifest
+MAX_LIST = 64 << 20  # sanity cap on a size claimed by the (already signed) manifest; the app uses the same
 TIMEOUT = 60
 CHUNK = 64 * 1024
 USER_AGENT = "EgtKorin-snapshot"
