@@ -18,6 +18,7 @@
 - Formatos sin cambios: KFL2, KHS1 y manifiesto `format: 1` tal como en `docs/formats.md` (firma sobre `EgtKorin manifest v1\0` ‖ bytes).
 - La clave privada es del usuario: secreto de repositorio `LISTS_SIGNING_KEY` (64 hex). Nunca se imprime, nunca se escribe fuera de un fichero temporal con modo 0600, nunca en artefactos. Las claves de abuse.ch: secreto `ABUSECH_AUTH_KEY`, nunca en la app.
 - Clave pública versionada en `data/keys/lists.pub` (formato de `korin keygen`).
+- Firma de la app (decisión del usuario 2026-12-04: «Me refiero a GitHub»): las APK de GitHub Releases se firman en GitHub Actions con una clave de firma Android del usuario guardada como secretos de repositorio `APK_KEYSTORE` (keystore PKCS12 en base64), `APK_KEYSTORE_PASSWORD`, `APK_KEY_ALIAS` y `APK_KEY_PASSWORD`. Es una clave distinta de la de las listas. La APK nunca contiene secretos: solo la clave pública de las listas. El flujo que firma la APK es del Plan 3; aquí solo se documenta la clave.
 - El repositorio usa objetos SHA-256: todo flujo hace el checkout manual de `core.yml`.
 - Todo el trabajo Rust lo hace el Doctor Rust PhD (`doctor-rust-phd:doctor-rust` + módulo pertinente). Mensajes de commit sin `Co-Authored-By`; terminan solo con la línea `Claude-Session`.
 - Nada de malware real en el repositorio: las pruebas usan datos fabricados (dominios `*.example`, hashes inventados, EICAR construido en tiempo de ejecución).
@@ -140,13 +141,14 @@ Pasos: `schedule` diario (`41 4 * * *`) + `workflow_dispatch`; `concurrency: lis
 - [ ] **Step 2:** Commit `ci: daily signed list pipeline`.
 - [ ] **Step 3 (tras subir):** lanzarlo con `workflow_dispatch` sin secretos → debe terminar en verde sin publicar. La ejecución real se hace cuando el usuario haya completado Task 7.
 
-### Task 7: Clave de firma y procedimiento (`docs/claves.md`)
+### Task 7: Claves de firma (listas y APK) y procedimiento (`docs/claves.md`)
 
 **Files:** Create `docs/claves.md`; Create `data/keys/lists.pub` (lo genera el usuario).
 
 - [ ] **Step 1:** Invocar `doctor-rust-phd:seguridad-cripto-rust`. Redactar `docs/claves.md`: generar la clave en un equipo de confianza con `korin keygen`; guardar el contenido del fichero secreto como secreto `LISTS_SIGNING_KEY` (Settings → Secrets and variables → Actions); dos copias de respaldo fuera de línea; borrar el fichero del equipo; commit de `lists.pub`. Rotación planificada (nueva clave; la app del Plan 3 aceptará una lista de claves públicas, así que primero se publica una app con ambas claves y después se cambia el secreto). Compromiso de la clave: retirar el secreto, publicar app con la clave revocada, nota en `SECURITY.md`. Instantánea inicial de la APK (Plan 3): debe ser un artefacto descargado y verificado de `lists-current`, nunca compilado en el build de la app (KFL2 usa clave aleatoria y rompería la reproducibilidad).
-- [ ] **Step 2:** Commit `docs: list signing key runbook`.
-- [ ] **Step 3 (acción del usuario, no la hace un agente):** el usuario genera la clave y crea los secretos `LISTS_SIGNING_KEY` y, si Task 1 lo exige, `ABUSECH_AUTH_KEY`; sube `data/keys/lists.pub`. Después, `workflow_dispatch` de `lists.yml` debe publicar la primera release `lists-current` y un cliente de prueba (`korin manifest verify` + `ListEntry::check` sobre cada fichero descargado) debe validarla.
+- [ ] **Step 2:** Sección «Clave de firma de la APK» en `docs/claves.md`: generarla con `keytool -genkeypair -keystore egtkorin-release.p12 -storetype PKCS12 -keyalg RSA -keysize 4096 -validity 10000 -alias egtkorin` (o EC P-256), sin nombre real en el certificado (CN=Egt17baa); codificar el keystore en base64 y crear los secretos `APK_KEYSTORE`, `APK_KEYSTORE_PASSWORD`, `APK_KEY_ALIAS`, `APK_KEY_PASSWORD`; publicar la huella SHA-256 del certificado en el README para que los usuarios verifiquen la APK; dos copias de respaldo fuera de línea (perderla impide actualizar la app: los usuarios tendrían que desinstalar); rotación con APK Signature Scheme v3 (`apksigner rotate`); compromiso: retirar secretos, rotar, aviso en `SECURITY.md`. Advertencia: los secretos de Actions no están disponibles en PR de forks; el flujo de firma solo corre en tags del repositorio. Relación con F-Droid: queda para el Plan 3 (firma propia de F-Droid o compilación reproducible con la firma del usuario).
+- [ ] **Step 3:** Commit `docs: signing keys runbook (lists and APK)`.
+- [ ] **Step 4 (acción del usuario, no la hace un agente):** el usuario genera ambas claves y crea los secretos `LISTS_SIGNING_KEY`, los cuatro `APK_*` y, si Task 1 lo exige, `ABUSECH_AUTH_KEY`; sube `data/keys/lists.pub`. Después, `workflow_dispatch` de `lists.yml` debe publicar la primera release `lists-current` y un cliente de prueba (`korin manifest verify` + `ListEntry::check` sobre cada fichero descargado) debe validarla.
 
 ### Task 8: Limpieza aparcada del Plan 1
 
