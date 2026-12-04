@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 pub struct Manifest {
     /// Manifest format version; must be 1.
     pub format: u32,
-    /// Generation time, RFC 3339 UTC.
+    /// Generation time, RFC 3339 UTC. Anti-rollback: consumers must reject a
+    /// manifest whose `generated_at` is not newer than the one already
+    /// installed (enforced by the Android downloader).
     pub generated_at: String,
     /// Published lists.
     pub lists: Vec<ListEntry>,
@@ -112,24 +114,41 @@ pub fn verify_manifest(
     Ok(manifest)
 }
 
+fn valid_file_name(f: &str) -> bool {
+    (1..=128).contains(&f.len())
+        && !f.starts_with('.')
+        && f.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 fn validate(m: &Manifest) -> Result<(), ManifestError> {
     if m.format != 1 {
         return Err(ManifestError::Invalid("unsupported format"));
     }
+    let mut ids = std::collections::HashSet::new();
+    let mut files = std::collections::HashSet::new();
     for l in &m.lists {
         if l.id.is_empty() {
             return Err(ManifestError::Invalid("empty list id"));
         }
-        if l.file.is_empty()
-            || l.file == "."
-            || l.file == ".."
-            || l.file.contains(['/', '\\'])
-            || l.file.contains("..")
-        {
+        if !valid_file_name(&l.file) {
             return Err(ManifestError::Invalid("unsafe file name"));
         }
-        if l.sha256.len() != 64 || !l.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(ManifestError::Invalid("sha256 must be 64 hex characters"));
+        if l.sha256.len() != 64
+            || !l
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(ManifestError::Invalid(
+                "sha256 must be 64 lowercase hex characters",
+            ));
+        }
+        if !ids.insert(l.id.as_str()) {
+            return Err(ManifestError::Invalid("duplicate list id"));
+        }
+        if !files.insert(l.file.as_str()) {
+            return Err(ManifestError::Invalid("duplicate file name"));
         }
     }
     Ok(())

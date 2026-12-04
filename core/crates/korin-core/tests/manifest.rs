@@ -83,11 +83,15 @@ fn unsigned_garbage_fails_signature_before_parse() {
 #[test]
 fn validation_rules() {
     assert!(verify_signed(&manifest(1, "a", "a.kfl", SHA)).is_ok());
-    assert!(verify_signed(&manifest(1, "a", "a.kfl", &SHA.to_uppercase())).is_ok());
     let invalid = |m: Vec<u8>| matches!(verify_signed(&m), Err(ManifestError::Invalid(_)));
+    assert!(invalid(manifest(1, "a", "a.kfl", &SHA.to_uppercase())));
+    for f in ["a\\u0000b", "C:x", ".hidden", &"a".repeat(129)] {
+        assert!(invalid(manifest(1, "a", f, SHA)), "file {f:?}");
+    }
+    assert!(verify_signed(&manifest(1, "a", &"a".repeat(128), SHA)).is_ok());
     assert!(invalid(manifest(2, "a", "a.kfl", SHA)));
     assert!(invalid(manifest(1, "", "a.kfl", SHA)));
-    for f in ["a/b", "a\\\\b", "", "..", ".", "a..b"] {
+    for f in ["a/b", "a\\\\b", "", "..", "."] {
         assert!(invalid(manifest(1, "a", f, SHA)), "file {f:?}");
     }
     assert!(invalid(manifest(1, "a", "a.kfl", &SHA[..63])));
@@ -105,5 +109,26 @@ fn weak_or_invalid_public_key_is_bad_key() {
     assert!(matches!(
         verify_manifest(&m, &sig, &identity),
         Err(ManifestError::BadKey)
+    ));
+}
+
+#[test]
+fn duplicate_id_or_file_is_rejected() {
+    let e = |id: &str, file: &str| {
+        format!(
+            r#"{{"id":"{id}","kind":"ads","file":"{file}","sha256":"{SHA}","size":1,"sources":[]}}"#
+        )
+    };
+    let m = |a: String, b: String| {
+        format!(r#"{{"format":1,"generated_at":"x","lists":[{a},{b}]}}"#).into_bytes()
+    };
+    assert!(verify_signed(&m(e("a", "a.kfl"), e("b", "b.kfl"))).is_ok());
+    assert!(matches!(
+        verify_signed(&m(e("a", "a.kfl"), e("a", "b.kfl"))),
+        Err(ManifestError::Invalid(_))
+    ));
+    assert!(matches!(
+        verify_signed(&m(e("a", "a.kfl"), e("b", "a.kfl"))),
+        Err(ManifestError::Invalid(_))
     ));
 }
