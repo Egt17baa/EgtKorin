@@ -4,6 +4,7 @@
 
 pub mod domain;
 pub mod filter;
+pub mod lists;
 
 /// Version of the core library.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

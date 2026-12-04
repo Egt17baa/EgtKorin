@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+use korin_core::lists::{ListFormat, parse_list};
+
+#[test]
+fn hosts_format() {
+    let r = parse_list(
+        "# c\n0.0.0.0 ads.a.com t.b.com # x\n127.0.0.1 localhost\n1.2.3.4 evil.com\nnot a line\n",
+        ListFormat::Hosts,
+    );
+    assert_eq!(r.domains, vec!["ads.a.com", "t.b.com"]);
+    assert_eq!(r.skipped, 2);
+}
+
+#[test]
+fn hosts_ignored_names_and_bad_tokens() {
+    let r = parse_list(
+        "::1 ip6-localhost ip6-loopback\n:: local broadcasthost localhost.localdomain 0.0.0.0\n0.0.0.0 ok.com bad_..\r\n",
+        ListFormat::Hosts,
+    );
+    assert_eq!(r.domains, vec!["ok.com"]);
+    assert_eq!(r.skipped, 1);
+}
+
+#[test]
+fn adblock_format() {
+    let r = parse_list(
+        "! c\n||ads.a.com^\n||t.b.com^$third-party\n##.banner\n@@||ok.com^\n",
+        ListFormat::Adblock,
+    );
+    assert_eq!(r.domains, vec!["ads.a.com", "t.b.com"]);
+    assert_eq!(r.skipped, 2);
+}
+
+#[test]
+fn adblock_rejects_paths_and_wildcards() {
+    let r = parse_list(
+        "||a.com/path^\n||b.com\n||c.com^|\n||*.d.com^\n",
+        ListFormat::Adblock,
+    );
+    assert!(r.domains.is_empty());
+    assert_eq!(r.skipped, 4);
+}
+
+#[test]
+fn domains_format() {
+    let r = parse_list("A.com\n\nb.com # note\nbad_..\n", ListFormat::Domains);
+    assert_eq!(r.domains, vec!["a.com", "b.com"]);
+    assert_eq!(r.skipped, 1);
+}
+
+#[test]
+fn keeps_duplicates_in_order() {
+    let r = parse_list("b.com\na.com\nb.com\n", ListFormat::Domains);
+    assert_eq!(r.domains, vec!["b.com", "a.com", "b.com"]);
+}
