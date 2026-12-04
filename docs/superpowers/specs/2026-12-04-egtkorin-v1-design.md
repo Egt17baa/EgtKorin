@@ -16,6 +16,18 @@ avanzado opcional**.
 Se distribuye por **GitHub y F-Droid**, sin Google Play. Eso permite usar
 permisos que Play restringe y obliga a no incluir nada propietario.
 
+**Principios del proyecto (decididos por el usuario, 2026-12-04), para
+todas las versiones:**
+
+- **No copiar a nadie**: ni código, ni reglas, ni listas, ni diseño de otros
+  productos (AdGuard, NetGuard, Blokada, etc.). Todo es propio o procede de
+  fuentes con licencia permitida (§5) y aprobadas por el abogado digital.
+- **Gratis**: sin precio, sin suscripciones, sin compras dentro de la app y
+  sin funciones de pago.
+- **Código abierto**: todo el código y los datos propios bajo Apache-2.0.
+- **Sin ánimo de lucro**: sin publicidad, sin venta ni cesión de datos, sin
+  patrocinios que condicionen el producto. Titular: el seudónimo Egt17baa.
+
 ## 2. Objetivos de la v1
 
 1. **Antivirus de apps**: analiza todas las apps instaladas y cada app nueva
