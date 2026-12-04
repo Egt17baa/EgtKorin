@@ -116,7 +116,9 @@ el JSON.
 ### Claves
 
 - `korin keygen --public <pub> --secret <key>` crea ambos ficheros (sin sobrescribir; el secreto con
-  permisos `0600`).
+  permisos `0600`) y los vuelca a disco (`fsync`) antes de terminar con éxito.
+- En Unix, `korin manifest sign` rechaza un fichero secreto accesible por el grupo o por otros
+  (`modo & 0o077 != 0`) con un mensaje que indica el modo y pide `chmod 600`.
 - Fichero secreto: **solo la semilla** Ed25519 de 32 bytes, exactamente 64 caracteres hexadecimales y
   opcionalmente un salto de línea final. La clave pública se deriva siempre de la semilla.
 - Fichero público: 64 caracteres hexadecimales (32 bytes) y salto de línea.

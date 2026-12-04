@@ -463,7 +463,17 @@ fn sign_rejects_secret_that_is_not_64_hex() {
         String::new(),
     ] {
         std::fs::write(&k, format!("{content}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&k, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         let res = sign_raw(&k, &out, &m);
+        assert!(
+            String::from_utf8_lossy(&res.stderr).contains("64 hex"),
+            "{}",
+            String::from_utf8_lossy(&res.stderr)
+        );
         assert_eq!(res.status.code(), Some(2), "{content:?}");
         assert!(!out.exists());
     }
@@ -512,5 +522,35 @@ fn sign_replaces_existing_sig_atomically_without_leftovers() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names.len(), 4, "{names:?}"); // k.pub k.key manifest.json m.sig
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// N7: a secret key readable by group or others is refused with a clear message.
+#[cfg(unix)]
+#[test]
+fn sign_refuses_group_or_world_accessible_secret() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("sign-perms");
+    let (p, s) = keygen(&dir);
+    let m = dir.join("manifest.json");
+    std::fs::write(&m, MANIFEST).unwrap();
+    let out = dir.join("m.sig");
+    for mode in [0o644, 0o640, 0o604, 0o660] {
+        std::fs::set_permissions(&s, std::fs::Permissions::from_mode(mode)).unwrap();
+        let res = sign_raw(&s, &out, &m);
+        assert_eq!(res.status.code(), Some(2), "mode {mode:o}");
+        let err = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            err.contains("accessible by group or others") && err.contains("chmod 600"),
+            "{err}"
+        );
+        assert!(!out.exists());
+    }
+    for mode in [0o600, 0o400] {
+        std::fs::set_permissions(&s, std::fs::Permissions::from_mode(mode)).unwrap();
+        let sig = sign(&dir, &s, &m);
+        assert!(verify(&p, &sig, &m).status.success(), "mode {mode:o}");
+        std::fs::remove_file(&sig).unwrap();
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

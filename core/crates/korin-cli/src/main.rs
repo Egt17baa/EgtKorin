@@ -218,8 +218,17 @@ fn keygen(args: &[String]) -> Result<(), String> {
     let res = writeln!(pub_file, "{}", hex::encode(pk))
         .map_err(|e| format!("cannot write {pub_path}: {e}"))
         .and_then(|()| {
+            // Flush both files to stable storage before reporting success: the
+            // public key may be published right away, and a power loss must
+            // not leave an empty or partial secret behind it.
+            pub_file
+                .sync_all()
+                .map_err(|e| format!("cannot write {pub_path}: {e}"))
+        })
+        .and_then(|()| {
             sec_file
                 .write_all(line.as_bytes())
+                .and_then(|()| sec_file.sync_all())
                 .map_err(|e| format!("cannot write {sec_path}: {e}"))
         });
     // Overwrite the in-memory copy of the secret before it is dropped.
@@ -242,11 +251,41 @@ fn read_hex_key<const N: usize>(path: &str) -> Result<[u8; N], String> {
         .map_err(|_| format!("{path}: wrong key length (expected {N} bytes)"))
 }
 
+/// Refuses a secret key file that group or others can access (Unix only).
+/// Checked on the open handle, so the file read is the file checked.
+#[cfg(unix)]
+fn check_secret_mode(path: &str, file: &std::fs::File) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = file
+        .metadata()
+        .map_err(|e| format!("cannot read {path}: {e}"))?
+        .permissions()
+        .mode();
+    if mode & 0o077 != 0 {
+        return Err(format!(
+            "{path}: secret key file is accessible by group or others (mode {:o}); \
+             run `chmod 600 {path}` and check it was not exposed",
+            mode & 0o777
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_secret_mode(_path: &str, _file: &std::fs::File) -> Result<(), String> {
+    Ok(())
+}
+
 /// Reads the secret key file: exactly 64 hex characters (the 32-byte seed),
-/// optionally followed by one newline. Buffers holding the secret are
+/// optionally followed by one newline. On Unix the file must not be
+/// accessible by group or others. Buffers holding the secret are
 /// overwritten before returning.
 fn read_seed(path: &str) -> Result<[u8; 32], String> {
-    let mut bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let mut file = std::fs::File::open(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    check_secret_mode(path, &file)?;
+    let mut bytes = Vec::with_capacity(128);
+    std::io::Read::read_to_end(&mut file, &mut bytes)
+        .map_err(|e| format!("cannot read {path}: {e}"))?;
     let text = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
     let text = text.strip_suffix(b"\r").unwrap_or(text);
     let mut seed = [0u8; 32];
