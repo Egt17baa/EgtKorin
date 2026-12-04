@@ -44,6 +44,18 @@ permisos que Play restringe y obliga a no incluir nada propietario.
 - Análisis en la nube o envío de muestras.
 - iOS u otras plataformas.
 
+### 3.1 Hoja de ruta (decidida por el usuario, 2026-12-04)
+
+Cada versión tendrá su propio diseño, revisión legal (abogado digital) y de
+seguridad. Nada se copia de AdGuard ni de otros productos: código y reglas
+propios, con las licencias de §5.
+
+| Versión | Alcance |
+|---|---|
+| v1 | Lo de este documento: filtro DNS (anuncios, rastreadores, phishing, malware), antivirus de apps y antimalware de archivos. |
+| v2 | VPN de túnel completo (pila de red en el motor Rust) y **cortafuegos por app**; base técnica para lo siguiente. |
+| v3 | **Extensión de navegador propia** para Firefox (Android y escritorio) y Chrome de escritorio (Manifest V3; también Edge/Brave de escritorio con cambios mínimos): bloqueo por dirección completa y ocultación de huecos de anuncios con reglas propias, usando las listas firmadas. Chrome para Android no admite extensiones. Opcional en modo avanzado: descifrado HTTPS solo para navegadores, con avisos claros y auditoría de seguridad previa. |
+
 ## 4. Anti-objetivos (fracaso aunque "funcione")
 
 - **Incluir cualquier componente GPL/LGPL/AGPL/MPL/CC-BY-SA/no comercial**,
