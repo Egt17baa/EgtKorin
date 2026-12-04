@@ -70,11 +70,12 @@ permisos que Play restringe y obliga a no incluir nada propietario.
     BSD-2/3, ISC, Zlib, 0BSD y Unicode-3.0 (permisivas sin copyleft), con
     atribución en `NOTICE`. Ninguna otra sin aprobación del usuario.
   - **Datos (listas y bases)**: solo MIT, Apache-2.0, CC0 o dominio
-    público, o datos creados por el proyecto (Apache-2.0). **Excepción
-    nominativa** (decisión del usuario, 2026-12-04): la licencia propia de la
-    Lista de advertencias de CERT Polska (cualquier uso, incluso comercial;
-    sin compartir igual). No se extiende a otras licencias propias: cada una
-    necesita su propia decisión del usuario. Dictamen:
+    público, o datos creados por el proyecto (Apache-2.0). **Excepciones
+    nominativas** (decisiones del usuario, 2026-12-04): (1) la licencia propia
+    de la Lista de advertencias de CERT Polska (cualquier uso, incluso
+    comercial; sin compartir igual); (2) los datos de ESET `malware-ioc` bajo
+    BSD-2-Clause (fuente de `hashes`). No se extienden a otras fuentes ni
+    licencias: cada una necesita su propia decisión del usuario. Dictamen:
     `docs/legal/fuentes-de-datos.md`.
 - Sin Google Play Services, Firebase, ni SDK propietarios (requisito F-Droid).
 - Compilación reproducible apta para F-Droid (incluida la parte Rust).
@@ -264,7 +265,7 @@ Estado tras el dictamen del abogado digital (`docs/legal/fuentes-de-datos.md`,
 | Malware (dominios) | ShadowWhisperer BlockLists (Malware) | Unlicense | Aprobada |
 | Malware/phishing URL | URLhaus (abuse.ch) | Ya no es CC0: uso libre solo sin ánimo de lucro, sin obras derivadas sin consentimiento (condiciones de abuse.ch actualizadas el 21-10-2026) | Rechazada (2026-12-04) |
 | Hashes de malware (apps y archivos) | MalwareBazaar (abuse.ch) | Igual que URLhaus | Rechazada (2026-12-04) |
-| Hashes de malware (apps y archivos) | Pendiente: ninguna fuente aprobada; candidata ESET malware-ioc (BSD-2-Clause) a la espera de decisión del usuario | — | Pendiente: la lista `hashes` queda inactiva |
+| Hashes de malware (apps y archivos) | ESET malware-ioc (ficheros `samples.sha256` del zip del repositorio) | BSD-2-Clause (excepción nominativa del §5) | Aprobada (2026-12-04) |
 | Firmas de rastreadores en apps | Propia del proyecto | Apache-2.0 | Crear |
 | Reglas de archivos | Propias del proyecto | Apache-2.0 | Crear |
 | Excluidas | StevenBlack unificada (incluye fuentes CC-BY y CC BY-NC-SA), EasyList, AdGuard, Hagezi, Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish | CC-BY / NC / GPL / CC-BY-SA / restrictivas | No usar |
@@ -380,8 +381,9 @@ Presente en todo el proyecto. Entregables de la v1:
   MalwareBazaar quedan fuera (sin pedir permiso a abuse.ch/Spamhaus);
   excepción nominativa del §5 para la licencia de CERT Polska, aprobada para
   phishing; Phishing.Database sigue rechazada (sin abrir *issue*); hashes:
-  se sigue buscando y la lista `hashes` queda inactiva hasta que se apruebe
-  una fuente.
+  tras una segunda búsqueda, excepción nominativa del §5 para ESET
+  `malware-ioc` (BSD-2-Clause), aprobada como fuente de `hashes` (respuesta
+  «Si», 2026-12-04).
 - Enfoque B: Kotlin + Compose para la app, Rust para el motor.
 - Licencias Apache-2.0/MIT en todo; abogado digital presente; agentes de
   revisión en cada fase.

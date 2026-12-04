@@ -16,8 +16,10 @@
    Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish y cualquier fuente
    GPL/LGPL/AGPL/MPL/CC-BY/CC-BY-SA/NC (§4 y §8.4). **Excepción nominativa** (decisión del
    usuario de 2026-12-04, recogida en el §5 y el §11 del diseño): la licencia propia de la
-   Lista de advertencias de CERT Polska (`cert-polska`). La excepción no se extiende a otras
-   licencias propias, aunque sean parecidas: cada una necesita su propia decisión del usuario.
+   Lista de advertencias de CERT Polska (`cert-polska`). **Segunda excepción nominativa**
+   (decisión del usuario de 2026-12-04, respuesta «Si»): los datos de ESET `malware-ioc` bajo
+   BSD-2-Clause (`eset-malware-ioc`). Las excepciones no se extienden a otras fuentes ni a otras
+   licencias, aunque sean parecidas: cada una necesita su propia decisión del usuario.
    Una fuente que **incorpora** una excluida
    queda también excluida: su licencia no puede conceder sobre los datos ajenos más derechos de
    los que tiene (*nemo dat quod non habet*).
@@ -44,14 +46,16 @@
 
 ## 2. Tabla de veredictos
 
-Formato: `hosts`, `domains`, `adblock` o `hashes` según `docs/formats.md`; ninguna fuente
-aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
+Formato: `hosts`, `domains`, `adblock` o `hashes` según `docs/formats.md`. Ninguna fuente
+aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: null`) salvo
+`eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`, §6).
 
 | `id` | Nombre (manifiesto) | `kind` | URL de descarga exacta | Formato | Licencia (SPDX) | Acceso | Veredicto |
 |---|---|---|---|---|---|---|---|
 | [`shadowwhisperer-ads`](#shadowwhisperer-ads) | ShadowWhisperer BlockLists (Ads) | ads | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Ads` | domains | Unlicense | libre, sin registro | **aprobada con condiciones** |
 | [`shadowwhisperer-tracking`](#shadowwhisperer-tracking) | ShadowWhisperer BlockLists (Tracking) | trackers | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Tracking` | domains | Unlicense | libre, sin registro | **aprobada con condiciones** |
 | [`shadowwhisperer-malware`](#shadowwhisperer-malware) | ShadowWhisperer BlockLists (Malware) | malware | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware` | domains | Unlicense | libre, sin registro | **aprobada con condiciones** |
+| [`eset-malware-ioc`](#eset-malware-ioc) | ESET malware-ioc | hashes | `https://github.com/eset/malware-ioc/archive/refs/heads/master.zip` | hashes (zip, `members: "*/samples.sha256"`) | BSD-2-Clause (excepción nominativa del usuario) | libre, sin registro | **aprobada** |
 | [`anudeep-adservers`](#anudeep-adservers) | Anudeep's Blacklist (adservers) | ads | `https://raw.githubusercontent.com/anudeepND/blacklist/master/adservers.txt` | hosts | MIT | libre, sin registro | **aprobada con condiciones** |
 | [`perflyst-android-tracking`](#perflyst-android-tracking) | Perflyst PiHoleBlocklist (Android Tracking) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/android-tracking.txt` | domains | MIT | libre, sin registro | **aprobada con condiciones** |
 | [`perflyst-session-replay`](#perflyst-session-replay) | Perflyst PiHoleBlocklist (Session Replay) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SessionReplay.txt` | domains | MIT | libre, sin registro | **aprobada con condiciones** |
@@ -69,9 +73,8 @@ aprobada viene comprimida (`archive: null`) ni necesita clave (`auth: null`).
 | [`virusshare`](#virusshare) | VirusShare | — | — | — | no consta | solo por invitación | **rechazada** |
 | [`feodotracker`](#feodotracker) | Feodo Tracker (abuse.ch) | — | — | — | CC0 | libre | **rechazada** (no pertinente: solo IP) |
 
-**Resultado por tipo de lista:** `ads`, `trackers`, `malware` y `phishing` tienen fuentes
-aprobadas; **`hashes` no tiene ninguna** (ver §6, fuentes de hashes): la lista `hashes` queda
-inactiva hasta que se apruebe una.
+**Resultado por tipo de lista:** los cinco tipos (`ads`, `trackers`, `phishing`, `malware` y
+`hashes`) tienen fuentes aprobadas; la de `hashes` es `eset-malware-ioc` (ver §6).
 
 ## 3. Fichas por fuente
 
@@ -454,11 +457,11 @@ inactiva hasta que se apruebe una.
 | `perflyst-session-replay` | trackers | domains | null | null | MIT | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SessionReplay.txt` |
 | `cert-polska` | phishing | domains | null | null | LicenseRef-CERT-Polska-Warning-List | `https://hole.cert.pl/domains/v2/domains.txt` |
 | `shadowwhisperer-malware` | malware | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware` |
+| `eset-malware-ioc` | hashes | hashes | zip (`members: "*/samples.sha256"`) | null | BSD-2-Clause | `https://github.com/eset/malware-ioc/archive/refs/heads/master.zip` |
 
 Cada entrada enlaza a `docs/legal/fuentes-de-datos.md#<id>`.
 
-**Sin fuente aprobada:** `hashes` (lista inactiva hasta que se apruebe una; §6). Ninguna fuente
-usa `auth: "abusech"` y el secreto `ABUSECH_AUTH_KEY` no es necesario.
+Ninguna fuente usa `auth: "abusech"` y el secreto `ABUSECH_AUTH_KEY` no es necesario.
 
 **Decisiones del usuario aplicadas (2026-12-04):**
 
@@ -466,12 +469,9 @@ usa `auth: "abusech"` y el secreto `ABUSECH_AUTH_KEY` no es necesario.
 2. Excepción nominativa al §5 para la licencia de CERT Polska; `cert-polska` aprobada para
    `phishing`.
 3. Phishing.Database sigue rechazada; no se abre *issue*.
-4. Hashes: se sigue buscando (§6); la lista `hashes` queda inactiva hasta que se apruebe una
-   fuente.
-
-**Decisión pendiente del usuario:** ¿excepción nominativa al §5 para ESET `malware-ioc`
-(BSD-2-Clause, licencia permisiva equivalente)? Ver §6. Aun aprobada, necesita un cambio
-técnico en el canal (varios ficheros por fuente).
+4. Hashes: segunda búsqueda (§6) y, a su resultado, excepción nominativa al §5 para ESET
+   `malware-ioc` (BSD-2-Clause), aprobada como fuente de `hashes` (respuesta «Si»). El plan se
+   ha enmendado para admitir zip con varios miembros (`members`).
 
 ## 6. Fuentes de hashes
 
@@ -484,7 +484,7 @@ viva; (d) descarga automatizable sin clave.
 
 | `id` | Licencia | Veredicto |
 |---|---|---|
-| [`eset-malware-ioc`](#eset-malware-ioc) | BSD-2-Clause | **pendiente de decisión del usuario** (recomendada; requiere cambio técnico) |
+| [`eset-malware-ioc`](#eset-malware-ioc) | BSD-2-Clause | **aprobada** (excepción nominativa, decisión del usuario 2026-12-04) |
 | [`unit42-iocs`](#unit42-iocs) | MIT | **rechazada** como fuente del canal |
 | [`unit42-timely-threat-intel`](#unit42-timely-threat-intel) | GPL-3.0 | **rechazada** |
 | [`yaraify`](#yaraify) | CC0 | **rechazada** (no pertinente) |
@@ -492,40 +492,103 @@ viva; (d) descarga automatizable sin clave.
 | [`cisa-advisories`](#cisa-advisories) | obra del Gobierno de EE. UU. | **rechazada** como fuente del canal |
 | `malwarebazaar`, `virusshare` | ver §3 | **rechazadas** |
 
-**Conclusión:** hoy **ninguna** fuente de hashes cumple la política sin una decisión adicional
-del usuario. La lista `hashes` queda inactiva (el canal no la emite) hasta que se apruebe una.
+**Conclusión:** ninguna fuente de hashes cumplía la lista cerrada del §5. El usuario aprobó el
+2026-12-04 una excepción nominativa para ESET `malware-ioc`, que pasa a ser la fuente de
+`hashes`. Las demás siguen rechazadas.
 
 ### eset-malware-ioc
 
 - **Fuentes primarias consultadas (2026-12-04)** (repositorio `https://github.com/eset/malware-ioc`,
-  leído con git; último *commit* 2026-12-01, actividad continua 2023–2026):
-  - `LICENSE`: «Copyright (c) 2014-2018 ESET spol. s r.o. All rights reserved. Redistribution and
-    use in source and binary forms, with or without modification, are permitted provided that
-    the following conditions are met: 1. Redistributions of source code must retain the above
-    copyright notice… 2. Redistributions in binary form must reproduce the above copyright
-    notice…» (BSD-2-Clause).
+  leído con git; rama por defecto `master` según `git ls-remote --symref` (`ref: refs/heads/master
+  HEAD`); último *commit* `1889c1d8eecdf4cf2b4e936a380d5d8ceceda281`, 2026-12-01, actividad
+  continua 2023–2026):
+  - `LICENSE` (BSD-2-Clause; texto íntegro abajo, en el aviso de `NOTICE`).
   - `README.adoc`: «`samples.md5`, `samples.sha1` and `samples.sha256` files are newline separated
-    list of hexadecimal digests of malware samples» y «These are licensed under the permissive
-    BSD two-clause license».
-  - Contenido: 152 ficheros `*/samples.sha256` con 6 178 SHA-256 en total, uno por línea
-    (formato `hashes` de `docs/formats.md`), incluidas campañas de *spyware* Android (p. ej.
-    `aridspy/`, `dazzlespy/`, `promptspy/`).
+    list of hexadecimal digests of malware samples», «If you've found false positives give us
+    the details in an issue report» y «These are licensed under the permissive BSD two-clause
+    license».
+  - Formato de descarga: documentación de GitHub, `https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives`
+    (la URL de archivo de una rama es `https://github.com/OWNER/REPO/archive/refs/heads/BRANCH.tar.gz`
+    y «You can use either `.zip` or `.tar.gz`»). Los archivos se generan bajo demanda; el
+    contenido sigue a la rama.
+- **Decisión del usuario (2026-12-04, respuesta «Si»):** excepción nominativa al §5 para estos
+  datos bajo BSD-2-Clause (§1.1; §5 y §11 del diseño).
 - **Análisis jurídico:** la BSD-2-Clause es permisiva, sin compartir igual ni restricción de uso;
-  solo exige reproducir el aviso de copyright, las dos condiciones y la exención de garantía. Es
-  equivalente en efectos a la MIT, pero **no figura** en la lista cerrada de datos del §5 (sí en
-  la de dependencias indirectas). Necesita, como CERT Polska, una excepción nominativa del
-  usuario. La afirmación expresa de ESET de que son «malware samples» satisface el §4.
-- **Obstáculo técnico:** no hay un fichero único. El canal descarga una URL por fuente y, si es
-  zip, exige un solo miembro (Task 4). Opciones: (a) que el canal acepte el zip del repositorio
-  (`https://github.com/eset/malware-ioc/archive/refs/heads/master.zip`) y extraiga solo los
-  miembros `*/samples.sha256`; o (b) una entrada por fichero (152, inviable). La opción (a) es
-  un cambio de plan (Task 4 y esquema de `sources.json`), no una cuestión jurídica.
-- **Si el usuario la aprueba:** `kind: "hashes"`, `format: "hashes"`, `auth: null`,
-  `name: "ESET malware-ioc"`, `license: "BSD-2-Clause"`; `NOTICE`:
-  `- ESET malware-ioc (BSD-2-Clause) - Copyright (c) 2014-2018 ESET spol. s r.o. - https://github.com/eset/malware-ioc`
-  seguido del texto completo de la licencia (condición 2: la APK y las listas compiladas son
-  «binary form»). Sin logotipos de ESET; nunca se presenta a ESET como avalista.
-- **Veredicto:** pendiente de decisión del usuario; recomendada.
+  exige (1) conservar el aviso, las condiciones y la exención en la redistribución en forma
+  fuente y (2) reproducirlos en la documentación u otros materiales que acompañen la
+  distribución en forma binaria. Las listas KHS1 compiladas y la APK son «forma binaria»; las
+  publicaciones del canal y el repositorio son la documentación que las acompaña. Mostrar el
+  aviso completo en la pantalla «Licencias» de la app (y tenerlo en `NOTICE`) cumple la
+  condición 2. Sin logotipos ni nombre de ESET fuera de la atribución; nunca se presenta a ESET
+  como socio o avalista (la cláusula de no aval de la BSD-3 no existe en la BSD-2, pero el
+  §10.5 del diseño lo exige igualmente).
+- **Comprobación del contenido (commit `1889c1d`):** 152 ficheros `samples.sha256` (8 de ellos
+  en subcarpetas de dos niveles, p. ej. `UAC-0099/MATCHBOIL/samples.sha256`); 6 187 líneas con un
+  SHA-256 válido (6 158 distintos), todas en ficheros que el README de ESET define como
+  «digests of malware samples»; incluye campañas de *spyware* Android (`aridspy/`, `dazzlespy/`,
+  `promptspy/`…). No contiene el SHA-256 del fichero vacío. (La cifra de 6 178 de la primera
+  versión de este dictamen procedía de un recuento que concatenaba los ficheros sin separador;
+  ver la nota de calidad.)
+- **Nota de calidad de datos:** 359 hashes en mayúsculas; 1 línea con un espacio final
+  (`backdoordiplomacy`); 1 línea vacía (`xdspy`); 9 ficheros sin salto de línea final. Si los
+  miembros se concatenan sin separador, el último hash de un fichero y el primero del siguiente
+  forman una línea de 128 caracteres hexadecimales; otras variantes mal formadas (p. ej. 65
+  caracteres hexadecimales) son posibles en el futuro. Tratamiento: el fetcher concatena los
+  miembros **separados por salto de línea** (plan enmendado), y `korin` (`parse_hash_lines` en
+  `core/crates/korin-core/src/hashset.rs`) recorta espacios, ignora las líneas vacías, acepta
+  mayúsculas y cuenta como `skipped` cualquier línea que no sea exactamente 64 caracteres
+  hexadecimales (128, 65, etc.), sin abortar.
+- **Riesgo residual:** que entre un hash de un fichero legítimo (p. ej. un binario legítimo
+  abusado en una campaña). Mitigación: (a) solo una coincidencia **exacta** de SHA-256 se
+  presenta como «malware» (§4 del diseño), con la fuente («figura en ESET malware-ioc»); (b) el
+  usuario puede marcar el fichero o la app como permitidos; (c) los falsos positivos se
+  comunican a ESET por su canal (*issues* de GitHub) y, mientras, el proyecto puede excluir el
+  hash en su compilación; (d) revisión semestral de la licencia y del README.
+- **Entrada exacta para `data/sources.json`:**
+  `id: "eset-malware-ioc"`, `kind: "hashes"`, `format: "hashes"`,
+  `url: "https://github.com/eset/malware-ioc/archive/refs/heads/master.zip"`,
+  `archive: "zip"`, `members: "*/samples.sha256"`, `auth: null`,
+  `name: "ESET malware-ioc"`, `license: "BSD-2-Clause"`,
+  `legal: "docs/legal/fuentes-de-datos.md#eset-malware-ioc"`.
+  Notas técnicas: (1) GitHub redirige esa URL a `codeload.github.com`, que el fetcher debe
+  seguir; (2) los miembros del zip llevan el prefijo `malware-ioc-master/`, de modo que el
+  patrón debe tener semántica `fnmatch` (el `*` atraviesa `/`), para casar también los 8
+  ficheros de dos niveles; con semántica de *glob* por segmentos no casaría ninguno; (3) desde
+  esta sesión no se pudo descargar el zip (el proxy de la sesión deniega `github.com/…/archive`
+  y `codeload.github.com` para este repositorio); la prueba real queda para el flujo de Actions.
+  El texto concatenado ocupa unos 0,4 MB.
+- **Texto exacto para `NOTICE`:**
+
+  ```text
+  - ESET malware-ioc (BSD-2-Clause), samples.sha256 files - https://github.com/eset/malware-ioc
+
+  Copyright (c) 2014-2018 ESET spol. s r.o.
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+  FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+  DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+  SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+  CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+  OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  ```
+
+  El mismo texto se muestra en la pantalla «Licencias» de la app, lo que cumple la condición 2.
+- **Veredicto:** aprobada (excepción nominal, decisión del usuario 2026-12-04).
 
 ### unit42-iocs
 
