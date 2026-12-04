@@ -681,23 +681,19 @@ fn nested_central_directory_counts_against_remaining_budget() {
 }
 
 #[test]
-fn top_level_directory_over_zip32_maximum_is_skipped() {
-    // Over `max_entries` but within the ZIP32 maximum: the first entries are walked.
+fn top_level_directory_is_walked_up_to_max_entries() {
+    // The top level has no end-record pre-check: whatever it declares, its
+    // first `max_entries` entries are walked (zip bounds its directory memory
+    // by the real input bytes).
     let limits = Limits {
         max_entries: 50,
         ..Limits::default()
     };
-    let w = walk_zip(&raw_zip(100, true), "t.zip", &limits, &mut |_, _| {});
-    assert_eq!(w.entries.len(), 50);
-    assert!(w.incomplete);
-    // Above it: the directory is never parsed.
-    let mut visited = 0;
-    let w = walk_zip(&raw_zip(70_000, true), "t.zip", &limits, &mut |_, _| {
-        visited += 1
-    });
-    assert!(w.incomplete);
-    assert_eq!(visited, 0);
-    assert!(w.entries.is_empty());
+    for n in [100, 70_000] {
+        let w = walk_zip(&raw_zip(n, true), "t.zip", &limits, &mut |_, _| {});
+        assert_eq!(w.entries.len(), 50, "{n} entries");
+        assert!(w.incomplete);
+    }
 }
 
 /// A later, unparsable end record in the comment must not hide the real one:
@@ -855,4 +851,202 @@ fn overlapping_compressed_claims_are_rejected() {
     let w = walk_zip(&honest, "z.zip", &Limits::default(), &mut |_, _| {});
     assert!(!w.incomplete);
     assert_eq!(w.entries.len(), 10);
+}
+
+// ---- Fix round 1 (C1, I1, M3): fake end records ---------------------------
+
+/// A ZIP64 end record declaring 2^40 entries, its locator and a classic end
+/// record with 0xFFFF counts: 98 bytes that parse as a complete (fake) end
+/// chain. The locator points at offset 0.
+fn fake_zip64_end_chain() -> Vec<u8> {
+    let mut c = Vec::new();
+    le32(&mut c, 0x0606_4b50);
+    le64(&mut c, 44);
+    le16(&mut c, 45);
+    le16(&mut c, 45);
+    le32(&mut c, 0);
+    le32(&mut c, 0);
+    le64(&mut c, 1 << 40);
+    le64(&mut c, 1 << 40);
+    le64(&mut c, 0);
+    le64(&mut c, 0);
+    le32(&mut c, 0x0706_4b50);
+    le32(&mut c, 0);
+    le64(&mut c, 0);
+    le32(&mut c, 1);
+    le32(&mut c, 0x0605_4b50);
+    le32(&mut c, 0);
+    le16(&mut c, 0xFFFF);
+    le16(&mut c, 0xFFFF);
+    le32(&mut c, 0xFFFF_FFFF);
+    le32(&mut c, 0xFFFF_FFFF);
+    le16(&mut c, 0);
+    assert_eq!(c.len(), 98);
+    c
+}
+
+/// C1 regression: an installable APK carrying a fake end chain in a stored
+/// resource (the real end record stays last, so Android and zip use it) must
+/// be walked in full: manifest parsed, DEX read, entries hashed.
+#[test]
+fn fake_end_chain_in_stored_resource_does_not_blind_top_level() {
+    let d = dex::build_dex(&["Lcom/x/Track;", "Lcom/example/Main;"]);
+    let files = vec![
+        (
+            "AndroidManifest.xml".to_string(),
+            axml_writer::build_manifest(true),
+        ),
+        ("classes.dex".to_string(), d.clone()),
+        ("res/raw/pad.bin".to_string(), fake_zip64_end_chain()),
+    ];
+    let apk = zip_with(&files, CompressionMethod::Stored);
+    let w = walk_zip(&apk, "t.apk", &Limits::default(), &mut |_, _| {});
+    assert_eq!(w.entries.len(), 3);
+    assert!(!w.incomplete);
+
+    let bad = sha256_reader(&d[..]).unwrap();
+    let hashes = HashSet256::build(vec![bad]);
+    let trackers = TrackerDb::from_json(
+        r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"x","name":"X","category":"ads","prefixes":["Lcom/x/"]}]}"#,
+    )
+    .unwrap();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    let r = scan_bytes("t.apk", &apk, &ctx);
+    assert_eq!(r.verdict, Verdict::Malware);
+    assert!(!r.incomplete);
+    let info = r.apk.expect("apk report");
+    assert_eq!(info.package.as_deref(), Some("com.example.app"));
+    assert_eq!(info.trackers, vec!["x".to_string()]);
+}
+
+/// The same pad inside a nested archive: the real end record is last and
+/// definitive (its directory ends where it starts), so the nested archive is
+/// walked too.
+#[test]
+fn fake_end_chain_before_real_record_does_not_skip_nested() {
+    let inner = zip_with(
+        &[
+            ("a.txt".to_string(), b"a".to_vec()),
+            ("pad.bin".to_string(), fake_zip64_end_chain()),
+        ],
+        CompressionMethod::Stored,
+    );
+    let w = walk_zip(&nested(inner), "t.zip", &Limits::default(), &mut |_, _| {});
+    assert!(!w.incomplete);
+    assert_eq!(w.entries.len(), 3);
+    assert!(w.entries.iter().any(|e| e.path == "t.zip!/in.zip!/a.txt"));
+}
+
+/// A fake classic end record after the real one (in the comment) that zip
+/// accepts, reads past and then falls back from: it counts, so the nested
+/// archive is skipped as incomplete, never worse; the nested entry itself is
+/// still recorded and hashed, and the top level is unaffected.
+#[test]
+fn fake_end_record_after_real_one_skips_only_that_nested_archive() {
+    let mut inner = zip_with(
+        &[
+            ("a.txt".to_string(), b"a".to_vec()),
+            ("big.bin".to_string(), vec![0u8; 1024 * 1024]),
+        ],
+        CompressionMethod::Stored,
+    );
+    let mut fake = Vec::new();
+    le32(&mut fake, 0x0605_4b50);
+    le16(&mut fake, 0);
+    le16(&mut fake, 0);
+    le16(&mut fake, 60_000);
+    le16(&mut fake, 60_000);
+    le32(&mut fake, 46); // no directory record right before it...
+    le32(&mut fake, 0); // ...so zip searches from offset 0 and finds the real one
+    le16(&mut fake, 0);
+    let comment_len_at = inner.len() - 2;
+    inner[comment_len_at..].copy_from_slice(&(fake.len() as u16).to_le_bytes());
+    inner.extend_from_slice(&fake);
+    // zip still opens it (through the real record); the top level has no pre-check.
+    let w = walk_zip(&inner, "in.zip", &Limits::default(), &mut |_, _| {});
+    assert_eq!(w.entries.len(), 2);
+    assert!(!w.incomplete);
+
+    let files = vec![
+        ("in.zip".to_string(), inner),
+        ("b.txt".to_string(), b"b".to_vec()),
+    ];
+    let top = zip_with(&files, CompressionMethod::Stored);
+    let w = walk_zip(&top, "t.zip", &Limits::default(), &mut |_, _| {});
+    assert!(w.incomplete);
+    let paths: Vec<&str> = w.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["t.zip!/in.zip", "t.zip!/b.txt"]);
+}
+
+/// A self-inconsistent fake ZIP64 chain in the comment (2^40 records cannot
+/// fit before it) is rejected by zip, which falls back to the real record;
+/// the bound does the same and the nested archive is walked.
+#[test]
+fn inconsistent_fake_chain_after_real_record_is_ignored() {
+    let mut inner = zip_with(
+        &[("a.txt".to_string(), b"a".to_vec())],
+        CompressionMethod::Stored,
+    );
+    let chain = fake_zip64_end_chain();
+    let comment_len_at = inner.len() - 2;
+    inner[comment_len_at..].copy_from_slice(&(chain.len() as u16).to_le_bytes());
+    inner.extend_from_slice(&chain);
+    let w = walk_zip(&nested(inner), "t.zip", &Limits::default(), &mut |_, _| {});
+    assert!(!w.incomplete);
+    assert!(w.entries.iter().any(|e| e.path == "t.zip!/in.zip!/a.txt"));
+}
+
+/// M3: a stray classic end record (comment bytes) declaring many entries
+/// whose directory offset leaves room for only a few records is clamped by
+/// those bytes and does not push the nested archive over budget.
+#[test]
+fn stray_end_record_count_is_clamped_by_available_bytes() {
+    let mut inner = raw_zip(10, false);
+    let real_eocd = inner.len() - 22;
+    let mut stray = Vec::new();
+    le32(&mut stray, 0x0605_4b50);
+    le16(&mut stray, 0);
+    le16(&mut stray, 0);
+    le16(&mut stray, 60_000);
+    le16(&mut stray, 60_000);
+    le32(&mut stray, 46);
+    // Directory "starts" at the real end record: room for at most 2 records.
+    le32(&mut stray, real_eocd as u32);
+    le16(&mut stray, 0);
+    let comment_len_at = inner.len() - 2;
+    inner[comment_len_at..].copy_from_slice(&(stray.len() as u16).to_le_bytes());
+    inner.extend_from_slice(&stray);
+    let limits = Limits {
+        max_entries: 100,
+        ..Limits::default()
+    };
+    let w = walk_zip(&nested(inner), "t.zip", &limits, &mut |_, _| {});
+    assert_eq!(w.entries.len(), 11);
+    assert!(!w.incomplete);
+}
+
+/// I1 regression: a nested buffer dense with ZIP64 signatures and an end
+/// window of thousands of (EOCD, locator) pairs used to cost
+/// O(buffer x locators): about 1.5 s per MiB in release.
+#[test]
+fn dense_zip64_signatures_scan_in_linear_time() {
+    let mut inner = b"PK\x03\x04".to_vec();
+    while inner.len() < 4 * 1024 * 1024 {
+        inner.extend_from_slice(b"PK\x06\x06");
+    }
+    for _ in 0..(66_000 / 12) {
+        inner.extend_from_slice(b"PK\x05\x06PK\x06\x07\x00\x00\xff\xff");
+    }
+    let top = zip_with(&[("in.zip".to_string(), inner)], CompressionMethod::Stored);
+    let t = Instant::now();
+    let w = walk_zip(&top, "t.apk", &Limits::default(), &mut |_, _| {});
+    let el = t.elapsed();
+    eprintln!("dense zip64 signatures: {} B in {el:?}", top.len());
+    assert!(w.incomplete);
+    assert_eq!(w.entries.len(), 1);
+    assert!(el < Duration::from_secs(10), "took {el:?}");
 }

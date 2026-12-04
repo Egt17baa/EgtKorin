@@ -6,6 +6,7 @@
 //! compressed size must lie inside the buffer (and their sum must fit in it)
 //! before it is allowed to widen the ratio cap.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 
 use crate::hashset::{Sha256, sha256_reader};
@@ -20,8 +21,6 @@ const MAX_NAME: usize = 1024;
 const MAX_PATH: usize = 4096;
 /// Per-entry size cap inside nested archives (depth >= 2).
 const NESTED_ENTRY_CAP: u64 = 32 * 1024 * 1024;
-/// Entries the top-level archive may declare regardless of `max_entries`.
-const TOP_LEVEL_ENTRY_CEILING: u64 = 0xFFFF;
 /// Size of the fixed part of the classic end-of-central-directory record.
 const EOCD_LEN: usize = 22;
 /// Tail searched for end records: the record, a maximal comment and slack
@@ -29,9 +28,17 @@ const EOCD_LEN: usize = 22;
 const EOCD_WINDOW: usize = EOCD_LEN + (1 << 16) + 1024;
 const EOCD_MAGIC: &[u8] = b"PK\x05\x06";
 const EOCD64_LOCATOR_MAGIC: &[u8] = b"PK\x06\x07";
+const EOCD64_LOCATOR_LEN: usize = 20;
 const EOCD64_MAGIC: &[u8] = b"PK\x06\x06";
+/// Fixed part of a ZIP64 end record, signature included.
+const EOCD64_FIXED_LEN: usize = 56;
 /// Signature and record-size field preceding a ZIP64 end record's body.
 const EOCD64_OVERHEAD: u64 = 12;
+/// Smallest `record_size` zip accepts in a ZIP64 end record.
+const EOCD64_MIN_RECORD_SIZE: u64 = 44;
+const CDFH_MAGIC: &[u8] = b"PK\x01\x02";
+/// Smallest central-directory record (signature and fixed part).
+const CDFH_MIN_LEN: u64 = 46;
 
 /// Resource limits applied to a walk.
 #[derive(Debug, Clone)]
@@ -146,57 +153,174 @@ fn le_u64(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(v.try_into().ok()?))
 }
 
-/// Largest entry count declared by any end record the zip crate could select.
-///
-/// The crate tries every classic end record in the tail (falling back to
-/// earlier ones when a later one is inconsistent) and, for records that may be
-/// ZIP64, any ZIP64 end record whose length abuts the locator. It then parses
-/// exactly that many central-directory records, so taking the maximum over all
-/// candidates bounds its work from above. Returns 0 when there is no candidate
-/// (the crate then fails on its own).
-fn declared_entry_count(bytes: &[u8]) -> u64 {
-    let start = bytes.len().saturating_sub(EOCD_WINDOW);
-    let mut max = 0u64;
-    let mut locators = Vec::new();
-    let tail = bytes.get(start..).unwrap_or_default();
-    for (i, w) in tail.windows(4).enumerate() {
-        if w != EOCD_MAGIC {
-            continue;
-        }
-        let at = start + i;
-        let on_disk = le_u16(bytes, at + 8).unwrap_or(0);
-        let total = le_u16(bytes, at + 10).unwrap_or(0);
-        let maybe_zip64 = on_disk == 0xFFFF
-            || total == 0xFFFF
-            || le_u32(bytes, at + 12).is_none_or(|v| v == 0xFFFF_FFFF)
-            || le_u32(bytes, at + 16).is_none_or(|v| v == 0xFFFF_FFFF);
-        match at.checked_sub(20) {
-            // With a locator the crate takes the ZIP64 path and never uses
-            // the 16-bit counts of this record (it moves to the next
-            // candidate if the ZIP64 record is unusable).
-            Some(loc) if maybe_zip64 && bytes.get(loc..loc + 4) == Some(EOCD64_LOCATOR_MAGIC) => {
-                locators.push(loc as u64);
-            }
-            _ => max = max.max(on_disk).max(total),
-        }
+/// The fields of a ZIP64 end record that the bound needs.
+struct Eocd64 {
+    disk_with_cd: u64,
+    total: u64,
+    cd_size: u64,
+    cd_offset: u64,
+}
+
+/// Parses the ZIP64 end record at `at` if zip 9.9 would accept it for a
+/// locator at `locator` (the locator's own fields aside): its declared length
+/// ends exactly at the locator, it is single-disk, and the declared records
+/// fit between the directory offset and the record (zip rejects the record
+/// otherwise, before reading any directory).
+fn eocd64_at(bytes: &[u8], at: usize, locator: usize) -> Option<Eocd64> {
+    if bytes.get(at..at.checked_add(4)?)? != EOCD64_MAGIC {
+        return None;
     }
-    if locators.is_empty() {
-        return max;
+    bytes.get(at..at.checked_add(EOCD64_FIXED_LEN)?)?;
+    let record_size = le_u64(bytes, at + 4)?;
+    let end = record_size
+        .checked_add(EOCD64_OVERHEAD)?
+        .checked_add(at as u64)?;
+    if record_size < EOCD64_MIN_RECORD_SIZE || end != locator as u64 {
+        return None;
     }
-    // The crate searches the whole range before a locator for a ZIP64 end
-    // record whose declared length ends exactly at that locator.
+    let r = Eocd64 {
+        disk_with_cd: le_u32(bytes, at + 20)?,
+        total: le_u64(bytes, at + 32)?,
+        cd_size: le_u64(bytes, at + 40)?,
+        cd_offset: le_u64(bytes, at + 48)?,
+    };
+    let single_disk = le_u32(bytes, at + 16)? == 0 && le_u64(bytes, at + 24)? == r.total;
+    let room = r
+        .total
+        .saturating_mul(CDFH_MIN_LEN)
+        .saturating_add(r.cd_offset);
+    (single_disk && room <= at as u64).then_some(r)
+}
+
+/// For every locator position in `locators`, the largest entry count of any
+/// acceptable ZIP64 end record ending there. One pass over the buffer with
+/// O(1) lookups; at most one map entry per locator.
+fn eocd64_counts_by_locator(bytes: &[u8], locators: &HashSet<u64>) -> HashMap<u64, u64> {
+    let mut counts = HashMap::new();
     for (at, w) in bytes.windows(4).enumerate() {
         if w != EOCD64_MAGIC {
             continue;
         }
-        let abuts = le_u64(bytes, at + 4)
+        let Some(end) = le_u64(bytes, at + 4)
             .and_then(|size| size.checked_add(EOCD64_OVERHEAD))
             .and_then(|len| len.checked_add(at as u64))
-            .is_some_and(|end| locators.contains(&end));
-        if abuts {
-            let on_disk = le_u64(bytes, at + 24).unwrap_or(u64::MAX);
-            let total = le_u64(bytes, at + 32).unwrap_or(u64::MAX);
-            max = max.max(on_disk).max(total);
+            .filter(|end| locators.contains(end))
+        else {
+            continue;
+        };
+        if let Some(r) = usize::try_from(end)
+            .ok()
+            .and_then(|loc| eocd64_at(bytes, at, loc))
+        {
+            let c = counts.entry(end).or_insert(0);
+            *c = r.total.max(*c);
+        }
+    }
+    counts
+}
+
+/// Upper bound on the central-directory records zip 9.9 parses for `bytes`.
+///
+/// Mirrors the crate's selection: classic end records are tried from the
+/// last one backwards, skipping those it rejects outright. The first record
+/// it accepts *whose directory ends exactly where the record starts* is
+/// final (the crate never falls back past such a record), so earlier
+/// candidates, including fake ones in stored data, are not consulted. Records
+/// it might use and then fall back from all count. Each count is clamped by
+/// the bytes that could hold its records (at least 46 each). Linear in
+/// `bytes.len()`. Returns 0 when there is no candidate (the crate then
+/// fails on its own).
+fn nested_entry_bound(bytes: &[u8]) -> u64 {
+    let len = bytes.len() as u64;
+    let start = bytes.len().saturating_sub(EOCD_WINDOW);
+    let tail = bytes.get(start..).unwrap_or_default();
+    let candidates: Vec<usize> = tail
+        .windows(4)
+        .enumerate()
+        .filter(|(_, w)| *w == EOCD_MAGIC)
+        .map(|(i, _)| start + i)
+        .collect();
+    let locator_of = |at: usize| -> Option<usize> {
+        let total = le_u16(bytes, at + 10)?;
+        let cd_size = le_u32(bytes, at + 12)?;
+        let cd_offset = le_u32(bytes, at + 16)?;
+        let maybe_zip64 = total == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF;
+        let loc = at.checked_sub(EOCD64_LOCATOR_LEN)?;
+        (maybe_zip64 && bytes.get(loc..loc + 4) == Some(EOCD64_LOCATOR_MAGIC)).then_some(loc)
+    };
+    let mut by_locator: Option<HashMap<u64, u64>> = None;
+    let mut max = 0u64;
+    for &at in candidates.iter().rev() {
+        let Some(comment_len) = le_u16(bytes, at + 20) else {
+            continue;
+        };
+        if (at as u64) + EOCD_LEN as u64 + comment_len > len {
+            continue;
+        }
+        if let Some(loc) = locator_of(at) {
+            // ZIP64 path: the 16-bit counts of this record are never used.
+            let (Some(disk_with_cd), Some(eocd64_offset), Some(disks)) = (
+                le_u32(bytes, loc + 4),
+                le_u64(bytes, loc + 8),
+                le_u32(bytes, loc + 16),
+            ) else {
+                continue;
+            };
+            if eocd64_offset >= loc as u64 || disks > 1 {
+                continue;
+            }
+            // The crate first tries the record where the locator points.
+            let guess = usize::try_from(eocd64_offset)
+                .ok()
+                .and_then(|p| eocd64_at(bytes, p, loc))
+                .filter(|r| r.disk_with_cd == disk_with_cd);
+            if let Some(r) = guess {
+                max = max.max(r.total);
+                if r.cd_offset.checked_add(r.cd_size) == Some(eocd64_offset) {
+                    return max;
+                }
+                continue;
+            }
+            // Otherwise any acceptable record ending at the locator.
+            let counts = by_locator.get_or_insert_with(|| {
+                let locators = candidates
+                    .iter()
+                    .filter_map(|&a| locator_of(a))
+                    .map(|l| l as u64)
+                    .collect();
+                eocd64_counts_by_locator(bytes, &locators)
+            });
+            if let Some(&c) = counts.get(&(loc as u64)) {
+                max = max.max(c);
+            }
+            continue;
+        }
+        let field = |off| le_u16(bytes, at + off).unwrap_or(u64::MAX);
+        let (disk, cd_disk, on_disk, total) = (field(4), field(6), field(8), field(10));
+        let (Some(cd_size), Some(cd_offset)) = (le_u32(bytes, at + 12), le_u32(bytes, at + 16))
+        else {
+            continue;
+        };
+        if disk != 0 || cd_disk != 0 || on_disk != total {
+            continue;
+        }
+        if total == 0 {
+            if cd_offset > at as u64 {
+                continue;
+            }
+            return max;
+        }
+        if cd_offset >= at as u64 {
+            continue;
+        }
+        // Records are read from at or after `cd_offset`, each >= 46 bytes.
+        max = max.max(total.min((len - cd_offset) / CDFH_MIN_LEN));
+        let abutting = (at as u64)
+            .checked_sub(cd_size)
+            .filter(|&s| s >= cd_offset && s + 4 <= at as u64)
+            .and_then(|s| usize::try_from(s).ok());
+        if abutting.is_some_and(|s| bytes.get(s..s + 4) == Some(CDFH_MAGIC)) {
+            return max;
         }
     }
     max
@@ -213,21 +337,18 @@ fn walk_level(
     // before any entry is read. A nested archive is inflated data, so its
     // directory can be ~50x smaller in the input than in memory (N1: a
     // deflated 1 M-record directory is a 6.7 MB APK): refuse nested archives
-    // that declare more entries than the walk may still record. The top-level
-    // archive is the caller's own buffer (each record is >= 46 real bytes),
-    // so it may exceed the budget (its first entries are still walked) up to
-    // the ZIP32 maximum, which legitimate APKs never pass.
-    let recorded = st.walk.entries.len() + st.walk.unrecorded.len();
-    let mut budget = u64::from(st.limits.max_entries).saturating_sub(recorded as u64);
-    if depth == 1 {
-        budget = budget.max(TOP_LEVEL_ENTRY_CEILING);
-    }
-    if declared_entry_count(bytes) > budget {
-        st.walk.incomplete = true;
-        if depth == 1 {
-            st.stop = true;
+    // whose directory may exceed what the walk can still record. A fake end
+    // record can at worst skip that nested archive (which is itself recorded
+    // and hashed). The top level gets no pre-check: it is the caller's own
+    // buffer, zip bounds its directory by the real bytes (>= 46 per record),
+    // and its first `max_entries` entries are always walked.
+    if depth >= 2 {
+        let recorded = st.walk.entries.len() + st.walk.unrecorded.len();
+        let budget = u64::from(st.limits.max_entries).saturating_sub(recorded as u64);
+        if nested_entry_bound(bytes) > budget {
+            st.walk.incomplete = true;
+            return;
         }
-        return;
     }
     let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
         st.walk.incomplete = true;
