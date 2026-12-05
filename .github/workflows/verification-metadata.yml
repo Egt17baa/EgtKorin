@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: Apache-2.0
+# Manual job: regenerates android/gradle/verification-metadata.xml on a clean
+# runner (empty Gradle home), so every configuration android.yml resolves is
+# downloaded, verified and recorded, buildscript/plugin classpath included. A
+# warm local Gradle home can serve module metadata from its cache without
+# recording it. Added entries are expected; a changed or removed pinned sha256
+# fails the job. The regenerated file is uploaded for review, never committed
+# from here.
+name: verification-metadata
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # Retries with backoff for transient 429/5xx (same as android.yml).
+  GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500
+  RUST_VERSION: "1.97"
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: validate gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # No Gradle cache on purpose: the Gradle home must start empty.
+      - name: JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: cache Android SDK
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/android-sdk
+          key: android-sdk-${{ runner.os }}-${{ hashFiles('android/sdk-versions.properties', 'scripts/android-sdk.sh') }}
+      - name: Android SDK and NDK (pinned)
+        run: |
+          set -euo pipefail
+          scripts/android-sdk.sh "$HOME/android-sdk"
+          {
+            echo "ANDROID_HOME=$HOME/android-sdk"
+            echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
+          } >> "$GITHUB_ENV"
+      - name: Rust and cargo-ndk
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update \
+            --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cargo "+$RUST_VERSION" install cargo-ndk --locked \
+            --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
+      - name: Gradle home is empty
+        run: |
+          if [ -e "$HOME/.gradle/caches" ]; then echo "::error::~/.gradle/caches exists; the run would not be clean"; exit 1; fi
+      # Every task of android.yml's build job (build, unit tests with the
+      # Robolectric runtime, lint, detekt, ktlint, licensee, androidTest).
+      - name: regenerate verification metadata
+        run: |
+          cd android
+          ./gradlew --no-daemon --write-verification-metadata sha256 :app:assembleDebug :app:assembleRelease \
+            :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee :app:assembleDebugAndroidTest
+      - name: upload regenerated metadata
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-metadata
+          path: android/gradle/verification-metadata.xml
+          if-no-files-found: error
+          retention-days: 7
+      # Compares by (group, name, version, artifact): every sha256 pinned in the
+      # committed file must still be there, unchanged. New entries are listed.
+      - name: no pinned sha256 changed
+        run: |
+          set -euo pipefail
+          git show HEAD:android/gradle/verification-metadata.xml > "$RUNNER_TEMP/committed.xml"
+          git diff --stat -- android/gradle/verification-metadata.xml
+          python3 - "$RUNNER_TEMP/committed.xml" android/gradle/verification-metadata.xml <<'EOF'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          NS = "{https://schema.gradle.org/dependency-verification}"
+
+          def pins(path):
+              out = {}
+              for c in ET.parse(path).getroot().iter(NS + "component"):
+                  for a in c.findall(NS + "artifact"):
+                      key = (c.get("group"), c.get("name"), c.get("version"), a.get("name"))
+                      out[key] = sorted(s.get("value") for s in a.iter(NS + "sha256"))
+              return out
+
+          old, new = pins(sys.argv[1]), pins(sys.argv[2])
+          bad = 0
+          for key, hashes in sorted(old.items()):
+              if key not in new:
+                  print("::error::pinned entry removed: %s:%s:%s %s" % key)
+                  bad += 1
+              elif any(h not in new[key] for h in hashes):
+                  print("::error::sha256 changed for %s:%s:%s %s: %s -> %s" % (*key, hashes, new[key]))
+                  bad += 1
+          added = sorted(set(new) - set(old))
+          print("added entries: %d" % len(added))
+          for key in added:
+              print("  + %s:%s:%s %s" % key)
+          sys.exit(1 if bad else 0)
+          EOF
