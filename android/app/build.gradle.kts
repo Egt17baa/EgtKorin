@@ -20,6 +20,19 @@ val sdkVersions = loadProperties(rootDir.resolve("sdk-versions.properties"))
 fun sdkVersion(key: String): String = checkNotNull(sdkVersions.getProperty(key)) { "$key missing in sdk-versions.properties" }
 
 val coreDir: File = rootDir.resolve("../core").canonicalFile
+
+// ABIs of libkorin_jni.so. The same list drives cargo-ndk (buildRustLibs) and the APK's abiFilters, so the APK can
+// never carry a lib/<abi>/ directory (e.g. x86 from a dependency's .so) without the engine.
+val abis: List<String> =
+    providers
+        .gradleProperty("egtkorin.abis")
+        .orElse("arm64-v8a,armeabi-v7a,x86_64")
+        .get()
+        .split(',')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .also { check(it.isNotEmpty()) { "egtkorin.abis lists no ABI" } } // empty abiFilters would mean "all ABIs"
+
 val generatedJniLibs: Provider<Directory> = layout.buildDirectory.dir("generated/jniLibs")
 
 android {
@@ -36,6 +49,7 @@ android {
         versionName = "0.1.0"
         // Instrumented smoke test (src/androidTest): loads the real engine on an emulator in CI.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += abis }
     }
 
     buildTypes {
@@ -108,15 +122,13 @@ fun Exec.cleanCargoEnvironment() {
     environment.remove("CARGO_ENCODED_RUSTFLAGS")
 }
 
-val abis = providers.gradleProperty("egtkorin.abis").orElse("arm64-v8a,armeabi-v7a,x86_64")
-
 val buildRustLibs =
     tasks.register<Exec>("buildRustLibs") {
         group = "build"
         description = "Builds libkorin_jni.so for the Android ABIs with cargo-ndk (core/.cargo/config.toml applies)."
         workingDir = coreDir
         inputs.files(rustSources).withPropertyName("rustSources").withPathSensitivity(PathSensitivity.RELATIVE)
-        inputs.property("abis", abis)
+        inputs.property("abis", abis.joinToString(","))
         inputs.property("ndk", sdkVersion("ndk"))
         inputs.property("minSdk", sdkVersion("minSdk"))
         outputs.dir(generatedJniLibs)
@@ -134,12 +146,7 @@ val buildRustLibs =
             buildList {
                 add("cargo")
                 add("ndk")
-                abis
-                    .get()
-                    .split(',')
-                    .map(String::trim)
-                    .filter(String::isNotEmpty)
-                    .forEach { addAll(listOf("-t", it)) }
+                abis.forEach { addAll(listOf("-t", it)) }
                 addAll(listOf("--platform", sdkVersion("minSdk"), "-o", outDir.path))
                 addAll(listOf("build", "--locked", "--release", "-p", "korin-jni"))
             },

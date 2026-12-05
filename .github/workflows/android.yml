@@ -104,6 +104,26 @@ jobs:
             done < <(find "$x/lib" -name '*.so' -print0)
             rm -rf "$x"
           done
+      # A device picks one lib/<abi>/ directory from the APK; if that one lacks
+      # libkorin_jni.so the engine cannot load. So the packaged ABIs must be
+      # exactly the ones cargo-ndk builds (egtkorin.abis default), each with it.
+      - name: every packaged ABI ships the engine
+        run: |
+          set -euo pipefail
+          expected="$(printf '%s\n' arm64-v8a armeabi-v7a x86_64)"
+          for apk in android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/release/app-release-unsigned.apk; do
+            entries="$(unzip -Z1 "$apk")"
+            abis="$(sed -n 's|^lib/\([^/]*\)/.*|\1|p' <<<"$entries" | sort -u)"
+            for abi in $abis; do
+              grep -qx "lib/$abi/libkorin_jni.so" <<<"$entries" \
+                || { echo "::error::$apk: lib/$abi/ has no libkorin_jni.so"; exit 1; }
+            done
+            if [ "$abis" != "$expected" ]; then
+              echo "::error::$apk packages ABIs [$(echo $abis)], expected [$(echo $expected)]"
+              exit 1
+            fi
+            echo "ok $apk: $(echo $abis)"
+          done
       # Re-resolves every configuration the CI uses and rewrites the pinned
       # sha256s from the bytes the repositories serve: any change means the
       # committed verification-metadata.xml does not match Maven Central/Google.

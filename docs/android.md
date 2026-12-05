@@ -66,7 +66,9 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
 - `buildRustLibs` (conectada a `preBuild`) ejecuta `cargo ndk` desde `core/`, de modo que se aplican
   las opciones de enlazado de 16 KB de `core/.cargo/config.toml`, y deja las `.so` en
   `app/build/generated/jniLibs`. `-Pegtkorin.abis=x86_64` compila una sola ABI (por defecto,
-  `arm64-v8a,armeabi-v7a,x86_64`). Una `RUSTFLAGS` exportada se descarta para no perder esas opciones.
+  `arm64-v8a,armeabi-v7a,x86_64`). La misma lista fija `abiFilters` del APK: el APK solo lleva las ABI que
+  tienen `libkorin_jni.so` (sin el filtro, una `.so` de una dependencia, como `libandroidx.graphics.path.so`,
+  añadía `lib/x86/` sin el motor, y un dispositivo x86 se quedaba sin él). La CI lo comprueba en ambos APK. Una `RUSTFLAGS` exportada se descarta para no perder esas opciones.
 - Las pruebas JVM compilan antes la `libkorin_jni.so` del equipo (`cargo build -p korin-jni --release
   --locked`, tarea `buildHostKorinJni`) y la cargan: si falta, `KorinNativeHostTest` falla con un mensaje claro.
 - `assembleRelease` genera un APK **sin firmar** con R8; las reglas `-keep` de `app/proguard-rules.pro`
@@ -148,7 +150,8 @@ versión (SHA-256 `621008af...daf8`, igual al publicado en
 `BundledLists.verify()` devuelva `Verified` con 5 listas. No tiene modo de omisión: si el motor no carga,
 falla. Dependencias solo de `androidTestImplementation` (no entran en el APK): `androidx.test:runner` 1.7.0 y
 `androidx.test.ext:junit` 1.3.0 (Apache-2.0); esta última arrastra JUnit 4 (EPL-1.0), que solo vive en el APK
-de pruebas, que no se publica (la CI no lo sube como artefacto).
+de pruebas, que no se publica (la CI no lo sube como artefacto). La excepción de JUnit («solo en pruebas, nunca en la APK») cubre este APK
+de pruebas, que nunca se publica (decisión del usuario, 2026-12-04).
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -171,8 +174,8 @@ fallan con 429/5xx (solo en el flujo, no en `gradle.properties`):
   --features jvm-test` con `KORIN_REQUIRE_JVM=1` (sin JVM falla, no se omite); la compilación completa
   (`assembleDebug`, `assembleRelease` sin firmar con R8, pruebas JVM, `lintDebug`, detekt, ktlint, licensee);
   la compilación del APK de pruebas instrumentadas; la alineación de 16 KB de ambos APK (`zipalign -c -P 16 -v 4`
-  y, en cada `.so`, `llvm-readelf -lW` con todos los segmentos `LOAD` alineados a 0x4000 o más, y una
-  `libkorin_jni.so` por ABI); la reproducibilidad de `verification-metadata.xml`, y la subida del APK de
+  y, en cada `.so`, `llvm-readelf -lW` con todos los segmentos `LOAD` alineados a 0x4000 o más, y que las ABI
+  empaquetadas sean exactamente `arm64-v8a`, `armeabi-v7a` y `x86_64`, cada una con `libkorin_jni.so`); la reproducibilidad de `verification-metadata.xml`, y la subida del APK de
   depuración como artefacto (7 días).
 - **reproducible**: descarga y verifica una vez la instantánea de listas, copia el árbol con `git archive` a dos
   directorios limpios con rutas de distinta longitud y compila `assembleRelease` en cada uno con
