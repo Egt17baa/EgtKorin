@@ -1,4 +1,4 @@
-# Parte de traspaso — EgtKorin (5 de diciembre de 2026)
+# Parte de traspaso — EgtKorin (5 de diciembre de 2026, actualizado ~08:40 UTC)
 
 Documento para continuar el trabajo en una **sesión nueva, con otra cuenta**, sin perder nada.
 Léelo entero antes de tocar el repositorio. Todo lo que aquí se cita está en la rama
@@ -90,7 +90,7 @@ Workspace `core/`: crates `korin-core` (biblioteca, `#![forbid(unsafe_code)]`) y
 | 3. Proyecto Gradle + carga del motor (verificación sha256 de dependencias, wrapper 9.9.3, reglas de backup vacías, excepción JUnit en la spec) | ✅ | de64b0f..f1082f7 |
 | 4. Instantánea de listas incluida y verificada (`scripts/fetch_snapshot.py`, `BundledLists`, lectura acotada compatible con API 26) | ✅ | f1082f7..c8056f9 |
 | 5. Tema Aurora + pantalla de inicio (contraste WCAG, Haze ≥ API 31, Robolectric verificado y offline, accesibilidad) | ✅ | c8056f9..9712d0b |
-| 6. CI Android (`.github/workflows/android.yml`) | 🔶 **en corrección** | 780bda2 (subido) + cambios sin commit |
+| 6. CI Android (`.github/workflows/android.yml` + `verification-metadata.yml`) | 🔶 **código terminado; falta CI en verde y revisión** | 780bda2, 493d12f, 7ec91f7, 48348b2, 50ef66d, b680965 (todo subido) |
 | 7. Firma y publicación del APK (`release.yml`) | ⏳ pendiente | — |
 | 8. Revisión de seguridad (auditor + Doctor Rust + fuzzing) | ⏳ pendiente | — |
 
@@ -132,52 +132,67 @@ Scripts de la skill (ruta del plugin en la cuenta original; en otra cuenta, loca
 
 ## 6. Estado exacto ahora mismo (Tarea 6)
 
-- Commit `780bda2 ci(android): build, test, lint and licence gate` está **subido**.
-- La primera ejecución en GitHub (run `47446802382`) **falló en los 5 jobs de android** (core en verde):
-  ```
-  Dependency verification failed for configuration 'classpath'
-  10 artifacts failed verification: bc-jdk18on-bom-1.80.2.module, guava-parent-33.4.0-jre.pom,
-  junit-bom-5.10.2/5.11.0-M2/5.11.1/5.11.4/5.12.2/5.13.1 .module,
-  kotlin-gradle-plugins-bom-2.2.10 .module/.pom  (from Gradle Central Plugin Repository)
-  ```
-  Hipótesis: en local esos ficheros estaban en la caché de Gradle y `--write-verification-metadata`
-  no los registró; en un runner limpio el classpath de plugins los pide al Plugin Portal.
-- Hay **cambios sin commit** del implementador (cortado por el límite de 5 horas):
-  `.github/workflows/android.yml`, `android/app/build.gradle.kts`, `docs/android.md`.
-  **Revisarlos antes de seguir**; no commitearlos a ciegas.
-- Ronda de corrección 1 pendiente de terminar, con dos puntos:
-  1. **Hueco x86**: el APK llevaba `lib/x86/` (con `libandroidx.graphics.path.so`) **sin**
-     `libkorin_jni.so` → en un dispositivo x86 el motor no cargaría. Arreglo: `ndk.abiFilters`
-     derivado de la propiedad `egtkorin.abis` (`arm64-v8a,armeabi-v7a,x86_64`) + paso de CI que
-     compruebe que cada `lib/<abi>/` del APK (debug y release sin firmar) contiene
-     `libkorin_jni.so` y que el conjunto de ABIs es exactamente el esperado (RED → GREEN).
-     Añadir en `docs/android.md` que el APK androidTest entra en la excepción de JUnit.
-  2. **Verificación en runner limpio**: reproducir con un `GRADLE_USER_HOME` vacío, sin init
-     scripts ni `--offline`, regenerar `android/gradle/verification-metadata.xml` desde ahí,
-     comprobar que una segunda pasada limpia pasa y que **ningún sha256 existente cambia** (solo
-     se añaden entradas; si alguno cambia, avisar al usuario antes de commitear).
-  Commit sugerido: `fix(android): package only ABIs that ship the engine` (y/o uno para la
-  verificación). Luego: subir, vigilar la ejecución en GitHub
-  (`gh api repos/Egt17baa/EgtKorin/actions/runs?branch=claude/android-antimalware-app-mzchz4`),
-  corregir hasta verde y pasar la **revisión** de la Tarea 6.
-- Lo que la Tarea 6 ya incluye (decisiones del coordinador): JDK con `actions/setup-java`,
-  SDK con caché, Rust 1.97 + targets + cargo-ndk 4.1.2, `cargo test` de korin-jni con
-  `KORIN_REQUIRE_JVM=1`, Gradle completo, alineación 16 KB (`zipalign -c -P 16` + `readelf`),
-  wrapper-validation, `KORIN_BIN` explícito en core.yml, diff de `verification-metadata.xml`,
-  reintentos de Gradle ante 429, job de compilación reproducible (dos builds limpios con el mismo
-  sha256: ya comprobado en local, `f962d4e3…d4a7`), y **prueba en emulador** x86_64 en API 26,
-  37.0 y 37.2 con páginas de 16 KB que carga el motor real y exige `Verified` con 5 listas.
-  Todas las acciones fijadas a SHA de commit. No se usa `gradle/actions/setup-gradle` (su caché
-  por defecto es propietaria).
-- Avisos de entorno: Maven Central devuelve 429 a menudo desde el entorno de Claude (usar
-  `-Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500`,
-  sin commitearlos). `gh` solo admite REST (`gh api`); `gh pr`/GraphQL no funcionan.
-  El SDK Android local se instala con `scripts/android-sdk.sh <dir>` en el scratchpad.
+**Todo está commiteado y subido; no hay trabajo a medio hacer fuera de git.** Último commit de la
+tarea: `b680965`.
+
+Commits de la Tarea 6 (ninguno reescrito):
+- `780bda2` ci(android): build, test, lint and licence gate — el flujo `android.yml`.
+- `493d12f` fix(android): package only ABIs that ship the engine — el APK llevaba `lib/x86/`
+  (con `libandroidx.graphics.path.so`) **sin** `libkorin_jni.so`; ahora `abiFilters` y cargo-ndk
+  salen de la misma propiedad `egtkorin.abis` (`arm64-v8a,armeabi-v7a,x86_64`) y un paso de CI
+  exige que cada `lib/<abi>/` de los dos APK tenga `libkorin_jni.so` y que el conjunto de ABIs sea
+  exactamente ese (probado RED → GREEN). `docs/android.md` dice que el APK androidTest entra en la
+  excepción de JUnit.
+- `7ec91f7` + `48348b2`: flujo `verification-metadata.yml` que regenera
+  `android/gradle/verification-metadata.xml` en un runner limpio de GitHub (Gradle home vacío),
+  lo sube como artefacto y **falla si cambia o desaparece algún sha256 ya anotado** (solo admite
+  añadidos). Se lanza con `workflow_dispatch` (solo funciona cuando el fichero esté en `main`) o
+  con `push` que modifique ese mismo fichero (truco para ejecutarlo desde la rama).
+- `50ef66d` ci(android): single SDK location on runners — el runner trae `ANDROID_SDK_ROOT`
+  apuntando a su SDK propio y AGP se negaba a seguir con dos rutas; ahora
+  `ANDROID_SDK_ROOT = ANDROID_HOME` en los jobs que instalan nuestro SDK.
+- `b680965` fix(android): pin build-script dependency metadata — +11 entradas (los 10 BOM
+  `.module/.pom` del classpath de plugins que faltaban + `kotlinx-coroutines-bom-1.8.0.pom`),
+  0 cambiadas, 0 borradas. Origen: artefacto `15917108115` del re-intento correcto de la
+  ejecución `47482751855`. Comprobado aquí con Gradle home vacío: `./gradlew help` pasa.
+
+Qué pasó (para no repetirlo):
+- La causa del fallo en CI era que esos ficheros estaban en la caché local de Gradle y
+  `--write-verification-metadata` nunca los registró. **Regenerar siempre con Gradle home vacío.**
+- Maven Central devuelve 429 a la IP del entorno de Claude; por eso la regeneración se hace en
+  GitHub. Un init script con espejo de Google fue **rechazado por el sistema de permisos**: no
+  usarlo.
+- Al descargar artefactos de una ejecución con reintentos, elegir el **más reciente por
+  `created_at`** (el primero puede ser del intento fallido).
+
+**Pendiente inmediato:**
+1. Ver el resultado de la ejecución `android` sobre `b680965` (run `47498202363`). Es la primera
+   que pasa de la configuración, así que pueden aparecer fallos nuevos en compilación, pruebas,
+   reproducibilidad o emuladores. Corregir hasta verde:
+   `gh api "repos/Egt17baa/EgtKorin/actions/runs?branch=claude/android-antimalware-app-mzchz4&per_page=5"`
+   y los logs con `gh api repos/Egt17baa/EgtKorin/actions/jobs/<job_id>/logs`. Un fallo pasajero
+   de red se puede reintentar con
+   `gh api -X POST repos/Egt17baa/EgtKorin/actions/runs/<run_id>/rerun-failed-jobs`.
+2. Con CI en verde: **revisión de la Tarea 6** (review-package desde la BASE `9712d0b` hasta HEAD)
+   y rondas de corrección si hace falta; luego `Task 6: complete` en el registro.
+
+Lo que la Tarea 6 incluye (decisiones del coordinador): JDK con `actions/setup-java`, SDK con
+caché, Rust 1.97 + targets + cargo-ndk 4.1.2, `cargo test` de korin-jni con
+`KORIN_REQUIRE_JVM=1`, Gradle completo, alineación 16 KB (`zipalign -c -P 16` + `readelf`),
+wrapper-validation, `KORIN_BIN` explícito en core.yml, diff de `verification-metadata.xml`,
+reintentos de Gradle ante 429, job de compilación reproducible (dos builds limpios con el mismo
+sha256, comprobado en local) y **prueba en emulador** x86_64 en API 26, 37.0 y 37.2 con páginas
+de 16 KB que carga el motor real y exige `Verified` con 5 listas. Acciones fijadas a SHA de
+commit; no se usa `gradle/actions/setup-gradle` (su caché por defecto es propietaria).
+
+Avisos de entorno: `gh` solo admite REST (`gh api`); `gh pr`/GraphQL no funcionan. El SDK
+Android local se instala con `scripts/android-sdk.sh <dir>` en el scratchpad. Con un límite de
+uso de 5 horas, los agentes se cortan: retomarlos con un mensaje cuando se reinicie el límite.
 
 ## 7. Lo que queda por hacer
 
 ### Plan 3
-1. Terminar la Tarea 6 (§6) hasta CI en verde + revisión limpia.
+1. Terminar la Tarea 6 (§6): CI en verde + revisión limpia.
 2. **Tarea 7** — `release.yml`: jobs `build` / `sign` (único con secretos `APK_*`, keystore en
    `$RUNNER_TEMP` con `umask 077`, `apksigner` v2+v3, **puerta de huella** contra la del README,
    borrado del keystore con `if: always()`) / `publish` (sin secretos, release `vX.Y.Z`).
@@ -225,9 +240,8 @@ Requisitos que arrastran, en `docs/superpowers/plans/2026-12-04-pendientes-plan-
 
 1. Clonar y situarse en la rama: `git checkout claude/android-antimalware-app-mzchz4`
    (`git fetch origin claude/android-antimalware-app-mzchz4` si hace falta).
-2. Comprobar que el commit `780bda2` está en la rama. Los cambios sin commit del implementador
-   **solo existen en el contenedor de la sesión original**, así que en la sesión nueva no
-   estarán: rehacer los dos puntos de §6 desde `780bda2`.
+2. Comprobar que el commit `b680965` (o posterior) está en la rama. Todo el trabajo hecho está
+   subido; seguir por el «Pendiente inmediato» de §6.
 3. Recrear el espacio SDD (§5.1) con los ficheros de `docs/superpowers/handoff/sdd-plan-3/`.
 4. Instalar el entorno: `scripts/android-sdk.sh`, Rust 1.97 + targets Android + `cargo-ndk 4.1.2`
    (versiones en `android/sdk-versions.properties`).
