@@ -1,0 +1,61 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-12-04-plan-3-esqueleto-app-android.md
+Spec: docs/superpowers/specs/2026-12-04-egtkorin-v1-design.md. Carry-overs: docs/superpowers/plans/2026-12-04-pendientes-plan-3.md.
+USER 2026-12-04: plan approved ("Te parece bien el plan, sigue"); use user's plugins (ingeniero móvil, abogado, PhD, auditor); ask the user if a new plugin is needed.
+
+## Pre-flight scan
+| Pair / task | Produces vs consumes | Finding |
+|---|---|---|
+| T1→T2,T3,T6 | sdk-versions.properties (ndk, cargoNdk, compileSdk) | consistent; T1 must add `cargoNdk=` key (Step 4 says so) |
+| T2→T3 | JNI names `io.github.egt17baa.egtkorin.core.KorinNative.native*`, KorinException | consistent |
+| T2→T4 | nativeVerifyManifest JSON (ManifestInfo/ListInfo) | ListInfo lists `entries`; manifest schema has no per-list entries field |
+| T3→T4 | KorinNative object; T4 introduces KorinNativeApi | T4 must make KorinNative implement it (no conflict) |
+| T3/T4→T5 | NativeLoader, BundledLists/SnapshotState | consistent |
+| T3→T6 | detekt/ktlint/licensee configured in T3 | consistent |
+| T4→T7 | real snapshot in release build | consistent |
+| T7 self | dry-run fingerprint check | expected fingerprint must differ in dry-run (throwaway key) |
+| T2 self | jvm-test feature needs libjvm | JDK present locally and in CI (setup-java) |
+| T5 self | Robolectric/Roborazzi optional | allowed only if MIT/Apache; else pure tests |
+| Global | "versions latest stable at execution" | implementer records versions + sources |
+- Ruling: ListInfo carries only fields the manifest actually has (per docs/formats.md); drop `entries` if absent — the JNI JSON mirrors the manifest — cost if wrong: one field added later.
+- Ruling: in release.yml dry-run, the expected fingerprint is the throwaway key's (computed in-job); real runs compare against the README constant — keeps the gate testable without real secrets — cost if wrong: none, real path unchanged.
+- Ruling: abogado-digital (propiedad-intelectual-ia skill) confirms every new Gradle/cargo dependency licence inside the task that adds it (T2, T3, T5) — user's plugin rule — cost: small time.
+- Task 1 dispatched (sonnet) BASE 78afc25 -> ab19986395d8bf65b.
+- Task 1 implementer DONE_WITH_CONCERNS 195ed5e (pushed): SDK 36, build-tools 36.0.0, NDK r29, cargo-ndk 4.1.2; held back from API 37/NDK 30 for AGP compat; cmdline-tools sha256 TOFU (Google publishes SHA-1).
+- Task 1 review: spec ❌ (API 36 < latest stable 37; AGP 9.5 supports 37), unpinned platform-tools + 5 Minor. Ruling: fix all; bump to API 37 + latest NDK. Fix round 1 -> ab19986395d8bf65b BASE 195ed5e.
+- Task 1 fix round 1: 6f65325 (pushed): API 37, build-tools 37.0.0, NDK 30.0.16248370.
+- Task 1 re-review 1: Approved (ubuntu-latest run verified in Task 6).
+- Task 1: complete (commits 78afc25..6f65325, review clean).
+- Task 2 dispatched (opus, Doctor Rust + abogado) BASE 6f65325 -> aee813c6f4f3ee78c.
+- Task 2 implementer DONE_WITH_CONCERNS 0ba090a (pushed): jni 0.22.4, 347 tests, jvm 7/7, 16KB align OK. ListInfo omits sources (spec §8.4 needs source/licence in app) -> raise in review.
+- Task 2 review: spec ❌ (ListInfo lacks sources, §8.4) + 6 Minor. Ruling: fix Important + Minors 1,3,4,5,6; Minor 2 (readelf CI check) -> Task 6; R8 keep for KorinException(String) -> Task 3 dispatch note; KORIN_REQUIRE_JVM=1 -> Task 6. Fix round 1 -> aee813c6f4f3ee78c BASE 0ba090a.
+- Task 2 fix round 1: de64b0f (pushed).
+- Task 2 re-review 1: Approved.
+- Task 2: complete (commits 6f65325..de64b0f, review clean; deferred: readelf CI check -> T6, R8 keep KorinException(String) -> T3, KORIN_REQUIRE_JVM=1 -> T6).
+- Task 3 dispatched (sonnet) BASE de64b0f -> a8f1e0d972652a6a7 (incl. R8 keep rules, host .so JVM test).
+- Task 3 implementer DONE_WITH_CONCERNS 84a80ba (pushed). JUnit 4.13.2 EPL-1.0 test-only -> asked USER. Compose BOM 2026.09.00 (newer need compileSdk 37.1). Maven mirror env var optional. wrapper jar unverified.
+- USER 2026-12-04: JUnit (EPL) approved as named exception, test-only, never in APK -> record in spec §5.
+- Task 3 review: spec ❌ (no data-extraction rules) + Important: mirror env var w/o verification, no dependency verification, stale wrapper jar (8.14.3 vs 9.9.3); Minors. Ruling: drop mirror, add verification-metadata, backup xml, regen wrapper, move to latest platform minor + newest BOM, record JUnit exception in spec. Fix round 1 -> a8f1e0d972652a6a7 BASE 84a80ba.
+- Task 3 fix round 1: commits 70fada5, f1082f7 (pushed). Scoped re-review dispatched → task-3-rereview-1.md
+Task 3: complete (commits de64b0f..f1082f7, review clean; 2 Minor parked: verify-signatures off (sha256 only), wrapper retries lines)
+- Task 4: BASE f1082f7, implementer dispatched (sonnet). Ruling: -PlistsSnapshotDir for offline builds via --from; no skip-verification hatch; trackers/multi-key/far-future deferred to later plans — per pendientes list — cost if wrong: small follow-up task.
+- Task 4: implementer DONE_WITH_CONCERNS, commit 98c4f6b (pushed). Review dispatched (opus) → task-4-review.md
+- Task 4 review: spec ❌, Important 1 (readNBytes API 33 vs minSdk 26), Minor 6. Fix round 1 dispatched (resume implementer): I1 + M1 (never-throw hardening), M2 (relative snapshot dir), M3 (stage dirs outside assets).
+Task 4: minor (deferred): M4 --from lstat/copy race (bounded copy) — not exploitable, sha256 catches
+Task 4: minor (deferred): M5 no Kotlin RED recorded in initial commit — accepted, fix round records RED
+Task 4: minor (deferred): M6 python tests build korin-cli implicitly — make explicit KORIN_BIN step in Task 6 CI
+Task 4: fix round 1/5 (4 addressed, 0 open; commits 98c4f6b..c8056f9)
+Task 4: complete (commits f1082f7..c8056f9, review clean; 3 minors deferred)
+- Task 5: BASE c8056f9
+- Task 5: implementer DONE_WITH_CONCERNS, commit b2f5184 (pushed). Review dispatched (sonnet) → task-5-review.md
+- Task 5 review: spec ✅, quality needs fixes. Important 1 (Robolectric android-all outside sha256 verification), 7 Minor. Ruling: resolve android-all via a Gradle configuration (verified) + robolectric.offline=true — keeps supply-chain rule absolute — cost if wrong: one more fix round. Fix round 1 dispatched: I1, M1, M2, M3, M4, M6.
+Task 5: minor (deferred): M5 detekt MagicNumber excluded for all ui/** — acceptable for Compose geometry
+Task 5: minor (deferred): M7 spec §7 header settings entry + "último análisis" — Plans 4/6
+- USER (2026-12-04): "No quiero que el motor falle". Ruling: add to Task 6 an emulator smoke test (API 26 and 37, x86_64) that loads the real libkorin_jni.so and calls nativeVersion + nativeVerifyManifest on the bundled snapshot; add to Task 8 a Doctor Rust fuzz/property pass over korin-jni api (verify_manifest, check_list_file) with no panics/crashes allowed. Engine-unavailable UI stays as last-resort safety net only.
+- Task 5 fix round 1: commit 9712d0b (pushed). android-all sha256 taken from Central-downloaded jars (sha512 matched published); Central 429'd. Ruling: Task 6 CI's clean resolution from Central against verification-metadata is the proof — mismatch would fail CI. Scoped re-review dispatched → task-5-rereview-1.md
+Task 5: fix round 1/5 (6 addressed, 0 open; commits b2f5184..9712d0b)
+Task 5: complete (commits c8056f9..9712d0b, review clean; 2 minors deferred)
+Task 5: minor (deferred): onGlass contrast + MotionTest Settings.Global read untested
+- Task 6: BASE 9712d0b
+- Task 6: implementer dispatched (opus). Included carried items: KORIN_REQUIRE_JVM=1, readelf+zipalign 16KB, wrapper-validation, explicit KORIN_BIN, verification-metadata repro diff, Gradle retry flags, emulator smoke test API 26 + newest x86_64 (user requirement). Controller pushes and watches GitHub run.
+- Task 6: commit 780bda2 pushed; CI run android 47446802382 watching. Fix round 1 sent (x86 ABI gap: abiFilters + CI check every lib/<abi> has libkorin_jni.so). Ruling: JUnit EPL in androidTest APK covered by test-only exception (never published).
+- Task 6 CI run 47446802382: FAIL all android jobs — dependency verification on buildscript 'classpath' (10 BOM .module/.pom from Plugin Portal missing on clean runner). Sent to implementer with clean-GRADLE_USER_HOME repro instruction; changed hashes must be reported before commit.
