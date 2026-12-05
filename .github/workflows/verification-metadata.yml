@@ -9,6 +9,10 @@
 name: verification-metadata
 on:
   workflow_dispatch:
+  # Dispatch only works once this file is on the default branch; a push that changes it runs it on any branch.
+  push:
+    paths:
+      - '.github/workflows/verification-metadata.yml'
 permissions:
   contents: read
 env:
