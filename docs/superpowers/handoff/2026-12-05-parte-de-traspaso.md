@@ -1,4 +1,4 @@
-# Parte de traspaso — EgtKorin (5 de diciembre de 2026, actualizado ~10:00 UTC)
+# Parte de traspaso — EgtKorin (5 de diciembre de 2026, actualizado ~10:40 UTC)
 
 Documento para continuar el trabajo en una **sesión nueva, con otra cuenta**, sin perder nada.
 Léelo entero antes de tocar el repositorio. Todo lo que aquí se cita está en la rama
@@ -91,8 +91,8 @@ Workspace `core/`: crates `korin-core` (biblioteca, `#![forbid(unsafe_code)]`) y
 | 4. Instantánea de listas incluida y verificada (`scripts/fetch_snapshot.py`, `BundledLists`, lectura acotada compatible con API 26) | ✅ | f1082f7..c8056f9 |
 | 5. Tema Aurora + pantalla de inicio (contraste WCAG, Haze ≥ API 31, Robolectric verificado y offline, accesibilidad) | ✅ | c8056f9..9712d0b |
 | 6. CI Android (`.github/workflows/android.yml` + `verification-metadata.yml`) | ✅ CI en verde (run 47498202363) y revisión aprobada | 9712d0b..b680965 |
-| 7. Firma y publicación del APK (`release.yml`) | 🔶 código y revisiones limpias; falta confirmar el ensayo en GitHub de `f87bc0d` (run 47501033777) | e30d9b0, f87bc0d |
-| 8. Revisión de seguridad (auditor + Doctor Rust + fuzzing) | ⏳ pendiente | — |
+| 7. Firma y publicación del APK (`release.yml`) | ✅ revisiones limpias; ensayo en verde (run 47501033777) | fe99f60..f87bc0d |
+| 8. Revisión de seguridad (auditor + Doctor Rust + fuzzing) | 🔶 auditorías en curso (cripto terminada) | — |
 
 Detalle completo, decisiones («Ruling») y hallazgos menores aplazados: `docs/superpowers/handoff/sdd-plan-3/progress.md` (copia del registro).
 
@@ -130,7 +130,7 @@ Scripts de la skill (ruta del plugin en la cuenta original; en otra cuenta, loca
 `subagent-driven-development` del plugin `superpowers`): `scripts/task-brief`,
 `scripts/review-package`, `scripts/sdd-workspace`.
 
-## 6. Estado exacto ahora mismo (Tarea 7)
+## 6. Estado exacto ahora mismo (Tarea 8)
 
 **Todo está commiteado y subido.** Último commit: `f87bc0d`. No hay etiquetas `v*` ni releases de
 APK (solo existe la release `lists-current`).
@@ -176,10 +176,34 @@ Revisión: spec ✅; 1 Important (sdkmanager/«Android CLI» sin fijar y NDK en 
 3 menores corregidos en `f87bc0d`; re-revisión limpia. Ensayo de `e30d9b0` en verde
 (run `47499951964`).
 
-**Pendiente inmediato:**
-1. Confirmar que el ensayo de `f87bc0d` (run `47501033777`) sale en verde, con `sign`/`publish`
-   omitidos y sin releases nuevas. Si sale bien → `Task 7: complete` en el registro.
-2. Empezar la **Tarea 8** (ver §7).
+Ensayo final de `f87bc0d` (run `47501033777`) en verde: `build`, `sign-dry-run` y
+`verify-signed-dry-run` OK; `sign`, `verify-signed` y `publish` omitidos; el job de firma ya no
+usa sdkmanager; sin releases nuevas. **Tarea 7 terminada.**
+
+### Tarea 8 — en curso
+Primera fase: tres auditorías de solo lectura en paralelo, cada una escribe su informe en el
+espacio SDD (`.superpowers/sdd/…/task-8-audit-*.md`, **no está en git**: si la sesión cambia, se
+pierden y hay que repetirlas):
+1. `auditor-android-cripto:revisor-cripto` → **terminada**: 0 Critical, 2 Important, 4 Minor.
+   - Verificación Ed25519 de la app correcta y fail-closed; «Estás protegido» inalcanzable.
+   - **CRY-001 (Important)**: `.github/workflows/lists.yml` firma con `LISTS_SIGNING_KEY` y
+     publica en `lists-current` desde **cualquier rama** lanzada a mano (no mira `github.ref`);
+     `fetchListsSnapshot` mete ese resultado en el APK. Arreglo: comprobar que la ref es `main`
+     antes de firmar/publicar, firmar en un job aparte y (usuario) entorno `lists` restringido a
+     `main` con `LISTS_SIGNING_KEY` dentro.
+   - **CRY-002 (Important)**: secretos `APK_*` a nivel de repositorio (ya pendiente del usuario).
+   - Minor: CRY-003 reglas de extracción vacías no desactivan la transferencia entre
+     dispositivos; CRY-004 snapshot sin fecha mínima/máxima en el build; CRY-005 clave pública como
+     recurso sin comprobación en CI; CRY-006 acciones `@v4` sin fijar a SHA en `lists.yml`.
+2. `auditor-android-cripto:revisor-dependencias` → en curso.
+3. Doctor Rust (`revisar-codigo-rust` + `unsafe-ffi` + `rust-movil`) sobre `korin-jni`, más el
+   diseño del plan de fuzzing/propiedades para `verify_manifest` y `check_list_file` → en curso.
+
+**Pendiente inmediato:** cuando estén los tres informes, un implementador corrige todos los
+Critical/Important (incluido CRY-001 y el fuzzing/propiedades que pidió el usuario, con el Doctor
+Rust para el código Rust), revisión, CI en verde; los menores van a «Para el Plan 4+» en
+`docs/superpowers/plans/2026-12-04-pendientes-plan-3.md`. Commit sugerido:
+`fix: plan 3 security review findings`.
 
 ### Configuración de GitHub que debe hacer el USUARIO (el proxy de Claude no deja escribir ajustes)
 El usuario aprobó («Si hazlo») crear esto, pero la API devolvió 403 desde el entorno de Claude;
@@ -192,8 +216,10 @@ se le dieron instrucciones para hacerlo a mano en *Settings*:
    `emulator (37.0, google_apis)`, `emulator (37.2, google_apis_ps16k)` (**no** `advisories`, que
    solo corre los lunes).
 3. **Entorno `release`**: despliegue solo desde etiquetas `v*`; mover ahí los 4 secretos `APK_*`
-   (el usuario los vuelve a introducir desde Clavero) y borrarlos de los secretos del repositorio
-   (`LISTS_SIGNING_KEY` se queda).
+   (el usuario los vuelve a introducir desde Clavero) y borrarlos de los secretos del repositorio.
+4. **Entorno `lists`** (nuevo, por CRY-001; aún no comunicado como paso a paso al usuario):
+   despliegue solo desde la rama `main`; mover ahí `LISTS_SIGNING_KEY` y borrarlo de los secretos
+   del repositorio. Después, añadir `environment: lists` al job que firma en `lists.yml`.
 **Cuando el usuario confirme:** añadir `environment: release` al job `sign` de `release.yml`
 (commit + revisión) y comprobar los rulesets en modo lectura con
 `gh api repos/Egt17baa/EgtKorin/rulesets` (leer sí funciona; la API de entornos está bloqueada).
@@ -206,7 +232,8 @@ agentes se cortan: retomarlos con un mensaje cuando se reinicie.
 ## 7. Lo que queda por hacer
 
 ### Plan 3
-1. Cerrar la Tarea 7 (§6) y, cuando el usuario configure GitHub, añadir `environment: release`.
+1. Cuando el usuario configure GitHub (§6), añadir `environment: release` en `release.yml` y
+   `environment: lists` en `lists.yml`.
 2. **Tarea 8** — revisión de seguridad:
    - `auditor-android-cripto:revisor-dependencias` sobre el catálogo de Gradle;
    - `revisor-cripto` sobre `KorinNative`, `BundledLists`, el manifiesto y `release.yml`;

@@ -80,3 +80,7 @@ Task 7: minor (deferred): M5 android.yml duplicates 16KB/ABI checks; use scripts
 Plan-wide (from Task 7 review, for Task 8/final wave): sdkmanager in scripts/android-sdk.sh now fetches an unpinned "Android CLI" at runtime with telemetry in ALL jobs — breaks pinned-toolchain assumption; evaluate pinning/opting out (--no-metrics) or direct pinned zips.
 - Task 7 re-review 1: I1, M1, M3, M4 ADDRESSED; 0 new C/I. Waiting on release dry-run for f87bc0d.
 - USER approved rulesets+environment; API 403 (proxy blocks settings writes). Manual steps given to user. Pending: add environment: release to sign job when user confirms.
+Task 7: fix round 1/5 (4 addressed, 0 open; commits e30d9b0..f87bc0d); dry-run run 47501033777 green (sign/publish/verify-signed skipped, no sdkmanager in signing job, no release created)
+Task 7: complete (commits fe99f60..f87bc0d, review clean; M2 needs user, M5 deferred)
+- Task 8: BASE 9693f72. Step 1-2 audits dispatched in parallel (read-only): revisor-dependencias, revisor-cripto, Doctor Rust review of korin-jni.
+- Task 8 crypto audit: 0C/2I/4M. CRY-001 lists.yml signs+publishes with LISTS_SIGNING_KEY from any ref on workflow_dispatch (fix: ref check main + env restricted to main + separate signing job). CRY-002 APK_* repo-level secrets (user pending). Minors CRY-003..006.
