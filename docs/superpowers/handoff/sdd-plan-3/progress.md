@@ -61,3 +61,22 @@ Task 5: minor (deferred): onGlass contrast + MotionTest Settings.Global read unt
 - Task 6 CI run 47446802382: FAIL all android jobs — dependency verification on buildscript 'classpath' (10 BOM .module/.pom from Plugin Portal missing on clean runner). Sent to implementer with clean-GRADLE_USER_HOME repro instruction; changed hashes must be reported before commit.
 - Task 6 fix round 1: x86 fix 493d12f pushed (RED/GREEN). Metadata regen BLOCKED locally (Central 429 for sandbox IP; mirror init script refused by permission check — not overridden). Ruling: option (a) — manual workflow_dispatch job regenerates metadata on clean GitHub runner, uploads artifact; implementer verifies only additions before commit.
 - Task 6 fix rounds 2-4: 7ec91f7 (manual regen workflow), 48348b2 (push trigger), 50ef66d (single SDK location), b680965 (metadata +11 entries from clean-runner artifact 15917108115; 0 changed/removed). All pushed; watching android CI on b680965.
+- Task 6: android CI run 47498202363 on b680965 ALL GREEN (build, reproducible, emulators 26/37.0/37.2-16k). Review dispatched (opus).
+- Task 6 review: spec ✅, Approved, 0C/0I/6 Minor, 2 ⚠️.
+Task 6: minor (deferred, PRIORITY final wave — user requirement): M5 assert guest PAGE_SIZE==16384 in ps16k emulator leg (also resolves ⚠️); pin system image revisions or note them
+Task 6: minor (deferred): M1 metadata-repro step only meaningful on Gradle cache miss — fix comment or force cold resolution
+Task 6: minor (deferred): M2 verification-metadata.yml pins() ignores also-trust entries
+Task 6: minor (deferred): M3 expected ABI list duplicated (single EXPECTED_ABIS env)
+Task 6: minor (deferred): M4 wrapper validation only in build job (add to reproducible/emulator or needs: build)
+Task 6: minor (deferred): M6 docs/android.md duplicated JUnit sentence, long line
+Task 6: ⚠️ cross-machine reproducibility (local 3b19e67b vs CI f5286528, different commits) — not verified; F-Droid reproducibility check belongs to Plan 6
+Task 6: complete (commits 9712d0b..b680965, review clean; 6 minors deferred)
+- Task 7: BASE fe99f60
+- Task 7: implementer dispatched (opus). Ruling: push trigger paths-filtered to release.yml forces dry-run (dispatch needs default branch); dry-run path never references APK_* secrets; fingerprint gate as testable script.
+- Task 7: e30d9b0 pushed; release dry-run run 47499951964 green (build, sign-dry-run ok; sign/publish skipped; no release created). Review dispatched (opus).
+- Task 7 review: spec ✅, not approved: Important 1 (sign job runs sdkmanager → unpinned "Android CLI" runtime download + telemetry + NDK). Fix round 1 dispatched: I1 (build-tools zip pinned sha256 only; verify-signed secret-less job), M1 (hard-coded fingerprint constant + README assert), M3 (tag→github.sha check), M4 (fingerprint from gate output).
+Task 7: minor (deferred, NEEDS USER): M2 move APK_* secrets to GitHub Environment "release" restricted to v* tags (repo settings) then add environment: release to sign job
+Task 7: minor (deferred): M5 android.yml duplicates 16KB/ABI checks; use scripts/check_apk_native.sh
+Plan-wide (from Task 7 review, for Task 8/final wave): sdkmanager in scripts/android-sdk.sh now fetches an unpinned "Android CLI" at runtime with telemetry in ALL jobs — breaks pinned-toolchain assumption; evaluate pinning/opting out (--no-metrics) or direct pinned zips.
+- Task 7 re-review 1: I1, M1, M3, M4 ADDRESSED; 0 new C/I. Waiting on release dry-run for f87bc0d.
+- USER approved rulesets+environment; API 403 (proxy blocks settings writes). Manual steps given to user. Pending: add environment: release to sign job when user confirms.
