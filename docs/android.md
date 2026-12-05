@@ -163,6 +163,45 @@ adb shell am instrument -w io.github.egt17baa.egtkorin.test/androidx.test.runner
 Los dos APK deben compilarse en la misma máquina: van firmados con su clave de depuración, y la
 instrumentación exige que coincida.
 
+## Publicar
+
+La firma y la publicación de la APK las hace [`.github/workflows/release.yml`](../.github/workflows/release.yml);
+la clave y sus secretos se describen en [docs/claves.md](claves.md#2-clave-de-firma-de-la-apk).
+
+**Publicar una versión:** cree y suba una etiqueta `vX.Y.Z` (`git tag v1.2.3 && git push origin v1.2.3`).
+La etiqueta debe cumplir `^v[0-9]+\.[0-9]+\.[0-9]+$`, sin ceros a la izquierda y con `minor` y `patch` ≤ 99
+(`scripts/release_version.py`); si no, el flujo falla. De ella salen `versionName` (la etiqueta sin la `v`) y
+`versionCode` (`major*10000 + minor*100 + patch`), que se pasan a Gradle con `-Pegtkorin.versionName` y
+`-Pegtkorin.versionCode`; sin ellas, una compilación local usa `0.0.0-dev` y `1`. Conviene proteger las
+etiquetas `v*` con una regla del repositorio (**Settings → Rules → Rulesets**) para que solo la persona
+propietaria pueda crearlas.
+
+Jobs (sin cachés: la compilación de una versión no restaura nada que haya escrito otra ejecución):
+
+- **build** (`contents: read`): decide el modo y la versión, compila `:app:assembleRelease` sin firmar con la
+  instantánea real de listas (verificada por `fetchListsSnapshot`) y sube la APK sin firmar como artefacto.
+- **sign** (`contents: read`; el **único** job con los secretos `APK_*`, y solo en modo publicación): escribe el
+  keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1 desactivado,
+  innecesario con minSdk 26) pasando las contraseñas por variables de entorno (`--ks-pass env:...`), borra el
+  keystore en un paso con `if: always()` y comprueba con `scripts/check_apk_cert.py` (sobre
+  `apksigner verify --verbose --print-certs`) que hay un único firmante, v2 y v3 presentes, ni v1 (tampoco
+  entradas `META-INF/*.SF|RSA|...`, que `apksigner` no comprueba con minSdk ≥ 24) ni v3.1, y que la huella
+  SHA-256 del certificado es la del README; si no, falla. Repite en la APK firmada las comprobaciones de 16 KB y
+  de ABI de la CI (`scripts/check_apk_native.sh`) y sube `EgtKorin-X.Y.Z.apk` y su `.sha256`.
+- **publish** (`contents: write`, sin secretos): crea la release `vX.Y.Z` (no prerelease; `gh release create`
+  falla si ya existe, así que nunca reemplaza una publicada) con la APK, el `.sha256` y el texto
+  «Huella del certificado: …».
+
+**Ensayo (dry run), sin publicar nada:** **Actions → release → Run workflow** con `dry_run` marcado (es el valor
+por defecto). Como `workflow_dispatch` solo existe para flujos de la rama por defecto, cada *push* a una rama que
+cambie `release.yml` lanza también un ensayo. En el ensayo no se ejecutan ni `sign` ni `publish` y no se
+referencia ningún secreto: el job **sign-dry-run** crea con `keytool` un keystore desechable, firma con él, exige
+que la comprobación acepte la huella de esa clave (calculada en el propio job) y que **rechace** la del README.
+`dry_run` desmarcado solo se acepta lanzando el flujo sobre una etiqueta `v*`; sobre una rama, falla.
+
+Verificar una APK descargada: `sha256sum -c EgtKorin-X.Y.Z.apk.sha256` y
+`apksigner verify --print-certs EgtKorin-X.Y.Z.apk` (la huella debe ser la del README).
+
 ## CI (`.github/workflows/android.yml`)
 
 En cada `push` y `pull_request`, con `GRADLE_OPTS` que reintenta 7 veces con espera creciente las descargas que
@@ -199,6 +238,7 @@ Acciones de terceros, todas fijadas a un commit (herramientas de CI: no se enlaz
 | `actions/setup-java` | v6.3.0 | `d1374f8ac74474200d16ef8ecee22c7ae7a51880` | MIT |
 | `actions/cache` | v6.1.0 | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | MIT |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | MIT |
+| `actions/download-artifact` (solo `release.yml`) | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | MIT |
 | `gradle/actions/wrapper-validation` | v6.4.1 | `8da46b539cd8fe6ab27ca75128919a18d757604c` | MIT |
 | `reactivecircus/android-emulator-runner` | v2.38.0 | `a421e43855164a8197daf9d8d40fe71c6996bb0d` | Apache-2.0 |
 

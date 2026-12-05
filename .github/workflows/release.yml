@@ -1,0 +1,366 @@
+# SPDX-License-Identifier: Apache-2.0
+# Signed APK release. Builds the unsigned release APK, signs it with apksigner (v2 + v3, no v1),
+# checks the certificate fingerprint against the README and publishes a GitHub release vX.Y.Z.
+#
+# Modes (decided by the `build` job, output `mode`):
+# - release: a pushed tag v*, or a manual run with dry_run=false started on a v* tag. Only then do
+#   `sign` (the ONLY job that references the APK_* secrets) and `publish` (write token, no
+#   secrets) run.
+# - dry-run: a manual run with dry_run=true (the default), and every branch push that changes this
+#   file. workflow_dispatch only exists for workflows on the default branch, so the paths-filtered
+#   push is what lets this workflow be exercised from a branch; a push to a branch is ALWAYS a
+#   dry run. The dry run never references APK_* secrets: `sign-dry-run` signs with a throwaway
+#   keystore created by keytool in the job, accepts only that key's own fingerprint (computed in
+#   the job) and checks that the README fingerprint is rejected. Nothing is published.
+#
+# No caches: the release build restores nothing a branch run may have written (actions/cache,
+# setup-java's Gradle cache). Every third-party action is pinned to a full commit SHA (tag in the
+# comment); the jobs that hold the keystore run no third-party action except actions/upload- and
+# download-artifact.
+name: release
+on:
+  push:
+    # Branch pushes only when this file changes (paths are not evaluated for tag pushes).
+    branches: ['**']
+    tags: ['v*']
+    paths: ['.github/workflows/release.yml']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Sign with a throwaway key and do not publish'
+        type: boolean
+        default: true
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+permissions: {}
+env:
+  # Retries with backoff for transient 429/5xx from Maven Central and Google Maven.
+  GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500
+  RUST_VERSION: "1.97"
+jobs:
+  # Unsigned assembleRelease with the real, verified lists snapshot (default Gradle path).
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version_name: ${{ steps.plan.outputs.version_name }}
+      version_code: ${{ steps.plan.outputs.version_code }}
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      # A tag must be vX.Y.Z (minor and patch <= 99, scripts/release_version.py) or the run fails.
+      # Branch runs keep the Gradle defaults (0.0.0-dev, 1).
+      - name: plan (mode and version)
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            push) if [ "$REF_TYPE" = tag ]; then mode=release; else mode=dry-run; fi ;;
+            workflow_dispatch)
+              case "$INPUT_DRY_RUN" in
+                true) mode=dry-run ;;
+                false)
+                  mode=release
+                  if [ "$REF_TYPE" != tag ]; then
+                    echo "::error::dry_run=false only on a v* tag (choose the tag in 'Use workflow from')"
+                    exit 1
+                  fi
+                  ;;
+                *) echo "::error::unexpected dry_run input"; exit 1 ;;
+              esac
+              ;;
+            *) echo "::error::unexpected event $EVENT"; exit 1 ;;
+          esac
+          if [ "$REF_TYPE" = tag ]; then
+            version="$(python3 scripts/release_version.py "$REF_NAME")"
+          else
+            version="$(printf 'version_name=0.0.0-dev\nversion_code=')"
+          fi
+          printf 'mode=%s\n%s\n' "$mode" "$version" >> "$GITHUB_OUTPUT"
+          echo "mode: $mode"
+      - name: validate gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Android SDK and NDK (pinned)
+        run: |
+          set -euo pipefail
+          scripts/android-sdk.sh "$HOME/android-sdk"
+          # The runner image presets ANDROID_SDK_ROOT to its own SDK; AGP refuses two different SDK paths in
+          # the environment, so both variables name the pinned SDK.
+          {
+            echo "ANDROID_HOME=$HOME/android-sdk"
+            echo "ANDROID_SDK_ROOT=$HOME/android-sdk"
+            echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
+          } >> "$GITHUB_ENV"
+      - name: Rust and cargo-ndk
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update \
+            --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cargo "+$RUST_VERSION" install cargo-ndk --locked \
+            --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
+      # Unsigned (signing happens outside Gradle), R8, real lists snapshot verified by fetchListsSnapshot.
+      - name: assembleRelease (unsigned)
+        env:
+          VERSION_NAME: ${{ steps.plan.outputs.version_name }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          version=()
+          if [ -n "$VERSION_CODE" ]; then
+            version=(-Pegtkorin.versionName="$VERSION_NAME" -Pegtkorin.versionCode="$VERSION_CODE")
+          fi
+          cd android && ./gradlew --no-daemon :app:assembleRelease "${version[@]}"
+          sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: upload unsigned APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-release-unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  # The ONLY job with the APK_* secrets, and it runs only in release mode. The keystore exists in
+  # $RUNNER_TEMP (umask 077) only between the two steps that write and delete it; passwords reach
+  # apksigner through the environment (--ks-pass env:...), never on a command line.
+  sign:
+    needs: build
+    if: needs.build.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      fingerprint: ${{ steps.gate.outputs.fingerprint }}
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      # The runner's preinstalled Temurin 21 (no setup action in this job) runs sdkmanager and apksigner.
+      - name: JDK 21 and Android SDK (pinned)
+        run: |
+          set -euo pipefail
+          test -x "${JAVA_HOME_21_X64:?no JDK 21 on the runner}/bin/java"
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          scripts/android-sdk.sh "$HOME/android-sdk"
+          bt="$HOME/android-sdk/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)"
+          {
+            echo "JAVA_HOME=$JAVA_HOME_21_X64"
+            echo "ANDROID_HOME=$HOME/android-sdk"
+            echo "ANDROID_SDK_ROOT=$HOME/android-sdk"
+            echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
+            echo "APKSIGNER=$bt/apksigner"
+          } >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+      - name: download unsigned APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-release-unsigned
+          path: ${{ runner.temp }}/unsigned
+      # The expected fingerprint is the one published in the README (the only colon-separated
+      # SHA-256 there); exactly one must be found.
+      - name: expected fingerprint (README)
+        run: |
+          set -euo pipefail
+          fps="$(grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' README.md || true)"
+          [ "$(grep -c . <<<"$fps")" = 1 ] || { echo "::error::README.md must hold exactly one APK certificate SHA-256"; exit 1; }
+          echo "EXPECTED_FP=$fps" >> "$GITHUB_ENV"
+          echo "expected: $fps"
+      - name: write keystore
+        env:
+          APK_KEYSTORE: ${{ secrets.APK_KEYSTORE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          # Strip all whitespace (a pasted secret may carry spaces or CR/LF); never echoed.
+          printf '%s' "${APK_KEYSTORE//[$' \t\r\n']/}" | base64 -d > "$RUNNER_TEMP/release.p12"
+          [ -s "$RUNNER_TEMP/release.p12" ] || { echo "::error::APK_KEYSTORE is empty or not base64"; exit 1; }
+      - name: sign (v2 + v3, no v1)
+        env:
+          KS_PASS: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.APK_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/signed"
+          "$APKSIGNER" sign --ks "$RUNNER_TEMP/release.p12" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk" "$RUNNER_TEMP/unsigned/app-release-unsigned.apk"
+      - name: delete keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+      # Fails unless the certificate SHA-256 equals the README fingerprint, v2 and v3 are present
+      # and v1 is absent.
+      - name: fingerprint gate
+        id: gate
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          apk="EgtKorin-$VERSION_NAME.apk"
+          python3 scripts/check_apk_cert.py --apksigner "$APKSIGNER" --expected "$EXPECTED_FP" "$RUNNER_TEMP/signed/$apk"
+          echo "fingerprint=$EXPECTED_FP" >> "$GITHUB_OUTPUT"
+      - name: 16 KB alignment and ABIs (signed APK)
+        run: scripts/check_apk_native.sh "$RUNNER_TEMP"/signed/*.apk
+      - name: sha256
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/signed"
+          for f in *.apk; do sha256sum "$f" > "$f.sha256"; cat "$f.sha256"; done
+      - name: upload signed APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-release-signed
+          path: ${{ runner.temp }}/signed/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Dry run: the same signing and checks with a keystore created here and thrown away. References
+  # no secret. The gate must accept the throwaway fingerprint and reject the README one.
+  sign-dry-run:
+    needs: build
+    if: needs.build.outputs.mode == 'dry-run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: JDK 21 and Android SDK (pinned)
+        run: |
+          set -euo pipefail
+          test -x "${JAVA_HOME_21_X64:?no JDK 21 on the runner}/bin/java"
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          scripts/android-sdk.sh "$HOME/android-sdk"
+          bt="$HOME/android-sdk/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)"
+          {
+            echo "JAVA_HOME=$JAVA_HOME_21_X64"
+            echo "ANDROID_HOME=$HOME/android-sdk"
+            echo "ANDROID_SDK_ROOT=$HOME/android-sdk"
+            echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
+            echo "APKSIGNER=$bt/apksigner"
+          } >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+      - name: download unsigned APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-release-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: README fingerprint (must be rejected)
+        run: |
+          set -euo pipefail
+          fps="$(grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' README.md || true)"
+          [ "$(grep -c . <<<"$fps")" = 1 ] || { echo "::error::README.md must hold exactly one APK certificate SHA-256"; exit 1; }
+          echo "README_FP=$fps" >> "$GITHUB_ENV"
+      - name: throwaway keystore, sign, fingerprint gate
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KS_PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::$KS_PASS"
+          export KS_PASS
+          ks="$RUNNER_TEMP/throwaway.p12"
+          keytool -genkeypair -keystore "$ks" -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 1 \
+            -alias throwaway -dname "CN=EgtKorin dry run (throwaway)" -storepass:env KS_PASS -keypass:env KS_PASS
+          keytool -exportcert -keystore "$ks" -alias throwaway -storepass:env KS_PASS -file "$RUNNER_TEMP/throwaway.der"
+          [ -s "$RUNNER_TEMP/throwaway.der" ] || { echo "::error::no throwaway certificate"; exit 1; }
+          throwaway_fp="$(sha256sum "$RUNNER_TEMP/throwaway.der" | cut -d' ' -f1)"
+          echo "throwaway certificate SHA-256: $throwaway_fp"
+          mkdir -p "$RUNNER_TEMP/signed"
+          apk="$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk"
+          "$APKSIGNER" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias throwaway \
+            --ks-pass env:KS_PASS --key-pass env:KS_PASS \
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+            --out "$apk" "$RUNNER_TEMP/unsigned/app-release-unsigned.apk"
+          python3 scripts/check_apk_cert.py --apksigner "$APKSIGNER" --expected "$throwaway_fp" "$apk"
+          if python3 scripts/check_apk_cert.py --apksigner "$APKSIGNER" --expected "$README_FP" "$apk"; then
+            echo "::error::the fingerprint gate accepted a throwaway key as the README certificate"
+            exit 1
+          fi
+          echo "ok: the gate rejects the throwaway key against the README fingerprint"
+      - name: delete throwaway keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/throwaway.p12" "$RUNNER_TEMP/throwaway.der"
+      - name: 16 KB alignment and ABIs (signed APK)
+        run: scripts/check_apk_native.sh "$RUNNER_TEMP"/signed/*.apk
+      - name: summary
+        if: always()
+        run: |
+          echo "### release (dry run): signed with a throwaway key; nothing published (job status ${{ job.status }})" >> "$GITHUB_STEP_SUMMARY"
+
+  # The only job with a write token. It receives no secret and only runs in release mode.
+  publish:
+    needs: [build, sign]
+    if: needs.build.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: download signed APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-release-signed
+          path: ${{ runner.temp }}/signed
+      # gh release create fails if the release exists: a published release is never replaced.
+      - name: create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          FINGERPRINT: ${{ needs.sign.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/signed"
+          APK="EgtKorin-$VERSION_NAME.apk"
+          [ "$TAG" = "v$VERSION_NAME" ] && [ -n "$FINGERPRINT" ] || { echo "::error::tag, version or fingerprint mismatch"; exit 1; }
+          sha256sum -c "$APK.sha256"
+          notes="$(printf 'EgtKorin %s\n\nHuella del certificado: %s\n\nSHA-256 de la APK: %s\n' \
+            "$VERSION_NAME" "$FINGERPRINT" "$(cut -d' ' -f1 "$APK.sha256")")"
+          gh release create "$TAG" --repo "$REPO" --verify-tag --title "EgtKorin $VERSION_NAME" \
+            --notes "$notes" "$APK" "$APK.sha256"

@@ -33,6 +33,16 @@ val abis: List<String> =
         .filter(String::isNotEmpty)
         .also { check(it.isNotEmpty()) { "egtkorin.abis lists no ABI" } } // empty abiFilters would mean "all ABIs"
 
+// Release version, from the tag in .github/workflows/release.yml (scripts/release_version.py); local builds
+// get the defaults. versionCode = major*10000 + minor*100 + patch.
+val appVersionName: String = providers.gradleProperty("egtkorin.versionName").orElse("0.0.0-dev").get()
+val appVersionCode: Int =
+    providers.gradleProperty("egtkorin.versionCode").orElse("1").get().let { raw ->
+        val code = raw.toIntOrNull()
+        check(code != null && code in 1..2_100_000_000) { "egtkorin.versionCode is not in 1..2100000000: $raw" }
+        code
+    }
+
 val generatedJniLibs: Provider<Directory> = layout.buildDirectory.dir("generated/jniLibs")
 
 android {
@@ -45,8 +55,8 @@ android {
         applicationId = "io.github.egt17baa.egtkorin"
         minSdk = sdkVersion("minSdk").toInt()
         targetSdk = sdkVersion("targetSdk").toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         // Instrumented smoke test (src/androidTest): loads the real engine on an emulator in CI.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }

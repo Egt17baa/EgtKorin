@@ -17,8 +17,10 @@ Reglas comunes:
 - Nada de esto se pega en incidencias, mensajes de commit, capturas de pantalla ni chats. Un secreto
   que haya salido de su sitio se considera comprometido (véanse las secciones de compromiso).
 - Los secretos de Actions **no están disponibles en pull requests desde forks**: es una protección de
-  GitHub y no debe desactivarse. El flujo de firma de la APK (Plan 3) solo se ejecutará en *tags* del
-  propio repositorio, nunca en PR.
+  GitHub y no debe desactivarse. El flujo de firma de la APK
+  ([`release.yml`](../.github/workflows/release.yml), véase [docs/android.md](android.md#publicar))
+  solo usa los secretos `APK_*` en *tags* `v*` del propio repositorio (o en una ejecución manual
+  sobre una de esas etiquetas con `dry_run` desactivado), nunca en PR ni en ramas.
 - Copias de respaldo: dos, en medios distintos y fuera de línea (p. ej. dos memorias USB guardadas en
   sitios diferentes), cifradas (con el gestor de contraseñas, `age` o `gpg`) y con la contraseña
   guardada aparte. Compruebe una vez al año que se pueden leer.
@@ -299,6 +301,10 @@ equipo.
   sitios distintos. **Perder esta clave impide actualizar la app**: Android rechaza una actualización
   firmada con otra clave y los usuarios tendrían que desinstalar (perdiendo sus datos).
 - Borre el keystore del equipo de trabajo tras las copias.
+- El flujo [`release.yml`](../.github/workflows/release.yml) firma cada versión con los secretos
+  `APK_*` y **falla si la huella de la APK firmada no es la del README**; por eso el README debe
+  contener exactamente una huella SHA-256 con el formato `AB:CD:…`. Cómo publicar:
+  [docs/android.md](android.md#publicar).
 
 ### 2.4 Rotación
 
@@ -330,7 +336,9 @@ Limitaciones que debe conocer:
   tenga la clave robada puede firmar una APK maliciosa con ella y esos usuarios la verían como una
   actualización legítima hasta que pasen a la APK con el lineage. Rotar es útil para sustituir una
   clave antes de que caduque o ante sospecha leve, no para neutralizar una fuga.
-- Tras rotar, publique en el README **las dos huellas**, la antigua y la nueva.
+- Tras rotar, publique en el README **las dos huellas**, la antigua y la nueva. Antes, adapte
+  `release.yml` y `scripts/check_apk_cert.py`: hoy exigen un único firmante, una sola huella en el
+  README y rechazan el bloque v3.1, así que una APK con lineage no pasaría la comprobación.
 
 ### 2.5 Compromiso de la clave
 
