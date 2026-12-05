@@ -302,8 +302,9 @@ equipo.
   firmada con otra clave y los usuarios tendrían que desinstalar (perdiendo sus datos).
 - Borre el keystore del equipo de trabajo tras las copias.
 - El flujo [`release.yml`](../.github/workflows/release.yml) firma cada versión con los secretos
-  `APK_*` y **falla si la huella de la APK firmada no es la del README**; por eso el README debe
-  contener exactamente una huella SHA-256 con el formato `AB:CD:…`. Cómo publicar:
+  `APK_*` y **falla si la huella de la APK firmada no es la del certificado de publicación**, fijada
+  como constante en `scripts/check_apk_cert.py` (`RELEASE_CERT_SHA256`), o si el README no publica esa
+  misma huella con el formato `AB:CD:…`. Cambiar la huella del README no cambia la comprobación. Cómo publicar:
   [docs/android.md](android.md#publicar).
 
 ### 2.4 Rotación
@@ -337,8 +338,8 @@ Limitaciones que debe conocer:
   actualización legítima hasta que pasen a la APK con el lineage. Rotar es útil para sustituir una
   clave antes de que caduque o ante sospecha leve, no para neutralizar una fuga.
 - Tras rotar, publique en el README **las dos huellas**, la antigua y la nueva. Antes, adapte
-  `release.yml` y `scripts/check_apk_cert.py`: hoy exigen un único firmante, una sola huella en el
-  README y rechazan el bloque v3.1, así que una APK con lineage no pasaría la comprobación.
+  `release.yml` y `scripts/check_apk_cert.py`: hoy exigen un único firmante con la huella
+  `RELEASE_CERT_SHA256` y rechazan el bloque v3.1, así que una APK con lineage no pasaría la comprobación.
 
 ### 2.5 Compromiso de la clave
 

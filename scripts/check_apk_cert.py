@@ -7,7 +7,10 @@ with the v2 and v3 schemes, not with v1 (minSdk 26 does not need it) nor v3.1 (n
 yet), has exactly one signer, and every certificate SHA-256 digest printed equals --expected.
 apksigner neither verifies nor reports a v1 signature on a minSdk >= 24 APK, so v1 absence is also
 checked on the zip itself: no META-INF/MANIFEST.MF and no META-INF/*.SF|RSA|DSA|EC.
---expected accepts any case, with or without colons (the README writes AB:CD:...).
+--expected defaults to RELEASE_CERT_SHA256, the release certificate hard-coded here (a key rotation
+needs an explicit change to this file); it accepts any case, with or without colons.
+--require-in-readme FILE also fails unless FILE publishes the expected fingerprint as AB:CD:...
+--fingerprint-out FILE receives, on success only, the measured certificate SHA-256 (AB:CD:... form).
 Exit 0 on success, 1 on any failure (reasons on stderr). Standard library only.
 """
 import argparse
@@ -16,6 +19,8 @@ import subprocess
 import sys
 import zipfile
 
+# SHA-256 of the release certificate (CN=Egt17baa), the one published in README.md.
+RELEASE_CERT_SHA256 = "7F:AA:6B:25:F8:36:BF:FA:EE:64:E3:01:83:97:68:7C:83:67:76:1B:DB:9C:10:88:A5:0F:CB:06:DE:60:A5:58"
 HEX64 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 # Certificate digest lines: "Signer #1 certificate SHA-256 digest: ..." and
 # "V3.0 Signer: certificate SHA-256 digest: ..." ("public key SHA-256 digest" is a different line).
@@ -34,6 +39,23 @@ def normalise(fingerprint):
     return fp
 
 
+def colon_form(fingerprint):
+    """AB:CD:... form of a SHA-256 fingerprint (the form keytool and the README use)."""
+    fp = normalise(fingerprint).upper()
+    return ":".join(fp[i:i + 2] for i in range(0, 64, 2))
+
+
+def readme_has(text, fingerprint):
+    """True if text holds the fingerprint in AB:CD:... form, not as part of a longer colon/hex run."""
+    pattern = r"(?<![0-9A-Fa-f:])%s(?![0-9A-Fa-f:])" % re.escape(colon_form(fingerprint))
+    return re.search(pattern, text) is not None
+
+
+def cert_digests(text):
+    """Certificate SHA-256 digests printed by apksigner (lowercase, in order)."""
+    return [m.group(1).lower() for m in (CERT_RE.match(line.strip()) for line in text.splitlines()) if m]
+
+
 def jar_signature_entries(names):
     """Zip entry names that belong to a v1 (JAR) signature."""
     return [n for n in names if JAR_SIG_RE.match(n)]
@@ -49,7 +71,7 @@ def check(text, expected):
     errors = []
     if not lines or lines[0] != "Verifies":
         errors.append("apksigner does not report 'Verifies'")
-    schemes, signers, certs = {}, None, []
+    schemes, signers, certs = {}, None, cert_digests(text)
     for line in lines:
         m = SCHEME_RE.match(line)
         if m:
@@ -57,9 +79,6 @@ def check(text, expected):
         m = SIGNERS_RE.match(line)
         if m:
             signers = int(m.group(1))
-        m = CERT_RE.match(line)
-        if m:
-            certs.append(m.group(1).lower())
     for scheme, value in REQUIRED.items():
         got = schemes.get(scheme)
         if got != value:
@@ -77,7 +96,10 @@ def check(text, expected):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--apksigner", required=True, help="path to the pinned build-tools apksigner")
-    ap.add_argument("--expected", required=True, help="expected certificate SHA-256 fingerprint")
+    ap.add_argument("--expected", default=RELEASE_CERT_SHA256,
+                    help="expected certificate SHA-256 (default: the release certificate)")
+    ap.add_argument("--require-in-readme", metavar="FILE", help="fail unless FILE publishes the expected fingerprint")
+    ap.add_argument("--fingerprint-out", metavar="FILE", help="write the measured fingerprint here on success")
     ap.add_argument("apk")
     args = ap.parse_args(argv)
     r = subprocess.run([args.apksigner, "verify", "--verbose", "--print-certs", args.apk],
@@ -93,11 +115,22 @@ def main(argv=None):
         v1, errors = [], errors + ["cannot read the APK as a zip: %s" % e]
     if v1:
         errors.append("v1 (JAR) signature entries present: %s" % ", ".join(v1))
+    if args.require_in_readme:
+        try:
+            with open(args.require_in_readme, encoding="utf-8") as f:
+                if not readme_has(f.read(), args.expected):
+                    errors.append("%s does not publish the expected fingerprint" % args.require_in_readme)
+        except (OSError, ValueError) as e:
+            errors.append("cannot check the README: %s" % e)
     if errors:
         for e in errors:
             print("error: %s" % e, file=sys.stderr)
         return 1
-    print("ok %s: v2+v3, no v1, one signer, certificate SHA-256 %s" % (args.apk, normalise(args.expected)))
+    measured = colon_form(cert_digests(r.stdout)[0])
+    if args.fingerprint_out:
+        with open(args.fingerprint_out, "w", encoding="ascii") as f:
+            f.write(measured + "\n")
+    print("ok %s: v2+v3, no v1, one signer, certificate SHA-256 %s" % (args.apk, measured))
     return 0
 
 

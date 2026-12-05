@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_apk_cert as cc  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent / "check_apk_cert.py"
+REPO_README = Path(__file__).resolve().parent.parent / "README.md"
 DIGEST = "99e9e61d84a94b372883e28cf84b2c85b52ac800bb833cd603b5dd822f4ceb0a"
 README_FP = "7F:AA:6B:25:F8:36:BF:FA:EE:64:E3:01:83:97:68:7C:83:67:76:1B:DB:9C:10:88:A5:0F:CB:06:DE:60:A5:58"
 
@@ -43,6 +44,24 @@ def output(v1="false", v2="true", v3="true", v31="false", signers=1, digests=(DI
 
 def colon_upper(hexdigest):
     return ":".join(hexdigest[i:i + 2] for i in range(0, 64, 2)).upper()
+
+
+class ReleaseConstant(unittest.TestCase):
+    """The gate's default is the release certificate, hard-coded; the README must publish the same value."""
+
+    def test_default_is_the_release_certificate(self):
+        self.assertEqual(cc.RELEASE_CERT_SHA256, README_FP)
+
+    def test_repository_readme_publishes_it(self):
+        self.assertTrue(cc.readme_has(REPO_README.read_text(encoding="utf-8"), cc.RELEASE_CERT_SHA256))
+
+    def test_readme_has(self):
+        self.assertTrue(cc.readme_has("Huella:\n`%s`\n" % README_FP, README_FP))
+        self.assertTrue(cc.readme_has("`%s`" % README_FP, README_FP.lower().replace(":", "")))
+        self.assertFalse(cc.readme_has("Huella:\n`%s`\n" % colon_upper(DIGEST), README_FP))
+        self.assertFalse(cc.readme_has("", README_FP))
+        # A substring of a longer hex run is not the fingerprint.
+        self.assertFalse(cc.readme_has("`%s:00`" % README_FP, README_FP))
 
 
 class Normalise(unittest.TestCase):
@@ -138,11 +157,42 @@ class Cli(unittest.TestCase):
             for name in ["AndroidManifest.xml", "classes.dex", "META-INF/androidx.core_core.version"] + extra:
                 z.writestr(name, b"x")
 
-    def run_cli(self, expected, text, rc=0):
+    def run_cli(self, expected, text, rc=0, extra=()):
         self.out.write_text(text)
         env = dict(os.environ, FAKE_RC=str(rc))
-        return subprocess.run([sys.executable, str(SCRIPT), "--apksigner", str(self.fake), "--expected", expected,
-                               str(self.apk)], capture_output=True, text=True, env=env)
+        exp = [] if expected is None else ["--expected", expected]
+        return subprocess.run([sys.executable, str(SCRIPT), "--apksigner", str(self.fake)] + exp + list(extra)
+                              + [str(self.apk)], capture_output=True, text=True, env=env)
+
+    def test_default_expected_is_the_release_certificate(self):
+        r = self.run_cli(None, output())
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("expected %s" % cc.normalise(README_FP), r.stderr)
+        r = self.run_cli(None, output(digests=(cc.normalise(README_FP),)))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_fingerprint_out_is_the_measured_digest(self):
+        fp_out = Path(self.tmp.name) / "fp.txt"
+        r = self.run_cli(DIGEST.upper(), output(), extra=["--fingerprint-out", str(fp_out)])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(fp_out.read_text(), colon_upper(DIGEST) + "\n")
+
+    def test_fingerprint_out_not_written_on_failure(self):
+        fp_out = Path(self.tmp.name) / "fp.txt"
+        r = self.run_cli(README_FP, output(), extra=["--fingerprint-out", str(fp_out)])
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(fp_out.exists())
+
+    def test_require_in_readme(self):
+        readme = Path(self.tmp.name) / "README.md"
+        readme.write_text("Huella:\n`%s`\n" % README_FP)
+        ok = output(digests=(cc.normalise(README_FP),))
+        r = self.run_cli(None, ok, extra=["--require-in-readme", str(readme)])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        readme.write_text("Huella:\n`%s`\n" % colon_upper(DIGEST))
+        r = self.run_cli(None, ok, extra=["--require-in-readme", str(readme)])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("README", r.stderr)
 
     def test_pass(self):
         r = self.run_cli(colon_upper(DIGEST), output())

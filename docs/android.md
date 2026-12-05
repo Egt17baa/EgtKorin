@@ -176,27 +176,40 @@ La etiqueta debe cumplir `^v[0-9]+\.[0-9]+\.[0-9]+$`, sin ceros a la izquierda y
 etiquetas `v*` con una regla del repositorio (**Settings → Rules → Rulesets**) para que solo la persona
 propietaria pueda crearlas.
 
+El zip de build-tools no tiene SHA-256 publicado por Google (su `repository2-3.xml` da solo SHA-1); el valor
+fijado se calculó al descargarlo (confianza en el primer uso, como el de las command-line tools) tras comprobar
+que el SHA-1 coincide con el publicado. Al cambiar `buildTools`, actualice también `buildToolsUrl` y
+`buildToolsSha256`.
+
 Jobs (sin cachés: la compilación de una versión no restaura nada que haya escrito otra ejecución):
 
 - **build** (`contents: read`): decide el modo y la versión, compila `:app:assembleRelease` sin firmar con la
   instantánea real de listas (verificada por `fetchListsSnapshot`) y sube la APK sin firmar como artefacto.
-- **sign** (`contents: read`; el **único** job con los secretos `APK_*`, y solo en modo publicación): escribe el
-  keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1 desactivado,
-  innecesario con minSdk 26) pasando las contraseñas por variables de entorno (`--ks-pass env:...`), borra el
-  keystore en un paso con `if: always()` y comprueba con `scripts/check_apk_cert.py` (sobre
+- **sign** (`contents: read`; el **único** job con los secretos `APK_*`, y solo en modo publicación): no ejecuta
+  `sdkmanager` ni instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
+  que descarga `scripts/build-tools.sh`, comprobado con `buildToolsSha256` de `android/sdk-versions.properties`.
+  Escribe el keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1
+  desactivado, innecesario con minSdk 26) pasando las contraseñas por variables de entorno (`--ks-pass env:...`),
+  borra el keystore en un paso con `if: always()` y comprueba con `scripts/check_apk_cert.py` (sobre
   `apksigner verify --verbose --print-certs`) que hay un único firmante, v2 y v3 presentes, ni v1 (tampoco
-  entradas `META-INF/*.SF|RSA|...`, que `apksigner` no comprueba con minSdk ≥ 24) ni v3.1, y que la huella
-  SHA-256 del certificado es la del README; si no, falla. Repite en la APK firmada las comprobaciones de 16 KB y
-  de ABI de la CI (`scripts/check_apk_native.sh`) y sube `EgtKorin-X.Y.Z.apk` y su `.sha256`.
-- **publish** (`contents: write`, sin secretos): crea la release `vX.Y.Z` (no prerelease; `gh release create`
-  falla si ya existe, así que nunca reemplaza una publicada) con la APK, el `.sha256` y el texto
-  «Huella del certificado: …».
+  entradas `META-INF/*.SF|RSA|...`, que `apksigner` no comprueba con minSdk ≥ 24) ni v3.1, que la huella SHA-256
+  del certificado es la del certificado de publicación (constante fijada en el script, no leída del README) y que
+  `README.md` publica esa misma huella; si no, falla. Sube `EgtKorin-X.Y.Z.apk` y su `.sha256`; la huella medida
+  en la APK es la que va a las notas de la release.
+- **verify-signed** (`contents: read`, sin secretos): con el SDK y el NDK fijados (`scripts/android-sdk.sh`),
+  repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`).
+- **publish** (`contents: write`, sin secretos; necesita `sign` y `verify-signed`): resuelve la etiqueta con la
+  API REST (pelando etiquetas anotadas) y exige que apunte al commit compilado (`github.sha`); después crea la
+  release `vX.Y.Z` (no prerelease; `gh release create` falla si ya existe, así que nunca reemplaza una publicada)
+  con la APK, el `.sha256` y el texto «Huella del certificado: …».
 
 **Ensayo (dry run), sin publicar nada:** **Actions → release → Run workflow** con `dry_run` marcado (es el valor
 por defecto). Como `workflow_dispatch` solo existe para flujos de la rama por defecto, cada *push* a una rama que
 cambie `release.yml` lanza también un ensayo. En el ensayo no se ejecutan ni `sign` ni `publish` y no se
-referencia ningún secreto: el job **sign-dry-run** crea con `keytool` un keystore desechable, firma con él, exige
-que la comprobación acepte la huella de esa clave (calculada en el propio job) y que **rechace** la del README.
+referencia ningún secreto: el job **sign-dry-run** (mismas herramientas que `sign`) crea con `keytool` un
+keystore desechable, firma con él, exige que la comprobación acepte la huella de esa clave (calculada en el propio
+job) y que la comprobación de publicación la **rechace**; **verify-signed-dry-run** repite las comprobaciones de
+16 KB y ABI sobre esa APK.
 `dry_run` desmarcado solo se acepta lanzando el flujo sobre una etiqueta `v*`; sobre una rama, falla.
 
 Verificar una APK descargada: `sha256sum -c EgtKorin-X.Y.Z.apk.sha256` y
