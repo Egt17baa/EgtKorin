@@ -84,3 +84,4 @@ Task 7: fix round 1/5 (4 addressed, 0 open; commits e30d9b0..f87bc0d); dry-run r
 Task 7: complete (commits fe99f60..f87bc0d, review clean; M2 needs user, M5 deferred)
 - Task 8: BASE 9693f72. Step 1-2 audits dispatched in parallel (read-only): revisor-dependencias, revisor-cripto, Doctor Rust review of korin-jni.
 - Task 8 crypto audit: 0C/2I/4M. CRY-001 lists.yml signs+publishes with LISTS_SIGNING_KEY from any ref on workflow_dispatch (fix: ref check main + env restricted to main + separate signing job). CRY-002 APK_* repo-level secrets (user pending). Minors CRY-003..006.
+- Task 8 Rust audit: 0C/2I/9M, no UB. RUST-I1 nativeCheckListFile copies whole byte[] infallibly (OOM abort) → hash in chunks via get_region + MAX_LIST_BYTES. RUST-I2 panic=unwind guarded only by comment → cfg(panic=abort) compile_error + JVM test in --release. Fuzz plan: proptest (MIT/Apache, already in Cargo.lock).
