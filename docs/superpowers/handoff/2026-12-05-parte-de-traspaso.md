@@ -182,8 +182,8 @@ usa sdkmanager; sin releases nuevas. **Tarea 7 terminada.**
 
 ### Tarea 8 — en curso
 Primera fase: tres auditorías de solo lectura en paralelo, cada una escribe su informe en el
-espacio SDD (`.superpowers/sdd/…/task-8-audit-*.md`, **no está en git**: si la sesión cambia, se
-pierden y hay que repetirlas):
+espacio SDD (`.superpowers/sdd/…/task-8-audit-*.md`, que no está en git; las terminadas se copian a
+`docs/superpowers/handoff/sdd-plan-3/auditorias/`; las que falten hay que repetirlas):
 1. `auditor-android-cripto:revisor-cripto` → **terminada**: 0 Critical, 2 Important, 4 Minor.
    - Verificación Ed25519 de la app correcta y fail-closed; «Estás protegido» inalcanzable.
    - **CRY-001 (Important)**: `.github/workflows/lists.yml` firma con `LISTS_SIGNING_KEY` y
