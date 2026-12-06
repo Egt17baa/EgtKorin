@@ -18,7 +18,7 @@ Uno por categoría (`malware`, `phishing`, `trackers`, `ads`). Lo genera
 | 4      | 2      | `version`    | u16 = 2                                                    |
 | 6      | 2      | reservado    | 0                                                          |
 | 8      | 4      | `count`      | u32, número de entradas                                    |
-| 12     | 16     | `key`        | clave SipHash de 128 bits, aleatoria en cada compilación   |
+| 12     | 16     | `key`        | clave SipHash de 128 bits, aleatoria (ver «Nombres estables») |
 | 28     | 1      | `max_labels` | u8, número de etiquetas de la entrada más profunda          |
 | 29     | 7      | reservado    | todo ceros                                                 |
 
@@ -42,7 +42,10 @@ v = (SipHash-2-4(key, nombre_normalizado) & !1) | tipo
 
 La clave se genera con el RNG del sistema **después** de fijar las listas de origen: quien envíe un
 nombre a una lista comunitaria no puede elegirlo para que colisione con el de una víctima. Por eso dos
-compilaciones de la misma entrada producen bytes distintos con el mismo comportamiento.
+compilaciones independientes de la misma entrada producen bytes distintos con el mismo comportamiento.
+La única excepción es `korin lists build --previous-dir` (§ Compilación de listas, «Nombres
+estables»): si el conjunto de entradas normalizadas no ha cambiado, se conserva el fichero ya
+publicado, con su clave. Un conjunto nuevo **nunca** recibe una clave conocida.
 
 ### Búsqueda
 
@@ -189,7 +192,8 @@ las anteriores. Una caída de varios días de una fuente congela así todas las 
 ```
 korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> \
   --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
-  [--previous <manifest.json>] [--min-ratio <0..1, por defecto 0.5>] [--hashes-allow <file>]
+  [--previous <manifest.json> [--previous-dir <dir>]] [--min-ratio <0..1, por defecto 0.5>] \
+  [--hashes-allow <file>]
 ```
 
 - **Entradas.** Cada fuente de `sources.json` se lee de `<downloads>/<id>`, un único fichero de texto
@@ -229,6 +233,41 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   legítimo). Tras unir todas las fuentes de `hashes` y deduplicar, se quita de la lista todo hash
   que figure en el fichero; es la exclusión manual de binarios legítimos que exige el dictamen de
   `talos-iocs` (condición (c)). Solo afecta a `hashes`. Un fichero vacío no cambia nada.
+- **Nombres estables (`--previous-dir`).** Solo junto con `--previous` (si no, error 1).
+  `<dir>` contiene ficheros de la publicación anterior (`lists.yml` descarga los que nombra el
+  manifiesto anterior ya verificado con su firma). Para cada lista KFL2 de `--previous` se lee
+  `<dir>/<file>` solo si `file` es exactamente `<kind>-<16 primeros hex de su sha256>.kfl`, su
+  `size` no pasa de 64 MiB y el fichero tiene ese `size` y ese `sha256`. Se reconstruye la lista
+  nueva (tras never-block) **con la clave del fichero anterior** y se conserva ese fichero (mismo
+  nombre, mismos bytes, mismo `sha256`) solo si:
+  1. el resultado es idéntico al fichero anterior (clave, `max_labels` y valores; se comparan
+     además los bytes serializados);
+  2. no hay dos entradas normalizadas distintas con el mismo valor bajo esa clave; y
+  3. ningún nombre de never-block coincide con el conjunto.
+  En cualquier otro caso (fichero ausente, con otro tamaño o hash, KFL2 inválido, nombre que no
+  sigue el patrón, contenido cambiado) la lista se compila con una clave aleatoria nueva y se avisa
+  por stderr (`warning: <id>: …`, o `<id>: changed: …`); la reutilización nunca hace fallar la
+  compilación. Si se conserva, stderr dice `<id>: unchanged: keeping the previous file`. Los `.khs`
+  no se leen: KHS1 es determinista, así que una lista de hashes sin cambios ya da el mismo fichero.
+  El fichero conservado tiene el mismo nombre que el publicado, así que `publish_lists.py` no lo
+  vuelve a subir y el móvil no lo vuelve a descargar.
+
+  *Por qué no debilita la resistencia a HashDoS* (decisión del Doctor Rust, preferida frente a una
+  clave derivada del contenido). La clave aleatoria existe para que nadie conozca la clave antes de
+  que se fijen las listas de origen. Al reutilizar, los bytes publicados son **los mismos** que ya
+  estaban publicados y aceptados por los móviles: el comportamiento del filtro no cambia en nada, y
+  todo conjunto que cambie recibe una clave aleatoria nueva, desconocida hasta después de fijar sus
+  entradas. La comparación es exacta sobre los valores bajo la clave antigua, que ya es pública; el
+  riesgo residual es que alguien que conoce esa clave añada a una fuente un nombre fabricado cuyo
+  valor de 63 bits coincida con el de una entrada ya publicada **y** que otra entrada se quite a la
+  vez, de modo que los valores no cambien. Las condiciones 2 y 3 cierran los dos casos que importan
+  (dos nombres con el mismo valor en la lista nueva; un nombre añadido a never-block que siguiera
+  bloqueado por una colisión). Queda solo la retirada de una entrada por su fuente compensada por
+  una colisión fabricada: exige una segunda preimagen dirigida de SipHash de unas 2^63 evaluaciones,
+  solo mantiene un bloqueo que ya existía y dura hasta el siguiente cambio de cualquier entrada de
+  esa lista. Una clave derivada del contenido (p. ej. SHA-256 del conjunto) sería peor: la clave
+  sería calculable por cualquiera para cualquier conjunto, cambiado o no, y el atacante podría
+  buscar colisiones contra la lista de mañana antes de que se compile.
 - **Salida.** `--out` no debe existir (se crea, con sus padres) o debe ser un directorio vacío; si no,
   error 1 sin tocar nada, así nunca se sobrescribe ni se borra nada ni quedan listas viejas junto a
   las nuevas. Se calcula todo en memoria y se comprueba antes de escribir: si falla una comprobación,
@@ -240,13 +279,15 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   únicos quitados por `--hashes-allow`).
 - **Determinismo.** Con las mismas entradas, `manifest.json` y los `.khs` son idénticos byte a byte,
   salvo `file` y `sha256` de los `.kfl` (la clave SipHash de KFL2 es aleatoria en cada compilación).
+  Con `--previous` y `--previous-dir` de la publicación anterior, un `.kfl` cuyo conjunto de entradas
+  normalizadas no ha cambiado también es idéntico byte a byte («Nombres estables»).
 
 Códigos de salida:
 
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido. |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
 | 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
 
 ## Publicación

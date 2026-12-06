@@ -362,3 +362,63 @@ fn to_bytes_is_fallible_not_panicking() {
         "set has more than u32::MAX entries"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Stable file names: rebuild under the key of the previous set
+// ---------------------------------------------------------------------------
+
+fn owned(entries: &[(&str, MatchKind)]) -> Vec<(String, MatchKind)> {
+    entries.iter().map(|(d, k)| (d.to_string(), *k)).collect()
+}
+
+#[test]
+fn rebuild_unchanged_reuses_the_key_for_the_same_normalized_entries() {
+    let prev = DomainSet::build(owned(&[
+        ("a.example", MatchKind::Exact),
+        ("b.example", MatchKind::Suffix),
+    ]))
+    .unwrap();
+    let prev_bytes = prev.to_bytes().unwrap();
+    // Same normalised set: other order, case, trailing dot, a duplicate and an invalid entry.
+    let same = owned(&[
+        ("B.Example.", MatchKind::Suffix),
+        ("a.example", MatchKind::Exact),
+        ("a.example", MatchKind::Exact),
+        ("bad name", MatchKind::Exact),
+    ]);
+    let again = DomainSet::rebuild_unchanged(&prev, same).expect("unchanged set");
+    assert_eq!(again.key(), prev.key());
+    assert_eq!(again.to_bytes().unwrap(), prev_bytes);
+}
+
+#[test]
+fn rebuild_unchanged_refuses_any_change() {
+    let base = [
+        ("a.example", MatchKind::Exact),
+        ("b.example", MatchKind::Suffix),
+    ];
+    let prev = DomainSet::build(owned(&base)).unwrap();
+    let changes: [&[(&str, MatchKind)]; 4] = [
+        // added
+        &[
+            ("a.example", MatchKind::Exact),
+            ("b.example", MatchKind::Suffix),
+            ("c.example", MatchKind::Exact),
+        ],
+        // removed
+        &[("a.example", MatchKind::Exact)],
+        // kind changed
+        &[
+            ("a.example", MatchKind::Suffix),
+            ("b.example", MatchKind::Suffix),
+        ],
+        // empty
+        &[],
+    ];
+    for c in changes {
+        assert!(
+            DomainSet::rebuild_unchanged(&prev, owned(c)).is_none(),
+            "{c:?}"
+        );
+    }
+}

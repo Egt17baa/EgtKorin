@@ -1906,3 +1906,178 @@ fn real_hashes_allow_file_is_valid() {
     );
     assert_ok(&f.run(&["--hashes-allow", real]));
 }
+
+// ---------------------------------------------------------------------------
+// Stable list names (--previous + --previous-dir)
+// ---------------------------------------------------------------------------
+
+const GEN_AT_NEXT: &str = "2026-12-05T04:41:00Z";
+
+/// Copies the first build (`out`) to `prev/`, the published state the next
+/// build reads, and returns `(manifest, dir)`.
+fn publish_first(f: &BuildFixture) -> (PathBuf, PathBuf) {
+    let prev = f.dir.join("prev");
+    let _ = std::fs::remove_dir_all(&prev);
+    std::fs::create_dir_all(&prev).unwrap();
+    for e in std::fs::read_dir(f.out()).unwrap() {
+        let e = e.unwrap();
+        std::fs::copy(e.path(), prev.join(e.file_name())).unwrap();
+    }
+    (prev.join("manifest.json"), prev)
+}
+
+/// Builds again into `out2` with `--previous`/`--previous-dir`.
+fn build_next(
+    f: &BuildFixture,
+    manifest: &std::path::Path,
+    dir: &std::path::Path,
+) -> (String, String) {
+    let out2 = f.dir.join("out2");
+    let _ = std::fs::remove_dir_all(&out2);
+    let res = f.run_into(
+        &out2,
+        &[
+            "--generated-at",
+            GEN_AT_NEXT,
+            "--previous",
+            manifest.to_str().unwrap(),
+            "--previous-dir",
+            dir.to_str().unwrap(),
+        ],
+    );
+    let stdout = assert_ok(&res);
+    (stdout, String::from_utf8(res.stderr).unwrap())
+}
+
+fn list_file(m: &korin_core::manifest::Manifest, id: &str) -> (String, String) {
+    let l = m.lists.iter().find(|l| l.id == id).unwrap();
+    (l.file.clone(), l.sha256.clone())
+}
+
+fn stable_fixture(name: &str) -> BuildFixture {
+    let mut f = BuildFixture::new(name);
+    f.source("dl", "ads", "hosts", "0.0.0.0 a.example b.example\n")
+        .source("adb", "trackers", "adblock", "||t.example^\n")
+        .source("h", "hashes", "hashes", &format!("{}\n", "d4".repeat(32)));
+    f
+}
+
+fn next_manifest(f: &BuildFixture) -> korin_core::manifest::Manifest {
+    let bytes = std::fs::read(f.dir.join("out2").join("manifest.json")).unwrap();
+    korin_core::manifest::validate_manifest_json(&bytes).unwrap()
+}
+
+#[test]
+fn unchanged_list_keeps_file_name_and_bytes() {
+    let f = stable_fixture("stable-same");
+    assert_ok(&f.run(&[]));
+    let first = f.manifest();
+    let (m, dir) = publish_first(&f);
+    let (_, stderr) = build_next(&f, &m, &dir);
+    let next = next_manifest(&f);
+    for id in ["ads", "trackers", "hashes"] {
+        let (file, sha) = list_file(&first, id);
+        assert_eq!(list_file(&next, id), (file.clone(), sha), "{id}");
+        assert_eq!(
+            std::fs::read(f.dir.join("out2").join(&file)).unwrap(),
+            std::fs::read(dir.join(&file)).unwrap(),
+            "{id}"
+        );
+    }
+    assert!(stderr.contains("ads: unchanged"), "{stderr}");
+    assert!(stderr.contains("trackers: unchanged"), "{stderr}");
+}
+
+#[test]
+fn changed_list_gets_new_name() {
+    let mut f = stable_fixture("stable-changed");
+    assert_ok(&f.run(&[]));
+    let first = f.manifest();
+    let (m, dir) = publish_first(&f);
+    // One more ads entry; trackers unchanged.
+    f.sources.clear();
+    f.source(
+        "dl",
+        "ads",
+        "hosts",
+        "0.0.0.0 a.example b.example c.example\n",
+    )
+    .source("adb", "trackers", "adblock", "||t.example^\n")
+    .source("h", "hashes", "hashes", &format!("{}\n", "d4".repeat(32)));
+    build_next(&f, &m, &dir);
+    let next = next_manifest(&f);
+    let (old_file, _) = list_file(&first, "ads");
+    let (new_file, _) = list_file(&next, "ads");
+    assert_ne!(old_file, new_file);
+    // A changed list never keeps the published key.
+    let old = DomainSet::from_bytes(&std::fs::read(dir.join(&old_file)).unwrap()).unwrap();
+    let new =
+        DomainSet::from_bytes(&std::fs::read(f.dir.join("out2").join(&new_file)).unwrap()).unwrap();
+    assert_ne!(old.key(), new.key());
+    assert!(new.matches("c.example"));
+    assert_eq!(list_file(&next, "trackers"), list_file(&first, "trackers"));
+}
+
+#[test]
+fn previous_dir_with_tampered_file_is_rejected() {
+    let f = stable_fixture("stable-tampered");
+    assert_ok(&f.run(&[]));
+    let first = f.manifest();
+    let (m, dir) = publish_first(&f);
+    let (ads, _) = list_file(&first, "ads");
+    let (trackers, _) = list_file(&first, "trackers");
+    // Tampered ads (same size, one value byte flipped) and missing trackers.
+    let mut bytes = std::fs::read(dir.join(&ads)).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0x80;
+    std::fs::write(dir.join(&ads), &bytes).unwrap();
+    std::fs::remove_file(dir.join(&trackers)).unwrap();
+
+    let (_, stderr) = build_next(&f, &m, &dir);
+    let next = next_manifest(&f);
+    for (id, old_file) in [("ads", &ads), ("trackers", &trackers)] {
+        let (new_file, _) = list_file(&next, id);
+        assert_ne!(
+            &new_file, old_file,
+            "{id}: unverified file must not be reused"
+        );
+        let old = DomainSet::from_bytes(&std::fs::read(f.out().join(old_file)).unwrap()).unwrap();
+        let new =
+            DomainSet::from_bytes(&std::fs::read(f.dir.join("out2").join(&new_file)).unwrap())
+                .unwrap();
+        assert_ne!(old.key(), new.key(), "{id}: recompiled under a new key");
+    }
+    assert!(stderr.contains("warning: ads"), "{stderr}");
+    assert!(stderr.contains("warning: trackers"), "{stderr}");
+}
+
+#[test]
+fn previous_dir_needs_previous() {
+    let f = stable_fixture("stable-usage");
+    let dir = f.dir.join("prev");
+    std::fs::create_dir_all(&dir).unwrap();
+    let res = f.run(&["--previous-dir", dir.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("--previous-dir needs --previous"));
+}
+
+#[test]
+fn previous_with_foreign_file_names_is_not_reused() {
+    // A previous manifest whose `file` is not <kind>-<16 hex>.kfl is ignored for
+    // reuse (the build still succeeds and draws a new key).
+    let f = stable_fixture("stable-foreign");
+    assert_ok(&f.run(&[]));
+    let (_, dir) = publish_first(&f);
+    let first = f.manifest();
+    let (ads, sha) = list_file(&first, "ads");
+    let size = std::fs::metadata(dir.join(&ads)).unwrap().len();
+    std::fs::copy(dir.join(&ads), dir.join("ads.kfl")).unwrap();
+    let doc = serde_json::json!({"format": 1, "generated_at": GEN_AT, "lists": [
+        {"id": "ads", "kind": "ads", "file": "ads.kfl", "sha256": sha, "size": size, "sources": []}
+    ]});
+    let m = dir.join("foreign.json");
+    std::fs::write(&m, doc.to_string()).unwrap();
+    let (_, stderr) = build_next(&f, &m, &dir);
+    assert_ne!(list_file(&next_manifest(&f), "ads").0, ads);
+    assert!(stderr.contains("warning: ads"), "{stderr}");
+}

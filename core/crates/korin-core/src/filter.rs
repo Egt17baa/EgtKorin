@@ -6,9 +6,15 @@
 //! [`MatchKind::Suffix`] and 0 for [`MatchKind::Exact`]. The 128-bit key is drawn at random for every
 //! build and stored in the header, so a name submitted to a source list is fixed before the key
 //! exists and cannot be crafted to collide with another name.
+//!
+//! The one exception is [`DomainSet::rebuild_unchanged`]: it reuses the key of a set that is
+//! already published, and returns a set only when the result is that same published set. A new
+//! set of entries never gets a known key, so the published bytes do not change and phones do not
+//! download the list again (`docs/formats.md`, «Nombres estables»).
 
 use crate::domain::{name_and_parents, normalize};
 use crate::siphash::siphash24;
+use std::collections::HashSet;
 
 const MAGIC: &[u8; 4] = b"KFL2";
 const VERSION: u16 = 2;
@@ -113,6 +119,27 @@ impl DomainSet {
             max_labels,
             values,
         }
+    }
+
+    /// Rebuilds `entries` under the key of `previous`, a set that is already published, and
+    /// returns it only if the result is identical to `previous` (same key, `max_labels` and
+    /// values, so [`DomainSet::to_bytes`] gives the same bytes).
+    ///
+    /// Returns `None`, so the caller draws a fresh key with [`DomainSet::build`], if anything
+    /// differs, and also if two distinct normalised entries hash to the same value under that key:
+    /// the key is public once published, so a name crafted to collide with a published entry must
+    /// never make a changed set pass for the old one.
+    pub fn rebuild_unchanged(
+        previous: &DomainSet,
+        entries: impl IntoIterator<Item = (String, MatchKind)>,
+    ) -> Option<DomainSet> {
+        let distinct: HashSet<(String, MatchKind)> = entries
+            .into_iter()
+            .filter_map(|(raw, kind)| Some((normalize(&raw)?, kind)))
+            .collect();
+        let n = distinct.len();
+        let set = DomainSet::build_with_key(previous.key, distinct);
+        (set.values.len() == n && set == *previous).then_some(set)
     }
 
     /// Number of unique entries in the set (an exact and a suffix entry for the same name count

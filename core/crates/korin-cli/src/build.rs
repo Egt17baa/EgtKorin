@@ -105,10 +105,11 @@ struct BuildArgs {
     previous: Option<PathBuf>,
     min_ratio: f64,
     hashes_allow: Option<PathBuf>,
+    previous_dir: Option<PathBuf>,
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 9] = [
+    const NAMES: [&str; 10] = [
         "--sources",
         "--downloads",
         "--own",
@@ -118,8 +119,9 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--previous",
         "--min-ratio",
         "--hashes-allow",
+        "--previous-dir",
     ];
-    let mut vals: [Option<&str>; 9] = [None; 9];
+    let mut vals: [Option<&str>; 10] = [None; 10];
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let i = NAMES
@@ -156,6 +158,9 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
             _ => return Err(usage(format!("invalid --min-ratio {v:?}: expected 0..=1"))),
         },
     };
+    if vals[9].is_some() && vals[6].is_none() {
+        return Err(usage("--previous-dir needs --previous".into()));
+    }
     Ok(BuildArgs {
         sources: req(0)?.into(),
         downloads: req(1)?.into(),
@@ -166,6 +171,7 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         previous: vals[6].map(PathBuf::from),
         min_ratio,
         hashes_allow: vals[8].map(PathBuf::from),
+        previous_dir: vals[9].map(PathBuf::from),
     })
 }
 
@@ -757,6 +763,7 @@ fn finish(
     input: KindInput,
     protected: &HashSet<String>,
     allowed: &HashSet<Sha256>,
+    previous: Option<&[u8]>,
 ) -> Result<Built, BuildError> {
     let removed_excluded = input.removed_excluded;
     let mut removed_allowed = 0;
@@ -774,7 +781,11 @@ fn finish(
         (bytes, set.len(), input.skipped + dropped, 0, "khs")
     } else {
         let (kept, removed) = apply_never_block(input.domains, protected);
-        let set = DomainSet::build(kept).map_err(|e| input_err(kind, &e.to_string()))?;
+        let reused = previous.and_then(|p| reuse_previous(kind, p, &kept, protected));
+        let set = match reused {
+            Some(set) => set,
+            None => DomainSet::build(kept).map_err(|e| input_err(kind, &e.to_string()))?,
+        };
         let bytes = set
             .to_bytes()
             .map_err(|e| input_err(kind, &e.to_string()))?;
@@ -818,21 +829,97 @@ fn finish(
     })
 }
 
+/// Stable names: returns the previously published set, rebuilt under its own
+/// key, if the normalised entries have not changed (`docs/formats.md`,
+/// «Nombres estables»). `previous` holds the bytes already checked against the
+/// previous manifest. Any doubt means `None` and a fresh random key.
+fn reuse_previous(
+    kind: ListKind,
+    previous: &[u8],
+    kept: &[(String, MatchKind)],
+    protected: &HashSet<String>,
+) -> Option<DomainSet> {
+    let id = kind_name(kind);
+    let prev = match DomainSet::from_bytes(previous) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("warning: {id}: previous file is not a valid KFL2 set ({e}); new key");
+            return None;
+        }
+    };
+    let Some(set) = DomainSet::rebuild_unchanged(&prev, kept.iter().cloned()) else {
+        eprintln!("{id}: changed: new file under a fresh key");
+        return None;
+    };
+    // Defence in depth: with the same entries never-block holds already; a
+    // protected name matching here could only be a crafted collision.
+    if protected
+        .iter()
+        .any(|p| set.matches_normalized(p).is_some())
+    {
+        eprintln!("warning: {id}: previous key matches a never-block name; new key");
+        return None;
+    }
+    if set.to_bytes().ok().as_deref() != Some(previous) {
+        eprintln!("warning: {id}: rebuilt bytes differ from the previous file; new key");
+        return None;
+    }
+    eprintln!("{id}: unchanged: keeping the previous file");
+    Some(set)
+}
+
+/// Reads the previous list files that `--previous-dir` holds, keeping only
+/// those that match the previous manifest exactly: name
+/// `<kind>-<16 hex of sha256>.kfl`, `size` and `sha256`. Anything else is a
+/// warning and that list is rebuilt under a fresh key; reuse never fails the
+/// build. `.khs` files are not read: KHS1 is deterministic, so an unchanged
+/// hash list gets the same bytes and name anyway.
+fn load_previous_files(prev: &Manifest, dir: &Path) -> HashMap<ListKind, Vec<u8>> {
+    let mut out = HashMap::new();
+    for l in prev.lists.iter().filter(|l| l.kind != ListKind::Hashes) {
+        let id = kind_name(l.kind);
+        let want = format!("{id}-{}.kfl", l.sha256.get(..16).unwrap_or_default());
+        let why = if l.id != id || l.file != want || l.sha256.len() != 64 {
+            format!("previous manifest names {:?}, not {want:?}", l.file)
+        } else if l.size > LOCAL_MAX_BYTES {
+            format!("previous size {} is too large", l.size)
+        } else {
+            match read_capped(&dir.join(&l.file), l.size) {
+                Err(e) => e.message().to_owned(),
+                Ok(b) if b.len() as u64 != l.size => {
+                    format!("{} has the wrong size", l.file)
+                }
+                Ok(b) => match sha256_reader(b.as_slice()) {
+                    Ok(h) if hex::encode(h) == l.sha256 => {
+                        out.insert(l.kind, b);
+                        continue;
+                    }
+                    _ => format!("{} does not match the previous sha256", l.file),
+                },
+            }
+        };
+        eprintln!("warning: {id}: not reusing the previous file: {why}");
+    }
+    out
+}
+
 fn input_err(kind: ListKind, e: &str) -> BuildError {
     input(format!("cannot build list {}: {e}", kind_name(kind)))
 }
 
 /// Anti-rollback, missing-kind and shrinkage checks against the previously
 /// published manifest.
+fn read_previous(path: &Path) -> Result<Manifest, BuildError> {
+    let bytes = read_capped(path, LOCAL_MAX_BYTES)?;
+    validate_manifest_json(&bytes).map_err(|e| input(format!("{}: {e}", path.display())))
+}
+
 fn check_previous(
-    path: &Path,
+    prev: &Manifest,
     generated_at: &str,
     built: &[Built],
     min_ratio: f64,
 ) -> Result<(), BuildError> {
-    let bytes = read_capped(path, LOCAL_MAX_BYTES)?;
-    let prev =
-        validate_manifest_json(&bytes).map_err(|e| input(format!("{}: {e}", path.display())))?;
     let (Some(prev_at), Some(now)) = (
         prev.generated_at_unix(),
         manifest_at(generated_at).generated_at_unix(),
@@ -894,12 +981,18 @@ pub fn run(args: &[String]) -> Result<Vec<ListReport>, BuildError> {
         Some(p) => read_hashes_allow(p)?,
         None => HashSet::new(),
     };
+    let previous = a.previous.as_deref().map(read_previous).transpose()?;
     let mut inputs = collect_inputs(&sources, &a.downloads, &a.own)?;
+    let previous_files = match (&previous, &a.previous_dir) {
+        (Some(prev), Some(dir)) => load_previous_files(prev, dir),
+        _ => HashMap::new(),
+    };
 
     let mut built = Vec::new();
     for kind in KINDS {
         if let Some(i) = inputs.remove(&kind) {
-            built.push(finish(kind, i, &protected, &allowed)?);
+            let prev = previous_files.get(&kind).map(Vec::as_slice);
+            built.push(finish(kind, i, &protected, &allowed, prev)?);
         }
     }
     if built.is_empty() {
@@ -907,7 +1000,7 @@ pub fn run(args: &[String]) -> Result<Vec<ListReport>, BuildError> {
             "no list has any input: refusing to publish an empty manifest".into(),
         ));
     }
-    if let Some(prev) = &a.previous {
+    if let Some(prev) = &previous {
         check_previous(prev, &a.generated_at, &built, a.min_ratio)?;
     }
 

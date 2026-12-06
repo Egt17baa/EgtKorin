@@ -167,6 +167,40 @@ jobs:
             exit 1
           fi
           echo "PREVIOUS=$prev/manifest.json" >> "$GITHUB_ENV"
+          # Stable names (docs/formats.md, «Nombres estables»): fetch the KFL2
+          # files the verified manifest names, so an unchanged list keeps its
+          # file. Only <kind>-<16 hex>.kfl names that match their sha256, at most
+          # 64 MiB and present in the release as uploaded with that size; korin
+          # checks size and sha256 again and rebuilds any list whose file is
+          # missing or wrong. Reuse never fails the run: any problem here is a
+          # warning and the lists get fresh keys.
+          files="$RUNNER_TEMP/prev-files"
+          mkdir "$files"
+          if names=$(python3 -I - "$prev/manifest.json" "$RUNNER_TEMP/rel.json" <<'PY'
+          import json, re, sys
+          m = json.load(open(sys.argv[1]))
+          assets = {a.get("name"): a for a in json.load(open(sys.argv[2])).get("assets", [])}
+          pat = re.compile(r"(ads|trackers|phishing|malware)-[0-9a-f]{16}\.kfl")
+          for l in m.get("lists", []):
+              name, sha, size = l.get("file"), l.get("sha256"), l.get("size")
+              a = assets.get(name)
+              if (isinstance(name, str) and pat.fullmatch(name) and isinstance(sha, str)
+                      and name == f"{l.get('kind')}-{sha[:16]}.kfl"
+                      and isinstance(size, int) and 0 < size <= 64 * 1024 * 1024
+                      and a and a.get("state") == "uploaded" and a.get("size") == size):
+                  print(name)
+          PY
+          ); then
+            for n in $names; do
+              if ! gh release download lists-current --repo "$REPO" --dir "$files" -p "$n"; then
+                echo "::warning::cannot download the previous $n; that list gets a new file"
+                rm -f "$files/$n"
+              fi
+            done
+          else
+            echo "::warning::cannot select the previous list files; every list gets a new file"
+          fi
+          echo "PREVIOUS_DIR=$files" >> "$GITHUB_ENV"
       - name: fetch sources
         run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads"
       - name: build lists
@@ -174,7 +208,10 @@ jobs:
           set -eu
           out="$RUNNER_TEMP/out"
           prev=()
-          if [ -n "${PREVIOUS:-}" ]; then prev=(--previous "$PREVIOUS"); fi
+          if [ -n "${PREVIOUS:-}" ]; then
+            prev=(--previous "$PREVIOUS")
+            if [ -n "${PREVIOUS_DIR:-}" ]; then prev+=(--previous-dir "$PREVIOUS_DIR"); fi
+          fi
           "$KORIN" lists build \
             --sources data/sources.json \
             --downloads "$RUNNER_TEMP/downloads" \
