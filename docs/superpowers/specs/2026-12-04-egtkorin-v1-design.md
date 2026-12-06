@@ -423,6 +423,27 @@ Presente en todo el proyecto. Entregables de la v1:
      ingresos ligados al proyecto) es lo que conserva esas exclusiones.
      Fechas de aplicación y transposición española: pendiente de verificar
      al redactar.
+8. **LSSI (Ley 34/2002), art. 10 — datos del titular** (análisis
+   2026-12-06, a raíz de la observación del usuario): el art. 10 solo obliga
+   al «prestador de servicios de la sociedad de la información». Según el
+   Anexo, letra a), los servicios no remunerados por el destinatario solo lo
+   son «en la medida en que constituyan una actividad económica para el
+   prestador» (criterio del TJUE, asunto C-484/14, *Mc Fadden*: un servicio
+   gratuito cuenta cuando sirve a una actividad económica, p. ej. publicidad
+   de un negocio). Un particular que publica software libre sin anuncios,
+   compras, donaciones, patrocinios ni negocio vinculado no presta una
+   actividad económica: **no le aplica el art. 10** y puede publicar con el
+   seudónimo Egt17baa, sin nombre, domicilio ni NIF. Vale igual para
+   EgtKorin y para Clavero.
+   - Lo que lo cambiaría: cualquier ingreso o beneficio ligado al proyecto
+     (donaciones, GitHub Sponsors, anuncios, versión de pago, usarlo para
+     captar clientes de un negocio). Antes de añadir algo así, revisar de
+     nuevo LSSI, Directiva 2024/2853 y CRA.
+   - El seudónimo no exime de responsabilidad: ante una reclamación
+     judicial, un juez puede pedir a GitHub la identidad del titular.
+   - El RGPD sigue aplicando a lo que se trate, pero EgtKorin no saca datos
+     personales del móvil (§10.3), así que el proyecto no trata datos de los
+     usuarios.
 
 ## 11. Decidido por el usuario
 
