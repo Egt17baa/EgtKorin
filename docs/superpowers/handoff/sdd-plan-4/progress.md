@@ -49,3 +49,13 @@ Task 3: complete (commits 9b8735f..1a384f6, review clean; minors deferred).
 Task 4: complete (commits 1a384f6..ae21d1a, review clean after 1 round; minors deferred). Android CI for ae21d1a still pending (Task 4 touches no Android code).
 - Task 5: BASE ae21d1a, implementer dispatched (opus, a75fafc107e3d13b6); rulings appended to brief (plain spawn_*, update->Result, arrayOf(key), fd ownership, registry).
 - CI ae21d1a: android green too (core, lists, android all green).
+- User (2026-12-06): Plan 6 publishes on GitHub only; keep F-Droid compatibility, do NOT submit to F-Droid (later, if user decides). Recorded in spec v1 §11 and plan-3 roadmap line.
+- Task 5: commit c41d6b9 pushed (DONE_WITH_CONCERNS: Kotlin not built locally (Maven 429), fuzz target only uninstrumented locally). Review dispatched (opus); diff includes controller doc commits 7d1220c, aaf90b2 (ignored).
+- Task 5 review: Needs fixes — Important 1: ktlint import order HomeViewModelTest.kt. Minors 2 (update on passthrough id silently OK), 3 (JNI error order vs docs), 4 (upstreamJson size message), 5 (concurrent stop KDoc), 6 (comment), 7 (@Suppress). Ruling: fix round 1 takes 1-7 (2 is behavioural: Kotlin could think filtering was reconfigured) — cost: small round.
+- Task 5: fix commit fe00497 pushed (all 7 items; amended once before push to drop a proptest-regressions file). Scoped re-review dispatched (sonnet).
+- Task 5: fix round 1/5 (7 addressed, 0 open — ktlint import order, passthrough update rejected, JNI check order, upstreamJson message, stop KDoc, comment, @Suppress; commits ae21d1a..fe00497). Out-of-scope: formats.md uneven wrap (cosmetic). Waiting Android CI fe00497 (only Kotlin proof).
+- Ruling: Task 6 dispatched while Task 5 Android CI is pending — Task 5 approved by review; only CI verification of Kotlin remains — cost if wrong: Task 5 ktlint/detekt fix lands between Task 6 commits.
+- Task 6: BASE fe00497, implementer dispatched (opus, a128e79a0c59e6553); rulings appended (no local Gradle: controller regenerates verification-metadata on GitHub; exportSchema choice; one NativeLoader; domain normalization).
+- CI c41d6b9 android: failed only on ktlint import order HomeViewModelTest.kt (the Important already fixed in fe00497) — confirms the review. Waiting fe00497.
+- CI fe00497: android, core, lists all green.
+Task 5: complete (commits ae21d1a..fe00497, review clean after 1 round; minor deferred: formats.md wrap).
