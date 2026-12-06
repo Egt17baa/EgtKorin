@@ -25,7 +25,7 @@
 - **Plan 3 (este):** esqueleto, puente, tema, CI y firma.
 - **Plan 4:** actualizador de listas y filtro DNS (VpnService).
 - **Plan 5:** antivirus de apps y antimalware de archivos, con cuarentena.
-- **Plan 6:** pantallas avanzadas, ajustes de color completos, textos legales y política de privacidad (abogado digital), auditoría completa y primera publicación en GitHub y F-Droid.
+- **Plan 6:** pantallas avanzadas, ajustes de color completos, textos legales y política de privacidad (abogado digital), auditoría completa y primera publicación en GitHub. Compatible con F-Droid, pero sin enviarla a F-Droid (más adelante, si el usuario lo decide; decisión 2026-12-06).
 
 Ninguna etiqueta `v*` se crea antes del Plan 6.
 

@@ -387,7 +387,7 @@ Presente en todo el proyecto. Entregables de la v1:
 3. Política de privacidad (RGPD/LOPDGDD): sin datos personales fuera del
    dispositivo; qué se descarga y de dónde.
    **La redacta el plugin abogado digital** cuando haga falta (antes de la
-   primera publicación de la app en GitHub/F-Droid). Titular y desarrollador:
+   primera publicación de la app en GitHub). Titular y desarrollador:
    el seudónimo **Egt17baa** (sin nombre real ni datos personales en la
    política, la app ni el repositorio).
 4. Revisión de Cyber Resilience Act / NIS2 aplicables a un proyecto de código
@@ -401,6 +401,10 @@ Presente en todo el proyecto. Entregables de la v1:
 ## 11. Decidido por el usuario
 
 - Distribución GitHub + F-Droid, sin restricciones de Play.
+- Plan 6 (usuario, 2026-12-06): la primera publicación es solo en **GitHub**.
+  La app sigue siendo **compatible con F-Droid** (sin nada propietario,
+  compilación reproducible, metadatos listos), pero **no se envía a F-Droid**
+  en el Plan 6; eso queda para más adelante, si el usuario lo decide.
 - Público general con modo avanzado opcional.
 - Estilo Aurora oscuro, selector de color libre, menús entre cristal y
   transparente.
