@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# 16 KB page alignment for the Android shared library (Google Play requirement
+# for apps targeting Android 15+). Scoped to the Android targets so host
+# builds are unaffected. Verify with `llvm-readelf -lW`: every LOAD segment
+# must have Align 0x4000.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.armv7-linux-androideabi]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

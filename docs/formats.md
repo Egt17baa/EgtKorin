@@ -358,3 +358,54 @@ sale con 2); por debajo de eso, un análisis incompleto nunca sale como limpio: 
 pudo analizar, el código es 3 aunque las demás den `Clean` o `Risk` (`korin scan limpio.txt
 no-existe` sale con 3). Cada error se escribe en stderr. El campo `incomplete` de un informe no
 cambia el código; quien consuma la salida debe leerlo en cada línea.
+
+## Interfaz JNI
+
+La librería nativa de la app es `libkorin_jni.so` (crate `core/crates/korin-jni`), que se carga con
+`System.loadLibrary("korin_jni")`. Implementa las `external fun` del `object` Kotlin
+`io.github.egt17baa.egtkorin.core.KorinNative` (símbolos `Java_io_github_egt17baa_egtkorin_core_KorinNative_*`).
+Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento JNI es el receptor
+(`this`, un `jobject`), que el código nativo ignora. Las firmas JNI de la tabla no incluyen el receptor:
+
+| Método | Firma JNI | Resultado |
+|--------|-----------|-----------|
+| `nativeVersion(): String` | `()Ljava/lang/String;` | Versión del workspace (`0.1.0`). |
+| `nativeVerifyManifest(publicHex: String, sig: ByteArray, manifest: ByteArray): String` | `(Ljava/lang/String;[B[B)Ljava/lang/String;` | JSON compacto de `ManifestInfo`. |
+| `nativeCheckListFile(sha256Hex: String, size: Long, bytes: ByteArray)` | `(Ljava/lang/String;J[B)V` | Nada si `bytes` tiene exactamente `size` bytes y ese SHA-256. |
+
+`nativeVerifyManifest` verifica la firma (ver «Manifiesto firmado») y después valida el JSON. Su
+resultado refleja los campos por lista del manifiesto (`sources` incluido, para mostrar fuente y
+licencia), con `generated_at` convertido a segundos Unix y sin `format`:
+
+```json
+{"generated_at_unix":1796342400,"lists":[{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"<64 hex>","size":1234,
+ "sources":[{"name":"…","url":"https://…","license":"…"}]}]}
+```
+
+Límites, comprobados con la longitud del array antes de leerlo: `manifest` como máximo 1 MiB
+(1 048 576 bytes) y `sig` exactamente 64 bytes; solo entonces se copian a Rust (como mucho 1 MiB
+más 64 bytes). `publicHex` son 64 caracteres hexadecimales (32 bytes). En `nativeCheckListFile`, por
+este orden: `sha256Hex` 64 caracteres hexadecimales en minúsculas (`sha256 must be 64 lowercase hex
+characters`); `size` no negativo (`negative size`) y como máximo 64 MiB (67 108 864 bytes, igual que
+`BundledLists.MAX_LIST_BYTES`; si no, `list file larger than 64 MiB`); y `bytes` exactamente `size`
+bytes (`file size does not match manifest`). Ninguna de estas comprobaciones lee ni copia el array.
+Después `bytes` **no se copia entero**: se calcula el SHA-256 leyendo el array de Java por trozos
+de 64 KiB (`GetByteArrayRegion`), así que la memoria nativa usada es constante (unos 128 KiB) sea
+cual sea el tamaño del fichero. Las cadenas se decodifican con pérdida (MUTF-8 mal formado pasa a
+U+FFFD) y la validación hexadecimal las rechaza después.
+
+Errores: cualquier fallo (firma o JSON inválidos, límites, argumento `null` (mensaje `null argument:
+<nombre>`, p. ej. `null argument: sig`), error de JNI) y
+cualquier pánico de Rust lanzan `io.github.egt17baa.egtkorin.core.KorinException(message)`, con
+constructor `(String)`. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
+(`catch_unwind`) y el perfil `release` mantiene `panic = "unwind"`; `korin-jni` se niega a
+compilar (`compile_error!`) si cualquier configuración lo cambia a `abort`. El mensaje de un pánico es
+`internal error (panic in native code)`; el resto de mensajes son los de `korin-core` (p. ej.
+`bad signature`, `file hash does not match manifest`). Si ya hay una excepción Java pendiente (p.
+ej. `OutOfMemoryError`), se deja esa.
+
+Las `.so` de Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `minSdk` 26) se enlazan con
+`-z max-page-size=16384` (`core/.cargo/config.toml`): todos los segmentos `LOAD` tienen alineación
+`0x4000` (páginas de 16 KB). Cargo lee esa configuración desde el directorio actual y una variable
+`RUSTFLAGS` la sustituye: compilar desde `core/` y sin `RUSTFLAGS`. La feature `jvm-test` (prueba en
+la JVM del host) es solo para el host: con `target_os = "android"` no compila (`compile_error!`).

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="app_name">EgtKorin</string>
+
+    <string name="shield_checking">Checking protection…</string>
+    <string name="shield_partial">Partial protection</string>
+    <!-- Unreachable until Plans 4 and 5 activate the modules (see Shield.Protected). -->
+    <string name="shield_protected">You are protected</string>
+    <string name="shield_unavailable">Protection unavailable</string>
+    <string name="shield_detail_checking">Verifying the engine and the threat lists.</string>
+    <string name="shield_detail_modules">Protection modules are not active yet.</string>
+    <string name="shield_detail_lists">The bundled threat lists could not be verified.</string>
+    <string name="shield_detail_protected">The engine, the lists and every module are active.</string>
+    <string name="shield_detail_unavailable">The security engine could not start on this device.</string>
+    <string name="shield_description">Protection status: %1$s</string>
+    <string name="engine_version">Engine %1$s</string>
+
+    <string name="scan_now">Scan now</string>
+    <string name="available_soon">Available soon</string>
+
+    <string name="module_antivirus">Antivirus</string>
+    <string name="module_antiphishing">Antiphishing</string>
+    <string name="module_ads">Ads</string>
+    <string name="module_trackers">Trackers</string>
+    <string name="module_status_not_active">Not active</string>
+    <string name="module_status_active">Active</string>
+    <string name="module_count_placeholder">—</string>
+    <string name="module_count_none">No data yet</string>
+    <string name="module_description">%1$s: %2$s</string>
+
+    <string name="tab_home">Home</string>
+    <string name="tab_network">Network</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_advanced">Advanced</string>
+    <string name="coming_soon">Coming soon</string>
+    <string name="coming_soon_detail">This section will arrive in a later version.</string>
+</resources>

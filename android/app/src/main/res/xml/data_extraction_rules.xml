@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Android 12+: this empty file excludes nothing. allowBackup=false does not disable
+     device-to-device transfer for targetSdk >= 31. The app persists no state yet, so nothing
+     can leak; explicit <cloud-backup>/<device-transfer> exclusions are pending (CRY-003). -->
+<data-extraction-rules />

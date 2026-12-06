@@ -9,6 +9,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Every third-party action is pinned to a full commit SHA (tag or branch in the comment).
+# dtolnay/rust-toolchain has no release tags: the SHA is the head of its `stable` branch, and the
+# toolchain is always named explicitly (the branch name only sets the action's default input).
+env:
+  # Dated nightly for cargo-fuzz (-Zsanitizer); bump it by hand together with cargo-fuzz.
+  NIGHTLY: nightly-2026-12-06
+  CARGO_FUZZ_VERSION: 0.13.2
 jobs:
   core:
     if: github.event_name != 'schedule'
@@ -26,9 +33,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      # The `toolchain: "1.97"` input pins the Rust version; the @stable ref
-      # only selects which revision of the action itself is used.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
         with:
           toolchain: "1.97"
           components: rustfmt, clippy
@@ -38,7 +43,8 @@ jobs:
         run: cd core && cargo clippy --locked --all-targets -- -D warnings
       - name: test
         run: cd core && cargo test --locked
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # Full check (advisories, bans, licenses, sources) on every push and PR.
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: core/Cargo.toml
           arguments: --all-features --locked
@@ -61,7 +67,15 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
+      # test_fetch_snapshot.py runs the real korin CLI: build it here and pass
+      # it in KORIN_BIN instead of letting the test compile it implicitly.
+      - name: build korin
+        run: |
+          rustup toolchain install 1.97 --profile minimal --no-self-update
+          cd core && cargo +1.97 build --locked -p korin-cli
       - name: unit tests
+        env:
+          KORIN_BIN: ${{ github.workspace }}/core/target/debug/korin
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
   fuzz-smoke:
     if: github.event_name != 'push'
@@ -79,19 +93,21 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
+        with:
+          toolchain: ${{ env.NIGHTLY }}
       - name: install cargo-fuzz
-        run: cargo install cargo-fuzz --locked
+        run: cargo "+$NIGHTLY" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
       # core/rust-toolchain.toml pins 1.97 for everything under core/, which
       # would override the nightly default inside core/fuzz; cargo-fuzz needs
       # nightly (-Zsanitizer), so every cargo call there names it explicitly.
       - name: check fuzz lockfile
-        run: cd core/fuzz && cargo +nightly fetch --locked
+        run: cd core/fuzz && cargo "+$NIGHTLY" fetch --locked
       - name: fuzz smoke (60 s per target)
         run: |
           cd core/fuzz
-          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines; do
-            cargo +nightly fuzz run "$t" -- -max_total_time=60
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines jni_verify_manifest jni_check_list_file; do
+            cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time=60
           done
   # The core job skips the weekly schedule, so check new RUSTSEC advisories
   # against the locked graph there.
@@ -111,7 +127,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: core/Cargo.toml
           arguments: --all-features --locked

@@ -1,6 +1,8 @@
 # EgtKorin
 Anti
 
+La app Android (Kotlin/Compose sobre el motor Rust) está en [android/](android/); cómo compilarla: [docs/android.md](docs/android.md#compilar).
+
 Claves de firma de las listas y de la APK, y cómo verificarlas: [docs/claves.md](docs/claves.md).
 
 Huella SHA-256 del certificado de la APK (CN=Egt17baa):

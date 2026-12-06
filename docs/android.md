@@ -1,0 +1,275 @@
+# Android
+
+## Entorno
+
+El entorno de compilación Android es reproducible: las versiones están fijadas en
+`android/sdk-versions.properties` y `scripts/android-sdk.sh` las instala tanto en local como en CI
+(`ubuntu-latest`).
+
+| Componente | Versión | Fuente |
+|---|---|---|
+| plataforma | `android-37.2` r02 (compileSdk 37.2, targetSdk 37, minSdk 26) | `repository2-3.xml` de dl.google.com, canal estable |
+| build-tools | 37.0.0 | idem |
+| NDK | 30.0.16248370 (r30) | idem |
+| cargo-ndk | 4.1.2 (Apache-2.0 OR MIT) | crates.io |
+
+El script no usa `sdkmanager`: descarga directamente los tres zips (`platformUrl`, `buildToolsUrl`,
+`ndkUrl`) y aborta si el SHA-256 de alguno no coincide con el fijado (`platformSha256`,
+`buildToolsSha256`, `ndkSha256`). Así no se descarga en tiempo de ejecución ningún componente sin fijar
+(las command-line tools recientes bajaban un «Android CLI» sin versión) y no se envían métricas de uso.
+El manifiesto de Google solo publica SHA-1; cada SHA-256 se calculó al descargar el zip por TLS desde
+dl.google.com tras comprobar que su SHA-1 coincidía con el del manifiesto (punto TOFU documentado; los
+SHA-1 están en los comentarios de `sdk-versions.properties`). El script escribe además un `package.xml`
+mínimo en cada paquete (lo que haría `sdkmanager`, con los datos del `source.properties` del zip ya
+verificado): sin él, AGP no reconoce la plataforma 37.2 e intenta descargarla por su cuenta.
+
+Para subir una versión: tomar la URL y el SHA-1 de `repository2-3.xml`, descargar el zip, comprobar el
+SHA-1, calcular el SHA-256 y actualizar `sdk-versions.properties`.
+
+### Requisitos previos
+
+- JDK 17 o superior (se probó con OpenJDK 21), necesario para Gradle.
+- `curl`, `unzip` y `sha256sum`.
+- Linux x86_64 (el script descarga build-tools y NDK de Linux).
+
+### Instalación
+
+```sh
+scripts/android-sdk.sh "$HOME/android-sdk"      # idempotente; imprime ANDROID_HOME=<dir>
+export ANDROID_HOME="$HOME/android-sdk"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
+```
+
+`ANDROID_NDK_HOME` se deriva de `sdk-versions.properties`, de modo que no queda desfasado al subir el NDK.
+Cada paquete guarda el SHA-256 instalado en `.pinned-sha256`; si cambia en `sdk-versions.properties`, el
+script lo reinstala. No se instala `platform-tools`: la compilación no lo necesita (AGP avisa de que su
+licencia no está aceptada; es solo un aviso).
+
+### Licencia del SDK
+
+Descargar y usar la plataforma, build-tools y el NDK supone aceptar el Android Software Development Kit
+License Agreement (el mismo que aceptaba antes `sdkmanager --licenses`) en nombre de quien ejecuta el
+script. El script no escribe ningún fichero de aceptación en `licenses/`: así AGP no puede descargar por su
+cuenta paquetes sin fijar. El SDK y el NDK son herramientas de compilación: no se redistribuyen con
+EgtKorin ni se incluyen en el repositorio, y el APK resultante no los contiene (salvo las librerías
+estáticas del NDK que enlaza el compilador). Quien no acepte esas condiciones no debe ejecutar el script.
+
+### Rust para Android
+
+Toolchain del workspace: 1.97 (`core/rust-toolchain.toml`).
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android --toolchain 1.97
+cargo +1.97 install cargo-ndk --version 4.1.2 --locked   # versión = cargoNdk en sdk-versions.properties
+```
+
+`cargo-ndk` es una herramienta de compilación (no se enlaza ni se distribuye), por lo que no entra en
+`NOTICE` ni en la comprobación de licencias directas.
+
+## Compilar
+
+Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `android/local.properties` con `sdk.dir=...`):
+
+```sh
+./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:licensee detekt ktlintCheck
+```
+
+- `buildRustLibs` (conectada a `preBuild`) ejecuta `cargo ndk` desde `core/`, de modo que se aplican
+  las opciones de enlazado de 16 KB de `core/.cargo/config.toml`, y deja las `.so` en
+  `app/build/generated/jniLibs`. `-Pegtkorin.abis=x86_64` compila una sola ABI (por defecto,
+  `arm64-v8a,armeabi-v7a,x86_64`). La misma lista fija `abiFilters` del APK: el APK solo lleva las ABI que
+  tienen `libkorin_jni.so` (sin el filtro, una `.so` de una dependencia, como `libandroidx.graphics.path.so`,
+  añadía `lib/x86/` sin el motor, y un dispositivo x86 se quedaba sin él). La CI lo comprueba en ambos APK. Una `RUSTFLAGS` exportada se descarta para no perder esas opciones.
+- Las pruebas JVM compilan antes la `libkorin_jni.so` del equipo (`cargo build -p korin-jni --release
+  --locked`, tarea `buildHostKorinJni`) y la cargan: si falta, `KorinNativeHostTest` falla con un mensaje claro.
+- `assembleRelease` genera un APK **sin firmar** con R8; las reglas `-keep` de `app/proguard-rules.pro`
+  protegen `KorinException` y `KorinNative`, que el código nativo busca por nombre.
+- Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa, o exporte
+  `GRADLE_OPTS="-Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500"`
+  (lo que hace la CI) para que Gradle reintente. No hay espejos configurados en el repositorio.
+- Compose 2026.12.00 (1.13) exige `compileSdk` 37.1 o superior; por eso la plataforma es `android-37.2`.
+
+### Instantánea de listas incluida
+
+El APK lleva una copia de las listas de la release `lists-current`, verificada antes de empaquetarla.
+
+- La tarea `fetchListsSnapshot` (conectada a las variantes como directorio de assets generado, de modo que
+  `assemble*`, `lint` y compañía dependen de ella) construye el CLI `korin` (`buildKorinCli`) y ejecuta
+  `scripts/fetch_snapshot.py`: descarga `manifest.json`, `manifest.sig` y cada lista de
+  `https://github.com/Egt17baa/EgtKorin/releases/download/lists-current/`, comprueba la firma con
+  `korin manifest verify --public data/keys/lists.pub` y, después, tamaño y SHA-256 de cada lista contra el
+  manifiesto firmado. La tarea elimina de la raíz de assets cualquier resto que no sea `lists/`. Solo si todo pasa se escribe `app/build/generated/assets/lists/lists/` (el APK las
+  incluye en `assets/lists/`); si algo falla, el script sale con 1 y no deja salida parcial. No existe ningún
+  modo para omitir la verificación.
+- Caché: la entrada de la tarea es el `generated_at` de `manifest.json` remoto (una petición de menos de
+  1 MiB, vía `ValueSource`). Si no cambia, la tarea sigue al día y no descarga nada. Ese valor solo es una
+  clave de caché: nunca se confía en él, la tarea verifica todo lo que descarga.
+- Compilación sin red: `./gradlew :app:assembleDebug -PlistsSnapshotDir=<carpeta>` ejecuta
+  `fetch_snapshot.py --from <carpeta>`, con las mismas comprobaciones, sobre una carpeta local (por ejemplo,
+  una descarga previa). Una ruta relativa se interpreta respecto al directorio del proyecto raíz de Gradle
+  (`android/`), no respecto al directorio desde el que se lanzó el demonio. La CI usa siempre la release real.
+- La clave pública del manifiesto se genera en la compilación (`generateListsPublicKey`) como recurso
+  `raw/lists_pub` a partir de `data/keys/lists.pub`; no hay copia manual en `android/`.
+- En la app, `BundledLists.verify()` repite la comprobación en el dispositivo con el motor nativo
+  (`nativeVerifyManifest` y `nativeCheckListFile`) y devuelve `Verified`, `Invalid(motivo)` o
+  `EngineUnavailable`; nunca lanza excepciones. Lee y calcula el hash de todas las listas, así que debe
+  llamarse fuera del hilo principal. El JSON del motor se lee con un lector mínimo propio
+  (`MiniJson`), porque `org.json` es solo un stub en las pruebas JVM y no hay biblioteca JSON entre las
+  dependencias.
+
+### Verificación de dependencias
+
+`android/gradle/verification-metadata.xml` fija el SHA-256 de cada artefacto (plugins, classpaths de la app,
+lint, detekt y ktlint): si los bytes cambian, la compilación falla. Al cambiar o añadir una dependencia o
+plugin, regénerelo con las mismas tareas que ejecuta la CI y revise el diff antes de confirmarlo:
+
+```sh
+cd android
+./gradlew --write-verification-metadata sha256 :app:assembleDebug :app:assembleRelease \
+  :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee :app:assembleDebugAndroidTest
+./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:licensee detekt ktlintCheck   # con verificación
+```
+
+La CI ejecuta esa misma orden de escritura tras compilar y exige `git diff --exit-code` sobre el fichero: así
+comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
+
+### Interfaz y pruebas de interfaz
+
+- Desenfoque de cristal: Haze (`haze` + `haze-blur`, Apache-2.0), solo en Android 12+ (API 31); por debajo se usa
+  translucidez sin desenfoque.
+- Pruebas de Compose en la JVM con Robolectric 4.18.1 (MIT, solo `testImplementation`; no entra en el APK) y
+  `ui-test-junit4` (Apache-2.0). `ui-test-manifest` es `debugImplementation`: no llega al APK de release.
+- Los `android-all-instrumented` de Robolectric (SDK 26 y 35, los de `@Config(sdk = ...)`) son código que se ejecuta en
+  la JVM de las pruebas, así que no se dejan a su resolvedor propio (que no verifica SHA-256): los resuelve Gradle
+  mediante la configuración `robolectricRuntime` (sus SHA-256 están en `verification-metadata.xml`), la tarea
+  `syncRobolectricRuntime` los copia a `app/build/robolectric-deps` y las pruebas se ejecutan con
+  `robolectric.offline=true` y `robolectric.dependency.dir` apuntando ahí. Robolectric no descarga nada ni usa
+  `~/.m2`. Si una prueba pide otro nivel de SDK, añada su `android-all-instrumented` a `robolectricRuntime`
+  (la versión exacta sale del error `offline` de Robolectric) y regenere los metadatos.
+
+### Wrapper de Gradle
+
+`gradlew` usa Gradle 9.9.3 con `distributionSha256Sum` fijado, y `gradle/wrapper/gradle-wrapper.jar` es el de esa
+versión (SHA-256 `621008af...daf8`, igual al publicado en
+`https://services.gradle.org/distributions/gradle-9.9.3-wrapper.jar.sha256`). La CI valida el wrapper con
+`gradle/actions/wrapper-validation`.
+
+### Prueba instrumentada del motor
+
+`app/src/androidTest/.../EngineSmokeTest.kt` se ejecuta en un dispositivo o emulador: carga la
+`libkorin_jni.so` real del APK de depuración con `NativeLoader`, llama a `nativeVersion()` y exige que
+`BundledLists.verify()` devuelva `Verified` con 5 listas. No tiene modo de omisión: si el motor no carga,
+falla. Dependencias solo de `androidTestImplementation` (no entran en el APK): `androidx.test:runner` 1.7.0 y
+`androidx.test.ext:junit` 1.3.0 (Apache-2.0); esta última arrastra JUnit 4 (EPL-1.0), que solo vive en el APK
+de pruebas, que no se publica (la CI no lo sube como artefacto). La excepción de JUnit («solo en pruebas, nunca en la APK») cubre este APK
+de pruebas, que nunca se publica (decisión del usuario, 2026-12-04).
+
+```sh
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w io.github.egt17baa.egtkorin.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Los dos APK deben compilarse en la misma máquina: van firmados con su clave de depuración, y la
+instrumentación exige que coincida.
+
+## Publicar
+
+La firma y la publicación de la APK las hace [`.github/workflows/release.yml`](../.github/workflows/release.yml);
+la clave y sus secretos se describen en [docs/claves.md](claves.md#2-clave-de-firma-de-la-apk).
+
+**Publicar una versión:** cree y suba una etiqueta `vX.Y.Z` (`git tag v1.2.3 && git push origin v1.2.3`).
+La etiqueta debe cumplir `^v[0-9]+\.[0-9]+\.[0-9]+$`, sin ceros a la izquierda y con `minor` y `patch` ≤ 99
+(`scripts/release_version.py`); si no, el flujo falla. De ella salen `versionName` (la etiqueta sin la `v`) y
+`versionCode` (`major*10000 + minor*100 + patch`), que se pasan a Gradle con `-Pegtkorin.versionName` y
+`-Pegtkorin.versionCode`; sin ellas, una compilación local usa `0.0.0-dev` y `1`. Conviene proteger las
+etiquetas `v*` con una regla del repositorio (**Settings → Rules → Rulesets**) para que solo la persona
+propietaria pueda crearlas.
+
+El zip de build-tools no tiene SHA-256 publicado por Google (su `repository2-3.xml` da solo SHA-1); el valor
+fijado se calculó al descargarlo (confianza en el primer uso, como el de la plataforma y el NDK) tras comprobar
+que el SHA-1 coincide con el publicado. Al cambiar `buildTools`, actualice también `buildToolsUrl` y
+`buildToolsSha256`.
+
+Jobs (sin cachés: la compilación de una versión no restaura nada que haya escrito otra ejecución):
+
+- **build** (`contents: read`): decide el modo y la versión, compila `:app:assembleRelease` sin firmar con la
+  instantánea real de listas (verificada por `fetchListsSnapshot`) y sube la APK sin firmar como artefacto.
+- **sign** (`contents: read`, `environment: release`; el **único** job con los secretos `APK_*`, y solo en modo
+  publicación): no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
+  que descarga `scripts/build-tools.sh`, comprobado con `buildToolsSha256` de `android/sdk-versions.properties`.
+  Escribe el keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1
+  desactivado, innecesario con minSdk 26) pasando las contraseñas por variables de entorno (`--ks-pass env:...`),
+  borra el keystore en un paso con `if: always()` y comprueba con `scripts/check_apk_cert.py` (sobre
+  `apksigner verify --verbose --print-certs`) que hay un único firmante, v2 y v3 presentes, ni v1 (tampoco
+  entradas `META-INF/*.SF|RSA|...`, que `apksigner` no comprueba con minSdk ≥ 24) ni v3.1, que la huella SHA-256
+  del certificado es la del certificado de publicación (constante fijada en el script, no leída del README) y que
+  `README.md` publica esa misma huella; si no, falla. Sube `EgtKorin-X.Y.Z.apk` y su `.sha256`; la huella medida
+  en la APK es la que va a las notas de la release.
+- **verify-signed** (`contents: read`, sin secretos): con el SDK y el NDK fijados (`scripts/android-sdk.sh`),
+  repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`).
+- **publish** (`contents: write`, sin secretos; necesita `sign` y `verify-signed`): resuelve la etiqueta con la
+  API REST (pelando etiquetas anotadas) y exige que apunte al commit compilado (`github.sha`); después crea la
+  release `vX.Y.Z` (no prerelease; `gh release create` falla si ya existe, así que nunca reemplaza una publicada)
+  con la APK, el `.sha256` y el texto «Huella del certificado: …».
+
+**Ensayo (dry run), sin publicar nada:** **Actions → release → Run workflow** con `dry_run` marcado (es el valor
+por defecto). Como `workflow_dispatch` solo existe para flujos de la rama por defecto, cada *push* a una rama que
+cambie `release.yml` lanza también un ensayo. En el ensayo no se ejecutan ni `sign` ni `publish` y no se
+referencia ningún secreto: el job **sign-dry-run** (mismas herramientas que `sign`) crea con `keytool` un
+keystore desechable, firma con él, exige que la comprobación acepte la huella de esa clave (calculada en el propio
+job) y que la comprobación de publicación la **rechace**; **verify-signed-dry-run** repite las comprobaciones de
+16 KB y ABI sobre esa APK.
+`dry_run` desmarcado solo se acepta lanzando el flujo sobre una etiqueta `v*`; sobre una rama, falla.
+
+Verificar una APK descargada: `sha256sum -c EgtKorin-X.Y.Z.apk.sha256` y
+`apksigner verify --print-certs EgtKorin-X.Y.Z.apk` (la huella debe ser la del README).
+
+## CI (`.github/workflows/android.yml`)
+
+En cada `push` y `pull_request`, con `GRADLE_OPTS` que reintenta 7 veces con espera creciente las descargas que
+fallan con 429/5xx (solo en el flujo, no en `gradle.properties`):
+
+- **build**: checkout SHA-256 manual, validación del wrapper, JDK 21 (Temurin, con la caché de Gradle de
+  `actions/setup-java`), `scripts/android-sdk.sh` con caché por el hash de `sdk-versions.properties` (y del
+  script), Rust 1.97 con `rustup` más los tres targets y `cargo-ndk` fijado; `cargo test --locked -p korin-jni
+  --features jvm-test` con `KORIN_REQUIRE_JVM=1` (sin JVM falla, no se omite); la compilación completa
+  (`assembleDebug`, `assembleRelease` sin firmar con R8, pruebas JVM, `lintDebug`, detekt, ktlint, licensee);
+  la compilación del APK de pruebas instrumentadas; la alineación de 16 KB de ambos APK (`zipalign -c -P 16 -v 4`
+  y, en cada `.so`, `llvm-readelf -lW` con todos los segmentos `LOAD` alineados a 0x4000 o más, y que las ABI
+  empaquetadas sean exactamente `arm64-v8a`, `armeabi-v7a` y `x86_64`, cada una con `libkorin_jni.so`); la reproducibilidad de `verification-metadata.xml`, y la subida del APK de
+  depuración como artefacto (7 días).
+- **reproducible**: descarga y verifica una vez la instantánea de listas, copia el árbol con `git archive` a dos
+  directorios limpios con rutas de distinta longitud y compila `assembleRelease` en cada uno con
+  `--no-build-cache` y `-PlistsSnapshotDir`. Los dos APK sin firmar deben tener el mismo SHA-256; si no, el job
+  descomprime ambos y lista las entradas que difieren (`unzip` + `cmp`, más `zipinfo`), porque `diffoscope` no
+  está disponible.
+- **emulator**: compila el APK de depuración y el de pruebas y ejecuta `EngineSmokeTest` en emuladores x86_64
+  con KVM (`reactivecircus/android-emulator-runner`): API 26 (`google_apis`, la minSdk), API 37.0
+  (`google_apis`, la imagen x86_64 estable más reciente con páginas de 4 KB) y API 37.2
+  (`google_apis_ps16k`, páginas de 16 KB: el cargador del sistema rechazaría una `.so` mal alineada). La
+  compilación usa el SDK fijado vía `local.properties`; el emulador y la imagen se instalan en el SDK del
+  runner, fuera de la caché. Cada pata declara en la matriz el `page-size` esperado (4096, 4096, 16384) y
+  `smoke.sh` falla si `adb shell getconf PAGE_SIZE` no coincide, de modo que la pata de 16 KB no puede pasar
+  en verde con un invitado de 4 KB. El nombre del job se fija con `name:` para que la clave nueva no cambie
+  los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
+  los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la
+  revisión de la imagen (`ro.build.fingerprint`) se registra en el log de cada ejecución.
+
+`core.yml` compila `korin` y lo pasa en `KORIN_BIN` a las pruebas de Python (`scripts/test_fetch_snapshot.py`
+lo necesita), en lugar de dejar que la prueba lo compile.
+
+Acciones de terceros, todas fijadas a un commit (herramientas de CI: no se enlazan ni se distribuyen):
+
+| Acción | Versión | Commit | Licencia |
+|---|---|---|---|
+| `actions/setup-java` | v6.3.0 | `d1374f8ac74474200d16ef8ecee22c7ae7a51880` | MIT |
+| `actions/cache` | v6.1.0 | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | MIT |
+| `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | MIT |
+| `actions/download-artifact` (solo `release.yml`) | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | MIT |
+| `gradle/actions/wrapper-validation` | v6.4.1 | `8da46b539cd8fe6ab27ca75128919a18d757604c` | MIT |
+| `reactivecircus/android-emulator-runner` | v2.38.0 | `a421e43855164a8197daf9d8d40fe71c6996bb0d` | Apache-2.0 |
+
+`gradle/actions/setup-gradle` no se usa: su caché por defecto («enhanced») es un componente propietario
+(`gradle-actions-caching`). La caché de Gradle la da `actions/setup-java` (`cache: gradle`).

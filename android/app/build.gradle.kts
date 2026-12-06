@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: Apache-2.0
+import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import java.net.URI
+import java.util.Properties
+import javax.inject.Inject
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.detekt)
+    alias(libs.plugins.ktlint)
+    alias(libs.plugins.licensee)
+}
+
+fun loadProperties(file: File): Properties = Properties().apply { file.takeIf { it.isFile }?.inputStream()?.use(::load) }
+
+// Single source of truth for SDK/NDK versions (also used by scripts/setup-android-sdk.sh).
+val sdkVersions = loadProperties(rootDir.resolve("sdk-versions.properties"))
+
+fun sdkVersion(key: String): String = checkNotNull(sdkVersions.getProperty(key)) { "$key missing in sdk-versions.properties" }
+
+val coreDir: File = rootDir.resolve("../core").canonicalFile
+
+// ABIs of libkorin_jni.so. The same list drives cargo-ndk (buildRustLibs) and the APK's abiFilters, so the APK can
+// never carry a lib/<abi>/ directory (e.g. x86 from a dependency's .so) without the engine.
+val abis: List<String> =
+    providers
+        .gradleProperty("egtkorin.abis")
+        .orElse("arm64-v8a,armeabi-v7a,x86_64")
+        .get()
+        .split(',')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .also { check(it.isNotEmpty()) { "egtkorin.abis lists no ABI" } } // empty abiFilters would mean "all ABIs"
+
+// Release version, from the tag in .github/workflows/release.yml (scripts/release_version.py); local builds
+// get the defaults. versionCode = major*10000 + minor*100 + patch.
+val appVersionName: String = providers.gradleProperty("egtkorin.versionName").orElse("0.0.0-dev").get()
+val appVersionCode: Int =
+    providers.gradleProperty("egtkorin.versionCode").orElse("1").get().let { raw ->
+        val code = raw.toIntOrNull()
+        check(code != null && code in 1..2_100_000_000) { "egtkorin.versionCode is not in 1..2100000000: $raw" }
+        code
+    }
+
+val generatedJniLibs: Provider<Directory> = layout.buildDirectory.dir("generated/jniLibs")
+
+android {
+    namespace = "io.github.egt17baa.egtkorin"
+    compileSdk { version = release(sdkVersion("compileSdk").toInt()) { minorApiLevel = sdkVersion("compileSdkMinor").toInt() } }
+    buildToolsVersion = sdkVersion("buildTools")
+    ndkVersion = sdkVersion("ndk")
+
+    defaultConfig {
+        applicationId = "io.github.egt17baa.egtkorin"
+        minSdk = sdkVersion("minSdk").toInt()
+        targetSdk = sdkVersion("targetSdk").toInt()
+        versionCode = appVersionCode
+        versionName = appVersionName
+        // Instrumented smoke test (src/androidTest): loads the real engine on an emulator in CI.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += abis }
+    }
+
+    buildTypes {
+        release {
+            // R8 with the keep rules the native library needs (proguard-rules.pro). Signing is done
+            // outside Gradle, so the release APK is unsigned here.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true // Robolectric needs the merged resources and manifest
+    }
+
+    // F-Droid rejects the signed dependency-metadata blob AGP adds by default.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    sourceSets
+        .getByName("main")
+        .jniLibs.directories
+        .add(generatedJniLibs.get().asFile.path)
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+dependencies {
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
+
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+}
+
+// --- Native engine -------------------------------------------------------------------------------
+
+val rustSources =
+    fileTree(coreDir) {
+        include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml")
+        include("crates/**/*.rs", "crates/**/Cargo.toml")
+        exclude("**/target/**")
+    }
+
+fun Exec.cleanCargoEnvironment() {
+    // RUSTFLAGS would replace core/.cargo/config.toml and drop the 16 KB page-size link flags.
+    environment.remove("RUSTFLAGS")
+    environment.remove("CARGO_ENCODED_RUSTFLAGS")
+}
+
+val buildRustLibs =
+    tasks.register<Exec>("buildRustLibs") {
+        group = "build"
+        description = "Builds libkorin_jni.so for the Android ABIs with cargo-ndk (core/.cargo/config.toml applies)."
+        workingDir = coreDir
+        inputs.files(rustSources).withPropertyName("rustSources").withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.property("abis", abis.joinToString(","))
+        inputs.property("ndk", sdkVersion("ndk"))
+        inputs.property("minSdk", sdkVersion("minSdk"))
+        outputs.dir(generatedJniLibs)
+        cleanCargoEnvironment()
+        // cargo-ndk finds the NDK through ANDROID_NDK_HOME; derive it from the SDK when not exported.
+        if (System.getenv("ANDROID_NDK_HOME").isNullOrEmpty()) {
+            val sdkDir =
+                loadProperties(rootDir.resolve("local.properties")).getProperty("sdk.dir")
+                    ?: System.getenv("ANDROID_HOME")
+            if (sdkDir != null) environment("ANDROID_NDK_HOME", "$sdkDir/ndk/${sdkVersion("ndk")}")
+        }
+        val outDir = generatedJniLibs.get().asFile
+        doFirst { delete(outDir) }
+        commandLine(
+            buildList {
+                add("cargo")
+                add("ndk")
+                abis.forEach { addAll(listOf("-t", it)) }
+                addAll(listOf("--platform", sdkVersion("minSdk"), "-o", outDir.path))
+                addAll(listOf("build", "--locked", "--release", "-p", "korin-jni"))
+            },
+        )
+    }
+
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(buildRustLibs) }
+
+// Host build of the same crate, loaded by the JVM unit test KorinNativeHostTest.
+val hostLibDir: File = coreDir.resolve("target/release")
+
+val buildHostKorinJni =
+    tasks.register<Exec>("buildHostKorinJni") {
+        group = "build"
+        description = "Builds the host libkorin_jni.so used by the JVM unit tests."
+        workingDir = coreDir
+        inputs.files(rustSources).withPropertyName("rustSources").withPathSensitivity(PathSensitivity.RELATIVE)
+        outputs.file(hostLibDir.resolve("libkorin_jni.so"))
+        cleanCargoEnvironment()
+        commandLine("cargo", "build", "-p", "korin-jni", "--release", "--locked")
+    }
+
+// Robolectric would download its android-all jars with its own resolver, outside Gradle's sha256
+// verification. Resolve them through Gradle instead (covered by verification-metadata.xml) and run offline.
+// Keep this list in step with the SDK levels used in @Config(sdk = ...) in the tests (26 and 35).
+// One configuration per SDK level: both artifacts share group and name, so one configuration would keep only
+// the newer version.
+val robolectricSdks =
+    mapOf(
+        "Sdk26" to "org.robolectric:android-all-instrumented:8.0.0_r4-robolectric-r1-i7",
+        "Sdk35" to "org.robolectric:android-all-instrumented:15-robolectric-14663667-2-i7",
+    )
+val robolectricRuntimes =
+    robolectricSdks.map { (suffix, coordinates) ->
+        configurations.create("robolectricRuntime$suffix") {
+            isCanBeConsumed = false
+            isTransitive = false
+            dependencies.add(project.dependencies.create(coordinates))
+        }
+    }
+
+val robolectricDepsDir: Provider<Directory> = layout.buildDirectory.dir("robolectric-deps")
+
+val syncRobolectricRuntime =
+    tasks.register<Sync>("syncRobolectricRuntime") {
+        description = "Copies the verified Robolectric android-all jars where Robolectric looks for them offline."
+        from(robolectricRuntimes)
+        into(robolectricDepsDir)
+    }
+
+tasks.withType<Test>().configureEach {
+    dependsOn(buildHostKorinJni, syncRobolectricRuntime)
+    inputs.files(buildHostKorinJni).withPropertyName("hostKorinJni")
+    inputs.dir(robolectricDepsDir).withPropertyName("robolectricDeps").withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.path)
+    systemProperty("korin.jni.libdir", hostLibDir.path)
+    jvmArgs("-Djava.library.path=${hostLibDir.path}")
+}
+
+// --- Bundled lists snapshot ----------------------------------------------------------------------
+// The APK ships a snapshot of the threat lists: the real `lists-current` release, verified by the korin
+// CLI (signature against data/keys/lists.pub, then size and sha256 of every list) before it is packaged.
+// There is no way to skip that verification. Offline builds point -PlistsSnapshotDir=<dir> at a local
+// folder, which goes through the very same checks (fetch_snapshot.py --from).
+
+val listsRepo = "Egt17baa/EgtKorin"
+val listsPublicKey: File = rootDir.resolve("../data/keys/lists.pub").canonicalFile
+val fetchSnapshotScript: File = rootDir.resolve("../scripts/fetch_snapshot.py").canonicalFile
+val korinCli: File = coreDir.resolve("target/release/korin")
+
+/** Fetches only manifest.json and yields its `generated_at`: the cache key of the snapshot task. */
+abstract class RemoteManifestStamp : ValueSource<String, RemoteManifestStamp.Params> {
+    interface Params : ValueSourceParameters {
+        val url: Property<String>
+    }
+
+    override fun obtain(): String {
+        val connection = URI(parameters.url.get()).toURL().openConnection()
+        connection.connectTimeout = 30_000
+        connection.readTimeout = 30_000
+        val body = connection.getInputStream().use { it.readNBytes(MAX_BYTES + 1) }
+        if (body.size > MAX_BYTES) throw GradleException("remote manifest.json is larger than 1 MiB")
+        // Only a cache key: the content is verified by the snapshot task, never trusted from here.
+        return Regex("\"generated_at\"\\s*:\\s*\"([^\"]{1,64})\"").find(body.decodeToString())?.groupValues?.get(1)
+            ?: throw GradleException("remote manifest.json has no generated_at")
+    }
+
+    private companion object {
+        const val MAX_BYTES = 1 shl 20
+    }
+}
+
+abstract class FetchListsSnapshot : DefaultTask() {
+    @get:Input
+    abstract val repo: Property<String>
+
+    /** Remote mode only: `generated_at` of the release manifest. Unchanged means up to date. */
+    @get:Input
+    @get:Optional
+    abstract val generatedAt: Property<String>
+
+    /** Local mode only: folder to verify and copy instead of downloading. */
+    @get:InputDirectory
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val localDir: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val publicKey: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val script: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val korin: RegularFileProperty
+
+    /** Assets root; the verified snapshot lands in its `lists/` folder. */
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun fetch() {
+        val root = outputDir.get().asFile
+
+        // The assets root must only ever hold lists/: drop anything a crashed earlier run left beside it.
+        fun removeStrays() = root.listFiles()?.filter { it.name != "lists" }?.forEach { it.deleteRecursively() }
+        removeStrays()
+        try {
+            run()
+        } finally {
+            removeStrays()
+        }
+    }
+
+    private fun run() {
+        exec.exec {
+            commandLine(
+                buildList {
+                    add("python3")
+                    add(script.get().asFile.path)
+                    addAll(listOf("--repo", repo.get()))
+                    addAll(listOf("--public", publicKey.get().asFile.path))
+                    addAll(listOf("--korin", korin.get().asFile.path))
+                    addAll(
+                        listOf(
+                            "--out",
+                            outputDir
+                                .get()
+                                .asFile
+                                .resolve("lists")
+                                .path,
+                        ),
+                    )
+                    if (localDir.isPresent) addAll(listOf("--from", localDir.get().asFile.path))
+                },
+            )
+        }
+    }
+}
+
+/** Turns data/keys/lists.pub into the `raw/lists_pub` resource, so the key is never copied by hand. */
+abstract class GenerateListsPublicKey : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val publicKey: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val hex =
+            publicKey
+                .get()
+                .asFile
+                .readText()
+                .trim()
+        if (!Regex("[0-9a-f]{64}").matches(hex)) throw GradleException("lists.pub is not 64 lowercase hex characters")
+        val raw = outputDir.get().asFile.resolve("raw")
+        raw.deleteRecursively()
+        raw.mkdirs()
+        raw.resolve("lists_pub.txt").writeText(hex + "\n")
+    }
+}
+
+val buildKorinCli =
+    tasks.register<Exec>("buildKorinCli") {
+        group = "build"
+        description = "Builds the host korin CLI that verifies the bundled lists snapshot."
+        workingDir = coreDir
+        inputs.files(rustSources).withPropertyName("rustSources").withPathSensitivity(PathSensitivity.RELATIVE)
+        outputs.file(korinCli)
+        cleanCargoEnvironment()
+        commandLine("cargo", "build", "-p", "korin-cli", "--release", "--locked")
+    }
+
+val localSnapshotDir: String? = providers.gradleProperty("listsSnapshotDir").orNull
+
+val fetchListsSnapshot =
+    tasks.register<FetchListsSnapshot>("fetchListsSnapshot") {
+        group = "build"
+        description = "Downloads (or, with -PlistsSnapshotDir, reads) the lists snapshot and verifies it."
+        repo.set(listsRepo)
+        publicKey.set(listsPublicKey)
+        script.set(fetchSnapshotScript)
+        korin.set(layout.file(buildKorinCli.map { korinCli }))
+        dependsOn(buildKorinCli)
+        outputDir.set(layout.buildDirectory.dir("generated/assets/lists"))
+        if (localSnapshotDir != null) {
+            // A relative path is relative to the root project directory (android/), not the daemon's cwd.
+            localDir.set(rootProject.file(localSnapshotDir))
+        } else {
+            generatedAt.set(
+                providers.of(RemoteManifestStamp::class) {
+                    parameters.url.set("https://github.com/$listsRepo/releases/download/lists-current/manifest.json")
+                },
+            )
+        }
+    }
+
+val generateListsPublicKey =
+    tasks.register<GenerateListsPublicKey>("generateListsPublicKey") {
+        group = "build"
+        description = "Generates the raw/lists_pub resource from data/keys/lists.pub."
+        publicKey.set(listsPublicKey)
+        outputDir.set(layout.buildDirectory.dir("generated/res/listsPublicKey"))
+    }
+
+extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { variant ->
+    // Generated source directories make every merge*Assets / merge*Resources / lint task depend on them.
+    variant.sources.assets?.addGeneratedSourceDirectory(fetchListsSnapshot, FetchListsSnapshot::outputDir)
+    variant.sources.res?.addGeneratedSourceDirectory(generateListsPublicKey, GenerateListsPublicKey::outputDir)
+}
+
+// --- Static analysis and licences ----------------------------------------------------------------
+
+detekt {
+    buildUponDefaultConfig = true
+    config.setFrom(rootDir.resolve("detekt.yml"))
+    source.setFrom("src/main/kotlin", "src/test/kotlin", "src/androidTest/kotlin")
+}
+
+licensee {
+    unusedAction(app.cash.licensee.UnusedAction.IGNORE) // the permissive list is the policy, not a use list
+    // Spec section 5: direct dependencies Apache-2.0 or MIT only; indirect ones also these permissive licences.
+    allow("Apache-2.0")
+    allow("MIT")
+    allow("BSD-2-Clause")
+    allow("BSD-3-Clause")
+    allow("ISC")
+    allow("Zlib")
+    allow("0BSD")
+    allow("Unicode-3.0")
+}

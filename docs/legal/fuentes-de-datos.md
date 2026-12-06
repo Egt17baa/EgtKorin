@@ -319,6 +319,9 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
 - **Veredicto:** rechazada (no verificable). El usuario decidió el 2026-12-04 no abrir un
   *issue* a los mantenedores. Solo se reconsideraría si ellos publican por su cuenta los orígenes
   y sus licencias.
+- **Re-verificación (2026-12-06, a petición del usuario):** sigue rechazada: orígenes aún no
+  declarados; PhishStats (cl. 5) y OpenPhish prohíben redistribuir; sin actualizaciones desde el
+  2026-10-02; phish.co.za sigue en 503. Dictamen: `dictamenes/2026-12-06-phishing-database-reverificacion.md`.
 
 ### blocklistproject
 

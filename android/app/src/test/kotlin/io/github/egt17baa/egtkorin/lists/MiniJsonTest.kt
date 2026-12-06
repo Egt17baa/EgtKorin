@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.lists
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
+import org.junit.Test
+
+class MiniJsonTest {
+    @Test
+    fun `parses objects, arrays, numbers, strings and literals`() {
+        val json = """ {"a":[1,-2,3.5,1e2,true,false,null],"b":{"c":"x\n\u00e9\"\\/"},"d":{} } """
+        val v = MiniJson.parse(json)
+        val expected =
+            mapOf(
+                "a" to listOf(1L, -2L, 3.5, 100.0, true, false, null),
+                "b" to mapOf("c" to "x\n\u00e9\"\\/"),
+                "d" to emptyMap<String, Any?>(),
+            )
+        assertEquals(expected, v)
+    }
+
+    @Test
+    fun `rejects malformed input`() {
+        val bad =
+            listOf(
+                "",
+                "{",
+                "}",
+                "[1,]",
+                "{\"a\":1,}",
+                "{\"a\" 1}",
+                "01",
+                "1.",
+                "-",
+                "tru",
+                "\"abc",
+                "\"\\x\"",
+                "\"\\u12\"",
+                "{\"a\":1,\"a\":2}",
+                "[1] x",
+                "\"a\tb\"",
+                "99999999999999999999",
+            )
+        for (text in bad) {
+            try {
+                MiniJson.parse(text)
+                fail("accepted: $text")
+            } catch (_: JsonException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun `bounds nesting depth`() {
+        try {
+            MiniJson.parse("[".repeat(1000) + "]".repeat(1000))
+            fail("accepted deep nesting")
+        } catch (_: JsonException) {
+            // expected
+        }
+    }
+}
