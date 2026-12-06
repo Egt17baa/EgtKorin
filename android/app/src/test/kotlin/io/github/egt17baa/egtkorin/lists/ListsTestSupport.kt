@@ -19,8 +19,7 @@ import java.util.Collections
 
 private const val CONTEXT = "EgtKorin manifest v1\u0000"
 
-internal fun sha256Hex(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+internal fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 /** A list file with fabricated content (never real list data); its name follows the publisher's rule. */
 internal class TestList(
