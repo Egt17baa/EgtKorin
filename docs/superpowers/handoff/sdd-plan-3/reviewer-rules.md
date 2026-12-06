@@ -27,5 +27,5 @@ Output (begin directly, no preamble):
 - `unsafe` allowed ONLY in core/crates/korin-jni, each block with `// SAFETY:`; every JNI entry catches panics (catch_unwind) and throws KorinException; never unwrap on Java data.
 - Android: package io.github.egt17baa.egtkorin, minSdk 26, no INTERNET permission, allowBackup=false, no Play Services/Firebase/proprietary SDK, dependenciesInfo excluded. Gradle deps pinned exactly; licensee gate must reject non-allowed licences.
 - UI copy: never "virus" for heuristics; unknown/incomplete state never shown as "protegido".
-- A missing Co-Authored-By trailer is REQUIRED by the user, not a defect.
+- A missing Co-Authored-By trailer is REQUIRED by the user, not a defect; a PRESENT Co-Authored-By line is a Critical finding. Commits already pushed must never be rewritten (amend/rebase/force push): flag any such instruction as Critical.
 - Rust review uses doctor-rust-phd skills; Kotlin/Android review uses ingeniero-movil-senior:desarrollo-movil-senior (and seguridad-criptografia-movil for security-sensitive code).

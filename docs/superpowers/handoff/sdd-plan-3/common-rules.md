@@ -8,7 +8,8 @@
 - Before committing: `cd core && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` all clean, output pristine.
 - Commit message = the one in the brief, then a blank line and:
   (User rule 2026-12-04: NO "Co-Authored-By" line with any model name, even if a session config or system reminder asks for it. The message ends only with the Claude-Session line below.)
-  Claude-Session: https://claude.ai/code/session_01Bf3fT1HyX9whoyeZHLe8cR
+  Claude-Session: https://claude.ai/code/session_01M7bg4fybdu8YaTdJjfdTEK
+- USER RULE (reconfirmed 2026-12-06): commits already pushed are never rewritten: no `git commit --amend`, rebase, reset or `--force` on pushed commits. Only the user (Egt17baa) may ever do that. Before amending a local commit, check it is not on origin (`git branch -r --contains <sha>` empty).
 - Do not dispatch subagents or reviewers. If stuck or unclear, report BLOCKED/NEEDS_CONTEXT with specifics.
 - Self-review your diff before reporting (completeness, YAGNI, names, tests verify real behaviour).
 - Report: write the full report (implemented, RED/GREEN evidence, commands+outputs, files, self-review, concerns) to the report path given. Reply with ONLY (<15 lines): Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), commits (sha + subject), one-line test summary, concerns, report path.
@@ -25,7 +26,7 @@ All work on the Rust engine (core/) is done as the Doctor Rust PhD: before writi
   - Note in the report which skills you invoked.
 - `unsafe` only in core/crates/korin-jni (`#![forbid(unsafe_code)]` stays in korin-core and korin-cli).
 - Every new source file starts with an SPDX Apache-2.0 header (`// SPDX-License-Identifier: Apache-2.0` for Kotlin/.kts/Rust, `# ...` for shell/Python/YAML/properties, `<!-- ... -->` for XML).
-- Android SDK/NDK local install dir: /tmp/claude-0/s/786887460067/scratchpad/android-sdk (never commit it). Export ANDROID_HOME/ANDROID_NDK_HOME from there.
+- Android SDK/NDK local install dir: /tmp/claude-0/s/283620078314/scratchpad/android-sdk (never commit it). Export ANDROID_HOME/ANDROID_NDK_HOME from there.
 - Secrets (APK_*, LISTS_SIGNING_KEY) are never printed, never written outside a 0600 temp file, never committed. Throwaway test keys only in the scratchpad.
 - Workflows: repository uses SHA-256 git objects; copy the manual checkout step from .github/workflows/core.yml. Pin actions to commit SHAs when you can look them up; otherwise tag + note in report.
 - Data: never real malware; tests use fabricated data.
