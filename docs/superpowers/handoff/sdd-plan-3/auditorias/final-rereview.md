@@ -1,0 +1,17 @@
+# Re-revisión acotada — ola de correcciones de la revisión final (56bd8d3..ea6130c)
+
+Solo lectura; no se compiló ni se lanzó CI.
+
+## Veredicto por hallazgo
+- **I1 — resuelto.** `smoke.sh` registra `ro.build.fingerprint`, lee `getconf PAGE_SIZE` (con `tr -d '\r'`) y hace `exit 1` con `::error::` si no coincide con `EXPECTED_PAGE_SIZE`. La matriz da 4096 / 4096 / 16384 (26 y 37.0 en 4 KB, ps16k en 16 KB). `env:` en un paso con `uses:` llega al proceso de la acción y de ahí a `bash smoke.sh`, y `set -u` no falla porque la variable existe. El `name: emulator (${{ matrix.api-level }}, ${{ matrix.target }})` produce exactamente `emulator (26, google_apis)`, `emulator (37.0, google_apis)` y `emulator (37.2, google_apis_ps16k)`: los valores de la matriz son cadenas entrecomilladas, así que 37.0 no se convierte en 37, y `page-size` no entra en el nombre. Sin ese `name:` GitHub habría autogenerado nombres con tres valores y habría roto los checks obligatorios. Excepción de imagen sin fijar documentada en `docs/android.md` y 8b Minor 5 actualizado.
+- **M1 — resuelto (con matices).** `CoroutineExceptionHandler { _, _ -> }` compila: el import está, el constructor SAM acepta la lambda de dos parámetros y `Job + Dispatcher + Handler` es un `CoroutineContext` válido. La línea mide menos de 120 caracteres y detekt/ktlint no marcan una lambda vacía. No choca con la pantalla «motor no disponible»: el `finally` sigue ejecutándose antes del handler y fija el estado. Si `engineStatus()` lanza un `Error` que no sea `LinkageError`, el motor queda en `Unavailable` (valor inicial) y la pantalla de error se muestra. Si lo lanza `verify()`, queda `Ready` con listas `EngineUnavailable`, que es coherente con lo que había. La app ya no se cierra, que es lo que pide la orden «no quiero que el motor falle». `CancellationException` no pasa por el handler. Sigue sin prueba: queda anotada con plazo (ver abajo).
+- **M2 — resuelto.** El comentario ahora dice la verdad (el fichero vacío no excluye nada; `allowBackup=false` no desactiva la transferencia entre dispositivos; sin estado persistido; CRY-003 pendiente). El elemento sigue siendo `<data-extraction-rules />`: sin cambio de comportamiento.
+- **M3, M4, M5, M6, M7 — resueltos (aplazados con plazo).** Están en `pendientes-plan-3.md` con plazo: M3 y M5 Plan 4; M4 Plan 4 antes de la primera versión; M6 antes de la primera `v*` (Plan 6) junto a DEP-001; M7 sin plazo numérico, pero es una tarea de documentación trivial. La prueba pendiente de M1 también está anotada, sin plazo explícito (Minor).
+- **Commit — resuelto.** `ea6130c` no lleva Co-Authored-By y termina en la línea `Claude-Session: ...` (hay una línea en blanco final del formato normal de git).
+
+## Problemas nuevos
+- **Minor (riesgo a verificar en CI): `getconf` en la imagen API 26.** Si el `getconf` del toybox del invitado no existiera, `adb shell getconf` devolvería vacío con código distinto de 0 y `set -e -o pipefail` abortaría la pata minSdk con un error poco claro. No se pudo comprobar aquí. Mitigación barata: `|| true` más mensaje explícito, o `getconf` con alternativa `stat -f -c %s /`. El informe del implementador ya pide mirar el log en CI.
+- **Minor: la prueba de M1 no tiene plazo.** Anotada sin fecha; propongo «Plan 4».
+- **Minor: nota sobre el handler vacío.** Traga la excepción sin registrarla; convendría un `Log.w` cuando se escriba la prueba.
+- Nada Critical ni Important.
+- Pendiente de proceso: la CI debe estar en verde sobre la cabeza antes de fusionar (nombres de checks y `PAGE_SIZE` en el log).

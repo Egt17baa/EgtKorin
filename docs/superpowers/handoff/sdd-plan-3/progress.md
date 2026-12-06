@@ -110,3 +110,8 @@ Task 8a: complete (commits b8c14e2..c13ba7e, review clean; CI core+android green
 - USER 2026-12-06 APPROVED sources for Plan 4: durablenapkin/scamblocklist (minus NorwegianList), infinitytec scams-and-phishing (+Snota418 notice), ShadowWhisperer Scam, Cisco Talos IOCs hashes, hoshsadiq nocoin. REJECTED: ShadowWhisperer Typo; AdGuard cname-trackers, Volexity, WithSecure, Echap stay out.
 Task 8b: complete (commits c13ba7e..46c71fa, review clean; CI release/lists/core/android green; 5 minors → pendientes)
 Task 8: complete (8a c13ba7e + 8b 46c71fa; audits cripto/rust/deps; all C/I fixed or user-resolved; DEP-001 deferred by ruling, mandatory before Plan 6)
+- Final review: MERGE_BASE d9a3551, HEAD 6e7c83c; dispatched (opus).
+- USER 2026-12-06: AdGuard cname-trackers APPROVED as named exception to «nada se copia de AdGuard» (only combined_disguised_trackers_justdomains.txt). Recorded in spec + pendientes. Residual doubt (LICENSE says «Software», data headers silent) told to user.
+- Final review: 'con correcciones' 0C/1I/7M. I1 = ps16k emulator smoke doesn't assert PAGE_SIZE (= Task 6 M5). Fix wave dispatched (sonnet), FIX_BASE 56bd8d3. Note: AdGuard line above supersedes the earlier REJECTED line for cname-trackers.
+- Final fix wave: ea6130c pushed (I1 fixed; M1 CoroutineExceptionHandler uncompiled locally; M2 comment). Re-review dispatched.
+- Final re-review: 8/8 resolved, 0 new C/I, 3 new minors (getconf on API26 to verify in CI; M1 test no deadline; empty handler should Log.w) → Ruling: park to pendientes (Plan 4) — why: no wave 2 per process, all minor; cost if wrong: silent coroutine errors until Plan 4. Waiting CI ea6130c.

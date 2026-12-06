@@ -1,4 +1,4 @@
-# Parte de traspaso — EgtKorin (5 de diciembre de 2026, actualizado ~10:40 UTC)
+# Parte de traspaso — EgtKorin (5 de diciembre de 2026, actualizado el 6 de diciembre)
 
 Documento para continuar el trabajo en una **sesión nueva, con otra cuenta**, sin perder nada.
 Léelo entero antes de tocar el repositorio. Todo lo que aquí se cita está en la rama
@@ -26,7 +26,7 @@ Léelo entero antes de tocar el repositorio. Todo lo que aquí se cita está en 
 3. **Plugins del usuario**: usar sus plugins en cada tarea:
    - `ingeniero-movil-senior` (Android/Kotlin/Gradle/CI; `seguridad-criptografia-movil` para firma, claves, carga nativa, verificación);
    - `abogado-digital` (`propiedad-intelectual-ia` para **cada dependencia nueva**: licencia; también redactará la política de privacidad, titular Egt17baa);
-   - `doctor-rust-phd`, `ingeniero-web-phd`;
+   - `doctor-rust-phd` (`ingeniero-web-phd` no está instalado en esta cuenta);
    - `auditor-android-cripto` (agentes `revisor-cripto` y `revisor-dependencias`);
    - `superpowers` (proceso).
    «Y con los plugins de ingeniero, abogado, los PhD, etc. mis plugins y si necesitas algún plugin
@@ -41,7 +41,9 @@ Léelo entero antes de tocar el repositorio. Todo lo que aquí se cita está en 
 7. **Fuentes de datos**:
    - abuse.ch: **fuera**.
    - CERT Polska y ESET malware-ioc: **excepciones con nombre** (permitidas).
-   - Phishing.Database: **rechazada**.
+   - Phishing.Database: **rechazada** (se volvió a verificar el 6-dic y sigue rechazada).
+   - Fuentes MIT/Apache aprobadas el 6-dic y excepción AdGuard cname-trackers: ver §6.
+   - «Tampoco quiero que me demanden por coger algo que no es posible cogerlo»: ante la duda, fuera.
    - La función «huella digital» se **descartó**.
 8. **Licencias de dependencias** (spec §5): directas solo Apache-2.0 o MIT; indirectas además
    BSD-2/3, ISC, Zlib, 0BSD, Unicode-3.0.
@@ -82,7 +84,7 @@ Workspace `core/`: crates `korin-core` (biblioteca, `#![forbid(unsafe_code)]`) y
 - Verificado en vivo: `korin manifest verify` → `OK lists=5`.
 - Fusionado en `main` con el **PR #2**.
 
-### Plan 3 — Esqueleto de la app Android (`…plan-3-esqueleto-app-android.md`) — EN CURSO
+### Plan 3 — Esqueleto de la app Android (`…plan-3-esqueleto-app-android.md`) — TERMINADO (falta decidir el PR)
 | Tarea | Estado | Commits |
 |---|---|---|
 | 1. Entorno Android reproducible (`scripts/android-sdk.sh`, `android/sdk-versions.properties`, `docs/android.md`) | ✅ | 78afc25..6f65325 |
@@ -92,7 +94,8 @@ Workspace `core/`: crates `korin-core` (biblioteca, `#![forbid(unsafe_code)]`) y
 | 5. Tema Aurora + pantalla de inicio (contraste WCAG, Haze ≥ API 31, Robolectric verificado y offline, accesibilidad) | ✅ | c8056f9..9712d0b |
 | 6. CI Android (`.github/workflows/android.yml` + `verification-metadata.yml`) | ✅ CI en verde (run 47498202363) y revisión aprobada | 9712d0b..b680965 |
 | 7. Firma y publicación del APK (`release.yml`) | ✅ revisiones limpias; ensayo en verde (run 47501033777) | fe99f60..f87bc0d |
-| 8. Revisión de seguridad (auditor + Doctor Rust + fuzzing) | 🔶 auditorías en curso (cripto terminada) | — |
+| 8. Revisión de seguridad (auditor + Doctor Rust + fuzzing) | ✅ revisiones aprobadas | f87bc0d..46c71fa |
+| Revisión final de la rama + ola de correcciones | ✅ re-revisión limpia | 46c71fa..ea6130c |
 
 Detalle completo, decisiones («Ruling») y hallazgos menores aplazados: `docs/superpowers/handoff/sdd-plan-3/progress.md` (copia del registro).
 
@@ -130,9 +133,9 @@ Scripts de la skill (ruta del plugin en la cuenta original; en otra cuenta, loca
 `subagent-driven-development` del plugin `superpowers`): `scripts/task-brief`,
 `scripts/review-package`, `scripts/sdd-workspace`.
 
-## 6. Estado exacto ahora mismo (Tarea 8)
+## 6. Estado exacto ahora mismo (Plan 3 terminado)
 
-**Todo está commiteado y subido.** Último commit: `f87bc0d`. No hay etiquetas `v*` ni releases de
+**Todo está commiteado y subido.** Último commit de código: `ea6130c`; después solo documentación. No hay etiquetas `v*` ni releases de
 APK (solo existe la release `lists-current`).
 
 ### Tarea 6 — terminada
@@ -180,114 +183,90 @@ Ensayo final de `f87bc0d` (run `47501033777`) en verde: `build`, `sign-dry-run` 
 `verify-signed-dry-run` OK; `sign`, `verify-signed` y `publish` omitidos; el job de firma ya no
 usa sdkmanager; sin releases nuevas. **Tarea 7 terminada.**
 
-### Tarea 8 — en curso
-Primera fase: tres auditorías de solo lectura en paralelo, cada una escribe su informe en el
-espacio SDD (`.superpowers/sdd/…/task-8-audit-*.md`, que no está en git; las terminadas se copian a
-`docs/superpowers/handoff/sdd-plan-3/auditorias/`; las que falten hay que repetirlas):
-1. `auditor-android-cripto:revisor-cripto` → **terminada**: 0 Critical, 2 Important, 4 Minor.
-   - Verificación Ed25519 de la app correcta y fail-closed; «Estás protegido» inalcanzable.
-   - **CRY-001 (Important)**: `.github/workflows/lists.yml` firma con `LISTS_SIGNING_KEY` y
-     publica en `lists-current` desde **cualquier rama** lanzada a mano (no mira `github.ref`);
-     `fetchListsSnapshot` mete ese resultado en el APK. Arreglo: comprobar que la ref es `main`
-     antes de firmar/publicar, firmar en un job aparte y (usuario) entorno `lists` restringido a
-     `main` con `LISTS_SIGNING_KEY` dentro.
-   - **CRY-002 (Important)**: secretos `APK_*` a nivel de repositorio (ya pendiente del usuario).
-   - Minor: CRY-003 reglas de extracción vacías no desactivan la transferencia entre
-     dispositivos; CRY-004 snapshot sin fecha mínima/máxima en el build; CRY-005 clave pública como
-     recurso sin comprobación en CI; CRY-006 acciones `@v4` sin fijar a SHA en `lists.yml`.
-2. `auditor-android-cripto:revisor-dependencias` → en curso.
-3. Doctor Rust (`revisar-codigo-rust` + `unsafe-ffi` + `rust-movil`) sobre `korin-jni`, más el
-   diseño del plan de fuzzing/propiedades para `verify_manifest` y `check_list_file` → en curso.
+### Tarea 8 — terminada
+- Tres auditorías (cripto, dependencias, Doctor Rust) en `docs/superpowers/handoff/sdd-plan-3/auditorias/`.
+- **8a** `c13ba7e` `fix(jni): plan 3 security review findings`:
+  - hash por bloques con `GetByteArrayRegion`;
+  - `MAX_LIST_BYTES = 64 MiB` (igual que `BundledLists.MAX_LIST_BYTES`);
+  - guarda `compile_error!` si no hay `panic = "unwind"`;
+  - propiedades proptest P1–P12, prueba de límites de memoria, 2 objetivos cargo-fuzz y prueba JVM en release.
+  - Revisión aprobada.
+- **8b** `46c71fa` `fix(ci): plan 3 security review findings`:
+  - `lists.yml` partido en `build` / `sign` / `publish`; solo `sign` ve `LISTS_SIGNING_KEY`, con `environment: lists` y solo en `main`; en las ramas hay un ensayo con clave desechable;
+  - `environment: release` en el job `sign` de `release.yml`;
+  - acciones de `core.yml` y `lists.yml` fijadas por SHA; `nightly-2026-12-06`; cargo-fuzz 0.13.2;
+  - `android-sdk.sh` ya no usa sdkmanager: zips con sha256 fijado y `package.xml` generado;
+  - DEP-004 descartado (0 clases duplicadas).
+  - Revisión aprobada.
+- Menores a «Para el Plan 4+» de `docs/superpowers/plans/2026-12-04-pendientes-plan-3.md`.
+  DEP-001 (`verify-signatures`) es **obligatorio antes de la primera versión (Plan 6)**.
 
-**Pendiente inmediato:** cuando estén los tres informes, un implementador corrige todos los
-Critical/Important (incluido CRY-001 y el fuzzing/propiedades que pidió el usuario, con el Doctor
-Rust para el código Rust), revisión, CI en verde; los menores van a «Para el Plan 4+» en
-`docs/superpowers/plans/2026-12-04-pendientes-plan-3.md`. Commit sugerido:
-`fix: plan 3 security review findings`.
+### Revisión final de la rama — terminada
+- Revisión de toda la rama `final-review.md`: 0 Critical, 1 Important (I1: `PAGE_SIZE` no se comprobaba en el emulador de 16 KB) y 7 Minor.
+- Ola de correcciones `ea6130c` `fix: plan 3 final review findings`:
+  - matriz con `page-size` → `EXPECTED_PAGE_SIZE`;
+  - `smoke.sh` registra `ro.build.fingerprint` y falla si `getconf PAGE_SIZE` no coincide;
+  - `name:` explícito para que los checks obligatorios conserven su nombre;
+  - `CoroutineExceptionHandler` en `HomeViewModel`;
+  - comentario de `data_extraction_rules.xml` corregido.
+- Re-revisión `final-rereview.md`: todo resuelto y 3 menores nuevos, anotados en pendientes (Plan 4).
+- Informes en `docs/superpowers/handoff/sdd-plan-3/auditorias/final-*.md`.
+- CI de `ea6130c`: `core` en verde; `android` en curso al escribir esto (ver §7.1).
+- El fallo de `android` sobre `56bd8d3` (solo docs) fue un 429 de Maven Central al bajar Robolectric. No es un fallo del código.
 
-### Configuración de GitHub que debe hacer el USUARIO (el proxy de Claude no deja escribir ajustes)
-El usuario aprobó («Si hazlo») crear esto, pero la API devolvió 403 desde el entorno de Claude;
-se le dieron instrucciones para hacerlo a mano en *Settings*:
-1. **Ruleset de etiquetas** `tags-version-protected`: `v*`, Active, bypass *Repository admin*;
-   restringir creación, actualización, borrado y force-push.
-2. **Ruleset de rama** `main-protected` sobre la rama por defecto, Active, sin bypass: restringir
-   borrado y force-push; PR obligatorio con 0 aprobaciones; checks obligatorios de GitHub Actions:
-   `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible`, `emulator (26, google_apis)`,
-   `emulator (37.0, google_apis)`, `emulator (37.2, google_apis_ps16k)` (**no** `advisories`, que
-   solo corre los lunes).
-3. **Entorno `release`**: despliegue solo desde etiquetas `v*`; mover ahí los 4 secretos `APK_*`
-   (el usuario los vuelve a introducir desde Clavero) y borrarlos de los secretos del repositorio.
-4. **Entorno `lists`** (nuevo, por CRY-001; aún no comunicado como paso a paso al usuario):
-   despliegue solo desde la rama `main`; mover ahí `LISTS_SIGNING_KEY` y borrarlo de los secretos
-   del repositorio. Después, añadir `environment: lists` al job que firma en `lists.yml`.
-**Cuando el usuario confirme:** añadir `environment: release` al job `sign` de `release.yml`
-(commit + revisión) y comprobar los rulesets en modo lectura con
-`gh api repos/Egt17baa/EgtKorin/rulesets` (leer sí funciona; la API de entornos está bloqueada).
+### Fuentes de datos (decisiones del usuario, 2026-12-06)
+- Phishing.Database: se volvió a verificar y **sigue rechazada**. Dictamen en
+  `docs/legal/dictamenes/2026-12-06-phishing-database-reverificacion.md`.
+- Orden del usuario: «llenar lo máximo posible de bases de datos MIT y Apache v2 que sí se pueda», y además: «Tampoco quiero que me demanden por coger algo que no es posible cogerlo». Ante cualquier duda razonable, la fuente queda fuera.
+- **Aprobadas para el Plan 4** (dictamen `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`):
+  - durablenapkin/scamblocklist, con resta de NorwegianList;
+  - infinitytec scams-and-phishing;
+  - ShadowWhisperer Scam;
+  - Cisco Talos IOCs (solo hashes; zip con `members: "*.txt"`);
+  - hoshsadiq nocoin.
+- **Excepción con nombre:** AdGuard cname-trackers (MIT). Solo `combined_disguised_trackers_justdomains.txt`, de tipo `trackers`. La licencia MIT con «Copyright 2021 Adguard Software Ltd» va en NOTICE. No se usa la marca AdGuard para promocionar la app.
+- **Rechazadas o fuera:** ShadowWhisperer Typo, Volexity, WithSecure, Echap.
+- Cada fuente necesita ficha en `docs/legal/fuentes-de-datos.md` y su entrada en NOTICE cuando se integre.
 
-Avisos de entorno: `gh` solo admite REST (`gh api`); `gh pr`/GraphQL no funcionan; la API de
-escritura de ajustes (rulesets, environments) está bloqueada por el proxy. El SDK Android local se
-instala con `scripts/android-sdk.sh <dir>` en el scratchpad. Con el límite de uso de 5 horas los
-agentes se cortan: retomarlos con un mensaje cuando se reinicie.
+### Configuración de GitHub (hecha por el usuario)
+- Rulesets `main-protected` y `tags-version-protected` activos. Checks obligatorios:
+  - `core`, `scripts`, `fuzz-smoke`;
+  - `build`, `reproducible`;
+  - `emulator (26, google_apis)`, `emulator (37.0, google_apis)`, `emulator (37.2, google_apis_ps16k)`.
+- Entorno `release` (etiquetas `v*`; secretos `APK_*`) y entorno `lists` (solo `main`; `LISTS_SIGNING_KEY`): **creados**.
+- ⚠️ Hasta fusionar esta rama en `main`, el cron diario de `lists.yml` en `main` fallará al firmar: el secreto ya está en el entorno `lists` y el `lists.yml` de `main` aún no declara `environment: lists`. La release `lists-current` publicada no se pierde.
+
+Avisos de entorno:
+- `gh` solo admite REST (`gh api`); `gh pr` y GraphQL no funcionan.
+- Las API de ajustes, entornos y secretos devuelven 403 a través del proxy.
+- El SDK Android local se instala con `scripts/android-sdk.sh <dir>` en el scratchpad.
+- Maven Central devuelve 429 desde el entorno de Claude.
 
 ## 7. Lo que queda por hacer
 
 ### Plan 3
-1. Cuando el usuario configure GitHub (§6), añadir `environment: release` en `release.yml` y
-   `environment: lists` en `lists.yml`.
-2. **Tarea 8** — revisión de seguridad:
-   - `auditor-android-cripto:revisor-dependencias` sobre el catálogo de Gradle;
-   - `revisor-cripto` sobre `KorinNative`, `BundledLists`, el manifiesto y `release.yml`;
-   - `doctor-rust-phd:revisar-codigo-rust` sobre `korin-jni`;
-   - **añadido por el usuario**: el Doctor Rust bombardea con datos aleatorios y corruptos la
-     verificación de manifiesto y listas (`verify_manifest`, `check_list_file`): ningún pánico
-     ni cierre.
-   - **añadido desde la revisión de la Tarea 7**: `scripts/android-sdk.sh` usa sdkmanager, que
-     ahora descarga en tiempo de ejecución un «Android CLI» sin fijar y envía telemetría, en todos
-     los jobs de CI (sin secretos, pero rompe la regla de herramientas fijadas): fijarlo, desactivar
-     métricas o descargar zips con sha256 fijado.
-   - Se corrigen los hallazgos Critical e Important; el resto se apunta en «Para el Plan 4+».
-3. Revisión final de la rama, una ola de correcciones, re-revisión. **Preguntar al usuario** si
-   quiere PR.
-
-### Menores aplazados (los revisa la revisión final)
-Ver las líneas `minor (deferred)` de `sdd-plan-3/progress.md`. Entre ellos:
-- `verify-signatures` está desactivado (solo sha256);
-- la carrera `lstat`/copia en `--from`;
-- la exclusión MagicNumber de detekt en `ui/**`;
-- `onGlass` y la lectura de `Settings.Global` sin prueba;
-- Tarea 6: comprobar `PAGE_SIZE` en el emulador ps16k (prioritario), ABIs duplicadas, wrapper
-  validation solo en `build`, `also-trust` en el check de metadatos;
-- Tarea 7: `android.yml` duplica las comprobaciones 16 KB/ABI de `scripts/check_apk_native.sh`.
+1. Confirmar la CI de `ea6130c`:
+   - el log debe mostrar `PAGE_SIZE` 16384 en ps16k y 4096 en los otros dos;
+   - `getconf` debe funcionar en API 26.
+2. `superpowers:finishing-a-development-branch` y **preguntar al usuario** si quiere PR a `main`.
+3. Tras fusionar: comprobar en la primera ejecución en `main` que `lists.yml` firma con el entorno `lists` y que `fuzz-smoke` funciona con la nightly fijada.
 
 ### Planes siguientes (aún sin escribir)
-- **Plan 4**: actualizador de listas + VPN DNS.
+- **Plan 4**: actualizador de listas + VPN DNS, integrando las fuentes aprobadas (§6). Medir el impacto de tamaño de la lista de AdGuard.
 - **Plan 5**: escáneres.
-- **Plan 6**: interfaz completa, textos legales, auditoría y primera versión publicada.
+- **Plan 6**: interfaz completa, textos legales, auditoría y primera versión publicada. Requisitos previos: DEP-001 y Final M6.
 
-Requisitos que arrastran, en `docs/superpowers/plans/2026-12-04-pendientes-plan-3.md`:
-- cargar `data/trackers.json`;
-- aceptar varias claves públicas;
-- rechazar un `generated_at` muy en el futuro;
-- mostrar la antigüedad de las listas;
-- límite de tamaño en JNI;
-- avisos de terceros (cargo-about);
-- política de privacidad (abogado);
-- fijar acciones a SHA;
-- casos N1/N2 de publicación;
-- nombres KFL2 que cambian a diario;
-- contraste del selector de color;
-- cabecera con ajustes y «último análisis».
+Todo lo que arrastran los planes siguientes está en `docs/superpowers/plans/2026-12-04-pendientes-plan-3.md`, en las secciones «Requisitos de la app», «Para el Plan 4+» y «Fuentes de datos aprobadas para el Plan 4».
 
 ## 8. Cómo arrancar la sesión nueva
 
 1. Clonar y situarse en la rama: `git checkout claude/android-antimalware-app-mzchz4`
    (`git fetch origin claude/android-antimalware-app-mzchz4` si hace falta).
-2. Comprobar que el commit `f87bc0d` (o posterior) está en la rama. Todo el trabajo hecho está
-   subido; seguir por el «Pendiente inmediato» de §6 y preguntar al usuario si ya configuró
-   rulesets y entorno `release`.
+2. Comprobar que el commit `ea6130c` (o posterior) está en la rama. Todo está subido; seguir
+   por §7.
 3. Recrear el espacio SDD (§5.1) con los ficheros de `docs/superpowers/handoff/sdd-plan-3/`.
 4. Instalar el entorno: `scripts/android-sdk.sh`, Rust 1.97 + targets Android + `cargo-ndk 4.1.2`
    (versiones en `android/sdk-versions.properties`).
 5. Leer `CLAUDE.md`, si existe, la spec, el plan 3 y `docs/android.md`.
-6. Seguir con la Tarea 6, con el mismo método.
+6. Seguir con §7, con el mismo método.
 7. Si la cuenta nueva no tiene los plugins del usuario, **decírselo al usuario** antes de empezar.
