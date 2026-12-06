@@ -28,7 +28,7 @@ escribir el Plan 3 (app Android).
 - Cabecera con acceso a ajustes y «último análisis» en la tarjeta del escudo (spec §7): no están en el Plan 3.
 
 ## Para el Plan 4+
-Hallazgos menores de la auditoría de la Tarea 8 del Plan 3 (`docs/superpowers/handoff/sdd-plan-3/auditorias/`) y de la revisión de la Tarea 8a que no se corrigieron en 8a/8b. Una línea por hallazgo: ID, fichero, arreglo propuesto.
+Hallazgos menores de la auditoría de la Tarea 8 del Plan 3 (`docs/superpowers/handoff/sdd-plan-3/auditorias/` (cripto, rust, deps y revisiones 8a/8b)) y de la revisión de la Tarea 8a que no se corrigieron en 8a/8b. Una línea por hallazgo: ID, fichero, arreglo propuesto.
 
 - DEP-001 — `android/gradle/verification-metadata.xml` (`verify-signatures=false`, 604 sha256 TOFU) — activar verificación de firmas PGP con `trusted-keys` curadas (androidx, Kotlin/JetBrains, Google) o contrastar cada diff de `verification-metadata.yml` con una segunda fuente. **Obligatorio antes de la primera versión publicada (Plan 6).**
 - DEP-003 (resto) — `.github/workflows/android.yml` — escaneo de vulnerabilidades de Gradle (OWASP dependency-check u OSV-Scanner sobre `releaseRuntimeClasspath`); necesita clave de NVD o usar OSV. `cargo deny check` completo ya corre en cada push (`core.yml`).
@@ -54,6 +54,19 @@ Hallazgos menores de la auditoría de la Tarea 8 del Plan 3 (`docs/superpowers/h
 - 8a-review Minor 3 — `.github/workflows/core.yml` — ejecutar `tests/props.rs` y `tests/api.rs` de korin-jni con `usize` de 32 bits (`--target i686-unknown-linux-gnu`).
 - 8a-review Minor 4 — `core/crates/korin-jni/tests/alloc_caps.rs` — comentar que `realloc` suma `new_size` a propósito (cota pesimista) y revisar el margen de `MESSAGE_ONLY = 64`.
 - 8a-review Minor 5 — `core/crates/korin-jni/src/lib.rs` — corregir el comentario de `GetByteArrayRegion`: «si hay una excepción Java pendiente gana en `throw_korin`; si no, se lanza el mensaje `read error`».
-- CI-8b-1 — `.github/workflows/core.yml` — `cargo-deny-action` (fijada por SHA) descarga dentro de su Docker el tarball de cargo-deny sin comprobar checksum; valorar `cargo install cargo-deny --locked --version <x>`.
+- CI-8b-1 — `.github/workflows/core.yml` — `cargo-deny-action` (fijada por SHA) dentro de su Docker hace `apk update; apk add …` sin fijar y descarga el tarball de cargo-deny con `curl -L | tar` sin `-f` ni checksum; sustituir por `cargo install cargo-deny --locked --version <x>` (checksums de crates.io).
 - CI-8b-2 — `.github/workflows/core.yml` (`NIGHTLY`, `CARGO_FUZZ_VERSION`) — el nightly fechado y cargo-fuzz quedan fijos: subirlos a mano de vez en cuando (p. ej. cada trimestre).
 - CI-8b-3 — `.github/workflows/android.yml` — actionlint/shellcheck avisan de SC2086/SC2116 (información/estilo) en dos pasos; limpiar.
+- 8b-review Minor 1 — `scripts/android-sdk.sh` — las llamadas `$(sp "$p" …)` dentro de los argumentos de `package_xml` no abortan con `set -e`: asignarlas antes a variables locales.
+- 8b-review Minor 2 — `.github/workflows/lists.yml` (job `sign`) — validar la estructura del manifiesto (JSON, `format: 1`, nombres, `generated_at` no futuro) con `korin` antes de firmar, para que un job `build` comprometido no consiga firmar contenido arbitrario.
+- 8b-review Minor 5 — `.github/workflows/android.yml` (jobs `emulator`) — `android-emulator-runner` usa el sdkmanager del runner para emulador, platform-tools e imágenes sin fijar (Task 6 M5): fijar revisiones o documentar la excepción.
+
+## Fuentes de datos aprobadas para el Plan 4 (usuario, 2026-12-06)
+Dictamen: `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`. Antes de entrar en el manifiesto, cada una necesita su ficha en `docs/legal/fuentes-de-datos.md` y su aviso en NOTICE.
+- `durablenapkin/scamblocklist` (MIT) → `phishing`, formato `hosts`; condición: restar los dominios que estén también en la NorwegianList (exclusión por fuente en `sources.json`/`fetch_sources.py`).
+- `infinitytec` scams-and-phishing (MIT, incluye Snota418 MIT) → `phishing`, formato `adblock`; añadir el aviso de Snota418.
+- ShadowWhisperer `Scam` (Unlicense) → `phishing`, formato `domains`.
+- Cisco Talos IOCs (CC0-1.0) → `hashes`, zip con `members: "*.txt"`; solo hashes, nunca sus dominios; la descarga da 403 por el proxy de Claude: probar en Actions.
+- `hoshsadiq/adblock-nocoin-list` (MIT) → `malware` (criptominería), formato `hosts`.
+- Descartadas por el usuario: ShadowWhisperer `Typo`; fuera (ante la duda, no usar): AdGuard cname-trackers, Volexity, WithSecure, Echap stalkerware.
+- Phishing.Database: re-verificada el 2026-12-06, sigue rechazada (`docs/legal/dictamenes/2026-12-06-phishing-database-reverificacion.md`).
