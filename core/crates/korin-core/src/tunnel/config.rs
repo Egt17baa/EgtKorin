@@ -18,9 +18,38 @@ pub const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(3);
 /// Most queries waiting for the upstream resolver; a new one beyond this evicts the oldest, which
 /// is answered SERVFAIL.
 pub const MAX_PENDING: usize = 512;
+/// Queries sent on one upstream socket before it is replaced by a fresh one (new random source
+/// port), so an off-path spoofer must guess more than the 16-bit DNS ID.
+pub const UPSTREAM_SOCKET_QUERIES: u32 = 100;
+/// Longest life of one upstream socket before it is replaced (whichever comes first with
+/// [`UPSTREAM_SOCKET_QUERIES`]). The old socket stays open until its in-flight queries end.
+pub const UPSTREAM_SOCKET_LIFETIME: Duration = Duration::from_mins(5);
 /// Most block events kept until [`FilterHandle::drain_events`](super::FilterHandle::drain_events);
 /// beyond this the oldest are dropped and counted.
 pub const EVENT_CAPACITY: usize = 1024;
+
+/// Loop limits. The defaults are the production values. Changing them (short timeouts, an
+/// upstream resolver on an ephemeral port) is for this crate's tests only: the type is public only
+/// with the `test-tuning` feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tuning {
+    pub timeout: Duration,
+    pub max_pending: usize,
+    pub event_capacity: usize,
+    /// Accept upstream resolvers on any non-zero port, not only 53.
+    pub any_upstream_port: bool,
+}
+
+impl Default for Tuning {
+    fn default() -> Tuning {
+        Tuning {
+            timeout: UPSTREAM_TIMEOUT,
+            max_pending: MAX_PENDING,
+            event_capacity: EVENT_CAPACITY,
+            any_upstream_port: false,
+        }
+    }
+}
 
 /// Which block categories are applied. A disabled category is forwarded as if it were not listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

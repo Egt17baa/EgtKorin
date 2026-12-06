@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Non-blocking UDP forwarding to the upstream resolvers with a bounded pending-query table.
 //!
-//! Invariants (relied on by the loop's per-packet `catch_unwind`, see `loop_.rs`):
+//! A *slot* is one connected socket to one resolver. Each resolver in the configuration has one
+//! active slot; a slot is retired when the resolver leaves the configuration or when its socket
+//! is rotated (every [`UPSTREAM_SOCKET_QUERIES`] queries or [`UPSTREAM_SOCKET_LIFETIME`]), and a
+//! retired slot keeps its socket until its in-flight queries are answered or time out.
+//!
+//! Invariants (relied on by the loop's per-unit `catch_unwind`, see `loop_.rs`):
 //! - Every live [`Pending`] entry has exactly one `(id, seq)` in `order`; `order` may also hold
 //!   stale pairs (answered or failed entries), which are skipped. A new entry is pushed to `order`
 //!   **before** it is inserted into `pending`, so an unwind between the two leaves only a stale
@@ -17,8 +22,9 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::time::{Duration, Instant};
 
+use super::config::{UPSTREAM_SOCKET_LIFETIME, UPSTREAM_SOCKET_QUERIES};
 use super::{Tuning, upstream_answer, upstream_query};
-use crate::dns::{ReplyCtx, servfail_ctx};
+use crate::dns::{DnsQuery, ReplyCtx, servfail_ctx};
 use crate::siphash::siphash24;
 
 /// Largest UDP payload; replies are read whole into one buffer of this size.
@@ -29,15 +35,30 @@ const RECV_BATCH: usize = 64;
 /// collides with probability below 1/128, so 64 failures in a row do not happen in practice.
 const ID_DRAWS: usize = 64;
 
-/// One upstream resolver and its connected socket (created on demand).
+/// One connected socket to one resolver (the socket is created on first use).
 #[derive(Debug)]
 struct Slot {
     addr: SocketAddr,
     sock: Option<UdpSocket>,
-    /// In the current upstream list. A retired slot keeps its socket until its in-flight queries
-    /// are answered or time out.
+    /// The socket new queries to `addr` use. A retired slot only waits for its in-flight queries.
     active: bool,
     inflight: usize,
+    /// Queries sent on the current socket and when it was opened (for rotation).
+    sent: u32,
+    born: Instant,
+}
+
+impl Slot {
+    fn new(addr: SocketAddr, now: Instant) -> Slot {
+        Slot {
+            addr,
+            sock: None,
+            active: true,
+            inflight: 0,
+            sent: 0,
+            born: now,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -46,12 +67,14 @@ struct Pending {
     slot: usize,
     deadline: Instant,
     seq: u64,
+    /// An OPT record was added to the query: remove the resolver's from the reply.
+    strip_opt: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct Forwarder {
     slots: Vec<Slot>,
-    /// Slots for new queries, in configuration order.
+    /// Active slot of each configured resolver, in configuration order.
     active: Vec<usize>,
     /// Keyed by the DNS ID used upstream.
     pending: HashMap<u16, Pending>,
@@ -71,6 +94,7 @@ fn connect(addr: SocketAddr) -> io::Result<UdpSocket> {
     } else {
         (Ipv6Addr::UNSPECIFIED, 0).into()
     };
+    // Port 0: the kernel picks a random ephemeral source port for every new socket.
     let sock = UdpSocket::bind(local)?;
     // Connected: the kernel drops datagrams from any other source and reports ICMP errors.
     sock.connect(addr)?;
@@ -102,42 +126,74 @@ impl Forwarder {
         Ok(f)
     }
 
-    /// Replaces the resolver list for new queries. Sockets of resolvers still listed are kept;
-    /// those of removed resolvers close once their in-flight queries are done.
+    /// A new active slot for `addr`: an idle retired slot is reused, else one is appended.
+    fn alloc_slot(&mut self, addr: SocketAddr, now: Instant) -> usize {
+        let slot = Slot::new(addr, now);
+        if let Some(i) = self.slots.iter().position(|s| !s.active && s.inflight == 0) {
+            self.slots[i] = slot;
+            i
+        } else {
+            self.slots.push(slot);
+            self.slots.len() - 1
+        }
+    }
+
+    /// Replaces the resolver list for new queries. The active sockets of resolvers still listed
+    /// are kept; those of removed resolvers close once their in-flight queries are done.
     pub(crate) fn set_upstreams(&mut self, upstream: &[SocketAddr]) {
+        let old = std::mem::take(&mut self.active);
+        for s in &mut self.slots {
+            s.active = false;
+        }
         // Keep the slots of resolvers still listed first, so a new resolver never takes over
         // (and closes) the socket of one that stays.
-        for s in &mut self.slots {
-            s.active = upstream.contains(&s.addr);
-        }
-        self.active.clear();
+        let mut wanted: Vec<(SocketAddr, Option<usize>)> = Vec::with_capacity(upstream.len());
         for &addr in upstream {
-            let i = if let Some(i) = self.slots.iter().position(|s| s.addr == addr) {
-                i
-            } else {
-                let slot = Slot {
-                    addr,
-                    sock: None,
-                    active: true,
-                    inflight: 0,
-                };
-                if let Some(i) = self.slots.iter().position(|s| !s.active && s.inflight == 0) {
-                    self.slots[i] = slot;
-                    i
-                } else {
-                    self.slots.push(slot);
-                    self.slots.len() - 1
-                }
-            };
-            if !self.active.contains(&i) {
-                self.active.push(i);
+            if wanted.iter().any(|&(a, _)| a == addr) {
+                continue;
             }
+            let kept = old
+                .iter()
+                .copied()
+                .find(|&i| self.slots.get(i).is_some_and(|s| s.addr == addr));
+            if let Some(i) = kept {
+                self.slots[i].active = true;
+            }
+            wanted.push((addr, kept));
+        }
+        let now = Instant::now();
+        for (addr, kept) in wanted {
+            let i = match kept {
+                Some(i) => i,
+                None => self.alloc_slot(addr, now),
+            };
+            self.active.push(i);
         }
         for s in &mut self.slots {
             if !s.active && s.inflight == 0 {
                 s.sock = None;
             }
         }
+    }
+
+    /// Active slot of the `k`-th resolver, after rotating its socket if it is due.
+    fn current(&mut self, k: usize, now: Instant) -> Option<usize> {
+        let i = *self.active.get(k)?;
+        let s = self.slots.get_mut(i)?;
+        let due = s.sock.is_some()
+            && (s.sent >= UPSTREAM_SOCKET_QUERIES
+                || now.saturating_duration_since(s.born) >= UPSTREAM_SOCKET_LIFETIME);
+        if !due {
+            return Some(i);
+        }
+        let addr = s.addr;
+        s.active = false;
+        if s.inflight == 0 {
+            s.sock = None;
+        }
+        let j = self.alloc_slot(addr, now);
+        *self.active.get_mut(k)? = j;
+        Some(j)
     }
 
     /// Open upstream sockets, with their slot index, to poll for replies and errors.
@@ -166,16 +222,12 @@ impl Forwarder {
         self.pending.len()
     }
 
-    /// Sends the query `dns` (answered later through `ctx`) to the first resolver that accepts
-    /// it. If the table is full the oldest query is evicted first (SERVFAIL); if no resolver
-    /// accepts it, the client gets SERVFAIL at once. Replies for the tun are pushed to `out`.
-    pub(crate) fn forward(
-        &mut self,
-        ctx: ReplyCtx,
-        dns: &[u8],
-        now: Instant,
-        out: &mut Vec<Vec<u8>>,
-    ) {
+    /// Sends `q` to the first resolver that accepts it (with an OPT record added when it has
+    /// none, see `edns.rs`). If the table is full the oldest query is evicted first (SERVFAIL);
+    /// if no resolver accepts it, the client gets SERVFAIL at once. Replies for the tun are
+    /// pushed to `out`.
+    pub(crate) fn forward(&mut self, q: &DnsQuery<'_>, now: Instant, out: &mut Vec<Vec<u8>>) {
+        let ctx = q.reply_ctx();
         if self.pending.len() >= self.max_pending {
             self.evict_oldest(out);
         }
@@ -183,13 +235,13 @@ impl Forwarder {
             out.extend(servfail_ctx(&ctx));
             return;
         };
-        let payload = upstream_query(dns, id);
+        let (payload, strip_opt) = upstream_query(q, id);
         for k in 0..self.active.len() {
-            let Some(&slot) = self.active.get(k) else {
+            let Some(slot) = self.current(k, now) else {
                 break;
             };
-            if self.send_on(slot, &payload, out) {
-                self.register(id, ctx, slot, now);
+            if self.send_on(slot, &payload, now, out) {
+                self.register(id, ctx, slot, strip_opt, now);
                 return;
             }
         }
@@ -198,13 +250,23 @@ impl Forwarder {
 
     /// Sends on `slot`, creating its socket if needed. A hard send error fails the slot (its
     /// pending queries get SERVFAIL and the socket is dropped, to be recreated on next use).
-    fn send_on(&mut self, slot: usize, payload: &[u8], out: &mut Vec<Vec<u8>>) -> bool {
+    fn send_on(
+        &mut self,
+        slot: usize,
+        payload: &[u8],
+        now: Instant,
+        out: &mut Vec<Vec<u8>>,
+    ) -> bool {
         let Some(s) = self.slots.get_mut(slot) else {
             return false;
         };
         if s.sock.is_none() {
             match connect(s.addr) {
-                Ok(sock) => s.sock = Some(sock),
+                Ok(sock) => {
+                    s.sock = Some(sock);
+                    s.sent = 0;
+                    s.born = now;
+                }
                 Err(_) => return false,
             }
         }
@@ -212,8 +274,12 @@ impl Forwarder {
             return false;
         };
         match sock.send(payload) {
-            Ok(_) => true,
-            // Socket buffer full: this query is lost (the client retries), the socket is fine.
+            Ok(_) => {
+                s.sent = s.sent.saturating_add(1);
+                true
+            }
+            // Socket buffer full: the socket is fine, but this query was not sent; `forward`
+            // tries the next resolver and, if none takes it, answers SERVFAIL at once.
             Err(e) if would_block(&e) => false,
             Err(_) => {
                 self.fail_slot(slot, out);
@@ -234,7 +300,7 @@ impl Forwarder {
         None
     }
 
-    fn register(&mut self, id: u16, ctx: ReplyCtx, slot: usize, now: Instant) {
+    fn register(&mut self, id: u16, ctx: ReplyCtx, slot: usize, strip_opt: bool, now: Instant) {
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
         // `order` first: see the module invariants.
@@ -244,8 +310,11 @@ impl Forwarder {
             Pending {
                 ctx,
                 slot,
-                deadline: now + self.timeout,
+                // An unrepresentable deadline (only with a test timeout near `Duration::MAX`)
+                // expires at once rather than never.
+                deadline: now.checked_add(self.timeout).unwrap_or(now),
                 seq,
+                strip_opt,
             },
         );
         if let Some(s) = self.slots.get_mut(slot) {
@@ -272,7 +341,10 @@ impl Forwarder {
         Some(p)
     }
 
-    fn evict_oldest(&mut self, out: &mut Vec<Vec<u8>>) {
+    /// Answers SERVFAIL to the oldest pending query and forgets it. Also the loop's recovery
+    /// after a panic in [`Forwarder::expire`], so a broken front entry cannot keep the poll
+    /// timeout at zero.
+    pub(crate) fn evict_oldest(&mut self, out: &mut Vec<Vec<u8>>) {
         while let Some((id, seq)) = self.order.pop_front() {
             if self.pending.get(&id).is_some_and(|p| p.seq == seq) {
                 if let Some(p) = self.take(id) {
@@ -281,7 +353,7 @@ impl Forwarder {
                 return;
             }
         }
-        // `order` held no live entry although the table is full: only possible after an unwind
+        // `order` held no live entry although entries exist: only possible after an unwind
         // broke an invariant. Fail everything rather than leave entries that never expire.
         let ids: Vec<u16> = self.pending.keys().copied().collect();
         for id in ids {
@@ -306,8 +378,9 @@ impl Forwarder {
     }
 
     /// Fails `slot`: SERVFAIL to its pending queries and its socket dropped (recreated on next
-    /// use). Their `order` pairs become stale.
-    fn fail_slot(&mut self, slot: usize, out: &mut Vec<Vec<u8>>) {
+    /// use). Their `order` pairs become stale. Also the loop's recovery after a panic while
+    /// reading `slot`, so a socket left readable cannot make `poll` return at once forever.
+    pub(crate) fn fail_slot(&mut self, slot: usize, out: &mut Vec<Vec<u8>>) {
         if let Some(s) = self.slots.get_mut(slot) {
             s.sock = None;
         }
@@ -357,12 +430,12 @@ impl Forwarder {
             return;
         };
         let id = u16::from_be_bytes([hi, lo]);
-        // A late reply (after timeout or eviction) or one for another resolver is ignored.
+        // A late reply (after timeout or eviction) or one for another socket is ignored.
         if self.pending.get(&id).is_none_or(|p| p.slot != slot) {
             return;
         }
         if let Some(p) = self.take(id) {
-            out.extend(upstream_answer(&p.ctx, reply));
+            out.extend(upstream_answer(&p.ctx, reply, p.strip_opt));
         }
     }
 }
@@ -437,10 +510,10 @@ mod tests {
         let mut f = Forwarder::new(&["127.0.0.1:53".parse().unwrap()], &tuning(2)).unwrap();
         let now = Instant::now();
         // Two live entries, then many answered ones behind them.
-        f.register(1, ctx(1), 0, now);
-        f.register(2, ctx(2), 0, now);
+        f.register(1, ctx(1), 0, false, now);
+        f.register(2, ctx(2), 0, false, now);
         for i in 3..200u16 {
-            f.register(i, ctx(i), 0, now);
+            f.register(i, ctx(i), 0, false, now);
             assert!(f.take(i).is_some());
         }
         assert!(
@@ -461,14 +534,54 @@ mod tests {
     fn eviction_answers_the_oldest() {
         let mut f = Forwarder::new(&["127.0.0.1:53".parse().unwrap()], &tuning(2)).unwrap();
         let now = Instant::now();
-        f.register(10, ctx(10), 0, now);
-        f.register(11, ctx(11), 0, now);
+        f.register(10, ctx(10), 0, false, now);
+        f.register(11, ctx(11), 0, false, now);
         assert!(f.take(10).is_some());
-        f.register(12, ctx(12), 0, now);
+        f.register(12, ctx(12), 0, false, now);
         let mut out = Vec::new();
         f.evict_oldest(&mut out);
         assert_eq!(out.len(), 1);
         assert!(!f.pending.contains_key(&11), "11 is the oldest live entry");
         assert!(f.pending.contains_key(&12));
+    }
+
+    #[test]
+    fn huge_timeout_does_not_overflow() {
+        let t = Tuning {
+            timeout: Duration::MAX,
+            ..tuning(2)
+        };
+        let mut f = Forwarder::new(&["127.0.0.1:53".parse().unwrap()], &t).unwrap();
+        let now = Instant::now();
+        f.register(1, ctx(1), 0, false, now);
+        assert_eq!(
+            f.next_deadline(),
+            Some(now),
+            "expires at once instead of never"
+        );
+    }
+
+    #[test]
+    fn rotation_retires_the_socket_and_keeps_it_while_in_flight() {
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let mut f = Forwarder::new(&[addr], &tuning(1024)).unwrap();
+        let now = Instant::now();
+        let mut out = Vec::new();
+        assert!(f.send_on(0, b"x", now, &mut out));
+        f.register(1, ctx(1), 0, false, now);
+        // Past the lifetime: the next query goes to a fresh slot, the old one stays open for
+        // its in-flight query.
+        let later = now + UPSTREAM_SOCKET_LIFETIME;
+        let fresh = f.current(0, later).unwrap();
+        assert_ne!(fresh, 0);
+        assert!(f.slots[0].sock.is_some() && !f.slots[0].active);
+        assert!(f.take(1).is_some());
+        assert!(f.slots[0].sock.is_none(), "closed once idle");
+        // The idle retired slot is reused by the next rotation.
+        assert!(f.send_on(fresh, b"x", later, &mut out));
+        f.slots[fresh].sent = UPSTREAM_SOCKET_QUERIES;
+        assert_eq!(f.current(0, later), Some(0));
+        assert!(out.is_empty());
     }
 }

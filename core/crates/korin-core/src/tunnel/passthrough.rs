@@ -30,9 +30,7 @@ struct Passthrough;
 impl Handler for Passthrough {
     fn on_packet(&mut self, packet: &[u8], fwd: &mut Forwarder, out: &mut Vec<Vec<u8>>) {
         match classify(None, &NONE, packet) {
-            Action::Forward(q) => {
-                fwd.forward(q.reply_ctx(), q.dns(), std::time::Instant::now(), out);
-            }
+            Action::Forward(q) => fwd.forward(&q, std::time::Instant::now(), out),
             // `classify` without an engine never replies by itself.
             Action::Reply { .. } | Action::Drop => {}
         }
@@ -42,18 +40,26 @@ impl Handler for Passthrough {
 }
 
 /// Starts the pass-through thread on `tun` (ownership passes to the thread). `upstream` follows
-/// the same rules as [`FilterConfig::upstream`]. The handle reports no events and ignores
-/// [`FilterHandle::update`].
+/// the same rules as [`FilterConfig::upstream`]. The handle reports no events and ignores a
+/// valid [`FilterHandle::update`].
 pub fn spawn_passthrough(
     tun: OwnedFd,
     upstream: Vec<SocketAddr>,
 ) -> Result<FilterHandle, TunnelError> {
-    spawn_passthrough_tuned(tun, upstream, Tuning::default())
+    spawn_passthrough_with(tun, upstream, Tuning::default())
 }
 
-/// [`spawn_passthrough`] with non-default limits, for tests.
-#[doc(hidden)]
+/// [`spawn_passthrough`] with test limits (`test-tuning` feature only).
+#[cfg(feature = "test-tuning")]
 pub fn spawn_passthrough_tuned(
+    tun: OwnedFd,
+    upstream: Vec<SocketAddr>,
+    tuning: Tuning,
+) -> Result<FilterHandle, TunnelError> {
+    spawn_passthrough_with(tun, upstream, tuning)
+}
+
+fn spawn_passthrough_with(
     tun: OwnedFd,
     upstream: Vec<SocketAddr>,
     tuning: Tuning,

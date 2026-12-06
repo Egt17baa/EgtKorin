@@ -17,6 +17,11 @@
 //!   each critical section is a single `push`/`take`/`drain` that leaves the data consistent.
 //! - The outbox `out` holds complete packets only; it is flushed after every unit.
 //!
+//! After a timeout sweep or a socket read panicked, the loop runs a recovery step (drop the
+//! oldest pending query, or fail that socket) so the same unit cannot panic again on every turn
+//! with a zero poll timeout; if the recovery panics too, the loop ends with `Failed`. A panicking
+//! packet needs no recovery: it has been read and cannot come back.
+//!
 //! Anything outside these units (poll, reading the tun, the eventfd) that panics unwinds out of
 //! the thread body, is caught in [`thread_main`] and turns the status into
 //! [`FilterStatus::Failed`]. The thread ends and drops the tun descriptor (closing it); the
@@ -63,6 +68,8 @@ pub(crate) struct Shared {
     pub(crate) events: Mutex<EventQueue>,
     /// `eventfd` the loop polls; written to wake it for a stop or an update.
     wake: OwnedFd,
+    /// Upstream resolvers on any port are accepted (test tuning only).
+    any_port: bool,
 }
 
 impl Shared {
@@ -104,10 +111,16 @@ impl std::fmt::Debug for FilterHandle {
 impl FilterHandle {
     /// Swaps in a new engine and configuration without interrupting the tunnel. Every packet
     /// read after this returns is decided with them; queries already at the resolver are
-    /// answered normally. An invalid upstream list is ignored (the previous one is kept) and
+    /// answered normally (on their old socket, even if their resolver is no longer listed).
     /// `cfg.block_mode` is not used here: the engine carries its own (see
-    /// [`load_engine`](super::load_engine)). On a pass-through handle this does nothing.
-    pub fn update(&self, engine: DnsEngine, cfg: FilterConfig) {
+    /// [`load_engine`](super::load_engine)). On a pass-through handle a valid update is accepted
+    /// and ignored.
+    ///
+    /// # Errors
+    /// [`TunnelError::InvalidConfig`] if `cfg` fails [`FilterConfig::validate`]; nothing is
+    /// published and the filter keeps its current engine and configuration.
+    pub fn update(&self, engine: DnsEngine, cfg: FilterConfig) -> Result<(), TunnelError> {
+        validate_upstream(&cfg.upstream, self.shared.any_port)?;
         let previous = self
             .shared
             .update
@@ -118,6 +131,7 @@ impl FilterHandle {
         self.shared.wake();
         // An update the loop had not picked up yet is superseded; free it here, not under lock.
         drop(previous);
+        Ok(())
     }
 
     /// Takes up to `max` block events, oldest first, and the number of events dropped because
@@ -165,12 +179,21 @@ pub fn spawn_filter(
     engine: DnsEngine,
     cfg: FilterConfig,
 ) -> Result<FilterHandle, TunnelError> {
-    spawn_filter_tuned(tun, engine, cfg, Tuning::default())
+    spawn_filter_with(tun, engine, cfg, Tuning::default())
 }
 
-/// [`spawn_filter`] with non-default limits, for tests.
-#[doc(hidden)]
+/// [`spawn_filter`] with test limits (`test-tuning` feature only).
+#[cfg(feature = "test-tuning")]
 pub fn spawn_filter_tuned(
+    tun: OwnedFd,
+    engine: DnsEngine,
+    cfg: FilterConfig,
+    tuning: Tuning,
+) -> Result<FilterHandle, TunnelError> {
+    spawn_filter_with(tun, engine, cfg, tuning)
+}
+
+fn spawn_filter_with(
     tun: OwnedFd,
     engine: DnsEngine,
     cfg: FilterConfig,
@@ -182,7 +205,6 @@ pub fn spawn_filter_tuned(
         engine,
         cfg,
         shared,
-        any_port: tuning.any_upstream_port,
     })
 }
 
@@ -204,6 +226,7 @@ pub(crate) fn spawn<H: Handler>(
         update: Mutex::new(None),
         events: Mutex::new(EventQueue::new(tuning.event_capacity)),
         wake,
+        any_port: tuning.any_upstream_port,
     });
     let handler = make(Arc::clone(&shared));
     let thread_shared = Arc::clone(&shared);
@@ -223,11 +246,26 @@ fn drop_payload(payload: Box<dyn std::any::Any + Send>) {
     }
 }
 
-/// Runs one unit of work; a panic inside it is dropped. See the module docs for why
-/// `AssertUnwindSafe` is sound here.
-fn guard(f: impl FnOnce()) {
-    if let Err(payload) = catch_unwind(AssertUnwindSafe(f)) {
-        drop_payload(payload);
+/// Runs one unit of work; a panic inside it is dropped and reported as `false`. See the module
+/// docs for why `AssertUnwindSafe` is sound here.
+fn guard(f: impl FnOnce()) -> bool {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(()) => true,
+        Err(payload) => {
+            drop_payload(payload);
+            false
+        }
+    }
+}
+
+/// After a unit panicked, runs `recover` so the same unit cannot fail again on the next turn
+/// (which, for a timeout sweep or a readable socket, would make `poll` return at once forever).
+/// If recovery panics too the loop gives up: the thread ends with `Failed`.
+fn recover(recover: impl FnOnce()) -> io::Result<()> {
+    if guard(recover) {
+        Ok(())
+    } else {
+        Err(io::Error::other("recovery after a caught panic failed"))
     }
 }
 
@@ -264,7 +302,8 @@ fn apply_update<H: Handler>(shared: &Shared, handler: &mut H, fwd: &mut Forwarde
         .unwrap_or_else(PoisonError::into_inner)
         .take();
     if let Some(update) = update {
-        guard(|| handler.apply(update, fwd));
+        // A panic here loses only this update; the previous engine and config stay.
+        let _ = guard(|| handler.apply(update, fwd));
     }
 }
 
@@ -282,7 +321,10 @@ fn run<H: Handler>(
         if shared.stop.load(Ordering::Acquire) {
             return Ok(());
         }
-        guard(|| fwd.expire(Instant::now(), &mut out));
+        if !guard(|| fwd.expire(Instant::now(), &mut out)) {
+            // Drop the entry the sweep stopped at, so the next deadline moves forward.
+            recover(|| fwd.evict_oldest(&mut out))?;
+        }
         flush(&tun, &mut out);
 
         let wait = fwd
@@ -345,9 +387,16 @@ fn run<H: Handler>(
                 // Per packet, so a packet written after `update` returns sees the new lists.
                 apply_update(shared, &mut handler, &mut fwd);
                 match rustix::io::read(&tun, &mut buf) {
+                    // Zero bytes: an empty datagram, or end of file on a stream-like descriptor. Either
+                    // way stop reading this turn; a hang-up flag then ends the loop below.
+                    Ok(0) => {
+                        drained = true;
+                        break;
+                    }
                     Ok(n) => {
                         let packet = buf.get(..n).unwrap_or_default();
-                        guard(|| handler.on_packet(packet, &mut fwd, &mut out));
+                        // A panic drops this packet only: it has been read, so it cannot repeat.
+                        let _ = guard(|| handler.on_packet(packet, &mut fwd, &mut out));
                         flush(&tun, &mut out);
                     }
                     Err(Errno::AGAIN) => {
@@ -365,7 +414,10 @@ fn run<H: Handler>(
 
         for &(slot, ev) in &ready {
             if !ev.is_empty() {
-                guard(|| fwd.on_readable(slot, &mut out));
+                if !guard(|| fwd.on_readable(slot, &mut out)) {
+                    // The socket may still be readable: drop it (recreated on next use).
+                    recover(|| fwd.fail_slot(slot, &mut out))?;
+                }
                 flush(&tun, &mut out);
             }
         }
@@ -377,7 +429,6 @@ struct FilterLoop {
     engine: DnsEngine,
     cfg: FilterConfig,
     shared: Arc<Shared>,
-    any_port: bool,
 }
 
 impl Handler for FilterLoop {
@@ -396,18 +447,15 @@ impl Handler for FilterLoop {
                 }
                 out.push(packet);
             }
-            Action::Forward(q) => fwd.forward(q.reply_ctx(), q.dns(), Instant::now(), out),
+            Action::Forward(q) => fwd.forward(&q, Instant::now(), out),
             Action::Drop => {}
         }
     }
 
-    fn apply(&mut self, (engine, mut cfg): Update, fwd: &mut Forwarder) {
-        if validate_upstream(&cfg.upstream, self.any_port).is_ok() {
-            if cfg.upstream != self.cfg.upstream {
-                fwd.set_upstreams(&cfg.upstream);
-            }
-        } else {
-            cfg.upstream = std::mem::take(&mut self.cfg.upstream);
+    /// `cfg` was validated by [`FilterHandle::update`] before it was published.
+    fn apply(&mut self, (engine, cfg): Update, fwd: &mut Forwarder) {
+        if cfg.upstream != self.cfg.upstream {
+            fwd.set_upstreams(&cfg.upstream);
         }
         self.engine = engine;
         self.cfg = cfg;
@@ -421,9 +469,14 @@ mod tests {
     #[test]
     fn guard_contains_a_panic() {
         let mut after = false;
-        guard(|| panic!("hostile packet"));
-        guard(|| after = true);
+        assert!(!guard(|| panic!("hostile packet")));
+        assert!(guard(|| after = true));
         assert!(after, "work after a caught panic still runs");
+        assert!(recover(|| ()).is_ok());
+        assert!(
+            recover(|| panic!("recovery")).is_err(),
+            "a failed recovery ends the loop"
+        );
     }
 
     #[test]
@@ -434,6 +487,6 @@ mod tests {
                 panic!("payload drop");
             }
         }
-        guard(|| std::panic::panic_any(Bomb));
+        assert!(!guard(|| std::panic::panic_any(Bomb)));
     }
 }

@@ -50,15 +50,25 @@ fuzz_target!(|data: &[u8]| {
         Action::Forward(q) => {
             let ctx = q.reply_ctx();
             let upstream_id = u16::from(flags) << 8 | 0x5a;
-            let sent = upstream_query(q.dns(), upstream_id);
-            assert_eq!(sent.len(), q.dns().len());
-            assert_eq!(&sent[2..], &q.dns()[2..]);
-            // A well-formed echo reply (QR set) and the raw bytes as a hostile reply: both must
-            // yield a packet (the answer or SERVFAIL), never a panic.
+            let (sent, added_opt) = upstream_query(&q, upstream_id);
+            assert_eq!(&sent[..2], &upstream_id.to_be_bytes());
+            if added_opt {
+                // Question kept, one OPT record (11 bytes) appended, ARCOUNT 1.
+                assert_eq!(sent.len(), q.question_end() + 11);
+                assert_eq!(&sent[12..q.question_end()], q.question());
+                assert_eq!(&sent[10..12], &[0, 1]);
+            } else {
+                assert_eq!(&sent[2..], &q.dns()[2..]);
+            }
+            // A well-formed echo reply (QR set, the OPT echoed) and the raw bytes as a hostile
+            // reply, with and without OPT stripping: always a packet (the answer or SERVFAIL),
+            // never a panic.
             let mut echo = sent.clone();
             echo[2] |= 0x80;
-            assert!(upstream_answer(&ctx, &echo).is_some());
-            assert!(upstream_answer(&ctx, packet).is_some());
+            assert!(upstream_answer(&ctx, &echo, added_opt).is_some());
+            for strip in [false, true] {
+                assert!(upstream_answer(&ctx, packet, strip).is_some());
+            }
             assert!(servfail_ctx(&ctx).is_some());
         }
         Action::Drop => {

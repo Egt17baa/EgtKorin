@@ -91,6 +91,8 @@ propios, con las licencias de §5.
 - Licencias (aprobado por el usuario):
   - **Código propio**: Apache-2.0.
   - **Dependencias directas**: solo Apache-2.0 o MIT (o dual MIT/Apache).
+    Una disyunción SPDX (`A OR B`) que incluye MIT o Apache-2.0 se usa bajo esa
+    licencia y así se anota en `NOTICE` («used under MIT or Apache-2.0»).
   - **Dependencias indirectas o solo de compilación**: además se permiten
     BSD-2/3, ISC, Zlib, 0BSD y Unicode-3.0 (permisivas sin copyleft), con
     atribución en `NOTICE`. Ninguna otra sin aprobación del usuario.

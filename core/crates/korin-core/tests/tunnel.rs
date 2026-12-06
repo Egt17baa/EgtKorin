@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use korin_core::dns::{BlockMode, Category, Decision, DnsEngine, Outcome};
 use korin_core::tunnel::{
     BlockEvent, EVENT_CAPACITY, FilterHandle, FilterStatus, ListFile, MAX_LIST_BYTES, MAX_PENDING,
-    Tuning, TunnelError, UPSTREAM_TIMEOUT, load_engine, spawn_filter, spawn_filter_tuned,
-    spawn_passthrough, spawn_passthrough_tuned,
+    Tuning, TunnelError, UPSTREAM_SOCKET_QUERIES, UPSTREAM_TIMEOUT, load_engine, spawn_filter,
+    spawn_filter_tuned, spawn_passthrough, spawn_passthrough_tuned,
 };
 
 #[path = "support/tunnel.rs"]
@@ -143,11 +143,13 @@ fn allowed_query_forwarded_and_wrapped() {
         (&DNS_V4[..], &CLIENT_V4[..])
     );
     assert_eq!((r.src_port, r.dst_port), (53, 41000));
-    // The resolver got the client's DNS payload, question untouched (only the ID may differ).
+    // The resolver got the client's DNS payload, question untouched (only the ID differs, and
+    // an OPT record is appended: see the EDNS0 tests).
     let seen = fake.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 1);
     let client_dns = &q[28..];
-    assert_eq!(&seen[0][2..], &client_dns[2..]);
+    assert_eq!(&seen[0][2..10], &client_dns[2..10]);
+    assert_eq!(&seen[0][12..client_dns.len()], &client_dns[12..]);
     // The question name keeps its original case in the reply.
     assert_eq!(&r.dns[12..12 + client_dns.len() - 12], &client_dns[12..]);
     assert_eq!(
@@ -289,7 +291,8 @@ fn paused_forwards_everything_without_events() {
     // Resuming is a config update: blocking applies again.
     let mut cfg = config(fake.addr);
     cfg.paused = false;
-    h.update(engine(&["ads.example.com"], &[], &[]), cfg);
+    h.update(engine(&["ads.example.com"], &[], &[]), cfg)
+        .expect("valid update");
     peer.send(&query_v4("ads.example.com", TYPE_A, 13, CLIENT_PORT))
         .unwrap();
     let r = recv_reply(&peer, PROMPT);
@@ -306,7 +309,8 @@ fn update_swaps_lists_without_dropping_inflight() {
     assert!(wait_until(PROMPT, || fake.count.load(Ordering::Acquire) == 1));
 
     // Hot reload while the first query is still at the resolver.
-    h.update(engine(&["new.example.com"], &[], &[]), config(fake.addr));
+    h.update(engine(&["new.example.com"], &[], &[]), config(fake.addr))
+        .expect("valid update");
     let sent = Instant::now();
     peer.send(&query_v4("new.example.com", TYPE_A, 22, CLIENT_PORT))
         .unwrap();
@@ -577,4 +581,233 @@ fn block_mode_nxdomain_is_honoured() {
     let r = recv_reply(&peer, PROMPT);
     assert_eq!((r.id(), r.rcode(), r.ancount()), (41, 3, 0));
     h.stop();
+}
+
+// --- EDNS0 (spec §6.3) ------------------------------------------------------------------------
+
+#[test]
+fn edns0_added_when_client_has_none() {
+    let fake = FakeDns::start(FakeMode::Answer);
+    let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+    let q = query_v4("big.example.net", TYPE_A, 51, CLIENT_PORT);
+    peer.send(&q).unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 51);
+    let sent = fake.seen.lock().unwrap()[0].clone();
+    let client_dns = &q[28..];
+    assert_eq!(&sent[10..12], &[0, 1], "ARCOUNT 1");
+    assert_eq!(
+        &sent[12..client_dns.len()],
+        &client_dns[12..],
+        "question untouched"
+    );
+    assert_eq!(
+        &sent[client_dns.len()..],
+        &FILTER_OPT,
+        "OPT: payload 1232, DO=0, no options"
+    );
+    h.stop();
+}
+
+#[test]
+fn edns0_stripped_from_reply_when_added() {
+    let fake = FakeDns::start(FakeMode::Answer);
+    let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+    let q = query_v6("big.example.net", TYPE_A, 52, CLIENT_PORT);
+    peer.send(&q).unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    // The resolver echoed the OPT (ARCOUNT 1); the client gets exactly the reply it would have
+    // got without EDNS0: ARCOUNT 0 and no OPT bytes.
+    assert_eq!(r.dns, fake_reply(&q[48..]));
+    assert_eq!(&r.dns[10..12], &[0, 0]);
+    h.stop();
+}
+
+#[test]
+fn client_opt_passed_through_unchanged() {
+    let fake = FakeDns::start(FakeMode::Answer);
+    let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+    let client_dns = dns_payload_with_opt("big.example.net", TYPE_A, 53);
+    peer.send(&ipv4_dns(&client_dns, CLIENT_PORT)).unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    let sent = fake.seen.lock().unwrap()[0].clone();
+    assert_eq!(
+        &sent[2..],
+        &client_dns[2..],
+        "the client's own OPT is forwarded untouched"
+    );
+    // And the resolver's OPT reaches the client, which asked for EDNS0.
+    assert_eq!(r.dns, fake_reply(&client_dns));
+    assert_eq!(&r.dns[r.dns.len() - 11..], &CLIENT_OPT);
+    h.stop();
+}
+
+/// A fake resolver's reply builder.
+type ReplyFn = fn(&[u8]) -> Vec<u8>;
+
+/// `fake_reply` with the echoed OPT moved into the answer section.
+fn opt_in_answer(q: &[u8]) -> Vec<u8> {
+    let qend = question_end(q);
+    let mut r = q[..2].to_vec();
+    r.extend_from_slice(&[0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0]);
+    r.extend_from_slice(&q[12..qend]);
+    r.extend_from_slice(&q[qend..]);
+    r.extend_from_slice(&FAKE_ANSWER);
+    r
+}
+
+/// `fake_reply` with the OPT twice.
+fn two_opts(q: &[u8]) -> Vec<u8> {
+    let mut r = fake_reply(q);
+    r[11] = 2;
+    r.extend_from_slice(&FILTER_OPT);
+    r
+}
+
+/// `fake_reply` whose OPT carries an extended RCODE (BADVERS), lost once the OPT is removed.
+fn extended_rcode(q: &[u8]) -> Vec<u8> {
+    let mut r = fake_reply(q);
+    let n = r.len();
+    r[n - 6] = 1;
+    r
+}
+
+/// `fake_reply` whose OPT RDLENGTH runs past the end.
+fn truncated_opt(q: &[u8]) -> Vec<u8> {
+    let mut r = fake_reply(q);
+    let n = r.len();
+    r[n - 1] = 40;
+    r
+}
+
+#[test]
+fn malformed_upstream_opt_yields_servfail() {
+    let bad: [ReplyFn; 4] = [opt_in_answer, two_opts, extended_rcode, truncated_opt];
+    for (i, f) in bad.into_iter().enumerate() {
+        let fake = FakeDns::start(FakeMode::With(f));
+        let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+        peer.send(&query_v4(
+            "big.example.net",
+            TYPE_A,
+            60 + i as u16,
+            CLIENT_PORT,
+        ))
+        .unwrap();
+        let r = recv_reply(&peer, PROMPT);
+        assert_eq!(
+            (r.id(), r.rcode()),
+            (60 + i as u16, 2),
+            "case {i}: SERVFAIL"
+        );
+        assert_eq!(r.ancount(), 0, "case {i}: nothing of the bad reply leaks");
+        assert_eq!(h.status(), FilterStatus::Running);
+        h.stop();
+    }
+}
+
+// --- Socket rotation, updates and lifecycle ---------------------------------------------------
+
+#[test]
+fn upstream_socket_rotates_after_n_queries() {
+    assert_eq!(UPSTREAM_SOCKET_QUERIES, 100);
+    let fake = FakeDns::start(FakeMode::Answer);
+    let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+    let n = UPSTREAM_SOCKET_QUERIES as u16;
+    for id in 1..=n + 1 {
+        peer.send(&query_v4("r.example.net", TYPE_A, id, CLIENT_PORT))
+            .unwrap();
+        assert_forwarded_answer(&recv_reply(&peer, PROMPT), id);
+    }
+    let peers = fake.peers.lock().unwrap().clone();
+    assert_eq!(peers.len(), usize::from(n) + 1);
+    assert!(
+        peers[..usize::from(n)].iter().all(|p| *p == peers[0]),
+        "one socket for the first {n} queries"
+    );
+    assert_ne!(
+        peers[usize::from(n)].port(),
+        peers[0].port(),
+        "then a new source port"
+    );
+    h.stop();
+}
+
+#[test]
+fn update_changes_upstream_with_queries_in_flight() {
+    let slow = FakeDns::start(FakeMode::Delay(Duration::from_millis(600)));
+    let fast = FakeDns::start(FakeMode::Answer);
+    let (h, peer) = start(engine(&[], &[], &[]), config(slow.addr));
+    peer.send(&query_v4("old.example.net", TYPE_A, 71, CLIENT_PORT))
+        .unwrap();
+    assert!(wait_until(PROMPT, || slow.count.load(Ordering::Acquire) == 1));
+    h.update(engine(&[], &[], &[]), config(fast.addr))
+        .expect("valid update");
+    peer.send(&query_v4("new.example.net", TYPE_A, 72, CLIENT_PORT))
+        .unwrap();
+    let first = recv_reply(&peer, PROMPT);
+    assert_forwarded_answer(&first, 72);
+    assert_eq!(
+        fast.count.load(Ordering::Acquire),
+        1,
+        "new queries go to the new resolver"
+    );
+    // The query at the removed resolver is still answered, on its old socket.
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 71);
+    assert_eq!(slow.count.load(Ordering::Acquire), 1);
+    h.stop();
+}
+
+#[test]
+fn update_rejects_invalid_config_and_keeps_filtering() {
+    let (h, peer) = start(
+        engine(&["ads.example.com"], &[], &[]),
+        config(dead_upstream()),
+    );
+    let mut cfg = config(dead_upstream());
+    cfg.upstream.clear();
+    let r = h.update(engine(&[], &[], &[]), cfg);
+    assert!(matches!(r, Err(TunnelError::InvalidConfig(_))), "{r:?}");
+    // The previous engine is still in force.
+    peer.send(&query_v4("ads.example.com", TYPE_A, 81, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    assert_eq!((r.id(), r.tail(4)), (81, &[0u8, 0, 0, 0][..]));
+    h.stop();
+}
+
+#[test]
+fn tun_hangup_ends_failed_without_spinning() {
+    use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+    let (tun, peer) = socketpair(
+        AddressFamily::UNIX,
+        SocketType::SEQPACKET,
+        SocketFlags::CLOEXEC,
+        None,
+    )
+    .expect("seqpacket socketpair");
+    let h = spawn_filter_tuned(
+        tun,
+        engine(&[], &[], &[]),
+        config(dead_upstream()),
+        tuning(),
+    )
+    .expect("spawn");
+    assert_eq!(h.status(), FilterStatus::Running);
+    drop(peer); // HUP on the filter's end, reads return 0 (end of file).
+    assert!(
+        wait_until(PROMPT, || h.status() == FilterStatus::Failed),
+        "the loop ends instead of spinning on the hang-up"
+    );
+    h.stop();
+}
+
+#[test]
+fn dropping_the_handle_stops_and_joins() {
+    let (h, peer) = start(engine(&[], &[], &[]), config(dead_upstream()));
+    let t = Instant::now();
+    drop(h);
+    assert!(t.elapsed() < PROMPT);
+    let err = peer
+        .send(&query_v4("a.example.net", TYPE_A, 1, CLIENT_PORT))
+        .expect_err("tun closed");
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
 }

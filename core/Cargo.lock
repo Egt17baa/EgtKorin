@@ -370,6 +370,7 @@ dependencies = [
  "ed25519-compact",
  "getrandom",
  "hex",
+ "korin-core",
  "proptest",
  "rustix",
  "serde",

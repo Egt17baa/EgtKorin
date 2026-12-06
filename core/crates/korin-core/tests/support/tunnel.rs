@@ -72,7 +72,25 @@ fn udp(src_port: u16, dns: &[u8]) -> Vec<u8> {
 
 /// IPv4 query `10.0.0.2:src_port -> 10.111.222.1:53` (checksums zero: the parser ignores them).
 pub fn query_v4(name: &str, qtype: u16, id: u16, src_port: u16) -> Vec<u8> {
-    let u = udp(src_port, &dns_payload(name, qtype, id));
+    ipv4_dns(&dns_payload(name, qtype, id), src_port)
+}
+
+/// The OPT record a client might send itself: payload 4096, DO=1.
+pub const CLIENT_OPT: [u8; 11] = [0, 0, 41, 0x10, 0, 0, 0, 0x80, 0, 0, 0];
+/// The OPT record the filter adds: payload 1232, DO=0, no options.
+pub const FILTER_OPT: [u8; 11] = [0, 0, 41, 0x04, 0xD0, 0, 0, 0, 0, 0, 0];
+
+/// DNS query payload carrying the client's own OPT record (ARCOUNT 1).
+pub fn dns_payload_with_opt(name: &str, qtype: u16, id: u16) -> Vec<u8> {
+    let mut d = dns_payload(name, qtype, id);
+    d[11] = 1;
+    d.extend_from_slice(&CLIENT_OPT);
+    d
+}
+
+/// IPv4 packet `10.0.0.2:src_port -> 10.111.222.1:53` carrying `dns`.
+pub fn ipv4_dns(dns: &[u8], src_port: u16) -> Vec<u8> {
+    let u = udp(src_port, dns);
     let mut p = vec![0x45, 0];
     p.extend_from_slice(&((20 + u.len()) as u16).to_be_bytes());
     p.extend_from_slice(&[0, 0, 0, 0, 64, 17, 0, 0]);
@@ -162,10 +180,12 @@ pub fn recv_reply(peer: &UnixDatagram, timeout: Duration) -> Reply {
 /// Answer the fake upstream puts after the echoed question: one A record `1.2.3.4`.
 pub const FAKE_ANSWER: [u8; 16] = [0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2, 3, 4];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub enum FakeMode {
-    /// Answers every query at once.
+    /// Answers every query at once with [`fake_reply`].
     Answer,
+    /// Answers every query at once with `f(query)`.
+    With(fn(&[u8]) -> Vec<u8>),
     /// Answers every query after the delay.
     Delay(Duration),
     /// Reads queries but never answers.
@@ -176,6 +196,8 @@ pub enum FakeMode {
 pub struct FakeDns {
     pub addr: SocketAddr,
     pub seen: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// Source address of each query (the filter's upstream socket).
+    pub peers: Arc<Mutex<Vec<SocketAddr>>>,
     pub count: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -192,9 +214,10 @@ impl FakeDns {
             .expect("timeout");
         let addr = sock.local_addr().expect("local addr");
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let peers = Arc::new(Mutex::new(Vec::new()));
         let count = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
-        let (s2, c2, st2) = (seen.clone(), count.clone(), stop.clone());
+        let (s2, p2, c2, st2) = (seen.clone(), peers.clone(), count.clone(), stop.clone());
         let thread = std::thread::spawn(move || {
             let mut buf = [0u8; 65536];
             while !st2.load(Ordering::Acquire) {
@@ -203,12 +226,16 @@ impl FakeDns {
                 };
                 let q = buf[..n].to_vec();
                 s2.lock().unwrap().push(q.clone());
+                p2.lock().unwrap().push(from);
                 c2.fetch_add(1, Ordering::AcqRel);
                 let reply = fake_reply(&q);
                 match mode {
                     FakeMode::Silent => {}
                     FakeMode::Answer => {
                         let _ = sock.send_to(&reply, from);
+                    }
+                    FakeMode::With(f) => {
+                        let _ = sock.send_to(&f(&q), from);
                     }
                     FakeMode::Delay(d) => {
                         std::thread::sleep(d);
@@ -220,6 +247,7 @@ impl FakeDns {
         FakeDns {
             addr,
             seen,
+            peers,
             count,
             stop,
             thread: Some(thread),
@@ -245,12 +273,25 @@ impl Drop for FakeDns {
     }
 }
 
-/// The fake upstream's reply to `query`: same ID, QR+RD+RA, the question echoed, one A answer.
+/// Offset just after the (uncompressed) question of a DNS message.
+pub fn question_end(dns: &[u8]) -> usize {
+    let mut pos = 12;
+    while dns[pos] != 0 {
+        pos += 1 + usize::from(dns[pos]);
+    }
+    pos + 1 + 4
+}
+
+/// The fake upstream's reply to `query`: same ID, QR+RD+RA, the question echoed, one A answer,
+/// then the query's additional records (its OPT, like an EDNS-aware resolver) echoed.
 pub fn fake_reply(query: &[u8]) -> Vec<u8> {
+    let qend = question_end(query);
     let mut r = query[..2].to_vec();
-    r.extend_from_slice(&[0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]);
-    r.extend_from_slice(&query[12..]);
+    r.extend_from_slice(&[0x81, 0x80, 0, 1, 0, 1, 0, 0]);
+    r.extend_from_slice(&query[10..12]);
+    r.extend_from_slice(&query[12..qend]);
     r.extend_from_slice(&FAKE_ANSWER);
+    r.extend_from_slice(&query[qend..]);
     r
 }
 

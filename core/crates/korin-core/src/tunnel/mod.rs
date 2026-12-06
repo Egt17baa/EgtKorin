@@ -7,8 +7,11 @@
 //! resolver's answer back into an IP packet for the client. The thread never blocks on anything
 //! but `poll(2)`: one slow resolver never delays other queries or blocks.
 //!
-//! - **Forwarding:** one connected UDP socket per resolver; queries get a fresh, unpredictable
-//!   DNS ID upstream (restored before answering the client). At most [`MAX_PENDING`] queries wait
+//! - **Forwarding:** one connected UDP socket per resolver, replaced by a fresh one (new source
+//!   port) every [`UPSTREAM_SOCKET_QUERIES`] queries or [`UPSTREAM_SOCKET_LIFETIME`]; queries get
+//!   a fresh, unpredictable DNS ID upstream (restored before answering the client). A query
+//!   without EDNS0 is sent with an OPT record (payload 1232) that is removed from the answer (see
+//!   `edns.rs`). At most [`MAX_PENDING`] queries wait
 //!   for an answer; a new one evicts the oldest (SERVFAIL). After [`UPSTREAM_TIMEOUT`] the client
 //!   gets SERVFAIL. A socket error (for example an ICMP port unreachable) fails that socket's
 //!   pending queries with SERVFAIL and the socket is recreated on the next query.
@@ -31,6 +34,7 @@
 //! are platform-neutral; the loop itself (`poll`, `eventfd`) is Linux/Android only.
 
 mod config;
+mod edns;
 mod events;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod loop_;
@@ -40,17 +44,33 @@ mod passthrough;
 mod upstream;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::time::Duration;
 
 pub use config::{
     EVENT_CAPACITY, EnabledCategories, FilterConfig, ListFile, MAX_LIST_BYTES, MAX_PENDING,
-    MAX_UPSTREAMS, TunnelError, UPSTREAM_TIMEOUT, load_engine,
+    MAX_UPSTREAMS, TunnelError, UPSTREAM_SOCKET_LIFETIME, UPSTREAM_SOCKET_QUERIES,
+    UPSTREAM_TIMEOUT, load_engine,
 };
+// Test-only limits: compiled into the public API only with the `test-tuning` feature, which only
+// this crate's own tests enable. Production code cannot reach them.
+#[cfg(feature = "test-tuning")]
+pub use config::Tuning;
+#[cfg(not(feature = "test-tuning"))]
+use config::Tuning;
 pub use events::BlockEvent;
+#[cfg(all(
+    feature = "test-tuning",
+    any(target_os = "linux", target_os = "android")
+))]
+pub use loop_::spawn_filter_tuned;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub use loop_::{FilterHandle, spawn_filter, spawn_filter_tuned};
+pub use loop_::{FilterHandle, spawn_filter};
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub use passthrough::{spawn_passthrough, spawn_passthrough_tuned};
+pub use passthrough::spawn_passthrough;
+#[cfg(all(
+    feature = "test-tuning",
+    any(target_os = "linux", target_os = "android")
+))]
+pub use passthrough::spawn_passthrough_tuned;
 
 use crate::dns::{
     Category, DnsEngine, DnsQuery, IpAddrPair, Outcome, ReplyCtx, parse_query, servfail_ctx,
@@ -67,29 +87,6 @@ pub enum FilterStatus {
     /// The loop ended abnormally: a panic outside per-packet processing or an unrecoverable I/O
     /// error on the tun descriptor or the wake-up descriptor. The tun descriptor is closed.
     Failed,
-}
-
-/// Loop limits. The defaults are the production values; changing them is for tests (short
-/// timeouts, an upstream on an ephemeral port).
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Tuning {
-    pub timeout: Duration,
-    pub max_pending: usize,
-    pub event_capacity: usize,
-    /// Accept upstream resolvers on any non-zero port, not only 53.
-    pub any_upstream_port: bool,
-}
-
-impl Default for Tuning {
-    fn default() -> Tuning {
-        Tuning {
-            timeout: UPSTREAM_TIMEOUT,
-            max_pending: MAX_PENDING,
-            event_capacity: EVENT_CAPACITY,
-            any_upstream_port: false,
-        }
-    }
 }
 
 /// What the loop does with one packet read from the tun.
@@ -187,22 +184,35 @@ pub fn classify<'a>(
     }
 }
 
-/// The DNS payload sent upstream: the client's payload with its ID replaced by `upstream_id`.
+/// The DNS payload sent upstream for `q`, with its ID replaced by `upstream_id`, and whether an
+/// OPT record was added (then [`upstream_answer`] must strip the resolver's OPT). An OPT is added
+/// when the query has no record beyond its question; otherwise the payload is the client's.
 #[doc(hidden)]
-pub fn upstream_query(dns: &[u8], upstream_id: u16) -> Vec<u8> {
-    let mut out = dns.to_vec();
+pub fn upstream_query(q: &DnsQuery<'_>, upstream_id: u16) -> (Vec<u8>, bool) {
+    let (mut out, added) = match edns::with_opt(q.dns(), q.question_end()) {
+        Some(with) => (with, true),
+        None => (q.dns().to_vec(), false),
+    };
     if let Some(id) = out.get_mut(..2) {
         id.copy_from_slice(&upstream_id.to_be_bytes());
     }
-    out
+    (out, added)
 }
 
-/// The IP packet answering the client from an upstream reply: the client's ID is restored, then
-/// the reply is checked and wrapped by [`wrap_upstream_ctx`]; a reply that fails the checks
-/// becomes SERVFAIL. `None` only if not even SERVFAIL can be packed.
+/// The IP packet answering the client from an upstream reply: the client's ID is restored, the
+/// resolver's OPT is removed if `strip_opt` (the query had one added), then the reply is checked
+/// and wrapped by [`wrap_upstream_ctx`]. A reply that fails any check becomes SERVFAIL. `None`
+/// only if not even SERVFAIL can be packed.
 #[doc(hidden)]
-pub fn upstream_answer(ctx: &ReplyCtx, reply: &[u8]) -> Option<Vec<u8>> {
-    let mut reply = reply.to_vec();
+pub fn upstream_answer(ctx: &ReplyCtx, reply: &[u8], strip_opt: bool) -> Option<Vec<u8>> {
+    let reply = if strip_opt {
+        edns::strip_opt(reply)
+    } else {
+        Some(reply.to_vec())
+    };
+    let Some(mut reply) = reply else {
+        return servfail_ctx(ctx);
+    };
     if let Some(id) = reply.get_mut(..2) {
         id.copy_from_slice(&ctx.id().to_be_bytes());
     }
