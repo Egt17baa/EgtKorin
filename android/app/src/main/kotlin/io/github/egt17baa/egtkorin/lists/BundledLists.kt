@@ -46,7 +46,7 @@ class BundledLists(
         val publicHex = assets.readPublicKeyHex() ?: throw MissingAssetException("public key")
         val manifest = read(MANIFEST, MAX_MANIFEST_BYTES)
         val sig = read(SIGNATURE, SIGNATURE_BYTES)
-        val info = parseManifestInfo(native.nativeVerifyManifest(publicHex, sig, manifest))
+        val info = parseManifestInfo(native.nativeVerifyManifest(arrayOf(publicHex), sig, manifest))
         for (list in info.lists) {
             if (list.size !in 0..MAX_LIST_BYTES) throw IOException("list ${list.file} has an invalid size")
             native.nativeCheckListFile(list.sha256, list.size, read(list.file, list.size.toInt()))

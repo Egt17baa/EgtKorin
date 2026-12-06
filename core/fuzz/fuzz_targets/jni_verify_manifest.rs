@@ -10,7 +10,8 @@ use std::sync::OnceLock;
 const ERRORS: &[&str] = &[
     "manifest larger than 1 MiB",
     "signature must be 64 bytes",
-    "public key must be 64 hex characters",
+    "need 1 to 8 public keys",
+    "public key must be 64 lowercase hex characters",
     "bad signature",
     "bad public key",
     "invalid manifest JSON",
@@ -36,7 +37,7 @@ fuzz_target!(|data: &[u8]| {
     static KEYS: OnceLock<([u8; 32], [u8; 32])> = OnceLock::new();
     let (pk, sk) = KEYS.get_or_init(generate_keypair);
     if let Ok(sig) = sign_manifest(data, sk) {
-        check(verify_manifest(&hex::encode(pk), &sig, data));
+        check(verify_manifest(&[hex::encode(pk)], &sig, data));
     }
 
     let Some((key, rest)) = data.split_at_checked(32) else {
@@ -48,7 +49,7 @@ fuzz_target!(|data: &[u8]| {
     let Some((sig, msg)) = rest.split_at_checked(usize::from(sig_len)) else {
         return;
     };
-    let r = verify_manifest(&hex::encode(key), sig, msg);
+    let r = verify_manifest(&[hex::encode(key)], sig, msg);
     assert!(r.is_err(), "unsigned input verified");
     check(r);
 });

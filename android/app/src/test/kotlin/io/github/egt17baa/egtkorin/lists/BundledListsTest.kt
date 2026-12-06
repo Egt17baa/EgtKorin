@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.lists
 
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import io.github.egt17baa.egtkorin.core.NoFilterNative
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,20 +34,20 @@ private class FakeNative(
     var verifyError: KorinException? = null,
     var checkError: KorinException? = null,
     var linkError: Boolean = false,
-) : KorinNativeApi {
+) : NoFilterNative() {
     val checked = mutableListOf<Triple<String, Long, Int>>()
     var verifiedWith: Triple<String, Int, Int>? = null
 
     override fun isEngineAvailable() = available
 
     override fun nativeVerifyManifest(
-        publicHex: String,
+        publicKeysHex: Array<String>,
         sig: ByteArray,
         manifest: ByteArray,
     ): String {
         if (linkError) throw UnsatisfiedLinkError("no lib")
         verifyError?.let { throw it }
-        verifiedWith = Triple(publicHex, sig.size, manifest.size)
+        verifiedWith = Triple(publicKeysHex.single(), sig.size, manifest.size)
         return manifestJson
     }
 

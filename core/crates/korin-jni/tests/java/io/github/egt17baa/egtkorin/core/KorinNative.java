@@ -21,9 +21,23 @@ public final class KorinNative {
 
     public native String nativeVersion();
 
-    public native String nativeVerifyManifest(String publicHex, byte[] sig, byte[] manifest);
+    public native String nativeVerifyManifest(String[] publicKeysHex, byte[] sig, byte[] manifest);
 
     public native void nativeCheckListFile(String sha256Hex, long size, byte[] bytes);
+
+    public native void nativeValidateListFile(String kind, String path);
+
+    public native long nativeFilterStart(int tunFd, String configJson);
+
+    public native long nativePassthroughStart(int tunFd, String upstreamJson);
+
+    public native void nativeFilterUpdate(long handle, String configJson);
+
+    public native String nativeFilterPollEvents(long handle, int max);
+
+    public native int nativeFilterStatus(long handle);
+
+    public native void nativeFilterStop(long handle);
 
     // Exported only with the `jvm-test` feature.
     public native void nativeForcePanic();

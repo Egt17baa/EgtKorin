@@ -57,11 +57,12 @@ const MESSAGE_ONLY: usize = 64;
 #[test]
 fn size_gates_reject_before_allocating() {
     let big = vec![b' '; MAX_MANIFEST_BYTES + 1];
-    let (r, n) = allocated_by(|| verify_manifest("not hex", &[0; 7], &big));
+    let (r, n) = allocated_by(|| verify_manifest(&["not hex"], &[0; 7], &big));
     assert_eq!(r.unwrap_err(), "manifest larger than 1 MiB");
     assert!(n <= MESSAGE_ONLY, "{n} bytes allocated");
 
-    let (r, n) = allocated_by(|| verify_manifest("not hex", &[0; 65], &big[..MAX_MANIFEST_BYTES]));
+    let (r, n) =
+        allocated_by(|| verify_manifest(&["not hex"], &[0; 65], &big[..MAX_MANIFEST_BYTES]));
     assert_eq!(r.unwrap_err(), "signature must be 64 bytes");
     assert!(n <= MESSAGE_ONLY, "{n} bytes allocated");
 

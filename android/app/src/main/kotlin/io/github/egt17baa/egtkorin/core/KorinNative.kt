@@ -4,8 +4,11 @@ package io.github.egt17baa.egtkorin.core
 /**
  * Raw JNI entry points of `libkorin_jni.so` (contract: docs/formats.md, "Interfaz JNI").
  * No `@JvmStatic`: these are instance methods of the singleton, as the native symbols expect.
- * Call [NativeLoader.ensureLoaded] first. Every failure is a [KorinException].
+ * Call [NativeLoader.ensureLoaded] first. Every failure is a [KorinException]. Filter handles are
+ * plain ids kept in a registry on the native side (never pointers); an unknown id throws
+ * `KorinException("unknown filter handle")`.
  */
+@Suppress("TooManyFunctions") // One external fun per native entry point.
 object KorinNative : KorinNativeApi {
     private val loader = NativeLoader()
 
@@ -14,7 +17,7 @@ object KorinNative : KorinNativeApi {
     external fun nativeVersion(): String
 
     external override fun nativeVerifyManifest(
-        publicHex: String,
+        publicKeysHex: Array<String>,
         sig: ByteArray,
         manifest: ByteArray,
     ): String
@@ -24,4 +27,33 @@ object KorinNative : KorinNativeApi {
         size: Long,
         bytes: ByteArray,
     )
+
+    external override fun nativeValidateListFile(
+        kind: String,
+        path: String,
+    )
+
+    external override fun nativeFilterStart(
+        tunFd: Int,
+        configJson: String,
+    ): Long
+
+    external override fun nativePassthroughStart(
+        tunFd: Int,
+        upstreamJson: String,
+    ): Long
+
+    external override fun nativeFilterUpdate(
+        handle: Long,
+        configJson: String,
+    )
+
+    external override fun nativeFilterPollEvents(
+        handle: Long,
+        max: Int,
+    ): String
+
+    external override fun nativeFilterStatus(handle: Long): Int
+
+    external override fun nativeFilterStop(handle: Long)
 }

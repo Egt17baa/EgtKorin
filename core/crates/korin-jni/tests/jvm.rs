@@ -27,9 +27,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use jni::objects::{JObject, JString, JValue};
+use jni::objects::{JObject, JObjectArray, JString, JValue};
 use jni::{Env, InitArgsBuilder, JNIVersion, JavaVM, jni_sig, jni_str};
 use korin_core::manifest::{generate_keypair, sign_manifest};
+
+#[path = "support/filter.rs"]
+mod support;
+use support::*;
 
 const SHA_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -124,17 +128,26 @@ fn harness_version() -> Option<String> {
     )
 }
 
-/// Calls `JvmHarness.verifyManifest`; `None` passes a Java `null`.
-fn harness_verify_opt(
-    public_hex: Option<&str>,
+/// Calls `JvmHarness.verifyManifest`; `None` passes a Java `null` (for the array or an element).
+fn harness_verify_keys(
+    keys: Option<&[Option<&str>]>,
     sig: Option<&[u8]>,
     manifest: Option<&[u8]>,
 ) -> Option<String> {
     let vm = jvm()?;
     Some(
         vm.attach_current_thread(|env| -> jni::errors::Result<String> {
-            let p: JObject = match public_hex {
-                Some(v) => env.new_string(v)?.into(),
+            let k: JObject = match keys {
+                Some(keys) => {
+                    let arr = JObjectArray::<JString>::new(env, keys.len(), JString::null())?;
+                    for (i, key) in keys.iter().enumerate() {
+                        if let Some(key) = key {
+                            let js = env.new_string(*key)?;
+                            arr.set_element(env, i, &js)?;
+                        }
+                    }
+                    arr.into()
+                }
                 None => JObject::null(),
             };
             let s: JObject = match sig {
@@ -148,8 +161,8 @@ fn harness_verify_opt(
             let r = env.call_static_method(
                 jni_str!("io/github/egt17baa/egtkorin/core/JvmHarness"),
                 jni_str!("verifyManifest"),
-                jni_sig!("(Ljava/lang/String;[B[B)Ljava/lang/String;"),
-                &[JValue::Object(&p), JValue::Object(&s), JValue::Object(&m)],
+                jni_sig!("([Ljava/lang/String;[B[B)Ljava/lang/String;"),
+                &[JValue::Object(&k), JValue::Object(&s), JValue::Object(&m)],
             )?;
             to_rust(env, r.l()?)
         })
@@ -157,8 +170,63 @@ fn harness_verify_opt(
     )
 }
 
+fn harness_verify_opt(
+    public_hex: Option<&str>,
+    sig: Option<&[u8]>,
+    manifest: Option<&[u8]>,
+) -> Option<String> {
+    match public_hex {
+        Some(k) => harness_verify_keys(Some(&[Some(k)]), sig, manifest),
+        None => harness_verify_keys(None, sig, manifest),
+    }
+}
+
 fn harness_verify(public_hex: &str, sig: &[u8], manifest: &[u8]) -> Option<String> {
     harness_verify_opt(Some(public_hex), Some(sig), Some(manifest))
+}
+
+/// An argument of a `JvmHarness` call.
+enum Arg<'a> {
+    Str(Option<&'a str>),
+    Int(i32),
+    Long(i64),
+}
+
+/// Calls the static `JvmHarness.<name>` with signature `sig` (returning `String`).
+fn harness_call(name: &'static str, sig: &'static str, args: &[Arg<'_>]) -> Option<String> {
+    let vm = jvm()?;
+    Some(
+        vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+            let mut objs: Vec<JObject> = Vec::new();
+            for a in args {
+                if let Arg::Str(s) = a {
+                    objs.push(match s {
+                        Some(v) => env.new_string(*v)?.into(),
+                        None => JObject::null(),
+                    });
+                }
+            }
+            let mut objs = objs.iter();
+            let values: Vec<JValue> = args
+                .iter()
+                .map(|a| match a {
+                    Arg::Str(_) => JValue::Object(objs.next().expect("string arg")),
+                    Arg::Int(i) => JValue::Int(*i),
+                    Arg::Long(l) => JValue::Long(*l),
+                })
+                .collect();
+            let name = jni::strings::JNIString::from(name);
+            let sig = jni::signature::RuntimeMethodSignature::from_str(sig)?;
+            let r = env.call_static_method(
+                jni_str!("io/github/egt17baa/egtkorin/core/JvmHarness"),
+                &name,
+                jni::signature::MethodSignature::from(&sig),
+                &values,
+            )?;
+            to_rust(env, r.l()?)
+        })
+        .expect("call JvmHarness"),
+    )
 }
 
 /// Calls `JvmHarness.checkListFile`; `None` passes a Java `null`.
@@ -263,7 +331,7 @@ fn null_arguments_over_jni_throw_korin_exception() {
     let Some(out) = harness_verify_opt(None, Some(&sig), Some(b"{}")) else {
         return;
     };
-    assert_eq!(out, "KorinException: null argument: publicHex");
+    assert_eq!(out, "KorinException: null argument: publicKeysHex");
     assert_eq!(
         harness_verify_opt(Some("00"), None, Some(b"{}")).expect("jvm"),
         "KorinException: null argument: sig"
@@ -345,4 +413,284 @@ fn panic_over_jni_becomes_korin_exception() {
         return;
     };
     assert_eq!(out, "KorinException: internal error (panic in native code)");
+}
+
+fn filter_start(fd: i32, config: &str) -> Option<String> {
+    harness_call(
+        "filterStart",
+        "(ILjava/lang/String;)Ljava/lang/String;",
+        &[Arg::Int(fd), Arg::Str(Some(config))],
+    )
+}
+
+fn filter_status(id: i64) -> String {
+    harness_call("filterStatus", "(J)Ljava/lang/String;", &[Arg::Long(id)]).expect("jvm")
+}
+
+fn filter_stop(id: i64) -> String {
+    harness_call("filterStop", "(J)Ljava/lang/String;", &[Arg::Long(id)]).expect("jvm")
+}
+
+fn filter_poll(id: i64, max: i32) -> String {
+    harness_call(
+        "filterPollEvents",
+        "(JI)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Int(max)],
+    )
+    .expect("jvm")
+}
+
+fn filter_update(id: i64, config: Option<&str>) -> String {
+    harness_call(
+        "filterUpdate",
+        "(JLjava/lang/String;)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Str(config)],
+    )
+    .expect("jvm")
+}
+
+fn validate_list(kind: Option<&str>, path: Option<&str>) -> Option<String> {
+    harness_call(
+        "validateListFile",
+        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        &[Arg::Str(kind), Arg::Str(path)],
+    )
+}
+
+/// The fd of the tun end of a fresh socketpair, ownership released to the caller (the native
+/// side takes it over), plus the peer end.
+fn raw_tun() -> (i32, std::os::unix::net::UnixDatagram) {
+    use std::os::fd::IntoRawFd;
+    let (tun, peer) = tun_pair();
+    (tun.into_raw_fd(), peer)
+}
+
+#[test]
+fn filter_start_on_socketpair_blocks_and_stops() {
+    let dir = TempDir::new("jvm-filter");
+    let ads = dir.write("ads.kfl", &kfl(&["ads.example.com"]));
+    let (fd, peer) = raw_tun();
+    let Some(out) = filter_start(fd, &config_json(Some(&ads), &[])) else {
+        return;
+    };
+    let id: i64 = out
+        .strip_prefix("OK ")
+        .unwrap_or_else(|| panic!("{out}"))
+        .parse()
+        .expect("handle");
+    assert!(id > 0);
+    assert_eq!(filter_status(id), "OK 0");
+
+    peer.send(&query_v4("x.ads.example.com", TYPE_A, 0x1234))
+        .expect("send");
+    assert_eq!(recv_reply(&peer), (0x1234, 0, [0, 0, 0, 0]));
+    let polled = filter_poll(id, 10);
+    let json = polled
+        .strip_prefix("OK ")
+        .unwrap_or_else(|| panic!("{polled}"));
+    let v: serde_json::Value = serde_json::from_str(json).expect("json");
+    assert_eq!(v["dropped"], 0);
+    assert_eq!(v["events"][0]["domain"], "x.ads.example.com");
+    assert_eq!(v["events"][0]["category"], "ads");
+    assert_eq!(v["events"][0]["src"], "10.0.0.2:40000");
+    assert_eq!(v["events"][0]["dst"], "10.111.222.1:53");
+
+    // Hot reload over JNI, then an update error surfaces as KorinException.
+    assert_eq!(filter_update(id, Some(&config_json(Some(&ads), &[]))), "OK");
+    assert_eq!(
+        filter_update(id, Some("{\"upstream\":[]}"))
+            .split(':')
+            .next(),
+        Some("KorinException")
+    );
+    assert_eq!(
+        filter_update(id, None),
+        "KorinException: null argument: configJson"
+    );
+    assert_eq!(
+        filter_poll(id, -5),
+        "KorinException: max must not be negative"
+    );
+
+    assert_eq!(filter_stop(id), "OK");
+    assert_eq!(filter_stop(id), "OK", "stop is idempotent");
+    assert_eq!(filter_status(id), "OK 1");
+    // The filter closed the tun end when it stopped.
+    assert!(peer.send(b"x").is_err());
+}
+
+#[test]
+fn unknown_handle_over_jni_throws() {
+    if jvm().is_none() {
+        return;
+    }
+    for id in [0, -7, i64::MAX] {
+        assert_eq!(filter_status(id), "KorinException: unknown filter handle");
+        assert_eq!(filter_stop(id), "KorinException: unknown filter handle");
+        assert_eq!(filter_poll(id, 1), "KorinException: unknown filter handle");
+        assert_eq!(
+            filter_update(id, Some(&config_json(None, &[]))),
+            "KorinException: unknown filter handle"
+        );
+    }
+}
+
+#[test]
+fn filter_start_errors_close_the_fd_once() {
+    // Invalid config: KorinException, and the fd is closed by the native side.
+    let (fd, peer) = raw_tun();
+    let Some(out) = filter_start(fd, "{\"upstream\":[\"127.0.0.1:53\"]}") else {
+        return;
+    };
+    assert!(
+        out.starts_with("KorinException: invalid filter config: "),
+        "{out}"
+    );
+    assert!(peer.send(b"x").is_err());
+
+    // configJson over 1 MiB (refused from its length, before it is copied).
+    let (fd, peer) = raw_tun();
+    let big = " ".repeat(1024 * 1024 + 1);
+    assert_eq!(
+        filter_start(fd, &big).expect("jvm"),
+        "KorinException: configJson larger than 1 MiB"
+    );
+    assert!(peer.send(b"x").is_err());
+
+    // Null config.
+    let (fd, peer) = raw_tun();
+    assert_eq!(
+        harness_call(
+            "filterStart",
+            "(ILjava/lang/String;)Ljava/lang/String;",
+            &[Arg::Int(fd), Arg::Str(None)],
+        )
+        .expect("jvm"),
+        "KorinException: null argument: configJson"
+    );
+    assert!(peer.send(b"x").is_err());
+
+    // A negative fd is refused without closing anything.
+    assert_eq!(
+        filter_start(-1, &config_json(None, &[])).expect("jvm"),
+        "KorinException: invalid tun fd"
+    );
+
+    // Pass-through: bad upstream closes the fd too; a good one starts and stops.
+    let (fd, peer) = raw_tun();
+    let out = harness_call(
+        "passthroughStart",
+        "(ILjava/lang/String;)Ljava/lang/String;",
+        &[Arg::Int(fd), Arg::Str(Some("[\"127.0.0.1:5353\"]"))],
+    )
+    .expect("jvm");
+    assert_eq!(
+        out,
+        "KorinException: invalid filter configuration: upstream port must be 53"
+    );
+    assert!(peer.send(b"x").is_err());
+    let (fd, _peer) = raw_tun();
+    let out = harness_call(
+        "passthroughStart",
+        "(ILjava/lang/String;)Ljava/lang/String;",
+        &[Arg::Int(fd), Arg::Str(Some("[\"127.0.0.1:53\"]"))],
+    )
+    .expect("jvm");
+    let id: i64 = out
+        .strip_prefix("OK ")
+        .unwrap_or_else(|| panic!("{out}"))
+        .parse()
+        .expect("id");
+    assert_eq!(filter_status(id), "OK 0");
+    assert_eq!(filter_stop(id), "OK");
+}
+
+#[test]
+fn verify_manifest_over_jni_accepts_any_key_of_the_set() {
+    let m = manifest_json();
+    let (public, seed) = generate_keypair();
+    let sig = sign_manifest(&m, &seed).expect("sign");
+    let other = hex::encode(generate_keypair().0);
+    let public = hex::encode(public);
+    let Some(out) = harness_verify_keys(Some(&[Some(&other), Some(&public)]), Some(&sig), Some(&m))
+    else {
+        return;
+    };
+    assert!(out.starts_with("OK {"), "{out}");
+    assert_eq!(
+        harness_verify_keys(Some(&[Some(&other)]), Some(&sig), Some(&m)).expect("jvm"),
+        "KorinException: bad signature"
+    );
+    assert_eq!(
+        harness_verify_keys(Some(&[]), Some(&sig), Some(&m)).expect("jvm"),
+        "KorinException: need 1 to 8 public keys"
+    );
+    let nine = [Some(public.as_str()); 9];
+    assert_eq!(
+        harness_verify_keys(Some(&nine), Some(&sig), Some(&m)).expect("jvm"),
+        "KorinException: need 1 to 8 public keys"
+    );
+    assert_eq!(
+        harness_verify_keys(Some(&[Some(&public), None]), Some(&sig), Some(&m)).expect("jvm"),
+        "KorinException: null argument: publicKeysHex"
+    );
+    assert_eq!(
+        harness_verify_keys(Some(&[Some(&public.to_uppercase())]), Some(&sig), Some(&m))
+            .expect("jvm"),
+        "KorinException: public key must be 64 lowercase hex characters"
+    );
+    // An over-long key string is refused from its length, before it is copied.
+    let long = "a".repeat(100_000);
+    assert_eq!(
+        harness_verify_keys(Some(&[Some(&long)]), Some(&sig), Some(&m)).expect("jvm"),
+        "KorinException: public key must be 64 lowercase hex characters"
+    );
+    // Multi-byte characters count in MUTF-8 bytes: 22 x 3 bytes > 64.
+    let wide = "\u{20ac}".repeat(22);
+    assert_eq!(
+        harness_verify_keys(Some(&[Some(&wide)]), Some(&sig), Some(&m)).expect("jvm"),
+        "KorinException: public key must be 64 lowercase hex characters"
+    );
+}
+
+#[test]
+fn verify_manifest_over_jni_json_error_is_fixed() {
+    let m = b"{\"format\":1,\"generated_at\":\"signer text\"".to_vec();
+    let (public, seed) = generate_keypair();
+    let sig = sign_manifest(&m, &seed).expect("sign");
+    let Some(out) = harness_verify(&hex::encode(public), &sig, &m) else {
+        return;
+    };
+    assert_eq!(out, "KorinException: invalid manifest JSON");
+}
+
+#[test]
+fn validate_list_file_over_jni() {
+    let dir = TempDir::new("jvm-validate");
+    let good = kfl(&["ads.example.com"]);
+    let ok = dir.write("ok.kfl", &good);
+    let Some(out) = validate_list(Some("ads"), Some(&ok)) else {
+        return;
+    };
+    assert_eq!(out, "OK");
+    let cut = dir.write("cut.kfl", &good[..good.len() - 1]);
+    let out = validate_list(Some("ads"), Some(&cut)).expect("jvm");
+    assert!(out.starts_with("KorinException: invalid list"), "{out}");
+    let hashes = dir.write("ok.khs", &khs(&[b"fabricated"]));
+    assert_eq!(
+        validate_list(Some("hashes"), Some(&hashes)).expect("jvm"),
+        "OK"
+    );
+    assert_eq!(
+        validate_list(Some("porn"), Some(&ok)).expect("jvm"),
+        "KorinException: unknown list kind"
+    );
+    assert_eq!(
+        validate_list(None, Some(&ok)).expect("jvm"),
+        "KorinException: null argument: kind"
+    );
+    assert_eq!(
+        validate_list(Some("ads"), None).expect("jvm"),
+        "KorinException: null argument: path"
+    );
 }

@@ -7,39 +7,63 @@
 //! entry points take it as `JObject` and ignore it (a `jclass` is also a
 //! `jobject`, so the same symbols would serve `@JvmStatic` declarations).
 //!
-//! This crate is the only place in the workspace that is allowed `unsafe`,
-//! and the only `unsafe` it uses is the `#[unsafe(no_mangle)]` attribute that
-//! exports the `Java_*` symbols. All pointer handling is done by the `jni`
-//! crate; the real work is in the safe [`api`] module.
+//! This crate is the only place in the workspace that is allowed `unsafe`.
+//! It uses it for exactly three things, each with a `// SAFETY:` comment:
+//! the `#[unsafe(no_mangle)]` attribute that exports the `Java_*` symbols;
+//! two raw JNI calls (`GetStringLength`, `GetStringUTFLength`) that measure a
+//! Java string before it is copied, which the `jni` crate does not expose;
+//! and `OwnedFd::from_raw_fd`, which takes over the tun descriptor Kotlin
+//! hands to the filter. Everything else is done by the `jni` crate; the real
+//! work is in the safe [`api`] module.
 //!
 //! # Panic and error safety
 //!
-//! Every entry point goes through [`entry`], which:
-//! - runs the body under `catch_unwind(AssertUnwindSafe(..))`, so no panic
-//!   unwinds into the JVM (that would be undefined behaviour; the workspace
-//!   release profile keeps `panic = "unwind"` for exactly this reason);
-//! - turns an `Err` or a caught panic into
-//!   `throw io.github.egt17baa.egtkorin.core.KorinException(message)` and
-//!   returns the JNI default value (`null` / nothing), which Kotlin never sees
-//!   because the exception is pending;
-//! - is itself run inside `EnvUnowned::with_env`, which adds a second
-//!   `catch_unwind`, resolved with `ThrowRuntimeExAndDefault` as a last resort
-//!   (e.g. if throwing `KorinException` itself fails).
+//! Every entry point goes through [`entry`], which runs the body inside
+//! `EnvUnowned::with_env` (a `catch_unwind`, so no panic unwinds into the
+//! JVM: that would be undefined behaviour, and the workspace release profile
+//! keeps `panic = "unwind"` for exactly this reason) and resolves the outcome
+//! with this crate's [`ThrowKorinAndDefault`] error policy, which:
+//! - leaves an exception that is already pending (e.g. `OutOfMemoryError`)
+//!   alone: it is more precise and must win;
+//! - otherwise throws
+//!   `io.github.egt17baa.egtkorin.core.KorinException(message)` for an `Err`,
+//!   and `KorinException("internal error (panic in native code)")` for a
+//!   panic;
+//! - if that throw leaves nothing pending, throws
+//!   `java.lang.RuntimeException(message)`; if even that leaves nothing
+//!   pending, calls `FatalError`: a native method never returns its JNI
+//!   default (`null` / `0`) without an exception for Kotlin to see.
 //!
-//! Java input is never unwrapped: null references and oversize arrays become
-//! `KorinException`. Strings are decoded leniently (malformed MUTF-8 turns
-//! into U+FFFD) and then fail the hex validation of [`api`].
+//! Java input is never unwrapped: null references, oversize arrays and
+//! oversize strings become `KorinException`. Strings are decoded leniently
+//! (malformed MUTF-8 turns into U+FFFD) and then fail the validation of
+//! [`api`].
 //!
 //! # Memory
 //!
-//! `sig` (64 bytes) and `manifest` (at most 1 MiB) are copied into Rust only
-//! after their array length passed the gate. The list file of
-//! `nativeCheckListFile` is never copied: its declared size is checked
-//! against [`api::MAX_LIST_BYTES`] (64 MiB) and the array length first, then
-//! it is hashed in place, 64 KiB at a time, with `GetByteArrayRegion`, so the
+//! Every Java string is measured before it is copied (UTF-16 length, then
+//! MUTF-8 byte length) and refused if it is over its cap: 64 bytes for hex
+//! keys and hashes, 16 for a list kind, 4096 for a path, 1 MiB for
+//! `configJson`/`upstreamJson`. `sig` (64 bytes) and `manifest` (at most 1
+//! MiB) are copied into Rust only after their array length passed the gate;
+//! at most 8 public keys are read. The list file of `nativeCheckListFile` is
+//! never copied: its declared size is checked against
+//! [`api::MAX_LIST_BYTES`] (64 MiB) and the array length first, then it is
+//! hashed in place, 64 KiB at a time, with `GetByteArrayRegion`, so the
 //! native memory used is constant whatever the file size. (An allocation
 //! failure in Rust aborts the process, which `catch_unwind` cannot stop; the
-//! design keeps every native allocation small and bounded.)
+//! design keeps every native allocation small and bounded. List files read
+//! from disk by the filter are bounded by 64 MiB each.)
+//!
+//! # File descriptors
+//!
+//! `nativeFilterStart` and `nativePassthroughStart` take ownership of
+//! `tunFd` as the very first step of their body (before any argument is
+//! read). From then on exactly one owner closes it exactly once: on any error
+//! (bad argument, bad config, list that does not load, thread setup failure,
+//! panic) the `OwnedFd` is dropped and closes it; on success the filter
+//! thread owns it and closes it when it ends. A negative `tunFd` is refused
+//! (`invalid tun fd`) and nothing is closed.
 //!
 //! # Panic strategy
 //!
@@ -64,12 +88,17 @@ compile_error!(
 pub mod api;
 
 use std::io::Read;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{JByteArray, JObject, JString};
+use jni::errors::ErrorPolicy;
+use jni::objects::{JByteArray, JObject, JObjectArray, JString};
 use jni::refs::Reference;
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 use jni::sys::jlong;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use jni::sys::{jint, jlong};
 use jni::{Env, EnvUnowned, jni_str};
 
 /// Why an entry point failed. `Message` is shown to Kotlin as is.
@@ -96,21 +125,72 @@ impl From<String> for Failure {
 /// is not forwarded: it is not meant for users and may be any type.
 const PANIC_MESSAGE: &str = "internal error (panic in native code)";
 
-/// Throws `KorinException(message)` unless an exception is already pending
-/// (a pending one, e.g. `OutOfMemoryError`, is more precise and must win).
-fn throw_korin(env: &mut Env<'_>, message: &str) -> jni::errors::Result<()> {
+impl Failure {
+    fn message(self) -> String {
+        match self {
+            Failure::Message(m) => m,
+            Failure::Jni(e) => format!("JNI error: {e}"),
+        }
+    }
+}
+
+/// Makes sure a Java exception is pending when a native method returns its
+/// JNI default value. A pending exception (e.g. `OutOfMemoryError`) is kept;
+/// otherwise `KorinException(message)` is thrown, falling back to
+/// `RuntimeException(message)` and, if no exception can be raised at all, to
+/// `FatalError` (the JVM is then beyond use anyway).
+fn throw_korin(env: &mut Env<'_>, message: &str) {
     if env.exception_check() {
-        return Ok(());
+        return;
     }
     let msg = jni::strings::JNIString::from(message);
-    match env.throw_new(
+    // `throw_new` reports the now-pending exception as `Err(JavaException)`;
+    // what matters is whether an exception is pending afterwards.
+    let _ = env.throw_new(
         jni_str!("io/github/egt17baa/egtkorin/core/KorinException"),
         &msg,
-    ) {
-        // `throw_new` reports the now-pending exception as an error; that
-        // pending exception is exactly what we want to hand back to Java.
-        Ok(()) | Err(jni::errors::Error::JavaException) => Ok(()),
-        Err(e) => Err(e),
+    );
+    if env.exception_check() {
+        return;
+    }
+    let _ = env.throw_new(jni_str!("java/lang/RuntimeException"), &msg);
+    if env.exception_check() {
+        return;
+    }
+    env.fatal_error(jni_str!(
+        "korin-jni: cannot raise any Java exception for a native failure"
+    ));
+}
+
+/// RUST-M1: the crate's own `jni` error policy (see the crate docs). Both
+/// hooks always return `Ok`, so the `jni` crate's secondary-failure hooks
+/// (which return the default without an exception) are never reached.
+struct ThrowKorinAndDefault;
+
+impl<T: Default> ErrorPolicy<T, Failure> for ThrowKorinAndDefault {
+    type Captures<'unowned_env_local: 'native_method, 'native_method> = ();
+
+    fn on_error<'unowned_env_local: 'native_method, 'native_method>(
+        env: &mut Env<'unowned_env_local>,
+        _cap: &mut Self::Captures<'unowned_env_local, 'native_method>,
+        err: Failure,
+    ) -> jni::errors::Result<T> {
+        throw_korin(env, &err.message());
+        Ok(T::default())
+    }
+
+    fn on_panic<'unowned_env_local: 'native_method, 'native_method>(
+        env: &mut Env<'unowned_env_local>,
+        _cap: &mut Self::Captures<'unowned_env_local, 'native_method>,
+        payload: Box<dyn std::any::Any + Send + 'static>,
+    ) -> jni::errors::Result<T> {
+        // Dropping a payload can itself panic: catch that and leak the
+        // second payload rather than unwind.
+        if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+            std::mem::forget(second);
+        }
+        throw_korin(env, PANIC_MESSAGE);
+        Ok(T::default())
     }
 }
 
@@ -121,26 +201,7 @@ where
     T: Default,
     F: FnOnce(&mut Env<'local>) -> Result<T, Failure>,
 {
-    unowned
-        .with_env(|env| -> jni::errors::Result<T> {
-            let outcome = catch_unwind(AssertUnwindSafe(|| body(&mut *env)));
-            let message = match outcome {
-                Ok(Ok(value)) => return Ok(value),
-                Ok(Err(Failure::Message(m))) => m,
-                Ok(Err(Failure::Jni(e))) => format!("JNI error: {e}"),
-                Err(payload) => {
-                    // Dropping a payload can itself panic: catch that and
-                    // leak the second payload rather than unwind.
-                    if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
-                        std::mem::forget(second);
-                    }
-                    PANIC_MESSAGE.to_owned()
-                }
-            };
-            throw_korin(env, &message)?;
-            Ok(T::default())
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
+    unowned.with_env(body).resolve::<ThrowKorinAndDefault>()
 }
 
 /// Fails with `null argument: <name>` if `obj` is a Java `null`, giving
@@ -210,9 +271,41 @@ impl Read for JByteArrayReader<'_, '_, '_> {
     }
 }
 
-/// Reads a non-null Java `String`.
-fn read_string(env: &Env<'_>, s: &JString<'_>, name: &str) -> Result<String, Failure> {
+/// Reads a non-null Java `String` of at most `max_bytes` MUTF-8 bytes,
+/// failing with `too_long` (before anything is copied) if it is longer
+/// (RUST-M4).
+fn read_string(
+    env: &Env<'_>,
+    s: &JString<'_>,
+    name: &str,
+    max_bytes: usize,
+    too_long: &str,
+) -> Result<String, Failure> {
     non_null(s, name)?;
+    if env.exception_check() {
+        return Err(Failure::Jni(jni::errors::Error::JavaException));
+    }
+    let raw_env = env.get_raw();
+    let jstr = s.as_raw();
+    // SAFETY: `raw_env` is the JNIEnv of the current thread, valid for the
+    // whole native call (it comes from the `Env` the JVM handed to this
+    // native method); its function table is valid for the JVM's lifetime and
+    // `GetStringLength` is a JNI 1.1 function (always present). `jstr` is a
+    // non-null (checked above) live local reference to a `java.lang.String`
+    // (the JNI signature types the argument as `String`). No exception is
+    // pending (checked above), so the call is allowed; it does not throw.
+    let units = unsafe { ((**raw_env).v1_1.GetStringLength)(raw_env, jstr) };
+    // MUTF-8 needs at least one byte per UTF-16 unit, so this bound also
+    // keeps the byte length below (3 x max_bytes), far from `jsize` overflow.
+    if usize::try_from(units).map_or(true, |u| u > max_bytes) {
+        return Err(Failure::Message(too_long.to_owned()));
+    }
+    // SAFETY: as above; `GetStringUTFLength` is also a JNI 1.1 function that
+    // does not throw, called with the same valid env and string reference.
+    let bytes = unsafe { ((**raw_env).v1_1.GetStringUTFLength)(raw_env, jstr) };
+    if usize::try_from(bytes).map_or(true, |b| b > max_bytes) {
+        return Err(Failure::Message(too_long.to_owned()));
+    }
     Ok(s.try_to_string(env)?)
 }
 
@@ -229,27 +322,45 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
     entry(unowned, |env| Ok(env.new_string(api::version())?))
 }
 
-/// `KorinNative.nativeVerifyManifest(publicHex: String, sig: ByteArray,
-/// manifest: ByteArray): String`. Returns the compact JSON of
+/// `KorinNative.nativeVerifyManifest(publicKeysHex: Array<String>, sig:
+/// ByteArray, manifest: ByteArray): String`. Returns the compact JSON of
 /// [`api::ManifestInfo`].
 // SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
-// `(Ljava/lang/String;[B[B)Ljava/lang/String;` (receiver first).
+// `([Ljava/lang/String;[B[B)Ljava/lang/String;` (receiver first).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeVerifyManifest<
     'local,
 >(
     unowned: EnvUnowned<'local>,
     _this: JObject<'local>,
-    public_hex: JString<'local>,
+    public_keys_hex: JObjectArray<'local, JString<'local>>,
     sig: JByteArray<'local>,
     manifest: JByteArray<'local>,
 ) -> JString<'local> {
     entry(unowned, |env| {
-        let public_hex = read_string(env, &public_hex, "publicHex")?;
+        non_null(&public_keys_hex, "publicKeysHex")?;
+        let count = public_keys_hex.len(env)?;
+        if count == 0 || count > api::MAX_PUBLIC_KEYS {
+            return Err(Failure::Message("need 1 to 8 public keys".into()));
+        }
+        let mut keys = Vec::with_capacity(count);
+        for i in 0..count {
+            let key = public_keys_hex.get_element(env, i)?;
+            // Length-gated: a key string over 64 bytes is never copied. The
+            // format is checked by `api` (after the sig/manifest gates).
+            keys.push(read_string(
+                env,
+                &key,
+                "publicKeysHex",
+                api::PUBLIC_KEY_HEX_CHARS,
+                api::BAD_KEY_MESSAGE,
+            )?);
+            env.delete_local_ref(key);
+        }
         // Bounds checked before copying; `api` re-checks them.
         let sig = read_bytes(env, &sig, "sig", api::check_sig_len)?;
         let manifest = read_bytes(env, &manifest, "manifest", api::check_manifest_len)?;
-        let info = api::verify_manifest(&public_hex, &sig, &manifest)?;
+        let info = api::verify_manifest(&keys, &sig, &manifest)?;
         let json = serde_json::to_string(&info).map_err(|e| Failure::Message(e.to_string()))?;
         Ok(env.new_string(json)?)
     })
@@ -270,7 +381,13 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeC
     bytes: JByteArray<'local>,
 ) {
     entry(unowned, |env| {
-        let sha256_hex = read_string(env, &sha256_hex, "sha256Hex")?;
+        let sha256_hex = read_string(
+            env,
+            &sha256_hex,
+            "sha256Hex",
+            64,
+            "sha256 must be 64 lowercase hex characters",
+        )?;
         api::check_sha256_hex(&sha256_hex)?;
         non_null(&bytes, "bytes")?;
         let len = bytes.len(env)?;
@@ -289,6 +406,183 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeC
         // A failed `GetByteArrayRegion` leaves a Java exception pending (it
         // wins in `throw_korin`); otherwise the API message is thrown.
         result?;
+        Ok(())
+    });
+}
+
+/// `KorinNative.nativeValidateListFile(kind: String, path: String)`: loads
+/// the list file as the filter would (see [`api::validate_list_file`]).
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(Ljava/lang/String;Ljava/lang/String;)V` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeValidateListFile<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    kind: JString<'local>,
+    path: JString<'local>,
+) {
+    entry(unowned, |env| {
+        let kind = read_string(env, &kind, "kind", api::MAX_KIND_BYTES, "unknown list kind")?;
+        let path = read_string(
+            env,
+            &path,
+            "path",
+            api::MAX_PATH_BYTES,
+            "list path too long",
+        )?;
+        api::validate_list_file(&kind, &path)?;
+        Ok(())
+    });
+}
+
+/// Takes ownership of the tun descriptor handed over by Kotlin.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn take_tun_fd(fd: jint) -> Result<OwnedFd, Failure> {
+    if fd < 0 {
+        return Err(Failure::Message("invalid tun fd".into()));
+    }
+    // SAFETY: `OwnedFd::from_raw_fd` needs an open descriptor that nobody
+    // else owns (and not -1, excluded above). That is the documented contract
+    // of `nativeFilterStart` / `nativePassthroughStart` (KorinNativeApi KDoc,
+    // docs/formats.md): Kotlin calls `ParcelFileDescriptor.detachFd()` and
+    // passes the result, giving up ownership; it never uses or closes that
+    // descriptor again. From here exactly one `OwnedFd` owns it and closes it
+    // once (see the crate docs, «File descriptors»).
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// `KorinNative.nativeFilterStart(tunFd: Int, configJson: String): Long`.
+/// Takes ownership of `tunFd` (closed on any error) and returns the filter id.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(ILjava/lang/String;)J` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeFilterStart<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    tun_fd: jint,
+    config_json: JString<'local>,
+) -> jlong {
+    entry(unowned, |env| {
+        // First: from here on any early return closes the descriptor.
+        let tun = take_tun_fd(tun_fd)?;
+        let config = read_string(
+            env,
+            &config_json,
+            "configJson",
+            api::MAX_CONFIG_BYTES,
+            "configJson larger than 1 MiB",
+        )?;
+        Ok(api::filter_start(tun, &config)?)
+    })
+}
+
+/// `KorinNative.nativePassthroughStart(tunFd: Int, upstreamJson: String):
+/// Long`. Same ownership rules as `nativeFilterStart`.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(ILjava/lang/String;)J` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativePassthroughStart<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    tun_fd: jint,
+    upstream_json: JString<'local>,
+) -> jlong {
+    entry(unowned, |env| {
+        let tun = take_tun_fd(tun_fd)?;
+        let upstream = read_string(
+            env,
+            &upstream_json,
+            "upstreamJson",
+            api::MAX_CONFIG_BYTES,
+            "configJson larger than 1 MiB",
+        )?;
+        Ok(api::passthrough_start(tun, &upstream)?)
+    })
+}
+
+/// `KorinNative.nativeFilterUpdate(handle: Long, configJson: String)`.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(JLjava/lang/String;)V` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeFilterUpdate<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    config_json: JString<'local>,
+) {
+    entry(unowned, |env| {
+        let config = read_string(
+            env,
+            &config_json,
+            "configJson",
+            api::MAX_CONFIG_BYTES,
+            "configJson larger than 1 MiB",
+        )?;
+        api::filter_update(handle, &config)?;
+        Ok(())
+    });
+}
+
+/// `KorinNative.nativeFilterPollEvents(handle: Long, max: Int): String`.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(JI)Ljava/lang/String;` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeFilterPollEvents<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    max: jint,
+) -> JString<'local> {
+    entry(unowned, |env| {
+        let json = api::filter_poll_events(handle, max)?;
+        Ok(env.new_string(json)?)
+    })
+}
+
+/// `KorinNative.nativeFilterStatus(handle: Long): Int` (0 running, 1
+/// stopped, 2 failed).
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(J)I` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeFilterStatus<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+) -> jint {
+    entry(unowned, |_env| Ok(api::filter_status(handle)?))
+}
+
+/// `KorinNative.nativeFilterStop(handle: Long)`: idempotent for a known id.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(J)V` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeFilterStop<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+) {
+    entry(unowned, |_env| {
+        api::filter_stop(handle)?;
         Ok(())
     });
 }

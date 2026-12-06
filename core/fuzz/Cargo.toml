@@ -95,6 +95,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "jni_filter_config"
+path = "fuzz_targets/jni_filter_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tunnel_packet"
 path = "fuzz_targets/tunnel_packet.rs"
 test = false

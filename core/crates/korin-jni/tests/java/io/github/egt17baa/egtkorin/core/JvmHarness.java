@@ -21,9 +21,9 @@ public final class JvmHarness {
         }
     }
 
-    public static String verifyManifest(String publicHex, byte[] sig, byte[] manifest) {
+    public static String verifyManifest(String[] publicKeysHex, byte[] sig, byte[] manifest) {
         try {
-            return "OK " + KorinNative.INSTANCE.nativeVerifyManifest(publicHex, sig, manifest);
+            return "OK " + KorinNative.INSTANCE.nativeVerifyManifest(publicKeysHex, sig, manifest);
         } catch (Throwable t) {
             return describe(t);
         }
@@ -32,6 +32,65 @@ public final class JvmHarness {
     public static String checkListFile(String sha256Hex, long size, byte[] bytes) {
         try {
             KorinNative.INSTANCE.nativeCheckListFile(sha256Hex, size, bytes);
+            return "OK";
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String validateListFile(String kind, String path) {
+        try {
+            KorinNative.INSTANCE.nativeValidateListFile(kind, path);
+            return "OK";
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String filterStart(int tunFd, String configJson) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeFilterStart(tunFd, configJson);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String passthroughStart(int tunFd, String upstreamJson) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativePassthroughStart(tunFd, upstreamJson);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String filterUpdate(long handle, String configJson) {
+        try {
+            KorinNative.INSTANCE.nativeFilterUpdate(handle, configJson);
+            return "OK";
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String filterPollEvents(long handle, int max) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeFilterPollEvents(handle, max);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String filterStatus(long handle) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeFilterStatus(handle);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String filterStop(long handle) {
+        try {
+            KorinNative.INSTANCE.nativeFilterStop(handle);
             return "OK";
         } catch (Throwable t) {
             return describe(t);

@@ -440,8 +440,15 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | Método | Firma JNI | Resultado |
 |--------|-----------|-----------|
 | `nativeVersion(): String` | `()Ljava/lang/String;` | Versión del workspace (`0.1.0`). |
-| `nativeVerifyManifest(publicHex: String, sig: ByteArray, manifest: ByteArray): String` | `(Ljava/lang/String;[B[B)Ljava/lang/String;` | JSON compacto de `ManifestInfo`. |
+| `nativeVerifyManifest(publicKeysHex: Array<String>, sig: ByteArray, manifest: ByteArray): String` | `([Ljava/lang/String;[B[B)Ljava/lang/String;` | JSON compacto de `ManifestInfo`. |
 | `nativeCheckListFile(sha256Hex: String, size: Long, bytes: ByteArray)` | `(Ljava/lang/String;J[B)V` | Nada si `bytes` tiene exactamente `size` bytes y ese SHA-256. |
+| `nativeValidateListFile(kind: String, path: String)` | `(Ljava/lang/String;Ljava/lang/String;)V` | Nada si la lista carga como en el filtro. |
+| `nativeFilterStart(tunFd: Int, configJson: String): Long` | `(ILjava/lang/String;)J` | Identificador del filtro (> 0). |
+| `nativePassthroughStart(tunFd: Int, upstreamJson: String): Long` | `(ILjava/lang/String;)J` | Identificador del paso directo de reserva (> 0). |
+| `nativeFilterUpdate(handle: Long, configJson: String)` | `(JLjava/lang/String;)V` | Nada; recarga en caliente. |
+| `nativeFilterPollEvents(handle: Long, max: Int): String` | `(JI)Ljava/lang/String;` | JSON con los eventos de bloqueo. |
+| `nativeFilterStatus(handle: Long): Int` | `(J)I` | `0` en marcha, `1` parado, `2` fallido. |
+| `nativeFilterStop(handle: Long)` | `(J)V` | Nada; idempotente. |
 
 `nativeVerifyManifest` verifica la firma (ver «Manifiesto firmado») y después valida el JSON. Su
 resultado refleja los campos por lista del manifiesto (`sources` incluido, para mostrar fuente y
@@ -452,22 +459,108 @@ licencia), con `generated_at` convertido a segundos Unix y sin `format`:
  "sources":[{"name":"…","url":"https://…","license":"…"}]}]}
 ```
 
+La firma vale si la verifica **cualquiera** de las claves de `publicKeysHex` (de 1 a 8, para la
+rotación de `docs/claves.md`; si no, `need 1 to 8 public keys`). Cada clave son exactamente 64
+caracteres hexadecimales **en minúsculas** (32 bytes; si no, `public key must be 64 lowercase hex
+characters`), y una clave mal formada rechaza el conjunto aunque otra verifique (es un error de la
+app). Si ninguna verifica: `bad signature` (`bad public key` si todas son puntos inválidos de la
+curva). Un manifiesto firmado que no es JSON válido da siempre el mensaje fijo `invalid manifest
+JSON`, sin el texto del analizador (citaría bytes del firmante en la interfaz).
+
 Límites, comprobados con la longitud del array antes de leerlo: `manifest` como máximo 1 MiB
 (1 048 576 bytes) y `sig` exactamente 64 bytes; solo entonces se copian a Rust (como mucho 1 MiB
-más 64 bytes). `publicHex` son 64 caracteres hexadecimales (32 bytes). En `nativeCheckListFile`, por
+más 64 bytes). Orden de los errores: tamaño del manifiesto, longitud de la firma, número de claves,
+formato de las claves, firma, contenido. En `nativeCheckListFile`, por
 este orden: `sha256Hex` 64 caracteres hexadecimales en minúsculas (`sha256 must be 64 lowercase hex
 characters`); `size` no negativo (`negative size`) y como máximo 64 MiB (67 108 864 bytes, igual que
 `BundledLists.MAX_LIST_BYTES`; si no, `list file larger than 64 MiB`); y `bytes` exactamente `size`
 bytes (`file size does not match manifest`). Ninguna de estas comprobaciones lee ni copia el array.
 Después `bytes` **no se copia entero**: se calcula el SHA-256 leyendo el array de Java por trozos
 de 64 KiB (`GetByteArrayRegion`), así que la memoria nativa usada es constante (unos 128 KiB) sea
-cual sea el tamaño del fichero. Las cadenas se decodifican con pérdida (MUTF-8 mal formado pasa a
-U+FFFD) y la validación hexadecimal las rechaza después.
+cual sea el tamaño del fichero. Todas las cadenas se **miden antes de copiarlas** (longitud UTF-16 con
+`GetStringLength` y después bytes MUTF-8 con `GetStringUTFLength`) y se rechazan si superan su tope:
+64 bytes cada clave (`public key must be 64 lowercase hex characters`) y `sha256Hex` (`sha256 must
+be 64 lowercase hex characters`), 16 bytes `kind` (`unknown list kind`), 4096 bytes `path` (`list
+path too long`) y 1 MiB `configJson`/`upstreamJson` (`configJson larger than 1 MiB`). Después se
+decodifican con pérdida (MUTF-8 mal formado pasa a U+FFFD) y la validación las rechaza si no
+encajan.
 
-Errores: cualquier fallo (firma o JSON inválidos, límites, argumento `null` (mensaje `null argument:
-<nombre>`, p. ej. `null argument: sig`), error de JNI) y
+### Filtro DNS
+
+`configJson` (como máximo 1 MiB en bytes MUTF-8; todos los campos obligatorios; un campo
+desconocido es un error, para que una errata en la app no desactive una categoría en silencio):
+
+```json
+{"upstream":["9.9.9.9:53"],"block_mode":"zero","categories":{"ads":true,"trackers":true,"phishing":true,"malware":true},
+ "paused":false,"lists":[{"kind":"ads","path":"/data/…/ads-….kfl"}],"allow":["example.com"]}
+```
+
+- `upstream`: de 1 a 4 resolvedores `ip:53` (IPv6 como `[2620:fe::fe]:53`), direcciones unicast;
+  se usa el primero y los siguientes solo si falla el envío al anterior. Puerto distinto de 53:
+  `invalid filter configuration: upstream port must be 53`.
+- `block_mode`: `zero` (A/AAAA con `0.0.0.0`/`::`) o `nxdomain`.
+- `categories`: las cuatro categorías; una desactivada no se carga ni se aplica.
+- `paused`: `true` reenvía todo sin filtrar y sin eventos (pausa sin cerrar el túnel).
+- `lists`: como mucho una lista KFL2 por categoría (`kind` `ads|trackers|phishing|malware`), con
+  ruta absoluta de como mucho 4096 bytes; cada fichero como mucho 64 MiB.
+- `allow`: excepciones del usuario, como mucho 10 000 (`allow has more than 10000 entries`; el
+  array no se llega a construir entero); los nombres inválidos se descartan.
+
+Errores de `configJson`: `configJson larger than 1 MiB`; `invalid filter config: <detalle>` (JSON
+que no encaja; el detalle se recorta a 200 caracteres); `invalid filter configuration: …` (reglas
+de `upstream`); `more than one list for category …`; y los de carga de listas (`cannot read list
+…`, `list … is larger than 67108864 bytes`, `invalid list …`). `upstreamJson` de
+`nativePassthroughStart` es un array JSON con las mismas reglas que `upstream`.
+
+**Descriptor del túnel.** `nativeFilterStart` y `nativePassthroughStart` **asumen la propiedad de
+`tunFd` en toda llamada**, salga bien o mal: Kotlin pasa `ParcelFileDescriptor.detachFd()` y no
+vuelve a usar ni cerrar ese descriptor. Lo primero que hace el código nativo es envolverlo en un
+`OwnedFd` (único `OwnedFd::from_raw_fd` del proyecto, en `korin-jni`); ante cualquier error
+posterior (argumento nulo o demasiado largo, configuración inválida, lista que no carga, fallo al
+crear el hilo, pánico) ese `OwnedFd` se destruye y **cierra el descriptor una sola vez** antes de
+lanzar la excepción; si arranca, el hilo del filtro es su dueño y lo cierra al terminar. Solo un
+`tunFd` negativo se rechaza (`invalid tun fd`) sin cerrar nada. Desde Rust solo se usan
+`spawn_filter`/`spawn_passthrough` de `korin-core` (puerto 53 y espera de 3 s fijos).
+
+**Identificadores.** Los filtros viven en un registro global en Rust (`Mutex` con un mapa id →
+filtro); Kotlin solo recibe números, nunca punteros. Los ids empiezan en 1, crecen de uno en uno y
+**no se reutilizan**: un id menor que el siguiente por repartir es conocido (en marcha, o parado y
+olvidado) y cualquier otro es desconocido, con `KorinException("unknown filter handle")` en todos
+los métodos. Con un id conocido y ya parado: `nativeFilterStop` no hace nada,
+`nativeFilterStatus` devuelve `1`, `nativeFilterPollEvents` devuelve `{"dropped":0,"events":[]}`
+y `nativeFilterUpdate` lanza `filter is stopped`. `nativeFilterStatus` devuelve `2` si el hilo
+terminó de forma anómala: Kotlin lo para (`nativeFilterStop`) y arranca otro.
+
+`nativeFilterUpdate` lee las listas fuera del cerrojo del registro y solo publica el motor nuevo si
+todo carga y la configuración es válida; ante cualquier error lanza `KorinException` y el filtro
+sigue con el motor y la configuración anteriores.
+
+`nativeFilterPollEvents(handle, max)` toma hasta `max` eventos (como mucho 1024, la capacidad de la
+cola; `max` negativo: `max must not be negative`), los más antiguos primero:
+
+```json
+{"dropped":0,"events":[{"t":1796342400123,"domain":"x.ads.example.com","category":"ads","src":"10.0.0.2:40000","dst":"10.111.222.1:53"}]}
+```
+
+`t` en milisegundos Unix; `category` `ads|trackers|phishing|malware`; `src` y `dst` como
+`ip:puerto` (IPv6 entre corchetes); `dropped` cuenta los eventos descartados por cola llena desde
+la llamada anterior.
+
+`nativeValidateListFile(kind, path)` carga el fichero (ruta absoluta, como mucho 64 MiB) igual que
+el filtro (`ads|trackers|phishing|malware`: KFL2 con `load_engine`) o como conjunto KHS1
+(`hashes`) y lo descarta. Errores: `unknown list kind`, `list path must be absolute`, `cannot read
+list …`, `list … is larger than 67108864 bytes`, `invalid list …`.
+
+### Errores
+
+Cualquier fallo (firma o JSON inválidos, límites, argumento `null` (mensaje `null argument:
+<nombre>`, p. ej. `null argument: sig`; un elemento `null` de `publicKeysHex` da `null argument:
+publicKeysHex`), error de JNI) y
 cualquier pánico de Rust lanzan `io.github.egt17baa.egtkorin.core.KorinException(message)`, con
-constructor `(String)`. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
+constructor `(String)`. Lo hace la política de errores propia de `korin-jni`
+(`ThrowKorinAndDefault`): si no puede lanzar `KorinException`, lanza `RuntimeException` con el
+mismo mensaje, y si tampoco queda ninguna excepción pendiente llama a `FatalError`; un método nativo
+nunca devuelve su valor por defecto (`null`/`0`) sin excepción. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
 (`catch_unwind`) y el perfil `release` mantiene `panic = "unwind"`; `korin-jni` se niega a
 compilar (`compile_error!`) si cualquier configuración lo cambia a `abort`. El mensaje de un pánico es
 `internal error (panic in native code)`; el resto de mensajes son los de `korin-core` (p. ej.

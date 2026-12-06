@@ -9,8 +9,8 @@ use std::sync::OnceLock;
 use korin_core::hashset::sha256_reader;
 use korin_core::manifest::{ListKind, generate_keypair, sign_manifest};
 use korin_jni::api::{
-    MAX_LIST_BYTES, MAX_MANIFEST_BYTES, check_list_file, check_list_reader, check_list_size,
-    verify_manifest,
+    MAX_ALLOW_ENTRIES, MAX_CONFIG_BYTES, MAX_LIST_BYTES, MAX_MANIFEST_BYTES, check_list_file,
+    check_list_reader, check_list_size, parse_filter_config, parse_upstream, verify_manifest,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 const VERIFY_ERRORS: &[&str] = &[
     "manifest larger than 1 MiB",
     "signature must be 64 bytes",
-    "public key must be 64 hex characters",
+    "need 1 to 8 public keys",
+    "public key must be 64 lowercase hex characters",
     "bad signature",
     "bad public key",
     "invalid manifest JSON",
@@ -138,7 +139,7 @@ proptest! {
         sig in prop::collection::vec(any::<u8>(), 0..=130),
         manifest in prop::collection::vec(any::<u8>(), 0..=4096),
     ) {
-        let err = verify_manifest(&public_hex, &sig, &manifest).expect_err("random input verified");
+        let err = verify_manifest(&[&public_hex], &sig, &manifest).expect_err("random input verified");
         assert_closed_verify_error(&err, &public_hex);
     }
 
@@ -147,7 +148,7 @@ proptest! {
     #[test]
     fn p2_valid_manifest_round_trips((m, unix, lists) in valid_manifest()) {
         let (public, sig) = signed(&m);
-        let info = verify_manifest(&public, &sig, &m).expect("valid manifest");
+        let info = verify_manifest(&[&public], &sig, &m).expect("valid manifest");
         prop_assert_eq!(info.generated_at_unix, unix);
         let out = serde_json::to_string(&info).expect("serialise");
         prop_assert!(out.bytes().all(|b| b >= 0x20), "raw control byte in {:?}", out);
@@ -155,7 +156,7 @@ proptest! {
         prop_assert_eq!(v["generated_at_unix"].as_i64(), Some(unix));
         prop_assert_eq!(v["lists"].as_array().expect("lists"), &lists);
         // P7: deterministic.
-        prop_assert_eq!(verify_manifest(&public, &sig, &m), Ok(info));
+        prop_assert_eq!(verify_manifest(&[&public], &sig, &m), Ok(info));
     }
 
     /// P3: starting from a valid triple, any corruption is rejected.
@@ -173,29 +174,29 @@ proptest! {
 
         let mut s = sig;
         s[sig_bit / 8] ^= 1 << (sig_bit % 8);
-        prop_assert!(verify_manifest(&public, &s, &m).is_err());
+        prop_assert!(verify_manifest(&[&public], &s, &m).is_err());
 
         let mut mm = m.clone();
         let bit = msg_bit.index(mm.len() * 8);
         mm[bit / 8] ^= 1 << (bit % 8);
-        prop_assert_eq!(verify_manifest(&public, &sig, &mm).unwrap_err(), "bad signature");
+        prop_assert_eq!(verify_manifest(&[&public], &sig, &mm).unwrap_err(), "bad signature");
 
         let prefix = &m[..cut.index(m.len())];
-        prop_assert!(verify_manifest(&public, &sig, prefix).is_err());
+        prop_assert!(verify_manifest(&[&public], &sig, prefix).is_err());
 
         let mut longer = m.clone();
         longer.extend_from_slice(&tail);
-        prop_assert!(verify_manifest(&public, &sig, &longer).is_err());
+        prop_assert!(verify_manifest(&[&public], &sig, &longer).is_err());
 
         // Any change to the decoded key bytes.
         let mut key = hex::decode(&public).expect("hex");
         key[key_byte] ^= key_flip;
-        let err = verify_manifest(&hex::encode(key), &sig, &m).unwrap_err();
+        let err = verify_manifest(&[hex::encode(key)], &sig, &m).unwrap_err();
         prop_assert!(err == "bad signature" || err == "bad public key", "{}", err);
 
         // Another valid key.
         let (other, _) = generate_keypair();
-        prop_assert!(verify_manifest(&hex::encode(other), &sig, &m).is_err());
+        prop_assert!(verify_manifest(&[hex::encode(other)], &sig, &m).is_err());
     }
 
     /// P4: the length gates run first, in a fixed order, whatever the rest is.
@@ -208,12 +209,12 @@ proptest! {
     ) {
         let big = vec![b' '; MAX_MANIFEST_BYTES + extra];
         prop_assert_eq!(
-            verify_manifest(&public_hex, &sig, &big).unwrap_err(),
+            verify_manifest(&[&public_hex], &sig, &big).unwrap_err(),
             "manifest larger than 1 MiB"
         );
         if sig.len() != 64 {
             prop_assert_eq!(
-                verify_manifest(&public_hex, &sig, &big[..short]).unwrap_err(),
+                verify_manifest(&[&public_hex], &sig, &big[..short]).unwrap_err(),
                 "signature must be 64 bytes"
             );
         }
@@ -335,6 +336,131 @@ proptest! {
         let mut src = Counting { n: 0 };
         prop_assert!(check_list_reader("XYZ", size, &mut src).is_err());
         prop_assert_eq!(src.n, 0);
+    }
+}
+
+/// Every error `parse_filter_config` / `parse_upstream` may return starts
+/// with one of these.
+const CONFIG_ERRORS: &[&str] = &[
+    "configJson larger than 1 MiB",
+    "invalid filter config: ",
+    "invalid filter configuration: ",
+    "more than one list for category ",
+];
+
+fn assert_closed_config_error(err: &str) {
+    assert!(
+        CONFIG_ERRORS.iter().any(|p| err.starts_with(p)),
+        "unexpected error {err:?}"
+    );
+    // Bounded, whatever the input: the serde detail is truncated.
+    assert!(err.len() <= 1024, "error of {} bytes", err.len());
+}
+
+/// JSON values of any shape, to plug into config fields.
+fn any_json() -> impl Strategy<Value = Value> {
+    let leaf = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::from),
+        any::<i64>().prop_map(Value::from),
+        any::<f64>().prop_map(Value::from),
+        text().prop_map(Value::from),
+        prop_oneof![
+            Just("zero"),
+            Just("nxdomain"),
+            Just("ads"),
+            Just("hashes"),
+            Just("9.9.9.9:53"),
+            Just("[::1]:53"),
+            Just("/data/x.kfl"),
+            Just("x.kfl")
+        ]
+        .prop_map(Value::from),
+    ];
+    leaf.prop_recursive(3, 24, 6, |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 0..6).prop_map(Value::from),
+            prop::collection::btree_map(
+                prop_oneof![
+                    Just("ads".to_owned()),
+                    Just("trackers".to_owned()),
+                    Just("phishing".to_owned()),
+                    Just("malware".to_owned()),
+                    Just("kind".to_owned()),
+                    Just("path".to_owned()),
+                    "[a-z_]{0,8}"
+                ],
+                inner,
+                0..6
+            )
+            .prop_map(|m| Value::Object(m.into_iter().collect())),
+        ]
+    })
+}
+
+fn valid_config() -> Value {
+    json!({
+        "upstream": ["9.9.9.9:53"],
+        "block_mode": "zero",
+        "categories": {"ads": true, "trackers": true, "phishing": true, "malware": true},
+        "paused": false,
+        "lists": [{"kind": "ads", "path": "/data/ads.kfl"}],
+        "allow": ["example.com"],
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+    /// C1: arbitrary text as `configJson` / `upstreamJson` never panics and
+    /// only produces the documented errors.
+    #[test]
+    fn c1_config_text_never_panics(text in prop_oneof![any::<String>(), "[\\[\\]{}\":,0-9a-z ]{0,200}"]) {
+        if let Err(e) = parse_filter_config(&text) {
+            assert_closed_config_error(&e);
+        }
+        if let Err(e) = parse_upstream(&text) {
+            assert_closed_config_error(&e);
+        }
+    }
+
+    /// C2: a valid config with one field replaced by any JSON value (or
+    /// removed, or an extra field added) is either accepted or rejected with
+    /// a documented error; an accepted one honours the limits.
+    #[test]
+    fn c2_config_field_mutation(
+        field in prop_oneof![
+            Just("upstream"), Just("block_mode"), Just("categories"), Just("paused"),
+            Just("lists"), Just("allow"), Just("extra")
+        ],
+        value in prop::option::of(any_json()),
+    ) {
+        let mut cfg = valid_config();
+        let obj = cfg.as_object_mut().expect("object");
+        let added_extra = field == "extra" && value.is_some();
+        match value {
+            Some(v) => { obj.insert(field.to_owned(), v); }
+            None => { obj.remove(field); }
+        }
+        match parse_filter_config(&cfg.to_string()) {
+            Ok(spec) => {
+                prop_assert!(!added_extra, "unknown field accepted");
+                prop_assert!((1..=4).contains(&spec.config.upstream.len()));
+                prop_assert!(spec.config.upstream.iter().all(|a| a.port() == 53));
+                prop_assert!(spec.lists.len() <= 4);
+                prop_assert!(spec.lists.iter().all(|l| l.path.is_absolute()));
+                prop_assert!(spec.allow.len() <= MAX_ALLOW_ENTRIES);
+            }
+            Err(e) => assert_closed_config_error(&e),
+        }
+    }
+
+    /// C3: the size cap is checked first, whatever the content.
+    #[test]
+    fn c3_config_size_cap(extra in 1usize..=64) {
+        let big = " ".repeat(MAX_CONFIG_BYTES + extra);
+        prop_assert_eq!(parse_filter_config(&big).unwrap_err(), "configJson larger than 1 MiB");
+        prop_assert_eq!(parse_upstream(&big).unwrap_err(), "configJson larger than 1 MiB");
     }
 }
 

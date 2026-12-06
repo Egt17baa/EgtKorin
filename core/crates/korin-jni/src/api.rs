@@ -2,11 +2,23 @@
 //! Safe, JNI-free API behind the native entry points. Every function takes
 //! untrusted input from the app and reports failures as `Err(message)`; the
 //! message becomes the text of the `KorinException` thrown to Kotlin.
+//!
+//! The DNS filter bridge ([`filter_start`] and the rest) keeps every running
+//! filter in a global registry: Kotlin only ever holds a numeric id, never a
+//! pointer. Ids start at 1, grow by one per start and are never reused, so an
+//! id below the next one to hand out is known (running, or stopped and
+//! forgotten) and any other id is unknown.
 
 use std::io::Read;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 
-use korin_core::manifest::{self, ListEntry, ListKind, SourceInfo};
-use serde::Serialize;
+use korin_core::dns::{BlockMode, Category};
+use korin_core::hashset::HashSet256;
+use korin_core::manifest::{self, ListEntry, ListKind, ManifestError, SourceInfo};
+use korin_core::tunnel::{EnabledCategories, FilterConfig, ListFile, load_engine};
+use serde::de::{self, Deserializer, SeqAccess, Visitor};
+use serde::{Deserialize, Serialize};
 
 /// Largest manifest accepted, checked before any signature work.
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
@@ -15,6 +27,19 @@ pub const SIGNATURE_BYTES: usize = 64;
 /// Largest list file accepted (64 MiB), checked from the declared size before
 /// anything is read. Mirrors `BundledLists.MAX_LIST_BYTES` in the app.
 pub const MAX_LIST_BYTES: u64 = 64 << 20;
+/// Most public keys `nativeVerifyManifest` takes (key rotation, `docs/claves.md`).
+pub const MAX_PUBLIC_KEYS: usize = 8;
+/// Exact length of a hex public key, and the most MUTF-8 bytes copied from
+/// each key string.
+pub const PUBLIC_KEY_HEX_CHARS: usize = 64;
+/// Largest `configJson` / `upstreamJson`, in bytes.
+pub const MAX_CONFIG_BYTES: usize = 1024 * 1024;
+/// Most user allowlist entries in a `configJson`.
+pub const MAX_ALLOW_ENTRIES: usize = 10_000;
+/// Longest list path, in bytes.
+pub const MAX_PATH_BYTES: usize = 4096;
+/// Longest list kind (`trackers`, `phishing`...), in bytes.
+pub const MAX_KIND_BYTES: usize = 16;
 
 /// Summary of a verified manifest, serialised to compact JSON for the app.
 #[derive(Serialize, Debug, PartialEq)]
@@ -114,25 +139,76 @@ pub fn check_list_size(size: i64, array_len: usize) -> Result<u64, String> {
     Ok(size)
 }
 
-/// Verifies `sig` over `manifest` with the hex public key, then parses and
-/// validates the manifest and summarises it.
+/// Text of the error for a malformed public key (also used by the JNI layer
+/// for a key string that is too long to copy).
+pub const BAD_KEY_MESSAGE: &str = "public key must be 64 lowercase hex characters";
+
+/// Message for a manifest that fails to verify or validate. JSON errors get a
+/// fixed text: the parser's message quotes the signed bytes, which must not
+/// reach the app's interface.
+fn manifest_error(e: &ManifestError) -> String {
+    match e {
+        ManifestError::Json(_) => "invalid manifest JSON".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+/// Verifies `sig` over `manifest` against a set of 1 to [`MAX_PUBLIC_KEYS`]
+/// hex public keys (the signature is valid if any key verifies it), then
+/// parses and validates the manifest and summarises it.
+///
+/// Every key must be 64 lowercase hex characters, even if another key of the
+/// set verifies: a malformed key is a bug in the app and is reported.
 ///
 /// # Errors
 ///
-/// A message if the manifest is over [`MAX_MANIFEST_BYTES`], the signature is
-/// not [`SIGNATURE_BYTES`] long, the key is not 64 hex characters, or
-/// `korin_core::manifest::verify_manifest` rejects it.
+/// In this order: `manifest larger than 1 MiB`, `signature must be 64 bytes`,
+/// `need 1 to 8 public keys`, [`BAD_KEY_MESSAGE`], then `bad signature` if no
+/// key verifies (`bad public key` if every key is an invalid curve point), or
+/// the manifest validation error (`invalid manifest JSON`, `invalid
+/// manifest: ...`).
 pub fn verify_manifest(
-    public_hex: &str,
+    public_keys: &[impl AsRef<str>],
     sig: &[u8],
     manifest: &[u8],
 ) -> Result<ManifestInfo, String> {
     check_manifest_len(manifest.len())?;
     check_sig_len(sig.len())?;
-    let mut public = [0u8; 32];
-    hex::decode_to_slice(public_hex, &mut public)
-        .map_err(|_| "public key must be 64 hex characters".to_owned())?;
-    let m = manifest::verify_manifest(manifest, sig, &public).map_err(|e| e.to_string())?;
+    if public_keys.is_empty() || public_keys.len() > MAX_PUBLIC_KEYS {
+        return Err("need 1 to 8 public keys".into());
+    }
+    let mut keys = Vec::with_capacity(public_keys.len());
+    for hex_key in public_keys {
+        let hex_key = hex_key.as_ref();
+        let mut key = [0u8; 32];
+        if !is_lower_hex(hex_key, PUBLIC_KEY_HEX_CHARS)
+            || hex::decode_to_slice(hex_key, &mut key).is_err()
+        {
+            return Err(BAD_KEY_MESSAGE.into());
+        }
+        keys.push(key);
+    }
+    let mut all_bad_keys = true;
+    let mut verified = None;
+    for key in &keys {
+        match manifest::verify_manifest(manifest, sig, key) {
+            Ok(m) => {
+                verified = Some(m);
+                break;
+            }
+            Err(ManifestError::BadKey) => {}
+            Err(ManifestError::BadSignature) => all_bad_keys = false,
+            // The signature verified; the content is wrong whatever the key.
+            Err(e) => return Err(manifest_error(&e)),
+        }
+    }
+    let Some(m) = verified else {
+        return Err(if all_bad_keys {
+            "bad public key".into()
+        } else {
+            "bad signature".into()
+        });
+    };
     let generated_at_unix = m
         .generated_at_unix()
         .ok_or_else(|| "invalid manifest: generated_at".to_owned())?;
@@ -188,4 +264,521 @@ pub fn check_list_reader(sha256_hex: &str, size: u64, r: impl Read) -> Result<()
         sources: Vec::new(),
     };
     entry.check(r).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// DNS filter bridge
+// ---------------------------------------------------------------------------
+
+/// `Vec<T>` deserialiser that fails as soon as the sequence has more than
+/// `MAX` elements, so an oversized array is never collected.
+fn bounded_vec<'de, D, T, const MAX: usize>(d: D, field: &'static str) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Bounded<T, const MAX: usize> {
+        field: &'static str,
+        _t: std::marker::PhantomData<T>,
+    }
+    impl<'de, T: Deserialize<'de>, const MAX: usize> Visitor<'de> for Bounded<T, MAX> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "an array of at most {MAX} elements")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut out = Vec::new();
+            while let Some(item) = seq.next_element()? {
+                if out.len() == MAX {
+                    return Err(de::Error::custom(format_args!(
+                        "{} has more than {MAX} entries",
+                        self.field
+                    )));
+                }
+                out.push(item);
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(Bounded::<T, MAX> {
+        field,
+        _t: std::marker::PhantomData,
+    })
+}
+
+/// Bound of `upstream` and `lists` before validation (the real rules are
+/// 1..=4 resolvers and one list per category; this only stops a huge array
+/// from being collected).
+const MAX_SMALL_ARRAY: usize = 16;
+
+fn de_upstream<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    bounded_vec::<D, String, MAX_SMALL_ARRAY>(d, "upstream")
+}
+
+fn de_lists<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ListJson>, D::Error> {
+    bounded_vec::<D, ListJson, MAX_SMALL_ARRAY>(d, "lists")
+}
+
+fn de_allow<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    bounded_vec::<D, String, MAX_ALLOW_ENTRIES>(d, "allow")
+}
+
+/// `configJson` as sent by the app. Every field is required; unknown fields
+/// are an error (a typo in the app must not silently disable a category).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigJson {
+    #[serde(deserialize_with = "de_upstream")]
+    upstream: Vec<String>,
+    block_mode: BlockModeJson,
+    categories: CategoriesJson,
+    paused: bool,
+    #[serde(deserialize_with = "de_lists")]
+    lists: Vec<ListJson>,
+    #[serde(deserialize_with = "de_allow")]
+    allow: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BlockModeJson {
+    /// `0.0.0.0` / `::` for A/AAAA.
+    Zero,
+    Nxdomain,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CategoriesJson {
+    ads: bool,
+    trackers: bool,
+    phishing: bool,
+    malware: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListJson {
+    kind: DomainKind,
+    path: String,
+}
+
+/// List kinds the filter loads (KFL2 domain sets).
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum DomainKind {
+    Ads,
+    Trackers,
+    Phishing,
+    Malware,
+}
+
+impl From<DomainKind> for Category {
+    fn from(k: DomainKind) -> Category {
+        match k {
+            DomainKind::Ads => Category::Ads,
+            DomainKind::Trackers => Category::Trackers,
+            DomainKind::Phishing => Category::Phishing,
+            DomainKind::Malware => Category::Malware,
+        }
+    }
+}
+
+/// A parsed and validated `configJson`: everything needed to build the
+/// engine and start or update the filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterSpec {
+    /// Loop configuration (validated: 1..=4 resolvers on port 53).
+    pub config: FilterConfig,
+    /// KFL2 lists, at most one per category.
+    pub lists: Vec<ListFile>,
+    /// User allowlist (invalid names are dropped by the engine).
+    pub allow: Vec<String>,
+}
+
+/// Longest serde error text kept in a message (it may quote app input).
+const MAX_DETAIL_CHARS: usize = 200;
+
+fn config_error(e: &serde_json::Error) -> String {
+    let detail: String = e.to_string().chars().take(MAX_DETAIL_CHARS).collect();
+    format!("invalid filter config: {detail}")
+}
+
+fn parse_socket_addrs(upstream: &[String]) -> Result<Vec<SocketAddr>, String> {
+    upstream
+        .iter()
+        .map(|a| {
+            a.parse::<SocketAddr>()
+                .map_err(|_| "invalid filter config: upstream address".to_owned())
+        })
+        .collect()
+}
+
+/// Checks a list path from the app: absolute, at most [`MAX_PATH_BYTES`].
+fn list_path(path: &str) -> Result<PathBuf, String> {
+    if path.len() > MAX_PATH_BYTES {
+        return Err("list path too long".into());
+    }
+    let p = Path::new(path);
+    if !p.is_absolute() {
+        return Err("list path must be absolute".into());
+    }
+    Ok(p.to_path_buf())
+}
+
+/// Parses and validates `configJson` (see `docs/formats.md`, «Interfaz JNI»).
+///
+/// # Errors
+///
+/// `configJson larger than 1 MiB`; `invalid filter config: ...` for JSON that
+/// does not match the format (unknown or missing field, wrong type, more
+/// than [`MAX_ALLOW_ENTRIES`] allowlist entries, an upstream that is not
+/// `ip:port`, a relative list path); `invalid filter configuration: ...` for
+/// upstream rules (1..=4 resolvers, port 53); `more than one list for
+/// category ...`.
+pub fn parse_filter_config(json: &str) -> Result<FilterSpec, String> {
+    if json.len() > MAX_CONFIG_BYTES {
+        return Err("configJson larger than 1 MiB".into());
+    }
+    let raw: ConfigJson = serde_json::from_str(json).map_err(|e| config_error(&e))?;
+    let config = FilterConfig {
+        upstream: parse_socket_addrs(&raw.upstream)?,
+        block_mode: match raw.block_mode {
+            BlockModeJson::Zero => BlockMode::NullIp,
+            BlockModeJson::Nxdomain => BlockMode::NxDomain,
+        },
+        categories: EnabledCategories {
+            ads: raw.categories.ads,
+            trackers: raw.categories.trackers,
+            phishing: raw.categories.phishing,
+            malware: raw.categories.malware,
+        },
+        paused: raw.paused,
+    };
+    config.validate().map_err(|e| e.to_string())?;
+    let mut lists: Vec<ListFile> = Vec::with_capacity(raw.lists.len());
+    for l in raw.lists {
+        let category = Category::from(l.kind);
+        if lists.iter().any(|x| x.category == category) {
+            return Err(format!("more than one list for category {category:?}"));
+        }
+        let path = list_path(&l.path).map_err(|e| format!("invalid filter config: {e}"))?;
+        lists.push(ListFile { category, path });
+    }
+    Ok(FilterSpec {
+        config,
+        lists,
+        allow: raw.allow,
+    })
+}
+
+/// Parses `upstreamJson` of `nativePassthroughStart`: a JSON array of 1 to 4
+/// `ip:53` strings.
+///
+/// # Errors
+///
+/// `configJson larger than 1 MiB` (same cap), `invalid filter config: ...`
+/// or `invalid filter configuration: ...` as in [`parse_filter_config`].
+pub fn parse_upstream(json: &str) -> Result<Vec<SocketAddr>, String> {
+    if json.len() > MAX_CONFIG_BYTES {
+        return Err("configJson larger than 1 MiB".into());
+    }
+    let mut de = serde_json::Deserializer::from_str(json);
+    let raw = de_upstream(&mut de)
+        .and_then(|v| de.end().map(|()| v))
+        .map_err(|e| config_error(&e))?;
+    let upstream = parse_socket_addrs(&raw)?;
+    let check = FilterConfig {
+        upstream,
+        block_mode: BlockMode::NullIp,
+        categories: EnabledCategories {
+            ads: false,
+            trackers: false,
+            phishing: false,
+            malware: false,
+        },
+        paused: true,
+    };
+    check.validate().map_err(|e| e.to_string())?;
+    Ok(check.upstream)
+}
+
+/// Reads at most [`MAX_LIST_BYTES`] from `path`.
+fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    let io = |e: std::io::Error| format!("cannot read list {path:?}: {e}");
+    let file = std::fs::File::open(path).map_err(io)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_LIST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if bytes.len() as u64 > MAX_LIST_BYTES {
+        return Err(format!(
+            "list {path:?} is larger than {MAX_LIST_BYTES} bytes"
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Loads the list at `path` exactly as the filter (or the scanner, for
+/// `hashes`) would, and discards it: `ads`, `trackers`, `phishing` and
+/// `malware` are KFL2 domain sets loaded with
+/// [`korin_core::tunnel::load_engine`]; `hashes` is a KHS1 hash set.
+///
+/// # Errors
+///
+/// `unknown list kind`, `list path must be absolute`, `list path too long`,
+/// `cannot read list ...`, `list ... is larger than 67108864 bytes`, `invalid
+/// list ...`.
+pub fn validate_list_file(kind: &str, path: &str) -> Result<(), String> {
+    let category = match kind {
+        "ads" => Some(Category::Ads),
+        "trackers" => Some(Category::Trackers),
+        "phishing" => Some(Category::Phishing),
+        "malware" => Some(Category::Malware),
+        "hashes" => None,
+        _ => return Err("unknown list kind".into()),
+    };
+    let path = list_path(path)?;
+    let Some(category) = category else {
+        let bytes = read_bounded(&path)?;
+        return HashSet256::from_bytes(&bytes)
+            .map(drop)
+            .map_err(|e| format!("invalid list {path:?}: {e}"));
+    };
+    let cfg = FilterConfig {
+        upstream: Vec::new(),
+        block_mode: BlockMode::NullIp,
+        categories: EnabledCategories {
+            ads: true,
+            trackers: true,
+            phishing: true,
+            malware: true,
+        },
+        paused: false,
+    };
+    load_engine(&[ListFile { category, path }], Vec::new(), &cfg)
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub use registry::{
+    filter_poll_events, filter_start, filter_status, filter_stop, filter_update, passthrough_start,
+};
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod registry {
+    use std::collections::BTreeMap;
+    use std::os::fd::OwnedFd;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    use korin_core::dns::Category;
+    use korin_core::tunnel::{
+        EVENT_CAPACITY, FilterHandle, FilterStatus, load_engine, spawn_filter, spawn_passthrough,
+    };
+    use serde::Serialize;
+
+    use super::{parse_filter_config, parse_upstream};
+
+    const UNKNOWN: &str = "unknown filter handle";
+
+    struct Registry {
+        /// Next id to hand out; every id in `1..next` has been handed out.
+        next: i64,
+        /// Filters not stopped yet.
+        live: BTreeMap<i64, FilterHandle>,
+    }
+
+    static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
+        next: 1,
+        live: BTreeMap::new(),
+    });
+
+    /// The registry; a panic while it was locked cannot leave it inconsistent
+    /// (every mutation is a single map or counter operation), so poisoning is
+    /// ignored.
+    fn registry() -> MutexGuard<'static, Registry> {
+        REGISTRY.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    impl Registry {
+        fn is_known(&self, id: i64) -> bool {
+            id >= 1 && id < self.next
+        }
+
+        fn insert(&mut self, handle: FilterHandle) -> Result<i64, String> {
+            let id = self.next;
+            self.next = id
+                .checked_add(1)
+                .ok_or_else(|| "filter ids exhausted".to_owned())?;
+            self.live.insert(id, handle);
+            Ok(id)
+        }
+    }
+
+    /// Registers a started handle. If that fails the handle is dropped here,
+    /// which stops its thread and closes its tun descriptor.
+    fn register(handle: FilterHandle) -> Result<i64, String> {
+        let mut reg = registry();
+        reg.insert(handle)
+    }
+
+    /// Starts the DNS filter on `tun` with `config_json` and returns its id
+    /// (> 0). `tun` is owned from here on: on any error it is closed (once,
+    /// when it is dropped); on success the filter thread closes it when it
+    /// ends.
+    ///
+    /// # Errors
+    ///
+    /// Any error of [`parse_filter_config`], a list that cannot be loaded, or
+    /// `filter setup failed: ...`.
+    pub fn filter_start(tun: OwnedFd, config_json: &str) -> Result<i64, String> {
+        let spec = parse_filter_config(config_json)?;
+        let engine =
+            load_engine(&spec.lists, spec.allow, &spec.config).map_err(|e| e.to_string())?;
+        let handle = spawn_filter(tun, engine, spec.config).map_err(|e| e.to_string())?;
+        register(handle)
+    }
+
+    /// Starts the unfiltered pass-through fallback on `tun` (same ownership
+    /// rules as [`filter_start`]) and returns its id.
+    ///
+    /// # Errors
+    ///
+    /// Any error of [`parse_upstream`], or `filter setup failed: ...`.
+    pub fn passthrough_start(tun: OwnedFd, upstream_json: &str) -> Result<i64, String> {
+        let upstream = parse_upstream(upstream_json)?;
+        let handle = spawn_passthrough(tun, upstream).map_err(|e| e.to_string())?;
+        register(handle)
+    }
+
+    /// Fails with `unknown filter handle` or `filter is stopped` unless `id`
+    /// names a live filter.
+    fn check_live(reg: &Registry, id: i64) -> Result<&FilterHandle, String> {
+        if !reg.is_known(id) {
+            return Err(UNKNOWN.into());
+        }
+        reg.live.get(&id).ok_or_else(|| "filter is stopped".into())
+    }
+
+    /// Reloads the lists, allowlist and configuration of a running filter
+    /// without stopping it. The lists are read before anything changes and
+    /// without holding the registry lock; on any error the filter keeps its
+    /// current engine and configuration.
+    ///
+    /// # Errors
+    ///
+    /// `unknown filter handle`, `filter is stopped`, any error of
+    /// [`parse_filter_config`], a list that cannot be loaded, or the
+    /// rejection of the update by the filter.
+    pub fn filter_update(id: i64, config_json: &str) -> Result<(), String> {
+        check_live(&registry(), id)?;
+        let spec = parse_filter_config(config_json)?;
+        let engine =
+            load_engine(&spec.lists, spec.allow, &spec.config).map_err(|e| e.to_string())?;
+        let reg = registry();
+        check_live(&reg, id)?
+            .update(engine, spec.config)
+            .map_err(|e| e.to_string())
+    }
+
+    #[derive(Serialize)]
+    struct EventsJson {
+        dropped: u64,
+        events: Vec<EventJson>,
+    }
+
+    #[derive(Serialize)]
+    struct EventJson {
+        t: i64,
+        domain: String,
+        category: &'static str,
+        src: String,
+        dst: String,
+    }
+
+    fn category_name(c: Category) -> &'static str {
+        match c {
+            Category::Ads => "ads",
+            Category::Trackers => "trackers",
+            Category::Phishing => "phishing",
+            Category::Malware => "malware",
+        }
+    }
+
+    /// Takes up to `max` block events (capped at the queue capacity, 1024)
+    /// and returns them as compact JSON:
+    /// `{"dropped":n,"events":[{"t":ms,"domain":"…","category":"ads","src":"ip:port","dst":"ip:port"}]}`.
+    /// A stopped filter has no events.
+    ///
+    /// # Errors
+    ///
+    /// `unknown filter handle`, `max must not be negative`.
+    pub fn filter_poll_events(id: i64, max: i32) -> Result<String, String> {
+        let max = usize::try_from(max).map_err(|_| "max must not be negative".to_owned())?;
+        let (events, dropped) = {
+            let reg = registry();
+            if !reg.is_known(id) {
+                return Err(UNKNOWN.into());
+            }
+            match reg.live.get(&id) {
+                Some(h) => h.drain_events(max.min(EVENT_CAPACITY)),
+                None => (Vec::new(), 0),
+            }
+        };
+        let out = EventsJson {
+            dropped,
+            events: events
+                .into_iter()
+                .map(|e| EventJson {
+                    t: e.unix_ms,
+                    domain: e.domain,
+                    category: category_name(e.category),
+                    src: e.src.to_string(),
+                    dst: e.dst.to_string(),
+                })
+                .collect(),
+        };
+        serde_json::to_string(&out).map_err(|e| e.to_string())
+    }
+
+    /// `0` running, `1` stopped (asked to stop, or stopped through
+    /// [`filter_stop`]), `2` failed.
+    ///
+    /// # Errors
+    ///
+    /// `unknown filter handle`.
+    pub fn filter_status(id: i64) -> Result<i32, String> {
+        let reg = registry();
+        if !reg.is_known(id) {
+            return Err(UNKNOWN.into());
+        }
+        Ok(match reg.live.get(&id).map(FilterHandle::status) {
+            Some(FilterStatus::Running) => 0,
+            None | Some(FilterStatus::Stopped) => 1,
+            Some(FilterStatus::Failed) => 2,
+        })
+    }
+
+    /// Stops the filter, waits for its thread to end (which closes the tun
+    /// descriptor) and forgets it. Stopping a filter that is already stopped
+    /// does nothing.
+    ///
+    /// # Errors
+    ///
+    /// `unknown filter handle`.
+    pub fn filter_stop(id: i64) -> Result<(), String> {
+        let handle = {
+            let mut reg = registry();
+            if !reg.is_known(id) {
+                return Err(UNKNOWN.into());
+            }
+            reg.live.remove(&id)
+        };
+        // Joined outside the lock: other filters stay usable meanwhile.
+        if let Some(h) = handle {
+            h.stop();
+        }
+        Ok(())
+    }
 }

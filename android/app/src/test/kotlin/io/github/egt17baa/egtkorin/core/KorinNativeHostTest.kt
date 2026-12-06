@@ -38,10 +38,30 @@ class KorinNativeHostTest {
     fun `a bad signature length is reported as KorinException`() {
         val publicHex = "00".repeat(32)
         try {
-            KorinNative.nativeVerifyManifest(publicHex, ByteArray(3), ByteArray(10))
+            KorinNative.nativeVerifyManifest(arrayOf(publicHex), ByteArray(3), ByteArray(10))
             fail("expected KorinException")
         } catch (e: KorinException) {
             assertTrue(e.message.orEmpty().isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `an unknown filter handle is reported as KorinException`() {
+        try {
+            KorinNative.nativeFilterStatus(0L)
+            fail("expected KorinException")
+        } catch (e: KorinException) {
+            assertEquals("unknown filter handle", e.message)
+        }
+    }
+
+    @Test
+    fun `a list file that does not exist is rejected with KorinException`() {
+        try {
+            KorinNative.nativeValidateListFile("ads", "/nonexistent/egtkorin/ads.kfl")
+            fail("expected KorinException")
+        } catch (e: KorinException) {
+            assertTrue(e.message.orEmpty().startsWith("cannot read list"))
         }
     }
 
