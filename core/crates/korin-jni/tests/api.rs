@@ -2,7 +2,11 @@
 //! Tests for the safe API behind the JNI entry points.
 
 use korin_core::manifest::{ListKind, SourceInfo, generate_keypair, sign_manifest};
-use korin_jni::api::{ListInfo, ManifestInfo, check_list_file, verify_manifest, version};
+use korin_jni::api::{
+    ListInfo, MAX_LIST_BYTES, MAX_MANIFEST_BYTES, ManifestInfo, SIGNATURE_BYTES, check_list_file,
+    check_list_reader, check_list_size, check_manifest_len, check_sha256_hex, check_sig_len,
+    verify_manifest, version,
+};
 
 const SHA_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -165,4 +169,89 @@ fn list_file_hash_must_be_lowercase_hex_64() {
             "{bad:?}"
         );
     }
+}
+
+#[test]
+fn list_size_cap_matches_kotlin() {
+    // BundledLists.MAX_LIST_BYTES = 64L shl 20.
+    assert_eq!(MAX_LIST_BYTES, 64 << 20);
+}
+
+#[test]
+fn list_size_gate_converts_jlong() {
+    assert_eq!(check_list_size(3, 3), Ok(3));
+    assert_eq!(check_list_size(0, 0), Ok(0));
+    for neg in [-1, i64::MIN] {
+        assert_eq!(check_list_size(neg, 3).unwrap_err(), "negative size");
+    }
+    let cap = i64::try_from(MAX_LIST_BYTES).expect("cap fits i64");
+    assert_eq!(
+        check_list_size(cap, 3).unwrap_err(),
+        "file size does not match manifest"
+    );
+    for big in [cap + 1, i64::MAX] {
+        // The cap wins even when the array length would match.
+        let len = usize::try_from(big).unwrap_or(usize::MAX);
+        assert_eq!(
+            check_list_size(big, len).unwrap_err(),
+            "list file larger than 64 MiB"
+        );
+    }
+    assert_eq!(
+        check_list_size(4, 3).unwrap_err(),
+        "file size does not match manifest"
+    );
+    // 2^32 + 3 must not be truncated to 3 (armeabi-v7a has a 32-bit usize).
+    assert_eq!(
+        check_list_size((1 << 32) + 3, 3).unwrap_err(),
+        "list file larger than 64 MiB"
+    );
+}
+
+#[test]
+fn byte_length_gates() {
+    assert_eq!(check_sig_len(SIGNATURE_BYTES), Ok(()));
+    for len in [0, 63, 65, usize::MAX] {
+        assert_eq!(
+            check_sig_len(len).unwrap_err(),
+            "signature must be 64 bytes"
+        );
+    }
+    assert_eq!(check_manifest_len(0), Ok(()));
+    assert_eq!(check_manifest_len(MAX_MANIFEST_BYTES), Ok(()));
+    for len in [MAX_MANIFEST_BYTES + 1, usize::MAX] {
+        assert_eq!(
+            check_manifest_len(len).unwrap_err(),
+            "manifest larger than 1 MiB"
+        );
+    }
+}
+
+#[test]
+fn list_file_over_cap_is_rejected_without_reading() {
+    // An endless reader: the cap must reject the size before any read.
+    let err = check_list_reader(SHA_ABC, MAX_LIST_BYTES + 1, std::io::repeat(0)).unwrap_err();
+    assert_eq!(err, "list file larger than 64 MiB");
+    assert_eq!(
+        check_list_file(SHA_ABC, u64::MAX, b"abc").unwrap_err(),
+        "list file larger than 64 MiB"
+    );
+}
+
+#[test]
+fn list_reader_checks_hash_and_size() {
+    assert_eq!(check_list_reader(SHA_ABC, 3, &b"abc"[..]), Ok(()));
+    assert_eq!(
+        check_list_reader(SHA_ABC, 3, &b"abd"[..]).unwrap_err(),
+        "file hash does not match manifest"
+    );
+    assert_eq!(
+        check_list_reader(&SHA_ABC.to_uppercase(), 3, &b"abc"[..]).unwrap_err(),
+        "sha256 must be 64 lowercase hex characters"
+    );
+    assert_eq!(check_sha256_hex(SHA_ABC), Ok(()));
+    assert_eq!(
+        check_sha256_hex("abc").unwrap_err(),
+        "sha256 must be 64 lowercase hex characters"
+    );
 }

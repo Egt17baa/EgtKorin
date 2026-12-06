@@ -300,6 +300,43 @@ fn check_list_file_over_jni() {
         harness_check(SHA_ABC, -1, b"abc").expect("jvm"),
         "KorinException: negative size"
     );
+    assert_eq!(
+        harness_check(SHA_ABC, i64::MIN, b"abc").expect("jvm"),
+        "KorinException: negative size"
+    );
+    // Over the cap: refused from the size alone, before reading the array.
+    assert_eq!(
+        harness_check(SHA_ABC, (64 << 20) + 1, b"abc").expect("jvm"),
+        "KorinException: list file larger than 64 MiB"
+    );
+    assert_eq!(
+        harness_check(SHA_ABC, i64::MAX, b"abc").expect("jvm"),
+        "KorinException: list file larger than 64 MiB"
+    );
+    // A malformed hash is reported before the size.
+    assert_eq!(
+        harness_check("ABC", -1, b"abc").expect("jvm"),
+        "KorinException: sha256 must be 64 lowercase hex characters"
+    );
+}
+
+/// A list spanning several 64 KiB chunks is hashed in place from the Java
+/// array: chunk boundaries must not drop, repeat or reorder bytes.
+#[test]
+fn multi_chunk_list_file_over_jni() {
+    let bytes: Vec<u8> = (0..200_003u32).map(|i| (i % 251) as u8).collect();
+    let sha = hex::encode(korin_core::hashset::sha256_reader(&bytes[..]).expect("hash"));
+    let len = i64::try_from(bytes.len()).expect("len");
+    let Some(ok) = harness_check(&sha, len, &bytes) else {
+        return;
+    };
+    assert_eq!(ok, "OK");
+    let mut tampered = bytes.clone();
+    tampered[65_536] ^= 1; // first byte of the second chunk
+    assert_eq!(
+        harness_check(&sha, len, &tampered).expect("jvm"),
+        "KorinException: file hash does not match manifest"
+    );
 }
 
 #[test]

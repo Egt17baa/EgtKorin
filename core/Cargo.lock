@@ -385,6 +385,7 @@ dependencies = [
  "hex",
  "jni",
  "korin-core",
+ "proptest",
  "serde",
  "serde_json",
 ]

@@ -3,6 +3,8 @@
 //! untrusted input from the app and reports failures as `Err(message)`; the
 //! message becomes the text of the `KorinException` thrown to Kotlin.
 
+use std::io::Read;
+
 use korin_core::manifest::{self, ListEntry, ListKind, SourceInfo};
 use serde::Serialize;
 
@@ -10,6 +12,9 @@ use serde::Serialize;
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 /// Exact length of an Ed25519 signature.
 pub const SIGNATURE_BYTES: usize = 64;
+/// Largest list file accepted (64 MiB), checked from the declared size before
+/// anything is read. Mirrors `BundledLists.MAX_LIST_BYTES` in the app.
+pub const MAX_LIST_BYTES: u64 = 64 << 20;
 
 /// Summary of a verified manifest, serialised to compact JSON for the app.
 #[derive(Serialize, Debug, PartialEq)]
@@ -50,6 +55,65 @@ fn is_lower_hex(s: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Length gate for the signature, usable before the bytes are copied.
+///
+/// # Errors
+///
+/// `signature must be 64 bytes` unless `len` is [`SIGNATURE_BYTES`].
+pub fn check_sig_len(len: usize) -> Result<(), String> {
+    if len == SIGNATURE_BYTES {
+        Ok(())
+    } else {
+        Err("signature must be 64 bytes".into())
+    }
+}
+
+/// Length gate for the manifest, usable before the bytes are copied.
+///
+/// # Errors
+///
+/// `manifest larger than 1 MiB` if `len` is over [`MAX_MANIFEST_BYTES`].
+pub fn check_manifest_len(len: usize) -> Result<(), String> {
+    if len <= MAX_MANIFEST_BYTES {
+        Ok(())
+    } else {
+        Err("manifest larger than 1 MiB".into())
+    }
+}
+
+/// Checks that a list hash is 64 lowercase hex characters.
+///
+/// # Errors
+///
+/// `sha256 must be 64 lowercase hex characters` otherwise.
+pub fn check_sha256_hex(sha256_hex: &str) -> Result<(), String> {
+    if is_lower_hex(sha256_hex, 64) {
+        Ok(())
+    } else {
+        Err("sha256 must be 64 lowercase hex characters".into())
+    }
+}
+
+/// Size gate of `nativeCheckListFile`: converts the Kotlin `Long` size and
+/// checks it against [`MAX_LIST_BYTES`] and the Java array length, before
+/// any byte of the array is read. The comparison is done in `u64`, so a
+/// 32-bit `usize` (armeabi-v7a) never truncates `size`.
+///
+/// # Errors
+///
+/// `negative size`, `list file larger than 64 MiB` or `file size does not
+/// match manifest`, in that order.
+pub fn check_list_size(size: i64, array_len: usize) -> Result<u64, String> {
+    let size = u64::try_from(size).map_err(|_| "negative size".to_owned())?;
+    if size > MAX_LIST_BYTES {
+        return Err("list file larger than 64 MiB".into());
+    }
+    if u64::try_from(array_len).ok() != Some(size) {
+        return Err("file size does not match manifest".into());
+    }
+    Ok(size)
+}
+
 /// Verifies `sig` over `manifest` with the hex public key, then parses and
 /// validates the manifest and summarises it.
 ///
@@ -63,12 +127,8 @@ pub fn verify_manifest(
     sig: &[u8],
     manifest: &[u8],
 ) -> Result<ManifestInfo, String> {
-    if manifest.len() > MAX_MANIFEST_BYTES {
-        return Err("manifest larger than 1 MiB".into());
-    }
-    if sig.len() != SIGNATURE_BYTES {
-        return Err("signature must be 64 bytes".into());
-    }
+    check_manifest_len(manifest.len())?;
+    check_sig_len(sig.len())?;
     let mut public = [0u8; 32];
     hex::decode_to_slice(public_hex, &mut public)
         .map_err(|_| "public key must be 64 hex characters".to_owned())?;
@@ -95,14 +155,29 @@ pub fn verify_manifest(
 }
 
 /// Checks that `bytes` has exactly `size` bytes and SHA-256 `sha256_hex`.
+/// Same as [`check_list_reader`] over the slice.
 ///
 /// # Errors
 ///
-/// A message if `sha256_hex` is not 64 lowercase hex characters, or the size
-/// or hash does not match.
+/// As [`check_list_reader`].
 pub fn check_list_file(sha256_hex: &str, size: u64, bytes: &[u8]) -> Result<(), String> {
-    if !is_lower_hex(sha256_hex, 64) {
-        return Err("sha256 must be 64 lowercase hex characters".into());
+    check_list_reader(sha256_hex, size, bytes)
+}
+
+/// Checks that `r` yields exactly `size` bytes with SHA-256 `sha256_hex`,
+/// hashing in fixed 64 KiB chunks (memory use does not grow with `size`).
+/// The hash format and [`MAX_LIST_BYTES`] are checked before the first read,
+/// and at most `size + 1` bytes are ever read.
+///
+/// # Errors
+///
+/// `sha256 must be 64 lowercase hex characters`, `list file larger than 64
+/// MiB`, `file size does not match manifest`, `file hash does not match
+/// manifest`, or `read error: ...` if `r` fails.
+pub fn check_list_reader(sha256_hex: &str, size: u64, r: impl Read) -> Result<(), String> {
+    check_sha256_hex(sha256_hex)?;
+    if size > MAX_LIST_BYTES {
+        return Err("list file larger than 64 MiB".into());
     }
     let entry = ListEntry {
         id: String::new(),
@@ -112,5 +187,5 @@ pub fn check_list_file(sha256_hex: &str, size: u64, bytes: &[u8]) -> Result<(), 
         size,
         sources: Vec::new(),
     };
-    entry.check(bytes).map_err(|e| e.to_string())
+    entry.check(r).map_err(|e| e.to_string())
 }

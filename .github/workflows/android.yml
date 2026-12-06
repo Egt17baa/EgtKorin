@@ -74,6 +74,14 @@ jobs:
         env:
           KORIN_REQUIRE_JVM: "1"
         run: cd core && cargo test --locked -p korin-jni --features jvm-test
+      # Same JVM tests with the optimised release profile the app ships
+      # (forced panic -> KorinException included). A switch to panic = "abort"
+      # is refused at compile time by korin-jni's compile_error! guard, which
+      # the Gradle release build below would hit.
+      - name: korin-jni JVM tests (release profile)
+        env:
+          KORIN_REQUIRE_JVM: "1"
+        run: cd core && cargo test --locked --release -p korin-jni --features jvm-test
       # assembleRelease is unsigned (signing happens outside Gradle) and runs R8.
       - name: build, unit tests, lint, licences
         run: cd android && ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee

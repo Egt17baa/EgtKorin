@@ -26,8 +26,34 @@
 //!   `catch_unwind`, resolved with `ThrowRuntimeExAndDefault` as a last resort
 //!   (e.g. if throwing `KorinException` itself fails).
 //!
-//! Java input is never unwrapped: null references, oversize arrays and
-//! malformed strings all become `KorinException`.
+//! Java input is never unwrapped: null references and oversize arrays become
+//! `KorinException`. Strings are decoded leniently (malformed MUTF-8 turns
+//! into U+FFFD) and then fail the hex validation of [`api`].
+//!
+//! # Memory
+//!
+//! `sig` (64 bytes) and `manifest` (at most 1 MiB) are copied into Rust only
+//! after their array length passed the gate. The list file of
+//! `nativeCheckListFile` is never copied: its declared size is checked
+//! against [`api::MAX_LIST_BYTES`] (64 MiB) and the array length first, then
+//! it is hashed in place, 64 KiB at a time, with `GetByteArrayRegion`, so the
+//! native memory used is constant whatever the file size. (An allocation
+//! failure in Rust aborts the process, which `catch_unwind` cannot stop; the
+//! design keeps every native allocation small and bounded.)
+//!
+//! # Panic strategy
+//!
+//! All of the above relies on `panic = "unwind"`: with `panic = "abort"`
+//! `catch_unwind` catches nothing and any panic would kill the app. The
+//! workspace release profile pins it, and a `compile_error!` refuses to build
+//! this crate if any configuration (profile, `CARGO_PROFILE_*` variable,
+//! `-C panic=abort` in rustflags) switches it to `abort`.
+
+#[cfg(panic = "abort")]
+compile_error!(
+    "korin-jni must be built with panic = \"unwind\": every JNI entry point relies on \
+     catch_unwind to turn panics into KorinException (see [profile.release] in core/Cargo.toml)"
+);
 
 #[cfg(all(feature = "jvm-test", target_os = "android"))]
 compile_error!(
@@ -37,6 +63,7 @@ compile_error!(
 
 pub mod api;
 
+use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use jni::errors::ThrowRuntimeExAndDefault;
@@ -139,6 +166,50 @@ fn read_bytes(
     Ok(env.convert_byte_array(array)?)
 }
 
+/// Size of the chunks copied out of a Java `byte[]` while hashing it.
+const CHUNK_BYTES: usize = 64 * 1024;
+
+/// `Read` over a Java `byte[]` that copies at most [`CHUNK_BYTES`] at a time
+/// with `GetByteArrayRegion`, so the array is never copied whole.
+struct JByteArrayReader<'a, 'env, 'local> {
+    env: &'a Env<'env>,
+    array: &'a JByteArray<'local>,
+    /// Next index to read.
+    pos: usize,
+    /// Array length, read once (Java arrays cannot change length).
+    len: usize,
+    /// Reused chunk buffer (`jbyte` is `i8`).
+    chunk: Vec<i8>,
+}
+
+impl Read for JByteArrayReader<'_, '_, '_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = buf
+            .len()
+            .min(self.len.saturating_sub(self.pos))
+            .min(CHUNK_BYTES);
+        if n == 0 {
+            return Ok(0);
+        }
+        if self.chunk.len() < n {
+            self.chunk.resize(n, 0);
+        }
+        let chunk = self
+            .chunk
+            .get_mut(..n)
+            .ok_or_else(|| std::io::Error::other("chunk"))?;
+        let start = jni::sys::jsize::try_from(self.pos).map_err(std::io::Error::other)?;
+        self.array
+            .get_region(self.env, start, chunk)
+            .map_err(std::io::Error::other)?;
+        for (dst, src) in buf.iter_mut().zip(chunk.iter()) {
+            *dst = src.cast_unsigned();
+        }
+        self.pos += n;
+        Ok(n)
+    }
+}
+
 /// Reads a non-null Java `String`.
 fn read_string(env: &Env<'_>, s: &JString<'_>, name: &str) -> Result<String, Failure> {
     non_null(s, name)?;
@@ -175,21 +246,9 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
 ) -> JString<'local> {
     entry(unowned, |env| {
         let public_hex = read_string(env, &public_hex, "publicHex")?;
-        // Bounds checked before copying; `api` re-checks the exact length.
-        let sig = read_bytes(env, &sig, "sig", |len| {
-            if len == api::SIGNATURE_BYTES {
-                Ok(())
-            } else {
-                Err("signature must be 64 bytes".into())
-            }
-        })?;
-        let manifest = read_bytes(env, &manifest, "manifest", |len| {
-            if len <= api::MAX_MANIFEST_BYTES {
-                Ok(())
-            } else {
-                Err("manifest larger than 1 MiB".into())
-            }
-        })?;
+        // Bounds checked before copying; `api` re-checks them.
+        let sig = read_bytes(env, &sig, "sig", api::check_sig_len)?;
+        let manifest = read_bytes(env, &manifest, "manifest", api::check_manifest_len)?;
         let info = api::verify_manifest(&public_hex, &sig, &manifest)?;
         let json = serde_json::to_string(&info).map_err(|e| Failure::Message(e.to_string()))?;
         Ok(env.new_string(json)?)
@@ -212,17 +271,24 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeC
 ) {
     entry(unowned, |env| {
         let sha256_hex = read_string(env, &sha256_hex, "sha256Hex")?;
-        let size = u64::try_from(size).map_err(|_| Failure::Message("negative size".into()))?;
-        // A wrong-length array is rejected before it is copied, so an
-        // oversized one never costs a native allocation.
-        let bytes = read_bytes(env, &bytes, "bytes", |len| {
-            if u64::try_from(len).is_ok_and(|l| l == size) {
-                Ok(())
-            } else {
-                Err("file size does not match manifest".into())
-            }
-        })?;
-        api::check_list_file(&sha256_hex, size, &bytes)?;
+        api::check_sha256_hex(&sha256_hex)?;
+        non_null(&bytes, "bytes")?;
+        let len = bytes.len(env)?;
+        // Negative, over 64 MiB or not the array length: rejected before a
+        // single byte of the array is read.
+        let size = api::check_list_size(size, len)?;
+        // Hashed in place, chunk by chunk: the array is never copied whole.
+        let reader = JByteArrayReader {
+            env,
+            array: &bytes,
+            pos: 0,
+            len,
+            chunk: Vec::new(),
+        };
+        let result = api::check_list_reader(&sha256_hex, size, reader);
+        // A failed `GetByteArrayRegion` leaves a Java exception pending (it
+        // wins in `throw_korin`); otherwise the API message is thrown.
+        result?;
         Ok(())
     });
 }

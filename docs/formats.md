@@ -382,16 +382,24 @@ licencia), con `generated_at` convertido a segundos Unix y sin `format`:
  "sources":[{"name":"…","url":"https://…","license":"…"}]}]}
 ```
 
-Límites, comprobados con la longitud del array antes de copiarlo: `manifest` como máximo 1 MiB
-(1 048 576 bytes), `sig` exactamente 64 bytes y `bytes` exactamente `size` bytes (si no, `file size
-does not match manifest` sin reservar memoria). `publicHex` son 64 caracteres hexadecimales (32
-bytes); `sha256Hex` 64 caracteres hexadecimales en minúsculas; `size` no negativo.
+Límites, comprobados con la longitud del array antes de leerlo: `manifest` como máximo 1 MiB
+(1 048 576 bytes) y `sig` exactamente 64 bytes; solo entonces se copian a Rust (como mucho 1 MiB
+más 64 bytes). `publicHex` son 64 caracteres hexadecimales (32 bytes). En `nativeCheckListFile`, por
+este orden: `sha256Hex` 64 caracteres hexadecimales en minúsculas (`sha256 must be 64 lowercase hex
+characters`); `size` no negativo (`negative size`) y como máximo 64 MiB (67 108 864 bytes, igual que
+`BundledLists.MAX_LIST_BYTES`; si no, `list file larger than 64 MiB`); y `bytes` exactamente `size`
+bytes (`file size does not match manifest`). Ninguna de estas comprobaciones lee ni copia el array.
+Después `bytes` **no se copia entero**: se calcula el SHA-256 leyendo el array de Java por trozos
+de 64 KiB (`GetByteArrayRegion`), así que la memoria nativa usada es constante (unos 128 KiB) sea
+cual sea el tamaño del fichero. Las cadenas se decodifican con pérdida (MUTF-8 mal formado pasa a
+U+FFFD) y la validación hexadecimal las rechaza después.
 
 Errores: cualquier fallo (firma o JSON inválidos, límites, argumento `null` (mensaje `null argument:
 <nombre>`, p. ej. `null argument: sig`), error de JNI) y
 cualquier pánico de Rust lanzan `io.github.egt17baa.egtkorin.core.KorinException(message)`, con
 constructor `(String)`. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
-(`catch_unwind`) y el perfil `release` mantiene `panic = "unwind"`. El mensaje de un pánico es
+(`catch_unwind`) y el perfil `release` mantiene `panic = "unwind"`; `korin-jni` se niega a
+compilar (`compile_error!`) si cualquier configuración lo cambia a `abort`. El mensaje de un pánico es
 `internal error (panic in native code)`; el resto de mensajes son los de `korin-core` (p. ej.
 `bad signature`, `file hash does not match manifest`). Si ya hay una excepción Java pendiente (p.
 ej. `OutOfMemoryError`), se deja esa.
