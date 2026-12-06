@@ -69,7 +69,7 @@ Hallazgos Minor de la revisión final del Plan 3 (M1, M2 y la parte de I1 ya cor
 - Final M6 — `.github/workflows/release.yml` — fallar en modo release si `verification-metadata.xml` tiene `verify-signatures` a `false`. Antes de la primera etiqueta `v*` (Plan 6), junto a DEP-001.
 - Final M7 — `docs/superpowers/plans/2026-12-04-plan-3-esqueleto-app-android.md` — casillas sin marcar: marcarlas o anotar que el registro vive en `progress.md`.
 - Final M1 (prueba pendiente) — `HomeViewModelTest` — añadir una prueba que inyecte un `Error` distinto de `LinkageError` en `engineVersion` (el manejador ya está añadido, sin prueba porque no se pudo ejecutar Gradle aquí). Plazo: Plan 4. Al escribirla, añadir un `Log.w` al `CoroutineExceptionHandler` vacío de `HomeViewModel`, que hoy traga la excepción sin registrarla (re-revisión final, Minor).
-- Final re-revisión — `android/scripts/smoke.sh` — confirmar en el log de CI que `getconf PAGE_SIZE` existe en la imagen API 26; si faltara, usar `|| true` con mensaje explícito o la alternativa `stat -f -c %s /`.
+- Final re-revisión — resuelta: `getconf` no existe en la imagen API 26; el smoke test usa `getconf PAGE_SIZE` si imprime un número y, si no, `KernelPageSize` de `/proc/self/smaps` (× 1024); sin número, `::error::could not determine guest PAGE_SIZE` y exit 1.
 
 ## Fuentes de datos aprobadas para el Plan 4 (usuario, 2026-12-06)
 Dictamen: `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`. Antes de entrar en el manifiesto, cada una necesita su ficha en `docs/legal/fuentes-de-datos.md` y su aviso en NOTICE.

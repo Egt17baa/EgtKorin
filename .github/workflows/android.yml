@@ -333,8 +333,28 @@ jobs:
           # channel serves): log which one booted, and fail unless the guest
           # kernel really has the page size this matrix entry exists to test.
           echo "system image: $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
-          ps="$(adb shell getconf PAGE_SIZE | tr -d '\r')"
-          echo "guest PAGE_SIZE=$ps (expected $EXPECTED_PAGE_SIZE)"
+          # getconf is missing on the API 26 image; fall back to the kernel page
+          # size of /proc/self/smaps (KernelPageSize: 4 kB). Every command that
+          # may fail is guarded so the clear error below is what ends the run.
+          ps=""
+          method=""
+          gc="$(adb shell getconf PAGE_SIZE 2>/dev/null | tr -d '\r' || true)"
+          if [[ "$gc" =~ ^[0-9]+$ ]]; then
+            ps="$gc"
+            method="getconf"
+          else
+            kb="$(adb shell 'grep KernelPageSize /proc/self/smaps | head -n 1' 2>/dev/null \
+              | tr -d '\r' | sed -n 's/^KernelPageSize:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*kB.*/\1/p' || true)"
+            if [[ "$kb" =~ ^[0-9]+$ ]]; then
+              ps=$((kb * 1024))
+              method="smaps"
+            fi
+          fi
+          if [ -z "$ps" ]; then
+            echo "::error::could not determine guest PAGE_SIZE"
+            exit 1
+          fi
+          echo "guest PAGE_SIZE=$ps via $method (expected $EXPECTED_PAGE_SIZE)"
           if [ "$ps" != "$EXPECTED_PAGE_SIZE" ]; then
             echo "::error::guest PAGE_SIZE is $ps, expected $EXPECTED_PAGE_SIZE: this emulator does not test what its matrix entry claims"
             exit 1
