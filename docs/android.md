@@ -133,6 +133,22 @@ cd android
 La CI ejecuta esa misma orden de escritura tras compilar y exige `git diff --exit-code` sobre el fichero: así
 comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
 
+### Almacenamiento (Plan 4, tarea 6)
+
+- **Room** 2.8.5 (`androidx.room:room-runtime`, Apache-2.0): registro de bloqueos (se borra a los 7 días,
+  `BLOCK_EVENT_RETENTION_MS`) y excepciones del usuario. El código de los DAO lo genera `room-compiler`
+  (Apache-2.0) con **KSP** 2.3.15 (`com.google.devtools.ksp`, Apache-2.0); los dos son herramientas de
+  compilación y no entran en la APK. Sin esquema exportado (`exportSchema = false`) mientras la versión sea 1:
+  la primera migración (Plan 6 o posterior) activará `room.schemaLocation` en `app/schemas`.
+- **DataStore** 1.3.0 (`androidx.datastore:datastore-preferences`, Apache-2.0): ajustes. Arrastra Okio y
+  kotlinx-atomicfu (Apache-2.0) y el runtime *lite* de Protocol Buffers reempaquetado por AndroidX
+  (`datastore-preferences-external-protobuf`, BSD-3-Clause, indirecta y permitida por la política de licencias;
+  su aviso está en `NOTICE`).
+- Inyección manual: `EgtKorinApplication` crea un único `AppGraph` (DataStore exige un solo almacén activo por
+  fichero y proceso), que expone el único `NativeLoader` del proceso (el mismo que usa `KorinNative`).
+- Los dominios de las excepciones se normalizan antes de guardarse (`DomainNames`: minúsculas, sin punto final,
+  IDN a punycode con `java.net.IDN`, mismas reglas que `korin-core`).
+
 ### Interfaz y pruebas de interfaz
 
 - Desenfoque de cristal: Haze (`haze` + `haze-blur`, Apache-2.0), solo en Android 12+ (API 31); por debajo se usa

@@ -10,7 +10,8 @@ package io.github.egt17baa.egtkorin.core
  */
 @Suppress("TooManyFunctions") // One external fun per native entry point.
 object KorinNative : KorinNativeApi {
-    private val loader = NativeLoader()
+    /** The process's single loader; `AppGraph.nativeLoader` hands out this same instance. */
+    val loader = NativeLoader()
 
     override fun isEngineAvailable(): Boolean = loader.ensureLoaded().isSuccess
 

@@ -8,8 +8,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.egt17baa.egtkorin.core.KorinNative
-import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
 import io.github.egt17baa.egtkorin.ui.home.HomeScreen
@@ -18,9 +16,10 @@ import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<HomeViewModel> {
+        val graph = (application as EgtKorinApplication).graph
         HomeViewModel.factory(
-            NativeLoader(),
-            BundledLists(AndroidAssetSource(applicationContext.assets, applicationContext.resources), KorinNative),
+            graph.nativeLoader,
+            BundledLists(AndroidAssetSource(applicationContext.assets, applicationContext.resources), graph.native),
         )
     }
 

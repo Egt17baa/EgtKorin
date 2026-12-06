@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.data
+
+import androidx.room.Room
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AppDatabaseTest {
+    private lateinit var db: AppDatabase
+
+    @Before
+    fun open() {
+        db =
+            Room
+                .inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+    }
+
+    @After
+    fun close() = db.close()
+
+    private fun event(
+        timeMs: Long,
+        domain: String = "ads.example",
+    ) = BlockEventEntity(
+        timeMs = timeMs,
+        domain = domain,
+        category = FilterCategory.ADS,
+        appUid = null,
+        appLabel = null,
+    )
+
+    @Test
+    fun `delete_older_than_7_days - only events past the retention go`() =
+        runBlocking {
+            val now = 1_800_000_000_000L
+            val cutoff = now - BLOCK_EVENT_RETENTION_MS
+            db.blockEvents().insertAll(
+                listOf(
+                    event(cutoff - 86_400_000L, "old.example"),
+                    event(cutoff - 1, "just-old.example"),
+                    event(cutoff, "edge.example"),
+                    event(now, "new.example"),
+                ),
+            )
+
+            val deleted = db.blockEvents().deleteOlderThan(cutoff)
+
+            assertEquals(2, deleted)
+            assertEquals(
+                listOf("new.example", "edge.example"),
+                db.blockEvents().recent(10).first().map { it.domain },
+            )
+            assertEquals(7L * 24 * 60 * 60 * 1000, BLOCK_EVENT_RETENTION_MS)
+        }
+
+    @Test
+    fun `recent returns the newest events first, at most limit, with every field`() =
+        runBlocking {
+            val stored =
+                BlockEventEntity(
+                    timeMs = 30,
+                    domain = "phish.example",
+                    category = FilterCategory.PHISHING,
+                    appUid = 10_123,
+                    appLabel = "Browser",
+                )
+            db.blockEvents().insertAll(listOf(event(10, "a.example"), stored, event(20, "b.example")))
+
+            val recent = db.blockEvents().recent(2).first()
+
+            assertEquals(listOf("phish.example", "b.example"), recent.map { it.domain })
+            assertEquals(stored.copy(id = recent[0].id), recent[0])
+        }
+
+    @Test
+    fun `allowed_domain_add_remove - add, list and remove an exception`() =
+        runBlocking {
+            val dao = db.allowedDomains()
+            dao.add(AllowedDomainEntity("example.com", addedMs = 1))
+            dao.add(AllowedDomainEntity("example.org", addedMs = 2))
+            dao.add(AllowedDomainEntity("example.com", addedMs = 3)) // re-adding replaces, no duplicate
+
+            assertEquals(
+                listOf(AllowedDomainEntity("example.com", 3), AllowedDomainEntity("example.org", 2)),
+                dao.all().first(),
+            )
+
+            dao.remove("example.com")
+
+            assertEquals(listOf(AllowedDomainEntity("example.org", 2)), dao.all().first())
+        }
+
+    @Test
+    fun `allowed_domain_is_normalized_lowercase - stored as the engine expects`() =
+        runBlocking {
+            val dao = db.allowedDomains()
+            dao.add(AllowedDomainEntity("  WWW.Example.COM.  ", addedMs = 1))
+            dao.add(AllowedDomainEntity("Bücher.example", addedMs = 2))
+
+            assertEquals(
+                listOf("www.example.com", "xn--bcher-kva.example"),
+                dao.all().first().map { it.domain }.sorted(),
+            )
+
+            dao.remove("WWW.EXAMPLE.com.")
+            dao.remove("BÜCHER.example")
+
+            assertEquals(emptyList<AllowedDomainEntity>(), dao.all().first())
+        }
+
+    @Test
+    fun `an invalid allowed domain is refused`() {
+        val dao = db.allowedDomains()
+        for (bad in listOf("", ".", "a..b", "space here.com", "x".repeat(64) + ".com", "a/b.com")) {
+            assertThrows(bad, IllegalArgumentException::class.java) {
+                runBlocking { dao.add(AllowedDomainEntity(bad, addedMs = 1)) }
+            }
+        }
+        runBlocking { assertEquals(emptyList<AllowedDomainEntity>(), dao.all().first()) }
+    }
+}

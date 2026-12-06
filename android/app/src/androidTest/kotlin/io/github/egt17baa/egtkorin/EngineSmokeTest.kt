@@ -23,7 +23,7 @@ import org.junit.runner.RunWith
 class EngineSmokeTest {
     @Test
     fun engineLoadsAndVerifiesTheBundledSnapshot() {
-        val loaded = NativeLoader().ensureLoaded()
+        val loaded = KorinNative.loader.ensureLoaded()
         assertTrue("libkorin_jni.so did not load: ${loaded.exceptionOrNull()}", loaded.isSuccess)
         assertTrue("KorinNative reports the engine as unavailable", KorinNative.isEngineAvailable())
 

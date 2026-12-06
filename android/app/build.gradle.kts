@@ -10,6 +10,7 @@ plugins {
     alias(libs.plugins.detekt)
     alias(libs.plugins.ktlint)
     alias(libs.plugins.licensee)
+    alias(libs.plugins.ksp)
 }
 
 fun loadProperties(file: File): Properties = Properties().apply { file.takeIf { it.isFile }?.inputStream()?.use(::load) }
@@ -105,6 +106,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.haze)
     implementation(libs.haze.blur)
+    implementation(libs.androidx.room.runtime)
+    ksp(libs.androidx.room.compiler) // build-time only: generates the DAO code, not packaged
+    implementation(libs.androidx.datastore.preferences)
 
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
@@ -404,6 +408,11 @@ detekt {
     buildUponDefaultConfig = true
     config.setFrom(rootDir.resolve("detekt.yml"))
     source.setFrom("src/main/kotlin", "src/test/kotlin", "src/androidTest/kotlin")
+}
+
+ktlint {
+    // Room's KSP output (build/generated/ksp) is not our code.
+    filter { exclude { it.file.path.contains("${File.separator}build${File.separator}generated${File.separator}") } }
 }
 
 licensee {
