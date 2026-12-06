@@ -61,8 +61,7 @@ val listsPublicKeysHex: List<String> =
             val hex = file.readText().trim()
             check(Regex("[0-9a-f]{64}").matches(hex)) { "data/keys/${file.name} is not 64 lowercase hex characters" }
             hex
-        }
-        .also { keys ->
+        }.also { keys ->
             check(keys.size in 1..8) { "data/keys must hold 1 to 8 *.pub files, found ${keys.size}" }
             check(keys.toSet().size == keys.size) { "data/keys holds the same key twice" }
         }
