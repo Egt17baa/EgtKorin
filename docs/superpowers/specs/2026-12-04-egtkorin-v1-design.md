@@ -67,6 +67,7 @@ propios, con las licencias de §5.
 | v1 | Lo de este documento: filtro DNS (anuncios, rastreadores, phishing, malware), antivirus de apps y antimalware de archivos. |
 | v2 | VPN de túnel completo (pila de red en el motor Rust) y **cortafuegos por app**; base técnica para lo siguiente. |
 | v3 | **Extensión de navegador propia** para Firefox (Android y escritorio) y Chrome de escritorio (Manifest V3; también Edge/Brave de escritorio con cambios mínimos): bloqueo por dirección completa y ocultación de huecos de anuncios con reglas propias, usando las listas firmadas. Chrome para Android no admite extensiones. Opcional en modo avanzado: descifrado HTTPS solo para navegadores, con avisos claros y auditoría de seguridad previa. |
+| Windows 11 | **Versión de escritorio para Windows 11** (usuario, 2026-12-06), después de la v1 de Android, con su propio diseño y revisiones legal y de seguridad. Reutiliza `korin-core` (motor DNS, listas firmadas, hashes). Propuesta inicial, a confirmar en su diseño: filtro como **servidor DNS local** (127.0.0.1) en un servicio de Windows al que apunta el DNS del sistema, sin controladores de red de licencia LGPL/GPL (p. ej. WinDivert); interfaz con Tauri (MIT/Apache) en estilo Aurora; instalador y firma de código por decidir. |
 
 ## 4. Anti-objetivos (fracaso aunque "funcione")
 

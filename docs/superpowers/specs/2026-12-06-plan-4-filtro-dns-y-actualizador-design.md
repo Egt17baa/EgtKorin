@@ -177,8 +177,12 @@ Actualizador: WorkManager (única opción sensata; spec v1 §8).
   detenido por un error». Nunca deja el túnel abierto sin nadie atendiéndolo. (Decisión mía,
   revisable.)
 - **Con «Bloquear conexiones sin VPN» del sistema** (detectable con `VpnService.isLockdownEnabled`,
-  Android 10+), cerrar la VPN no devuelve internet. Lo que se hace en ese caso: ver §7 (pregunta al
-  usuario).
+  Android 10+), cerrar la VPN no devuelve internet. **Decisión del usuario (opción b):** en ese modo,
+  tras los 3 reintentos fallidos, se mantiene el túnel y se pasa a **paso directo de reserva** (todo
+  se reenvía sin filtrar) y se avisa «La protección está detenida por un error; tienes internet sin
+  filtrar». La reserva es una pieza **independiente del hilo del filtro** (no comparte el estado que
+  ha fallado), mínima y también en Rust; su forma exacta la decide el Doctor Rust. El escudo muestra
+  el estado de error, nunca «Estás protegido».
 - Pruebas obligatorias (Doctor Rust): propiedades y fuzzing del bucle con paquetes IP/UDP/DNS
   arbitrarios (incluidos truncados, fragmentados, IPv6, compresión DNS en bucle), cola de eventos
   llena, resolvedor que no responde, recarga durante tráfico; sin pánicos ni bloqueos.
@@ -186,12 +190,17 @@ Actualizador: WorkManager (única opción sensata; spec v1 §8).
 ### 6.5 Interfaz (dentro del estilo Aurora del Plan 3)
 
 - **Inicio**: el escudo refleja el estado real (activo / en pausa / apagado / error / DNS privado);
-  interruptor; antigüedad de listas.
+  interruptor general; antigüedad de listas.
+- **Interruptores por categoría** (decisión del usuario): anuncios, rastreadores, phishing y malware
+  se activan y desactivan por separado desde las tarjetas de módulo. Por defecto, todo activo. Se
+  pasan al hilo Rust y se recargan en caliente. Si phishing o malware están desactivados, el escudo
+  **no** dice «Estás protegido» y avisa de qué falta; desactivar anuncios o rastreadores no cambia
+  el escudo.
 - **Registro**: bloqueos recientes (dominio, categoría, app, hora), filtro por categoría,
   «Permitir este dominio».
 - **Excepciones**: lista con «Quitar».
 - **Ajustes**: DNS de salida, actualización (Wi-Fi/siempre, actualizar ahora, última actualización
-  y resultado), modo del filtro.
+  y resultado).
 - **Notificaciones**: canal permanente (prioridad baja) con «Pausar 15 min / 1 h / Hasta
   reactivar» y «Reanudar»; canal de avisos de peligro (prioridad alta) con «Permitir este dominio»,
   **como mucho un aviso por dominio cada 10 minutos**; permiso `POST_NOTIFICATIONS` pedido en
@@ -282,6 +291,11 @@ El resto de pendientes sigue para el Plan 5 o 6 (DEP-001 antes de la primera ver
 - Instalación por APK de prueba de GitHub Actions (§6.7), sin versión `v*`.
 - Enfoque A: el motor Rust lleva el bucle del filtro (§6.1).
 - Fuentes aprobadas y excepción AdGuard (§2.4); Phishing.Database sigue rechazada.
+- Interruptores por categoría (§6.5).
+- Con «Bloquear conexiones sin VPN», ante fallo repetido: paso directo de reserva con aviso (§6.4,
+  opción b).
+- Versión futura para Windows 11 en la hoja de ruta (spec v1 §3.1); el Plan 4 no ata el bucle del
+  filtro a Android más de lo necesario, para poder reutilizarlo.
 
 ## 8. Decisiones mías (revisables)
 
