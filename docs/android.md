@@ -139,7 +139,8 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   `BLOCK_EVENT_RETENTION_MS`) y excepciones del usuario. El código de los DAO lo genera `room-compiler`
   (Apache-2.0) con **KSP** 2.3.15 (`com.google.devtools.ksp`, Apache-2.0); los dos son herramientas de
   compilación y no entran en la APK. Sin esquema exportado (`exportSchema = false`) mientras la versión sea 1:
-  la primera migración (Plan 6 o posterior) activará `room.schemaLocation` en `app/schemas`.
+  la primera migración (Plan 6 o posterior) aplicará el plugin de Gradle de Room con
+  `room { schemaDirectory("$projectDir/schemas") }` y confirmará el esquema JSON en `android/app/schemas`.
 - **DataStore** 1.3.0 (`androidx.datastore:datastore-preferences`, Apache-2.0): ajustes. Arrastra Okio y
   kotlinx-atomicfu (Apache-2.0) y el runtime *lite* de Protocol Buffers reempaquetado por AndroidX
   (`datastore-preferences-external-protobuf`, BSD-3-Clause, indirecta y permitida por la política de licencias;

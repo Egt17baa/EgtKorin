@@ -5,13 +5,21 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.preferencesOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -19,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -40,9 +49,8 @@ class SettingsRepositoryTest {
         }
     }
 
-    private fun <T> withRepository(block: suspend (SettingsRepository) -> T): T {
-        return withStore { block(DataStoreSettingsRepository(it)) }
-    }
+    private fun <T> withRepository(block: suspend (SettingsRepository) -> T): T =
+        withStore { store -> block(DataStoreSettingsRepository(store)) }
 
     @Test
     fun `settings_defaults_match_spec - a fresh install has the spec defaults`() {
@@ -110,4 +118,55 @@ class SettingsRepositoryTest {
         assertEquals(Upstream.QUAD9, settings.upstream)
         assertEquals(setOf(FilterCategory.ADS), settings.categories)
     }
+
+    @Test
+    fun `an IOException yields the defaults and the flow keeps going after a retry`() =
+        runTest {
+            val store = FlakyStore(failures = 2, then = preferencesOf(SettingsKeys.FILTER_ENABLED to true))
+
+            val seen = DataStoreSettingsRepository(store).settings.take(2).toList()
+
+            // Defaults first (fail-safe: filter off), then the real value once the file reads again.
+            assertEquals(listOf(Settings(), Settings(filterEnabled = true)), seen)
+            assertEquals(3, store.reads)
+        }
+
+    @Test
+    fun `any other exception is not swallowed`() =
+        runTest {
+            val store = FlakyStore(failures = 1, then = emptyPreferences(), error = { IllegalStateException("boom") })
+
+            val thrown = runCatching { DataStoreSettingsRepository(store).settings.first() }.exceptionOrNull()
+
+            assertTrue(thrown is IllegalStateException)
+            assertEquals(1, store.reads)
+        }
+
+    @Test
+    fun `the retry delay doubles from 1 s and is capped at 60 s`() {
+        assertEquals(
+            listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L),
+            listOf(0L, 1L, 2L, 3L, 4L, 5L, 6L, Long.MAX_VALUE).map { DataStoreSettingsRepository.retryDelayMs(it) },
+        )
+    }
+}
+
+/** A store whose first [failures] reads throw [error]; later reads yield [then]. */
+private class FlakyStore(
+    private val failures: Int,
+    private val then: Preferences,
+    private val error: () -> Exception = { IOException("disk") },
+) : DataStore<Preferences> {
+    var reads = 0
+        private set
+
+    override val data: Flow<Preferences> =
+        flow {
+            reads++
+            if (reads <= failures) throw error()
+            emit(then)
+        }
+
+    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+        throw UnsupportedOperationException("read-only in this test")
 }

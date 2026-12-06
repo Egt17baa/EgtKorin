@@ -10,10 +10,11 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import java.io.IOException
 
 /** Persistent user settings. */
@@ -38,21 +39,39 @@ internal object SettingsKeys {
 class DataStoreSettingsRepository(
     private val store: DataStore<Preferences>,
 ) : SettingsRepository {
+    /**
+     * Never ends on an [IOException]: an unreadable file yields the defaults (filter off, fail-safe) and the
+     * store is read again after a backoff (1 s doubling up to 60 s), so a long-lived collector keeps getting
+     * changes once the file reads again. Any other exception is rethrown. Corruption is the store's handler's job.
+     */
     override val settings: Flow<Settings> =
         store.data
-            // An unreadable file means "defaults", never a crash; corruption is handled by the store's handler.
-            .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-            .map { read(it) }
+            .retryWhen { cause, attempt ->
+                if (cause is IOException) {
+                    emit(emptyPreferences())
+                    delay(retryDelayMs(attempt))
+                    true
+                } else {
+                    false
+                }
+            }.map { read(it) }
             .distinctUntilChanged()
 
     override suspend fun update(transform: (Settings) -> Settings) {
         store.edit { prefs -> write(prefs, transform(read(prefs))) }
     }
 
-    private companion object {
-        val defaults = Settings()
+    internal companion object {
+        private const val BASE_DELAY_MS = 1_000L
+        private const val MAX_DELAY_MS = 60_000L
+        private const val MAX_SHIFT = 6L
 
-        fun read(prefs: Preferences): Settings =
+        /** 1 s, 2 s, 4 s ... capped at 60 s. */
+        fun retryDelayMs(attempt: Long) = minOf(MAX_DELAY_MS, BASE_DELAY_MS shl minOf(attempt, MAX_SHIFT).toInt())
+
+        private val defaults = Settings()
+
+        private fun read(prefs: Preferences): Settings =
             Settings(
                 filterEnabled = prefs[SettingsKeys.FILTER_ENABLED] ?: defaults.filterEnabled,
                 pausedUntilMs = (prefs[SettingsKeys.PAUSED_UNTIL_MS] ?: defaults.pausedUntilMs).coerceAtLeast(0),
@@ -61,14 +80,12 @@ class DataStoreSettingsRepository(
                 updateOnlyUnmetered = prefs[SettingsKeys.UPDATE_ONLY_UNMETERED] ?: defaults.updateOnlyUnmetered,
             )
 
-        fun upstreamNamed(name: String): Upstream? = Upstream.entries.firstOrNull { it.name == name }
+        private fun upstreamNamed(name: String): Upstream? = Upstream.entries.firstOrNull { it.name == name }
 
         /** Unknown names (say, from a newer version) are dropped. */
-        fun categoriesNamed(names: Set<String>): Set<FilterCategory> {
-            return FilterCategory.entries.filter { it.name in names }.toSet()
-        }
+        private fun categoriesNamed(names: Set<String>) = FilterCategory.entries.filter { it.name in names }.toSet()
 
-        fun write(
+        private fun write(
             prefs: MutablePreferences,
             settings: Settings,
         ) {

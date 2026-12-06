@@ -24,7 +24,7 @@ class AppDatabaseTest {
     fun open() {
         db =
             Room
-                .inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
+                .inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java)
                 .allowMainThreadQueries()
                 .build()
     }
