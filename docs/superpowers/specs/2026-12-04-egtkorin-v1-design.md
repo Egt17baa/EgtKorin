@@ -418,6 +418,12 @@ Presente en todo el proyecto. Entregables de la v1:
   «Si», 2026-12-04).
 - Excepción nominativa del §5 para JUnit 4 (EPL-1.0), solo en pruebas y fuera
   de la APK (2026-12-04).
+- Excepción nominativa del usuario (2026-12-06) a su principio «nada se copia de
+  AdGuard» (§1, §3.1), solo para la lista de datos `AdguardTeam/cname-trackers`
+  (MIT, datos propios de AdGuard DNS), y solo el fichero
+  `combined_disguised_trackers_justdomains.txt` (rastreadores camuflados por CNAME,
+  `kind` `trackers`). No se copia ningún otro código, regla ni lista de AdGuard.
+  Dictamen: `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`.
 - Enfoque B: Kotlin + Compose para la app, Rust para el motor.
 - Licencias Apache-2.0/MIT en todo; abogado digital presente; agentes de
   revisión en cada fase.

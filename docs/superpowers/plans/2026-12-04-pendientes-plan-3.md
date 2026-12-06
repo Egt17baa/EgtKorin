@@ -68,5 +68,6 @@ Dictamen: `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`. Antes de ent
 - ShadowWhisperer `Scam` (Unlicense) → `phishing`, formato `domains`.
 - Cisco Talos IOCs (CC0-1.0) → `hashes`, zip con `members: "*.txt"`; solo hashes, nunca sus dominios; la descarga da 403 por el proxy de Claude: probar en Actions.
 - `hoshsadiq/adblock-nocoin-list` (MIT) → `malware` (criptominería), formato `hosts`.
-- Descartadas por el usuario: ShadowWhisperer `Typo`; fuera (ante la duda, no usar): AdGuard cname-trackers, Volexity, WithSecure, Echap stalkerware.
+- `AdguardTeam/cname-trackers` (MIT; excepción nominativa del usuario 2026-12-06 a «nada se copia de AdGuard», ver spec) → `trackers`, formato `domains`; solo `combined_disguised_trackers_justdomains.txt` (~294 000 dominios, 9,4 MB: comprobar el impacto en el tamaño del APK y del manifiesto); NO `clickthroughs`, `microsites` ni `mail_trackers` (rompen navegación y correo). Aviso MIT «Copyright 2021 Adguard Software Ltd» en NOTICE y en la ficha legal.
+- Descartadas por el usuario: ShadowWhisperer `Typo`; fuera (ante la duda, no usar): Volexity, WithSecure, Echap stalkerware.
 - Phishing.Database: re-verificada el 2026-12-06, sigue rechazada (`docs/legal/dictamenes/2026-12-06-phishing-database-reverificacion.md`).
