@@ -11,11 +11,125 @@ permissions:
   contents: read
 env:
   # Retries with backoff for transient 429/5xx from Maven Central and Google
-  # Maven. Read by the Gradle build JVM; never set in gradle.properties.
+  # Maven. Read by the Gradle build JVM; never set in gradle.properties. Only
+  # gradle-deps downloads (on a cache miss); every other job runs --offline.
   GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500
   RUST_VERSION: "1.97"
 jobs:
+  # The one job that downloads Gradle dependencies, and the only writer of the
+  # Gradle home cache (~/.gradle/caches and ~/.gradle/wrapper). The key hashes
+  # every file that decides what Gradle resolves. The five jobs below restore
+  # exactly this key and run Gradle with --offline, so they never reach Maven
+  # Central, Google Maven or the Plugin Portal, and never download in parallel.
+  # On a hit this job only looks the key up. On a miss it runs every Gradle
+  # invocation of those jobs once (online, verified against the committed
+  # verification-metadata.xml), checks the result offline and saves it. Saved
+  # on main it is restorable from every branch and pull request; a branch or
+  # PR whose dependencies differ from main warms its own scope once.
+  # Root cause of the 429 failures it replaces: setup-java's "cache: gradle"
+  # was saved by whichever job finished first (an emulator job, without the
+  # Robolectric runtime, lint, detekt or ktlint) and a saved key is never
+  # rewritten, so build fetched those from Maven Central on every run.
+  gradle-deps:
+    name: gradle dependency cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: cache key
+        id: key
+        run: >-
+          echo "key=gradle-deps-v1-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts',
+          'android/gradle.properties', 'android/gradle/libs.versions.toml',
+          'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}"
+          >> "$GITHUB_OUTPUT"
+      - name: look up Gradle dependency cache
+        id: lookup
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - name: validate gradle wrapper
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: JDK 21
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: cache Android SDK
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/android-sdk
+          key: android-sdk-${{ runner.os }}-${{ hashFiles('android/sdk-versions.properties', 'scripts/android-sdk.sh') }}
+      - name: Android SDK and NDK (pinned)
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          scripts/android-sdk.sh "$HOME/android-sdk"
+          # The runner image presets ANDROID_SDK_ROOT to its own SDK; AGP refuses two different SDK paths in
+          # the environment, so both variables name the pinned SDK.
+          {
+            echo "ANDROID_HOME=$HOME/android-sdk"
+            echo "ANDROID_SDK_ROOT=$HOME/android-sdk"
+            echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
+          } >> "$GITHUB_ENV"
+      - name: Rust and cargo-ndk
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update \
+            --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cargo "+$RUST_VERSION" install cargo-ndk --locked \
+            --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
+      # Every task the build, reproducible and emulator jobs run (build's list
+      # is a superset), then build's metadata pass, which may resolve more. Must
+      # succeed whole: a partial Gradle home saved under this key would never
+      # be rewritten.
+      - name: download every Gradle dependency the Android jobs use
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cd android
+          tasks=(:app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck
+            :app:licensee :app:assembleDebugAndroidTest)
+          ./gradlew --no-daemon "${tasks[@]}"
+          ./gradlew --no-daemon --write-verification-metadata sha256 "${tasks[@]}"
+      - name: Gradle dependencies served offline
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: cd android && ./gradlew --no-daemon --offline :app:syncRobolectricRuntime help
+      - name: save Gradle dependency cache
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.key.outputs.key }}
+
   build:
+    needs: gradle-deps
+    # Also when gradle-deps failed: a job skipped for a failed dependency would
+    # report its required check as passed. Here it fails at the restore step.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -33,19 +147,21 @@ jobs:
           git log --oneline -1
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      # Caches ~/.gradle/caches and ~/.gradle/wrapper (MIT basic caching; the
-      # Robolectric jars are re-synced by Gradle from there, no ~/.m2 needed).
       - name: JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            android/**/*.gradle.kts
-            android/gradle/libs.versions.toml
-            android/gradle/verification-metadata.xml
-            android/gradle/wrapper/gradle-wrapper.properties
+      # Restore only: the gradle-deps job is the one writer of this cache (see
+      # there). Same path list as its save step, or the cache version differs.
+      - name: restore Gradle dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ needs.gradle-deps.outputs.key }}
+          fail-on-cache-miss: true
       - name: cache Android SDK
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -62,6 +178,10 @@ jobs:
             echo "ANDROID_SDK_ROOT=$HOME/android-sdk"
             echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
           } >> "$GITHUB_ENV"
+      # Fails if Gradle needs the network for the plugins (licensee included) or
+      # the Robolectric android-all jars: they must all come from the restored cache.
+      - name: Gradle dependencies served offline
+        run: cd android && ./gradlew --no-daemon --offline :app:syncRobolectricRuntime help
       - name: Rust and cargo-ndk
         run: |
           set -euo pipefail
@@ -84,9 +204,9 @@ jobs:
         run: cd core && cargo test --locked --release -p korin-jni --features jvm-test
       # assembleRelease is unsigned (signing happens outside Gradle) and runs R8.
       - name: build, unit tests, lint, licences
-        run: cd android && ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee
+        run: cd android && ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee
       - name: compile instrumented tests
-        run: cd android && ./gradlew --no-daemon :app:assembleDebugAndroidTest
+        run: cd android && ./gradlew --no-daemon --offline :app:assembleDebugAndroidTest
       # Zip alignment of the uncompressed .so entries (16 KB) and ELF LOAD
       # segment alignment (>= 0x4000) of every .so, in both APKs.
       - name: 16 KB alignment
@@ -136,13 +256,15 @@ jobs:
             echo "ok $apk: $(echo $abis)"
           done
       # Re-resolves every configuration the CI uses and rewrites the pinned
-      # sha256s from the bytes the repositories serve: any change means the
-      # committed verification-metadata.xml does not match Maven Central/Google.
+      # sha256s from the cached bytes, which gradle-deps downloaded from Maven
+      # Central/Google with verification on: any change means the committed
+      # verification-metadata.xml is incomplete or does not match them.
+      # (verification-metadata.yml repeats this from an empty Gradle home.)
       - name: dependency verification metadata is reproducible
         run: |
           set -euo pipefail
           cd android
-          ./gradlew --no-daemon --write-verification-metadata sha256 :app:assembleDebug :app:assembleRelease \
+          ./gradlew --no-daemon --offline --write-verification-metadata sha256 :app:assembleDebug :app:assembleRelease \
             :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee :app:assembleDebugAndroidTest
           git diff --exit-code gradle/verification-metadata.xml
       - name: upload debug APK
@@ -157,6 +279,10 @@ jobs:
   # unsigned APK. Both use one snapshot of the lists (downloaded and verified
   # once), so a lists publish between the builds cannot make them differ.
   reproducible:
+    needs: gradle-deps
+    # Also when gradle-deps failed: a job skipped for a failed dependency would
+    # report its required check as passed. Here it fails at the restore step.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -177,12 +303,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            android/**/*.gradle.kts
-            android/gradle/libs.versions.toml
-            android/gradle/verification-metadata.xml
-            android/gradle/wrapper/gradle-wrapper.properties
+      # Restore only: the gradle-deps job is the one writer of this cache (see
+      # there). Same path list as its save step, or the cache version differs.
+      - name: restore Gradle dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ needs.gradle-deps.outputs.key }}
+          fail-on-cache-miss: true
       - name: cache Android SDK
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -199,6 +329,10 @@ jobs:
             echo "ANDROID_SDK_ROOT=$HOME/android-sdk"
             echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)"
           } >> "$GITHUB_ENV"
+      # Fails if Gradle needs the network for the plugins (licensee included) or
+      # the Robolectric android-all jars: they must all come from the restored cache.
+      - name: Gradle dependencies served offline
+        run: cd android && ./gradlew --no-daemon --offline :app:syncRobolectricRuntime help
       - name: Rust and cargo-ndk
         run: |
           set -euo pipefail
@@ -220,7 +354,7 @@ jobs:
           for d in repro-a repro-bb; do
             mkdir "$RUNNER_TEMP/$d"
             git archive HEAD | tar -x -C "$RUNNER_TEMP/$d"
-            (cd "$RUNNER_TEMP/$d/android" && ./gradlew --no-daemon --no-build-cache :app:assembleRelease \
+            (cd "$RUNNER_TEMP/$d/android" && ./gradlew --no-daemon --offline --no-build-cache :app:assembleRelease \
               -PlistsSnapshotDir="$RUNNER_TEMP/snapshot")
           done
       - name: compare unsigned APKs
@@ -255,6 +389,10 @@ jobs:
     # Explicit name: adding the page-size key to the matrix must not change the
     # check names the main ruleset requires ("emulator (26, google_apis)"...).
     name: emulator (${{ matrix.api-level }}, ${{ matrix.target }})
+    needs: gradle-deps
+    # Also when gradle-deps failed: a job skipped for a failed dependency would
+    # report its required check as passed. Here it fails at the restore step.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -291,12 +429,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            android/**/*.gradle.kts
-            android/gradle/libs.versions.toml
-            android/gradle/verification-metadata.xml
-            android/gradle/wrapper/gradle-wrapper.properties
+      # Restore only: the gradle-deps job is the one writer of this cache (see
+      # there). Same path list as its save step, or the cache version differs.
+      - name: restore Gradle dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ needs.gradle-deps.outputs.key }}
+          fail-on-cache-miss: true
       - name: cache Android SDK
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -313,6 +455,10 @@ jobs:
           scripts/android-sdk.sh "$HOME/android-sdk"
           printf 'sdk.dir=%s\n' "$HOME/android-sdk" > android/local.properties
           echo "ANDROID_NDK_HOME=$HOME/android-sdk/ndk/$(sed -n 's/^ndk=//p' android/sdk-versions.properties)" >> "$GITHUB_ENV"
+      # Fails if Gradle needs the network for the plugins (licensee included) or
+      # the Robolectric android-all jars: they must all come from the restored cache.
+      - name: Gradle dependencies served offline
+        run: cd android && ./gradlew --no-daemon --offline :app:syncRobolectricRuntime help
       - name: Rust and cargo-ndk
         run: |
           set -euo pipefail
@@ -321,7 +467,7 @@ jobs:
           cargo "+$RUST_VERSION" install cargo-ndk --locked \
             --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
       - name: build debug APK and instrumented test APK
-        run: cd android && ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: cd android && ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest
       # The emulator action runs each script line on its own, so the smoke test
       # lives in one bash file. am instrument exits 0 even when a test fails:
       # success is "OK (n tests)" with no failure marker in the output.

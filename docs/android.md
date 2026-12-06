@@ -86,7 +86,7 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
   protegen `KorinException` y `KorinNative`, que el código nativo busca por nombre.
 - Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa, o exporte
   `GRADLE_OPTS="-Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500"`
-  (lo que hace la CI) para que Gradle reintente. No hay espejos configurados en el repositorio.
+  (lo que hace el job `gradle-deps` de la CI) para que Gradle reintente. No hay espejos configurados en el repositorio.
 - Compose 2026.12.00 (1.13) exige `compileSdk` 37.1 o superior; por eso la plataforma es `android-37.2`.
 
 ### Instantánea de listas incluida
@@ -228,11 +228,14 @@ Verificar una APK descargada: `sha256sum -c EgtKorin-X.Y.Z.apk.sha256` y
 
 ## CI (`.github/workflows/android.yml`)
 
-En cada `push` y `pull_request`, con `GRADLE_OPTS` que reintenta 7 veces con espera creciente las descargas que
-fallan con 429/5xx (solo en el flujo, no en `gradle.properties`):
+En cada `push` y `pull_request`. Solo el job auxiliar **gradle dependency cache** descarga dependencias de
+Gradle; los demás ejecutan Gradle con `--offline` sobre la caché que él guarda (ver «Caché de dependencias en
+CI»). `GRADLE_OPTS` reintenta 7 veces con espera creciente las descargas que fallan con 429/5xx (solo en el
+flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 429.
 
-- **build**: checkout SHA-256 manual, validación del wrapper, JDK 21 (Temurin, con la caché de Gradle de
-  `actions/setup-java`), `scripts/android-sdk.sh` con caché por el hash de `sdk-versions.properties` (y del
+- **gradle dependency cache** (`gradle-deps`, no es un check obligatorio): ver la sección siguiente.
+- **build**: checkout SHA-256 manual, validación del wrapper, JDK 21 (Temurin), restauración de la caché de
+  dependencias de Gradle, `scripts/android-sdk.sh` con caché por el hash de `sdk-versions.properties` (y del
   script), Rust 1.97 con `rustup` más los tres targets y `cargo-ndk` fijado; `cargo test --locked -p korin-jni
   --features jvm-test` con `KORIN_REQUIRE_JVM=1` (sin JVM falla, no se omite); la compilación completa
   (`assembleDebug`, `assembleRelease` sin firmar con R8, pruebas JVM, `lintDebug`, detekt, ktlint, licensee);
@@ -257,6 +260,36 @@ fallan con 429/5xx (solo en el flujo, no en `gradle.properties`):
   los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la
   revisión de la imagen (`ro.build.fingerprint`) se registra en el log de cada ejecución.
 
+### Caché de dependencias en CI
+
+Los jobs `build`, `reproducible` y los tres `emulator` no descargan nada de Maven Central, Google Maven ni el
+Plugin Portal: restauran el directorio de Gradle (`~/.gradle/caches` y `~/.gradle/wrapper`) con
+`actions/cache/restore` y `fail-on-cache-miss: true`, comprueban con
+`./gradlew --offline :app:syncRobolectricRuntime help` que los plugins (licensee incluido) y los jar
+`android-all-instrumented` de Robolectric salen de la caché, y compilan con `--offline`.
+
+- **Único escritor:** el job `gradle-deps` («gradle dependency cache»). La clave es
+  `gradle-deps-v1-<SO>-<hash>` del hash de `android/**/*.gradle.kts`, `android/gradle.properties`,
+  `android/gradle/libs.versions.toml`, `android/gradle/verification-metadata.xml` y
+  `android/gradle/wrapper/gradle-wrapper.properties`; los demás jobs reciben esa clave como salida del job.
+- **Acierto:** `gradle-deps` solo consulta la clave (`lookup-only`) y termina en segundos.
+- **Fallo:** ejecuta una vez, con red y con la verificación de SHA-256, todas las tareas de Gradle que usan
+  los otros jobs (la lista de `build` las contiene todas) más la pasada `--write-verification-metadata` de
+  `build`; comprueba el resultado con `--offline` y lo guarda con `actions/cache/save`. Si algo falla no
+  guarda nada: una caché parcial con esa clave no se reescribiría nunca.
+- **Ámbito:** lo guardado por un `push` a `main` se restaura desde todas las ramas y PR. Una rama o PR cuyas
+  dependencias difieran de `main` calienta su propio ámbito una vez (un solo job, sin descargas en paralelo).
+- **Si `gradle-deps` falla**, los otros jobs se ejecutan igualmente (`if: !cancelled()`) y fallan en la
+  restauración: un job omitido por una dependencia fallida contaría como check obligatorio superado.
+- **Por qué** (diciembre de 2026, ejecuciones 47613191944, 47615740010 y 47617678710): con
+  `actions/setup-java` y `cache: gradle` los cinco jobs compartían una clave y la guardaba el primero en
+  terminar, un job `emulator`, cuyo directorio de Gradle no tiene el runtime de Robolectric, lint, detekt ni
+  ktlint. Una clave guardada no se reescribe, así que `build` descargaba esos artefactos de Maven Central en
+  cada ejecución y a veces recibía 429; en una PR sin caché en `main` los cinco jobs descargaban todo a la vez
+  (429 en el plugin licensee).
+- `release.yml` (sin cachés a propósito) y `verification-metadata.yml` (directorio de Gradle vacío a
+  propósito) no usan esta caché.
+
 `core.yml` compila `korin` y lo pasa en `KORIN_BIN` a las pruebas de Python (`scripts/test_fetch_snapshot.py`
 lo necesita), en lugar de dejar que la prueba lo compile.
 
@@ -272,4 +305,4 @@ Acciones de terceros, todas fijadas a un commit (herramientas de CI: no se enlaz
 | `reactivecircus/android-emulator-runner` | v2.38.0 | `a421e43855164a8197daf9d8d40fe71c6996bb0d` | Apache-2.0 |
 
 `gradle/actions/setup-gradle` no se usa: su caché por defecto («enhanced») es un componente propietario
-(`gradle-actions-caching`). La caché de Gradle la da `actions/setup-java` (`cache: gradle`).
+(`gradle-actions-caching`). La caché de Gradle la dan `actions/cache/restore` y `actions/cache/save` (mismo commit que `actions/cache`).
