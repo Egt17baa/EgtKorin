@@ -62,6 +62,18 @@
       "legal": "docs/legal/fuentes-de-datos.md#perflyst-session-replay"
     },
     {
+      "id": "adguard-cname-trackers",
+      "kind": "trackers",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 33554432,
+      "name": "AdGuard CNAME disguised trackers list",
+      "license": "MIT",
+      "legal": "docs/legal/fuentes-de-datos.md#adguard-cname-trackers"
+    },
+    {
       "id": "cert-polska",
       "kind": "phishing",
       "format": "domains",
@@ -72,6 +84,45 @@
       "name": "CERT Polska Warning List (NASK-PIB)",
       "license": "LicenseRef-CERT-Polska-Warning-List",
       "legal": "docs/legal/fuentes-de-datos.md#cert-polska"
+    },
+    {
+      "id": "durablenapkin-scam",
+      "kind": "phishing",
+      "format": "hosts",
+      "url": "https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt",
+      "archive": null,
+      "exclude": [
+        "norwegianlist"
+      ],
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "Scam Blocklist (durablenapkin)",
+      "license": "MIT",
+      "legal": "docs/legal/fuentes-de-datos.md#durablenapkin-scam"
+    },
+    {
+      "id": "infinitytec-scams",
+      "kind": "phishing",
+      "format": "adblock",
+      "url": "https://raw.githubusercontent.com/infinitytec/blocklists/master/scams-and-phishing.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "infinitytec blocklists (scams-and-phishing)",
+      "license": "MIT",
+      "legal": "docs/legal/fuentes-de-datos.md#infinitytec-scams"
+    },
+    {
+      "id": "shadowwhisperer-scam",
+      "kind": "phishing",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "ShadowWhisperer BlockLists (Scam)",
+      "license": "Unlicense",
+      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-scam"
     },
     {
       "id": "shadowwhisperer-malware",
@@ -86,6 +137,18 @@
       "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-malware"
     },
     {
+      "id": "nocoin",
+      "kind": "malware",
+      "format": "hosts",
+      "url": "https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "NoCoin Filter List (hoshsadiq)",
+      "license": "MIT",
+      "legal": "docs/legal/fuentes-de-datos.md#nocoin"
+    },
+    {
       "id": "eset-malware-ioc",
       "kind": "hashes",
       "format": "hashes",
@@ -97,6 +160,31 @@
       "name": "ESET malware-ioc",
       "license": "BSD-2-Clause",
       "legal": "docs/legal/fuentes-de-datos.md#eset-malware-ioc"
+    },
+    {
+      "id": "talos-iocs",
+      "kind": "hashes",
+      "format": "hashes",
+      "url": "https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip",
+      "archive": "zip",
+      "members": "*.txt",
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "Cisco Talos IOCs",
+      "license": "CC0-1.0",
+      "legal": "docs/legal/fuentes-de-datos.md#talos-iocs"
+    },
+    {
+      "id": "norwegianlist",
+      "kind": "exclude",
+      "format": "adblock",
+      "url": "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "Dandelion Sprout's Nordic filters (NorwegianList)",
+      "license": "LicenseRef-Dandelicence",
+      "legal": "docs/legal/fuentes-de-datos.md#norwegianlist"
     }
   ]
 }

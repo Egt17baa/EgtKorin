@@ -126,6 +126,13 @@ el JSON.
 - `korin manifest sign --secret <key> --out manifest.sig manifest.json` valida el JSON, firma (firma
   con ruido, verificada antes de escribirla) y escribe la firma de forma atómica.
 - `korin manifest verify --public <pub> --sig manifest.sig manifest.json` imprime `OK lists=<n>`.
+- `korin manifest check <manifest.json> --max-future-hours <n>` es la validación previa a la firma
+  (job `sign` de `lists.yml`, y también el ensayo con clave desechable). Sale con 0 e imprime
+  `OK lists=<n> generated_at=<t>` si el JSON (como mucho 1 MiB) es un manifiesto válido (campos
+  conocidos, `format` 1, `kind` publicado: nunca `exclude`), tiene al menos una lista, cada lista
+  tiene `id` = `kind` y `file` = `<kind>-<16 primeros hex de su sha256>.kfl` (`.khs` para
+  `hashes`), y `generated_at` no pasa de la hora actual más `n` horas. Si no, o ante un error de
+  uso o de lectura, sale con 2 y no se firma nada.
 
 ## sources.json
 
@@ -145,26 +152,29 @@ línea, `#` comentarios) se aplica después de todas las fuentes.
 ```
 
 Campos desconocidos o ausentes: error. Todos son obligatorios salvo `members`, que es opcional y solo
-válido con `archive: "zip"`.
+válido con `archive: "zip"`, y `exclude`, opcional.
 
 | Campo       | Valores                                                                                  |
 |-------------|------------------------------------------------------------------------------------------|
 | `version`   | entero 1                                                                                 |
 | `id`        | `[a-z0-9-]{1,32}`, único                                                                 |
-| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes`                                       |
+| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes`, o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita un formato de dominios y que alguna fuente la nombre en `exclude` |
 | `format`    | `hosts`, `domains`, `adblock`, `hashes`                                                  |
 | `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control |
 | `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
 | `members`   | opcional, solo con `archive: "zip"`: patrón *glob* no vacío donde `*` atraviesa `/` (semántica `fnmatch`, p. ej. `*/samples.sha256`). Se extraen los miembros del zip que casan, se ordenan por nombre y se unen con un salto de línea entre ellos |
+| `exclude`   | opcional: lista no vacía de `id` distintos de otras fuentes de dominios del fichero (no la propia ni una de `hashes`). Los dominios de esas fuentes se **restan de esta** antes de unirla a su `kind` (las demás fuentes del mismo `kind` no se tocan). No vale en fuentes `hashes` ni `exclude` |
 | `auth`      | solo `null`: ninguna fuente puede requerir clave (abuse.ch queda fuera, no hay ruta de autenticación) |
 | `max_bytes` | entero positivo: tope de la descarga **y** del texto ya descomprimido (miembros del zip unidos); el descargador aplica ambos y `korin lists build` rechaza un fichero descargado mayor |
 | `name`      | nombre mostrado en el manifiesto, tal como lo fija el dictamen legal                     |
 | `license`   | identificador SPDX (o `LicenseRef-...`)                                                  |
 | `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
 
-`hashes` es un `kind` de fuente con `format: "hashes"`; hoy hay una fuente aprobada,
+`hashes` es un `kind` de fuente con `format: "hashes"`; hoy hay dos fuentes aprobadas,
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es
-`malware-ioc-master/`, por eso el `*` debe atravesar `/`). Los miembros se unen en orden de nombre
+`malware-ioc-master/`, por eso el `*` debe atravesar `/`) y `talos-iocs` (zip del repositorio con
+`members: "*.txt"`: todos los `.txt` de `IOCs-main/<año>/<mes>/`; mezclan hashes con IP, URL y
+dominios, y con `format: "hashes"` solo se toman los SHA-256: el resto cuenta como `skipped`). Los miembros se unen en orden de nombre
 con un salto de línea entre ellos, de modo que el último hash de un fichero no se pegue al primero
 del siguiente.
 
@@ -190,6 +200,16 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `skipped`. Las listas propias son `<own>/<kind>.txt` en formato `domains` (solo para `ads`,
   `trackers`, `phishing` y `malware`) y se añaden con `name: "EgtKorin"`, `license: "Apache-2.0"` y
   `url: https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/<kind>.txt`.
+- **Exclusión por fuente (`exclude`).** Cada fuente nombrada en algún `exclude` se lee de
+  `<downloads>/<id>` y se analiza para restar: en formato `adblock` se ignoran las opciones `$…`
+  (`||dominio^$doc` cuenta como `||dominio^`), porque restar nunca añade un bloqueo. Si no aporta
+  ninguna entrada, la compilación falla con 2 (la resta no se salta en silencio). De la fuente que
+  la excluye se quita toda entrada cuyo nombre figure en una fuente excluida o sea subdominio de
+  una regla de sufijo (`||dominio^`) de ella; la resta va **antes** de unirla a su `kind` y antes
+  de never-block, así que otra fuente del mismo `kind` que liste el dominio por sí misma lo
+  conserva. Las fuentes `kind: "exclude"` no generan lista ni aparecen en `sources` del
+  manifiesto. Uso actual: `durablenapkin-scam` resta `norwegianlist` (dictamen
+  `docs/legal/fuentes-de-datos.md#durablenapkin-scam`).
 - **Listas emitidas.** Solo los `kind` con al menos una fuente o una lista propia, en el orden fijo
   `ads, trackers, phishing, malware, hashes`, con `id` = `kind`. Las fuentes de cada lista aparecen en
   el orden de `sources.json` y la propia al final. Nombre del fichero:
@@ -207,8 +227,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   las nuevas. Se calcula todo en memoria y se comprueba antes de escribir: si falla una comprobación,
   `<out>` no se toca. Cada fichero se escribe de forma atómica (temporal y `rename`); primero las
   listas y al final `manifest.json` (JSON con sangría y salto de línea final). Por lista se imprime
-  `<id> entries=<n> skipped=<m> removed_never_block=<r> bytes=<b>` (entradas únicas; `removed_never_block`
-  cuenta entradas únicas eliminadas).
+  `<id> entries=<n> skipped=<m> removed_never_block=<r> removed_excluded=<x> bytes=<b>` (entradas
+  únicas; `removed_never_block` cuenta entradas únicas eliminadas; `removed_excluded`, entradas de
+  las fuentes, antes de deduplicar, quitadas por `exclude`).
 - **Determinismo.** Con las mismas entradas, `manifest.json` y los `.khs` son idénticos byte a byte,
   salvo `file` y `sha256` de los `.kfl` (la clave SipHash de KFL2 es aleatoria en cada compilación).
 
@@ -217,8 +238,8 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido…), descarga ausente o demasiado grande, never-block inválido, `--previous` ilegible o inválido. |
-| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida (el mensaje nombra su `id`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block inválido, `--previous` ilegible o inválido. |
+| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
 
 ## Publicación
 

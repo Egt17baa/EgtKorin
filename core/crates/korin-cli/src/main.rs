@@ -8,13 +8,13 @@ use korin_core::filter::DomainSet;
 use korin_core::hashset::{HashSet256, parse_hash_lines};
 use korin_core::lists::{ListFormat, parse_list};
 use korin_core::manifest::{
-    generate_keypair, sign_manifest, validate_manifest_json, verify_manifest,
+    ListKind, generate_keypair, sign_manifest, validate_manifest_json, verify_manifest,
 };
 use korin_core::scan::{Limits, ScanContext, TrackerDb, Verdict as ScanVerdict, scan_path};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin lists build --sources <sources.json> --downloads <dir> --own <dir> --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> [--previous <manifest.json>] [--min-ratio <0..1>]\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>\n       korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...";
+const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin lists build --sources <sources.json> --downloads <dir> --own <dir> --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> [--previous <manifest.json>] [--min-ratio <0..1>]\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>\n       korin manifest check <manifest.json> --max-future-hours <n>\n       korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -77,6 +77,19 @@ fn main() -> ExitCode {
                 Ok(Verdict::Rejected(msg)) => {
                     eprintln!("error: {msg}");
                     ExitCode::from(1)
+                }
+                Err(msg) => fail(&msg),
+            }
+        }
+        Some("manifest") if args.get(1).map(String::as_str) == Some("check") => {
+            match manifest_check(&args[2..]) {
+                Ok(Verdict::Ok(line)) => {
+                    println!("{line}");
+                    ExitCode::SUCCESS
+                }
+                Ok(Verdict::Rejected(msg)) => {
+                    eprintln!("error: {msg}");
+                    ExitCode::from(2)
                 }
                 Err(msg) => fail(&msg),
             }
@@ -406,6 +419,72 @@ fn manifest_verify(args: &[String]) -> Result<Verdict, String> {
         Ok(m) => Verdict::Ok(format!("OK lists={}", m.lists.len())),
         Err(e) => Verdict::Rejected(e.to_string()),
     })
+}
+
+/// Cap on the manifest read by `manifest check` (the sign job's own cap).
+const MAX_MANIFEST_BYTES: u64 = 1 << 20;
+
+/// `korin manifest check <manifest.json> --max-future-hours <n>`: the
+/// pre-signing check of the lists workflow. Accepts only what `lists build`
+/// produces: a valid manifest (`format` 1, known fields, a published `kind`
+/// only, so never `exclude`), at least one list, `id` = `kind`, file name
+/// `<kind>-<first 16 hex of sha256>.kfl` (`.khs` for `hashes`), and
+/// `generated_at` at most `n` hours after the current time.
+fn manifest_check(args: &[String]) -> Result<Verdict, String> {
+    let (v, input) = parse_opts(args, &["--max-future-hours"], true)?;
+    let input = input.ok_or("missing input file")?;
+    let hours: i64 = v[0]
+        .parse::<u32>()
+        .map_err(|_| format!("invalid --max-future-hours: {}", v[0]))?
+        .into();
+    let mut bytes = Vec::new();
+    std::fs::File::open(input)
+        .and_then(|f| f.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("cannot read {input}: {e}"))?;
+    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Ok(Verdict::Rejected(format!(
+            "{input}: larger than {MAX_MANIFEST_BYTES} bytes"
+        )));
+    }
+    let m = match validate_manifest_json(&bytes) {
+        Ok(m) => m,
+        Err(e) => return Ok(Verdict::Rejected(format!("{input}: {e}"))),
+    };
+    if m.lists.is_empty() {
+        return Ok(Verdict::Rejected(format!("{input}: no lists")));
+    }
+    for l in &m.lists {
+        let kind = build::kind_name(l.kind);
+        let ext = if l.kind == ListKind::Hashes {
+            "khs"
+        } else {
+            "kfl"
+        };
+        let want = format!("{kind}-{}.{ext}", l.sha256.get(..16).unwrap_or_default());
+        if l.id != kind || l.file != want {
+            return Ok(Verdict::Rejected(format!(
+                "{input}: list {:?} must have id {kind:?} and file {want:?}",
+                l.id
+            )));
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "system clock is before 1970".to_owned())?
+        .as_secs();
+    let now = i64::try_from(now).map_err(|_| "system clock out of range".to_owned())?;
+    let at = m.generated_at_unix().unwrap_or(i64::MAX);
+    if at > now.saturating_add(hours * 3600) {
+        return Ok(Verdict::Rejected(format!(
+            "{input}: generated_at {} is more than {hours} h in the future",
+            m.generated_at
+        )));
+    }
+    Ok(Verdict::Ok(format!(
+        "OK lists={} generated_at={}",
+        m.lists.len(),
+        m.generated_at
+    )))
 }
 
 const DEFAULT_MAX_FULL_SCAN: u64 = 268_435_456;

@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 FIELDS = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
-OPTIONAL = {"members"}
+OPTIONAL = {"members", "exclude"}
 KINDS = {"ads", "trackers", "phishing", "malware", "hashes"}
 FORMATS = {"hosts", "domains", "adblock", "hashes"}
 APPROVED = {
@@ -17,7 +17,12 @@ APPROVED = {
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
     "perflyst-android-tracking", "perflyst-session-replay", "cert-polska",
     "shadowwhisperer-malware",
+    # Plan 4 (dictamen docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md)
+    "durablenapkin-scam", "infinitytec-scams", "shadowwhisperer-scam", "talos-iocs", "nocoin",
+    "adguard-cname-trackers",
 }
+# Downloaded only to be subtracted (kind "exclude"); never published nor in NOTICE.
+EXCLUDE_ONLY = {"norwegianlist"}
 DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$")
 
 
@@ -80,7 +85,11 @@ class SourcesJson(unittest.TestCase):
                 self.assertEqual(s["archive"], "zip", sid)
                 self.assertTrue(isinstance(s["members"], str) and s["members"], sid)
             self.assertRegex(sid, r"^[a-z0-9-]{1,32}$")
-            self.assertIn(s["kind"], KINDS, sid)
+            if sid in EXCLUDE_ONLY:
+                self.assertEqual(s["kind"], "exclude", sid)
+                self.assertNotEqual(s["format"], "hashes", sid)
+            else:
+                self.assertIn(s["kind"], KINDS, sid)
             self.assertIn(s["format"], FORMATS, sid)
             self.assertTrue(s["url"].startswith("https://") and len(s["url"]) > 8, sid)
             self.assertIn(s["archive"], (None, "zip"), sid)
@@ -95,7 +104,7 @@ class SourcesJson(unittest.TestCase):
 
     def test_matches_legal_document(self):
         rows, names = legal_tables()
-        self.assertEqual(set(rows), APPROVED)
+        self.assertEqual(set(rows), APPROVED | EXCLUDE_ONLY)
         for s in self.doc["sources"]:
             sid = s["id"]
             want = rows[sid]
@@ -108,9 +117,42 @@ class SourcesJson(unittest.TestCase):
     def test_ids_unique_and_approved(self):
         ids = [s["id"] for s in self.doc["sources"]]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(set(ids), APPROVED)
+        self.assertEqual(set(ids), APPROVED | EXCLUDE_ONLY)
         urls = [s["url"] for s in self.doc["sources"]]
         self.assertEqual(len(urls), len(set(urls)))
+
+    def test_exclusions(self):
+        by_id = {s["id"]: s for s in self.doc["sources"]}
+        used = set()
+        for s in self.doc["sources"]:
+            for e in s.get("exclude", []):
+                self.assertIn(e, by_id, s["id"])
+                self.assertNotEqual(e, s["id"])
+                used.add(e)
+        self.assertEqual(used, EXCLUDE_ONLY)
+        # Condition (a) of the 2026-12-06 opinion: NorwegianList is subtracted from durablenapkin.
+        self.assertEqual(by_id["durablenapkin-scam"].get("exclude"), ["norwegianlist"])
+        # AdGuard: only the combined disguised-trackers file, never the aggressive ones.
+        url = by_id["adguard-cname-trackers"]["url"]
+        self.assertTrue(url.endswith("/combined_disguised_trackers_justdomains.txt"), url)
+        for bad in ("clickthroughs", "microsites", "mail_trackers"):
+            self.assertNotIn(bad, url)
+
+    def test_notice_attributions(self):
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        for needle in (
+            "https://github.com/durablenapkin/scamblocklist", "Copyright (c) 2019 durablenapkin",
+            "https://github.com/infinitytec/blocklists", "Copyright (c) 2025 infinitytec",
+            "https://github.com/Snota418/Youtube-spam-host-list", "Copyright (c) 2022 Snota418",
+            "https://github.com/hoshsadiq/adblock-nocoin-list", "Copyright (c) 2017 Hosh",
+            "https://github.com/AdguardTeam/cname-trackers", "Copyright 2021 Adguard Software Ltd",
+            "https://github.com/Cisco-Talos/IOCs", "CC0-1.0",
+            "ShadowWhisperer BlockLists: Ads, Tracking, Malware, Scam",
+        ):
+            self.assertIn(needle, notice)
+        # Never redistributed, so never attributed as distributed data.
+        self.assertNotIn("NorwegianList", notice)
+        self.assertNotIn("DandelionSprout", notice)
 
 
 class DomainFiles(unittest.TestCase):

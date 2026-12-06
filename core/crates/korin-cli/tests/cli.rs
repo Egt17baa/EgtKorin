@@ -828,7 +828,7 @@ fn build_unions_sources_and_own_lists() {
     let out = assert_ok(&f.run(&[]));
     assert_eq!(
         stdout_line(&out, "ads"),
-        "ads entries=3 skipped=1 removed_never_block=0 bytes=60"
+        "ads entries=3 skipped=1 removed_never_block=0 removed_excluded=0 bytes=60"
     );
     assert_eq!(out.lines().count(), 1, "only kinds with inputs: {out}");
 
@@ -901,7 +901,7 @@ fn never_block_removes_exact_and_covering_suffix() {
     let out = assert_ok(&f.run(&[]));
     assert_eq!(
         stdout_line(&out, "ads"),
-        "ads entries=2 skipped=0 removed_never_block=2 bytes=52"
+        "ads entries=2 skipped=0 removed_never_block=2 removed_excluded=0 bytes=52"
     );
     let set = f.domain_set("ads");
     assert!(!set.matches("www.example.com"));
@@ -922,7 +922,7 @@ fn never_block_counts_one_for_a_single_covering_suffix() {
     let out = assert_ok(&f.run(&[]));
     assert_eq!(
         stdout_line(&out, "ads"),
-        "ads entries=1 skipped=0 removed_never_block=1 bytes=44"
+        "ads entries=1 skipped=0 removed_never_block=1 removed_excluded=0 bytes=44"
     );
     let set = f.domain_set("ads");
     assert!(!set.matches("www.example.com"));
@@ -969,7 +969,7 @@ fn hashes_from_plain_and_csv_lines() {
     // by the set and reported as skipped too.
     assert_eq!(
         stdout_line(&out, "hashes"),
-        "hashes entries=2 skipped=2 removed_never_block=0 bytes=76"
+        "hashes entries=2 skipped=2 removed_never_block=0 removed_excluded=0 bytes=76"
     );
     let m = f.manifest();
     let entry = &m.lists[0];
@@ -1273,6 +1273,7 @@ fn real_data_files_are_accepted() {
         let content = match s["format"].as_str().unwrap() {
             "hashes" => format!("{}\n", "f5".repeat(32)),
             "hosts" => "0.0.0.0 fake.example\n".to_owned(),
+            "adblock" => "||fake.example^\n".to_owned(),
             _ => "fake.example\n".to_owned(),
         };
         std::fs::write(
@@ -1305,6 +1306,24 @@ fn real_data_files_are_accepted() {
     let m = f.manifest();
     assert!(m.lists[0].sources.iter().any(|s| s.name == "EgtKorin"));
     assert!(m.lists[0].sources.iter().any(|s| s.license == "Unlicense"));
+    // Every published source is attributed; the kind "exclude" ones never are.
+    let names: Vec<&str> = m
+        .lists
+        .iter()
+        .flat_map(|l| l.sources.iter().map(|s| s.name.as_str()))
+        .collect();
+    for s in sources["sources"].as_array().unwrap() {
+        let name = s["name"].as_str().unwrap();
+        assert_eq!(
+            names.contains(&name),
+            s["kind"] != "exclude",
+            "{name} in manifest"
+        );
+    }
+    assert!(
+        stdout_line(&out, "phishing").contains("removed_excluded=1"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -1438,4 +1457,371 @@ fn out_must_be_missing_or_empty() {
     let empty = f.dir.join("empty");
     std::fs::create_dir(&empty).unwrap();
     assert_ok(&f.run_into(&empty, &args));
+}
+
+// ---------------------------------------------------------------------------
+// Per-source exclusion (`exclude`, `kind: "exclude"`)
+// ---------------------------------------------------------------------------
+
+impl BuildFixture {
+    /// Sets `exclude` on the source `id`.
+    fn exclude(&mut self, id: &str, excluded: &[&str]) -> &mut Self {
+        let s = self
+            .sources
+            .iter_mut()
+            .find(|s| s["id"] == id)
+            .expect("source exists");
+        s["exclude"] = serde_json::json!(excluded);
+        self
+    }
+}
+
+#[test]
+fn exclude_removes_domains_of_excluded_source() {
+    let mut f = BuildFixture::new("exclude");
+    f.source("a", "phishing", "domains", "a.com\nb.com\n")
+        .source("b", "exclude", "domains", "b.com\n")
+        .exclude("a", &["b"]);
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        stdout_line(&out, "phishing"),
+        "phishing entries=1 skipped=0 removed_never_block=0 removed_excluded=1 bytes=44"
+    );
+    let set = f.domain_set("phishing");
+    assert!(set.matches("a.com"));
+    assert!(!set.matches("b.com"));
+}
+
+#[test]
+fn exclude_only_subtracts_from_the_source_that_asks_for_it() {
+    // Another source of the same kind that lists b.com by itself keeps it:
+    // the subtraction happens before the union, not on the whole list.
+    let mut f = BuildFixture::new("exclude-scope");
+    f.source("a", "phishing", "domains", "a.com\nb.com\n")
+        .source("c", "phishing", "domains", "b.com\n")
+        .source("b", "exclude", "domains", "b.com\n")
+        .exclude("a", &["b"]);
+    assert_ok(&f.run(&[]));
+    assert!(f.domain_set("phishing").matches("b.com"));
+}
+
+#[test]
+fn exclude_adblock_rules_with_options_cover_subdomains() {
+    // NorwegianList writes its scam-shop rules with options (`$doc`), which a
+    // published adblock list skips. For subtraction the options are ignored and
+    // `||name^` covers every subdomain of name.
+    let mut f = BuildFixture::new("exclude-adblock");
+    f.source(
+        "a",
+        "phishing",
+        "hosts",
+        "0.0.0.0 shop.example\n0.0.0.0 www.shop.example\n0.0.0.0 keep.example\n0.0.0.0 other.example\n",
+    )
+    .source(
+        "n",
+        "exclude",
+        "adblock",
+        "! comment\n||shop.example^$doc,domain=~x.*\n||other.example^\nsite.example##.ad\n",
+    )
+    .exclude("a", &["n"]);
+    let out = assert_ok(&f.run(&[]));
+    assert!(
+        stdout_line(&out, "phishing").contains("removed_excluded=3"),
+        "{out}"
+    );
+    let set = f.domain_set("phishing");
+    assert!(set.matches("keep.example"));
+    for gone in ["shop.example", "www.shop.example", "other.example"] {
+        assert!(!set.matches(gone), "{gone}");
+    }
+}
+
+#[test]
+fn exclude_unknown_id_is_usage_error() {
+    let mut f = BuildFixture::new("exclude-unknown");
+    f.source("a", "phishing", "domains", "a.com\n")
+        .exclude("a", &["nope"]);
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("nope"));
+}
+
+#[test]
+fn invalid_exclude_specs_fail_with_1() {
+    type Setup = fn(&mut BuildFixture);
+    let cases: [(&str, Setup); 9] = [
+        ("self", |f| {
+            f.source("a", "ads", "domains", "a.com\n")
+                .exclude("a", &["a"]);
+        }),
+        ("empty-array", |f| {
+            f.source("a", "ads", "domains", "a.com\n")
+                .source("b", "exclude", "domains", "b.com\n")
+                .exclude("a", &[]);
+        }),
+        ("duplicate", |f| {
+            f.source("a", "ads", "domains", "a.com\n")
+                .source("b", "exclude", "domains", "b.com\n")
+                .exclude("a", &["b", "b"]);
+        }),
+        ("not-array", |f| {
+            f.source("a", "ads", "domains", "a.com\n")
+                .source("b", "exclude", "domains", "b.com\n");
+            f.sources[0]["exclude"] = serde_json::json!("b");
+        }),
+        ("not-string", |f| {
+            f.source("a", "ads", "domains", "a.com\n")
+                .source("b", "exclude", "domains", "b.com\n");
+            f.sources[0]["exclude"] = serde_json::json!([1]);
+        }),
+        ("on-hashes", |f| {
+            f.source("h", "hashes", "hashes", &format!("{}\n", "a1".repeat(32)))
+                .source("b", "exclude", "domains", "b.com\n")
+                .exclude("h", &["b"]);
+        }),
+        ("of-hashes", |f| {
+            f.source("a", "ads", "domains", "a.com\n")
+                .source("h", "hashes", "hashes", &format!("{}\n", "a1".repeat(32)))
+                .exclude("a", &["h"]);
+        }),
+        ("exclude-kind-hashes-format", |f| {
+            f.source("a", "ads", "domains", "a.com\n")
+                .source("b", "exclude", "hashes", &format!("{}\n", "a1".repeat(32)))
+                .exclude("a", &["b"]);
+        }),
+        ("unreferenced-exclude-source", |f| {
+            f.source("a", "ads", "domains", "a.com\n")
+                .source("b", "exclude", "domains", "b.com\n");
+        }),
+    ];
+    for (name, setup) in cases {
+        let mut f = BuildFixture::new(&format!("exclude-spec-{name}"));
+        setup(&mut f);
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(1), "{name}");
+        let err = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            err.contains("exclude") && !err.contains("unknown field"),
+            "{name}: {err}"
+        );
+    }
+}
+
+#[test]
+fn exclude_kind_is_never_published() {
+    let mut f = BuildFixture::new("exclude-unpublished");
+    f.source("a", "phishing", "domains", "a.com\nb.com\n")
+        .source("b", "exclude", "domains", "b.com\nz.com\n")
+        .exclude("a", &["b"]);
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(out.lines().count(), 1, "{out}");
+    let m = f.manifest();
+    assert_eq!(m.lists.len(), 1);
+    assert_eq!(m.lists[0].id, "phishing");
+    let names: Vec<&str> = m.lists[0].sources.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Source a"]);
+    let json = std::fs::read_to_string(f.out().join("manifest.json")).unwrap();
+    assert!(!json.contains("exclude"), "{json}");
+    assert!(!json.contains("Source b"), "{json}");
+    assert!(!f.domain_set("phishing").matches("z.com"));
+    assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 2);
+}
+
+#[test]
+fn excluded_source_missing_or_dead_fails() {
+    // Missing download: 1.
+    let mut f = BuildFixture::new("exclude-missing");
+    f.source("a", "phishing", "domains", "a.com\n")
+        .source("b", "exclude", "domains", "b.com\n")
+        .exclude("a", &["b"]);
+    std::fs::remove_file(f.dir.join("downloads").join("b")).unwrap();
+    assert_eq!(f.run(&[]).status.code(), Some(1));
+
+    // No valid entry (error page): 2, the subtraction must never be skipped silently.
+    let mut f = BuildFixture::new("exclude-dead");
+    f.source("a", "phishing", "domains", "a.com\n")
+        .source("b", "exclude", "adblock", "<html>error</html>\n")
+        .exclude("a", &["b"]);
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains('b'));
+}
+
+// ---------------------------------------------------------------------------
+// korin manifest check
+// ---------------------------------------------------------------------------
+
+/// `YYYY-MM-DDTHH:MM:SSZ` for Unix seconds (Hinnant's civil_from_days).
+fn timestamp(secs: i64) -> String {
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+const SHA: &str = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
+
+fn check_manifest(name: &str, json: &str, extra: &[&str]) -> std::process::Output {
+    let dir = tmp(&format!("check-{name}"));
+    let m = dir.join("manifest.json");
+    std::fs::write(&m, json).unwrap();
+    let res = korin()
+        .args(["manifest", "check"])
+        .arg(&m)
+        .args(extra)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    res
+}
+
+fn manifest_with(generated_at: &str, lists: &str) -> String {
+    format!(r#"{{"format":1,"generated_at":"{generated_at}","lists":[{lists}]}}"#)
+}
+
+fn list_json(id: &str, kind: &str, file: &str) -> String {
+    format!(
+        r#"{{"id":"{id}","kind":"{kind}","file":"{file}","sha256":"{SHA}","size":12,"sources":[]}}"#
+    )
+}
+
+#[test]
+fn manifest_check_accepts_valid_manifest() {
+    let lists = [
+        list_json("ads", "ads", "ads-275a021bbfb6489e.kfl"),
+        list_json("hashes", "hashes", "hashes-275a021bbfb6489e.khs"),
+    ]
+    .join(",");
+    for at in [now_unix() - 3600, now_unix() + 47 * 3600] {
+        let res = check_manifest(
+            "ok",
+            &manifest_with(&timestamp(at), &lists),
+            &["--max-future-hours", "48"],
+        );
+        assert_eq!(res.status.code(), Some(0), "{res:?}");
+        assert!(String::from_utf8_lossy(&res.stdout).starts_with("OK lists=2"));
+    }
+}
+
+#[test]
+fn manifest_check_rejects_future_generated_at() {
+    let lists = list_json("ads", "ads", "ads-275a021bbfb6489e.kfl");
+    let at = timestamp(now_unix() + 49 * 3600);
+    let res = check_manifest(
+        "future",
+        &manifest_with(&at, &lists),
+        &["--max-future-hours", "48"],
+    );
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("future"));
+}
+
+#[test]
+fn manifest_check_rejects_bad_structure_names_and_kinds() {
+    let at = timestamp(now_unix());
+    let cases = [
+        ("not-json", "nope".to_owned()),
+        (
+            "format",
+            manifest_with(&at, "").replace("\"format\":1", "\"format\":2"),
+        ),
+        ("no-lists", manifest_with(&at, "")),
+        (
+            "exclude-kind",
+            manifest_with(
+                &at,
+                &list_json("exclude", "exclude", "exclude-275a021bbfb6489e.kfl"),
+            ),
+        ),
+        (
+            "plain-name",
+            manifest_with(&at, &list_json("ads", "ads", "ads.kfl")),
+        ),
+        (
+            "wrong-ext",
+            manifest_with(&at, &list_json("ads", "ads", "ads-275a021bbfb6489e.khs")),
+        ),
+        (
+            "hash-prefix",
+            manifest_with(&at, &list_json("ads", "ads", "ads-0000000000000000.kfl")),
+        ),
+        (
+            "kind-mismatch",
+            manifest_with(
+                &at,
+                &list_json("ads", "trackers", "ads-275a021bbfb6489e.kfl"),
+            ),
+        ),
+        (
+            "id-mismatch",
+            manifest_with(&at, &list_json("x", "ads", "ads-275a021bbfb6489e.kfl")),
+        ),
+        (
+            "bad-time",
+            manifest_with(
+                "2026-12-04 00:00:00",
+                &list_json("ads", "ads", "ads-275a021bbfb6489e.kfl"),
+            ),
+        ),
+    ];
+    for (name, json) in cases {
+        let res = check_manifest(name, &json, &["--max-future-hours", "48"]);
+        assert_eq!(res.status.code(), Some(2), "{name}: {res:?}");
+        assert!(
+            !String::from_utf8_lossy(&res.stderr).contains("unknown or missing command"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn manifest_check_usage_errors_exit_2() {
+    let json = manifest_with(
+        &timestamp(now_unix()),
+        &list_json("ads", "ads", "ads-275a021bbfb6489e.kfl"),
+    );
+    for extra in [
+        &[][..],
+        &["--max-future-hours"][..],
+        &["--max-future-hours", "-1"][..],
+        &["--max-future-hours", "abc"][..],
+        &["--max-future-hours", "48", "--bogus", "x"][..],
+    ] {
+        let res = check_manifest("usage", &json, extra);
+        assert_eq!(res.status.code(), Some(2), "{extra:?}: {res:?}");
+        assert!(
+            !String::from_utf8_lossy(&res.stderr).contains("unknown or missing command"),
+            "{extra:?}"
+        );
+    }
+    let res = korin()
+        .args([
+            "manifest",
+            "check",
+            "/nonexistent/manifest.json",
+            "--max-future-hours",
+            "48",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(2));
 }

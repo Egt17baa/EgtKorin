@@ -52,14 +52,25 @@ These are used only to build and test; they are not part of any shipped artifact
 
 Data (block lists distributed by the signed list channel)
 ---------------------------------------------------------
-- ShadowWhisperer BlockLists: Ads, Tracking, Malware (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists
+- ShadowWhisperer BlockLists: Ads, Tracking, Malware, Scam (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists
 - Anudeep's Blacklist, adservers.txt (MIT) - Copyright (c) 2018 Anudeep ND - https://github.com/anudeepND/blacklist
 - Perflyst PiHoleBlocklist: android-tracking.txt, SessionReplay.txt (MIT) - Copyright (c) 2018 Perflyst - https://github.com/Perflyst/PiHoleBlocklist
+- Scam Blocklist (durablenapkin), hosts.txt (MIT) - Copyright (c) 2019 durablenapkin - https://github.com/durablenapkin/scamblocklist
+- infinitytec blocklists, scams-and-phishing.txt (MIT) - Copyright (c) 2025 infinitytec - https://github.com/infinitytec/blocklists
+  It includes a substantial portion of Youtube-spam-host-list (MIT) - Copyright (c) 2022 Snota418 - https://github.com/Snota418/Youtube-spam-host-list
+- NoCoin Filter List, hosts.txt (MIT) - Copyright (c) 2017 Hosh - https://github.com/hoshsadiq/adblock-nocoin-list
+- AdGuard CNAME disguised trackers list, combined_disguised_trackers_justdomains.txt (MIT) - Copyright 2021 Adguard Software Ltd - https://github.com/AdguardTeam/cname-trackers
+  No cooperation, partnership or endorsement by Adguard Software Ltd is implied.
+- Cisco Talos IOCs, SHA-256 hashes from the .txt files (CC0-1.0, public domain dedication; attribution given as a courtesy) - https://github.com/Cisco-Talos/IOCs
+  No cooperation, partnership or endorsement by Cisco or Talos is implied.
 - CERT Polska Warning List (NASK-PIB), used under its data usage policy (https://cert.pl/en/warning-list/). No cooperation, partnership, endorsement, certification or support by NASK-PIB or CERT Polska is implied.
 - EgtKorin own lists (data/lists/ads.txt, data/lists/trackers.txt) - Apache-2.0, written by the project.
 
-MIT permission notice, applicable to the two MIT-licensed lists above
-(Copyright (c) 2018 Anudeep ND; Copyright (c) 2018 Perflyst):
+MIT permission notice, applicable to the MIT-licensed lists above
+(Copyright (c) 2018 Anudeep ND; Copyright (c) 2018 Perflyst;
+Copyright (c) 2019 durablenapkin; Copyright (c) 2025 infinitytec;
+Copyright (c) 2022 Snota418; Copyright (c) 2017 Hosh;
+Copyright 2021 Adguard Software Ltd):
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal

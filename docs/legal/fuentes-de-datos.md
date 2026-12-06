@@ -48,7 +48,11 @@
 
 Formato: `hosts`, `domains`, `adblock` o `hashes` según `docs/formats.md`. Ninguna fuente
 aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: null`) salvo
-`eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`, §6).
+`eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`, §6) y `talos-iocs`
+(zip del repositorio con `members: "*.txt"`, §7). Las filas de 2026-12-06 proceden del dictamen
+`docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md` y de la decisión del usuario de ese día
+(fichas en §7). `norwegianlist` no es una fuente publicada: se descarga **solo para restarla**
+de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye.
 
 | `id` | Nombre (manifiesto) | `kind` | URL de descarga exacta | Formato | Licencia (SPDX) | Acceso | Veredicto |
 |---|---|---|---|---|---|---|---|
@@ -60,6 +64,13 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
 | [`perflyst-android-tracking`](#perflyst-android-tracking) | Perflyst PiHoleBlocklist (Android Tracking) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/android-tracking.txt` | domains | MIT | libre, sin registro | **aprobada con condiciones** |
 | [`perflyst-session-replay`](#perflyst-session-replay) | Perflyst PiHoleBlocklist (Session Replay) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SessionReplay.txt` | domains | MIT | libre, sin registro | **aprobada con condiciones** |
 | [`cert-polska`](#cert-polska) | CERT Polska Warning List (NASK-PIB) | phishing | `https://hole.cert.pl/domains/v2/domains.txt` | domains | `LicenseRef-CERT-Polska-Warning-List` (licencia propia; excepción nominativa del usuario) | libre, sin registro | **aprobada** |
+| [`durablenapkin-scam`](#durablenapkin-scam) | Scam Blocklist (durablenapkin) | phishing | `https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt` | hosts (`exclude: ["norwegianlist"]`) | MIT | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
+| [`infinitytec-scams`](#infinitytec-scams) | infinitytec blocklists (scams-and-phishing) | phishing | `https://raw.githubusercontent.com/infinitytec/blocklists/master/scams-and-phishing.txt` | adblock | MIT | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
+| [`shadowwhisperer-scam`](#shadowwhisperer-scam) | ShadowWhisperer BlockLists (Scam) | phishing | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam` | domains | Unlicense | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
+| [`nocoin`](#nocoin) | NoCoin Filter List (hoshsadiq) | malware | `https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt` | hosts | MIT | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
+| [`talos-iocs`](#talos-iocs) | Cisco Talos IOCs | hashes | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` | hashes (zip, `members: "*.txt"`) | CC0-1.0 | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
+| [`adguard-cname-trackers`](#adguard-cname-trackers) | AdGuard CNAME disguised trackers list | trackers | `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt` | domains | MIT (excepción nominativa del usuario) | libre, sin registro | **aprobada** (excepción, 2026-12-06) |
+| [`norwegianlist`](#norwegianlist) | Dandelion Sprout's Nordic filters (NorwegianList) | exclude | `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt` | adblock | `LicenseRef-Dandelicence` (Dandelicence 1.4) | libre, sin registro | **solo para restar**; nunca se publica |
 | [`urlhaus`](#urlhaus) | URLhaus (abuse.ch) | malware | — | — | sin licencia libre | Auth-Key | **rechazada** |
 | [`malwarebazaar`](#malwarebazaar) | MalwareBazaar (abuse.ch) | hashes | — | — | sin licencia libre | Auth-Key | **rechazada** |
 | [`phishing-database`](#phishing-database) | Phishing.Database | phishing | — | — | MIT (repositorio); orígenes no declarados | libre | **rechazada** (no verificable) |
@@ -105,7 +116,8 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
   también los derechos *sui generis* (§4.6).
 - **Atribución.** Manifiesto: `name: "ShadowWhisperer BlockLists (Ads)"`,
   `license: "Unlicense"`, `url` = la de descarga. `NOTICE`:
-  `- ShadowWhisperer BlockLists: Ads, Tracking, Malware (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists`
+  `- ShadowWhisperer BlockLists: Ads, Tracking, Malware, Scam (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists`
+  (`Scam` se añadió el 2026-12-06, §7)
 - **Veredicto:** aprobada con condiciones.
 
 ### shadowwhisperer-tracking
@@ -461,6 +473,19 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
 | `cert-polska` | phishing | domains | null | null | LicenseRef-CERT-Polska-Warning-List | `https://hole.cert.pl/domains/v2/domains.txt` |
 | `shadowwhisperer-malware` | malware | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware` |
 | `eset-malware-ioc` | hashes | hashes | zip (`members: "*/samples.sha256"`) | null | BSD-2-Clause | `https://github.com/eset/malware-ioc/archive/refs/heads/master.zip` |
+| `adguard-cname-trackers` | trackers | domains | null | null | MIT | `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt` |
+| `durablenapkin-scam` | phishing | hosts | null | null | MIT | `https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt` |
+| `infinitytec-scams` | phishing | adblock | null | null | MIT | `https://raw.githubusercontent.com/infinitytec/blocklists/master/scams-and-phishing.txt` |
+| `shadowwhisperer-scam` | phishing | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam` |
+| `nocoin` | malware | hosts | null | null | MIT | `https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt` |
+| `talos-iocs` | hashes | hashes | zip (`members: "*.txt"`) | null | CC0-1.0 | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` |
+
+**Fuente solo de exclusión** (se descarga para restarla de `durablenapkin-scam`; `kind: "exclude"`,
+nunca entra en el manifiesto ni en `NOTICE`):
+
+| `id` | `kind` | `format` | `archive` | `auth` | `license` | URL |
+|---|---|---|---|---|---|---|
+| `norwegianlist` | exclude | adblock | null | null | LicenseRef-Dandelicence | `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt` |
 
 Cada entrada enlaza a `docs/legal/fuentes-de-datos.md#<id>`.
 
@@ -475,6 +500,12 @@ Ninguna fuente usa `auth: "abusech"` y el secreto `ABUSECH_AUTH_KEY` no es neces
 4. Hashes: segunda búsqueda (§6) y, a su resultado, excepción nominativa al §5 para ESET
    `malware-ioc` (BSD-2-Clause), aprobada como fuente de `hashes` (respuesta «Si»). El plan se
    ha enmendado para admitir zip con varios miembros (`members`).
+
+**Decisiones del usuario aplicadas (2026-12-06):** se aprueban las fuentes del dictamen
+`docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md` (§7 de este documento) y la excepción
+nominativa AdGuard cname-trackers, limitada a `combined_disguised_trackers_justdomains.txt`
+(§2.4 y §7 del diseño `docs/superpowers/specs/2026-12-06-plan-4-filtro-dns-y-actualizador-design.md`).
+Phishing.Database sigue rechazada.
 
 ## 6. Fuentes de hashes
 
@@ -644,3 +675,140 @@ viva; (d) descarga automatizable sin clave.
   aviso por aviso (STIX/PDF), sin una lista consolidada de hashes.
 - **Veredicto:** rechazada como fuente del canal (estatus fuera de EE. UU. no confirmado, sin
   fichero consolidado).
+
+## 7. Fuentes añadidas el 2026-12-06 (Plan 4)
+
+Fichas resumidas del dictamen `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md` (fuentes
+primarias, recuentos y análisis completos allí; consultas del 2026-12-06). Las aprobó el usuario
+el 2026-12-06, con la excepción nominativa de AdGuard cname-trackers (§5). En todas rige el
+mensaje neutro del §4 del diseño: la app solo dice que un dominio o un fichero «figura en la lista
+X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
+
+### durablenapkin-scam
+
+- **Fuentes primarias:** `https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/LICENSE`
+  (MIT, «Copyright (c) 2019 durablenapkin»); cabecera de `hosts.txt`: `# License: MIT
+  (https://mit-license.org/)`, la licencia cubre los datos. README: curación manual; entre sus
+  recursos cita la NorwegianList (ver abajo).
+- **Descarga:** `https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt`,
+  formato `hosts`, sin comprimir, sin clave. `kind: "phishing"`, `license: "MIT"`.
+- **Condiciones:**
+  - (a) **Imprescindible:** en la compilación se **restan** todos los dominios presentes en la
+    NorwegianList (`exclude: ["norwegianlist"]` en `data/sources.json`; `docs/formats.md`,
+    «Compilación de listas»). Se resta solo de esta fuente, antes de unirla a `phishing`; **no**
+    se usa `data/never-block.txt`, que desbloquearía esos dominios también en las demás listas.
+    Si la NorwegianList no se descarga o no aporta ninguna entrada, la compilación falla: nunca
+    se publica durablenapkin sin la resta.
+  - (b) Aviso MIT completo en `NOTICE` y en la pantalla «Licencias».
+  - (c) Mensaje neutro: «bloqueado porque figura en Scam Blocklist (durablenapkin)».
+  - (d) Si el README pasa a declarar que incorpora listas ajenas, la fuente se suspende.
+- **Atribución.** Manifiesto: `name: "Scam Blocklist (durablenapkin)"`, `license: "MIT"`.
+  `NOTICE`: `- Scam Blocklist (durablenapkin), hosts.txt (MIT) - Copyright (c) 2019 durablenapkin - https://github.com/durablenapkin/scamblocklist`.
+- **Veredicto:** aprobada con condiciones (la condición (a) es requisito para dejar de ser dudosa).
+
+#### norwegianlist
+
+- **Qué es:** `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt`,
+  licencia Dandelicence 1.4 (`https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LICENSE.md`),
+  que no es MIT, Apache ni CC0: **fuera del §5**, rechazada como fuente publicada (dictamen de
+  2026-12-06, §0.4).
+- **Uso permitido aquí:** solo **restar** sus dominios de `durablenapkin-scam` (condición (a)
+  de arriba). En `data/sources.json` lleva `kind: "exclude"`: `fetch_sources.py` la descarga en
+  Actions, `korin lists build` la lee solo para la resta y **nunca** la publica: no genera lista,
+  no figura en `sources` de ninguna lista del manifiesto, no se sube a la publicación y no va en
+  `NOTICE` (no se redistribuye nada de ella). `korin manifest check` y `publish_lists.py` solo
+  admiten los cinco `kind` publicados, así que `exclude` no puede llegar a publicarse.
+- **Lectura para la resta:** sus reglas de tiendas falsas llevan opciones (`||dominio^$doc,…`),
+  que una lista publicada descartaría. Para restar se ignoran las opciones, y `||dominio^` cubre
+  también los subdominios (`www.dominio`). Medido el 2026-12-06: 14 dominios base de
+  durablenapkin coinciden, todos en reglas con `$doc`.
+- **Veredicto:** solo para restar; nunca se publica.
+
+### infinitytec-scams
+
+- **Fuentes primarias:** `https://raw.githubusercontent.com/infinitytec/blocklists/master/LICENSE`
+  (MIT, «Copyright (c) 2025 infinitytec»); cabecera de `scams-and-phishing.txt`: «Released under
+  the MIT license» y «Some additional sources», entre ellas
+  `https://github.com/Snota418/Youtube-spam-host-list` (MIT, «Copyright (c) 2022 Snota418»; 771 de
+  sus 834 dominios están en infinitytec). Las demás son periodistas e investigadores que publican
+  hechos.
+- **Descarga:** `https://raw.githubusercontent.com/infinitytec/blocklists/master/scams-and-phishing.txt`,
+  formato `adblock` (`||dominio^` sin opciones), sin comprimir, sin clave. `kind: "phishing"`.
+- **Condiciones:** (a) aviso MIT de infinitytec **y** de Snota418 en `NOTICE` y en «Licencias»;
+  (b) el ámbito incluye «fake news … to a limited extent»: la app nunca afirma que el sitio sea
+  una estafa; (c) revisión semestral de la cabecera; si aparece una lista de licencia no
+  compatible, se suspende; (d) solo `scams-and-phishing.txt`, nunca `medicalpseudoscience`,
+  `mlm`, `clickbait` ni `ai-slop`.
+- **Atribución.** Manifiesto: `name: "infinitytec blocklists (scams-and-phishing)"`,
+  `license: "MIT"`. `NOTICE`: infinitytec y Snota418 con sus avisos de copyright y el texto MIT.
+- **Veredicto:** aprobada con condiciones.
+
+### shadowwhisperer-scam
+
+- **Fuentes primarias:** las de `shadowwhisperer-ads` (§3): Unlicense; «Lists are made from a
+  custom script and manual additions» y «I will not merge other lists». Cabecera de `Lists/Scam`:
+  «Fake freight, gift cards, products, support, pet sales, news, etc *Not directly malware».
+- **Descarga:** `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam`,
+  formato `domains`, sin comprimir, sin clave. `kind: "phishing"`, `license: "Unlicense"`.
+- **Condiciones:** las (a)–(e) de `shadowwhisperer-ads`; mensaje neutro, porque el ámbito incluye
+  «news».
+- **Atribución.** Manifiesto: `name: "ShadowWhisperer BlockLists (Scam)"`. `NOTICE`: la línea de
+  ShadowWhisperer pasa a «Ads, Tracking, Malware, Scam».
+- **Veredicto:** aprobada con condiciones (Unlicense, ya dentro del §5; no es MIT/Apache).
+
+### nocoin
+
+- **Fuentes primarias:** `https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/LICENSE`
+  (MIT, «Copyright (c) 2017 Hosh»); cabecera de `hosts.txt`: `License: https://mit-license.org/`.
+  Lista comunitaria; no declara incorporar otras listas. Último *commit* que toca `hosts.txt`:
+  2026-09-12.
+- **Descarga:** `https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt`,
+  formato `hosts`, sin comprimir, sin clave. `kind: "malware"` (no hay `kind` de minería).
+- **Condiciones:** (a) solo `hosts.txt`; (b) aviso MIT; (c) mensaje neutro («minería en
+  navegador»); (d) retirarla si `hosts.txt` pasa de 18 meses sin *commits*.
+- **Atribución.** Manifiesto: `name: "NoCoin Filter List (hoshsadiq)"`, `license: "MIT"`.
+  `NOTICE`: `- NoCoin Filter List, hosts.txt (MIT) - Copyright (c) 2017 Hosh - https://github.com/hoshsadiq/adblock-nocoin-list`.
+- **Veredicto:** aprobada con condiciones (valor práctico bajo).
+
+### talos-iocs
+
+- **Fuentes primarias:** `https://raw.githubusercontent.com/Cisco-Talos/IOCs/main/LICENSE` (texto
+  íntegro de CC0 1.0 Universal, con renuncia a los derechos *sui generis* y licencia subsidiaria);
+  README: IOC de la investigación propia publicada en el blog de Talos, «to add to your
+  blocklists».
+- **Descarga:** `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip`,
+  `archive: "zip"`, `members: "*.txt"` (`*` atraviesa `/`: el zip lleva el prefijo
+  `IOCs-main/<año>/<mes>/`). Desde la sesión de Claude el proxy devuelve 403; la descarga se
+  prueba en Actions. `kind: "hashes"`, `format: "hashes"`, `license: "CC0-1.0"`.
+- **Condiciones:**
+  - (a) **Solo `hashes`.** Los `.txt` mezclan SHA-256 con IP, URL y dominios de webs legítimas
+    comprometidas: con `format: "hashes"` solo se extraen SHA-256 (las demás líneas se descartan
+    y cuentan como `skipped`); **nunca** se extraen dominios ni URL.
+  - (b) Solo coincidencia exacta, con el mensaje «figura en Cisco Talos IOCs». Sin logotipos ni
+    marca de Cisco/Talos fuera de la atribución, y sin presentarlos como socios.
+  - (c) Exclusión manual de hashes que resulten ser de binarios legítimos.
+  - (d) Atribución de cortesía en `NOTICE` (CC0 no la exige).
+- **Atribución.** Manifiesto: `name: "Cisco Talos IOCs"`. `NOTICE`:
+  `- Cisco Talos IOCs, SHA-256 hashes from the .txt files (CC0-1.0) - https://github.com/Cisco-Talos/IOCs`.
+- **Veredicto:** aprobada con condiciones (CC0, ya dentro del §5).
+
+### adguard-cname-trackers
+
+- **Fuentes primarias:** `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/LICENSE`
+  (MIT, «Copyright 2021 Adguard Software Ltd»); los datos salen de la API propia de AdGuard DNS.
+  Rama por defecto `master` (`git ls-remote --symref`, 2026-12-06); el fichero está en
+  `data/combined_disguised_trackers_justdomains.txt` (HTTP 200, 9 424 530 bytes, 293 936
+  dominios).
+- **Decisión del usuario (2026-12-06):** excepción nominativa que levanta, **solo para esta
+  fuente**, el principio «no copiar listas de AdGuard» (§1 y §3.1 del diseño v1); las dudas del
+  dictamen (LICENSE que habla de «the Software», ficheros de datos sin cabecera de licencia)
+  quedan asumidas por esa decisión.
+- **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt`,
+  formato `domains`, sin comprimir, sin clave. `kind: "trackers"`, `license: "MIT"`.
+- **Condiciones:** (a) **solo** `combined_disguised_trackers_justdomains.txt`; **nunca**
+  `clickthroughs`, `microsites` ni `mail_trackers` (rompen la navegación y los enlaces de
+  correo); (b) aviso MIT completo («Copyright 2021 Adguard Software Ltd») en `NOTICE` y en
+  «Licencias»; (c) sin marca de AdGuard fuera de la atribución; (d) pasa por
+  `data/never-block.txt` como todas.
+- **Atribución.** Manifiesto: `name: "AdGuard CNAME disguised trackers list"`, `license: "MIT"`.
+- **Veredicto:** aprobada (excepción nominativa del usuario, 2026-12-06).

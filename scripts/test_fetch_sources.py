@@ -223,6 +223,18 @@ class FetchZip(Base):
         p = self.fetch(self.one(archive="zip", members="*/samples.sha256"))
         self.assertEqual(p.read_bytes(), b"aa\nmm\n\nzz")
 
+    def test_members_star_txt_takes_nested_txt_only(self):
+        # Talos layout: <repo>-main/<year>/<month>/<report>.txt next to .json and README.md.
+        self.route("/a", make_zip({
+            "IOCs-main/2024/01/b.txt": b"bb\n",
+            "IOCs-main/2023/12/a report, x.txt": b"aa\n",
+            "IOCs-main/2023/12/a.json": b"{}",
+            "IOCs-main/README.md": b"readme",
+            "IOCs-main/LICENSE": b"cc0",
+        }))
+        p = self.fetch(self.one(archive="zip", members="*.txt"))
+        self.assertEqual(p.read_bytes(), b"aa\n\nbb\n")
+
     def test_members_none_match_fails(self):
         self.route("/a", make_zip({"pre/x.txt": b"x"}))
         with self.assertRaises(fs.FetchError):
@@ -297,9 +309,29 @@ class LoadSources(Base):
 
     def test_real_data_file(self):
         sources = fs.load_sources(ROOT / "data" / "sources.json")
-        self.assertEqual(len(sources), 8)
-        eset = [s for s in sources if s.id == "eset-malware-ioc"][0]
+        self.assertEqual(len(sources), 15)
+        by_id = {s.id: s for s in sources}
+        eset = by_id["eset-malware-ioc"]
         self.assertEqual((eset.archive, eset.members), ("zip", "*/samples.sha256"))
+        talos = by_id["talos-iocs"]
+        self.assertEqual((talos.archive, talos.members), ("zip", "*.txt"))
+        self.assertIn("norwegianlist", by_id)  # downloaded for the subtraction only
+
+    def test_exclude_field(self):
+        ok = self.load([src(self.base, exclude=["b"]), src(self.base, sid="b", path="/b", kind="exclude")],
+                       allow_insecure_localhost=True)
+        self.assertEqual([s.id for s in ok], ["a", "b"])
+        bad = [
+            [src(self.base, exclude=["nope"])],
+            [src(self.base, exclude=["a"])],
+            [src(self.base, exclude=[]), src(self.base, sid="b", path="/b")],
+            [src(self.base, exclude="b"), src(self.base, sid="b", path="/b")],
+            [src(self.base, exclude=["b", "b"]), src(self.base, sid="b", path="/b")],
+            [src(self.base, exclude=[1]), src(self.base, sid="b", path="/b")],
+        ]
+        for b in bad:
+            with self.assertRaises(fs.FetchError, msg=b):
+                self.load(b, allow_insecure_localhost=True)
 
     def test_http_remote_rejected(self):
         with self.assertRaises(fs.FetchError):

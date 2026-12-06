@@ -70,6 +70,8 @@ pub struct ListReport {
     pub skipped: usize,
     /// Unique entries dropped by the never-block list.
     pub removed_never_block: usize,
+    /// Source entries dropped by per-source `exclude` (before the union).
+    pub removed_excluded: usize,
     /// Size of the published file.
     pub bytes: usize,
 }
@@ -78,8 +80,13 @@ impl std::fmt::Display for ListReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} entries={} skipped={} removed_never_block={} bytes={}",
-            self.id, self.entries, self.skipped, self.removed_never_block, self.bytes
+            "{} entries={} skipped={} removed_never_block={} removed_excluded={} bytes={}",
+            self.id,
+            self.entries,
+            self.skipped,
+            self.removed_never_block,
+            self.removed_excluded,
+            self.bytes
         )
     }
 }
@@ -178,7 +185,7 @@ const KINDS: [ListKind; 5] = [
 ];
 
 /// The `kind` string of `sources.json` and the manifest (`id` = kind).
-fn kind_name(kind: ListKind) -> &'static str {
+pub(crate) fn kind_name(kind: ListKind) -> &'static str {
     match kind {
         ListKind::Ads => "ads",
         ListKind::Trackers => "trackers",
@@ -190,6 +197,14 @@ fn kind_name(kind: ListKind) -> &'static str {
 
 fn parse_kind(s: &str) -> Option<ListKind> {
     KINDS.into_iter().find(|k| kind_name(*k) == s)
+}
+
+/// What a source is used for: a published list kind, or `kind: "exclude"`
+/// (downloaded only to be subtracted from other sources, never published).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Publish(ListKind),
+    Exclude,
 }
 
 /// Format of a source file.
@@ -210,21 +225,24 @@ struct SourcesFile {
 #[derive(Debug)]
 struct SourceSpec {
     id: String,
-    kind: ListKind,
+    role: Role,
     format: SourceFormat,
     url: String,
     max_bytes: u64,
     name: String,
     license: String,
+    /// Ids of the sources whose domains are subtracted from this one.
+    exclude: Vec<String>,
 }
 
-const SOURCE_FIELDS: [&str; 11] = [
+const SOURCE_FIELDS: [&str; 12] = [
     "id",
     "kind",
     "format",
     "url",
     "archive",
     "members",
+    "exclude",
     "auth",
     "max_bytes",
     "name",
@@ -298,13 +316,14 @@ fn parse_sources(bytes: &[u8]) -> Result<SourcesFile, String> {
         }
         sources.push(spec);
     }
+    check_exclusions(&sources)?;
     Ok(SourcesFile { sources })
 }
 
 fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     let what = format!("source #{index}");
     let obj = v.as_object().ok_or(format!("{what}: must be an object"))?;
-    check_fields(obj, &SOURCE_FIELDS, &["members"], &what)?;
+    check_fields(obj, &SOURCE_FIELDS, &["members", "exclude"], &what)?;
 
     let id = non_empty_str(obj, "id", &what)?;
     if id.len() > 32
@@ -317,7 +336,10 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     let what = format!("source {id:?}");
 
     let kind_s = non_empty_str(obj, "kind", &what)?;
-    let kind = parse_kind(kind_s).ok_or(format!("{what}: unknown kind {kind_s:?}"))?;
+    let role = match kind_s {
+        "exclude" => Role::Exclude,
+        k => Role::Publish(parse_kind(k).ok_or(format!("{what}: unknown kind {kind_s:?}"))?),
+    };
     let format = match non_empty_str(obj, "format", &what)? {
         "hosts" => SourceFormat::Domains(ListFormat::Hosts),
         "domains" => SourceFormat::Domains(ListFormat::Domains),
@@ -325,9 +347,23 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         "hashes" => SourceFormat::Hashes,
         other => return Err(format!("{what}: unknown format {other:?}")),
     };
-    if (kind == ListKind::Hashes) != (format == SourceFormat::Hashes) {
+    if (role == Role::Publish(ListKind::Hashes)) != (format == SourceFormat::Hashes) {
         return Err(format!(
             "{what}: kind \"hashes\" requires format \"hashes\" and vice versa"
+        ));
+    }
+    if role == Role::Exclude && format == SourceFormat::Hashes {
+        return Err(format!(
+            "{what}: kind \"exclude\" needs a domain format (hosts, domains or adblock)"
+        ));
+    }
+    let exclude = parse_exclude(obj.get("exclude"), id, &what)?;
+    if !exclude.is_empty() && format == SourceFormat::Hashes {
+        return Err(format!("{what}: exclude only applies to domain sources"));
+    }
+    if !exclude.is_empty() && role == Role::Exclude {
+        return Err(format!(
+            "{what}: a kind \"exclude\" source cannot exclude other sources"
         ));
     }
 
@@ -369,13 +405,71 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
 
     Ok(SourceSpec {
         id: id.to_owned(),
-        kind,
+        role,
         format,
         url: url.to_owned(),
         max_bytes,
         name: name.to_owned(),
         license: license.to_owned(),
+        exclude,
     })
+}
+
+/// `exclude`: absent, or a non-empty array of distinct source ids other than
+/// the source's own. Whether the ids exist is checked by [`check_exclusions`].
+fn parse_exclude(v: Option<&Value>, own_id: &str, what: &str) -> Result<Vec<String>, String> {
+    let Some(v) = v else {
+        return Ok(Vec::new());
+    };
+    let err = || format!("{what}: exclude must be a non-empty array of distinct source ids");
+    let list = v.as_array().filter(|a| !a.is_empty()).ok_or_else(err)?;
+    let mut out: Vec<String> = Vec::with_capacity(list.len());
+    for item in list {
+        let id = item.as_str().filter(|s| !s.is_empty()).ok_or_else(err)?;
+        if out.iter().any(|o| o == id) {
+            return Err(err());
+        }
+        if id == own_id {
+            return Err(format!("{what}: a source cannot exclude itself"));
+        }
+        out.push(id.to_owned());
+    }
+    Ok(out)
+}
+
+/// Cross-source rules of `exclude`: every id names a domain source of the
+/// file, and every `kind: "exclude"` source is used by some `exclude` (it is
+/// downloaded only for that).
+fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
+    for s in sources {
+        for ex in &s.exclude {
+            match sources.iter().find(|o| &o.id == ex) {
+                None => {
+                    return Err(format!(
+                        "source {:?}: exclude names unknown source {ex:?}",
+                        s.id
+                    ));
+                }
+                Some(o) if o.format == SourceFormat::Hashes => {
+                    return Err(format!(
+                        "source {:?}: exclude names hash source {ex:?}",
+                        s.id
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if let Some(s) = sources
+        .iter()
+        .find(|s| s.role == Role::Exclude && !sources.iter().any(|o| o.exclude.contains(&s.id)))
+    {
+        return Err(format!(
+            "source {:?}: kind \"exclude\" but no source excludes it",
+            s.id
+        ));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -435,7 +529,61 @@ struct KindInput {
     domains: Vec<(String, MatchKind)>,
     hashes: Vec<Sha256>,
     skipped: usize,
+    removed_excluded: usize,
     sources: Vec<SourceInfo>,
+}
+
+/// Domains of the excluded sources, for subtraction.
+#[derive(Default)]
+struct Exclusion {
+    /// Names removed exactly (any entry with this name).
+    names: HashSet<String>,
+    /// Names whose subdomains are removed too (adblock `||name^`).
+    suffixes: HashSet<String>,
+}
+
+impl Exclusion {
+    fn add(&mut self, entries: &[(String, MatchKind)]) {
+        for (name, kind) in entries {
+            if *kind == MatchKind::Suffix {
+                self.suffixes.insert(name.clone());
+            }
+            self.names.insert(name.clone());
+        }
+    }
+
+    /// True if `name` is an excluded name or a subdomain of an excluded suffix.
+    fn covers(&self, name: &str) -> bool {
+        self.names.contains(name) || proper_parents(name).any(|p| self.suffixes.contains(p))
+    }
+}
+
+/// Parses an excluded source for subtraction. Unlike a published list,
+/// adblock rule options (`$doc`, `$domain=…`) are ignored: `||name^$doc`
+/// still names `name`, and subtracting it can only remove entries, never add
+/// one. A source with no usable entry is a safety error, so the subtraction
+/// is never skipped silently.
+fn parse_exclusion(
+    id: &str,
+    text: &str,
+    format: ListFormat,
+) -> Result<Vec<(String, MatchKind)>, BuildError> {
+    let entries = if format == ListFormat::Adblock {
+        let stripped: String = text
+            .lines()
+            .map(|l| l.split_once('$').map_or(l, |(rule, _)| rule))
+            .flat_map(|l| [l, "\n"])
+            .collect();
+        parse_list(&stripped, format).domains
+    } else {
+        parse_list(text, format).domains
+    };
+    if entries.is_empty() {
+        return Err(BuildError::Safety(format!(
+            "excluded source {id} has no valid entries: refusing to publish without the subtraction"
+        )));
+    }
+    Ok(entries)
 }
 
 fn collect_inputs(
@@ -443,10 +591,24 @@ fn collect_inputs(
     downloads: &Path,
     own: &Path,
 ) -> Result<HashMap<ListKind, KindInput>, BuildError> {
+    // Domains of every source named in some `exclude`, read once.
+    let mut excluded: HashMap<&str, Vec<(String, MatchKind)>> = HashMap::new();
+    for s in &sources.sources {
+        let referenced = sources.sources.iter().any(|o| o.exclude.contains(&s.id));
+        if let (true, SourceFormat::Domains(f)) = (referenced, s.format) {
+            let text = read_text(&downloads.join(&s.id), s.max_bytes)?;
+            excluded.insert(s.id.as_str(), parse_exclusion(&s.id, &text, f)?);
+        }
+    }
+
     let mut by_kind: HashMap<ListKind, KindInput> = HashMap::new();
     for s in &sources.sources {
+        // kind "exclude": downloaded only for the subtraction above.
+        let Role::Publish(kind) = s.role else {
+            continue;
+        };
         let text = read_text(&downloads.join(&s.id), s.max_bytes)?;
-        let acc = by_kind.entry(s.kind).or_default();
+        let acc = by_kind.entry(kind).or_default();
         // A downloaded source with no valid entry is broken upstream (format
         // change, error page, truncation): never publish without it silently.
         let valid = match s.format {
@@ -454,7 +616,16 @@ fn collect_inputs(
                 let r = parse_list(&text, f);
                 acc.skipped += r.skipped;
                 let n = r.domains.len();
-                acc.domains.extend(r.domains);
+                let mut domains = r.domains;
+                if !s.exclude.is_empty() {
+                    let mut ex = Exclusion::default();
+                    for id in &s.exclude {
+                        ex.add(excluded.get(id.as_str()).map_or(&[], Vec::as_slice));
+                    }
+                    domains.retain(|(name, _)| !ex.covers(name));
+                    acc.removed_excluded += n - domains.len();
+                }
+                acc.domains.extend(domains);
                 n
             }
             SourceFormat::Hashes => {
@@ -547,6 +718,7 @@ fn finish(
     input: KindInput,
     protected: &HashSet<String>,
 ) -> Result<Built, BuildError> {
+    let removed_excluded = input.removed_excluded;
     let (bytes, entries, skipped, removed, ext) = if kind == ListKind::Hashes {
         let unique: HashSet<Sha256> = input.hashes.into_iter().collect();
         let set = HashSet256::build(unique.iter().copied());
@@ -582,6 +754,7 @@ fn finish(
         entries,
         skipped,
         removed_never_block: removed,
+        removed_excluded,
         bytes: bytes.len(),
     };
     let entry = ListEntry {

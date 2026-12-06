@@ -253,7 +253,9 @@ class PublishTests(unittest.TestCase):
         attempt(lambda d: (d / "ads-aaaaaaaaaaaaaaaa.kfl").write_bytes(b"AAAA"))  # size differs
         attempt(lambda d: (d / "manifest.sig").write_bytes(b"short"))
         attempt(lambda d: (d / "manifest.sig").unlink())
-        for bad in ("../x.kfl", "a/b.kfl", ".hidden", "manifest.json", "ads.kfl", "ads-AAAAAAAAAAAAAAAA.kfl"):
+        # Only the five published kinds: an "exclude" source is never a list file.
+        for bad in ("../x.kfl", "a/b.kfl", ".hidden", "manifest.json", "ads.kfl", "ads-AAAAAAAAAAAAAAAA.kfl",
+                    "exclude-aaaaaaaaaaaaaaaa.kfl"):
             def m(d, bad=bad):
                 doc = json.loads((d / "manifest.json").read_text())
                 doc["lists"][0]["file"] = bad

@@ -31,7 +31,7 @@ USER_AGENT = "EgtKorin-lists"
 CHUNK = 64 * 1024
 LOCAL_HOSTS = {"127.0.0.1"}
 REQUIRED = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
-OPTIONAL = {"members"}
+OPTIONAL = {"members", "exclude"}
 ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 
 
@@ -68,7 +68,7 @@ def load_sources(path, allow_insecure_localhost=False):
         raise FetchError("cannot read sources file: %s" % type(e).__name__)
     if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(doc.get("sources"), list):
         raise FetchError("sources file: bad structure or version")
-    out, seen = [], set()
+    out, seen, excludes = [], set(), []
     for raw in doc["sources"]:
         if not isinstance(raw, dict):
             raise FetchError("source entry is not an object")
@@ -93,7 +93,18 @@ def load_sources(path, allow_insecure_localhost=False):
         mb = raw["max_bytes"]
         if not isinstance(mb, int) or isinstance(mb, bool) or mb <= 0:
             raise FetchError("source %s: max_bytes must be a positive integer" % sid)
+        exclude = raw.get("exclude", [])
+        if "exclude" in raw and not (isinstance(exclude, list) and exclude
+                                     and all(isinstance(e, str) and e for e in exclude)
+                                     and len(set(exclude)) == len(exclude) and sid not in exclude):
+            raise FetchError("source %s: exclude must be a non-empty list of other source ids" % sid)
+        excludes.append((sid, exclude))
         out.append(Source(sid, url, raw["archive"], members, mb))
+    # Every excluded id is another source of this file (downloaded too, so the
+    # build can subtract it).
+    for sid, exclude in excludes:
+        if any(e not in seen for e in exclude):
+            raise FetchError("source %s: exclude names an unknown source" % sid)
     return out
 
 
