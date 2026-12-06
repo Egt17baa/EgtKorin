@@ -51,7 +51,7 @@ class FileListsStoreTest {
         assertEquals(0, b.list().orEmpty().size)
         // A new stage clears the leftovers of an interrupted one.
         assertFalse(a.exists())
-        assertEquals(root.canonicalFile, b.parentFile.canonicalFile)
+        assertEquals(root.canonicalFile, b.parentFile?.canonicalFile)
     }
 
     @Test
@@ -76,7 +76,7 @@ class FileListsStoreTest {
         assertArrayEquals(ads.bytes, old.readBytes())
         assertEquals(listOf("active"), root.list().orEmpty().filterNot { it.startsWith("gen-") })
         store.stageDir()
-        assertFalse(old.parentFile.exists())
+        assertFalse(requireNotNull(old.parentFile).exists())
         assertEquals(1, root.list().orEmpty().count { it.startsWith("gen-") })
     }
 

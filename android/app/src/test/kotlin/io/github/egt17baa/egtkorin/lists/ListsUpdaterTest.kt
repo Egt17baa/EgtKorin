@@ -377,7 +377,7 @@ class ListsUpdaterTest {
         val real = server.downloader()
         val buggy =
             ListsDownloader { name: String, maxBytes: Long, out: OutputStream ->
-                if (name == ads2.file) throw IllegalStateException("bug")
+                if (name == ads2.file) error("bug")
                 real.download(name, maxBytes, out)
             }
         val u = updater(buggy)
