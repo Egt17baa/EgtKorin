@@ -10,6 +10,7 @@ pub mod lists;
 pub mod manifest;
 pub mod scan;
 pub mod siphash;
+pub mod tunnel;
 
 // Types shared across threads by the JNI layer must stay `Send + Sync`; a field that breaks this
 // (an `Rc`, a `Cell`, a raw pointer) fails the build here instead of at the JNI boundary.
@@ -19,6 +20,13 @@ const _: () = {
     assert_send_sync::<filter::DomainSet>();
     assert_send_sync::<hashset::HashSet256>();
     assert_send_sync::<scan::TrackerDb>();
+};
+
+// The JNI layer keeps filter handles in a registry shared by every JVM thread.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<tunnel::FilterHandle>();
 };
 
 /// Version of the core library.

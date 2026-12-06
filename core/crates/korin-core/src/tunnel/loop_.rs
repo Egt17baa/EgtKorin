@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The filter thread: `poll(2)` over the tun, a wake-up `eventfd` and the upstream sockets.
+//!
+//! # Panic containment
+//!
+//! Each unit of work (one tun packet, one batch of replies from one resolver, one timeout sweep,
+//! one configuration swap) runs inside [`guard`], a `catch_unwind` that drops the panic and lets
+//! the loop continue. The closures are wrapped in `AssertUnwindSafe` because they borrow
+//! `&mut Forwarder` and `&mut` handler state. That is sound for these reasons:
+//! - `Forwarder` keeps its invariants under unwinding (see `upstream.rs`): an interrupted update
+//!   leaves at worst a stale `order` pair or an in-flight counter off by one, never an entry
+//!   that can neither be answered nor expire.
+//! - The handler's state (`DnsEngine`, `FilterConfig`) is only replaced wholesale by assignment,
+//!   never left half-written; the engine is read-only while deciding.
+//! - The event queue and the update mailbox are `Mutex`es: a panic while one is held poisons it,
+//!   and every lock site recovers the guard with `PoisonError::into_inner`, which is fine because
+//!   each critical section is a single `push`/`take`/`drain` that leaves the data consistent.
+//! - The outbox `out` holds complete packets only; it is flushed after every unit.
+//!
+//! Anything outside these units (poll, reading the tun, the eventfd) that panics unwinds out of
+//! the thread body, is caught in [`thread_main`] and turns the status into
+//! [`FilterStatus::Failed`]. The thread ends and drops the tun descriptor (closing it); the
+//! process keeps running.
+
+use std::io;
+use std::os::fd::OwnedFd;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll};
+use rustix::io::Errno;
+
+use super::config::validate_upstream;
+use super::events::{EventQueue, now_unix_ms};
+use super::upstream::Forwarder;
+use super::{Action, BlockEvent, FilterConfig, FilterStatus, Tuning, TunnelError, classify};
+use crate::dns::DnsEngine;
+
+/// Largest packet read from the tun (the IPv4/IPv6 length fields cannot describe more).
+const MAX_PACKET: usize = 65_536;
+/// Packets read from the tun per wake-up before the resolver sockets get their turn.
+const TUN_BATCH: usize = 64;
+/// Upper bound of one `poll` wait without pending queries. Waking up once in a while costs
+/// nothing measurable and bounds the damage of a lost wake-up.
+const IDLE_WAIT: Duration = Duration::from_mins(1);
+
+const RUNNING: u8 = 0;
+const STOPPED: u8 = 1;
+const FAILED: u8 = 2;
+
+type Update = (DnsEngine, FilterConfig);
+
+/// State shared between the filter thread and its [`FilterHandle`].
+pub(crate) struct Shared {
+    status: AtomicU8,
+    stop: AtomicBool,
+    /// Set (Release) after `update` holds a new value; the loop swaps it back (Acquire).
+    update_ready: AtomicBool,
+    update: Mutex<Option<Update>>,
+    pub(crate) events: Mutex<EventQueue>,
+    /// `eventfd` the loop polls; written to wake it for a stop or an update.
+    wake: OwnedFd,
+}
+
+impl Shared {
+    fn wake(&self) {
+        // A full counter (EAGAIN) still leaves the eventfd readable: the wake-up is not lost.
+        let _ = rustix::io::write(&self.wake, &1u64.to_ne_bytes());
+    }
+
+    pub(crate) fn push_event(&self, e: BlockEvent) {
+        self.events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(e);
+    }
+}
+
+/// What a loop does with packets and configuration updates; the rest of the loop is shared by
+/// the filter and the pass-through fallback.
+pub(crate) trait Handler: Send + 'static {
+    fn on_packet(&mut self, packet: &[u8], fwd: &mut Forwarder, out: &mut Vec<Vec<u8>>);
+    fn apply(&mut self, update: Update, fwd: &mut Forwarder);
+}
+
+/// Handle to a running filter (or pass-through) thread. Dropping it stops the thread, like
+/// [`FilterHandle::stop`].
+pub struct FilterHandle {
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for FilterHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FilterHandle")
+            .field("status", &self.status())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FilterHandle {
+    /// Swaps in a new engine and configuration without interrupting the tunnel. Every packet
+    /// read after this returns is decided with them; queries already at the resolver are
+    /// answered normally. An invalid upstream list is ignored (the previous one is kept) and
+    /// `cfg.block_mode` is not used here: the engine carries its own (see
+    /// [`load_engine`](super::load_engine)). On a pass-through handle this does nothing.
+    pub fn update(&self, engine: DnsEngine, cfg: FilterConfig) {
+        let previous = self
+            .shared
+            .update
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace((engine, cfg));
+        self.shared.update_ready.store(true, Ordering::Release);
+        self.shared.wake();
+        // An update the loop had not picked up yet is superseded; free it here, not under lock.
+        drop(previous);
+    }
+
+    /// Takes up to `max` block events, oldest first, and the number of events dropped because
+    /// the queue was full since the previous call.
+    pub fn drain_events(&self, max: usize) -> (Vec<BlockEvent>, u64) {
+        self.shared
+            .events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(max)
+    }
+
+    #[must_use]
+    pub fn status(&self) -> FilterStatus {
+        match self.shared.status.load(Ordering::Acquire) {
+            RUNNING => FilterStatus::Running,
+            STOPPED => FilterStatus::Stopped,
+            _ => FilterStatus::Failed,
+        }
+    }
+
+    /// Wakes the loop, waits for the thread to end and so closes the tun descriptor.
+    pub fn stop(self) {
+        drop(self);
+    }
+}
+
+impl Drop for FilterHandle {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        self.shared.wake();
+        if let Some(t) = self.thread.take() {
+            // The thread body catches every panic itself; a join error cannot carry anything
+            // actionable, and `stop` must not panic.
+            let _ = t.join();
+        }
+    }
+}
+
+/// Starts the filter thread on `tun` (its ownership passes to the thread, which closes it when
+/// it ends). Fails on an invalid configuration (see [`FilterConfig::validate`]) or when the
+/// descriptor, the wake-up `eventfd`, the random key or the thread cannot be set up.
+pub fn spawn_filter(
+    tun: OwnedFd,
+    engine: DnsEngine,
+    cfg: FilterConfig,
+) -> Result<FilterHandle, TunnelError> {
+    spawn_filter_tuned(tun, engine, cfg, Tuning::default())
+}
+
+/// [`spawn_filter`] with non-default limits, for tests.
+#[doc(hidden)]
+pub fn spawn_filter_tuned(
+    tun: OwnedFd,
+    engine: DnsEngine,
+    cfg: FilterConfig,
+    tuning: Tuning,
+) -> Result<FilterHandle, TunnelError> {
+    validate_upstream(&cfg.upstream, tuning.any_upstream_port)?;
+    let upstream = cfg.upstream.clone();
+    spawn(tun, &upstream, tuning, |shared| FilterLoop {
+        engine,
+        cfg,
+        shared,
+        any_port: tuning.any_upstream_port,
+    })
+}
+
+/// Sets up the descriptors and starts a loop thread running the handler built by `make`.
+pub(crate) fn spawn<H: Handler>(
+    tun: OwnedFd,
+    upstream: &[std::net::SocketAddr],
+    tuning: Tuning,
+    make: impl FnOnce(Arc<Shared>) -> H,
+) -> Result<FilterHandle, TunnelError> {
+    rustix::io::ioctl_fionbio(&tun, true).map_err(io::Error::from)?;
+    let wake =
+        eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).map_err(io::Error::from)?;
+    let fwd = Forwarder::new(upstream, &tuning)?;
+    let shared = Arc::new(Shared {
+        status: AtomicU8::new(RUNNING),
+        stop: AtomicBool::new(false),
+        update_ready: AtomicBool::new(false),
+        update: Mutex::new(None),
+        events: Mutex::new(EventQueue::new(tuning.event_capacity)),
+        wake,
+    });
+    let handler = make(Arc::clone(&shared));
+    let thread_shared = Arc::clone(&shared);
+    let thread = std::thread::Builder::new()
+        .name("korin-filter".into())
+        .spawn(move || thread_main(tun, thread_shared, handler, fwd))?;
+    Ok(FilterHandle {
+        shared,
+        thread: Some(thread),
+    })
+}
+
+/// Drops a panic payload; a payload whose destructor panics is leaked rather than unwound.
+fn drop_payload(payload: Box<dyn std::any::Any + Send>) {
+    if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        std::mem::forget(second);
+    }
+}
+
+/// Runs one unit of work; a panic inside it is dropped. See the module docs for why
+/// `AssertUnwindSafe` is sound here.
+fn guard(f: impl FnOnce()) {
+    if let Err(payload) = catch_unwind(AssertUnwindSafe(f)) {
+        drop_payload(payload);
+    }
+}
+
+fn thread_main<H: Handler>(tun: OwnedFd, shared: Arc<Shared>, handler: H, fwd: Forwarder) {
+    let result = catch_unwind(AssertUnwindSafe(|| run(tun, &shared, handler, fwd)));
+    let status = match result {
+        Ok(Ok(())) => STOPPED,
+        Ok(Err(_)) => FAILED,
+        Err(payload) => {
+            drop_payload(payload);
+            FAILED
+        }
+    };
+    shared.status.store(status, Ordering::Release);
+}
+
+/// Writes every reply in `out` to the tun. A reply the tun does not take (queue full, or any
+/// other write error) is dropped like a lost datagram; read errors are what end the loop.
+fn flush(tun: &OwnedFd, out: &mut Vec<Vec<u8>>) {
+    for packet in out.drain(..) {
+        if let Err(Errno::INTR) = rustix::io::write(tun, &packet) {
+            let _ = rustix::io::write(tun, &packet);
+        }
+    }
+}
+
+fn apply_update<H: Handler>(shared: &Shared, handler: &mut H, fwd: &mut Forwarder) {
+    if !shared.update_ready.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let update = shared
+        .update
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(update) = update {
+        guard(|| handler.apply(update, fwd));
+    }
+}
+
+fn run<H: Handler>(
+    tun: OwnedFd,
+    shared: &Shared,
+    mut handler: H,
+    mut fwd: Forwarder,
+) -> io::Result<()> {
+    let mut buf = vec![0u8; MAX_PACKET];
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut ready: Vec<(usize, PollFlags)> = Vec::new();
+    let hard = PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL;
+    loop {
+        if shared.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        guard(|| fwd.expire(Instant::now(), &mut out));
+        flush(&tun, &mut out);
+
+        let wait = fwd
+            .next_deadline()
+            .map_or(IDLE_WAIT, |d| d.saturating_duration_since(Instant::now()));
+        // Round up to whole milliseconds so the wake-up is not a hair before the deadline.
+        let wait = Duration::from_millis(
+            u64::try_from(wait.as_micros().div_ceil(1000)).unwrap_or(u64::MAX),
+        )
+        .min(IDLE_WAIT);
+        let timeout = Timespec::try_from(wait).ok();
+
+        let (wake_ev, tun_ev) = {
+            let mut fds = Vec::with_capacity(2 + 4);
+            fds.push(PollFd::new(&shared.wake, PollFlags::IN));
+            fds.push(PollFd::new(&tun, PollFlags::IN));
+            let mut slots = Vec::with_capacity(4);
+            for (slot, fd) in fwd.sockets() {
+                slots.push(slot);
+                fds.push(PollFd::from_borrowed_fd(fd, PollFlags::IN));
+            }
+            match poll(&mut fds, timeout.as_ref()) {
+                Ok(_) => {}
+                Err(Errno::INTR) => continue,
+                Err(e) => return Err(e.into()),
+            }
+            ready.clear();
+            ready.extend(
+                slots
+                    .iter()
+                    .zip(fds.iter().skip(2))
+                    .map(|(&slot, fd)| (slot, fd.revents())),
+            );
+            (
+                fds.first().map_or(PollFlags::empty(), PollFd::revents),
+                fds.get(1).map_or(PollFlags::empty(), PollFd::revents),
+            )
+        };
+
+        if !wake_ev.is_empty() {
+            if wake_ev.intersects(hard) {
+                return Err(io::Error::other("wake-up descriptor failed"));
+            }
+            let mut counter = [0u8; 8];
+            match rustix::io::read(&shared.wake, &mut counter) {
+                Ok(_) | Err(Errno::AGAIN | Errno::INTR) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if shared.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        apply_update(shared, &mut handler, &mut fwd);
+
+        // Drained: nothing left to read, so an error or hang-up flag is final (with data still
+        // queued it is read first; with `IN` but nothing readable it would otherwise spin).
+        let mut drained = !tun_ev.contains(PollFlags::IN);
+        if !drained {
+            for _ in 0..TUN_BATCH {
+                // Per packet, so a packet written after `update` returns sees the new lists.
+                apply_update(shared, &mut handler, &mut fwd);
+                match rustix::io::read(&tun, &mut buf) {
+                    Ok(n) => {
+                        let packet = buf.get(..n).unwrap_or_default();
+                        guard(|| handler.on_packet(packet, &mut fwd, &mut out));
+                        flush(&tun, &mut out);
+                    }
+                    Err(Errno::AGAIN) => {
+                        drained = true;
+                        break;
+                    }
+                    Err(Errno::INTR) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        if drained && tun_ev.intersects(hard) {
+            return Err(io::Error::other("tun descriptor closed or failed"));
+        }
+
+        for &(slot, ev) in &ready {
+            if !ev.is_empty() {
+                guard(|| fwd.on_readable(slot, &mut out));
+                flush(&tun, &mut out);
+            }
+        }
+    }
+}
+
+/// The filter: decides with the engine unless paused.
+struct FilterLoop {
+    engine: DnsEngine,
+    cfg: FilterConfig,
+    shared: Arc<Shared>,
+    any_port: bool,
+}
+
+impl Handler for FilterLoop {
+    fn on_packet(&mut self, packet: &[u8], fwd: &mut Forwarder, out: &mut Vec<Vec<u8>>) {
+        let engine = (!self.cfg.paused).then_some(&self.engine);
+        match classify(engine, &self.cfg.categories, packet) {
+            Action::Reply { packet, blocked } => {
+                if let Some(b) = blocked {
+                    self.shared.push_event(BlockEvent {
+                        unix_ms: now_unix_ms(),
+                        domain: b.domain,
+                        category: b.category,
+                        src: b.src,
+                        dst: b.dst,
+                    });
+                }
+                out.push(packet);
+            }
+            Action::Forward(q) => fwd.forward(q.reply_ctx(), q.dns(), Instant::now(), out),
+            Action::Drop => {}
+        }
+    }
+
+    fn apply(&mut self, (engine, mut cfg): Update, fwd: &mut Forwarder) {
+        if validate_upstream(&cfg.upstream, self.any_port).is_ok() {
+            if cfg.upstream != self.cfg.upstream {
+                fwd.set_upstreams(&cfg.upstream);
+            }
+        } else {
+            cfg.upstream = std::mem::take(&mut self.cfg.upstream);
+        }
+        self.engine = engine;
+        self.cfg = cfg;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guard_contains_a_panic() {
+        let mut after = false;
+        guard(|| panic!("hostile packet"));
+        guard(|| after = true);
+        assert!(after, "work after a caught panic still runs");
+    }
+
+    #[test]
+    fn guard_survives_a_payload_whose_drop_panics() {
+        struct Bomb;
+        impl Drop for Bomb {
+            fn drop(&mut self) {
+                panic!("payload drop");
+            }
+        }
+        guard(|| std::panic::panic_any(Bomb));
+    }
+}

@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: Apache-2.0
+//! DNS filter loop over a fake tun (`socketpair`, `SOCK_DGRAM`) and a fake resolver on 127.0.0.1.
+#![cfg(any(target_os = "linux", target_os = "android"))]
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use korin_core::dns::{BlockMode, Category, Decision, DnsEngine, Outcome};
+use korin_core::tunnel::{
+    BlockEvent, EVENT_CAPACITY, FilterHandle, FilterStatus, ListFile, MAX_LIST_BYTES, MAX_PENDING,
+    Tuning, TunnelError, UPSTREAM_TIMEOUT, load_engine, spawn_filter, spawn_filter_tuned,
+    spawn_passthrough, spawn_passthrough_tuned,
+};
+
+#[path = "support/tunnel.rs"]
+mod support;
+use support::*;
+
+/// Test tuning: production values, but the fake resolver listens on an ephemeral port, not 53.
+fn tuning() -> Tuning {
+    Tuning {
+        any_upstream_port: true,
+        ..Tuning::default()
+    }
+}
+
+fn start(
+    engine: korin_core::dns::DnsEngine,
+    cfg: korin_core::tunnel::FilterConfig,
+) -> (FilterHandle, std::os::unix::net::UnixDatagram) {
+    let (tun, peer) = tun_pair();
+    let h = spawn_filter_tuned(tun, engine, cfg, tuning()).expect("spawn filter");
+    (h, peer)
+}
+
+fn v4(a: [u8; 4], port: u16) -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::from(a)), port)
+}
+
+/// Fresh, empty directory under the system temp dir, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> TempDir {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "korin-tunnel-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).expect("temp dir");
+        TempDir(p)
+    }
+    fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let p = self.0.join(name);
+        std::fs::write(&p, bytes).expect("write list");
+        p
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn ads_list(dir: &TempDir, entries: &[&str]) -> ListFile {
+    ListFile {
+        category: Category::Ads,
+        path: dir.write("ads.kfl", &set(entries).to_bytes().expect("kfl")),
+    }
+}
+
+/// Category blocking `name` in `engine`, if any.
+fn category_of(engine: &DnsEngine, name: &str) -> Option<Category> {
+    match engine.decide_packet(&query_v4(name, TYPE_A, 1, CLIENT_PORT)) {
+        Outcome::Reply {
+            decision: Decision::Blocked(c),
+            ..
+        } => Some(c),
+        _ => None,
+    }
+}
+
+/// Asserts `r` is the fake resolver's answer to a query from the test client with `id`.
+fn assert_forwarded_answer(r: &Reply, id: u16) {
+    assert_eq!(r.id(), id, "original DNS ID restored");
+    assert_eq!(r.rcode(), 0);
+    assert_eq!(r.ancount(), 1);
+    assert_eq!(
+        r.tail(4),
+        &[1, 2, 3, 4],
+        "the upstream's answer is passed through"
+    );
+}
+
+#[test]
+fn blocked_query_answered_without_upstream() {
+    let cfg = config(dead_upstream());
+    let (h, peer) = start(engine(&["ads.example.com"], &[], &[]), cfg);
+    let sent = Instant::now();
+    peer.send(&query_v4("x.ads.example.com", TYPE_A, 0x4242, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    assert!(sent.elapsed() < PROMPT);
+    assert!(!r.v6);
+    assert_eq!(
+        (r.src.as_slice(), r.dst.as_slice()),
+        (&DNS_V4[..], &CLIENT_V4[..])
+    );
+    assert_eq!((r.src_port, r.dst_port), (53, CLIENT_PORT));
+    assert_eq!(r.id(), 0x4242);
+    assert_eq!(r.rcode(), 0);
+    assert_eq!(r.ancount(), 1);
+    assert_eq!(r.tail(4), &[0, 0, 0, 0], "blocked A answered with 0.0.0.0");
+
+    let (events, dropped) = h.drain_events(10);
+    assert_eq!(dropped, 0);
+    assert_eq!(events.len(), 1);
+    let e: &BlockEvent = &events[0];
+    assert_eq!(e.domain, "x.ads.example.com");
+    assert_eq!(e.category, Category::Ads);
+    assert_eq!(e.src, v4(CLIENT_V4, CLIENT_PORT));
+    assert_eq!(e.dst, v4(DNS_V4, 53));
+    assert!(e.unix_ms > 1_600_000_000_000, "wall-clock milliseconds");
+    assert_eq!(h.status(), FilterStatus::Running);
+    h.stop();
+}
+
+#[test]
+fn allowed_query_forwarded_and_wrapped() {
+    let fake = FakeDns::start(FakeMode::Answer);
+    let (h, peer) = start(engine(&["ads.example.com"], &[], &[]), config(fake.addr));
+    let q = query_v4("Good.Example.net", TYPE_A, 0x1111, 41000);
+    peer.send(&q).unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    assert_forwarded_answer(&r, 0x1111);
+    assert_eq!(
+        (r.src.as_slice(), r.dst.as_slice()),
+        (&DNS_V4[..], &CLIENT_V4[..])
+    );
+    assert_eq!((r.src_port, r.dst_port), (53, 41000));
+    // The resolver got the client's DNS payload, question untouched (only the ID may differ).
+    let seen = fake.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    let client_dns = &q[28..];
+    assert_eq!(&seen[0][2..], &client_dns[2..]);
+    // The question name keeps its original case in the reply.
+    assert_eq!(&r.dns[12..12 + client_dns.len() - 12], &client_dns[12..]);
+    assert_eq!(
+        h.drain_events(10),
+        (vec![], 0),
+        "allowed queries make no events"
+    );
+    h.stop();
+}
+
+#[test]
+fn timeout_yields_servfail() {
+    assert_eq!(UPSTREAM_TIMEOUT, Duration::from_secs(3));
+    let fake = FakeDns::start(FakeMode::Silent);
+    let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+    let sent = Instant::now();
+    peer.send(&query_v4("slow.example.net", TYPE_A, 7, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, Duration::from_secs(6));
+    let waited = sent.elapsed();
+    assert_eq!(r.id(), 7);
+    assert_eq!(r.rcode(), 2, "SERVFAIL");
+    assert!(
+        waited >= Duration::from_millis(2900) && waited <= Duration::from_millis(3500),
+        "SERVFAIL after the 3 s timeout, got {waited:?}"
+    );
+    assert!(wait_until(PROMPT, || fake.count.load(Ordering::Acquire) == 1));
+    h.stop();
+}
+
+#[test]
+fn pending_table_full_evicts_oldest_with_servfail() {
+    assert_eq!(MAX_PENDING, 512);
+    let fake = FakeDns::start(FakeMode::Silent);
+    let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+    let sent = Instant::now();
+    for id in 1..=MAX_PENDING as u16 + 1 {
+        peer.send(&query_v4(
+            &format!("q{id}.example.net"),
+            TYPE_A,
+            id,
+            CLIENT_PORT,
+        ))
+        .unwrap();
+    }
+    // The 513th query evicts the oldest, answered SERVFAIL long before its 3 s timeout.
+    let r = recv_reply(&peer, PROMPT);
+    assert!(sent.elapsed() < Duration::from_millis(2500));
+    assert_eq!(r.id(), 1, "the oldest pending query is evicted");
+    assert_eq!(r.rcode(), 2);
+    assert!(
+        recv(&peer, Duration::from_millis(300)).is_none(),
+        "only one eviction"
+    );
+    // Not `== 513`: a burst of 513 datagrams can overflow the fake resolver's receive buffer
+    // when the machine is busy, which says nothing about the filter.
+    assert!(wait_until(PROMPT, || fake.count.load(Ordering::Acquire) > 0));
+    h.stop();
+}
+
+#[test]
+fn upstream_socket_error_is_recreated() {
+    let fake = FakeDns::start(FakeMode::Answer);
+    let addr = fake.addr;
+    let (h, peer) = start(engine(&[], &[], &[]), config(addr));
+    peer.send(&query_v4("a.example.net", TYPE_A, 1, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 1);
+
+    // Resolver gone: the kernel reports the ICMP port unreachable as a socket error, and the
+    // pending query is failed at once instead of waiting for the timeout.
+    fake.shutdown();
+    let sent = Instant::now();
+    peer.send(&query_v4("b.example.net", TYPE_A, 2, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, Duration::from_secs(5));
+    assert_eq!((r.id(), r.rcode()), (2, 2));
+    assert!(
+        sent.elapsed() < Duration::from_millis(2500),
+        "socket error answered before the timeout: {:?}",
+        sent.elapsed()
+    );
+
+    // Resolver back on the same port: forwarding works again on a fresh socket.
+    let fake = FakeDns::bind(addr, FakeMode::Answer);
+    peer.send(&query_v4("c.example.net", TYPE_A, 3, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 3);
+    assert_eq!(h.status(), FilterStatus::Running);
+    h.stop();
+    drop(fake);
+}
+
+#[test]
+fn disabled_category_is_forwarded() {
+    let dir = TempDir::new("disabled");
+    let fake = FakeDns::start(FakeMode::Answer);
+    let mut cfg = config(fake.addr);
+    cfg.categories.ads = false;
+    let lists = [ads_list(&dir, &["ads.example.com"])];
+    let engine = load_engine(&lists, vec![], &cfg).expect("load engine");
+    let (h, peer) = start(engine, cfg);
+    peer.send(&query_v4("ads.example.com", TYPE_A, 9, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 9);
+    assert_eq!(h.drain_events(10), (vec![], 0));
+    h.stop();
+}
+
+#[test]
+fn allowlist_overrides_block() {
+    let dir = TempDir::new("allow");
+    let fake = FakeDns::start(FakeMode::Answer);
+    let cfg = config(fake.addr);
+    let lists = [ads_list(&dir, &["ads.example.com"])];
+    let engine = load_engine(&lists, vec!["ads.example.com".into()], &cfg).expect("load engine");
+    let (h, peer) = start(engine, cfg);
+    peer.send(&query_v4("ads.example.com", TYPE_A, 10, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 10);
+    assert_eq!(h.drain_events(10), (vec![], 0));
+    h.stop();
+}
+
+#[test]
+fn paused_forwards_everything_without_events() {
+    let fake = FakeDns::start(FakeMode::Answer);
+    let mut cfg = config(fake.addr);
+    cfg.paused = true;
+    let (h, peer) = start(engine(&["ads.example.com"], &["evil.example"], &[]), cfg);
+    peer.send(&query_v4("ads.example.com", TYPE_A, 11, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 11);
+    peer.send(&query_v4("c2.evil.example", TYPE_A, 12, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 12);
+    assert_eq!(h.drain_events(10), (vec![], 0));
+
+    // Resuming is a config update: blocking applies again.
+    let mut cfg = config(fake.addr);
+    cfg.paused = false;
+    h.update(engine(&["ads.example.com"], &[], &[]), cfg);
+    peer.send(&query_v4("ads.example.com", TYPE_A, 13, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    assert_eq!((r.id(), r.tail(4)), (13, &[0u8, 0, 0, 0][..]));
+    h.stop();
+}
+
+#[test]
+fn update_swaps_lists_without_dropping_inflight() {
+    let fake = FakeDns::start(FakeMode::Delay(Duration::from_millis(600)));
+    let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+    peer.send(&query_v4("slow.example.net", TYPE_A, 21, CLIENT_PORT))
+        .unwrap();
+    assert!(wait_until(PROMPT, || fake.count.load(Ordering::Acquire) == 1));
+
+    // Hot reload while the first query is still at the resolver.
+    h.update(engine(&["new.example.com"], &[], &[]), config(fake.addr));
+    let sent = Instant::now();
+    peer.send(&query_v4("new.example.com", TYPE_A, 22, CLIENT_PORT))
+        .unwrap();
+    let blocked = recv_reply(&peer, PROMPT);
+    assert_eq!(blocked.id(), 22, "the new lists apply to the next packet");
+    assert_eq!(blocked.tail(4), &[0, 0, 0, 0]);
+    assert!(
+        sent.elapsed() < Duration::from_millis(500),
+        "no wait behind the slow query"
+    );
+
+    let slow = recv_reply(&peer, PROMPT);
+    assert_forwarded_answer(&slow, 21);
+    let (events, _) = h.drain_events(10);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].domain, "new.example.com");
+    assert_eq!(h.status(), FilterStatus::Running);
+    h.stop();
+}
+
+#[test]
+fn event_queue_overflow_counts_dropped() {
+    assert_eq!(EVENT_CAPACITY, 1024);
+    let (h, peer) = start(
+        engine(&["ads.example.com"], &[], &[]),
+        config(dead_upstream()),
+    );
+    let total = EVENT_CAPACITY + 76;
+    // Batches of 100, each fully answered before the next, so the peer's buffer never overflows.
+    for batch in (0..total).collect::<Vec<_>>().chunks(100) {
+        for &i in batch {
+            peer.send(&query_v4(
+                &format!("q{i}.ads.example.com"),
+                TYPE_A,
+                i as u16,
+                CLIENT_PORT,
+            ))
+            .unwrap();
+        }
+        for _ in batch {
+            recv_reply(&peer, PROMPT);
+        }
+    }
+    let (first, dropped) = h.drain_events(10);
+    assert_eq!(
+        dropped, 76,
+        "the oldest events beyond the capacity are counted"
+    );
+    assert_eq!(first.len(), 10);
+    assert_eq!(
+        first[0].domain, "q76.ads.example.com",
+        "the oldest are the ones dropped"
+    );
+    let (rest, dropped) = h.drain_events(usize::MAX);
+    assert_eq!(dropped, 0, "the counter resets on each drain");
+    assert_eq!(rest.len(), EVENT_CAPACITY - 10);
+    assert_eq!(
+        rest.last().unwrap().domain,
+        format!("q{}.ads.example.com", total - 1)
+    );
+    assert_eq!(h.drain_events(10), (vec![], 0));
+    h.stop();
+}
+
+#[test]
+fn stop_closes_tun_and_joins() {
+    let (h, peer) = start(engine(&[], &[], &[]), config(dead_upstream()));
+    assert_eq!(h.status(), FilterStatus::Running);
+    let t = Instant::now();
+    h.stop();
+    assert!(
+        t.elapsed() < PROMPT,
+        "stop wakes the loop and joins promptly"
+    );
+    // The filter's end of the pair is closed: sending to it fails.
+    let err = peer
+        .send(&query_v4("a.example.net", TYPE_A, 1, CLIENT_PORT))
+        .expect_err("tun closed");
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
+}
+
+#[test]
+fn passthrough_forwards_without_engine() {
+    let fake = FakeDns::start(FakeMode::Answer);
+    let (tun, peer) = tun_pair();
+    let h = spawn_passthrough_tuned(tun, vec![fake.addr], tuning()).expect("spawn passthrough");
+    peer.send(&query_v4("ads.example.com", TYPE_A, 31, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 31);
+    peer.send(&query_v6("ads.example.com", TYPE_A, 32, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    assert!(r.v6);
+    assert_forwarded_answer(&r, 32);
+    assert_eq!(h.drain_events(10), (vec![], 0));
+    assert_eq!(h.status(), FilterStatus::Running);
+    h.stop();
+}
+
+#[test]
+fn ipv6_query_blocked_with_unspecified() {
+    let (h, peer) = start(engine(&[], &["evil.example"], &[]), config(dead_upstream()));
+    peer.send(&query_v6("c2.evil.example", TYPE_AAAA, 0x6666, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    assert!(r.v6);
+    assert_eq!(
+        (&r.src, &r.dst),
+        (&dns_v6().to_vec(), &client_v6().to_vec())
+    );
+    assert_eq!((r.src_port, r.dst_port), (53, CLIENT_PORT));
+    assert_eq!(r.id(), 0x6666);
+    assert_eq!(r.ancount(), 1);
+    assert_eq!(r.tail(16), &[0u8; 16], "blocked AAAA answered with ::");
+    let (events, _) = h.drain_events(10);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].category, Category::Malware);
+    assert_eq!(
+        events[0].src,
+        SocketAddr::new(IpAddr::V6(Ipv6Addr::from(client_v6())), CLIENT_PORT)
+    );
+    assert_eq!(
+        events[0].dst,
+        SocketAddr::new(IpAddr::V6(Ipv6Addr::from(dns_v6())), 53)
+    );
+    h.stop();
+}
+
+// --- Configuration and list loading ---------------------------------------------------------
+
+#[test]
+fn spawn_rejects_invalid_upstream() {
+    let ok: SocketAddr = "9.9.9.9:53".parse().unwrap();
+    let cases: [Vec<SocketAddr>; 4] = [
+        vec![],
+        vec![ok; 5],
+        vec!["9.9.9.9:5353".parse().unwrap()],
+        vec!["0.0.0.0:53".parse().unwrap()],
+    ];
+    for upstream in cases {
+        let mut cfg = config(ok);
+        cfg.upstream = upstream.clone();
+        let (tun, _peer) = tun_pair();
+        assert!(
+            matches!(
+                spawn_filter(tun, engine(&[], &[], &[]), cfg),
+                Err(TunnelError::InvalidConfig(_))
+            ),
+            "{upstream:?}"
+        );
+        let (tun, _peer) = tun_pair();
+        assert!(
+            matches!(
+                spawn_passthrough(tun, upstream.clone()),
+                Err(TunnelError::InvalidConfig(_))
+            ),
+            "{upstream:?}"
+        );
+    }
+    // Up to four resolvers on port 53, IPv4 and IPv6, are accepted.
+    let mut cfg = config(ok);
+    cfg.upstream = vec![ok, "[2620:fe::fe]:53".parse().unwrap(), ok, ok];
+    let (tun, _peer) = tun_pair();
+    spawn_filter(tun, engine(&[], &[], &[]), cfg)
+        .expect("valid config")
+        .stop();
+}
+
+#[test]
+fn load_engine_blocks_enabled_categories() {
+    let dir = TempDir::new("load");
+    let cfg = config(dead_upstream());
+    let lists = [
+        ads_list(&dir, &["ads.example.com"]),
+        ListFile {
+            category: Category::Phishing,
+            path: dir.write("phishing.kfl", &set(&["phish.example"]).to_bytes().unwrap()),
+        },
+    ];
+    let engine = load_engine(&lists, vec![], &cfg).expect("load");
+    assert_eq!(
+        category_of(&engine, "x.ads.example.com"),
+        Some(Category::Ads)
+    );
+    assert_eq!(
+        category_of(&engine, "login.phish.example"),
+        Some(Category::Phishing)
+    );
+    assert_eq!(category_of(&engine, "example.org"), None);
+}
+
+#[test]
+fn load_engine_rejects_oversized_invalid_or_duplicate_lists() {
+    assert_eq!(MAX_LIST_BYTES, 64 * 1024 * 1024);
+    let dir = TempDir::new("reject");
+    let cfg = config(dead_upstream());
+
+    let big = dir.0.join("big.kfl");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(MAX_LIST_BYTES + 1)
+        .unwrap();
+    let r = load_engine(
+        &[ListFile {
+            category: Category::Ads,
+            path: big,
+        }],
+        vec![],
+        &cfg,
+    );
+    assert!(matches!(r, Err(TunnelError::ListTooLarge { .. })), "{r:?}");
+
+    let bad = dir.write("bad.kfl", b"KFL2 but not really");
+    let r = load_engine(
+        &[ListFile {
+            category: Category::Ads,
+            path: bad,
+        }],
+        vec![],
+        &cfg,
+    );
+    assert!(matches!(r, Err(TunnelError::InvalidList { .. })), "{r:?}");
+
+    let missing = dir.0.join("missing.kfl");
+    let r = load_engine(
+        &[ListFile {
+            category: Category::Ads,
+            path: missing,
+        }],
+        vec![],
+        &cfg,
+    );
+    assert!(matches!(r, Err(TunnelError::ListIo { .. })), "{r:?}");
+
+    let a = ads_list(&dir, &["a.example"]);
+    let r = load_engine(&[a.clone(), a], vec![], &cfg);
+    assert!(
+        matches!(r, Err(TunnelError::DuplicateList(Category::Ads))),
+        "{r:?}"
+    );
+
+    // A disabled category is not even read: a broken file for it does not matter.
+    let mut cfg = cfg;
+    cfg.categories.ads = false;
+    let bad = dir.write("bad2.kfl", b"junk");
+    let engine = load_engine(
+        &[ListFile {
+            category: Category::Ads,
+            path: bad,
+        }],
+        vec![],
+        &cfg,
+    )
+    .expect("disabled category skipped");
+    assert_eq!(category_of(&engine, "ads.example.com"), None);
+}
+
+#[test]
+fn block_mode_nxdomain_is_honoured() {
+    let mut cfg = config(dead_upstream());
+    cfg.block_mode = BlockMode::NxDomain;
+    let dir = TempDir::new("nx");
+    let lists = [ads_list(&dir, &["ads.example.com"])];
+    let engine = load_engine(&lists, vec![], &cfg).expect("load");
+    let (h, peer) = start(engine, cfg);
+    peer.send(&query_v4("ads.example.com", TYPE_A, 41, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    assert_eq!((r.id(), r.rcode(), r.ancount()), (41, 3, 0));
+    h.stop();
+}

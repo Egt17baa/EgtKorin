@@ -371,6 +371,7 @@ dependencies = [
  "getrandom",
  "hex",
  "proptest",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

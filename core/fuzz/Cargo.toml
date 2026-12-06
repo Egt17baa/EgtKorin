@@ -93,3 +93,10 @@ path = "fuzz_targets/jni_check_list_file.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tunnel_packet"
+path = "fuzz_targets/tunnel_packet.rs"
+test = false
+doc = false
+bench = false

@@ -8,7 +8,19 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
-ALLOWED = {"MIT", "Apache-2.0", "MIT OR Apache-2.0", "Apache-2.0 OR MIT"}
+# Licences a direct dependency may be used under.
+USABLE = {"MIT", "Apache-2.0"}
+
+
+def allowed(lic: str) -> bool:
+    """True for an SPDX expression that is MIT, Apache-2.0, or a pure disjunction (`A OR B ...`)
+    offering one of them, so the dependency can be used under MIT or Apache-2.0 alone (e.g.
+    rustix: `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`). Conjunctions and
+    parentheses are rejected."""
+    if "(" in lic or ")" in lic or " AND " in f" {lic} ":
+        return False
+    options = [o.strip() for o in lic.split(" OR ")]
+    return all(options) and any(o in USABLE for o in options)
 
 
 def main() -> int:
@@ -34,7 +46,7 @@ def main() -> int:
     bad = []
     for p in direct.values():
         lic = (p.get("license") or "").strip()
-        if lic not in ALLOWED:
+        if not allowed(lic):
             bad.append((p["name"], lic or "<none>"))
     if bad:
         for name, lic in sorted(bad):
