@@ -1,12 +1,13 @@
 # Claves de firma de EgtKorin (listas y APK)
 
 Guía para la persona propietaria del proyecto (Egt17baa). Hay **dos claves independientes** y no deben
-mezclarse nunca:
+mezclarse nunca (más una tercera, solo para la APK de prueba, apartado 3):
 
 | Clave | Para qué sirve | Dónde vive | Si se pierde |
 |---|---|---|---|
 | **Clave de las listas** (Ed25519) | Firma `manifest.json` de la release `lists-current`; la app solo acepta listas con esa firma | Secreto `LISTS_SIGNING_KEY` del entorno de GitHub `lists` (solo rama `main`) + 2 copias fuera de línea | Se genera otra y se publica una app nueva que la acepte |
 | **Clave de la APK** (keystore PKCS12) | Firma la APK; Android solo deja actualizar una app firmada con la misma clave | Cuatro secretos `APK_*` del entorno de GitHub `release` (solo etiquetas `v*`) + 2 copias fuera de línea | **No se puede actualizar la app**: los usuarios tendrían que desinstalar y reinstalar |
+| **Clave de prueba** (keystore PKCS12) | Firma la APK «EgtKorin (prueba)» que se compila en cada `push` a `main`, para instalar una encima de otra | Clavero + cuatro secretos `PRUEBA_*` del entorno de GitHub `prueba` (solo rama `main`) | Se genera otra; la app de prueba se desinstala y se instala de nuevo (se pierden sus ajustes) |
 
 Reglas comunes:
 
@@ -368,7 +369,81 @@ La relación con F-Droid (firma propia de F-Droid o compilación reproducible co
 persona propietaria) queda para el Plan 3. Hasta entonces, esta clave solo firma las APK que
 publique el propio proyecto.
 
-## 3. Lista de comprobación de la persona propietaria
+## 3. Clave de la APK de prueba
+
+La variante «prueba» (`io.github.egt17baa.egtkorin.prueba`, nombre visible «EgtKorin (prueba)») es la
+compilación de publicación (R8, no depurable) con otro identificador: se instala **junto a** la app
+publicada y nunca puede sustituirla. Cómo descargarla e instalarla: [docs/android.md](android.md#apk-de-prueba).
+
+Android solo deja instalar una APK encima de otra si ambas llevan la misma firma. Por eso, en cada `push` a
+`main`, el job `prueba-sign-main` de [`android.yml`](../.github/workflows/android.yml) la firma con una
+**clave de prueba fija**. En las ramas y en las PR se firma con una clave desechable creada en el propio job
+(no referencia ningún secreto): esas APK se instalan, pero para cambiar entre ellas o volver a la de `main`
+hay que desinstalar la app de prueba.
+
+Esta clave es **distinta** de la de publicación (apartado 2) y no protege ninguna versión publicada: solo
+decide qué APK de prueba se instala encima de cuál. Aun así se trata como un secreto: quien la tuviera podría
+firmar una APK que su móvil aceptaría como actualización de «EgtKorin (prueba)». El job comprueba que la APK
+de prueba **no** está firmada con la clave de publicación; si lo estuviera, falla.
+
+### 3.1 Generar el keystore
+
+En un equipo de confianza (véanse las reglas comunes), con `keytool` del JDK. Sin nombre real en el
+certificado: se usa el seudónimo.
+
+```
+keytool -genkeypair -keystore egtkorin-prueba.p12 -storetype PKCS12 \
+  -keyalg RSA -keysize 4096 -validity 10000 -alias egtkorin-prueba \
+  -dname "CN=Egt17baa"
+```
+
+`keytool` pide la contraseña del keystore: genere una nueva, larga y aleatoria, en Clavero (no reutilice la
+de publicación). En PKCS12 la contraseña de la clave es la misma que la del almacén.
+
+### 3.2 Guardar en Clavero
+
+Guarde en Clavero una entrada «EgtKorin – clave de prueba de la APK» con el fichero `egtkorin-prueba.p12`
+adjunto, la contraseña y el alias (`egtkorin-prueba`). Basta con esa copia: si se pierde, se genera otra
+(apartado 3.5).
+
+### 3.3 Entorno `prueba` y secretos
+
+1. Repositorio → **Settings → Environments → New environment**, nombre `prueba`. En *Deployment branches
+   and tags* elija *Selected branches and tags* y añada solo la rama `main`. Sin revisores obligatorios (si
+   no, cada `push` a `main` esperaría una aprobación).
+2. Cree los cuatro secretos **por la entrada estándar**, nunca como argumento (`--body`), para que no queden
+   en el historial de la terminal. Con la CLI `gh` autenticada:
+
+```
+base64 -w0 egtkorin-prueba.p12 | gh secret set PRUEBA_KEYSTORE --env prueba
+gh secret set PRUEBA_KEYSTORE_PASSWORD --env prueba   # gh pide el valor: pegue la contraseña desde Clavero
+gh secret set PRUEBA_KEY_PASSWORD --env prueba        # la misma contraseña (PKCS12)
+printf 'egtkorin-prueba' | gh secret set PRUEBA_KEY_ALIAS --env prueba
+```
+
+   (macOS: `base64 -i egtkorin-prueba.p12 | gh secret set ...`. PowerShell:
+   `[Convert]::ToBase64String([IO.File]::ReadAllBytes("egtkorin-prueba.p12")) | gh secret set PRUEBA_KEYSTORE --env prueba`.)
+3. Borre `egtkorin-prueba.p12` del equipo (la copia está en Clavero).
+
+El job `prueba-sign-main` (único que referencia `PRUEBA_*`, solo en `push` a `main`) escribe el keystore
+desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner` (v2 y v3) pasando las contraseñas por
+variables de entorno, y lo borra en un paso que se ejecuta siempre. Si falta alguno de los cuatro secretos,
+avisa (`::warning::`), no sube APK firmada y **no** hace fallar la CI.
+
+### 3.4 Rotación
+
+Cuando quiera cambiarla (o si sospecha que se ha filtrado): genere otra (3.1), sustituya la entrada de
+Clavero (3.2) y los cuatro secretos (3.3, `gh secret set` sobrescribe). La siguiente APK de `main` lleva la
+firma nueva: Android no la instala encima de la anterior, así que desinstale «EgtKorin (prueba)» (se pierden
+sus ajustes, excepciones y registro; la app publicada no se toca) e instale la nueva. No hace falta lineage
+(`apksigner rotate`) para la variante de prueba.
+
+### 3.5 Si se pierde
+
+No hay nada que recuperar: genere otra clave y siga 3.4. La única consecuencia es desinstalar la app de
+prueba una vez.
+
+## 4. Lista de comprobación de la persona propietaria
 
 Acciones que solo usted puede hacer:
 
@@ -384,3 +459,5 @@ Acciones que solo usted puede hacer:
       actualización de todas las listas (1.6). Si una ejecución remite a «Recuperación», ver 1.11.
 - [ ] Generar el keystore de la APK (2.1), crear el entorno `release` con los cuatro secretos `APK_*` (2.2), dos copias
       cifradas fuera de línea, y publicar la huella en el README (2.3).
+- [ ] Generar la clave de prueba (3.1), guardarla en Clavero (3.2) y crear el entorno `prueba` (solo `main`)
+      con los cuatro secretos `PRUEBA_*` (3.3).

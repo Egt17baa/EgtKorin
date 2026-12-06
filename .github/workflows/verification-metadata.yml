@@ -71,12 +71,14 @@ jobs:
         run: |
           if [ -e "$HOME/.gradle/caches" ]; then echo "::error::~/.gradle/caches exists; the run would not be clean"; exit 1; fi
       # Every task of android.yml's build job (build, unit tests with the
-      # Robolectric runtime, lint, detekt, ktlint, licensee, androidTest).
+      # Robolectric runtime, lint, detekt, ktlint, licensee, androidTest) and
+      # the prueba APK of its prueba job.
       - name: regenerate verification metadata
         run: |
           cd android
           ./gradlew --no-daemon --write-verification-metadata sha256 :app:assembleDebug :app:assembleRelease \
-            :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee :app:assembleDebugAndroidTest
+            :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee :app:assembleDebugAndroidTest \
+            :app:assemblePrueba
       - name: upload regenerated metadata
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

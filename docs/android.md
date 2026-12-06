@@ -243,6 +243,37 @@ job) y que la comprobación de publicación la **rechace**; **verify-signed-dry-
 Verificar una APK descargada: `sha256sum -c EgtKorin-X.Y.Z.apk.sha256` y
 `apksigner verify --print-certs EgtKorin-X.Y.Z.apk` (la huella debe ser la del README).
 
+## APK de prueba
+
+Cada ejecución de la CI produce una APK instalable **«EgtKorin (prueba)»**: el tipo de compilación `prueba`
+de `app/build.gradle.kts` (`initWith(release)`: R8 con las mismas reglas `-keep` de JNI, no depurable),
+con identificador `io.github.egt17baa.egtkorin.prueba` y su propio nombre visible
+(`app/src/prueba/res/values*/strings.xml`). Se instala **junto a** la app publicada, nunca encima, y no
+lleva ninguna clave ni vía de carga de listas de prueba: usa la misma instantánea verificada que la de
+publicación. Compilarla en local: `./gradlew :app:assemblePrueba` (APK sin firmar en
+`app/build/outputs/apk/prueba/`).
+
+- **En `main`** se firma con la clave de prueba fija ([docs/claves.md](claves.md#3-clave-de-la-apk-de-prueba)):
+  cada APK nueva se instala encima de la anterior y conserva ajustes, excepciones y registro. Su
+  `versionCode` es el número de ejecución del flujo (crece siempre) y su `versionName`,
+  `0.0.0-prueba.<commit>`.
+- **En ramas y PR** se firma con una clave desechable creada en el job: se instala, pero para pasar de una
+  a otra (o volver a la de `main`) hay que desinstalar antes «EgtKorin (prueba)».
+
+Descargar e instalar desde el móvil:
+
+1. Con la sesión de GitHub iniciada en el navegador del móvil (los artefactos no se pueden descargar sin
+   sesión), abra **Actions → android**, la ejecución del commit que quiera (en `main`, para conservar los
+   datos) y, en *Artifacts*, **`egtkorin-prueba-<commit>.apk`** (los 12 primeros caracteres del commit).
+   Se descarga la APK directamente, sin zip. Se conserva **30 días**.
+2. Ábrala desde *Descargas*. La primera vez Android pide permitir que el navegador instale aplicaciones
+   desconocidas (*Ajustes → Aplicaciones → acceso especial → Instalar aplicaciones desconocidas*).
+3. Si Android dice que la app no es compatible con la instalada o que hay un conflicto de paquete, es que
+   la instalada lleva otra firma (una APK de rama, o una clave de prueba rotada): desinstale «EgtKorin
+   (prueba)» e instale de nuevo.
+
+Si en `main` falta alguno de los secretos `PRUEBA_*`, el job avisa en la ejecución y no sube APK firmada.
+
 ## CI (`.github/workflows/android.yml`)
 
 En cada `push` y `pull_request`. Solo el job auxiliar **gradle dependency cache** descarga dependencias de
@@ -276,10 +307,29 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
   los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la
   revisión de la imagen (`ro.build.fingerprint`) se registra en el log de cada ejecución.
+- **prueba APK** («APK de prueba», arriba; no es un check obligatorio): mismo entorno que `build`; compila
+  `:app:assemblePrueba` sin firmar y comprueba con `aapt2 dump badging` el paquete
+  `io.github.egt17baa.egtkorin.prueba`, que no hay `application-debuggable` y que el nombre es «EgtKorin
+  (prueba)» en todas las etiquetas (`application-label` y `application-label-es` obligatorias). Sube la APK
+  sin firmar como artefacto de un día para los jobs de firma, que usan solo el JDK del runner y el zip de
+  build-tools fijado (`scripts/build-tools.sh`):
+  - **prueba APK signing (test key, main)** (`prueba-sign-main`): solo en `push` a `main`, con
+    `environment: prueba`; el **único** job que referencia los secretos `PRUEBA_*`. Comprueba antes que los
+    cuatro existen (sin leer su valor); si falta alguno, `::warning::` y termina sin subir nada y sin fallar.
+    Keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, contraseñas por variables de entorno, borrado en
+    un paso `if: always()`.
+  - **prueba APK signing (throwaway key)** (`prueba-sign-throwaway`): en todo lo demás (ramas, PR); clave EC
+    P-256 creada con `keytool` en el job y borrada; no referencia ningún secreto.
+
+  Ambos firman con `apksigner` (v2 + v3, sin v1) y comprueban con `scripts/check_apk_cert.py` que la APK lleva
+  un único firmante con el certificado de esa clave y que la comprobación de publicación la **rechaza** (la
+  clave de prueba nunca es la de publicación), la alineación de 16 KB (`zipalign -c -P 16`) y
+  `apksigner verify --print-certs`. Suben `egtkorin-prueba-<12 primeros caracteres del commit>.apk` con
+  `archive: false` (la APK tal cual) y `retention-days: 30`.
 
 ### Caché de dependencias en CI
 
-Los jobs `build`, `reproducible` y los tres `emulator` no descargan nada de Maven Central, Google Maven ni el
+Los jobs `build`, `reproducible`, los tres `emulator` y `prueba` no descargan nada de Maven Central, Google Maven ni el
 Plugin Portal: restauran el directorio de Gradle (`~/.gradle/caches` y `~/.gradle/wrapper`) con
 `actions/cache/restore` y `fail-on-cache-miss: true`, comprueban con
 `./gradlew --offline :app:syncRobolectricRuntime help` que los plugins (licensee incluido) y los jar
@@ -317,7 +367,7 @@ Acciones de terceros, todas fijadas a un commit (herramientas de CI: no se enlaz
 | `actions/setup-java` | v6.3.0 | `d1374f8ac74474200d16ef8ecee22c7ae7a51880` | MIT |
 | `actions/cache` | v6.1.0 | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | MIT |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | MIT |
-| `actions/download-artifact` (solo `release.yml`) | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | MIT |
+| `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | MIT |
 | `gradle/actions/wrapper-validation` | v6.4.1 | `8da46b539cd8fe6ab27ca75128919a18d757604c` | MIT |
 | `reactivecircus/android-emulator-runner` | v2.38.0 | `a421e43855164a8197daf9d8d40fe71c6996bb0d` | Apache-2.0 |
 

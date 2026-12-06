@@ -71,6 +71,14 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // Installable test build: the release build (same R8 and JNI keep rules, not debuggable) under its own
+        // application id and name ("EgtKorin (prueba)", src/prueba/res), so it can never replace the published
+        // app. Unsigned here like release; android.yml signs it (fixed test key on main, throwaway key elsewhere).
+        create("prueba") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".prueba"
+            matchingFallbacks += "release"
+        }
     }
 
     buildFeatures {
