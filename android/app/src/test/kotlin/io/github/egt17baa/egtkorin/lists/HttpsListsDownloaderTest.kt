@@ -76,6 +76,25 @@ class HttpsListsDownloaderTest {
     }
 
     @Test
+    fun a_server_that_drips_slowly_hits_the_per_file_deadline() {
+        server.on("/lists-current/slow.kfl") { exchange ->
+            exchange.sendResponseHeaders(200, 0) // chunked: no length announced
+            repeat(DRIP_BYTES) {
+                exchange.responseBody.write('x'.code)
+                exchange.responseBody.flush()
+                Thread.sleep(DRIP_PAUSE_MS) // well inside the 60 s read timeout, so only the deadline stops it
+            }
+        }
+        val started = System.nanoTime()
+        val e =
+            assertThrows(IOException::class.java) {
+                server.downloader(deadlineMs = 300).download("slow.kfl", 1000, ByteArrayOutputStream())
+            }
+        assertFalse(e is TooLargeException)
+        assertTrue((System.nanoTime() - started) / 1_000_000 < DRIP_BYTES * DRIP_PAUSE_MS)
+    }
+
+    @Test
     fun names_with_paths_are_refused() {
         for (name in listOf("../x", "a/b", ".hidden", "")) {
             assertThrows(name, IllegalArgumentException::class.java) {
@@ -83,5 +102,10 @@ class HttpsListsDownloaderTest {
             }
         }
         assertTrue(server.requests.isEmpty())
+    }
+
+    private companion object {
+        const val DRIP_BYTES = 40
+        const val DRIP_PAUSE_MS = 50L
     }
 }

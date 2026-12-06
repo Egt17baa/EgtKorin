@@ -67,13 +67,17 @@ class FileListsStoreTest {
     }
 
     @Test
-    fun commit_deletes_the_previous_generation() {
+    fun commit_keeps_the_previous_generation_until_the_next_stage_dir() {
         store.commit(staged(ads), 100)
-        val old = checkNotNull(store.active()).files.getValue("ads").parentFile
+        val old = checkNotNull(store.active()).files.getValue("ads")
         store.commit(staged(hashes), 200)
-        assertFalse(old.exists())
         assertEquals(setOf("hashes"), checkNotNull(store.active()).files.keys)
+        // Whoever still reads the old generation keeps it until the next update run starts.
+        assertArrayEquals(ads.bytes, old.readBytes())
         assertEquals(listOf("active"), root.list().orEmpty().filterNot { it.startsWith("gen-") })
+        store.stageDir()
+        assertFalse(old.parentFile.exists())
+        assertEquals(1, root.list().orEmpty().count { it.startsWith("gen-") })
     }
 
     @Test
@@ -143,7 +147,8 @@ class FileListsStoreTest {
         store.commit(staged(ads), 100)
         checkNotNull(store.active()).files.getValue("ads").delete()
         assertNull(store.active())
-        assertNull(store.installedGeneratedAtUnix())
+        // The anti-rollback floor is the pointer's, not the files': losing them never lowers it.
+        assertEquals(100L, store.installedGeneratedAtUnix())
     }
 
     @Test

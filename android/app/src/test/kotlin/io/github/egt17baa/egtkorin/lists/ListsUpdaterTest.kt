@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.lists
 
+import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -78,6 +80,8 @@ class ListsUpdaterTest {
 
     private fun stagesLeft() = root.listFiles().orEmpty().filter { it.name.startsWith("stage-") }
 
+    private fun generations() = root.listFiles().orEmpty().count { it.name.startsWith("gen-") }
+
     @Test
     fun valid_update_switches_atomically() {
         val first = installFirst()
@@ -89,10 +93,13 @@ class ListsUpdaterTest {
         assertEquals(UpdateResult.Updated(release2.generatedAtUnix), result)
         assertActiveIs(release2)
         assertEquals(release2.generatedAtUnix, store.installedGeneratedAtUnix())
-        // The old generation is gone; only the new one and the pointer remain.
-        assertFalse(first.files.getValue("ads").exists())
-        assertEquals(1, root.listFiles().orEmpty().count { it.name.startsWith("gen-") })
         assertTrue(stagesLeft().isEmpty())
+        // The old generation stays readable until the next run's stageDir() (the filter may still use it).
+        assertTrue(first.files.getValue("ads").isFile)
+        assertEquals(2, generations())
+        store.stageDir().delete()
+        assertFalse(first.files.getValue("ads").exists())
+        assertEquals(1, generations())
         // Every list of the new generation was loaded by the engine before the switch.
         assertEquals(2, engine.validated.count { "/stage-" in it })
         assertEquals(listOf(store.active()), changes)
@@ -266,7 +273,7 @@ class ListsUpdaterTest {
         assertTrue(server.requested(ads2.file))
         assertFalse(server.requested(malware1.file))
         assertActiveIs(release2)
-        assertFalse(first.files.getValue("malware").exists())
+        assertArrayEquals(malware1.bytes, first.files.getValue("malware").readBytes()) // previous kept intact
     }
 
     @Test
@@ -302,7 +309,105 @@ class ListsUpdaterTest {
         assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater(s = restarted).runOnce() })
         assertActiveIs(release2, restarted)
         assertTrue(stagesLeft().isEmpty())
-        assertEquals(1, root.listFiles().orEmpty().count { it.name.startsWith("gen-") })
+        assertEquals(2, generations()) // release1, kept until the next run, and release2
+    }
+
+    @Test
+    fun unreadable_active_file_is_downloaded_again() {
+        installFirst()
+        // The active malware file, with its signed name and size, but it cannot be opened (a directory).
+        val broken = tmp.newFolder("unreadable", malware1.file)
+        val size = malware1.bytes.size.toLong()
+        val unreadable =
+            object : ListsStore by store {
+                override fun active(): ActiveLists? {
+                    val active = store.active() ?: return null
+                    val malware =
+                        object : File(broken.path) {
+                            override fun length() = size
+                        }
+                    return active.copy(files = active.files + ("malware" to malware))
+                }
+            }
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)
+        publish(release2)
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater(s = unreadable).runOnce() })
+        assertTrue(server.requested(malware1.file))
+        assertActiveIs(release2)
+    }
+
+    @Test
+    fun same_generation_with_lost_files_is_installed_again() {
+        val first = installFirst()
+        first.files.getValue("ads").delete()
+        assertNull(store.active())
+        assertEquals(release1.generatedAtUnix, store.installedGeneratedAtUnix()) // the floor survives
+        assertEquals(UpdateResult.Updated(release1.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun lost_files_never_let_an_older_generation_in() {
+        installFirst().files.getValue("ads").delete()
+        publish(TestRelease("2026-12-04T00:00:00Z", listOf(ads1), signer))
+        assertEquals(UpdateResult.Failed(UpdateFailure.ROLLBACK), runBlocking { updater().runOnce() })
+    }
+
+    @Test
+    fun signed_manifest_that_is_not_json_is_a_bad_file() {
+        installFirst()
+        val badJson =
+            object : KorinNativeApi by engine {
+                override fun nativeVerifyManifest(
+                    publicKeysHex: Array<String>,
+                    sig: ByteArray,
+                    manifest: ByteArray,
+                ): String = throw KorinException("invalid manifest JSON")
+            }
+        val u = ListsUpdater(store, server.downloader(), badJson, { now })
+        assertEquals(UpdateResult.Failed(UpdateFailure.BAD_FILE), runBlocking { u.runOnce() })
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun unexpected_failure_is_a_result_and_cleans_the_stage() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(ads2, malware1), signer))
+        val real = server.downloader()
+        val buggy =
+            ListsDownloader { name: String, maxBytes: Long, out: OutputStream ->
+                if (name == ads2.file) throw IllegalStateException("bug")
+                real.download(name, maxBytes, out)
+            }
+        val u = updater(buggy)
+        val result = runBlocking { u.runOnce() }
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), result)
+        assertEquals(now to result, u.lastResult.value)
+        assertTrue(stagesLeft().isEmpty())
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun cancellation_is_not_swallowed() {
+        installFirst()
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer))
+        val cancelled = ListsDownloader { _: String, _: Long, _: OutputStream -> throw CancellationException("stop") }
+        assertThrows(CancellationException::class.java) { runBlocking { updater(cancelled).runOnce() } }
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun listener_failure_does_not_undo_the_update() {
+        installFirst()
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)
+        publish(release2)
+        val u =
+            ListsUpdater(store, server.downloader(), engine, { now }, onListsChanged = { error("listener bug") })
+        val result = runBlocking { u.runOnce() }
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), result)
+        assertEquals(now to result, u.lastResult.value)
+        assertActiveIs(release2)
     }
 
     @Test

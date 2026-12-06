@@ -20,11 +20,13 @@ import io.github.egt17baa.egtkorin.lists.ListsUpdater
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
+import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -97,7 +99,8 @@ class AppGraph(
 
     /**
      * Once per process, in the background: installs the bundled snapshot if it is newer than the stored
-     * lists, and keeps the periodic update scheduled with the network setting the user chose.
+     * lists, and keeps the periodic update scheduled with the network setting the user chose (the
+     * default, unmetered only, if the settings cannot be read).
      */
     fun startListsMaintenance() {
         if (!started.compareAndSet(false, true)) return
@@ -105,6 +108,7 @@ class AppGraph(
         background.launch {
             settings.settings
                 .map { it.updateOnlyUnmetered }
+                .catch { emit(Settings().updateOnlyUnmetered) }
                 .distinctUntilChanged()
                 .collect { UpdateScheduler.schedule(appContext, it) }
         }

@@ -300,20 +300,38 @@ class LockTests(Base):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *LISTS]))
 
-    def test_lock_with_another_manifest_sha256_writes_nothing(self):
+    def test_newer_manifest_than_the_lock_is_accepted(self):
+        # The lock is a floor: a later signed snapshot may be bundled without a new commit.
         write_lock(self.lock, self.rel / "manifest.json")
-        make_release(self.rel, LISTS, generated_at="2026-12-05T00:00:00Z")  # validly signed, but not the pinned one
+        make_release(self.rel, LISTS, generated_at="2026-12-05T00:00:00Z")
+        code, err = self.cli("--from", str(self.rel), "--lock", str(self.lock))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *LISTS]))
+
+    def test_older_manifest_than_the_lock_writes_nothing(self):
+        write_lock(self.lock, self.rel / "manifest.json", generated_at="2026-12-05T00:00:00Z")
+        code, err = self.cli("--from", str(self.rel), "--lock", str(self.lock))
+        self.assertEqual(code, 1)
+        self.assertIn("older than android/lists-snapshot.lock", err)
+        self.assertNothingWritten()
+
+    def test_same_generated_at_with_another_sha256_writes_nothing(self):
+        write_lock(self.lock, self.rel / "manifest.json")
+        make_release(self.rel, {"ads-cccc.kfl": b"another fabricated list\n"})  # same generated_at
         code, err = self.cli("--from", str(self.rel), "--lock", str(self.lock))
         self.assertEqual(code, 1)
         self.assertIn("does not match android/lists-snapshot.lock", err)
         self.assertNothingWritten()
 
-    def test_lock_generated_at_must_match_the_manifest(self):
-        write_lock(self.lock, self.rel / "manifest.json", generated_at="2026-12-03T00:00:00Z")
-        code, err = self.cli("--from", str(self.rel), "--lock", str(self.lock))
-        self.assertEqual(code, 1)
-        self.assertIn("generated_at", err)
-        self.assertNothingWritten()
+    def test_success_prints_the_bundled_manifest_sha256_and_generated_at(self):
+        sha = write_lock(self.lock, self.rel / "manifest.json")
+        argv = ["--public", str(Path(TMP.name) / "pub"), "--korin", str(KORIN), "--out", str(self.out),
+                "--from", str(self.rel), "--lock", str(self.lock)]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(fsn.main(argv), 0)
+        self.assertEqual(out.getvalue().strip(),
+                         "OK lists=2 manifest_sha256=%s generated_at=2026-12-04T00:00:00Z" % sha)
 
     def test_malformed_lock_is_rejected(self):
         sha = hashlib.sha256((self.rel / "manifest.json").read_bytes()).hexdigest()
@@ -364,6 +382,24 @@ class LockTests(Base):
         # The written lock pins the same snapshot on the next run.
         self.assertEqual(self.cli("--from", str(self.rel), "--lock", str(self.lock))[0], 0)
 
+    def test_write_lock_never_moves_the_floor_back(self):
+        newer = self.root / "newer"
+        make_release(newer, LISTS, generated_at="2026-12-05T00:00:00Z")
+        self.assertEqual(self.cli("--from", str(newer), "--write-lock", str(self.lock))[0], 0)
+        before = self.lock.read_text()
+        code, err = self.cli("--from", str(self.rel), "--write-lock", str(self.lock))  # 2026-12-04: older
+        self.assertEqual(code, 1)
+        self.assertIn("older than", err)
+        self.assertEqual(self.lock.read_text(), before)
+        same_time = self.root / "same"
+        make_release(same_time, {"ads-cccc.kfl": b"another fabricated list\n"}, generated_at="2026-12-05T00:00:00Z")
+        self.assertEqual(self.cli("--from", str(same_time), "--write-lock", str(self.lock))[0], 1)
+        self.assertEqual(self.lock.read_text(), before)
+        newest = self.root / "newest"
+        make_release(newest, LISTS, generated_at="2026-12-06T00:00:00Z")
+        self.assertEqual(self.cli("--from", str(newest), "--write-lock", str(self.lock))[0], 0)
+        self.assertIn("generated_at=2026-12-06T00:00:00Z", self.lock.read_text())
+
     def test_write_lock_writes_nothing_when_verification_fails(self):
         (self.rel / "manifest.sig").write_bytes(b"\0" * 64)
         code, _ = self.cli("--from", str(self.rel), "--write-lock", str(self.lock))
@@ -375,9 +411,8 @@ class LockTests(Base):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.cli("--from", str(self.rel), "--lock", str(self.lock), "--write-lock", str(self.lock))
 
-    def test_download_with_a_stale_lock_writes_nothing(self):
-        write_lock(self.lock, self.rel / "manifest.json")
-        make_release(self.rel, LISTS, generated_at="2026-12-05T00:00:00Z")
+    def test_download_older_than_the_lock_writes_nothing(self):
+        write_lock(self.lock, self.rel / "manifest.json", generated_at="2026-12-05T00:00:00Z")
         server = HTTPServer(("127.0.0.1", 0), Handler)
         server.files = {"/lists-current/" + p.name: p.read_bytes() for p in self.rel.iterdir()}
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
@@ -386,7 +421,7 @@ class LockTests(Base):
         base = "http://127.0.0.1:%d/lists-current/" % server.server_port
         code, err = self.cli("--base-url", base, "--lock", str(self.lock))
         self.assertEqual(code, 1)
-        self.assertIn("does not match", err)
+        self.assertIn("older than", err)
         self.assertNothingWritten()
 
     def test_repository_lock_file_is_well_formed(self):

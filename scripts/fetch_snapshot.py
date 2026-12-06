@@ -10,10 +10,13 @@ manifest declares. Files are written to --out only after every check passes; on 
 failure nothing is written and the exit code is 1. There is no way to skip a check.
 
 CRY-004: a manifest whose generated_at is more than 48 hours in the future is always
-rejected. With --lock <android/lists-snapshot.lock> the manifest must also be the pinned
-one: same SHA-256 and same generated_at, so a build can only bundle the snapshot that a
-normal commit chose. --write-lock <file> verifies the snapshot exactly the same way and
-then records it in <file> (how the lock is refreshed; never together with --lock).
+rejected. --lock <android/lists-snapshot.lock> is a floor: the manifest's generated_at
+must not be older than the lock's, and a manifest with the lock's generated_at must be the
+locked one (same SHA-256). So a build never bundles a snapshot older than the last one a
+normal commit recorded, while later signed snapshots need no new commit. --write-lock
+<file> verifies the snapshot the same way (with <file>, if it exists, as the floor) and
+then records it in <file> (how the floor is raised; never together with --lock).
+On success the bundled manifest's SHA-256 and generated_at are printed.
 Standard library only.
 """
 import argparse
@@ -165,9 +168,10 @@ def _write_lock(path, sha, generated_at):
     path = Path(path)
     body = (
         "# SPDX-License-Identifier: Apache-2.0\n"
-        "# Snapshot of the threat lists bundled in the APK (CRY-004). The build fails unless the\n"
-        "# downloaded lists-current manifest.json has exactly this SHA-256 and generated_at.\n"
-        "# Refresh with a normal commit: scripts/fetch_snapshot.py --write-lock (docs/android.md).\n"
+        "# Floor for the threat-list snapshot bundled in the APK (CRY-004). The build fails if the\n"
+        "# downloaded lists-current manifest.json is older than generated_at, or has this generated_at\n"
+        "# but another SHA-256. Raise it with a normal commit: scripts/fetch_snapshot.py --write-lock\n"
+        "# (docs/android.md).\n"
         "manifest_sha256=%s\ngenerated_at=%s\n" % (sha, generated_at)
     )
     fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
@@ -184,8 +188,8 @@ def _write_lock(path, sha, generated_at):
         raise
 
 
-def _check_pin(manifest_path, doc, lock, now):
-    """CRY-004: never a manifest from the far future; with a lock, only the pinned manifest."""
+def _check_pin(manifest_sha, doc, lock, now):
+    """CRY-004: never a manifest from the far future; with a lock, never one older than the lock."""
     generated = _parse_time(doc.get("generated_at"))
     if generated is None:
         raise SnapshotError("manifest.json: invalid generated_at")
@@ -194,11 +198,13 @@ def _check_pin(manifest_path, doc, lock, now):
     if lock is None:
         return
     sha, generated_at = lock
-    if _sha256(manifest_path) != sha:
-        raise SnapshotError("manifest.json does not match %s (manifest_sha256); refresh the lock "
-                            "with a commit if the new snapshot is wanted" % LOCK_NAME)
-    if doc.get("generated_at") != generated_at:
-        raise SnapshotError("manifest.json: generated_at does not match %s" % LOCK_NAME)
+    floor = _parse_time(generated_at)
+    if generated < floor:
+        raise SnapshotError("manifest.json: generated_at %s is older than %s (%s)"
+                            % (doc["generated_at"], LOCK_NAME, generated_at))
+    if generated == floor and manifest_sha != sha:
+        raise SnapshotError("manifest.json does not match %s: same generated_at, other manifest_sha256"
+                            % LOCK_NAME)
 
 
 def _load(manifest_path):
@@ -262,7 +268,12 @@ def run(args):
     korin, public, out = Path(args.korin), Path(args.public), Path(args.out)
     if not public.is_file():
         raise SnapshotError("public key file not found")
-    lock = read_lock(args.lock) if args.lock else None
+    if args.lock:
+        lock = read_lock(args.lock)
+    elif args.write_lock and os.path.lexists(args.write_lock):
+        lock = read_lock(args.write_lock)  # --write-lock never moves the floor back
+    else:
+        lock = None
     out.parent.mkdir(parents=True, exist_ok=True)
     src_dir = Path(args.from_dir) if args.from_dir else None
     base = None
@@ -289,7 +300,8 @@ def run(args):
         get("manifest.sig", sig, SIG_SIZE, exact=SIG_SIZE)
         _verify_manifest(korin, public, sig, manifest)
         doc = _load(manifest)
-        _check_pin(manifest, doc, lock, datetime.datetime.now(datetime.timezone.utc))
+        manifest_sha = _sha256(manifest)
+        _check_pin(manifest_sha, doc, lock, datetime.datetime.now(datetime.timezone.utc))
         entries = _entries(doc)
         for name, sha, size in entries:
             dest = work / name
@@ -306,8 +318,8 @@ def run(args):
             shutil.rmtree(stage, ignore_errors=True)
             raise
         if args.write_lock:
-            _write_lock(args.write_lock, _sha256(manifest), doc["generated_at"])
-    return len(entries)
+            _write_lock(args.write_lock, manifest_sha, doc["generated_at"])
+    return len(entries), manifest_sha, doc["generated_at"]
 
 
 def main(argv=None):
@@ -318,19 +330,19 @@ def main(argv=None):
     p.add_argument("--out", required=True, help="directory to write the verified snapshot to")
     p.add_argument("--from", dest="from_dir", help="verify this local directory instead of downloading")
     pin = p.add_mutually_exclusive_group()
-    pin.add_argument("--lock", help="fail unless manifest.json is the one pinned by this lock file (CRY-004)")
-    pin.add_argument("--write-lock", help="after every check passes, pin the verified manifest in this lock file")
+    pin.add_argument("--lock", help="fail if manifest.json is older than this lock file (CRY-004 floor)")
+    pin.add_argument("--write-lock", help="after every check passes, record the verified manifest in this lock file")
     p.add_argument("--base-url", help=argparse.SUPPRESS)  # tests only: http is accepted for 127.0.0.1
     args = p.parse_args(argv)
     if not REPO_RE.match(args.repo):
         print("error: invalid --repo", file=sys.stderr)
         return 1
     try:
-        n = run(args)
+        n, sha, generated_at = run(args)
     except SnapshotError as e:
         print("error: %s" % e, file=sys.stderr)
         return 1
-    print("OK lists=%d" % n)
+    print("OK lists=%d manifest_sha256=%s generated_at=%s" % (n, sha, generated_at))
     return 0
 
 

@@ -58,7 +58,9 @@ class BundledLists(
                 val signed = verifySignature()
                 val generatedAt = signed.info.generatedAt.epochSecond
                 val installed = store.installedGeneratedAtUnix()
-                if (installed == null || installed < generatedAt) {
+                // Same generation again only if its files were lost; never below the floor in the pointer.
+                val lost = installed == generatedAt && store.active() == null
+                if (installed == null || installed < generatedAt || lost) {
                     stageAndCommit(store, signed, generatedAt)
                     outcome = BundledInstall.Installed(generatedAt)
                 }

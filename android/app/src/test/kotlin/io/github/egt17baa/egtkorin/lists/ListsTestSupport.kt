@@ -211,8 +211,17 @@ internal class FakeReleaseServer : AutoCloseable {
     fun requested(name: String): Boolean = "/lists-current/$name" in requests
 
     /** A downloader limited to this server, with redirects allowed to 127.0.0.1 on [redirectPorts]. */
-    fun downloader(redirectPorts: Set<Int> = setOf(port)): HttpsListsDownloader =
-        HttpsListsDownloader(UrlPolicy(base, setOf("127.0.0.1"), scheme = "http", ports = redirectPorts))
+    fun downloader(
+        redirectPorts: Set<Int> = setOf(port),
+        deadlineMs: Long = DEFAULT_DEADLINE_MS,
+    ): HttpsListsDownloader {
+        val policy = UrlPolicy(base, setOf("127.0.0.1"), scheme = "http", ports = redirectPorts)
+        return HttpsListsDownloader(policy, deadlineMs)
+    }
 
     override fun close() = server.stop(0)
+
+    private companion object {
+        const val DEFAULT_DEADLINE_MS = 5L * 60 * 1000
+    }
 }

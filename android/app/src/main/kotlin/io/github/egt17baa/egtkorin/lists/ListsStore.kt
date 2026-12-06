@@ -31,22 +31,31 @@ interface ListsStore {
     /** The active generation, or null before any has been committed (or if its files are gone). */
     fun active(): ActiveLists?
 
-    /** A new, empty staging directory in the store (no-backup storage). Clears leftovers of interrupted runs. */
+    /**
+     * A new, empty staging directory in the store (no-backup storage). Clears leftovers of interrupted
+     * runs and every generation but the active one: this is the only place an old generation is deleted.
+     */
     fun stageDir(): File
 
     /**
      * Makes the fully verified [stage] the active generation. [stage] holds `manifest.json`,
      * `manifest.sig` and one list per kind named `<kind>-<16 hex>.kfl` (`.khs` for `hashes`), nothing
      * else. Everything is flushed to disk before the pointer is replaced (atomic rename + fsync), so a
-     * crash at any point leaves either the old or the new generation active. The old generation is
-     * deleted afterwards. Throws [IOException] (the previous generation then stays active).
+     * crash at any point leaves either the old or the new generation active. The previous generation
+     * is kept on disk until the next [stageDir] (the next update run), so whoever still reads the old
+     * [ActiveLists] files (Task 9's filter, until it reloads) never sees them vanish mid-switch. Throws
+     * [IOException] (the previous generation then stays active).
      */
     fun commit(
         stage: File,
         generatedAtUnix: Long,
     )
 
-    /** `generated_at` of the [active] generation (the anti-rollback floor), or null if there is none. */
+    /**
+     * `generated_at` recorded by the last [commit] (the anti-rollback floor), or null if nothing was ever
+     * committed. Read from the pointer, so it stays even if the generation's files were lost ([active] is
+     * then null and the same generation may be installed again, never an older one).
+     */
     fun installedGeneratedAtUnix(): Long?
 }
 
@@ -90,8 +99,7 @@ class FileListsStore(
         return if (files.values.all { it.isFile }) ActiveLists(pointer.generatedAtUnix, files) else null
     }
 
-    // Only an intact generation counts: if its files were lost, the bundled snapshot can be installed again.
-    override fun installedGeneratedAtUnix(): Long? = active()?.generatedAtUnix
+    override fun installedGeneratedAtUnix(): Long? = readPointer()?.generatedAtUnix
 
     @Synchronized
     override fun stageDir(): File {
@@ -114,13 +122,11 @@ class FileListsStore(
         val names = checkedStage(stage)
         val lists = names.filter { it != ListFileNames.MANIFEST && it != ListFileNames.SIGNATURE }
         names.forEach { syncFile(File(stage, it)) }
-        val previous = readPointer()?.generation
         val generation = File(root, GEN_PREFIX + token())
         move(stage, generation)
         syncDir(generation)
         syncDir(root)
         writePointer(Pointer(generation.name, generatedAtUnix, lists))
-        if (previous != null && previous != generation.name) File(root, previous).deleteRecursively()
     }
 
     /** The names in [stage], which must be one of ours and hold exactly what [commit] documents. */
@@ -140,7 +146,7 @@ class FileListsStore(
     private fun token(): String {
         val bytes = ByteArray(TOKEN_BYTES)
         random.nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
+        return bytes.toHexString()
     }
 
     /** Replaces the pointer: temporary file, fsync, atomic rename, fsync of the directory. */

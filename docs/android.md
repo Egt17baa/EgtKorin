@@ -101,27 +101,33 @@ El APK lleva una copia de las listas de la release `lists-current`, verificada a
   manifiesto firmado. La tarea elimina de la raíz de assets cualquier resto que no sea `lists/`. Solo si todo pasa se escribe `app/build/generated/assets/lists/lists/` (el APK las
   incluye en `assets/lists/`); si algo falla, el script sale con 1 y no deja salida parcial. No existe ningún
   modo para omitir la verificación.
-- Anclaje (CRY-004): `android/lists-snapshot.lock` fija qué instantánea entra en la APK (`manifest_sha256` y
-  `generated_at`). `fetch_snapshot.py --lock` falla si el `manifest.json` descargado no tiene exactamente ese
-  SHA-256 y ese `generated_at`, y siempre rechaza un `generated_at` más de 48 h en el futuro. El lock es además
-  la entrada de caché de la tarea: mientras no cambie, la tarea sigue al día sin ninguna petición de red.
-- Renovar la instantánea es un commit normal en la rama de trabajo (nunca un flujo que escriba en `main`):
+- Suelo (CRY-004): `android/lists-snapshot.lock` (`manifest_sha256` y `generated_at`) es el suelo de la
+  instantánea que entra en la APK. `fetch_snapshot.py --lock` acepta el `manifest.json` verificado solo si su
+  `generated_at` no es anterior al del lock (con el mismo `generated_at`, solo si tiene ese mismo SHA-256) y no
+  pasa de 48 h en el futuro. Así una APK nunca lleva listas más antiguas que las registradas por un commit, y una
+  publicación diaria nueva de `lists-current` no rompe la compilación. El script imprime el SHA-256 y el
+  `generated_at` del manifiesto que empaqueta, y `release.yml` los lee de la APK firmada y los escribe en las
+  notas de la versión.
+- El lock es además la entrada de caché de la tarea: mientras no cambie, la tarea sigue al día sin ninguna
+  petición de red; una compilación limpia (la de la CI) es la que toma la instantánea publicada más reciente.
+- Subir el suelo es un commit normal en la rama de trabajo (nunca un flujo que escriba en `main`):
 
   ```sh
   (cd core && cargo build --locked --release -p korin-cli)
   python3 scripts/fetch_snapshot.py --public data/keys/lists.pub --korin core/target/release/korin \
     --out "$(mktemp -d)/snapshot" --write-lock android/lists-snapshot.lock
-  git add android/lists-snapshot.lock && git commit -m "chore(android): bundle lists snapshot <generated_at>"
+  git add android/lists-snapshot.lock && git commit -m "chore(android): raise the lists snapshot floor"
   ```
 
-  `--write-lock` hace exactamente las mismas comprobaciones y solo escribe el lock si todas pasan. Entre
-  renovaciones, la instantánea de la APK envejece y el actualizador la renueva en el móvil.
+  `--write-lock` hace las mismas comprobaciones, con el lock existente como suelo (nunca lo hace retroceder), y
+  solo escribe si todas pasan. Entre subidas, el actualizador renueva las listas en el móvil.
 - Compilación sin red: `./gradlew :app:assembleDebug -PlistsSnapshotDir=<carpeta>` ejecuta
   `fetch_snapshot.py --from <carpeta>`, con las mismas comprobaciones, sobre una carpeta local (por ejemplo,
   una descarga previa). Una ruta relativa se interpreta respecto al directorio del proyecto raíz de Gradle
   (`android/`), no respecto al directorio desde el que se lanzó el demonio. La CI usa siempre la release real.
-- Las claves públicas del manifiesto se generan en la compilación (`generateListsKeys`) como la constante
-  Kotlin `ListsKeys.PUBLIC_KEYS_HEX` a partir de todos los `data/keys/*.pub` (de 1 a 8, ordenados por nombre;
+- Las claves públicas del manifiesto llegan a la app como el campo `BuildConfig.LISTS_PUBLIC_KEYS_HEX`, que Gradle
+  calcula (`listsPublicKeysHex` en `app/build.gradle.kts`) a partir de todos los `data/keys/*.pub` y que lee
+  `ListsKeys.PUBLIC_KEYS_HEX` (de 1 a 8, ordenados por nombre;
   hoy solo `lists.pub`, y `lists-previous.pub` durante una rotación de `docs/claves.md`); no hay copia manual en
   `android/` ni recurso que se pueda resolver en tiempo de ejecución (CRY-005, parcial).
 - En la app, `BundledLists.verify()` repite la comprobación en el dispositivo con el motor nativo
@@ -175,17 +181,25 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
 - Descarga (`HttpsListsDownloader`): cliente HTTP de la plataforma, solo
   `https://github.com/Egt17baa/EgtKorin/releases/download/lists-current/` y redirecciones (seguidas a mano) solo a
   `objects.githubusercontent.com` y `release-assets.githubusercontent.com` por HTTPS y puerto 443; 15 s para
-  conectar y 60 s por lectura; sin caché ni compresión. Topes: manifiesto 1 MiB, firma 64 bytes, cada lista su
+  conectar, 60 s por lectura y 5 min como máximo por fichero (redirecciones incluidas), para que un servidor
+  que gotea bytes no retenga la ejecución; sin caché ni compresión. Topes: manifiesto 1 MiB, firma 64 bytes, cada lista su
   `size` firmado y como mucho 64 MiB; nunca se lee más de un byte por encima del tope.
 - Verificación (`ListsUpdater`): firma con `nativeVerifyManifest` y `ListsKeys`; `generated_at` estrictamente
-  posterior al instalado (igual: al día; menor: `ROLLBACK`) y como mucho 48 h por delante del reloj del móvil
-  (`CLOCK_SKEW`); cada lista con nombre `<kind>-<16 hex del sha256>.<kfl|khs>`, tamaño y SHA-256
+  posterior al instalado (igual: al día si sus ficheros siguen intactos; menor: `ROLLBACK`) y como mucho 48 h por delante del reloj del móvil
+  (`CLOCK_SKEW`). Firma que no verifica: `BAD_SIGNATURE`; firma válida sobre un JSON que no se puede leer
+  (`invalid manifest JSON`): `BAD_FILE`. Cada lista con nombre `<kind>-<16 hex del sha256>.<kfl|khs>`, tamaño y SHA-256
   (`nativeCheckListFile`) y carga de prueba en el motor (`nativeValidateListFile`) en el directorio de
-  preparación. Una lista activa con el mismo nombre y hash se enlaza (o copia) sin descargarla.
+  preparación. Una lista activa con el mismo nombre y hash se enlaza (o copia) sin descargarla; si no se puede
+  leer, se descarga de nuevo. Un error inesperado termina la ejecución con `STORAGE` (la cancelación se propaga)
+  y el aviso de cambio (`OnListsChanged`) no puede deshacer ni ocultar una actualización ya hecha.
 - Generaciones (`FileListsStore`, en `noBackupFilesDir/lists`): `stage-*` (preparación), `gen-*` (generaciones
   inmutables) y el puntero `active` (generación, `generated_at`, listas), que se escribe el último con fichero
   temporal, `fsync`, renombrado atómico y `fsync` del directorio. Ese puntero es el estado anti-retroceso. Un
-  fallo en cualquier punto deja activa la generación anterior; la siguiente ejecución limpia los restos.
+  fallo en cualquier punto deja activa la generación anterior; la siguiente ejecución limpia los restos. Tras un
+  cambio, la generación anterior sigue en disco hasta el siguiente `stageDir()` (la siguiente ejecución), así
+  que quien aún lea sus ficheros (el filtro de la tarea 9, hasta que recargue) nunca los ve desaparecer. El
+  suelo anti-retroceso es el `generated_at` del puntero aunque falten los ficheros: entonces se puede volver a
+  instalar esa misma generación (descargada o de la APK), nunca una anterior.
 - Primer arranque y actualizaciones de la app: `BundledLists.installInto` instala la instantánea de la APK si es
   más reciente que la generación guardada (gana la mayor de las dos).
 - Copias de seguridad (CRY-003): `data_extraction_rules.xml` (`<cloud-backup>` y `<device-transfer>`) y

@@ -3,7 +3,7 @@ package io.github.egt17baa.egtkorin.lists
 
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
-import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,7 +53,7 @@ enum class UpdateFailure {
     /** A file is larger than its limit. */
     TOO_LARGE,
 
-    /** The lists could not be written to storage. */
+    /** The lists could not be written to storage, or an unexpected local error stopped the run. */
     STORAGE,
 
     /** The native engine could not be loaded, so nothing can be verified (nothing is downloaded). */
@@ -79,8 +79,10 @@ private class StorageException(
  * A list already active with the same name and hash is reused instead of downloaded. Any failure
  * leaves the previous generation active.
  *
- * [clock] is in milliseconds since the epoch. Runs are serialised; [bundled], if given, is installed
- * first whenever it is newer than what is on disk (first start, or an app update with a newer snapshot).
+ * [clock] is in milliseconds since the epoch. Runs are serialised and do their blocking work on
+ * [Dispatchers.IO]; [bundled], if given, is installed first whenever it is newer than what is on disk
+ * (first start, or an app update with a newer snapshot). [onListsChanged] is called after every switch,
+ * outside the result: if it throws, the update still counts as done.
  */
 class ListsUpdater(
     private val store: ListsStore,
@@ -89,7 +91,6 @@ class ListsUpdater(
     private val clock: () -> Long,
     private val bundled: BundledLists? = null,
     private val onListsChanged: OnListsChanged = OnListsChanged { },
-    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val mutex = Mutex()
     private val last = MutableStateFlow<Pair<Long, UpdateResult>?>(null)
@@ -99,30 +100,49 @@ class ListsUpdater(
 
     /** Installs the bundled snapshot if it is newer than the active generation; null without [bundled]. */
     suspend fun installBundled(): BundledInstall? =
-        withContext(dispatcher) {
-            mutex.withLock { installBundledLocked() }
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val outcome = bundled?.installInto(store)
+                if (outcome is BundledInstall.Installed) notifyChanged()
+                outcome
+            }
         }
 
-    /** One update attempt. Never throws for a failed update: see [UpdateResult.Failed]. */
+    /** One update attempt. Never throws (except for cancellation): a failure is [UpdateResult.Failed]. */
     suspend fun runOnce(): UpdateResult =
-        withContext(dispatcher) {
+        withContext(Dispatchers.IO) {
             mutex.withLock {
-                installBundledLocked()
-                val result =
-                    try {
-                        update()
-                    } catch (e: UpdateAbort) {
-                        UpdateResult.Failed(e.reason)
-                    }
+                val bundledInstalled = bundled?.installInto(store) is BundledInstall.Installed
+                val result = attempt()
                 last.value = clock() to result
+                if (bundledInstalled || result is UpdateResult.Updated) notifyChanged()
                 result
             }
         }
 
-    private fun installBundledLocked(): BundledInstall? {
-        val outcome = bundled?.installInto(store)
-        if (outcome is BundledInstall.Installed) store.active()?.let(onListsChanged::onListsChanged)
-        return outcome
+    // Deliberately broad: whatever goes wrong, the previous generation stays active and the run ends
+    // with a result, so the worker and the settings screen always learn what happened.
+    private fun attempt(): UpdateResult =
+        try {
+            update()
+        } catch (e: UpdateAbort) {
+            UpdateResult.Failed(e.reason)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            UpdateResult.Failed(UpdateFailure.STORAGE)
+        } catch (_: OutOfMemoryError) {
+            UpdateResult.Failed(UpdateFailure.STORAGE)
+        }
+
+    /** Tells [onListsChanged]; its own failure must not undo or hide a committed switch. */
+    private fun notifyChanged() {
+        val active = store.active() ?: return
+        try {
+            onListsChanged.onListsChanged(active)
+        } catch (_: Exception) {
+            // The listener (the filter, Task 9) handles and reports its own reload errors.
+        }
     }
 
     private fun update(): UpdateResult {
@@ -134,8 +154,9 @@ class ListsUpdater(
         val info =
             try {
                 native.nativeVerifyManifest(ListsKeys.PUBLIC_KEYS_HEX.toTypedArray(), sig, manifestBytes)
-            } catch (_: KorinException) {
-                abort(UpdateFailure.BAD_SIGNATURE)
+            } catch (e: KorinException) {
+                // Fixed engine message (docs/formats.md): the signature verified but the signed JSON did not parse.
+                abort(if (e.message == INVALID_JSON) UpdateFailure.BAD_FILE else UpdateFailure.BAD_SIGNATURE)
             }
         val manifest =
             try {
@@ -145,8 +166,10 @@ class ListsUpdater(
             }
         val installed = store.installedGeneratedAtUnix()
         val now = clock() / MILLIS
+        // The same generation is downloaded again only if its files were lost (the floor stays in the pointer).
+        val intact = store.active() != null
         return when {
-            installed != null && manifest.generatedAtUnix == installed -> UpdateResult.UpToDate
+            installed != null && manifest.generatedAtUnix == installed && intact -> UpdateResult.UpToDate
             installed != null && manifest.generatedAtUnix < installed -> abort(UpdateFailure.ROLLBACK)
             manifest.generatedAtUnix > now + MAX_FUTURE_SECONDS -> abort(UpdateFailure.CLOCK_SKEW)
             manifest.lists.any { it.size > MAX_LIST_BYTES } -> abort(UpdateFailure.TOO_LARGE)
@@ -160,14 +183,14 @@ class ListsUpdater(
         sig: ByteArray,
     ): UpdateResult {
         val stage = local { store.stageDir() }
+        var committed = false
         try {
             fill(stage, manifest, manifestBytes, sig)
             local { store.commit(stage, manifest.generatedAtUnix) }
-        } catch (e: UpdateAbort) {
-            stage.deleteRecursively()
-            throw e
+            committed = true
+        } finally {
+            if (!committed) stage.deleteRecursively()
         }
-        store.active()?.let(onListsChanged::onListsChanged)
         return UpdateResult.Updated(manifest.generatedAtUnix)
     }
 
@@ -178,8 +201,8 @@ class ListsUpdater(
         manifestBytes: ByteArray,
         sig: ByteArray,
     ) {
-        val activeFiles = store.active()?.files?.values.orEmpty()
-        val active = activeFiles.associateBy { it.name }
+        val activeFiles = store.active()?.files.orEmpty()
+        val active = activeFiles.values.associateBy { it.name }
         local { File(stage, ListFileNames.MANIFEST).writeBytes(manifestBytes) }
         local { File(stage, ListFileNames.SIGNATURE).writeBytes(sig) }
         for (list in manifest.lists) {
@@ -205,10 +228,13 @@ class ListsUpdater(
         val intact =
             source.length() == list.size &&
                 try {
-                    native.nativeCheckListFile(list.sha256, list.size, read(source, list.size))
+                    val bytes = source.inputStream().use { readBounded(it, list.size.toInt()) }
+                    native.nativeCheckListFile(list.sha256, list.size, bytes)
                     true
                 } catch (_: KorinException) {
                     false
+                } catch (_: IOException) {
+                    false // unreadable: download it again
                 }
         if (intact) {
             local {
@@ -277,6 +303,7 @@ class ListsUpdater(
         const val MAX_LIST_BYTES = 64L shl 20
         const val MILLIS = 1000L
         const val MAX_FUTURE_SECONDS = 48L * 60 * 60
+        const val INVALID_JSON = "invalid manifest JSON"
     }
 }
 

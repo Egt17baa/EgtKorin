@@ -6,6 +6,7 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NoFilterNative
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -116,6 +117,22 @@ class BundledListsTest {
     }
 
     @Test
+    fun bundled_snapshot_is_installed_again_if_its_files_were_lost() {
+        val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a")), signer)
+        val store = FileListsStore(tmp.newFolder("lists"))
+        snapshot(release).installInto(store)
+        checkNotNull(store.active()).files.getValue("ads").delete()
+
+        assertEquals(BundledInstall.Installed(release.generatedAtUnix), snapshot(release).installInto(store))
+        assertArrayEquals(release.lists.single().bytes, checkNotNull(store.active()).files.getValue("ads").readBytes())
+        // Never below the floor, even with nothing intact on disk.
+        checkNotNull(store.active()).files.getValue("ads").delete()
+        val older = TestRelease("2026-12-01T00:00:00Z", listOf(testList("ads", "old")), signer)
+        assertEquals(BundledInstall.NotNewer, snapshot(older).installInto(store))
+        assertNull(store.active())
+    }
+
+    @Test
     fun newer_bundled_snapshot_replaces_older_lists() {
         val store = FileListsStore(tmp.newFolder("lists"))
         val old = TestRelease("2026-12-01T00:00:00Z", listOf(testList("ads", "old")), signer)
@@ -134,7 +151,8 @@ class BundledListsTest {
         val unloadable = TestRelease("2026-12-05T00:00:00Z", listOf(TestList("ads", "junk".toByteArray())), signer)
         assertTrue(snapshot(unloadable).installInto(store) is BundledInstall.Failed)
         assertEquals(null, store.active())
-        val left = tmp.root.resolve("lists").list().orEmpty()
+        val listsDir = tmp.root.resolve("lists")
+        val left = listsDir.list().orEmpty()
         assertTrue(left.none { it.startsWith("stage-") || it.startsWith("gen-") })
     }
 

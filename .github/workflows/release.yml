@@ -457,7 +457,14 @@ jobs:
           APK="EgtKorin-$VERSION_NAME.apk"
           [ "$TAG" = "v$VERSION_NAME" ] && [ -n "$FINGERPRINT" ] || { echo "::error::tag, version or fingerprint mismatch"; exit 1; }
           sha256sum -c "$APK.sha256"
-          notes="$(printf 'EgtKorin %s\n\nHuella del certificado: %s\n\nSHA-256 de la APK: %s\n' \
-            "$VERSION_NAME" "$FINGERPRINT" "$(cut -d' ' -f1 "$APK.sha256")")"
+          # CRY-004: record which lists snapshot the APK bundles (read from the signed APK itself).
+          snapshot="$(python3 -c 'import hashlib, json, sys, zipfile
+          b = zipfile.ZipFile(sys.argv[1]).read("assets/lists/manifest.json")
+          print(hashlib.sha256(b).hexdigest(), json.loads(b)["generated_at"])' "$APK")"
+          read -r snap_sha snap_at <<<"$snapshot"
+          [[ $snap_sha =~ ^[0-9a-f]{64}$ && $snap_at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+            || { echo "::error::cannot read the bundled lists manifest"; exit 1; }
+          notes="$(printf 'EgtKorin %s\n\nHuella del certificado: %s\n\nSHA-256 de la APK: %s\n\nListas incluidas: manifest.json con SHA-256 %s y generated_at %s\n' \
+            "$VERSION_NAME" "$FINGERPRINT" "$(cut -d' ' -f1 "$APK.sha256")" "$snap_sha" "$snap_at")"
           gh release create "$TAG" --repo "$REPO" --verify-tag --title "EgtKorin $VERSION_NAME" \
             --notes "$notes" "$APK" "$APK.sha256"

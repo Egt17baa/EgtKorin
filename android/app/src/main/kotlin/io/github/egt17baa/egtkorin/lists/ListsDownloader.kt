@@ -63,10 +63,12 @@ internal class UrlPolicy(
 /**
  * [ListsDownloader] over the platform HTTP client (no new dependency, spec §6.2): HTTPS only, the fixed
  * release URL, redirects followed by hand and only to the hosts of [UrlPolicy.RELEASE], no caches,
- * no compression, 15 s to connect and 60 s per read.
+ * no compression, 15 s to connect, 60 s per read and [deadlineMs] (5 min) for the whole file, redirects
+ * included, so a server that drips bytes slowly cannot hold the update run forever.
  */
 class HttpsListsDownloader internal constructor(
     private val policy: UrlPolicy,
+    private val deadlineMs: Long = FILE_DEADLINE_MS,
 ) : ListsDownloader {
     constructor() : this(UrlPolicy.RELEASE)
 
@@ -77,9 +79,10 @@ class HttpsListsDownloader internal constructor(
     ) {
         require(SAFE_NAME.matches(name)) { "invalid release file name" }
         var url = URI(policy.base + name).toURL()
+        val deadline = Deadline(name, System.nanoTime() + deadlineMs * NANOS_PER_MS)
         var redirects = 0
         while (true) {
-            url = fetch(url, name, maxBytes, out) ?: return
+            url = fetch(url, deadline, maxBytes, out) ?: return
             redirects++
             if (redirects > MAX_REDIRECTS) fail("too many redirects for $name")
         }
@@ -88,29 +91,34 @@ class HttpsListsDownloader internal constructor(
     /** Writes the body of [url] to [out] and returns null, or returns the (allowed) redirect target. */
     private fun fetch(
         url: URL,
-        name: String,
+        deadline: Deadline,
         maxBytes: Long,
         out: OutputStream,
     ): URL? {
-        val connection = open(url)
+        val name = deadline.name
+        val connection = open(url, deadline)
         try {
             val code = connection.responseCode
             if (code in REDIRECTS) return redirectTarget(url, connection.getHeaderField("Location"))
             if (code != HttpURLConnection.HTTP_OK) fail("HTTP $code for $name")
             if (connection.getHeaderFieldLong("Content-Length", -1) > maxBytes) tooLarge(name, maxBytes)
-            connection.inputStream.use { copyBounded(it, out, maxBytes, name) }
+            connection.inputStream.use { copyBounded(it, out, maxBytes, deadline) }
             return null
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun open(url: URL): HttpURLConnection {
+    private fun open(
+        url: URL,
+        deadline: Deadline,
+    ): HttpURLConnection {
+        val left = deadline.leftMs()
         val connection = url.openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = false
         connection.useCaches = false
-        connection.connectTimeout = CONNECT_TIMEOUT_MS
-        connection.readTimeout = READ_TIMEOUT_MS
+        connection.connectTimeout = minOf(CONNECT_TIMEOUT_MS.toLong(), left).toInt()
+        connection.readTimeout = minOf(READ_TIMEOUT_MS.toLong(), left).toInt()
         connection.setRequestProperty("Accept-Encoding", "identity")
         connection.setRequestProperty("User-Agent", USER_AGENT)
         return connection
@@ -134,7 +142,22 @@ class HttpsListsDownloader internal constructor(
 
     private fun refuse(target: URI): Nothing = throw ForeignRedirectException("redirect to ${target.host} refused")
 
+    /** When the download of [name] must be over (a [System.nanoTime] value). */
+    private class Deadline(
+        val name: String,
+        private val atNanos: Long,
+    ) {
+        /** Milliseconds left, at least 1; throws [IOException] once the deadline has passed. */
+        fun leftMs(): Long {
+            val left = (atNanos - System.nanoTime()) / NANOS_PER_MS
+            if (left <= 0) fail("$name: download took too long")
+            return left
+        }
+    }
+
     private companion object {
+        const val FILE_DEADLINE_MS = 5L * 60 * 1000
+        const val NANOS_PER_MS = 1_000_000L
         const val CONNECT_TIMEOUT_MS = 15_000
         const val READ_TIMEOUT_MS = 60_000
         const val MAX_REDIRECTS = 5
@@ -154,11 +177,13 @@ class HttpsListsDownloader internal constructor(
             input: InputStream,
             out: OutputStream,
             maxBytes: Long,
-            name: String,
+            deadline: Deadline,
         ) {
+            val name = deadline.name
             val buffer = ByteArray(BUFFER_BYTES)
             var total = 0L
             while (true) {
+                deadline.leftMs()
                 // Never ask for more than one byte beyond the limit.
                 val want = minOf(buffer.size.toLong(), maxBytes + 1 - total).toInt()
                 val n = input.read(buffer, 0, want)
