@@ -115,3 +115,6 @@ Task 8: complete (8a c13ba7e + 8b 46c71fa; audits cripto/rust/deps; all C/I fixe
 - Final review: 'con correcciones' 0C/1I/7M. I1 = ps16k emulator smoke doesn't assert PAGE_SIZE (= Task 6 M5). Fix wave dispatched (sonnet), FIX_BASE 56bd8d3. Note: AdGuard line above supersedes the earlier REJECTED line for cname-trackers.
 - Final fix wave: ea6130c pushed (I1 fixed; M1 CoroutineExceptionHandler uncompiled locally; M2 comment). Re-review dispatched.
 - Final re-review: 8/8 resolved, 0 new C/I, 3 new minors (getconf on API26 to verify in CI; M1 test no deadline; empty handler should Log.w) → Ruling: park to pendientes (Plan 4) — why: no wave 2 per process, all minor; cost if wrong: silent coroutine errors until Plan 4. Waiting CI ea6130c.
+- Final fix 2: CI ea6130c emulator API 26 failed (getconf not found; ps16k=16384, 37.0=4096 OK). Implementer d3a9b57 (getconf → smaps KernelPageSize fallback, fail-closed). Pushed; review dispatched.
+- Final fix 2 review: Approved, 0 C/I, 1 minor (dump raw gc/kb in error) → Ruling: park to pendientes Plan 4 — cost if wrong: harder CI diagnosis only. Waiting CI d3a9b57.
+- CI d3a9b57 green (android run 47614067694): ps16k 16384 via getconf, 37.0 4096 via getconf, API 26 4096 via smaps; all 5 jobs success. Plan 3 complete; awaiting user decision on PR.

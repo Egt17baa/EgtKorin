@@ -135,7 +135,7 @@ Scripts de la skill (ruta del plugin en la cuenta original; en otra cuenta, loca
 
 ## 6. Estado exacto ahora mismo (Plan 3 terminado)
 
-**Todo está commiteado y subido.** Último commit de código: `ea6130c`; después solo documentación. No hay etiquetas `v*` ni releases de
+**Todo está commiteado y subido.** Último commit de código: `d3a9b57`; después solo documentación. No hay etiquetas `v*` ni releases de
 APK (solo existe la release `lists-current`).
 
 ### Tarea 6 — terminada
@@ -211,7 +211,11 @@ usa sdkmanager; sin releases nuevas. **Tarea 7 terminada.**
   - comentario de `data_extraction_rules.xml` corregido.
 - Re-revisión `final-rereview.md`: todo resuelto y 3 menores nuevos, anotados en pendientes (Plan 4).
 - Informes en `docs/superpowers/handoff/sdd-plan-3/auditorias/final-*.md`.
-- CI de `ea6130c`: `core` en verde; `android` en curso al escribir esto (ver §7.1).
+- CI de `ea6130c`: falló solo el emulador API 26 porque esa imagen no trae `getconf`. Se corrigió en `d3a9b57` `fix(ci): guest page size without getconf on API 26`: si `getconf` falta, lee `KernelPageSize` de `/proc/self/smaps`, y si no consigue un número, falla. La revisión quedó aprobada.
+- **CI de `d3a9b57` en verde** (android, run 47614067694), con los 5 jobs en `success`:
+  - ps16k: `PAGE_SIZE=16384` vía getconf;
+  - 37.0: `PAGE_SIZE=4096` vía getconf;
+  - API 26: `PAGE_SIZE=4096` vía smaps.
 - El fallo de `android` sobre `56bd8d3` (solo docs) fue un 429 de Maven Central al bajar Robolectric. No es un fallo del código.
 
 ### Fuentes de datos (decisiones del usuario, 2026-12-06)
@@ -245,9 +249,7 @@ Avisos de entorno:
 ## 7. Lo que queda por hacer
 
 ### Plan 3
-1. Confirmar la CI de `ea6130c`:
-   - el log debe mostrar `PAGE_SIZE` 16384 en ps16k y 4096 en los otros dos;
-   - `getconf` debe funcionar en API 26.
+1. ✅ CI confirmada (ver §6).
 2. `superpowers:finishing-a-development-branch` y **preguntar al usuario** si quiere PR a `main`.
 3. Tras fusionar: comprobar en la primera ejecución en `main` que `lists.yml` firma con el entorno `lists` y que `fuzz-smoke` funciona con la nightly fijada.
 

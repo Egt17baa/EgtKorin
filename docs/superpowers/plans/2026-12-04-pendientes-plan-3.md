@@ -71,6 +71,8 @@ Hallazgos Minor de la revisión final del Plan 3 (M1, M2 y la parte de I1 ya cor
 - Final M1 (prueba pendiente) — `HomeViewModelTest` — añadir una prueba que inyecte un `Error` distinto de `LinkageError` en `engineVersion` (el manejador ya está añadido, sin prueba porque no se pudo ejecutar Gradle aquí). Plazo: Plan 4. Al escribirla, añadir un `Log.w` al `CoroutineExceptionHandler` vacío de `HomeViewModel`, que hoy traga la excepción sin registrarla (re-revisión final, Minor).
 - Final re-revisión — resuelta: `getconf` no existe en la imagen API 26; el smoke test usa `getconf PAGE_SIZE` si imprime un número y, si no, `KernelPageSize` de `/proc/self/smaps` (× 1024); sin número, `::error::could not determine guest PAGE_SIZE` y exit 1.
 
+- Final fix 2 (Minor) — `.github/workflows/android.yml`, smoke — si no se obtiene `PAGE_SIZE`, volcar en el `::error::` las salidas crudas de `getconf` y `smaps` para diagnosticar en CI.
+
 ## Fuentes de datos aprobadas para el Plan 4 (usuario, 2026-12-06)
 Dictamen: `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`. Antes de entrar en el manifiesto, cada una necesita su ficha en `docs/legal/fuentes-de-datos.md` y su aviso en NOTICE.
 - `durablenapkin/scamblocklist` (MIT) → `phishing`, formato `hosts`; condición: restar los dominios que estén también en la NorwegianList (exclusión por fuente en `sources.json`/`fetch_sources.py`).
