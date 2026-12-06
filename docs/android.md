@@ -8,21 +8,29 @@ El entorno de compilación Android es reproducible: las versiones están fijadas
 
 | Componente | Versión | Fuente |
 |---|---|---|
-| command-line tools | 24.0 (`commandlinetools-linux-17093898`) | `repository2-3.xml` de dl.google.com, canal estable |
-| plataforma | `android-37.2` (compileSdk 37.2, targetSdk 37, minSdk 26) | idem |
+| plataforma | `android-37.2` r02 (compileSdk 37.2, targetSdk 37, minSdk 26) | `repository2-3.xml` de dl.google.com, canal estable |
 | build-tools | 37.0.0 | idem |
 | NDK | 30.0.16248370 (r30) | idem |
 | cargo-ndk | 4.1.2 (Apache-2.0 OR MIT) | crates.io |
 
-El manifiesto de Google solo publica SHA-1 de las command-line tools. El `cmdlineToolsSha256` fijado
-se calculó al descargar el zip por TLS desde dl.google.com tras comprobar que su SHA-1 coincidía con
-el del manifiesto. El script aborta si el SHA-256 no coincide.
+El script no usa `sdkmanager`: descarga directamente los tres zips (`platformUrl`, `buildToolsUrl`,
+`ndkUrl`) y aborta si el SHA-256 de alguno no coincide con el fijado (`platformSha256`,
+`buildToolsSha256`, `ndkSha256`). Así no se descarga en tiempo de ejecución ningún componente sin fijar
+(las command-line tools recientes bajaban un «Android CLI» sin versión) y no se envían métricas de uso.
+El manifiesto de Google solo publica SHA-1; cada SHA-256 se calculó al descargar el zip por TLS desde
+dl.google.com tras comprobar que su SHA-1 coincidía con el del manifiesto (punto TOFU documentado; los
+SHA-1 están en los comentarios de `sdk-versions.properties`). El script escribe además un `package.xml`
+mínimo en cada paquete (lo que haría `sdkmanager`, con los datos del `source.properties` del zip ya
+verificado): sin él, AGP no reconoce la plataforma 37.2 e intenta descargarla por su cuenta.
+
+Para subir una versión: tomar la URL y el SHA-1 de `repository2-3.xml`, descargar el zip, comprobar el
+SHA-1, calcular el SHA-256 y actualizar `sdk-versions.properties`.
 
 ### Requisitos previos
 
-- JDK 17 o superior (se probó con OpenJDK 21), necesario para `sdkmanager` y Gradle.
-- `curl` y `unzip`.
-- Linux x86_64 (el script descarga las command-line tools de Linux).
+- JDK 17 o superior (se probó con OpenJDK 21), necesario para Gradle.
+- `curl`, `unzip` y `sha256sum`.
+- Linux x86_64 (el script descarga build-tools y NDK de Linux).
 
 ### Instalación
 
@@ -33,13 +41,16 @@ export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$(sed -n 's/^ndk=//p' android/sdk-ver
 ```
 
 `ANDROID_NDK_HOME` se deriva de `sdk-versions.properties`, de modo que no queda desfasado al subir el NDK.
-Si cambia `cmdlineToolsSha256`, el script reinstala las command-line tools (marcador
-`cmdline-tools/.pinned-sha256`). No se instala `platform-tools`: la compilación no lo necesita.
+Cada paquete guarda el SHA-256 instalado en `.pinned-sha256`; si cambia en `sdk-versions.properties`, el
+script lo reinstala. No se instala `platform-tools`: la compilación no lo necesita (AGP avisa de que su
+licencia no está aceptada; es solo un aviso).
 
 ### Licencia del SDK
 
-El script ejecuta `yes | sdkmanager --licenses`, es decir, acepta las licencias del Android SDK en
-nombre de quien lo ejecuta. El SDK y el NDK son herramientas de compilación: no se redistribuyen con
+Descargar y usar la plataforma, build-tools y el NDK supone aceptar el Android Software Development Kit
+License Agreement (el mismo que aceptaba antes `sdkmanager --licenses`) en nombre de quien ejecuta el
+script. El script no escribe ningún fichero de aceptación en `licenses/`: así AGP no puede descargar por su
+cuenta paquetes sin fijar. El SDK y el NDK son herramientas de compilación: no se redistribuyen con
 EgtKorin ni se incluyen en el repositorio, y el APK resultante no los contiene (salvo las librerías
 estáticas del NDK que enlaza el compilador). Quien no acepte esas condiciones no debe ejecutar el script.
 
@@ -177,7 +188,7 @@ etiquetas `v*` con una regla del repositorio (**Settings → Rules → Rulesets*
 propietaria pueda crearlas.
 
 El zip de build-tools no tiene SHA-256 publicado por Google (su `repository2-3.xml` da solo SHA-1); el valor
-fijado se calculó al descargarlo (confianza en el primer uso, como el de las command-line tools) tras comprobar
+fijado se calculó al descargarlo (confianza en el primer uso, como el de la plataforma y el NDK) tras comprobar
 que el SHA-1 coincide con el publicado. Al cambiar `buildTools`, actualice también `buildToolsUrl` y
 `buildToolsSha256`.
 
@@ -185,8 +196,8 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
 
 - **build** (`contents: read`): decide el modo y la versión, compila `:app:assembleRelease` sin firmar con la
   instantánea real de listas (verificada por `fetchListsSnapshot`) y sube la APK sin firmar como artefacto.
-- **sign** (`contents: read`; el **único** job con los secretos `APK_*`, y solo en modo publicación): no ejecuta
-  `sdkmanager` ni instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
+- **sign** (`contents: read`, `environment: release`; el **único** job con los secretos `APK_*`, y solo en modo
+  publicación): no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
   que descarga `scripts/build-tools.sh`, comprobado con `buildToolsSha256` de `android/sdk-versions.properties`.
   Escribe el keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1
   desactivado, innecesario con minSdk 26) pasando las contraseñas por variables de entorno (`--ks-pass env:...`),

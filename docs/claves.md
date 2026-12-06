@@ -5,8 +5,8 @@ mezclarse nunca:
 
 | Clave | Para qué sirve | Dónde vive | Si se pierde |
 |---|---|---|---|
-| **Clave de las listas** (Ed25519) | Firma `manifest.json` de la release `lists-current`; la app solo acepta listas con esa firma | Secreto de GitHub `LISTS_SIGNING_KEY` + 2 copias fuera de línea | Se genera otra y se publica una app nueva que la acepte |
-| **Clave de la APK** (keystore PKCS12) | Firma la APK; Android solo deja actualizar una app firmada con la misma clave | Cuatro secretos `APK_*` + 2 copias fuera de línea | **No se puede actualizar la app**: los usuarios tendrían que desinstalar y reinstalar |
+| **Clave de las listas** (Ed25519) | Firma `manifest.json` de la release `lists-current`; la app solo acepta listas con esa firma | Secreto `LISTS_SIGNING_KEY` del entorno de GitHub `lists` (solo rama `main`) + 2 copias fuera de línea | Se genera otra y se publica una app nueva que la acepte |
+| **Clave de la APK** (keystore PKCS12) | Firma la APK; Android solo deja actualizar una app firmada con la misma clave | Cuatro secretos `APK_*` del entorno de GitHub `release` (solo etiquetas `v*`) + 2 copias fuera de línea | **No se puede actualizar la app**: los usuarios tendrían que desinstalar y reinstalar |
 
 Reglas comunes:
 
@@ -59,24 +59,29 @@ y cambian los permisos, use `chmod 600 lists.key`.
 
 ### 1.3 Guardar el secreto en GitHub
 
-1. Repositorio → **Settings → Secrets and variables → Actions → New repository secret**.
-2. Nombre: `LISTS_SIGNING_KEY`. Valor: el **contenido** de `lists.key`: pegue solo la línea de 64
-   caracteres hexadecimales, sin comillas, espacios ni líneas en blanco. (El flujo elimina por
+El secreto vive en el **entorno** `lists`, no en los secretos del repositorio: así solo lo reciben los
+trabajos que declaran `environment: lists` y se ejecutan en la rama `main` (una copia modificada del
+flujo en otra rama no puede leerlo).
+
+1. Repositorio → **Settings → Environments → New environment**, nombre `lists`. En *Deployment
+   branches and tags* elija *Selected branches and tags* y añada solo la rama `main`.
+2. En ese entorno, **Add environment secret**. Nombre: `LISTS_SIGNING_KEY`. Valor: el **contenido**
+   de `lists.key`: pegue solo la línea de 64 caracteres hexadecimales, sin comillas, espacios ni líneas en blanco. (El flujo elimina por
    seguridad cualquier espacio o salto de línea sobrante, pero no confíe en ello.)
 
 Alternativa que evita el portapapeles (con la CLI `gh` ya autenticada):
 
 ```
-gh secret set LISTS_SIGNING_KEY < lists.key
+gh secret set LISTS_SIGNING_KEY --env lists < lists.key
 ```
 
 En PowerShell no existe `<`; use la entrada estándar: `Get-Content -Raw lists.key | gh secret set
-LISTS_SIGNING_KEY` (`gh secret set` lee de la entrada estándar si no se da `--body`).
+LISTS_SIGNING_KEY --env lists` (`gh secret set` lee de la entrada estándar si no se da `--body`).
 
 El flujo `lists.yml` escribe ese valor, sin espacios ni saltos de línea sobrantes, en un fichero
 temporal de `$RUNNER_TEMP` con `umask 077` (permisos `0600`), firma, y borra el fichero al terminar
-(paso `remove signing keys`, aunque falle algo antes). El secreto se le pasa únicamente al paso `sign`
-(que no se ejecuta en `push`) y no se imprime en ningún registro.
+(paso `remove signing key`, aunque falle algo antes). El secreto se le pasa únicamente al paso `sign`
+del trabajo `sign` (que solo se ejecuta en `main` y nunca en `push`) y no se imprime en ningún registro.
 
 ### 1.4 Copias de respaldo y borrado
 
@@ -111,10 +116,13 @@ principal (`main`). Por tanto:
    que solo existe durante esa ejecución) y nunca publican. La ejecución programada diaria (04:41 UTC)
    publica cuando existen el secreto y la clave pública.
 
-El flujo tiene dos trabajos: `build` (permiso de solo lectura; único que recibe `LISTS_SIGNING_KEY`)
-compila, firma y verifica, y deja el directorio firmado como artefacto de la ejecución (3 días);
-`publish` (único con permiso de escritura, sin ningún secreto) descarga ese artefacto, vuelve a
-verificar la firma con `data/keys/lists.pub` y lo publica.
+El flujo tiene tres trabajos: `build` (solo lectura, sin secretos) descarga las fuentes y construye las
+listas; `sign` (solo lectura, entorno `lists`; único que recibe `LISTS_SIGNING_KEY`) compila `korin` desde
+el mismo commit, descarga **solo** `manifest.json`, lo firma y lo verifica, y sube `manifest.sig`;
+`publish` (único con permiso de escritura, sin ningún secreto) une listas y firma, vuelve a verificar con
+`data/keys/lists.pub` y publica. Los artefactos de la ejecución duran 3 días. Una ejecución programada o
+manual lanzada desde una rama que no sea `main` es siempre un ensayo con una clave desechable, igual que
+las de `push`.
 
 Dos comportamientos que conviene conocer:
 
@@ -170,7 +178,7 @@ Orden obligatorio:
 3. En **un solo commit**, mueva la clave pública antigua a `data/keys/lists-previous.pub`
    (`git mv data/keys/lists.pub data/keys/lists-previous.pub`) y ponga la nueva en
    `data/keys/lists.pub`.
-4. En la misma sesión, actualice el secreto `LISTS_SIGNING_KEY` con la clave nueva.
+4. En la misma sesión, actualice el secreto `LISTS_SIGNING_KEY` del entorno `lists` con la clave nueva.
 5. Ejecute el flujo (Actions → lists → Run workflow) y verifique el resultado (apartado 1.7).
 6. Tras la primera publicación correcta con la clave nueva, elimine `lists-previous.pub` en un
    commit posterior. Cuando casi nadie use ya la app antigua, publique una versión que retire la
@@ -180,7 +188,7 @@ Orden obligatorio:
 
 Si sospecha que la clave se ha filtrado (equipo infectado, copia perdida, secreto mostrado por error):
 
-1. **Retire de inmediato el secreto** `LISTS_SIGNING_KEY` en GitHub (así el flujo deja de publicar).
+1. **Retire de inmediato el secreto** `LISTS_SIGNING_KEY` del entorno `lists` en GitHub (así el flujo deja de publicar).
 2. **Revise** los ficheros de la release `lists-current` (¿hay algo que no publicó usted?), los
    colaboradores del repositorio, las *deploy keys* y los registros de Actions recientes.
 3. Genere una clave nueva en un equipo limpio.
@@ -277,7 +285,10 @@ Codifique el keystore en base64 para poder guardarlo como texto:
 - macOS: `base64 -i egtkorin-release.p12 -o egtkorin-release.p12.b64`
 - PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("egtkorin-release.p12")) | Set-Content -NoNewline egtkorin-release.p12.b64`
 
-En **Settings → Secrets and variables → Actions → New repository secret** cree:
+Los secretos viven en el **entorno** `release` (**Settings → Environments → New environment**, nombre
+`release`; en *Deployment branches and tags* solo etiquetas con el patrón `v*`), no en los secretos del
+repositorio: solo los recibe el trabajo `sign` de `release.yml`, que declara `environment: release`, y
+solo al ejecutarse sobre una etiqueta `v*`. En ese entorno, **Add environment secret**, cree:
 
 | Secreto | Contenido |
 |---|---|
@@ -286,10 +297,10 @@ En **Settings → Secrets and variables → Actions → New repository secret** 
 | `APK_KEY_ALIAS` | `egtkorin` |
 | `APK_KEY_PASSWORD` | contraseña de la clave |
 
-Alternativa sin portapapeles: `gh secret set APK_KEYSTORE < egtkorin-release.p12.b64` (y lo mismo con
-los demás, p. ej. `gh secret set APK_KEY_ALIAS --body egtkorin`; las contraseñas se pueden dar por
+Alternativa sin portapapeles: `gh secret set APK_KEYSTORE --env release < egtkorin-release.p12.b64` (y lo mismo con
+los demás, p. ej. `gh secret set APK_KEY_ALIAS --env release --body egtkorin`; las contraseñas se pueden dar por
 entrada estándar desde el gestor de contraseñas). En PowerShell, que no tiene `<`:
-`Get-Content -Raw egtkorin-release.p12.b64 | gh secret set APK_KEYSTORE`. Después borre el `.b64` del
+`Get-Content -Raw egtkorin-release.p12.b64 | gh secret set APK_KEYSTORE --env release`. Después borre el `.b64` del
 equipo.
 
 ### 2.3 Huella pública y copias de respaldo
@@ -343,7 +354,7 @@ Limitaciones que debe conocer:
 
 ### 2.5 Compromiso de la clave
 
-1. Retire los cuatro secretos `APK_*` de GitHub.
+1. Retire los cuatro secretos `APK_*` del entorno `release` en GitHub.
 2. Rote la clave (apartado 2.4) y firme la siguiente versión con la nueva; tenga presente la
    limitación indicada: no hay forma de impedir que la clave robada firme APK que los usuarios
    aceptarían como actualización.
@@ -364,12 +375,12 @@ Acciones que solo usted puede hacer:
 - [ ] Activar **Settings → Code security → Private vulnerability reporting** (sin esto el enlace
       «Report a vulnerability» de `SECURITY.md` no funciona).
 - [ ] Compilar `korin` y generar la clave de las listas (1.1 y 1.2); dos copias cifradas fuera de línea.
-- [ ] Crear el secreto `LISTS_SIGNING_KEY` (1.3) y subir `data/keys/lists.pub` (1.5).
+- [ ] Crear el entorno `lists` con el secreto `LISTS_SIGNING_KEY` (1.3) y subir `data/keys/lists.pub` (1.5).
 - [ ] Fusionar en `main`, ejecutar **Actions → lists → Run workflow**, verificar la release (1.6, 1.7) y
       solo entonces borrar `lists.key` del equipo (1.4).
 - [ ] De vez en cuando, comprobar que el flujo `lists` sigue activo y que `lists-current` es reciente:
       GitHub desactiva los flujos programados tras 60 días sin actividad en el repositorio
       (reactivar en **Actions → lists → Enable workflow**), y una sola fuente caída detiene la
       actualización de todas las listas (1.6). Si una ejecución remite a «Recuperación», ver 1.11.
-- [ ] Generar el keystore de la APK (2.1), crear los cuatro secretos `APK_*` (2.2), dos copias
+- [ ] Generar el keystore de la APK (2.1), crear el entorno `release` con los cuatro secretos `APK_*` (2.2), dos copias
       cifradas fuera de línea, y publicar la huella en el README (2.3).

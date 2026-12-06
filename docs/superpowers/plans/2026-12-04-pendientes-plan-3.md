@@ -16,7 +16,7 @@ escribir el Plan 3 (app Android).
 
 ## CI y firma
 - Flujo de firma de la APK solo en tags; secretos `APK_*`; decidir la firma para F-Droid.
-- Fijar `actions/upload-artifact` y `actions/download-artifact` (y las acciones de `core.yml`) a SHA de commit.
+- ~~Fijar `actions/upload-artifact` y `actions/download-artifact` (y las acciones de `core.yml`) a SHA de commit.~~ Hecho en la Tarea 8b del Plan 3.
 - Relanzar un job `publish` antiguo cuando ya hay una publicación posterior repone un manifiesto anterior (los clientes lo rechazan por anti-rollback); añadir comprobación de frescura o documentarlo.
 - Un asset con subida a medias cuenta como presente en `release_state`; hoy lo cubre la recuperación manual (§1.11 de `docs/claves.md`).
 
@@ -26,3 +26,34 @@ escribir el Plan 3 (app Android).
 ## Interfaz
 - El selector de color de la semilla (Plan 6) debe comprobar el contraste 4,5:1 del texto que se dibuja directamente sobre las manchas (cabecera, «Disponible pronto», botón desactivado) y sobre el relleno de la pestaña seleccionada; hoy solo se verifica para la semilla por defecto.
 - Cabecera con acceso a ajustes y «último análisis» en la tarjeta del escudo (spec §7): no están en el Plan 3.
+
+## Para el Plan 4+
+Hallazgos menores de la auditoría de la Tarea 8 del Plan 3 (`docs/superpowers/handoff/sdd-plan-3/auditorias/`) y de la revisión de la Tarea 8a que no se corrigieron en 8a/8b. Una línea por hallazgo: ID, fichero, arreglo propuesto.
+
+- DEP-001 — `android/gradle/verification-metadata.xml` (`verify-signatures=false`, 604 sha256 TOFU) — activar verificación de firmas PGP con `trusted-keys` curadas (androidx, Kotlin/JetBrains, Google) o contrastar cada diff de `verification-metadata.yml` con una segunda fuente. **Obligatorio antes de la primera versión publicada (Plan 6).**
+- DEP-003 (resto) — `.github/workflows/android.yml` — escaneo de vulnerabilidades de Gradle (OWASP dependency-check u OSV-Scanner sobre `releaseRuntimeClasspath`); necesita clave de NVD o usar OSV. `cargo deny check` completo ya corre en cada push (`core.yml`).
+- DEP-005 — `android/app/build.gradle.kts` (licensee) — añadir una comprobación de que JUnit (EPL-1.0, excepción solo de test) nunca aparece en `releaseRuntimeClasspath`.
+- DEP-006 — `android/gradle/libs.versions.toml` — detekt 1.23.8 es antiguo frente a Kotlin 2.5.0: subir a detekt 2.x cuando sea estable.
+- DEP-007 — `core/Cargo.lock`, `core/deny.toml` — duplicados `cpufeatures` 0.2/0.3 y `syn` 2/3 con `multiple-versions = "warn"`; revisar al actualizar dependencias y pasar a `deny` con `skip` explícitos.
+- DEP-008 — `core/crates/korin-jni` (jni 0.22.4) — confirmar con `cargo tree --target aarch64-linux-android -e normal` que `walkdir`, `java-locator` y `libloading` no entran en la `.so`.
+- DEP-009 — `android/` (classpath de build) — bcprov-jdk18on 1.80.2/1.86 solo en herramientas de AGP/lint, no en la APK; vigilar avisos de seguridad.
+- DEP-010 — `android/` (classpath de build) — protobuf-java 3.25.5, guava 33.4.0-jre y httpcomponents antiguos (solo build); revisar al subir AGP.
+- CRY-002 (resto) — `.github/workflows/release.yml` (job `publish`) — comprobar que el commit etiquetado es ancestro de `main` (`gh api repos/$REPO/compare/main...$SHA` = `behind`/`identical`) y, si hay más de una persona, *required reviewer* en el entorno `release`.
+- CRY-001 (resto) — entorno `lists` — valorar *required reviewer* para ejecuciones manuales; los `build.rs` de las dependencias aún se ejecutan en el job `sign` antes de escribir la clave (mitigado por `--locked`, checksums de crates.io y `cargo deny`).
+- CRY-003 — `android/app/src/main/res/xml/data_extraction_rules.xml` — añadir secciones `<cloud-backup>` y `<device-transfer>` con exclusiones de todos los dominios, guardar el estado anti-retroceso en `noBackupFilesDir` y una prueba que falle si faltan las secciones.
+- CRY-004 — `scripts/fetch_snapshot.py`, `android/app/build.gradle.kts`, `release.yml` — anclar el snapshot de la APK con `android/lists-snapshot.lock` (`manifest_sha256`, `generated_at`), rechazar `generated_at` futuro (> 48 h) o anterior al último empaquetado, y añadir a las notas de la release el SHA-256 y `generated_at` del manifiesto empaquetado.
+- CRY-005 — `AndroidAssetSource.kt`, `build.gradle.kts` (`generateListsPublicKey`) — generar la clave pública como constante Kotlin (`ListsKey.PUBLIC_HEX`) en vez de recurso `raw`, comprobar en CI que el hex de `data/keys/lists.pub` aparece en `README.md`, y `CODEOWNERS` para `data/keys/**`, `scripts/check_apk_cert.py` y `.github/workflows/**`.
+- RUST-M1 — `core/crates/korin-jni/src/lib.rs` — `ErrorPolicy` propia (`ThrowKorinAndDefault`) que compruebe `exception_check` antes de lanzar y nunca devuelva `null` sin excepción; opcional `android_logger` para los `log::error!` de `jni`.
+- RUST-M3 — `core/crates/korin-jni/src/api.rs`, `docs/formats.md` — exigir `publicHex` en minúsculas (`is_lower_hex(public_hex, 64)`) como `sha256Hex`, o documentar que acepta ambas cajas.
+- RUST-M4 — `core/crates/korin-jni/src/lib.rs` (`read_string`) — comprobar la longitud de la cadena (`GetStringUTFLength` ≤ 64) antes de copiarla; resuelve también la frase «every native allocation small and bounded» de la sección «# Memory» (8a-review Minor 1).
+- RUST-M6 — `core/.cargo/config.toml` — añadir `-Wl,--build-id=sha1` y `-Wl,-soname,libkorin_jni.so` a los triples Android; opcional `debug = "line-tables-only"` y subir la `.so` sin strip como artefacto de CI.
+- RUST-M7 — `core/crates/korin-jni/src/api.rs` — mapear `ManifestError::Json(_)` a un mensaje fijo (`invalid manifest JSON`) para no mostrar en la UI texto controlado por el firmante.
+- RUST-M8 (resto) — `.github/workflows/core.yml` — `fuzz-smoke` también en `push` (o en `main`), persistir el corpus con `actions/cache` por objetivo o versionar semillas, y añadir `cargo clippy --locked -p korin-jni --all-targets --features jvm-test -- -D warnings` (8a-review Minor 6).
+- RUST-M9 — `core/deny.toml` — `[graph] targets` con los tres triples Android y `x86_64-unknown-linux-gnu`, `[bans] wildcards = "deny"` y `unmaintained`/`unsound` explícitos.
+- 8a-review Minor 2 — `.github/workflows/android.yml` — paso negativo que pruebe el `compile_error!`: `! CARGO_PROFILE_RELEASE_PANIC=abort cargo build --locked --release -p korin-jni 2>err.txt && grep -q 'panic = "unwind"' err.txt`.
+- 8a-review Minor 3 — `.github/workflows/core.yml` — ejecutar `tests/props.rs` y `tests/api.rs` de korin-jni con `usize` de 32 bits (`--target i686-unknown-linux-gnu`).
+- 8a-review Minor 4 — `core/crates/korin-jni/tests/alloc_caps.rs` — comentar que `realloc` suma `new_size` a propósito (cota pesimista) y revisar el margen de `MESSAGE_ONLY = 64`.
+- 8a-review Minor 5 — `core/crates/korin-jni/src/lib.rs` — corregir el comentario de `GetByteArrayRegion`: «si hay una excepción Java pendiente gana en `throw_korin`; si no, se lanza el mensaje `read error`».
+- CI-8b-1 — `.github/workflows/core.yml` — `cargo-deny-action` (fijada por SHA) descarga dentro de su Docker el tarball de cargo-deny sin comprobar checksum; valorar `cargo install cargo-deny --locked --version <x>`.
+- CI-8b-2 — `.github/workflows/core.yml` (`NIGHTLY`, `CARGO_FUZZ_VERSION`) — el nightly fechado y cargo-fuzz quedan fijos: subirlos a mano de vez en cuando (p. ej. cada trimestre).
+- CI-8b-3 — `.github/workflows/android.yml` — actionlint/shellcheck avisan de SC2086/SC2116 (información/estilo) en dos pasos; limpiar.

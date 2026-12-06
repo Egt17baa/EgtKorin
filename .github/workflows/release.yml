@@ -5,8 +5,8 @@
 #
 # Modes (decided by the `build` job, output `mode`):
 # - release: a pushed tag v*, or a manual run with dry_run=false started on a v* tag. Only then do
-#   `sign` (the ONLY job that references the APK_* secrets), `verify-signed` and `publish` (write
-#   token, no secrets) run.
+#   `sign` (the ONLY job that references the APK_* secrets, held in the `release` environment,
+#   restricted to v* tags), `verify-signed` and `publish` (write token, no secrets) run.
 # - dry-run: a manual run with dry_run=true (the default), and every branch push that changes this
 #   file. workflow_dispatch only exists for workflows on the default branch, so the paths-filtered
 #   push is what lets this workflow be exercised from a branch; a push to a branch is ALWAYS a
@@ -152,9 +152,12 @@ jobs:
   # JDK 21 and the pinned build-tools zip (no sdkmanager, no NDK). The keystore exists in
   # $RUNNER_TEMP (umask 077) only between the two steps that write and delete it; passwords reach
   # apksigner through the environment (--ks-pass env:...), never on a command line.
+  # The APK_* secrets live only in the GitHub environment `release`, whose deployment rule admits
+  # v* tags alone: even an edited copy of this file on a branch cannot read them.
   sign:
     needs: build
     if: needs.build.outputs.mode == 'release'
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
