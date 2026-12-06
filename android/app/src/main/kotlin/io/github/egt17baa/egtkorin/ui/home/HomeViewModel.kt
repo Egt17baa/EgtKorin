@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.lists.BundledLists
 import io.github.egt17baa.egtkorin.lists.SnapshotState
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,7 +31,9 @@ class HomeViewModel(
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val engineVersion: () -> String = { KorinNative.nativeVersion() },
 ) : ViewModel() {
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    // Last safety net: an Error that escapes the check below must not reach the default handler
+    // (which would kill the app); the finally block already leaves the screen in Unavailable.
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, _ -> })
     private val mutableState =
         MutableStateFlow(HomeState(EngineStatus.Unavailable, SnapshotState.EngineUnavailable, checking = true))
     val state: StateFlow<HomeState> = mutableState.asStateFlow()

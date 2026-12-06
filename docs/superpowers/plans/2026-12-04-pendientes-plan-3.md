@@ -59,7 +59,16 @@ Hallazgos menores de la auditoría de la Tarea 8 del Plan 3 (`docs/superpowers/h
 - CI-8b-3 — `.github/workflows/android.yml` — actionlint/shellcheck avisan de SC2086/SC2116 (información/estilo) en dos pasos; limpiar.
 - 8b-review Minor 1 — `scripts/android-sdk.sh` — las llamadas `$(sp "$p" …)` dentro de los argumentos de `package_xml` no abortan con `set -e`: asignarlas antes a variables locales.
 - 8b-review Minor 2 — `.github/workflows/lists.yml` (job `sign`) — validar la estructura del manifiesto (JSON, `format: 1`, nombres, `generated_at` no futuro) con `korin` antes de firmar, para que un job `build` comprometido no consiga firmar contenido arbitrario.
-- 8b-review Minor 5 — `.github/workflows/android.yml` (jobs `emulator`) — `android-emulator-runner` usa el sdkmanager del runner para emulador, platform-tools e imágenes sin fijar (Task 6 M5): fijar revisiones o documentar la excepción.
+- 8b-review Minor 5 — `.github/workflows/android.yml` (jobs `emulator`) — emulador, platform-tools e imágenes sin fijar: la excepción queda documentada en `docs/android.md`, la revisión se registra en el log y `PAGE_SIZE` se comprueba (revisión final I1); fijar las revisiones puede esperar al Plan 4.
+
+Hallazgos Minor de la revisión final del Plan 3 (M1, M2 y la parte de I1 ya corregidos):
+
+- Final M3 — `MainActivity.kt:21`, `KorinNative.kt:10` — dos instancias de `NativeLoader`: inyectar la misma o exponer `KorinNative.loader`. Plan 4.
+- Final M4 — `.github/workflows/android.yml` — `aapt2 dump permissions` y `dump xmltree` sobre las dos APK, con `grep` negativo de `INTERNET` y positivo de `allowBackup=false`. Plan 4, antes de la primera versión.
+- Final M5 — `src/androidTest/.../EngineSmokeTest.kt` — entradas hostiles en el dispositivo (firma alterada, `nativeCheckListFile` de tamaño incorrecto): deben lanzar `KorinException` sin matar el proceso. Plan 4.
+- Final M6 — `.github/workflows/release.yml` — fallar en modo release si `verification-metadata.xml` tiene `verify-signatures` a `false`. Antes de la primera etiqueta `v*` (Plan 6), junto a DEP-001.
+- Final M7 — `docs/superpowers/plans/2026-12-04-plan-3-esqueleto-app-android.md` — casillas sin marcar: marcarlas o anotar que el registro vive en `progress.md`.
+- Final M1 (prueba pendiente) — `HomeViewModelTest` — añadir una prueba que inyecte un `Error` distinto de `LinkageError` en `engineVersion` (el manejador ya está añadido, sin prueba porque no se pudo ejecutar Gradle aquí).
 
 ## Fuentes de datos aprobadas para el Plan 4 (usuario, 2026-12-06)
 Dictamen: `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`. Antes de entrar en el manifiesto, cada una necesita su ficha en `docs/legal/fuentes-de-datos.md` y su aviso en NOTICE.

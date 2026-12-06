@@ -250,7 +250,12 @@ fallan con 429/5xx (solo en el flujo, no en `gradle.properties`):
   (`google_apis`, la imagen x86_64 estable más reciente con páginas de 4 KB) y API 37.2
   (`google_apis_ps16k`, páginas de 16 KB: el cargador del sistema rechazaría una `.so` mal alineada). La
   compilación usa el SDK fijado vía `local.properties`; el emulador y la imagen se instalan en el SDK del
-  runner, fuera de la caché.
+  runner, fuera de la caché. Cada pata declara en la matriz el `page-size` esperado (4096, 4096, 16384) y
+  `smoke.sh` falla si `adb shell getconf PAGE_SIZE` no coincide, de modo que la pata de 16 KB no puede pasar
+  en verde con un invitado de 4 KB. El nombre del job se fija con `name:` para que la clave nueva no cambie
+  los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
+  los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la
+  revisión de la imagen (`ro.build.fingerprint`) se registra en el log de cada ejecución.
 
 `core.yml` compila `korin` y lo pasa en `KORIN_BIN` a las pruebas de Python (`scripts/test_fetch_snapshot.py`
 lo necesita), en lugar de dejar que la prueba lo compile.

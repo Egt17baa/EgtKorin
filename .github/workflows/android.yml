@@ -252,6 +252,9 @@ jobs:
   # real libkorin_jni.so through NativeLoader, calls nativeVersion() and checks
   # that BundledLists.verify() returns Verified with 5 lists.
   emulator:
+    # Explicit name: adding the page-size key to the matrix must not change the
+    # check names the main ruleset requires ("emulator (26, google_apis)"...).
+    name: emulator (${{ matrix.api-level }}, ${{ matrix.target }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -261,12 +264,15 @@ jobs:
           # minSdk
           - api-level: "26"
             target: google_apis
+            page-size: "4096"
           # Newest API with a stable x86_64 Google APIs image (4 KB pages).
           - api-level: "37.0"
             target: google_apis
+            page-size: "4096"
           # Newest x86_64 image at all, with 16 KB pages: loads the .so for real.
           - api-level: "37.2"
             target: google_apis_ps16k
+            page-size: "16384"
     steps:
       # The repository uses git's SHA-256 object format, which actions/checkout
       # cannot fetch (it initialises a SHA-1 repository). Check out manually.
@@ -323,6 +329,16 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/smoke.sh" <<'EOF'
           set -euo pipefail
+          # The image is not pinned (the emulator action installs whatever the
+          # channel serves): log which one booted, and fail unless the guest
+          # kernel really has the page size this matrix entry exists to test.
+          echo "system image: $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
+          ps="$(adb shell getconf PAGE_SIZE | tr -d '\r')"
+          echo "guest PAGE_SIZE=$ps (expected $EXPECTED_PAGE_SIZE)"
+          if [ "$ps" != "$EXPECTED_PAGE_SIZE" ]; then
+            echo "::error::guest PAGE_SIZE is $ps, expected $EXPECTED_PAGE_SIZE: this emulator does not test what its matrix entry claims"
+            exit 1
+          fi
           apks=android/app/build/outputs/apk
           adb install -r "$apks/debug/app-debug.apk"
           adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
@@ -341,6 +357,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: engine smoke test (API ${{ matrix.api-level }}, ${{ matrix.target }}, x86_64)
+        env:
+          EXPECTED_PAGE_SIZE: ${{ matrix.page-size }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}
