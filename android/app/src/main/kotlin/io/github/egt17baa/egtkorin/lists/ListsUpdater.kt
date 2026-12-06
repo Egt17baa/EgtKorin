@@ -148,8 +148,8 @@ class ListsUpdater(
     private fun update(): UpdateResult {
         // Also loads the library: every native call below needs it.
         if (!native.isEngineAvailable()) abort(UpdateFailure.ENGINE_UNAVAILABLE)
-        val manifestBytes = download(ListFileNames.MANIFEST, MAX_MANIFEST_BYTES)
-        val sig = download(ListFileNames.SIGNATURE, SIGNATURE_BYTES.toLong())
+        val manifestBytes = http.downloadBytes(ListFileNames.MANIFEST, MAX_MANIFEST_BYTES)
+        val sig = http.downloadBytes(ListFileNames.SIGNATURE, SIGNATURE_BYTES.toLong())
         if (sig.size != SIGNATURE_BYTES) abort(UpdateFailure.BAD_SIGNATURE)
         val info =
             try {
@@ -208,7 +208,7 @@ class ListsUpdater(
         for (list in manifest.lists) {
             val dest = File(stage, list.file)
             val source = active[list.file]
-            if (source == null || !reuse(source, dest, list)) downloadTo(list, dest)
+            if (source == null || !reuse(source, dest, list)) http.downloadTo(list, dest)
             // Size and SHA-256 of what is now in the stage, however it got there.
             val bytes = read(dest, list.size)
             engine { native.nativeCheckListFile(list.sha256, list.size, bytes) }
@@ -250,53 +250,6 @@ class ListsUpdater(
         return intact
     }
 
-    private fun downloadTo(
-        list: SignedList,
-        dest: File,
-    ) {
-        val out = local { FileOutputStream(dest) }
-        network { LocalErrors(out).use { http.download(list.file, list.size, it) } }
-    }
-
-    private fun download(
-        name: String,
-        maxBytes: Long,
-    ): ByteArray {
-        val out = ByteArrayOutputStream()
-        network { http.download(name, maxBytes, out) }
-        return out.toByteArray()
-    }
-
-    private fun read(
-        file: File,
-        maxBytes: Long,
-    ): ByteArray = local { file.inputStream().use { readBounded(it, maxBytes.toInt()) } }
-
-    /** Marks write errors of the destination file as local, whatever the downloader does with them. */
-    private class LocalErrors(
-        out: OutputStream,
-    ) : FilterOutputStream(out) {
-        override fun write(
-            b: ByteArray,
-            off: Int,
-            len: Int,
-        ) = local { out.write(b, off, len) }
-
-        override fun write(b: Int) = local { out.write(b) }
-
-        override fun flush() = local { out.flush() }
-
-        override fun close() = local { out.close() }
-
-        private inline fun local(block: () -> Unit) {
-            try {
-                block()
-            } catch (e: IOException) {
-                throw StorageException(e)
-            }
-        }
-    }
-
     private companion object {
         const val MAX_MANIFEST_BYTES = 1L shl 20
         const val SIGNATURE_BYTES = 64
@@ -333,5 +286,54 @@ private inline fun engine(block: () -> Unit) {
         block()
     } catch (_: KorinException) {
         abort(UpdateFailure.BAD_FILE)
+    }
+}
+
+/** Downloads [list] into [dest]; a write error of [dest] is a storage failure, not a network one. */
+private fun ListsDownloader.downloadTo(
+    list: SignedList,
+    dest: File,
+) {
+    val out = local { FileOutputStream(dest) }
+    network { LocalErrors(out).use { download(list.file, list.size, it) } }
+}
+
+/** Downloads [name] (at most [maxBytes]) into memory. */
+private fun ListsDownloader.downloadBytes(
+    name: String,
+    maxBytes: Long,
+): ByteArray {
+    val out = ByteArrayOutputStream()
+    network { download(name, maxBytes, out) }
+    return out.toByteArray()
+}
+
+private fun read(
+    file: File,
+    maxBytes: Long,
+): ByteArray = local { file.inputStream().use { readBounded(it, maxBytes.toInt()) } }
+
+/** Marks write errors of the destination file as local, whatever the downloader does with them. */
+private class LocalErrors(
+    out: OutputStream,
+) : FilterOutputStream(out) {
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) = local { out.write(b, off, len) }
+
+    override fun write(b: Int) = local { out.write(b) }
+
+    override fun flush() = local { out.flush() }
+
+    override fun close() = local { out.close() }
+
+    private inline fun local(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: IOException) {
+            throw StorageException(e)
+        }
     }
 }
