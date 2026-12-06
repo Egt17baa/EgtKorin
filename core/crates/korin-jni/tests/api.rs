@@ -503,6 +503,11 @@ fn upstream_json_is_parsed() {
     assert!(parse_upstream(r#"["9.9.9.9:54"]"#).is_err());
     assert!(parse_upstream(r#"{"upstream":[]}"#).is_err());
     assert!(parse_upstream("[]").is_err());
+    let big = format!("[{}\"127.0.0.1:53\"]", " ".repeat(MAX_CONFIG_BYTES));
+    assert_eq!(
+        parse_upstream(&big).unwrap_err(),
+        "upstreamJson larger than 1 MiB"
+    );
 }
 
 fn start_blocking(dir: &TempDir) -> (i64, std::os::unix::net::UnixDatagram) {
@@ -639,6 +644,12 @@ fn passthrough_starts_and_stops() {
         filter_poll_events(id, 10).expect("poll"),
         r#"{"dropped":0,"events":[]}"#
     );
+    // A pass-through has no engine: an update would be silently ignored, so it is refused.
+    assert_eq!(
+        filter_update(id, &config_json(None, &[])).unwrap_err(),
+        "filter is a pass-through"
+    );
+    assert_eq!(filter_status(id), Ok(0));
     filter_stop(id).expect("stop");
     assert_eq!(filter_status(id), Ok(1));
 }

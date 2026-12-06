@@ -10,6 +10,7 @@ use libfuzzer_sys::fuzz_target;
 
 const ERRORS: &[&str] = &[
     "configJson larger than 1 MiB",
+    "upstreamJson larger than 1 MiB",
     "invalid filter config: ",
     "invalid filter configuration: ",
     "more than one list for category ",

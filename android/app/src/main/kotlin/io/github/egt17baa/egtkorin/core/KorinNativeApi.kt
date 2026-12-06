@@ -6,7 +6,6 @@ package io.github.egt17baa.egtkorin.core
  * double. Methods throw [KorinException] on every failure. Contract and limits: docs/formats.md,
  * "Interfaz JNI".
  */
-@Suppress("TooManyFunctions") // One method per native entry point.
 interface KorinNativeApi {
     /** True when `libkorin_jni.so` is loaded (and so the other methods can be called). */
     fun isEngineAvailable(): Boolean
@@ -57,7 +56,7 @@ interface KorinNativeApi {
 
     /**
      * Starts the unfiltered pass-through fallback on [tunFd] with [upstreamJson], a JSON array of
-     * 1 to 4 `"ip:53"` resolvers. Same ownership rules as [nativeFilterStart].
+     * 1 to 4 `"ip:53"` resolvers (at most 1 MiB). Same ownership rules as [nativeFilterStart].
      */
     fun nativePassthroughStart(
         tunFd: Int,
@@ -66,6 +65,7 @@ interface KorinNativeApi {
 
     /**
      * Reloads lists, allowlist and configuration of a running filter without cutting the tunnel.
+     * A pass-through handle has no engine to reload: it throws `filter is a pass-through`.
      * On any error (thrown) the filter keeps running with its previous engine and configuration.
      * Reads every list file: call it off the main thread.
      */
@@ -87,6 +87,10 @@ interface KorinNativeApi {
     /** 0 running, 1 stopped, 2 failed (the thread ended abnormally: stop it and restart). */
     fun nativeFilterStatus(handle: Long): Int
 
-    /** Stops the filter and closes its tun descriptor. Stopping a stopped handle does nothing. */
+    /**
+     * Stops the filter and closes its tun descriptor. Stopping a stopped handle does nothing. Only
+     * the call that actually stops the filter waits for its thread to end: a concurrent second call
+     * on the same handle returns at once, possibly before the descriptor is closed.
+     */
     fun nativeFilterStop(handle: Long)
 }

@@ -477,11 +477,12 @@ pub fn parse_filter_config(json: &str) -> Result<FilterSpec, String> {
 ///
 /// # Errors
 ///
-/// `configJson larger than 1 MiB` (same cap), `invalid filter config: ...`
-/// or `invalid filter configuration: ...` as in [`parse_filter_config`].
+/// `upstreamJson larger than 1 MiB` (same cap as `configJson`), `invalid
+/// filter config: ...` or `invalid filter configuration: ...` as in
+/// [`parse_filter_config`].
 pub fn parse_upstream(json: &str) -> Result<Vec<SocketAddr>, String> {
     if json.len() > MAX_CONFIG_BYTES {
-        return Err("configJson larger than 1 MiB".into());
+        return Err("upstreamJson larger than 1 MiB".into());
     }
     let mut de = serde_json::Deserializer::from_str(json);
     let raw = de_upstream(&mut de)
@@ -582,11 +583,20 @@ mod registry {
 
     const UNKNOWN: &str = "unknown filter handle";
 
+    /// What a live id runs.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Kind {
+        /// The DNS filter (`spawn_filter`).
+        Filter,
+        /// The unfiltered fallback (`spawn_passthrough`), which has no engine to update.
+        Passthrough,
+    }
+
     struct Registry {
         /// Next id to hand out; every id in `1..next` has been handed out.
         next: i64,
         /// Filters not stopped yet.
-        live: BTreeMap<i64, FilterHandle>,
+        live: BTreeMap<i64, (Kind, FilterHandle)>,
     }
 
     static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
@@ -606,21 +616,23 @@ mod registry {
             id >= 1 && id < self.next
         }
 
-        fn insert(&mut self, handle: FilterHandle) -> Result<i64, String> {
+        fn insert(&mut self, kind: Kind, handle: FilterHandle) -> Result<i64, String> {
             let id = self.next;
+            // Exhaustion needs i64::MAX starts (unreachable): the handle is then dropped,
+            // and its thread joined, while the lock is held.
             self.next = id
                 .checked_add(1)
                 .ok_or_else(|| "filter ids exhausted".to_owned())?;
-            self.live.insert(id, handle);
+            self.live.insert(id, (kind, handle));
             Ok(id)
         }
     }
 
     /// Registers a started handle. If that fails the handle is dropped here,
     /// which stops its thread and closes its tun descriptor.
-    fn register(handle: FilterHandle) -> Result<i64, String> {
+    fn register(kind: Kind, handle: FilterHandle) -> Result<i64, String> {
         let mut reg = registry();
-        reg.insert(handle)
+        reg.insert(kind, handle)
     }
 
     /// Starts the DNS filter on `tun` with `config_json` and returns its id
@@ -637,7 +649,7 @@ mod registry {
         let engine =
             load_engine(&spec.lists, spec.allow, &spec.config).map_err(|e| e.to_string())?;
         let handle = spawn_filter(tun, engine, spec.config).map_err(|e| e.to_string())?;
-        register(handle)
+        register(Kind::Filter, handle)
     }
 
     /// Starts the unfiltered pass-through fallback on `tun` (same ownership
@@ -649,16 +661,20 @@ mod registry {
     pub fn passthrough_start(tun: OwnedFd, upstream_json: &str) -> Result<i64, String> {
         let upstream = parse_upstream(upstream_json)?;
         let handle = spawn_passthrough(tun, upstream).map_err(|e| e.to_string())?;
-        register(handle)
+        register(Kind::Passthrough, handle)
     }
 
-    /// Fails with `unknown filter handle` or `filter is stopped` unless `id`
-    /// names a live filter.
-    fn check_live(reg: &Registry, id: i64) -> Result<&FilterHandle, String> {
+    /// Fails with `unknown filter handle`, `filter is stopped` or `filter is
+    /// a pass-through` unless `id` names a live DNS filter.
+    fn check_live_filter(reg: &Registry, id: i64) -> Result<&FilterHandle, String> {
         if !reg.is_known(id) {
             return Err(UNKNOWN.into());
         }
-        reg.live.get(&id).ok_or_else(|| "filter is stopped".into())
+        match reg.live.get(&id) {
+            None => Err("filter is stopped".into()),
+            Some((Kind::Passthrough, _)) => Err("filter is a pass-through".into()),
+            Some((Kind::Filter, h)) => Ok(h),
+        }
     }
 
     /// Reloads the lists, allowlist and configuration of a running filter
@@ -668,16 +684,17 @@ mod registry {
     ///
     /// # Errors
     ///
-    /// `unknown filter handle`, `filter is stopped`, any error of
+    /// `unknown filter handle`, `filter is stopped`, `filter is a
+    /// pass-through` (it has no engine: the update would be ignored), any error of
     /// [`parse_filter_config`], a list that cannot be loaded, or the
     /// rejection of the update by the filter.
     pub fn filter_update(id: i64, config_json: &str) -> Result<(), String> {
-        check_live(&registry(), id)?;
+        check_live_filter(&registry(), id)?;
         let spec = parse_filter_config(config_json)?;
         let engine =
             load_engine(&spec.lists, spec.allow, &spec.config).map_err(|e| e.to_string())?;
         let reg = registry();
-        check_live(&reg, id)?
+        check_live_filter(&reg, id)?
             .update(engine, spec.config)
             .map_err(|e| e.to_string())
     }
@@ -722,7 +739,7 @@ mod registry {
                 return Err(UNKNOWN.into());
             }
             match reg.live.get(&id) {
-                Some(h) => h.drain_events(max.min(EVENT_CAPACITY)),
+                Some((_, h)) => h.drain_events(max.min(EVENT_CAPACITY)),
                 None => (Vec::new(), 0),
             }
         };
@@ -753,7 +770,7 @@ mod registry {
         if !reg.is_known(id) {
             return Err(UNKNOWN.into());
         }
-        Ok(match reg.live.get(&id).map(FilterHandle::status) {
+        Ok(match reg.live.get(&id).map(|(_, h)| h.status()) {
             Some(FilterStatus::Running) => 0,
             None | Some(FilterStatus::Stopped) => 1,
             Some(FilterStatus::Failed) => 2,
@@ -762,7 +779,9 @@ mod registry {
 
     /// Stops the filter, waits for its thread to end (which closes the tun
     /// descriptor) and forgets it. Stopping a filter that is already stopped
-    /// does nothing.
+    /// does nothing. Only the call that actually stops the filter waits: a
+    /// concurrent second call on the same id returns at once, possibly before
+    /// the thread has ended and the descriptor is closed.
     ///
     /// # Errors
     ///
@@ -776,7 +795,7 @@ mod registry {
             reg.live.remove(&id)
         };
         // Joined outside the lock: other filters stay usable meanwhile.
-        if let Some(h) = handle {
+        if let Some((_, h)) = handle {
             h.stop();
         }
         Ok(())

@@ -338,6 +338,11 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
     manifest: JByteArray<'local>,
 ) -> JString<'local> {
     entry(unowned, |env| {
+        // Same order as `api::verify_manifest`: manifest size, signature
+        // length, then the keys. Bounds checked before copying; `api`
+        // re-checks them.
+        let manifest = read_bytes(env, &manifest, "manifest", api::check_manifest_len)?;
+        let sig = read_bytes(env, &sig, "sig", api::check_sig_len)?;
         non_null(&public_keys_hex, "publicKeysHex")?;
         let count = public_keys_hex.len(env)?;
         if count == 0 || count > api::MAX_PUBLIC_KEYS {
@@ -357,9 +362,6 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
             )?);
             env.delete_local_ref(key);
         }
-        // Bounds checked before copying; `api` re-checks them.
-        let sig = read_bytes(env, &sig, "sig", api::check_sig_len)?;
-        let manifest = read_bytes(env, &manifest, "manifest", api::check_manifest_len)?;
         let info = api::verify_manifest(&keys, &sig, &manifest)?;
         let json = serde_json::to_string(&info).map_err(|e| Failure::Message(e.to_string()))?;
         Ok(env.new_string(json)?)
@@ -502,7 +504,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeP
             &upstream_json,
             "upstreamJson",
             api::MAX_CONFIG_BYTES,
-            "configJson larger than 1 MiB",
+            "upstreamJson larger than 1 MiB",
         )?;
         Ok(api::passthrough_start(tun, &upstream)?)
     })

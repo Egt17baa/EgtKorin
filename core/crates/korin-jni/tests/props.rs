@@ -343,6 +343,7 @@ proptest! {
 /// with one of these.
 const CONFIG_ERRORS: &[&str] = &[
     "configJson larger than 1 MiB",
+    "upstreamJson larger than 1 MiB",
     "invalid filter config: ",
     "invalid filter configuration: ",
     "more than one list for category ",
@@ -460,7 +461,7 @@ proptest! {
     fn c3_config_size_cap(extra in 1usize..=64) {
         let big = " ".repeat(MAX_CONFIG_BYTES + extra);
         prop_assert_eq!(parse_filter_config(&big).unwrap_err(), "configJson larger than 1 MiB");
-        prop_assert_eq!(parse_upstream(&big).unwrap_err(), "configJson larger than 1 MiB");
+        prop_assert_eq!(parse_upstream(&big).unwrap_err(), "upstreamJson larger than 1 MiB");
     }
 }
 

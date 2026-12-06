@@ -602,7 +602,23 @@ fn filter_start_errors_close_the_fd_once() {
         .parse()
         .expect("id");
     assert_eq!(filter_status(id), "OK 0");
+    assert_eq!(
+        filter_update(id, Some(&config_json(None, &[]))),
+        "KorinException: filter is a pass-through"
+    );
     assert_eq!(filter_stop(id), "OK");
+
+    // An oversized upstreamJson is named as such (refused before it is copied).
+    let (fd, peer) = raw_tun();
+    let big = " ".repeat(1024 * 1024 + 1);
+    let out = harness_call(
+        "passthroughStart",
+        "(ILjava/lang/String;)Ljava/lang/String;",
+        &[Arg::Int(fd), Arg::Str(Some(&big))],
+    )
+    .expect("jvm");
+    assert_eq!(out, "KorinException: upstreamJson larger than 1 MiB");
+    assert!(peer.send(b"x").is_err());
 }
 
 #[test]
@@ -638,6 +654,20 @@ fn verify_manifest_over_jni_accepts_any_key_of_the_set() {
         harness_verify_keys(Some(&[Some(&public.to_uppercase())]), Some(&sig), Some(&m))
             .expect("jvm"),
         "KorinException: public key must be 64 lowercase hex characters"
+    );
+    // Documented order: manifest size, then signature length, then the keys.
+    let big = vec![b' '; 1024 * 1024 + 1];
+    assert_eq!(
+        harness_verify_keys(Some(&nine), Some(&sig), Some(&big)).expect("jvm"),
+        "KorinException: manifest larger than 1 MiB"
+    );
+    assert_eq!(
+        harness_verify_keys(Some(&nine), Some(&[0u8; 3]), Some(&m)).expect("jvm"),
+        "KorinException: signature must be 64 bytes"
+    );
+    assert_eq!(
+        harness_verify_keys(None, Some(&[0u8; 3]), Some(&m)).expect("jvm"),
+        "KorinException: signature must be 64 bytes"
     );
     // An over-long key string is refused from its length, before it is copied.
     let long = "a".repeat(100_000);

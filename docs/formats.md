@@ -470,7 +470,8 @@ JSON`, sin el texto del analizador (citaría bytes del firmante en la interfaz).
 Límites, comprobados con la longitud del array antes de leerlo: `manifest` como máximo 1 MiB
 (1 048 576 bytes) y `sig` exactamente 64 bytes; solo entonces se copian a Rust (como mucho 1 MiB
 más 64 bytes). Orden de los errores: tamaño del manifiesto, longitud de la firma, número de claves,
-formato de las claves, firma, contenido. En `nativeCheckListFile`, por
+formato de las claves, firma, contenido; la capa JNI lee los argumentos en ese mismo orden
+(`manifest`, `sig` y después las claves). En `nativeCheckListFile`, por
 este orden: `sha256Hex` 64 caracteres hexadecimales en minúsculas (`sha256 must be 64 lowercase hex
 characters`); `size` no negativo (`negative size`) y como máximo 64 MiB (67 108 864 bytes, igual que
 `BundledLists.MAX_LIST_BYTES`; si no, `list file larger than 64 MiB`); y `bytes` exactamente `size`
@@ -481,7 +482,8 @@ cual sea el tamaño del fichero. Todas las cadenas se **miden antes de copiarlas
 `GetStringLength` y después bytes MUTF-8 con `GetStringUTFLength`) y se rechazan si superan su tope:
 64 bytes cada clave (`public key must be 64 lowercase hex characters`) y `sha256Hex` (`sha256 must
 be 64 lowercase hex characters`), 16 bytes `kind` (`unknown list kind`), 4096 bytes `path` (`list
-path too long`) y 1 MiB `configJson`/`upstreamJson` (`configJson larger than 1 MiB`). Después se
+path too long`) y 1 MiB `configJson` (`configJson larger than 1 MiB`) y `upstreamJson` (`upstreamJson larger than
+1 MiB`). Después se
 decodifican con pérdida (MUTF-8 mal formado pasa a U+FFFD) y la validación las rechaza si no
 encajan.
 
@@ -510,7 +512,8 @@ Errores de `configJson`: `configJson larger than 1 MiB`; `invalid filter config:
 que no encaja; el detalle se recorta a 200 caracteres); `invalid filter configuration: …` (reglas
 de `upstream`); `more than one list for category …`; y los de carga de listas (`cannot read list
 …`, `list … is larger than 67108864 bytes`, `invalid list …`). `upstreamJson` de
-`nativePassthroughStart` es un array JSON con las mismas reglas que `upstream`.
+`nativePassthroughStart` es un array JSON con las mismas reglas que `upstream` (como mucho 1 MiB:
+`upstreamJson larger than 1 MiB`).
 
 **Descriptor del túnel.** `nativeFilterStart` y `nativePassthroughStart` **asumen la propiedad de
 `tunFd` en toda llamada**, salga bien o mal: Kotlin pasa `ParcelFileDescriptor.detachFd()` y no
@@ -533,7 +536,13 @@ terminó de forma anómala: Kotlin lo para (`nativeFilterStop`) y arranca otro.
 
 `nativeFilterUpdate` lee las listas fuera del cerrojo del registro y solo publica el motor nuevo si
 todo carga y la configuración es válida; ante cualquier error lanza `KorinException` y el filtro
-sigue con el motor y la configuración anteriores.
+sigue con el motor y la configuración anteriores. El registro recuerda si cada id es un filtro o un
+paso directo de reserva: sobre un paso directo (que no tiene motor y la ignoraría) lanza `filter is
+a pass-through`.
+
+`nativeFilterStop` quita el filtro del registro y espera a que su hilo termine (lo que cierra el
+descriptor). Solo espera la llamada que de verdad lo para: una segunda llamada concurrente con el
+mismo id vuelve enseguida, quizá antes de que el hilo haya terminado y el descriptor esté cerrado.
 
 `nativeFilterPollEvents(handle, max)` toma hasta `max` eventos (como mucho 1024, la capacidad de la
 cola; `max` negativo: `max must not be negative`), los más antiguos primero:
