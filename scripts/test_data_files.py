@@ -150,6 +150,11 @@ class SourcesJson(unittest.TestCase):
             "ShadowWhisperer BlockLists: Ads, Tracking, Malware, Scam",
         ):
             self.assertIn(needle, notice)
+        # Every NOTICE line quoted in a legal card is the real NOTICE line.
+        quoted = re.findall(r"`(- [^`]* - https://[^`]*)`", LEGAL.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(quoted), 7)
+        for q in quoted:
+            self.assertIn(q, notice)
         # Never redistributed, so never attributed as distributed data.
         self.assertNotIn("NorwegianList", notice)
         self.assertNotIn("DandelionSprout", notice)
@@ -178,6 +183,14 @@ class DomainFiles(unittest.TestCase):
             labels = d.split(".")
             for i in range(len(labels) - 1):
                 self.assertNotIn(".".join(labels[i:]), never, d)
+
+    def test_hashes_allow_file(self):
+        # Same rule as `korin lists build --hashes-allow`: lowercase SHA-256 or comment.
+        path = ROOT / "data" / "hashes-allow.txt"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("SPDX-License-Identifier: Apache-2.0", text)
+        for n, line in domains(path):
+            self.assertRegex(line, r"^[0-9a-f]{64}$", f"hashes-allow.txt:{n}")
 
     def test_own_lists_have_license_header(self):
         for name in ("ads.txt", "trackers.txt"):

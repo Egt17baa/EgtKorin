@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# EgtKorin hash allow-list (applied by `korin lists build --hashes-allow`).
+#
+# SHA-256 hashes of LEGITIMATE binaries that an upstream hash source lists by
+# mistake (e.g. a dual-use tool in a Cisco Talos IOC file). Every hash here is
+# removed from the published `hashes` list after all sources are joined.
+# Condition (c) of the legal opinion for `talos-iocs`
+# (docs/legal/fuentes-de-datos.md#talos-iocs).
+#
+# Format: one lowercase SHA-256 (64 hex characters) per line; `#` starts a
+# comment. Any other line makes the build fail. Add a comment with the file
+# name and the reason (issue or report link) for every entry.

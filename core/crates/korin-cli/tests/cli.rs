@@ -828,7 +828,7 @@ fn build_unions_sources_and_own_lists() {
     let out = assert_ok(&f.run(&[]));
     assert_eq!(
         stdout_line(&out, "ads"),
-        "ads entries=3 skipped=1 removed_never_block=0 removed_excluded=0 bytes=60"
+        "ads entries=3 skipped=1 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=60"
     );
     assert_eq!(out.lines().count(), 1, "only kinds with inputs: {out}");
 
@@ -901,7 +901,7 @@ fn never_block_removes_exact_and_covering_suffix() {
     let out = assert_ok(&f.run(&[]));
     assert_eq!(
         stdout_line(&out, "ads"),
-        "ads entries=2 skipped=0 removed_never_block=2 removed_excluded=0 bytes=52"
+        "ads entries=2 skipped=0 removed_never_block=2 removed_excluded=0 removed_allowed=0 bytes=52"
     );
     let set = f.domain_set("ads");
     assert!(!set.matches("www.example.com"));
@@ -922,7 +922,7 @@ fn never_block_counts_one_for_a_single_covering_suffix() {
     let out = assert_ok(&f.run(&[]));
     assert_eq!(
         stdout_line(&out, "ads"),
-        "ads entries=1 skipped=0 removed_never_block=1 removed_excluded=0 bytes=44"
+        "ads entries=1 skipped=0 removed_never_block=1 removed_excluded=0 removed_allowed=0 bytes=44"
     );
     let set = f.domain_set("ads");
     assert!(!set.matches("www.example.com"));
@@ -969,7 +969,7 @@ fn hashes_from_plain_and_csv_lines() {
     // by the set and reported as skipped too.
     assert_eq!(
         stdout_line(&out, "hashes"),
-        "hashes entries=2 skipped=2 removed_never_block=0 removed_excluded=0 bytes=76"
+        "hashes entries=2 skipped=2 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=76"
     );
     let m = f.manifest();
     let entry = &m.lists[0];
@@ -1485,7 +1485,7 @@ fn exclude_removes_domains_of_excluded_source() {
     let out = assert_ok(&f.run(&[]));
     assert_eq!(
         stdout_line(&out, "phishing"),
-        "phishing entries=1 skipped=0 removed_never_block=0 removed_excluded=1 bytes=44"
+        "phishing entries=1 skipped=0 removed_never_block=0 removed_excluded=1 removed_allowed=0 bytes=44"
     );
     let set = f.domain_set("phishing");
     assert!(set.matches("a.com"));
@@ -1824,4 +1824,85 @@ fn manifest_check_usage_errors_exit_2() {
         .output()
         .unwrap();
     assert_eq!(res.status.code(), Some(2));
+}
+
+// ---------------------------------------------------------------------------
+// Hash allow-list (`--hashes-allow`)
+// ---------------------------------------------------------------------------
+
+fn hashes_allow_fixture(name: &str, allow: &str) -> (BuildFixture, String, String) {
+    let mut f = BuildFixture::new(name);
+    let (a, b) = ("a1".repeat(32), "b2".repeat(32));
+    f.source("h", "hashes", "hashes", &format!("{a}\n{b}\n"))
+        .source("t", "hashes", "hashes", &format!("{a}\n"));
+    std::fs::write(f.dir.join("hashes-allow.txt"), allow).unwrap();
+    (f, a, b)
+}
+
+fn allow_arg(f: &BuildFixture) -> String {
+    f.dir
+        .join("hashes-allow.txt")
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[test]
+fn hashes_allow_removes_allowed_hash_from_list() {
+    let (f, a, b) = hashes_allow_fixture("allow", "");
+    std::fs::write(
+        f.dir.join("hashes-allow.txt"),
+        format!("# legitimate binary, reported upstream\n{a}  # tool.exe\n\n"),
+    )
+    .unwrap();
+    let arg = allow_arg(&f);
+    let out = assert_ok(&f.run(&["--hashes-allow", &arg]));
+    assert_eq!(
+        stdout_line(&out, "hashes"),
+        "hashes entries=1 skipped=0 removed_never_block=0 removed_excluded=0 removed_allowed=1 bytes=44"
+    );
+    let set = korin_core::hashset::HashSet256::from_bytes(&f.list_bytes("hashes")).unwrap();
+    let h = |s: &str| <[u8; 32]>::try_from(hex::decode(s).unwrap()).unwrap();
+    assert!(!set.contains(&h(&a)));
+    assert!(set.contains(&h(&b)));
+}
+
+#[test]
+fn hashes_allow_empty_file_changes_nothing() {
+    let (f, _, _) = hashes_allow_fixture("allow-empty", "# nothing allowed yet\n");
+    let without = assert_ok(&f.run(&[]));
+    let arg = allow_arg(&f);
+    let with = assert_ok(&f.run(&["--hashes-allow", &arg]));
+    assert_eq!(without, with);
+    assert!(stdout_line(&with, "hashes").contains("entries=2"), "{with}");
+}
+
+#[test]
+fn hashes_allow_invalid_line_fails_with_1() {
+    for (name, bad) in [
+        ("upper", "A1".repeat(32)),
+        ("short", "a1".repeat(31)),
+        ("domain", "example.com".to_owned()),
+        ("two", format!("{} {}", "a1".repeat(32), "b2".repeat(32))),
+    ] {
+        let (f, _, _) = hashes_allow_fixture(&format!("allow-bad-{name}"), &format!("{bad}\n"));
+        let arg = allow_arg(&f);
+        let res = f.run(&["--hashes-allow", &arg]);
+        assert_eq!(res.status.code(), Some(1), "{name}: {res:?}");
+        assert!(
+            String::from_utf8_lossy(&res.stderr).contains("invalid line"),
+            "{name}: {res:?}"
+        );
+        assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 0, "{name}");
+    }
+}
+
+#[test]
+fn real_hashes_allow_file_is_valid() {
+    let mut f = BuildFixture::new("allow-real");
+    f.source("h", "hashes", "hashes", &format!("{}\n", "a1".repeat(32)));
+    let real = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../data/hashes-allow.txt"
+    );
+    assert_ok(&f.run(&["--hashes-allow", real]));
 }

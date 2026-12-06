@@ -786,10 +786,14 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
     y cuentan como `skipped`); **nunca** se extraen dominios ni URL.
   - (b) Solo coincidencia exacta, con el mensaje «figura en Cisco Talos IOCs». Sin logotipos ni
     marca de Cisco/Talos fuera de la atribución, y sin presentarlos como socios.
-  - (c) Exclusión manual de hashes que resulten ser de binarios legítimos.
+  - (c) Exclusión manual de hashes que resulten ser de binarios legítimos: se añaden a
+    `data/hashes-allow.txt` (un SHA-256 en minúsculas por línea, con un comentario que diga el
+    fichero y el motivo), que `korin lists build --hashes-allow` resta de la lista `hashes` tras
+    unir todas las fuentes (`docs/formats.md`, «Compilación de listas»).
   - (d) Atribución de cortesía en `NOTICE` (CC0 no la exige).
 - **Atribución.** Manifiesto: `name: "Cisco Talos IOCs"`. `NOTICE`:
-  `- Cisco Talos IOCs, SHA-256 hashes from the .txt files (CC0-1.0) - https://github.com/Cisco-Talos/IOCs`.
+  `- Cisco Talos IOCs, SHA-256 hashes from the .txt files (CC0-1.0, public domain dedication; attribution given as a courtesy) - https://github.com/Cisco-Talos/IOCs`
+  seguido de `No cooperation, partnership or endorsement by Cisco or Talos is implied.`
 - **Veredicto:** aprobada con condiciones (CC0, ya dentro del §5).
 
 ### adguard-cname-trackers
@@ -811,4 +815,8 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
   «Licencias»; (c) sin marca de AdGuard fuera de la atribución; (d) pasa por
   `data/never-block.txt` como todas.
 - **Atribución.** Manifiesto: `name: "AdGuard CNAME disguised trackers list"`, `license: "MIT"`.
+  `NOTICE`:
+  `- AdGuard CNAME disguised trackers list, combined_disguised_trackers_justdomains.txt (MIT) - Copyright 2021 Adguard Software Ltd - https://github.com/AdguardTeam/cname-trackers`
+  seguido de `No cooperation, partnership or endorsement by Adguard Software Ltd is implied.` y
+  del texto de permiso MIT.
 - **Veredicto:** aprobada (excepción nominativa del usuario, 2026-12-06).

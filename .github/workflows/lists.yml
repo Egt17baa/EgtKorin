@@ -183,6 +183,7 @@ jobs:
             --out "$out" \
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --min-ratio 0.5 \
+            --hashes-allow data/hashes-allow.txt \
             "${prev[@]}"
           ls -l "$out"
       # What leaves this job for the sign job is manifest.json alone; the publish
@@ -313,6 +314,7 @@ jobs:
       # <kind>-<16 hex>.kfl|.khs and generated_at at most 48 h in the future.
       - name: check manifest before signing
         run: |
+          set -eu
           "$KORIN" manifest check "$RUNNER_TEMP/m/manifest.json" --max-future-hours 48
       # A missing secret is a configuration gap, not a failure: warn and publish
       # nothing (docs/claves.md §1.3).

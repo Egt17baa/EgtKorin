@@ -189,7 +189,7 @@ las anteriores. Una caída de varios días de una fuente congela así todas las 
 ```
 korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> \
   --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
-  [--previous <manifest.json>] [--min-ratio <0..1, por defecto 0.5>]
+  [--previous <manifest.json>] [--min-ratio <0..1, por defecto 0.5>] [--hashes-allow <file>]
 ```
 
 - **Entradas.** Cada fuente de `sources.json` se lee de `<downloads>/<id>`, un único fichero de texto
@@ -222,14 +222,22 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   aplica a `hashes`.
 - **Hashes.** `parse_hash_lines` (KHS1, arriba); el SHA-256 del fichero vacío se descarta y cuenta
   en `skipped`.
+- **Hashes permitidos (`--hashes-allow`).** Fichero opcional (`lists.yml` pasa
+  `data/hashes-allow.txt`): un SHA-256 por línea en hexadecimal **minúsculo** (64 caracteres), `#`
+  inicia un comentario (también al final de la línea), líneas vacías ignoradas. Cualquier otra línea
+  es un error 1 (como never-block: una errata no puede dejar marcado como malware un binario
+  legítimo). Tras unir todas las fuentes de `hashes` y deduplicar, se quita de la lista todo hash
+  que figure en el fichero; es la exclusión manual de binarios legítimos que exige el dictamen de
+  `talos-iocs` (condición (c)). Solo afecta a `hashes`. Un fichero vacío no cambia nada.
 - **Salida.** `--out` no debe existir (se crea, con sus padres) o debe ser un directorio vacío; si no,
   error 1 sin tocar nada, así nunca se sobrescribe ni se borra nada ni quedan listas viejas junto a
   las nuevas. Se calcula todo en memoria y se comprueba antes de escribir: si falla una comprobación,
   `<out>` no se toca. Cada fichero se escribe de forma atómica (temporal y `rename`); primero las
   listas y al final `manifest.json` (JSON con sangría y salto de línea final). Por lista se imprime
-  `<id> entries=<n> skipped=<m> removed_never_block=<r> removed_excluded=<x> bytes=<b>` (entradas
-  únicas; `removed_never_block` cuenta entradas únicas eliminadas; `removed_excluded`, entradas de
-  las fuentes, antes de deduplicar, quitadas por `exclude`).
+  `<id> entries=<n> skipped=<m> removed_never_block=<r> removed_excluded=<x> removed_allowed=<a> bytes=<b>`
+  (entradas únicas; `removed_never_block` cuenta entradas únicas eliminadas; `removed_excluded`,
+  entradas de las fuentes, antes de deduplicar, quitadas por `exclude`; `removed_allowed`, hashes
+  únicos quitados por `--hashes-allow`).
 - **Determinismo.** Con las mismas entradas, `manifest.json` y los `.khs` son idénticos byte a byte,
   salvo `file` y `sha256` de los `.kfl` (la clave SipHash de KFL2 es aleatoria en cada compilación).
 
@@ -238,7 +246,7 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block inválido, `--previous` ilegible o inválido. |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido. |
 | 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
 
 ## Publicación

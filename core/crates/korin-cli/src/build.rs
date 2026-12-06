@@ -72,6 +72,8 @@ pub struct ListReport {
     pub removed_never_block: usize,
     /// Source entries dropped by per-source `exclude` (before the union).
     pub removed_excluded: usize,
+    /// Unique hashes dropped by the hash allow-list (`hashes` only).
+    pub removed_allowed: usize,
     /// Size of the published file.
     pub bytes: usize,
 }
@@ -80,12 +82,13 @@ impl std::fmt::Display for ListReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} entries={} skipped={} removed_never_block={} removed_excluded={} bytes={}",
+            "{} entries={} skipped={} removed_never_block={} removed_excluded={} removed_allowed={} bytes={}",
             self.id,
             self.entries,
             self.skipped,
             self.removed_never_block,
             self.removed_excluded,
+            self.removed_allowed,
             self.bytes
         )
     }
@@ -101,10 +104,11 @@ struct BuildArgs {
     generated_at: String,
     previous: Option<PathBuf>,
     min_ratio: f64,
+    hashes_allow: Option<PathBuf>,
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 8] = [
+    const NAMES: [&str; 9] = [
         "--sources",
         "--downloads",
         "--own",
@@ -113,8 +117,9 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--generated-at",
         "--previous",
         "--min-ratio",
+        "--hashes-allow",
     ];
-    let mut vals: [Option<&str>; 8] = [None; 8];
+    let mut vals: [Option<&str>; 9] = [None; 9];
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let i = NAMES
@@ -160,6 +165,7 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         generated_at,
         previous: vals[6].map(PathBuf::from),
         min_ratio,
+        hashes_allow: vals[8].map(PathBuf::from),
     })
 }
 
@@ -523,6 +529,39 @@ fn read_never_block(path: &Path) -> Result<HashSet<String>, BuildError> {
     Ok(report.domains.into_iter().map(|(d, _)| d).collect())
 }
 
+/// Parses the hash allow-list: one SHA-256 per line in lowercase hex, `#`
+/// starts a comment. Any other line is an error, like never-block: a typo
+/// must not silently keep a legitimate binary flagged as malware.
+fn read_hashes_allow(path: &Path) -> Result<HashSet<Sha256>, BuildError> {
+    let text = read_text(path, LOCAL_MAX_BYTES)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let mut out = HashSet::new();
+    let mut invalid = 0usize;
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut h = [0u8; 32];
+        let lower_hex = line.len() == 64
+            && line
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if lower_hex && hex::decode_to_slice(line, &mut h).is_ok() {
+            out.insert(h);
+        } else {
+            invalid += 1;
+        }
+    }
+    if invalid > 0 {
+        return Err(input(format!(
+            "--hashes-allow {}: {invalid} invalid line(s): expected one lowercase SHA-256 per line",
+            path.display()
+        )));
+    }
+    Ok(out)
+}
+
 /// Accumulated input of one list kind.
 #[derive(Default)]
 struct KindInput {
@@ -717,10 +756,15 @@ fn finish(
     kind: ListKind,
     input: KindInput,
     protected: &HashSet<String>,
+    allowed: &HashSet<Sha256>,
 ) -> Result<Built, BuildError> {
     let removed_excluded = input.removed_excluded;
+    let mut removed_allowed = 0;
     let (bytes, entries, skipped, removed, ext) = if kind == ListKind::Hashes {
-        let unique: HashSet<Sha256> = input.hashes.into_iter().collect();
+        let mut unique: HashSet<Sha256> = input.hashes.into_iter().collect();
+        let before = unique.len();
+        unique.retain(|h| !allowed.contains(h));
+        removed_allowed = before - unique.len();
         let set = HashSet256::build(unique.iter().copied());
         // The set drops the empty-file SHA-256; report it as skipped.
         let dropped = unique.len() - set.len();
@@ -755,6 +799,7 @@ fn finish(
         skipped,
         removed_never_block: removed,
         removed_excluded,
+        removed_allowed,
         bytes: bytes.len(),
     };
     let entry = ListEntry {
@@ -845,12 +890,16 @@ pub fn run(args: &[String]) -> Result<Vec<ListReport>, BuildError> {
     let sources = parse_sources(&read_capped(&a.sources, LOCAL_MAX_BYTES)?)
         .map_err(|e| input(format!("{}: {e}", a.sources.display())))?;
     let protected = read_never_block(&a.never_block)?;
+    let allowed = match &a.hashes_allow {
+        Some(p) => read_hashes_allow(p)?,
+        None => HashSet::new(),
+    };
     let mut inputs = collect_inputs(&sources, &a.downloads, &a.own)?;
 
     let mut built = Vec::new();
     for kind in KINDS {
         if let Some(i) = inputs.remove(&kind) {
-            built.push(finish(kind, i, &protected)?);
+            built.push(finish(kind, i, &protected, &allowed)?);
         }
     }
     if built.is_empty() {
