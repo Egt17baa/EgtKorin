@@ -31,7 +31,7 @@ class EngineSmokeTest {
         assertEquals("0.1.0", KorinNative.nativeVersion())
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        when (val state = BundledLists(AndroidAssetSource(context.assets, context.resources), KorinNative).verify()) {
+        when (val state = BundledLists(AndroidAssetSource(context.assets), KorinNative).verify()) {
             is SnapshotState.Verified -> assertEquals(EXPECTED_LISTS, state.lists.size)
             else -> fail("bundled snapshot did not verify on the device: $state")
         }
