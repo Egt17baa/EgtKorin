@@ -2,6 +2,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- List updates (spec Plan 4 §6.2): HTTPS downloads from the lists-current release only. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- WorkManager network constraints (unmetered / connected) for the list update work. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <application
         android:name=".EgtKorinApplication"
         android:allowBackup="false"

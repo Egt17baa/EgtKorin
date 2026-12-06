@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
-import java.net.URI
 import java.util.Properties
 import javax.inject.Inject
 
@@ -117,6 +116,7 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     ksp(libs.androidx.room.compiler) // build-time only: generates the DAO code, not packaged
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime)
 
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
@@ -237,39 +237,22 @@ tasks.withType<Test>().configureEach {
 
 val listsRepo = "Egt17baa/EgtKorin"
 val listsPublicKey: File = rootDir.resolve("../data/keys/lists.pub").canonicalFile
+val listsKeysDir: File = rootDir.resolve("../data/keys").canonicalFile
+val listsSnapshotLock: File = rootDir.resolve("lists-snapshot.lock")
 val fetchSnapshotScript: File = rootDir.resolve("../scripts/fetch_snapshot.py").canonicalFile
 val korinCli: File = coreDir.resolve("target/release/korin")
-
-/** Fetches only manifest.json and yields its `generated_at`: the cache key of the snapshot task. */
-abstract class RemoteManifestStamp : ValueSource<String, RemoteManifestStamp.Params> {
-    interface Params : ValueSourceParameters {
-        val url: Property<String>
-    }
-
-    override fun obtain(): String {
-        val connection = URI(parameters.url.get()).toURL().openConnection()
-        connection.connectTimeout = 30_000
-        connection.readTimeout = 30_000
-        val body = connection.getInputStream().use { it.readNBytes(MAX_BYTES + 1) }
-        if (body.size > MAX_BYTES) throw GradleException("remote manifest.json is larger than 1 MiB")
-        // Only a cache key: the content is verified by the snapshot task, never trusted from here.
-        return Regex("\"generated_at\"\\s*:\\s*\"([^\"]{1,64})\"").find(body.decodeToString())?.groupValues?.get(1)
-            ?: throw GradleException("remote manifest.json has no generated_at")
-    }
-
-    private companion object {
-        const val MAX_BYTES = 1 shl 20
-    }
-}
 
 abstract class FetchListsSnapshot : DefaultTask() {
     @get:Input
     abstract val repo: Property<String>
 
-    /** Remote mode only: `generated_at` of the release manifest. Unchanged means up to date. */
-    @get:Input
-    @get:Optional
-    abstract val generatedAt: Property<String>
+    /**
+     * CRY-004: android/lists-snapshot.lock pins the manifest (SHA-256 and generated_at). It is also the
+     * cache key: the task is up to date while the lock is unchanged, with no network request.
+     */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val lock: RegularFileProperty
 
     /** Local mode only: folder to verify and copy instead of downloading. */
     @get:InputDirectory
@@ -319,6 +302,7 @@ abstract class FetchListsSnapshot : DefaultTask() {
                     addAll(listOf("--repo", repo.get()))
                     addAll(listOf("--public", publicKey.get().asFile.path))
                     addAll(listOf("--korin", korin.get().asFile.path))
+                    addAll(listOf("--lock", lock.get().asFile.path))
                     addAll(
                         listOf(
                             "--out",
@@ -336,28 +320,52 @@ abstract class FetchListsSnapshot : DefaultTask() {
     }
 }
 
-/** Turns data/keys/lists.pub into the `raw/lists_pub` resource, so the key is never copied by hand. */
-abstract class GenerateListsPublicKey : DefaultTask() {
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val publicKey: RegularFileProperty
+/**
+ * Generates `ListsKeys.kt` (`PUBLIC_KEYS_HEX`) from every `data/keys/*.pub`, sorted by file name, so the
+ * keys the app trusts are never copied by hand and are compiled in as constants (CRY-005).
+ */
+abstract class GenerateListsKeys : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val publicKeys: ConfigurableFileCollection
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
     @TaskAction
     fun generate() {
-        val hex =
-            publicKey
-                .get()
-                .asFile
-                .readText()
-                .trim()
-        if (!Regex("[0-9a-f]{64}").matches(hex)) throw GradleException("lists.pub is not 64 lowercase hex characters")
-        val raw = outputDir.get().asFile.resolve("raw")
-        raw.deleteRecursively()
-        raw.mkdirs()
-        raw.resolve("lists_pub.txt").writeText(hex + "\n")
+        val files = publicKeys.files.sortedBy { it.name }
+        // 1 to 8 keys: the limit of nativeVerifyManifest (docs/formats.md, "Interfaz JNI").
+        if (files.size !in 1..8) throw GradleException("data/keys must hold 1 to 8 *.pub files, found ${files.size}")
+        val keys =
+            files.map { file ->
+                val hex = file.readText().trim()
+                if (!Regex("[0-9a-f]{64}").matches(hex)) {
+                    throw GradleException("${file.name} is not 64 lowercase hex characters")
+                }
+                hex
+            }
+        if (keys.toSet().size != keys.size) throw GradleException("data/keys holds the same key twice")
+        val dir = outputDir.get().asFile
+        dir.deleteRecursively()
+        val pkg = dir.resolve("io/github/egt17baa/egtkorin/lists")
+        pkg.mkdirs()
+        pkg.resolve("ListsKeys.kt").writeText(
+            buildString {
+                append("// SPDX-License-Identifier: Apache-2.0\n")
+                append("// Generated by the generateListsKeys task from data/keys/*.pub. Do not edit.\n")
+                append("package io.github.egt17baa.egtkorin.lists\n\n")
+                append("/** Ed25519 public keys (hex) that may sign the lists manifest: ")
+                append(files.joinToString(", ") { it.name })
+                append(". */\n")
+                append("object ListsKeys {\n")
+                append("    val PUBLIC_KEYS_HEX: List<String> =\n")
+                append("        listOf(\n")
+                keys.forEach { append("            \"").append(it).append("\",\n") }
+                append("        )\n")
+                append("}\n")
+            },
+        )
     }
 }
 
@@ -379,6 +387,7 @@ val fetchListsSnapshot =
         group = "build"
         description = "Downloads (or, with -PlistsSnapshotDir, reads) the lists snapshot and verifies it."
         repo.set(listsRepo)
+        lock.set(listsSnapshotLock)
         publicKey.set(listsPublicKey)
         script.set(fetchSnapshotScript)
         korin.set(layout.file(buildKorinCli.map { korinCli }))
@@ -387,27 +396,21 @@ val fetchListsSnapshot =
         if (localSnapshotDir != null) {
             // A relative path is relative to the root project directory (android/), not the daemon's cwd.
             localDir.set(rootProject.file(localSnapshotDir))
-        } else {
-            generatedAt.set(
-                providers.of(RemoteManifestStamp::class) {
-                    parameters.url.set("https://github.com/$listsRepo/releases/download/lists-current/manifest.json")
-                },
-            )
         }
     }
 
-val generateListsPublicKey =
-    tasks.register<GenerateListsPublicKey>("generateListsPublicKey") {
+val generateListsKeys =
+    tasks.register<GenerateListsKeys>("generateListsKeys") {
         group = "build"
-        description = "Generates the raw/lists_pub resource from data/keys/lists.pub."
-        publicKey.set(listsPublicKey)
-        outputDir.set(layout.buildDirectory.dir("generated/res/listsPublicKey"))
+        description = "Generates ListsKeys.kt (the trusted list signing keys) from data/keys/*.pub."
+        publicKeys.from(fileTree(listsKeysDir) { include("*.pub") })
+        outputDir.set(layout.buildDirectory.dir("generated/source/listsKeys"))
     }
 
 extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { variant ->
     // Generated source directories make every merge*Assets / merge*Resources / lint task depend on them.
     variant.sources.assets?.addGeneratedSourceDirectory(fetchListsSnapshot, FetchListsSnapshot::outputDir)
-    variant.sources.res?.addGeneratedSourceDirectory(generateListsPublicKey, GenerateListsPublicKey::outputDir)
+    variant.sources.kotlin?.addGeneratedSourceDirectory(generateListsKeys, GenerateListsKeys::outputDir)
 }
 
 // --- Static analysis and licences ----------------------------------------------------------------

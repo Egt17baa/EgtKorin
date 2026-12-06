@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.lists
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import io.github.egt17baa.egtkorin.core.KorinException
+import io.github.egt17baa.egtkorin.core.NoFilterNative
+import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.PublicKey
+import java.security.Signature
+import java.security.SignatureException
+import java.time.Instant
+import java.util.Collections
+
+private const val CONTEXT = "EgtKorin manifest v1\u0000"
+
+internal fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+/** A list file with fabricated content (never real list data); its name follows the publisher's rule. */
+internal class TestList(
+    val kind: String,
+    val bytes: ByteArray,
+) {
+    val sha256 = sha256Hex(bytes)
+    val file = ListFileNames.expected(kind, sha256)
+}
+
+internal fun testList(
+    kind: String,
+    text: String,
+): TestList = TestList(kind, (if (kind == "hashes") "KHS1 " else "KFL2 ").toByteArray() + text.toByteArray())
+
+/** Signs manifests with a throwaway Ed25519 key (JDK), in the exact format the engine verifies. */
+internal class TestSigner {
+    val keys: KeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+
+    fun sign(manifest: ByteArray): ByteArray =
+        Signature.getInstance("Ed25519").run {
+            initSign(keys.private)
+            update(CONTEXT.toByteArray(Charsets.US_ASCII))
+            update(manifest)
+            sign()
+        }
+}
+
+/** A published release: `manifest.json`, `manifest.sig` and the lists, as the server serves them. */
+internal class TestRelease(
+    val generatedAt: String,
+    val lists: List<TestList>,
+    signer: TestSigner,
+    sizeOverride: Map<String, Long> = emptyMap(),
+) {
+    val manifest: ByteArray =
+        buildString {
+            append("""{"format":1,"generated_at":"$generatedAt","lists":[""")
+            lists.forEachIndexed { i, l ->
+                if (i > 0) append(',')
+                append("""{"id":"${l.kind}","kind":"${l.kind}","file":"${l.file}","sha256":"${l.sha256}",""")
+                append(""""size":${sizeOverride[l.file] ?: l.bytes.size},""")
+                append(""""sources":[{"name":"Test","url":"https://example.org/x","license":"MIT"}]}""")
+            }
+            append("]}")
+        }.toByteArray()
+    var sig: ByteArray = signer.sign(manifest)
+
+    val generatedAtUnix: Long get() = Instant.parse(generatedAt).epochSecond
+
+    fun files(): Map<String, ByteArray> =
+        mapOf(ListFileNames.MANIFEST to manifest, ListFileNames.SIGNATURE to sig) +
+            lists.associate { it.file to it.bytes }
+}
+
+/**
+ * [io.github.egt17baa.egtkorin.core.KorinNativeApi] double with the engine's semantics: Ed25519 over the
+ * context prefix and the manifest bytes (with [signer]'s key standing in for the app's keys, which must
+ * be the ones passed), the same info JSON, exact size and SHA-256, and a list that "loads" only if it
+ * starts with its format's magic (`KFL2`, or `KHS1` for hashes).
+ */
+internal class FakeEngine(
+    private val signer: TestSigner,
+    private val expectedKeys: List<String> = ListsKeys.PUBLIC_KEYS_HEX,
+) : NoFilterNative() {
+    val validated: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val checkedHashes: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    override fun isEngineAvailable() = true
+
+    override fun nativeVerifyManifest(
+        publicKeysHex: Array<String>,
+        sig: ByteArray,
+        manifest: ByteArray,
+    ): String {
+        if (manifest.size > 1 shl 20) refuse("manifest larger than 1 MiB")
+        if (sig.size != 64) refuse("signature must be 64 bytes")
+        if (publicKeysHex.toList() != expectedKeys) refuse("unexpected key set")
+        if (!verifies(signer.keys.public, sig, manifest)) refuse("bad signature")
+        return info(manifest.decodeToString())
+    }
+
+    override fun nativeCheckListFile(
+        sha256Hex: String,
+        size: Long,
+        bytes: ByteArray,
+    ) {
+        if (bytes.size.toLong() != size) refuse("file size does not match manifest")
+        if (sha256Hex(bytes) != sha256Hex) refuse("file hash does not match manifest")
+        checkedHashes += sha256Hex
+    }
+
+    override fun nativeValidateListFile(
+        kind: String,
+        path: String,
+    ) {
+        val bytes =
+            try {
+                File(path).readBytes()
+            } catch (_: IOException) {
+                refuse("cannot read list")
+            }
+        val magic = if (kind == "hashes") "KHS1" else "KFL2"
+        if (!bytes.decodeToString().startsWith(magic)) refuse("invalid list")
+        validated += path
+    }
+
+    private fun refuse(message: String): Nothing = throw KorinException(message)
+
+    private fun verifies(
+        key: PublicKey,
+        sig: ByteArray,
+        manifest: ByteArray,
+    ): Boolean =
+        try {
+            Signature.getInstance("Ed25519").run {
+                initVerify(key)
+                update(CONTEXT.toByteArray(Charsets.US_ASCII))
+                update(manifest)
+                verify(sig)
+            }
+        } catch (_: SignatureException) {
+            false // e.g. "Invalid point": the engine reports any such signature as bad too
+        }
+
+    private fun info(json: String): String {
+        val root = MiniJson.parse(json) as Map<*, *>
+        val unix = Instant.parse(root["generated_at"] as String).epochSecond
+        val lists =
+            (root["lists"] as List<*>).joinToString(",") {
+                val l = it as Map<*, *>
+                """{"id":"${l["id"]}","kind":"${l["kind"]}","file":"${l["file"]}","sha256":"${l["sha256"]}",""" +
+                    """"size":${l["size"]},"sources":[{"name":"Test","url":"https://example.org/x","license":"MIT"}]}"""
+            }
+        return """{"generated_at_unix":$unix,"lists":[$lists]}"""
+    }
+}
+
+/** A local HTTP server for `/lists-current/<file>`; records every requested path. */
+internal class FakeReleaseServer : AutoCloseable {
+    @Volatile
+    var files: Map<String, ByteArray> = emptyMap()
+
+    /** Per-path handlers that replace the default one (redirects, endless bodies...); see [on]. */
+    private val special: MutableMap<String, (HttpExchange) -> Unit> = Collections.synchronizedMap(mutableMapOf())
+    val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+
+    init {
+        server.createContext("/") { exchange ->
+            try {
+                serve(exchange)
+            } catch (_: IOException) {
+                // The client went away (an aborted download): nothing to do.
+            } finally {
+                exchange.close()
+            }
+        }
+        server.start()
+    }
+
+    private fun serve(exchange: HttpExchange) {
+        val path = exchange.requestURI.path
+        requests += path
+        val handler = special[path]
+        val body = files[path.removePrefix("/lists-current/")]
+        when {
+            handler != null -> handler(exchange)
+            body == null -> exchange.sendResponseHeaders(404, -1)
+            else -> {
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.write(body)
+            }
+        }
+    }
+
+    /** Serves [path] with [handler] instead of the files. */
+    fun on(
+        path: String,
+        handler: (HttpExchange) -> Unit,
+    ) {
+        special[path] = handler
+    }
+
+    val port: Int get() = server.address.port
+    val base: String get() = "http://127.0.0.1:$port/lists-current/"
+
+    fun requested(name: String): Boolean = "/lists-current/$name" in requests
+
+    /** A downloader limited to this server, with redirects allowed to 127.0.0.1 on [redirectPorts]. */
+    fun downloader(redirectPorts: Set<Int> = setOf(port)): HttpsListsDownloader =
+        HttpsListsDownloader(UrlPolicy(base, setOf("127.0.0.1"), scheme = "http", ports = redirectPorts))
+
+    override fun close() = server.stop(0)
+}

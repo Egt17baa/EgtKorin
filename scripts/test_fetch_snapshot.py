@@ -45,7 +45,8 @@ def sign(manifest_path, sig_path, secret="sec"):
                     "--out", str(sig_path), str(manifest_path)], check=True, capture_output=True)
 
 
-def make_release(dest, lists, secret="sec", size_override=None, sha_override=None):
+def make_release(dest, lists, secret="sec", size_override=None, sha_override=None,
+                 generated_at="2026-12-04T00:00:00Z"):
     """Write manifest.json, manifest.sig and the list files (fabricated bytes) to dest."""
     dest.mkdir(parents=True, exist_ok=True)
     entries = []
@@ -57,9 +58,15 @@ def make_release(dest, lists, secret="sec", size_override=None, sha_override=Non
             "size": (size_override or {}).get(name, len(data)),
             "sources": [{"name": "Test", "url": "https://example.org/x", "license": "MIT"}],
         })
-    doc = {"format": 1, "generated_at": "2026-12-04T00:00:00Z", "lists": entries}
+    doc = {"format": 1, "generated_at": generated_at, "lists": entries}
     (dest / "manifest.json").write_text(json.dumps(doc, indent=2) + "\n")
     sign(dest / "manifest.json", dest / "manifest.sig", secret)
+
+
+def write_lock(path, manifest_path, generated_at="2026-12-04T00:00:00Z"):
+    sha = hashlib.sha256(Path(manifest_path).read_bytes()).hexdigest()
+    path.write_text("# test lock\nmanifest_sha256=%s\ngenerated_at=%s\n" % (sha, generated_at))
+    return sha
 
 
 LISTS = {"ads-aaaa.kfl": b"fabricated list one\n", "phish-bbbb.kfl": b"fabricated list two\n" * 10}
@@ -276,6 +283,116 @@ class DownloadTests(Base):
     def test_invalid_repo_is_refused(self):
         code, _ = self.cli("--repo", "a/b/../c")
         self.assertEqual(code, 1)
+
+
+class LockTests(Base):
+    """CRY-004: the bundled snapshot is pinned by android/lists-snapshot.lock."""
+
+    def setUp(self):
+        super().setUp()
+        self.rel = self.root / "rel"
+        make_release(self.rel, LISTS)
+        self.lock = self.root / "lists-snapshot.lock"
+
+    def test_matching_lock_is_accepted(self):
+        write_lock(self.lock, self.rel / "manifest.json")
+        code, err = self.cli("--from", str(self.rel), "--lock", str(self.lock))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *LISTS]))
+
+    def test_lock_with_another_manifest_sha256_writes_nothing(self):
+        write_lock(self.lock, self.rel / "manifest.json")
+        make_release(self.rel, LISTS, generated_at="2026-12-05T00:00:00Z")  # validly signed, but not the pinned one
+        code, err = self.cli("--from", str(self.rel), "--lock", str(self.lock))
+        self.assertEqual(code, 1)
+        self.assertIn("does not match android/lists-snapshot.lock", err)
+        self.assertNothingWritten()
+
+    def test_lock_generated_at_must_match_the_manifest(self):
+        write_lock(self.lock, self.rel / "manifest.json", generated_at="2026-12-03T00:00:00Z")
+        code, err = self.cli("--from", str(self.rel), "--lock", str(self.lock))
+        self.assertEqual(code, 1)
+        self.assertIn("generated_at", err)
+        self.assertNothingWritten()
+
+    def test_malformed_lock_is_rejected(self):
+        sha = hashlib.sha256((self.rel / "manifest.json").read_bytes()).hexdigest()
+        bad = [
+            "",
+            "manifest_sha256=%s\n" % sha,
+            "generated_at=2026-12-04T00:00:00Z\n",
+            "manifest_sha256=%s\ngenerated_at=2026-12-04T00:00:00Z\nextra=1\n" % sha,
+            "manifest_sha256=%s\nmanifest_sha256=%s\ngenerated_at=2026-12-04T00:00:00Z\n" % (sha, sha),
+            "manifest_sha256=%s\ngenerated_at=2026-12-04T00:00:00Z\n" % sha.upper(),
+            "manifest_sha256=%s\ngenerated_at=2026-12-04 00:00:00\n" % sha,
+            "manifest_sha256 %s\ngenerated_at=2026-12-04T00:00:00Z\n" % sha,
+        ]
+        for text in bad:
+            self.lock.write_text(text)
+            code, err = self.cli("--from", str(self.rel), "--lock", str(self.lock))
+            self.assertEqual(code, 1, text)
+            self.assertIn("lists-snapshot.lock", err, text)
+            self.assertNothingWritten()
+
+    def test_missing_lock_file_is_an_error(self):
+        code, err = self.cli("--from", str(self.rel), "--lock", str(self.root / "nope.lock"))
+        self.assertEqual(code, 1)
+        self.assertIn("lists-snapshot.lock", err)
+        self.assertNothingWritten()
+
+    def test_manifest_more_than_48_hours_in_the_future_is_rejected(self):
+        make_release(self.rel, LISTS, generated_at="2999-01-01T00:00:00Z")
+        code, err = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 1)
+        self.assertIn("future", err)
+        self.assertNothingWritten()
+
+    def test_future_manifest_is_rejected_even_if_the_lock_pins_it(self):
+        make_release(self.rel, LISTS, generated_at="2999-01-01T00:00:00Z")
+        write_lock(self.lock, self.rel / "manifest.json", generated_at="2999-01-01T00:00:00Z")
+        code, err = self.cli("--from", str(self.rel), "--lock", str(self.lock))
+        self.assertEqual(code, 1)
+        self.assertIn("future", err)
+        self.assertNothingWritten()
+
+    def test_write_lock_records_the_verified_manifest(self):
+        code, err = self.cli("--from", str(self.rel), "--write-lock", str(self.lock))
+        self.assertEqual(code, 0, err)
+        sha = hashlib.sha256((self.rel / "manifest.json").read_bytes()).hexdigest()
+        lines = [l for l in self.lock.read_text().splitlines() if l and not l.startswith("#")]
+        self.assertEqual(lines, ["manifest_sha256=" + sha, "generated_at=2026-12-04T00:00:00Z"])
+        # The written lock pins the same snapshot on the next run.
+        self.assertEqual(self.cli("--from", str(self.rel), "--lock", str(self.lock))[0], 0)
+
+    def test_write_lock_writes_nothing_when_verification_fails(self):
+        (self.rel / "manifest.sig").write_bytes(b"\0" * 64)
+        code, _ = self.cli("--from", str(self.rel), "--write-lock", str(self.lock))
+        self.assertEqual(code, 1)
+        self.assertFalse(self.lock.exists())
+
+    def test_lock_and_write_lock_are_exclusive(self):
+        write_lock(self.lock, self.rel / "manifest.json")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.cli("--from", str(self.rel), "--lock", str(self.lock), "--write-lock", str(self.lock))
+
+    def test_download_with_a_stale_lock_writes_nothing(self):
+        write_lock(self.lock, self.rel / "manifest.json")
+        make_release(self.rel, LISTS, generated_at="2026-12-05T00:00:00Z")
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        server.files = {"/lists-current/" + p.name: p.read_bytes() for p in self.rel.iterdir()}
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = "http://127.0.0.1:%d/lists-current/" % server.server_port
+        code, err = self.cli("--base-url", base, "--lock", str(self.lock))
+        self.assertEqual(code, 1)
+        self.assertIn("does not match", err)
+        self.assertNothingWritten()
+
+    def test_repository_lock_file_is_well_formed(self):
+        sha, generated_at = fsn.read_lock(ROOT / "android" / "lists-snapshot.lock")
+        self.assertRegex(sha, r"^[0-9a-f]{64}$")
+        self.assertRegex(generated_at, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
 if __name__ == "__main__":

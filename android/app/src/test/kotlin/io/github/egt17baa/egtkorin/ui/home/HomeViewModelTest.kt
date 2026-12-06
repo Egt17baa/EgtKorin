@@ -27,8 +27,6 @@ private class FakeAssets : AssetSource {
             "manifest.sig" -> ByteArray(64)
             else -> ByteArray(0)
         }
-
-    override fun readPublicKeyHex(): String = "ab".repeat(32)
 }
 
 private class FakeNative(

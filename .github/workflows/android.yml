@@ -346,7 +346,8 @@ jobs:
           set -euo pipefail
           (cd core && cargo build --locked --release -p korin-cli)
           python3 scripts/fetch_snapshot.py --public data/keys/lists.pub \
-            --korin core/target/release/korin --out "$RUNNER_TEMP/snapshot"
+            --korin core/target/release/korin --out "$RUNNER_TEMP/snapshot" \
+            --lock android/lists-snapshot.lock
       # --no-build-cache: the second build must not reuse the first one's outputs.
       - name: two release builds in clean directories
         run: |

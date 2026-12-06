@@ -4,15 +4,19 @@ package io.github.egt17baa.egtkorin.lists
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NoFilterNative
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.IOException
 import java.time.Instant
 
+private const val KEY = "abababababababababababababababababababababababababababababababab"
+
 private class FakeAssets(
     val files: MutableMap<String, ByteArray> = mutableMapOf(),
-    var key: String? = "ab".repeat(32),
     val unreadable: Set<String> = emptySet(),
 ) : AssetSource {
     override fun readListAsset(
@@ -24,8 +28,6 @@ private class FakeAssets(
         if (data.size > maxBytes) throw IOException("too long")
         return data
     }
-
-    override fun readPublicKeyHex(): String? = key
 }
 
 private class FakeNative(
@@ -76,11 +78,70 @@ private fun fullAssets() =
         ),
     )
 
+private fun bundled(
+    assets: AssetSource,
+    native: KorinNativeApi,
+) = BundledLists(assets, native, listOf(KEY))
+
 class BundledListsTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val signer = TestSigner()
+
+    /** The APK assets of [release], verified with the engine double and the test key. */
+    private fun snapshot(release: TestRelease) =
+        BundledLists(
+            FakeAssets(release.files().toMutableMap()),
+            FakeEngine(signer, expectedKeys = listOf(KEY)),
+            listOf(KEY),
+        )
+
+    @Test
+    fun first_run_installs_bundled_snapshot() {
+        val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a"), testList("hashes", "h")), signer)
+        val store = FileListsStore(tmp.newFolder("lists"))
+
+        assertEquals(BundledInstall.Installed(release.generatedAtUnix), snapshot(release).installInto(store))
+
+        val active = checkNotNull(store.active())
+        assertEquals(release.generatedAtUnix, active.generatedAtUnix)
+        assertEquals(setOf("ads", "hashes"), active.files.keys)
+        for (l in release.lists) assertArrayEquals(l.bytes, active.files.getValue(l.kind).readBytes())
+        // The anti-rollback floor is the snapshot: installing it again (or an older one) changes nothing.
+        assertEquals(BundledInstall.NotNewer, snapshot(release).installInto(store))
+        val older = TestRelease("2026-12-01T00:00:00Z", listOf(testList("ads", "old")), signer)
+        assertEquals(BundledInstall.NotNewer, snapshot(older).installInto(store))
+        assertEquals(release.generatedAtUnix, store.installedGeneratedAtUnix())
+    }
+
+    @Test
+    fun newer_bundled_snapshot_replaces_older_lists() {
+        val store = FileListsStore(tmp.newFolder("lists"))
+        val old = TestRelease("2026-12-01T00:00:00Z", listOf(testList("ads", "old")), signer)
+        snapshot(old).installInto(store)
+        val newer = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "new")), signer)
+        assertEquals(BundledInstall.Installed(newer.generatedAtUnix), snapshot(newer).installInto(store))
+        assertArrayEquals(newer.lists.single().bytes, checkNotNull(store.active()).files.getValue("ads").readBytes())
+    }
+
+    @Test
+    fun bundled_snapshot_that_fails_verification_installs_nothing() {
+        val store = FileListsStore(tmp.newFolder("lists"))
+        val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a")), signer)
+        release.sig = ByteArray(64)
+        assertTrue(snapshot(release).installInto(store) is BundledInstall.Failed)
+        val unloadable = TestRelease("2026-12-05T00:00:00Z", listOf(TestList("ads", "junk".toByteArray())), signer)
+        assertTrue(snapshot(unloadable).installInto(store) is BundledInstall.Failed)
+        assertEquals(null, store.active())
+        val left = tmp.root.resolve("lists").list().orEmpty()
+        assertTrue(left.none { it.startsWith("stage-") || it.startsWith("gen-") })
+    }
+
     @Test
     fun `a valid snapshot is Verified with the parsed lists`() {
         val native = FakeNative()
-        val state = BundledLists(fullAssets(), native).verify()
+        val state = bundled(fullAssets(), native).verify()
         val expected =
             SnapshotState.Verified(
                 Instant.ofEpochSecond(1_796_342_400L),
@@ -96,14 +157,14 @@ class BundledListsTest {
                 ),
             )
         assertEquals(expected, state)
-        assertEquals(Triple("ab".repeat(32), 64, 2), native.verifiedWith)
+        assertEquals(Triple(KEY, 64, 2), native.verifiedWith)
         assertEquals(listOf(Triple(SHA_A, 5L, 5)), native.checked)
     }
 
     @Test
     fun `a KorinException from manifest verification is Invalid with its message`() {
         val native = FakeNative(verifyError = KorinException("bad signature"))
-        assertEquals(SnapshotState.Invalid("bad signature"), BundledLists(fullAssets(), native).verify())
+        assertEquals(SnapshotState.Invalid("bad signature"), bundled(fullAssets(), native).verify())
     }
 
     @Test
@@ -111,7 +172,7 @@ class BundledListsTest {
         val native = FakeNative(checkError = KorinException("file hash does not match manifest"))
         assertEquals(
             SnapshotState.Invalid("file hash does not match manifest"),
-            BundledLists(fullAssets(), native).verify(),
+            bundled(fullAssets(), native).verify(),
         )
     }
 
@@ -119,35 +180,33 @@ class BundledListsTest {
     fun `a missing manifest is Invalid and the engine is never asked`() {
         val assets = fullAssets().apply { files.remove("manifest.json") }
         val native = FakeNative()
-        val state = BundledLists(assets, native).verify()
+        val state = bundled(assets, native).verify()
         assertTrue(state is SnapshotState.Invalid)
         assertEquals(null, native.verifiedWith)
     }
 
     @Test
-    fun `a missing signature, key or list file is Invalid`() {
+    fun `a missing signature or list file is Invalid`() {
         val noSig = fullAssets().apply { files.remove("manifest.sig") }
-        assertTrue(BundledLists(noSig, FakeNative()).verify() is SnapshotState.Invalid)
-        val noKey = fullAssets().apply { key = null }
-        assertTrue(BundledLists(noKey, FakeNative()).verify() is SnapshotState.Invalid)
-        val state = BundledLists(fullAssets().apply { files.remove("ads-0d9b.kfl") }, FakeNative()).verify()
+        assertTrue(bundled(noSig, FakeNative()).verify() is SnapshotState.Invalid)
+        val state = bundled(fullAssets().apply { files.remove("ads-0d9b.kfl") }, FakeNative()).verify()
         assertTrue(state is SnapshotState.Invalid && "ads-0d9b.kfl" in state.reason)
     }
 
     @Test
     fun `an unreadable or oversized asset is Invalid, not an exception`() {
         val unreadable = FakeAssets(fullAssets().files, unreadable = setOf("manifest.json"))
-        assertTrue(BundledLists(unreadable, FakeNative()).verify() is SnapshotState.Invalid)
+        assertTrue(bundled(unreadable, FakeNative()).verify() is SnapshotState.Invalid)
         val longer = fullAssets().apply { files["ads-0d9b.kfl"] = ByteArray(6) }
-        assertTrue(BundledLists(longer, FakeNative()).verify() is SnapshotState.Invalid)
+        assertTrue(bundled(longer, FakeNative()).verify() is SnapshotState.Invalid)
     }
 
     @Test
     fun `an engine that cannot load is EngineUnavailable`() {
         val notLoaded = FakeNative(available = false)
-        assertEquals(SnapshotState.EngineUnavailable, BundledLists(fullAssets(), notLoaded).verify())
+        assertEquals(SnapshotState.EngineUnavailable, bundled(fullAssets(), notLoaded).verify())
         val linkFailure = FakeNative(linkError = true)
-        assertEquals(SnapshotState.EngineUnavailable, BundledLists(fullAssets(), linkFailure).verify())
+        assertEquals(SnapshotState.EngineUnavailable, bundled(fullAssets(), linkFailure).verify())
     }
 
     @Test
@@ -161,7 +220,7 @@ class BundledListsTest {
                 """{"generated_at_unix":1,"lists":[{"id":1}]}""",
             )
         for (json in bad) {
-            val state = BundledLists(fullAssets(), FakeNative(manifestJson = json)).verify()
+            val state = bundled(fullAssets(), FakeNative(manifestJson = json)).verify()
             assertTrue("json=$json -> $state", state is SnapshotState.Invalid)
         }
     }
@@ -169,26 +228,26 @@ class BundledListsTest {
     @Test
     fun `an absurd list size is Invalid without reading it`() {
         val json = MANIFEST_INFO.replace("\"size\":5", "\"size\":99999999999")
-        val state = BundledLists(fullAssets(), FakeNative(manifestJson = json)).verify()
+        val state = bundled(fullAssets(), FakeNative(manifestJson = json)).verify()
         assertTrue(state is SnapshotState.Invalid)
     }
 
     @Test
     fun `a negative list size is Invalid`() {
         val json = MANIFEST_INFO.replace("\"size\":5", "\"size\":-1")
-        assertTrue(BundledLists(fullAssets(), FakeNative(manifestJson = json)).verify() is SnapshotState.Invalid)
+        assertTrue(bundled(fullAssets(), FakeNative(manifestJson = json)).verify() is SnapshotState.Invalid)
     }
 
     @Test
     fun `a size above the cap is Invalid`() {
         val json = MANIFEST_INFO.replace("\"size\":5", "\"size\":${64L * 1024 * 1024 + 1}")
-        assertTrue(BundledLists(fullAssets(), FakeNative(manifestJson = json)).verify() is SnapshotState.Invalid)
+        assertTrue(bundled(fullAssets(), FakeNative(manifestJson = json)).verify() is SnapshotState.Invalid)
     }
 
     @Test
     fun `an out-of-range generated_at is Invalid`() {
         val json = MANIFEST_INFO.replace("1796342400", "9223372036854775807")
-        assertTrue(BundledLists(fullAssets(), FakeNative(manifestJson = json)).verify() is SnapshotState.Invalid)
+        assertTrue(bundled(fullAssets(), FakeNative(manifestJson = json)).verify() is SnapshotState.Invalid)
     }
 
     @Test
@@ -201,6 +260,6 @@ class BundledListsTest {
                     bytes: ByteArray,
                 ): Unit = error("surprise")
             }
-        assertTrue(BundledLists(fullAssets(), native).verify() is SnapshotState.Invalid)
+        assertTrue(bundled(fullAssets(), native).verify() is SnapshotState.Invalid)
     }
 }

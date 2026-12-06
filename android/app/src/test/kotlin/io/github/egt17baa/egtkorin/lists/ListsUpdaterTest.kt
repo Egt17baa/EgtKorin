@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.lists
+
+import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.OutputStream
+import java.time.Instant
+
+/** Stands in for the process being killed: an Error that the updater does not catch. */
+private class SimulatedKill : Error("killed")
+
+class ListsUpdaterTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val signer = TestSigner()
+    private val engine = FakeEngine(signer)
+    private val server = FakeReleaseServer()
+    private val now = Instant.parse("2026-12-06T12:00:00Z").toEpochMilli()
+    private lateinit var root: File
+    private lateinit var store: FileListsStore
+    private val changes = mutableListOf<ActiveLists>()
+
+    private val ads1 = testList("ads", "ads one")
+    private val malware1 = testList("malware", "malware one")
+    private val release1 = TestRelease("2026-12-05T00:00:00Z", listOf(ads1, malware1), signer)
+
+    @Before
+    fun setUp() {
+        root = tmp.newFolder("lists")
+        store = FileListsStore(root)
+    }
+
+    @After
+    fun tearDown() = server.close()
+
+    private fun updater(
+        downloader: ListsDownloader = server.downloader(),
+        s: ListsStore = store,
+    ) = ListsUpdater(s, downloader, engine, { now }, onListsChanged = { changes += it })
+
+    private fun publish(release: TestRelease) {
+        server.files = release.files()
+    }
+
+    /** Installs [release1] through a normal update, the state most tests start from. */
+    private fun installFirst(): ActiveLists {
+        publish(release1)
+        assertEquals(UpdateResult.Updated(release1.generatedAtUnix), runBlocking { updater().runOnce() })
+        server.requests.clear()
+        engine.validated.clear()
+        changes.clear()
+        return checkNotNull(store.active())
+    }
+
+    private fun assertActiveIs(
+        release: TestRelease,
+        s: ListsStore = store,
+    ) {
+        val active = checkNotNull(s.active())
+        assertEquals(release.generatedAtUnix, active.generatedAtUnix)
+        assertEquals(release.lists.map { it.kind }.toSet(), active.files.keys)
+        for (list in release.lists) assertArrayEquals(list.bytes, active.files.getValue(list.kind).readBytes())
+    }
+
+    private fun stagesLeft() = root.listFiles().orEmpty().filter { it.name.startsWith("stage-") }
+
+    @Test
+    fun valid_update_switches_atomically() {
+        val first = installFirst()
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)
+        publish(release2)
+
+        val result = runBlocking { updater().runOnce() }
+
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), result)
+        assertActiveIs(release2)
+        assertEquals(release2.generatedAtUnix, store.installedGeneratedAtUnix())
+        // The old generation is gone; only the new one and the pointer remain.
+        assertFalse(first.files.getValue("ads").exists())
+        assertEquals(1, root.listFiles().orEmpty().count { it.name.startsWith("gen-") })
+        assertTrue(stagesLeft().isEmpty())
+        // Every list of the new generation was loaded by the engine before the switch.
+        assertEquals(2, engine.validated.count { "/stage-" in it })
+        assertEquals(listOf(store.active()), changes)
+    }
+
+    @Test
+    fun last_result_records_time_and_outcome() {
+        publish(release1)
+        val u = updater()
+        assertNull(u.lastResult.value)
+        val result = runBlocking { u.runOnce() }
+        assertEquals(now to result, u.lastResult.value)
+    }
+
+    @Test
+    fun same_manifest_is_up_to_date_and_downloads_no_list() {
+        installFirst()
+        assertEquals(UpdateResult.UpToDate, runBlocking { updater().runOnce() })
+        assertEquals(listOf("/lists-current/manifest.json", "/lists-current/manifest.sig"), server.requests.toList())
+        assertTrue(changes.isEmpty())
+    }
+
+    @Test
+    fun bad_signature_keeps_previous() {
+        installFirst()
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two")), signer)
+        release2.sig = release2.sig.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
+        publish(release2)
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.BAD_SIGNATURE), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+        assertFalse(server.requested(release2.lists.single().file))
+
+        // Signed with another key: also refused.
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two")), TestSigner()))
+        assertEquals(UpdateResult.Failed(UpdateFailure.BAD_SIGNATURE), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun short_signature_is_a_bad_signature() {
+        installFirst()
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(ads1), signer)
+        release2.sig = release2.sig.copyOf(63)
+        publish(release2)
+        assertEquals(UpdateResult.Failed(UpdateFailure.BAD_SIGNATURE), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun older_manifest_is_rollback() {
+        installFirst()
+        publish(TestRelease("2026-12-04T23:59:59Z", listOf(testList("ads", "old ads")), signer))
+        assertEquals(UpdateResult.Failed(UpdateFailure.ROLLBACK), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun future_manifest_reports_clock_hint() {
+        installFirst()
+        // 48 h ahead of the clock is still accepted; one second more is not.
+        val limit = Instant.ofEpochMilli(now).plusSeconds(48 * 3600L).toString()
+        val beyond = Instant.ofEpochMilli(now).plusSeconds(48 * 3600L + 1).toString()
+        publish(TestRelease(beyond, listOf(testList("ads", "future ads")), signer))
+        assertEquals(UpdateResult.Failed(UpdateFailure.CLOCK_SKEW), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+
+        val atLimit = TestRelease(limit, listOf(testList("ads", "limit ads")), signer)
+        publish(atLimit)
+        assertEquals(UpdateResult.Updated(atLimit.generatedAtUnix), runBlocking { updater().runOnce() })
+    }
+
+    @Test
+    fun wrong_sha_keeps_previous() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(ads2, malware1), signer)
+        publish(release2)
+        // Same length, other bytes.
+        server.files = server.files + (ads2.file to "KFL2 ads TWO".toByteArray())
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.BAD_FILE), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+        assertTrue(stagesLeft().isEmpty())
+        assertTrue(changes.isEmpty())
+    }
+
+    @Test
+    fun list_the_engine_cannot_load_keeps_previous() {
+        installFirst()
+        val broken = TestList("ads", "not a list".toByteArray())
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(broken, malware1), signer))
+        assertEquals(UpdateResult.Failed(UpdateFailure.BAD_FILE), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun file_not_named_after_kind_and_hash_is_refused_before_download() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(ads2), signer)
+        val renamed = release2.manifest.decodeToString().replace(ads2.file, "malware-${ads2.sha256.take(16)}.kfl")
+        val manifest = renamed.toByteArray()
+        server.files = mapOf("manifest.json" to manifest, "manifest.sig" to signer.sign(manifest))
+        assertEquals(UpdateResult.Failed(UpdateFailure.BAD_FILE), runBlocking { updater().runOnce() })
+        assertEquals(2, server.requests.size)
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun oversized_file_aborts_before_reading_all() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(ads2, malware1), signer))
+        var sent = 0L
+        // An endless body (no Content-Length): the client must stop right after the declared size.
+        server.on("/lists-current/${ads2.file}") { exchange ->
+            exchange.sendResponseHeaders(200, 0)
+            val chunk = ByteArray(64 * 1024) { 'x'.code.toByte() }
+            while (sent < 256L shl 20) {
+                exchange.responseBody.write(chunk)
+                sent += chunk.size
+            }
+        }
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.TOO_LARGE), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+        // Socket buffers hold a few MiB at most; the 256 MiB body was never read.
+        assertTrue("server sent $sent bytes", sent < 32L shl 20)
+    }
+
+    @Test
+    fun announced_oversized_file_is_not_read() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(ads2), signer))
+        server.on("/lists-current/${ads2.file}") { exchange ->
+            exchange.sendResponseHeaders(200, 64L shl 20)
+            exchange.responseBody.write(ByteArray(1024))
+        }
+        assertEquals(UpdateResult.Failed(UpdateFailure.TOO_LARGE), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun manifest_over_one_mib_is_too_large() {
+        installFirst()
+        server.files = mapOf("manifest.json" to ByteArray((1 shl 20) + 1), "manifest.sig" to ByteArray(64))
+        assertEquals(UpdateResult.Failed(UpdateFailure.TOO_LARGE), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun declared_size_over_64_mib_is_too_large_without_download() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(ads2), signer, mapOf(ads2.file to (64L shl 20) + 1)))
+        assertEquals(UpdateResult.Failed(UpdateFailure.TOO_LARGE), runBlocking { updater().runOnce() })
+        assertFalse(server.requested(ads2.file))
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun unchanged_file_not_downloaded() {
+        val first = installFirst()
+        val ads2 = testList("ads", "ads two")
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(ads2, malware1), signer)
+        publish(release2)
+
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertTrue(server.requested(ads2.file))
+        assertFalse(server.requested(malware1.file))
+        assertActiveIs(release2)
+        assertFalse(first.files.getValue("malware").exists())
+    }
+
+    @Test
+    fun damaged_active_file_is_downloaded_again() {
+        val first = installFirst()
+        first.files.getValue("malware").writeBytes("KFL2 malware ONE".toByteArray()) // same size, other bytes
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)
+        publish(release2)
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertTrue(server.requested(malware1.file))
+        assertActiveIs(release2)
+    }
+
+    @Test
+    fun killed_mid_download_keeps_previous() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        val malware2 = testList("malware", "malware two")
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(ads2, malware2), signer)
+        publish(release2)
+        val real = server.downloader()
+        val dying =
+            ListsDownloader { name: String, maxBytes: Long, out: OutputStream ->
+                if (name == malware2.file) throw SimulatedKill()
+                real.download(name, maxBytes, out)
+            }
+
+        assertThrows(SimulatedKill::class.java) { runBlocking { updater(dying).runOnce() } }
+        assertActiveIs(release1)
+        // A new process sees the previous generation too, and its next run cleans up and succeeds.
+        val restarted = FileListsStore(root)
+        assertActiveIs(release1, restarted)
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater(s = restarted).runOnce() })
+        assertActiveIs(release2, restarted)
+        assertTrue(stagesLeft().isEmpty())
+        assertEquals(1, root.listFiles().orEmpty().count { it.name.startsWith("gen-") })
+    }
+
+    @Test
+    fun engine_that_cannot_load_downloads_nothing() {
+        installFirst()
+        val noEngine =
+            object : KorinNativeApi by engine {
+                override fun isEngineAvailable() = false
+            }
+        val u = ListsUpdater(store, server.downloader(), noEngine, { now })
+        assertEquals(UpdateResult.Failed(UpdateFailure.ENGINE_UNAVAILABLE), runBlocking { u.runOnce() })
+        assertTrue(server.requests.isEmpty())
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun network_failure_keeps_previous() {
+        installFirst()
+        server.files = emptyMap()
+        assertEquals(UpdateResult.Failed(UpdateFailure.NETWORK), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun pointer_written_last() {
+        installFirst()
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)
+        publish(release2)
+        val events = mutableListOf<String>()
+        val recording =
+            object : ListsStore by store {
+                override fun stageDir(): File = store.stageDir().also { events += "stage" }
+
+                override fun commit(
+                    stage: File,
+                    generatedAtUnix: Long,
+                ) {
+                    // Everything is in place and verified before the switch is asked for.
+                    val names = stage.list().orEmpty().toSet()
+                    assertEquals(setOf("manifest.json", "manifest.sig") + release2.lists.map { it.file }, names)
+                    assertEquals(release2.lists.size, engine.validated.count { it.startsWith(stage.path) })
+                    assertActiveIs(release1)
+                    events += "commit"
+                    store.commit(stage, generatedAtUnix)
+                }
+            }
+
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater(s = recording).runOnce() })
+        assertEquals(listOf("stage", "commit"), events)
+        assertActiveIs(release2)
+    }
+
+    @Test
+    fun redirect_to_foreign_host_rejected() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(ads2), signer))
+        FakeReleaseServer().use { foreign ->
+            foreign.files = mapOf(ads2.file to ads2.bytes)
+            server.on("/lists-current/${ads2.file}") { exchange ->
+                exchange.responseHeaders.add("Location", "${foreign.base}${ads2.file}")
+                exchange.sendResponseHeaders(302, -1)
+            }
+            // Only the release server's own port is an allowed redirect target here.
+            assertEquals(UpdateResult.Failed(UpdateFailure.NETWORK), runBlocking { updater().runOnce() })
+            assertTrue(foreign.requests.isEmpty())
+        }
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun allowed_redirect_is_followed() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(ads2), signer)
+        publish(release2)
+        server.on("/lists-current/${ads2.file}") { exchange ->
+            exchange.responseHeaders.add("Location", "/assets/${ads2.file}")
+            exchange.sendResponseHeaders(302, -1)
+        }
+        server.on("/assets/${ads2.file}") { exchange ->
+            exchange.sendResponseHeaders(200, ads2.bytes.size.toLong())
+            exchange.responseBody.write(ads2.bytes)
+        }
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertActiveIs(release2)
+    }
+
+    @Test
+    fun first_update_without_any_installed_generation_installs() {
+        publish(release1)
+        assertNull(store.active())
+        assertEquals(UpdateResult.Updated(release1.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertActiveIs(release1)
+        assertNotNull(changes.singleOrNull())
+    }
+}

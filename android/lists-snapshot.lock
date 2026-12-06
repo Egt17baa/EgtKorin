@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Snapshot of the threat lists bundled in the APK (CRY-004). The build fails unless the
+# downloaded lists-current manifest.json has exactly this SHA-256 and generated_at.
+# Refresh with a normal commit: scripts/fetch_snapshot.py --write-lock (docs/android.md).
+manifest_sha256=564b2117af0375e044797f33ff363f06f35f70cddcea5c8d390f591dd5353bf7
+generated_at=2026-12-06T13:54:23Z

@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
@@ -10,11 +11,25 @@ import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
+import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
+import io.github.egt17baa.egtkorin.lists.BundledLists
+import io.github.egt17baa.egtkorin.lists.FileListsStore
+import io.github.egt17baa.egtkorin.lists.HttpsListsDownloader
+import io.github.egt17baa.egtkorin.lists.ListsStore
+import io.github.egt17baa.egtkorin.lists.ListsUpdater
+import io.github.egt17baa.egtkorin.lists.OnListsChanged
+import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Manual dependency injection (spec v1 §8.6, no Hilt). The app builds exactly one, in
@@ -47,7 +62,57 @@ class AppGraph(
 
     val db: AppDatabase by lazy { AppDatabase.build(appContext) }
 
+    /** The snapshot bundled in the APK (verified on the home screen; the first generation of [listsStore]). */
+    val bundledLists: BundledLists by lazy { BundledLists(AndroidAssetSource(appContext.assets), native) }
+
+    /** Generations of verified lists, in no-backup storage (spec §6.2, CRY-003). */
+    val listsStore: ListsStore by lazy { FileListsStore(File(appContext.noBackupFilesDir, LISTS_DIR)) }
+
+    /**
+     * Told after every switch to a new generation of lists. Set by the filter (Task 9) to reload; called
+     * on the updater's background thread.
+     */
+    @Volatile
+    var listsListener: OnListsChanged? = null
+
+    /** The process's only updater: it serialises every change to [listsStore]. */
+    val listsUpdater: ListsUpdater by lazy {
+        ListsUpdater(
+            store = listsStore,
+            http = HttpsListsDownloader(),
+            native = native,
+            clock = System::currentTimeMillis,
+            bundled = bundledLists,
+            onListsChanged = { active -> listsListener?.onListsChanged(active) },
+        )
+    }
+
+    private val started = AtomicBoolean(false)
+    private val background =
+        CoroutineScope(
+            SupervisorJob() +
+                Dispatchers.IO +
+                CoroutineExceptionHandler { _, e -> Log.w(TAG, "lists maintenance failed", e) },
+        )
+
+    /**
+     * Once per process, in the background: installs the bundled snapshot if it is newer than the stored
+     * lists, and keeps the periodic update scheduled with the network setting the user chose.
+     */
+    fun startListsMaintenance() {
+        if (!started.compareAndSet(false, true)) return
+        background.launch { listsUpdater.installBundled() }
+        background.launch {
+            settings.settings
+                .map { it.updateOnlyUnmetered }
+                .distinctUntilChanged()
+                .collect { UpdateScheduler.schedule(appContext, it) }
+        }
+    }
+
     private companion object {
         const val SETTINGS_FILE = "settings"
+        const val LISTS_DIR = "lists"
+        const val TAG = "EgtKorin"
     }
 }

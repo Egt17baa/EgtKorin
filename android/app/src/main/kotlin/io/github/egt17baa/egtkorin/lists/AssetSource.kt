@@ -3,7 +3,7 @@ package io.github.egt17baa.egtkorin.lists
 
 import java.io.IOException
 
-/** Read access to the bundled snapshot (APK assets under `lists/` plus the public key resource). */
+/** Read access to the bundled snapshot (APK assets under `lists/`). */
 interface AssetSource {
     /**
      * Returns the bytes of the snapshot file [name], or null if it does not exist.
@@ -13,7 +13,4 @@ interface AssetSource {
         name: String,
         maxBytes: Int,
     ): ByteArray?
-
-    /** The manifest signing public key as 64 hex characters, or null if the resource is missing. */
-    fun readPublicKeyHex(): String?
 }

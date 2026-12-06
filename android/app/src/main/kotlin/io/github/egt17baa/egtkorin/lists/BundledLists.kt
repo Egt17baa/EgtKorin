@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.lists
 
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import java.io.File
 import java.io.IOException
 import java.time.Instant
 
@@ -10,21 +11,94 @@ private class MissingAssetException(
     what: String,
 ) : Exception(what)
 
+/** Outcome of [BundledLists.installInto]. */
+sealed interface BundledInstall {
+    /** The snapshot verified and is now the active generation. */
+    data class Installed(
+        val generatedAtUnix: Long,
+    ) : BundledInstall
+
+    /** The snapshot verified, but the store already holds the same or a newer generation. */
+    data object NotNewer : BundledInstall
+
+    /** The snapshot could not be verified or installed ([SnapshotState.Invalid] or engine unavailable). */
+    data class Failed(
+        val state: SnapshotState,
+    ) : BundledInstall
+}
+
 /**
  * Verifies the snapshot of threat lists bundled in the APK: the manifest signature (native Ed25519
- * check against the public key built from `data/keys/lists.pub`) and the size and SHA-256 of every
- * list file the signed manifest names. [verify] reads and hashes all lists, so call it off the main
- * thread. It never throws.
+ * check against the app's keys, [ListsKeys.PUBLIC_KEYS_HEX], generated from `data/keys/`) and the size
+ * and SHA-256 of every list file the signed manifest names. [installInto] also makes it the first
+ * generation of a [ListsStore]. Both read and hash all lists, so call them off the main thread. They
+ * never throw.
  */
 class BundledLists(
     private val assets: AssetSource,
     private val native: KorinNativeApi,
+    private val publicKeys: List<String> = ListsKeys.PUBLIC_KEYS_HEX,
 ) {
-    // The catch of RuntimeException is deliberate: verify() promises never to throw.
-    @Suppress("TooGenericExceptionCaught")
     fun verify(): SnapshotState =
+        guarded {
+            val info = verifySignature().info
+            info.lists.forEach { checkedList(it) }
+            info
+        }
+
+    /**
+     * Installs the snapshot as the active generation of [store] unless [store] already holds the same
+     * or a newer one (anti-rollback: the larger of bundled and downloaded wins). Every list is size-
+     * and hash-checked and then loaded once by the engine before [ListsStore.commit].
+     */
+    fun installInto(store: ListsStore): BundledInstall {
+        var outcome: BundledInstall = BundledInstall.NotNewer
+        val state =
+            guarded {
+                val signed = verifySignature()
+                val generatedAt = signed.info.generatedAt.epochSecond
+                val installed = store.installedGeneratedAtUnix()
+                if (installed == null || installed < generatedAt) {
+                    stageAndCommit(store, signed, generatedAt)
+                    outcome = BundledInstall.Installed(generatedAt)
+                }
+                signed.info
+            }
+        return if (state is SnapshotState.Verified) outcome else BundledInstall.Failed(state)
+    }
+
+    private fun stageAndCommit(
+        store: ListsStore,
+        signed: Signed,
+        generatedAt: Long,
+    ) {
+        val stage = store.stageDir()
+        var committed = false
         try {
-            if (native.isEngineAvailable()) check() else SnapshotState.EngineUnavailable
+            File(stage, MANIFEST).writeBytes(signed.manifest)
+            File(stage, SIGNATURE).writeBytes(signed.sig)
+            for (list in signed.info.lists) {
+                if (list.file != ListFileNames.expected(list.kind, list.sha256)) {
+                    throw IOException("list ${list.file} is not named after its kind and hash")
+                }
+                File(stage, list.file).writeBytes(checkedList(list))
+            }
+            // The engine loads every list exactly as the filter would before anything is switched.
+            for (list in signed.info.lists) {
+                native.nativeValidateListFile(list.kind, File(stage, list.file).absolutePath)
+            }
+            store.commit(stage, generatedAt)
+            committed = true
+        } finally {
+            if (!committed) stage.deleteRecursively()
+        }
+    }
+
+    // The catch of RuntimeException is deliberate: verify() and installInto() promise never to throw.
+    @Suppress("TooGenericExceptionCaught")
+    private fun guarded(block: () -> SnapshotState): SnapshotState =
+        try {
+            if (native.isEngineAvailable()) block() else SnapshotState.EngineUnavailable
         } catch (_: UnsatisfiedLinkError) {
             SnapshotState.EngineUnavailable
         } catch (e: KorinException) {
@@ -32,7 +106,7 @@ class BundledLists(
         } catch (e: MissingAssetException) {
             SnapshotState.Invalid("bundled snapshot is missing ${e.message}")
         } catch (e: IOException) {
-            SnapshotState.Invalid("cannot read the bundled snapshot: ${e.message}")
+            SnapshotState.Invalid("cannot read or install the bundled snapshot: ${e.message}")
         } catch (e: JsonException) {
             SnapshotState.Invalid("malformed manifest data: ${e.message}")
         } catch (e: OutOfMemoryError) {
@@ -42,16 +116,25 @@ class BundledLists(
             SnapshotState.Invalid("unexpected failure: ${e::class.java.simpleName}")
         }
 
-    private fun check(): SnapshotState {
-        val publicHex = assets.readPublicKeyHex() ?: throw MissingAssetException("public key")
+    private class Signed(
+        val manifest: ByteArray,
+        val sig: ByteArray,
+        val info: SnapshotState.Verified,
+    )
+
+    private fun verifySignature(): Signed {
         val manifest = read(MANIFEST, MAX_MANIFEST_BYTES)
         val sig = read(SIGNATURE, SIGNATURE_BYTES)
-        val info = parseManifestInfo(native.nativeVerifyManifest(arrayOf(publicHex), sig, manifest))
-        for (list in info.lists) {
-            if (list.size !in 0..MAX_LIST_BYTES) throw IOException("list ${list.file} has an invalid size")
-            native.nativeCheckListFile(list.sha256, list.size, read(list.file, list.size.toInt()))
-        }
-        return info
+        val info = ManifestInfoJson.parse(native.nativeVerifyManifest(publicKeys.toTypedArray(), sig, manifest))
+        return Signed(manifest, sig, info)
+    }
+
+    /** The bytes of [list], after the engine checked their size and SHA-256 against the signed manifest. */
+    private fun checkedList(list: ListInfo): ByteArray {
+        if (list.size !in 0..MAX_LIST_BYTES) throw IOException("list ${list.file} has an invalid size")
+        val bytes = read(list.file, list.size.toInt())
+        native.nativeCheckListFile(list.sha256, list.size, bytes)
+        return bytes
     }
 
     private fun read(
@@ -59,7 +142,20 @@ class BundledLists(
         maxBytes: Int,
     ): ByteArray = assets.readListAsset(name, maxBytes) ?: throw MissingAssetException(name)
 
-    private fun parseManifestInfo(json: String): SnapshotState.Verified {
+    private companion object {
+        const val MANIFEST = "manifest.json"
+        const val SIGNATURE = "manifest.sig"
+        const val MAX_MANIFEST_BYTES = 1 shl 20
+        const val SIGNATURE_BYTES = 64
+
+        // The bundled lists total about 3 MB; 64 MiB leaves ample headroom yet bounds memory on small devices.
+        const val MAX_LIST_BYTES = 64L shl 20
+    }
+}
+
+/** Reads the JSON that `nativeVerifyManifest` returns into a [SnapshotState.Verified]. */
+private object ManifestInfoJson {
+    fun parse(json: String): SnapshotState.Verified {
         val root = MiniJson.parse(json).asObject("manifest info")
         val unix = root["generated_at_unix"] as? Long ?: throw JsonException("generated_at_unix")
         val lists = (root["lists"] as? List<*> ?: throw JsonException("lists")).map(::parseList)
@@ -89,14 +185,4 @@ class BundledLists(
     }
 
     private fun Map<*, *>.string(key: String): String = this[key] as? String ?: throw JsonException(key)
-
-    private companion object {
-        const val MANIFEST = "manifest.json"
-        const val SIGNATURE = "manifest.sig"
-        const val MAX_MANIFEST_BYTES = 1 shl 20
-        const val SIGNATURE_BYTES = 64
-
-        // The bundled lists total about 3 MB; 64 MiB leaves ample headroom yet bounds memory on small devices.
-        const val MAX_LIST_BYTES = 64L shl 20
-    }
 }
