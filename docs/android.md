@@ -206,6 +206,74 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   `full_backup_content.xml` excluyen todos los dominios; `DataExtractionRulesTest` falla si falta alguno.
 - Permisos que añade: `INTERNET` y `ACCESS_NETWORK_STATE`.
 
+### Filtro DNS (Plan 4, tarea 9)
+
+- **Túnel solo-DNS** (`VpnConfig`): interfaz `10.111.222.2/32` y `fd6b:6f72:696e:1::2/128` (ULA RFC 4193, id
+  global `6b:6f72:696e`, «korin»); servidor DNS virtual `10.111.222.1` y `fd6b:6f72:696e:1::1`, que son **las
+  únicas rutas** del túnel (`/32` y `/128`): el resto del tráfico no entra en la VPN. `10.111.222.0/24` no lo usan
+  las redes domésticas ni móviles habituales (192.168.x, 10.0.x, 10.1.x, 172.16-31.x). `allowFamily` para IPv4 e
+  IPv6, para que ninguna familia quede bloqueada si un móvil rechazara una de las direcciones.
+- **MTU 1500**: una respuesta EDNS0 de 1232 bytes más las cabeceras IPv6 (40) y UDP (8) son 1280, así que una
+  respuesta normal nunca se trunca ni se fragmenta dentro del túnel. DNS por TCP hacia la dirección virtual no se
+  atiende (limitación del Plan 4). Un cliente sin EDNS que reciba más de 512 bytes se comprueba en el E2E de la
+  tarea 11.
+- **Sockets hacia el resolvedor fuera del túnel**: `addDisallowedApplication(<paquete de la app>)`. La app entera
+  queda fuera de su propia VPN, así que los sockets del hilo Rust (y las descargas de listas) salen por la red
+  física sin `VpnService.protect()`, también con «Bloquear conexiones sin VPN» (Android siempre exime a la app
+  dueña de la VPN). Consecuencia: las consultas DNS de la propia app no se filtran.
+- **No medida**: `setMetered(false)` (Android 10+); si no, con el filtro activo todas las redes contarían como
+  medidas y la actualización «solo Wi-Fi» no correría nunca.
+- **Servicio en primer plano**: tipo `specialUse` (`FOREGROUND_SERVICE_SPECIAL_USE`, con la propiedad
+  `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`). Android 14+ también admite `systemExempted` para apps VPN, pero solo si la
+  app conserva el permiso de VPN en ese instante; si otra VPN lo quita entre la comprobación y `startForeground`,
+  la llamada se rechaza y, tras `startForegroundService`, Android cierra la app. `specialUse` no tiene requisito en
+  tiempo de ejecución, y `BOOT_COMPLETED`/`MY_PACKAGE_REPLACED` pueden iniciarlo. La notificación de primer plano se
+  publica lo primero en `onStartCommand`, antes de cualquier trabajo lento.
+- **Hilos**: los métodos del ciclo de vida solo encolan trabajo. Toda llamada JNI, Room y DataStore del servicio
+  va por un único despachador serie (`Dispatchers.IO.limitedParallelism(1)`), así que el hilo principal nunca se
+  bloquea y `FilterRunner` nunca se usa desde dos hilos. Cada callback (red, receptores, acciones, alarma,
+  recarga de listas, bombeo de eventos) captura y registra sus excepciones (la cancelación se propaga).
+- **Descriptor**: el servicio guarda el `ParcelFileDescriptor` y pasa a Rust `pfd.dup().detachFd()` (Rust lo
+  cierra). `closeTunnel()` es idempotente (`AtomicReference.getAndSet(null)`): el `ParcelFileDescriptor` se cierra
+  una sola vez, en `onDestroy` al momento; la parada del hilo Rust (que espera a que termine) va al despachador
+  serie, fuera del hilo principal.
+- **Fallos** (`FilterRunner`, `RestartPolicy`): estado `2` del hilo (o un fallo al arrancar) se relanza en el
+  siguiente tic (≈ 1 s) hasta 3 veces en 10 min; el 4.º fallo en esa ventana abandona: con «Bloquear conexiones
+  sin VPN» (`isLockdownEnabled`, Android 10+) arranca el paso directo de reserva (`nativePassthroughStart` sobre
+  un `dup` nuevo, estado `Fallback`, aviso «La protección está detenida por un error; tienes internet sin
+  filtrar»); sin él cierra el túnel (estado `Error`, aviso «La protección se ha detenido por un error») y para
+  el servicio. Una recarga que falla (`nativeFilterUpdate` lanza) deja el filtro con el motor anterior: ni se
+  para ni se cierra el túnel. Una configuración idéntica a la aplicada no se recarga.
+- **Entradas del motor** (`EngineConfig`): ajustes (categorías, pausa, resolvedor), excepciones de Room ∪
+  `never-block.txt` (copiado de `data/never-block.txt` a los assets por la tarea `copyNeverBlock`; como mucho
+  10 000), las listas activas (`OnListsChanged` recarga en caliente) y la red por defecto. Resolvedores: Quad9
+  (`9.9.9.9`, `149.112.112.112`, `[2620:fe::fe]`, `[2620:fe::9]`), Cloudflare (`1.1.1.1`, `1.0.0.1`,
+  `[2606:4700:4700::1111]`, `[2606:4700:4700::1001]`) u «Operador»: los 4 primeros DNS de la red por defecto
+  (sin direcciones del túnel, de bucle local ni de enlace local), actualizados en cada cambio de red; mientras
+  la red no tiene ninguno se usa Quad9.
+- **Pausa**: `paused: true` sin cerrar el túnel; alarma inexacta (`setAndAllowWhileIdle`, sin permiso de alarmas
+  exactas) a `NotificationActionReceiver`, y el tic de 1 s reanuda en cuanto vence si el móvil está despierto.
+- **DNS privado estricto** (`PrivateDnsMonitor`, Android 9+): `isPrivateDnsActive` con nombre de servidor en la
+  red por defecto ⇒ `privateDnsBypass` y la notificación lo dice. El modo automático no cuenta: sus consultas van
+  a los servidores del túnel.
+- **Eventos** (`EventPump`): cada segundo, hasta 1024 eventos por llamada, una inserción por lote en Room,
+  atribución con `getConnectionOwnerUid(IPPROTO_UDP, origen, destino)` en Android 10+ («app desconocida» antes;
+  la etiqueta de la app solo si el sistema deja ver el paquete) y borrado de eventos de más de 7 días una vez al
+  día.
+- **Notificaciones** (`FilterNotifications`): canal `filter_status` (prioridad baja; «Pausar 15 min», «Pausar
+  1 h», «Hasta reactivar» y «Reanudar») y canal `filter_alerts` (prioridad alta): avisos de peligro solo para
+  phishing y malware, como mucho uno por dominio cada 10 minutos (como mucho 256 dominios recordados), con
+  «Permitir este dominio». Todas las acciones son `PendingIntent` explícitos e inmutables hacia un receptor no
+  exportado. Sin el permiso `POST_NOTIFICATIONS` (Android 13+) no se muestran; pedirlo en contexto es de la
+  interfaz.
+- **Arranque**: `BootReceiver` (`BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`, para que una actualización de la APK
+  no deje el filtro apagado) reactiva el servicio solo si el filtro estaba activo y la app conserva el permiso de
+  VPN. Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
+  filtro como activo. `onRevoke` (otra VPN o el usuario) ⇒ `Off` y `filterEnabled = false`.
+- Permisos que añade: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS` y
+  `RECEIVE_BOOT_COMPLETED`; el servicio exige `BIND_VPN_SERVICE` (solo el sistema puede enlazarlo).
+  `ManifestTest` falla si aparece cualquier otro permiso.
+
 ### Interfaz y pruebas de interfaz
 
 - Desenfoque de cristal: Haze (`haze` + `haze-blur`, Apache-2.0), solo en Android 12+ (API 31); por debajo se usa

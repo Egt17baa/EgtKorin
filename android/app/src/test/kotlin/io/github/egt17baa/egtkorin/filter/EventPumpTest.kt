@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.filter
+
+import io.github.egt17baa.egtkorin.data.BLOCK_EVENT_RETENTION_MS
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.InetSocketAddress
+
+class EventPumpTest {
+    private val clock = TestClock()
+    private val native = FakeFilterNative()
+    private val dao = FakeBlockEventDao()
+    private val alerts = mutableListOf<Triple<String, FilterCategory, String?>>()
+    private val lookups = mutableListOf<Pair<InetSocketAddress, InetSocketAddress>>()
+    private var notifierThrows = false
+
+    private fun pump(sdkInt: Int = 35): EventPump {
+        val lookup =
+            UidLookup { src, dst ->
+                lookups += src to dst
+                10_123
+            }
+        val attribution = Attribution(sdkInt, lookup) { uid -> "app$uid" }
+        val notifier =
+            DangerNotifier { domain, category, label ->
+                if (notifierThrows) error("notification bug")
+                alerts += Triple(domain, category, label)
+            }
+        return EventPump(native, dao, attribution, DangerAlertGate(), notifier)
+    }
+
+    @Test
+    fun `stores_events - one Room batch per poll with the engine's fields`() =
+        runBlocking {
+            val ad = eventJson("x.ads.example", "ads", t = 5)
+            native.events = eventsJson(ad, eventJson("t.example", "trackers", t = 6))
+
+            pump().pump(handle = 7, nowMs = clock.now)
+
+            val batch = dao.inserted.single()
+            assertEquals(listOf("x.ads.example", "t.example"), batch.map { it.domain })
+            assertEquals(listOf(FilterCategory.ADS, FilterCategory.TRACKERS), batch.map { it.category })
+            assertEquals(listOf(5L, 6L), batch.map { it.timeMs })
+            assertEquals(listOf(7L to EventPump.MAX_EVENTS), native.polls)
+            assertTrue(EventPump.MAX_EVENTS <= 1024)
+        }
+
+    @Test
+    fun `event_pump_attributes_uid_on_api29_only - UID and label on API 29, unknown on API 28`() =
+        runBlocking {
+            native.events = eventsJson(eventJson("x.ads.example", "ads"))
+            pump(sdkInt = 29).pump(1, clock.now)
+            native.events = eventsJson(eventJson("y.ads.example", "ads"))
+            pump(sdkInt = 28).pump(1, clock.now)
+
+            val (on29, on28) = dao.inserted.map { it.single() }
+            assertEquals(10_123, on29.appUid)
+            assertEquals("app10123", on29.appLabel)
+            assertNull(on28.appUid)
+            assertNull(on28.appLabel)
+            assertEquals(1, lookups.size) // never asked below API 29
+            assertEquals(InetSocketAddress("10.111.222.2", 40000), lookups.single().first)
+            assertEquals(InetSocketAddress("10.111.222.1", 53), lookups.single().second)
+        }
+
+    @Test
+    fun `danger_notification_rate_limited_per_domain - one alert per domain every ten minutes`() =
+        runBlocking {
+            val pump = pump()
+            native.events = eventsJson(eventJson("bad.example", "phishing"), eventJson("bad.example", "phishing"))
+            pump.pump(1, clock.now)
+            clock.now += 9 * 60_000
+            native.events = eventsJson(eventJson("bad.example", "phishing"), eventJson("evil.example", "malware"))
+            pump.pump(1, clock.now)
+            clock.now += 60_000
+            native.events = eventsJson(eventJson("bad.example", "phishing"))
+            pump.pump(1, clock.now)
+
+            assertEquals(listOf("bad.example", "evil.example", "bad.example"), alerts.map { it.first })
+            assertEquals(FilterCategory.MALWARE, alerts[1].second)
+            assertEquals("app10123", alerts[0].third)
+        }
+
+    @Test
+    fun `ads_and_trackers_never_notify - blocked silently, still logged`() =
+        runBlocking {
+            native.events = eventsJson(eventJson("a.example", "ads"), eventJson("t.example", "trackers"))
+
+            pump().pump(1, clock.now)
+
+            assertTrue(alerts.isEmpty())
+            assertEquals(2, dao.inserted.single().size)
+        }
+
+    @Test
+    fun `callback_exception_contained - a broken database, notifier or JSON never escapes the pump`() =
+        runBlocking {
+            val pump = pump()
+            dao.failInsert = true
+            notifierThrows = true
+            native.events = eventsJson(eventJson("bad.example", "malware"))
+            pump.pump(1, clock.now)
+
+            native.events = "not json"
+            pump.pump(1, clock.now)
+
+            dao.failInsert = false
+            val malformed = """{"t":"x"}"""
+            native.events = eventsJson(eventJson("odd.example", "unknown"), malformed, eventJson("ok.example", "ads"))
+            pump.pump(1, clock.now)
+            assertEquals(listOf("ok.example"), dao.inserted.single().map { it.domain })
+        }
+
+    @Test
+    fun `purge_daily - events older than 7 days are deleted at most once a day`() =
+        runBlocking {
+            val pump = pump()
+            pump.pump(0, clock.now)
+            pump.pump(0, clock.now + 60_000)
+            pump.pump(0, clock.now + EventPump.PURGE_EVERY_MS)
+
+            val first = clock.now - BLOCK_EVENT_RETENTION_MS
+            assertEquals(listOf(first, first + EventPump.PURGE_EVERY_MS), dao.purges)
+            assertTrue(native.polls.isEmpty()) // no filter running: nothing to poll
+        }
+
+    @Test
+    fun `parse_endpoint - numeric literals only, never a DNS lookup`() {
+        assertEquals(InetSocketAddress("10.0.0.2", 40000), parseEndpoint("10.0.0.2:40000"))
+        assertEquals(InetSocketAddress("fd6b:6f72:696e:1::1", 53), parseEndpoint("[fd6b:6f72:696e:1::1]:53"))
+        assertNull(parseEndpoint("example.com:53"))
+        assertNull(parseEndpoint("10.0.0.2"))
+        assertNull(parseEndpoint("10.0.0.2:99999"))
+        assertNull(parseEndpoint("[::1"))
+    }
+}

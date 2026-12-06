@@ -35,4 +35,26 @@
     <string name="tab_advanced">Avanzado</string>
     <string name="coming_soon">Próximamente</string>
     <string name="coming_soon_detail">Esta sección llegará en una versión posterior.</string>
+
+    <!-- Filtro DNS (Plan 4, tarea 9): sesión VPN, notificaciones y sus acciones. -->
+    <string name="vpn_session">Filtro DNS de EgtKorin</string>
+    <string name="notif_channel_status">Estado de la protección</string>
+    <string name="notif_channel_alerts">Avisos de peligro</string>
+    <string name="filter_starting">Iniciando el filtro DNS…</string>
+    <string name="filter_active">Filtro DNS activo</string>
+    <string name="filter_active_partial">Filtro DNS activo; algunas categorías están desactivadas</string>
+    <string name="filter_paused_until">Filtro en pausa hasta las %1$s</string>
+    <string name="filter_paused_indefinitely">Filtro en pausa hasta que lo reanudes</string>
+    <string name="filter_fallback">La protección está detenida por un error; tienes internet sin filtrar</string>
+    <string name="filter_error">La protección se ha detenido por un error</string>
+    <string name="filter_private_dns">El DNS privado está activado: el filtro no se aplica</string>
+    <string name="action_pause_15m">Pausar 15 min</string>
+    <string name="action_pause_1h">Pausar 1 h</string>
+    <string name="action_pause_until">Hasta reactivar</string>
+    <string name="action_resume">Reanudar</string>
+    <string name="action_allow_domain">Permitir este dominio</string>
+    <string name="danger_title">Sitio peligroso bloqueado</string>
+    <string name="danger_phishing">Se ha bloqueado un sitio de phishing: %1$s</string>
+    <string name="danger_malware">Se ha bloqueado un sitio de malware: %1$s</string>
+    <string name="danger_from_app">%1$s (app: %2$s)</string>
 </resources>

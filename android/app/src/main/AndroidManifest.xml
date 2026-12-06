@@ -6,6 +6,15 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- WorkManager network constraints (unmetered / connected) for the list update work. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- DNS filter (spec Plan 4 §6.3): the VPN service runs in the foreground. Type specialUse, not
+         systemExempted: it has no runtime prerequisite, so startForeground can never be refused (a refusal
+         after startForegroundService crashes the app); see docs/android.md, "Filtro DNS". -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Status notification and danger alerts (Android 13+ asks the user). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Turn the filter back on after a reboot if it was on. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".EgtKorinApplication"
@@ -23,5 +32,34 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Only the system may bind it (BIND_VPN_SERVICE); listed for «VPN siempre activa». -->
+        <service
+            android:name=".filter.EgtKorinVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local DNS-only VPN that blocks malware, phishing, ad and tracker domains on the device" />
+        </service>
+
+        <!-- Notification actions and the resume alarm: this app's own immutable pending intents only. -->
+        <receiver
+            android:name=".filter.NotificationActionReceiver"
+            android:exported="false" />
+
+        <!-- System broadcasts reach a non-exported receiver; nobody else can send these protected actions. -->
+        <receiver
+            android:name=".filter.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

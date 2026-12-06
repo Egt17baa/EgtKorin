@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.filter
+
+import io.github.egt17baa.egtkorin.core.KorinException
+import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import io.github.egt17baa.egtkorin.data.AllowedDomainDao
+import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
+import io.github.egt17baa.egtkorin.data.BlockEventDao
+import io.github.egt17baa.egtkorin.data.BlockEventEntity
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.MiniJson
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import java.io.File
+
+/** A settable clock in milliseconds. */
+internal class TestClock(
+    var now: Long = 1_800_000_000_000L,
+) : () -> Long {
+    override fun invoke(): Long = now
+}
+
+/** [KorinNativeApi] double for the filter entry points: records every call, fails on demand. */
+internal class FakeFilterNative : KorinNativeApi {
+    val starts = mutableListOf<Pair<Int, String>>()
+    val passthroughs = mutableListOf<Pair<Int, String>>()
+    val updates = mutableListOf<Pair<Long, String>>()
+    val stops = mutableListOf<Long>()
+    val status = mutableMapOf<Long, Int>()
+    val polls = mutableListOf<Pair<Long, Int>>()
+
+    /** Every configuration the engine accepted (start or reload), in order. */
+    val configs = mutableListOf<String>()
+    var failStart = false
+    var failPassthrough = false
+    var failUpdate = false
+    var statusThrows = false
+    var libraryMissing = false
+    var events = """{"dropped":0,"events":[]}"""
+    private var next = 1L
+
+    override fun isEngineAvailable() = true
+
+    override fun nativeVerifyManifest(
+        publicKeysHex: Array<String>,
+        sig: ByteArray,
+        manifest: ByteArray,
+    ): String = error("not used")
+
+    override fun nativeCheckListFile(
+        sha256Hex: String,
+        size: Long,
+        bytes: ByteArray,
+    ): Unit = error("not used")
+
+    override fun nativeValidateListFile(
+        kind: String,
+        path: String,
+    ): Unit = error("not used")
+
+    override fun nativeFilterStart(
+        tunFd: Int,
+        configJson: String,
+    ): Long {
+        if (libraryMissing) throw UnsatisfiedLinkError("no libkorin_jni.so")
+        starts += tunFd to configJson
+        if (failStart) throw KorinException("invalid list ads")
+        configs += configJson
+        return next++.also { status[it] = 0 }
+    }
+
+    override fun nativePassthroughStart(
+        tunFd: Int,
+        upstreamJson: String,
+    ): Long {
+        if (libraryMissing) throw UnsatisfiedLinkError("no libkorin_jni.so")
+        passthroughs += tunFd to upstreamJson
+        if (failPassthrough) throw KorinException("cannot start")
+        return next++.also { status[it] = 0 }
+    }
+
+    override fun nativeFilterUpdate(
+        handle: Long,
+        configJson: String,
+    ) {
+        if (failUpdate) throw KorinException("invalid list malware")
+        updates += handle to configJson
+        configs += configJson
+    }
+
+    override fun nativeFilterPollEvents(
+        handle: Long,
+        max: Int,
+    ): String {
+        polls += handle to max
+        return events.also { events = """{"dropped":0,"events":[]}""" }
+    }
+
+    override fun nativeFilterStatus(handle: Long): Int {
+        if (statusThrows) error("status bug")
+        return status[handle] ?: 1
+    }
+
+    override fun nativeFilterStop(handle: Long) {
+        stops += handle
+        status[handle] = 1
+    }
+
+    /** The configuration the engine last accepted, parsed. */
+    fun lastConfig(): Map<*, *> = MiniJson.parse(configs.last()) as Map<*, *>
+}
+
+/** [FilterHost] double: the tunnel is a counter of descriptors handed out. */
+internal class FakeHost : FilterHost {
+    var lockdown = false
+    var canOpen = true
+    var nextFd = 100
+    var tunnelOpen = false
+    var closes = 0
+    val scheduled = mutableListOf<Long>()
+    var cancels = 0
+    var pauseExpired = 0
+    var fallbacks = 0
+    var errors = 0
+    var shutdowns = 0
+
+    override fun openTunFd(): Int? {
+        if (!canOpen) return null
+        tunnelOpen = true
+        return nextFd++
+    }
+
+    override fun closeTunnel() {
+        if (tunnelOpen) closes++
+        tunnelOpen = false
+    }
+
+    val closedFds = mutableListOf<Int>()
+
+    override fun closeFd(fd: Int) {
+        closedFds += fd
+    }
+
+    override fun isLockdown() = lockdown
+
+    override fun scheduleResume(atMs: Long) {
+        scheduled += atMs
+    }
+
+    override fun cancelResume() {
+        cancels++
+    }
+
+    override fun onPauseExpired() {
+        pauseExpired++
+    }
+
+    override fun notifyFallback() {
+        fallbacks++
+    }
+
+    override fun notifyStoppedByError() {
+        errors++
+    }
+
+    override fun shutdown() {
+        shutdowns++
+    }
+}
+
+internal class FakeSettings(
+    initial: Settings = Settings(filterEnabled = true),
+) : SettingsRepository {
+    val state = MutableStateFlow(initial)
+    override val settings: Flow<Settings> = state
+
+    override suspend fun update(transform: (Settings) -> Settings) {
+        state.value = transform(state.value)
+    }
+}
+
+internal class FakeAllowedDao : AllowedDomainDao() {
+    val rows = MutableStateFlow<List<AllowedDomainEntity>>(emptyList())
+
+    override fun all(): Flow<List<AllowedDomainEntity>> = rows
+
+    override suspend fun insert(d: AllowedDomainEntity) {
+        rows.value = (rows.value.filter { it.domain != d.domain } + d).sortedBy { it.domain }
+    }
+
+    override suspend fun delete(domain: String) {
+        rows.value = rows.value.filter { it.domain != domain }
+    }
+
+    fun domains(): Flow<List<String>> = rows.map { list -> list.map { it.domain } }
+}
+
+internal class FakeBlockEventDao : BlockEventDao {
+    val inserted = mutableListOf<List<BlockEventEntity>>()
+    val purges = mutableListOf<Long>()
+    var failInsert = false
+
+    override suspend fun insertAll(e: List<BlockEventEntity>) {
+        if (failInsert) error("disk full")
+        inserted += e
+    }
+
+    override fun recent(limit: Int): Flow<List<BlockEventEntity>> = error("not used")
+
+    override suspend fun deleteOlderThan(cutoffMs: Long): Int {
+        purges += cutoffMs
+        return 0
+    }
+}
+
+/** Fabricated list files (paths only: the fake engine never reads them). */
+internal fun testLists(vararg kinds: String): ActiveLists =
+    ActiveLists(1_796_000_000L, kinds.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") })
+
+internal fun inputs(
+    settings: Settings = Settings(filterEnabled = true),
+    allowed: List<String> = emptyList(),
+    lists: ActiveLists? = testLists("ads", "trackers", "phishing", "malware"),
+    network: DefaultNetwork = DefaultNetwork(),
+    neverBlock: List<String> = listOf("github.com"),
+) = FilterInputs(settings, allowed, lists, network, neverBlock)
+
+/** One engine event as `nativeFilterPollEvents` returns it. */
+internal fun eventJson(
+    domain: String,
+    category: String,
+    t: Long = 1_800_000_000_000L,
+    src: String = "10.111.222.2:40000",
+): String = """{"t":$t,"domain":"$domain","category":"$category","src":"$src","dst":"10.111.222.1:53"}"""
+
+internal fun eventsJson(vararg events: String): String = """{"dropped":0,"events":[${events.joinToString(",")}]}"""

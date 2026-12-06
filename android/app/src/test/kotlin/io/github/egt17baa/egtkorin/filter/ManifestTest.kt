@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.filter
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
+/** The manifest asks for exactly the Plan 4 permissions and exposes the filter components safely. */
+class ManifestTest {
+    private val manifest: Element by lazy {
+        val file = File("src/main/AndroidManifest.xml") // Gradle runs unit tests in android/app
+        assertTrue("missing ${file.absolutePath}", file.isFile)
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        factory.newDocumentBuilder().parse(file).documentElement
+    }
+
+    private fun Element.all(tag: String): List<Element> {
+        val nodes = getElementsByTagName(tag)
+        return (0 until nodes.length).map { nodes.item(it) as Element }
+    }
+
+    private fun component(
+        tag: String,
+        name: String,
+    ): Element = manifest.all(tag).single { it.getAttribute("android:name") == name }
+
+    @Test
+    fun `permissions_are_exactly_plan_4 - nothing else`() {
+        val permissions = manifest.all("uses-permission").map { it.getAttribute("android:name") }.toSet()
+
+        assertEquals(
+            setOf(
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+                "android.permission.POST_NOTIFICATIONS",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
+            ),
+            permissions,
+        )
+    }
+
+    @Test
+    fun `vpn_service - bound only by the system, not exported, special use foreground service`() {
+        val service = component("service", ".filter.EgtKorinVpnService")
+
+        assertEquals("android.permission.BIND_VPN_SERVICE", service.getAttribute("android:permission"))
+        assertEquals("false", service.getAttribute("android:exported"))
+        assertEquals("specialUse", service.getAttribute("android:foregroundServiceType"))
+        assertEquals("android.net.VpnService", service.all("action").single().getAttribute("android:name"))
+        assertEquals(
+            "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
+            service.all("property").single().getAttribute("android:name"),
+        )
+    }
+
+    @Test
+    fun `receivers_not_exported - only this app and the system reach them`() {
+        val actions = component("receiver", ".filter.NotificationActionReceiver")
+        assertEquals("false", actions.getAttribute("android:exported"))
+        val boot = component("receiver", ".filter.BootReceiver")
+        assertEquals("false", boot.getAttribute("android:exported"))
+        assertEquals(
+            setOf("android.intent.action.BOOT_COMPLETED", "android.intent.action.MY_PACKAGE_REPLACED"),
+            boot.all("action").map { it.getAttribute("android:name") }.toSet(),
+        )
+    }
+}

@@ -374,9 +374,36 @@ val fetchListsSnapshot =
         }
     }
 
+// The never-block list (data/never-block.txt) ships as the asset `never-block.txt`: the DNS filter always passes
+// it to the engine as allow-list, together with the user's exceptions (spec Plan 4 §6.3).
+abstract class CopyNeverBlock : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val source: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.listFiles()?.forEach { it.deleteRecursively() }
+        source.get().asFile.copyTo(out.resolve("never-block.txt"))
+    }
+}
+
+val copyNeverBlock =
+    tasks.register<CopyNeverBlock>("copyNeverBlock") {
+        group = "build"
+        description = "Copies data/never-block.txt into the app assets."
+        source.set(rootDir.resolve("../data/never-block.txt").canonicalFile)
+        outputDir.set(layout.buildDirectory.dir("generated/assets/neverBlock"))
+    }
+
 extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { variant ->
     // Generated source directories make every merge*Assets / merge*Resources / lint task depend on them.
     variant.sources.assets?.addGeneratedSourceDirectory(fetchListsSnapshot, FetchListsSnapshot::outputDir)
+    variant.sources.assets?.addGeneratedSourceDirectory(copyNeverBlock, CopyNeverBlock::outputDir)
 }
 
 // --- Static analysis and licences ----------------------------------------------------------------

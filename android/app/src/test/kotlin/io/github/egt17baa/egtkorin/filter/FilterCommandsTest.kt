@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.filter
+
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.settings.Settings
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FilterCommandsTest {
+    private val clock = TestClock()
+    private val settings = FakeSettings()
+    private val dao = FakeAllowedDao()
+    private val commands = FilterCommands(settings, dao, clock)
+
+    private fun inputsFrom(
+        lists: ActiveLists?,
+        neverBlock: List<String>,
+    ): Flow<FilterInputs> {
+        val network = MutableStateFlow(DefaultNetwork())
+        return filterInputs(settings.state, dao.domains(), MutableStateFlow(lists), network, neverBlock)
+    }
+
+    private suspend fun until(condition: () -> Boolean) {
+        withTimeout(5_000) { while (!condition()) yield() }
+    }
+
+    @Test
+    fun `allow_action_adds_domain_and_reloads - the notification action stores it and the filter reloads it`() =
+        runBlocking {
+            val native = FakeFilterNative()
+            val runner = FilterRunner(native, FakeHost(), FilterStatus(), clock)
+            val inputs = inputsFrom(testLists("malware"), listOf("github.com"))
+            val follow = launch { runner.follow(inputs) }
+            until { native.starts.isNotEmpty() }
+
+            val dismiss = handleAction(NotificationActionReceiver.ACTION_ALLOW, 0, "Bad.Example.", commands)
+            until { native.updates.isNotEmpty() }
+
+            assertTrue(dismiss)
+            assertEquals(listOf("bad.example"), dao.rows.value.map { it.domain })
+            assertEquals(listOf("github.com", "bad.example"), native.lastConfig()["allow"])
+            assertEquals(1, native.starts.size) // reloaded in place, the tunnel is not cut
+            follow.cancel()
+        }
+
+    @Test
+    fun `allow_invalid_domain - nothing stored, the alert stays`() =
+        runBlocking {
+            assertFalse(handleAction(NotificationActionReceiver.ACTION_ALLOW, 0, "not a domain", commands))
+            assertFalse(handleAction(NotificationActionReceiver.ACTION_ALLOW, 0, null, commands))
+            assertTrue(dao.rows.value.isEmpty())
+        }
+
+    @Test
+    fun `pause_actions - 15 min from now, until re-enabled, resume, resume only when due`() =
+        runBlocking {
+            handleAction(NotificationActionReceiver.ACTION_PAUSE, FilterNotifications.PAUSE_15_MIN_MS, null, commands)
+            assertEquals(clock.now + 15 * 60_000, settings.state.value.pausedUntilMs)
+
+            handleAction(NotificationActionReceiver.ACTION_RESUME_IF_DUE, 0, null, commands)
+            assertEquals(clock.now + 15 * 60_000, settings.state.value.pausedUntilMs) // not due yet
+
+            clock.now += 15 * 60_000
+            handleAction(NotificationActionReceiver.ACTION_RESUME_IF_DUE, 0, null, commands)
+            assertEquals(0L, settings.state.value.pausedUntilMs)
+
+            val untilResumed = NotificationActionReceiver.UNTIL_REENABLED
+            handleAction(NotificationActionReceiver.ACTION_PAUSE, untilResumed, null, commands)
+            assertEquals(Settings.PAUSED_UNTIL_REENABLED, settings.state.value.pausedUntilMs)
+            handleAction(NotificationActionReceiver.ACTION_RESUME_IF_DUE, 0, null, commands)
+            assertEquals(Settings.PAUSED_UNTIL_REENABLED, settings.state.value.pausedUntilMs)
+
+            handleAction(NotificationActionReceiver.ACTION_RESUME, 0, null, commands)
+            assertEquals(0L, settings.state.value.pausedUntilMs)
+        }
+
+    @Test
+    fun `set_category_and_disable - categories toggle, disable clears the pause and ends follow`() =
+        runBlocking {
+            commands.setCategory(FilterCategory.ADS, enabled = false)
+            assertEquals(FilterCategory.entries.toSet() - FilterCategory.ADS, settings.state.value.categories)
+            commands.setCategory(FilterCategory.ADS, enabled = true)
+            assertEquals(FilterCategory.entries.toSet(), settings.state.value.categories)
+
+            val native = FakeFilterNative()
+            val runner = FilterRunner(native, FakeHost(), FilterStatus(), clock)
+            val inputs = inputsFrom(lists = null, neverBlock = emptyList())
+            val follow = launch { runner.follow(inputs) }
+            until { native.starts.isNotEmpty() }
+            commands.pause(clock.now + 1)
+            commands.disable()
+
+            follow.join() // follow returns once the filter is disabled
+            assertFalse(settings.state.value.filterEnabled)
+            assertEquals(0L, settings.state.value.pausedUntilMs)
+        }
+
+    @Test
+    fun `boot_receiver_restarts_only_if_enabled - and only with the VPN consent still granted`() {
+        assertTrue(shouldStartOnBoot(Settings(filterEnabled = true), vpnPrepared = true))
+        assertFalse(shouldStartOnBoot(Settings(filterEnabled = false), vpnPrepared = true))
+        assertFalse(shouldStartOnBoot(Settings(filterEnabled = true), vpnPrepared = false))
+        val paused = Settings(filterEnabled = true, pausedUntilMs = Settings.PAUSED_UNTIL_REENABLED)
+        assertTrue(shouldStartOnBoot(paused, vpnPrepared = true))
+    }
+}

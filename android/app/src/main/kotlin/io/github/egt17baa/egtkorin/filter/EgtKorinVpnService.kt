@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.filter
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.system.OsConstants
+import io.github.egt17baa.egtkorin.AppGraph
+import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.lists.OnListsChanged
+import io.github.egt17baa.egtkorin.lists.readBounded
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The always-on local DNS VPN (spec Plan 4 §6.3, §6.4). Lifecycle callbacks only post work and return:
+ * every native, Room and DataStore call runs on one serial background dispatcher, so the main thread
+ * never blocks and the [FilterRunner] is never used from two threads. The foreground notification is
+ * posted first thing in [onStartCommand], before any slow work.
+ */
+@Suppress("TooManyFunctions") // the service lifecycle plus the FilterHost callbacks, each a few lines
+class EgtKorinVpnService :
+    VpnService(),
+    FilterHost {
+    private val graph: AppGraph get() = (application as EgtKorinApplication).graph
+    private val serial = Dispatchers.IO.limitedParallelism(1)
+    private val handler = CoroutineExceptionHandler { _, e -> safeLog("vpn service task failed", e) }
+    private val scope = CoroutineScope(SupervisorJob() + serial + handler)
+
+    /** Never cancelled: the final stop must run even after [onDestroy] cancelled [scope]. */
+    private val teardown = CoroutineScope(SupervisorJob() + serial + handler)
+    private val tunnel = AtomicReference<ParcelFileDescriptor?>(null)
+    private val shuttingDown = AtomicBoolean(false)
+    private var started = false // main thread only
+    private lateinit var runner: FilterRunner
+    private lateinit var notifications: FilterNotifications
+    private lateinit var monitor: PrivateDnsMonitor
+
+    @Volatile
+    private var listsListener: OnListsChanged? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        notifications = FilterNotifications(this)
+        monitor = PrivateDnsMonitor(getSystemService(ConnectivityManager::class.java))
+        runner = FilterRunner(graph.native, this, graph.filterStatus, System::currentTimeMillis)
+        contained("notification channels") { notifications.createChannels() }
+    }
+
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
+        enterForeground()
+        val fromSystem = intent?.action == VpnService.SERVICE_INTERFACE // «VPN siempre activa» started us
+        if (!started) {
+            started = true
+            graph.filterStatus.state.value = FilterState.Starting
+            scope.launch { run(fromSystem) }
+        } else if (fromSystem) {
+            scope.launch { graph.settings.update { it.copy(filterEnabled = true) } }
+        }
+        return Service.START_STICKY
+    }
+
+    override fun onRevoke() {
+        val r = runner
+        teardown.launch { revokeFilter(r, graph.settings) }
+        shutdown()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        val ours = listsListener
+        if (ours != null && graph.listsListener === ours) graph.listsListener = null
+        monitor.stop()
+        closeTunnel() // at once; the native thread is stopped (and waited for) off the main thread
+        val r = runner
+        teardown.launch {
+            r.stop()
+            restartIfStillWanted()
+        }
+        super.onDestroy()
+    }
+
+    /**
+     * A start that raced with a stop (the user turned the filter off and on again within a moment) can
+     * reach this instance after it began shutting down: start a fresh one if the filter is still wanted.
+     * Not after an error (the user must turn it on again) and not after a revoke (that turned it off).
+     */
+    private suspend fun restartIfStillWanted() {
+        val repository = graph.settings
+        val wanted = contained("settings") { repository.settings.first().filterEnabled } == true
+        if (wanted && graph.filterStatus.state.value == FilterState.Off) start(applicationContext)
+    }
+
+    private suspend fun run(fromSystem: Boolean) {
+        if (fromSystem) contained("enable") { graph.settings.update { it.copy(filterEnabled = true) } }
+        contained("lists maintenance") { graph.startListsMaintenance() }
+        val lists = MutableStateFlow(contained("active lists") { graph.listsStore.active() })
+        val listener = OnListsChanged { lists.value = it }
+        listsListener = listener
+        graph.listsListener = listener
+        monitor.start()
+        if (!scope.isActive) monitor.stop() // onDestroy ran meanwhile: do not leave the callback registered
+        scope.launch { showStatus() }
+        scope.launch { pumpEvents() }
+        val inputs = filterInputs(graph.settings.settings, allowedDomains(), lists, monitor.network, neverBlock())
+        runner.follow(inputs)
+        shutdown() // the user turned the filter off
+    }
+
+    private suspend fun showStatus() {
+        val status = graph.filterStatus
+        combine(status.state, status.privateDnsBypass) { s, b -> s to b }.collect { (s, b) ->
+            // Off and Error come with the service going away: no status notification to show then.
+            val shown = s !is FilterState.Off && s !is FilterState.Error
+            if (shown) contained("status notification") { notifications.postStatus(s, b) }
+        }
+    }
+
+    private suspend fun pumpEvents() {
+        val pm = packageManager
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val lookup =
+            UidLookup { src, dst ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val uid = cm?.getConnectionOwnerUid(OsConstants.IPPROTO_UDP, src, dst)
+                    uid?.takeIf { it != Process.INVALID_UID }
+                } else {
+                    null
+                }
+            }
+        val attribution = Attribution(Build.VERSION.SDK_INT, lookup) { uid -> appLabel(pm, uid) }
+        // Without the database (it cannot fail in practice) the ticks that restart the filter still run.
+        val pump =
+            contained("event pump") {
+                EventPump(graph.native, graph.db.blockEvents(), attribution, DangerAlertGate(), notifications)
+            }
+        while (scope.isActive) {
+            contained("tick") { runner.tick() }
+            pump?.pump(runner.filterHandle, System.currentTimeMillis())
+            delay(TICK_MS)
+        }
+    }
+
+    /** The user's exceptions; a database error is retried with backoff and never ends the filter. */
+    private fun allowedDomains(): Flow<List<String>> =
+        graph.db
+            .allowedDomains()
+            .all()
+            .map { rows -> rows.map { it.domain } }
+            .retryWhen { cause, attempt ->
+                if (cause is CancellationException) return@retryWhen false
+                safeLog("exceptions unreadable", cause)
+                if (attempt == 0L) emit(emptyList())
+                delay(minOf(MAX_RETRY_MS, TICK_MS shl minOf(attempt, MAX_SHIFT).toInt()))
+                true
+            }
+
+    private fun neverBlock(): List<String> =
+        contained("never-block list") {
+            val bytes = assets.open(NEVER_BLOCK_ASSET).use { readBounded(it, MAX_NEVER_BLOCK_BYTES) }
+            EngineConfig.parseNeverBlock(bytes.toString(Charsets.UTF_8))
+        }.orEmpty()
+
+    private fun enterForeground() {
+        val n = notifications.status(graph.filterStatus.state.value, bypass = false)
+        contained("startForeground") {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(FilterNotifications.ID_STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(FilterNotifications.ID_STATUS, n)
+            }
+        }
+    }
+
+    // --- FilterHost (called on the serial dispatcher) ---------------------------------------------
+
+    override fun openTunFd(): Int? =
+        contained("open tunnel") {
+            val pfd = tunnel.get() ?: establishTunnel()?.also { tunnel.set(it) }
+            pfd?.dup()?.detachFd()
+        }
+
+    private fun establishTunnel(): ParcelFileDescriptor? {
+        val builder = Builder()
+        VpnConfig.applyTo(AndroidTunBuilder(builder), packageName)
+        builder.setSession(getString(R.string.vpn_session))
+        builder.setConfigureIntent(
+            PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
+        )
+        return builder.establish()
+    }
+
+    override fun closeTunnel() {
+        val pfd = tunnel.getAndSet(null) ?: return
+        try {
+            pfd.close()
+        } catch (e: IOException) {
+            safeLog("closing the tunnel", e)
+        }
+    }
+
+    override fun closeFd(fd: Int) {
+        contained("closing a descriptor") { ParcelFileDescriptor.adoptFd(fd).close() }
+    }
+
+    override fun isLockdown(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isLockdownEnabled
+
+    override fun scheduleResume(atMs: Long) {
+        contained("resume alarm") {
+            getSystemService(AlarmManager::class.java)
+                ?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, NotificationActionReceiver.resumeIfDue(this))
+        }
+    }
+
+    override fun cancelResume() {
+        contained("cancel resume alarm") {
+            getSystemService(AlarmManager::class.java)?.cancel(NotificationActionReceiver.resumeIfDue(this))
+        }
+    }
+
+    override fun onPauseExpired() {
+        graph.filter.launch { resumeIfDue() }
+    }
+
+    override fun notifyFallback() {
+        contained("fallback alert") { notifications.fallback() }
+    }
+
+    override fun notifyStoppedByError() {
+        contained("error alert") { notifications.stoppedByError() }
+    }
+
+    /** Stops the service (idempotent); [onDestroy] then stops the runner and closes the tunnel. */
+    override fun shutdown() {
+        if (!shuttingDown.compareAndSet(false, true)) return
+        contained("stop foreground") { stopForeground(Service.STOP_FOREGROUND_REMOVE) }
+        stopSelf()
+    }
+
+    @Suppress("TooGenericExceptionCaught") // nothing in a callback may take the service down
+    private inline fun <T> contained(
+        what: String,
+        block: () -> T,
+    ): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("vpn service: $what failed", e)
+            null
+        }
+
+    companion object {
+        private const val TICK_MS = 1_000L
+        private const val MAX_RETRY_MS = 60_000L
+        private const val MAX_SHIFT = 6L
+        private const val NEVER_BLOCK_ASSET = "never-block.txt"
+        private const val MAX_NEVER_BLOCK_BYTES = 64 * 1024
+
+        /** Starts (or pokes) the service as a foreground service; false if Android refused. */
+        @Suppress("TooGenericExceptionCaught")
+        fun start(context: Context): Boolean =
+            try {
+                context.startForegroundService(Intent(context, EgtKorinVpnService::class.java))
+                true
+            } catch (e: RuntimeException) {
+                safeLog("cannot start the VPN service", e)
+                false
+            }
+
+        private fun appLabel(
+            pm: PackageManager,
+            uid: Int,
+        ): String? {
+            val pkg = pm.getPackagesForUid(uid)?.firstOrNull() ?: return null
+            return try {
+                val info =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getApplicationInfo(pkg, 0)
+                    }
+                pm.getApplicationLabel(info).toString()
+            } catch (_: PackageManager.NameNotFoundException) {
+                pkg
+            }
+        }
+    }
+}
+
+/** [TunBuilder] over the platform builder. */
+private class AndroidTunBuilder(
+    private val b: VpnService.Builder,
+) : TunBuilder {
+    override fun addAddress(
+        address: String,
+        prefixLength: Int,
+    ) {
+        b.addAddress(address, prefixLength)
+    }
+
+    override fun addRoute(
+        address: String,
+        prefixLength: Int,
+    ) {
+        b.addRoute(address, prefixLength)
+    }
+
+    override fun addDnsServer(address: String) {
+        b.addDnsServer(address)
+    }
+
+    override fun setMtu(mtu: Int) {
+        b.setMtu(mtu)
+    }
+
+    override fun allowFamily(ipv6: Boolean) {
+        b.allowFamily(if (ipv6) OsConstants.AF_INET6 else OsConstants.AF_INET)
+    }
+
+    override fun addDisallowedApplication(packageName: String) {
+        b.addDisallowedApplication(packageName)
+    }
+
+    override fun setMetered(metered: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(metered)
+    }
+}

@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.filter
+
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.MiniJson
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.Upstream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+
+class EngineConfigTest {
+    private val now = 1_800_000_000_000L
+
+    private fun parse(i: FilterInputs) = MiniJson.parse(EngineConfig.json(i, now)) as Map<*, *>
+
+    @Test
+    fun `config_json_matches_settings - categories, resolver, lists and allowlist union never-block`() {
+        val settings = Settings(filterEnabled = true, categories = setOf(FilterCategory.PHISHING))
+        val allowed = listOf("mine.example", "github.com")
+        val config = parse(inputs(settings, allowed, lists = testLists("ads", "phishing")))
+
+        assertEquals(
+            setOf("upstream", "block_mode", "categories", "paused", "lists", "allow"),
+            config.keys,
+        )
+        val quad9 = listOf("9.9.9.9:53", "149.112.112.112:53", "[2620:fe::fe]:53", "[2620:fe::9]:53")
+        assertEquals(quad9, config["upstream"])
+        assertEquals("zero", config["block_mode"])
+        val categories = mapOf("ads" to false, "trackers" to false, "phishing" to true, "malware" to false)
+        assertEquals(categories, config["categories"])
+        assertEquals(false, config["paused"])
+        assertEquals(
+            listOf(
+                mapOf("kind" to "ads", "path" to "/data/lists/gen-0/ads-0123456789abcdef.kfl"),
+                mapOf("kind" to "phishing", "path" to "/data/lists/gen-0/phishing-0123456789abcdef.kfl"),
+            ),
+            config["lists"],
+        )
+        assertEquals(listOf("github.com", "mine.example"), config["allow"])
+    }
+
+    @Test
+    fun `missing_categories - switched off or without a list`() {
+        val settings = Settings(filterEnabled = true, categories = setOf(FilterCategory.ADS, FilterCategory.MALWARE))
+
+        val missing = EngineConfig.missing(inputs(settings, lists = testLists("ads", "phishing")))
+
+        assertEquals(setOf(FilterCategory.TRACKERS, FilterCategory.PHISHING, FilterCategory.MALWARE), missing)
+        assertEquals(FilterCategory.entries.toSet(), EngineConfig.missing(inputs(lists = null)))
+    }
+
+    @Test
+    fun `resolvers - Cloudflare, operator and the Quad9 stand-in while the operator has no DNS`() {
+        val cloudflare = inputs(Settings(filterEnabled = true, upstream = Upstream.CLOUDFLARE))
+        assertEquals("1.1.1.1:53", EngineConfig.upstreams(cloudflare).first())
+
+        val five = List(5) { "192.0.2.${it + 1}:53" }
+        val operator = Settings(filterEnabled = true, upstream = Upstream.OPERATOR)
+        assertEquals(five.take(4), EngineConfig.upstreams(inputs(operator, network = DefaultNetwork(five))))
+        assertEquals("9.9.9.9:53", EngineConfig.upstreams(inputs(operator)).first())
+        val quad9 = "[\"9.9.9.9:53\",\"149.112.112.112:53\",\"[2620:fe::fe]:53\",\"[2620:fe::9]:53\"]"
+        assertEquals(quad9, EngineConfig.upstreamJson(inputs()))
+    }
+
+    @Test
+    fun `allow_cap_and_escaping - at most 10000 entries, paths escaped as JSON`() {
+        val many = List(EngineConfig.MAX_ALLOW + 5) { "d$it.example" }
+        assertEquals(EngineConfig.MAX_ALLOW, EngineConfig.allow(inputs(allowed = many)).size)
+
+        val odd = ActiveLists(1, mapOf("ads" to File("/data/a\"b\\c\n.kfl")))
+        val lists = parse(inputs(lists = odd))["lists"] as List<*>
+        assertEquals("/data/a\"b\\c\n.kfl", (lists.single() as Map<*, *>)["path"])
+    }
+
+    @Test
+    fun `paused_flag - a future pause is paused, a past one is not`() {
+        assertEquals(true, parse(inputs(Settings(filterEnabled = true, pausedUntilMs = now + 1)))["paused"])
+        assertEquals(false, parse(inputs(Settings(filterEnabled = true, pausedUntilMs = now)))["paused"])
+    }
+
+    @Test
+    fun `never_block_parse - comments and invalid names dropped, names normalized`() {
+        val text = "# header\nGitHub.com\n\n  dns.quad9.net # resolver\nnot a domain\ngithub.com\n"
+
+        assertEquals(listOf("github.com", "dns.quad9.net"), EngineConfig.parseNeverBlock(text))
+    }
+
+    @Test
+    fun `never_block_asset_source - the repository list parses into valid names`() {
+        val file = File("../../data/never-block.txt") // Gradle runs unit tests in android/app
+        val names = EngineConfig.parseNeverBlock(file.readText())
+
+        assertTrue(names.size >= 10)
+        assertTrue("connectivitycheck.gstatic.com" in names)
+    }
+
+    @Test
+    fun `operator_dns - tunnel, loopback and link-local servers are dropped, IPv6 bracketed`() {
+        val servers =
+            listOf("10.111.222.1", "192.0.2.53", "127.0.0.1", "fe80::1", "2001:db8::53", "fd6b:6f72:696e:1::1")
+                .map(InetAddress::getByName)
+
+        val network = DefaultNetwork.of(servers, privateDnsActive = true, privateDnsServerName = null)
+
+        // Android prints IPv6 compressed, the JVM in full: compare the addresses, not the text.
+        assertEquals(
+            listOf(InetSocketAddress("192.0.2.53", 53), InetSocketAddress("2001:db8::53", 53)),
+            network.operatorDns.map(::parseEndpoint),
+        )
+        assertTrue(network.operatorDns[1].startsWith("[2001:db8:"))
+        assertFalse(network.privateDnsStrict) // opportunistic private DNS still goes through the tunnel
+        assertTrue(DefaultNetwork.of(emptyList(), true, "dns.example").privateDnsStrict)
+    }
+
+    @Test
+    fun `vpn_builder_config - DNS-only routes, MTU, own package excluded, not metered`() {
+        val calls = mutableListOf<String>()
+        val builder =
+            object : TunBuilder {
+                override fun addAddress(
+                    address: String,
+                    prefixLength: Int,
+                ) {
+                    calls += "address $address/$prefixLength"
+                }
+
+                override fun addRoute(
+                    address: String,
+                    prefixLength: Int,
+                ) {
+                    calls += "route $address/$prefixLength"
+                }
+
+                override fun addDnsServer(address: String) {
+                    calls += "dns $address"
+                }
+
+                override fun setMtu(mtu: Int) {
+                    calls += "mtu $mtu"
+                }
+
+                override fun allowFamily(ipv6: Boolean) {
+                    calls += "family ${if (ipv6) 6 else 4}"
+                }
+
+                override fun addDisallowedApplication(packageName: String) {
+                    calls += "exclude $packageName"
+                }
+
+                override fun setMetered(metered: Boolean) {
+                    calls += "metered $metered"
+                }
+            }
+
+        VpnConfig.applyTo(builder, "io.github.egt17baa.egtkorin")
+
+        val routes = calls.filter { it.startsWith("route") }
+        assertEquals(listOf("route 10.111.222.1/32", "route fd6b:6f72:696e:1::1/128"), routes)
+        assertEquals(listOf("dns 10.111.222.1", "dns fd6b:6f72:696e:1::1"), calls.filter { it.startsWith("dns") })
+        assertTrue("mtu 1500" in calls)
+        assertTrue(VpnConfig.MTU >= 1232 + 40 + 8)
+        assertTrue("exclude io.github.egt17baa.egtkorin" in calls)
+        assertTrue("metered false" in calls)
+        assertTrue(calls.containsAll(listOf("family 4", "family 6")))
+    }
+}

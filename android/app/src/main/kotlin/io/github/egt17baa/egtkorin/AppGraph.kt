@@ -11,6 +11,8 @@ import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
+import io.github.egt17baa.egtkorin.filter.FilterController
+import io.github.egt17baa.egtkorin.filter.FilterStatus
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
 import io.github.egt17baa.egtkorin.lists.FileListsStore
@@ -71,8 +73,8 @@ class AppGraph(
     val listsStore: ListsStore by lazy { FileListsStore(File(appContext.noBackupFilesDir, LISTS_DIR)) }
 
     /**
-     * Told after every switch to a new generation of lists. Set by the filter (Task 9) to reload; called
-     * on the updater's background thread.
+     * Told after every switch to a new generation of lists. Set by the running VPN service to reload the
+     * filter in place; called on the updater's background thread.
      */
     @Volatile
     var listsListener: OnListsChanged? = null
@@ -88,6 +90,12 @@ class AppGraph(
             onListsChanged = { active -> listsListener?.onListsChanged(active) },
         )
     }
+
+    /** What the DNS filter is doing; written by the VPN service, read through [filter]. */
+    val filterStatus = FilterStatus()
+
+    /** The process's only filter controller (start, stop, pause, categories, exceptions). */
+    val filter: FilterController by lazy { FilterController(appContext, this) }
 
     private val started = AtomicBoolean(false)
     private val background =

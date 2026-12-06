@@ -35,4 +35,26 @@
     <string name="tab_advanced">Advanced</string>
     <string name="coming_soon">Coming soon</string>
     <string name="coming_soon_detail">This section will arrive in a later version.</string>
+
+    <!-- DNS filter (Plan 4 task 9): VPN session, notifications and their actions. -->
+    <string name="vpn_session">EgtKorin DNS filter</string>
+    <string name="notif_channel_status">Protection status</string>
+    <string name="notif_channel_alerts">Danger alerts</string>
+    <string name="filter_starting">Starting the DNS filter…</string>
+    <string name="filter_active">DNS filter on</string>
+    <string name="filter_active_partial">DNS filter on; some categories are off</string>
+    <string name="filter_paused_until">Filter paused until %1$s</string>
+    <string name="filter_paused_indefinitely">Filter paused until you resume it</string>
+    <string name="filter_fallback">Protection is stopped because of an error; you have unfiltered internet</string>
+    <string name="filter_error">Protection has stopped because of an error</string>
+    <string name="filter_private_dns">Private DNS is on: the filter is not applied</string>
+    <string name="action_pause_15m">Pause 15 min</string>
+    <string name="action_pause_1h">Pause 1 h</string>
+    <string name="action_pause_until">Until resumed</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_allow_domain">Allow this domain</string>
+    <string name="danger_title">Dangerous site blocked</string>
+    <string name="danger_phishing">Blocked a phishing site: %1$s</string>
+    <string name="danger_malware">Blocked a malware site: %1$s</string>
+    <string name="danger_from_app">%1$s (app: %2$s)</string>
 </resources>
