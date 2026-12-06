@@ -34,3 +34,18 @@ Spec: docs/superpowers/specs/2026-12-06-plan-4-filtro-dns-y-actualizador-design.
 - Task 3 step 3: two lists runs (47638141824 attempts 1-2) green. ads (unchanged vs lists-current) kept ads-87e98a418736c455.kfl in both = reuse works. malware/phishing/trackers changed vs lists-current (new Task 2 sources not yet published), so new keys each run — expected: branch runs always compare against lists-current from main. Ruling: accept; the full check (two consecutive publishes) happens after merge to main — cost if wrong: daily re-download until fixed in a later round.
 Task 3: complete (commits 9b8735f..1a384f6, review clean; minors deferred).
 - Task 4: BASE 1a384f6, implementer dispatched (opus, a105a3445189fc007).
+- Note: controller commit 6c76e71 (ledger copy) after Task 4 BASE; review package base stays 1a384f6 (doc-only noise).
+- Task 4: commit c79b5d4 pushed (DONE_WITH_CONCERNS). Review base 6c76e71.
+- Ruling: no EDNS0 injection; queries forwarded as the client sent them — adding OPT unrequested violates RFC 6891; clients that need large answers send OPT themselves; tun MTU (Task 9) must allow large UDP replies — cost if wrong: occasional truncated answers → client retries (TCP not served, documented limitation).
+- Ruling (carry to Task 9 brief): upstream sockets must bypass the VPN under lockdown: VpnService.Builder.addDisallowedApplication(own package) or protect() — Task 9 decides and tests.
+- Ruling (carry to Task 5 brief): JNI must call plain spawn_* (port-53 enforced), never the hidden Tuning.
+- Task 4 review: Needs fixes — Important 1: no EDNS0 (spec §6.3). Minors 1-7 (Tuning pub hidden, comment upstream.rs:216, fixed source port, busy spin after internal bug, extra tests, update without Result, licence-policy wording).
+- Ruling (supersedes my earlier EDNS0 ruling): implement EDNS0 as the spec says — add OPT (UDP payload 1232) when the client sent none and strip it from the reply; keep client OPT as is — TCP is not served, so truncation would break large answers — cost: small code + tests.
+- Ruling: fix round 1 also takes Minors 1,2,3,4,6 and the cheap tests of 5 (defence in depth for an always-on component: source-port rotation, no busy spin); Minor 7 → one clarifying line in spec v1 §5.
+- Task 4: fix commit ae21d1a pushed; scoped re-review 1 dispatched (opus); CI core/android running (lists green).
+- Task 4: fix round 1/5 (8 addressed, 0 open — EDNS0 add/strip, test-tuning feature + checked_add, comment, socket rotation, no busy spin, tests, update -> Result, §5 SPDX line; commits c79b5d4..ae21d1a). CI core green.
+- Task 4 minors (deferred): no retry without EDNS on FORMERR/NOTIMP (RFC 6891 §7; n/a with Quad9/Cloudflare); in-flight counter off-by-one after unwind keeps retired slot longer; TSIG queries forwarded without OPT (correct); non-EDNS clients may get >512 B (check on device, Task 9).
+- Note: spec v1 §5 SPDX OR line is clarification only (no policy change) — mention to user.
+Task 4: complete (commits 1a384f6..ae21d1a, review clean after 1 round; minors deferred). Android CI for ae21d1a still pending (Task 4 touches no Android code).
+- Task 5: BASE ae21d1a, implementer dispatched (opus, a75fafc107e3d13b6); rulings appended to brief (plain spawn_*, update->Result, arrayOf(key), fd ownership, registry).
+- CI ae21d1a: android green too (core, lists, android all green).
