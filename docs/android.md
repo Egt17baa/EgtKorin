@@ -327,6 +327,9 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `apksigner verify --print-certs`. Suben `egtkorin-prueba-<12 primeros caracteres del commit>.apk` con
   `archive: false` (la APK tal cual) y `retention-days: 30`.
 
+  El check obligatorio **build** también compila `:app:assemblePrueba` en su paso de reproducibilidad de
+  `verification-metadata.xml`, para detectar si el tipo `prueba` llegara a necesitar algún artefacto de Maven nuevo.
+
 ### Caché de dependencias en CI
 
 Los jobs `build`, `reproducible`, los tres `emulator` y `prueba` no descargan nada de Maven Central, Google Maven ni el

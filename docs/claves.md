@@ -323,14 +323,18 @@ equipo.
 
 Android permite cambiar de clave de firma con APK Signature Scheme v3 mediante un *lineage* (historial
 firmado de certificados). Según la documentación de `apksigner`
-(https://developer.android.com/tools/apksigner; compruebe allí la sintaxis de su versión):
+(https://developer.android.com/tools/apksigner; compruebe allí la sintaxis de su versión).
+
+1. Crear el lineage (clave antigua primero, clave nueva después):
 
 ```
-# 1. Crear el lineage: clave antigua primero, clave nueva después
 apksigner rotate --out lineage --old-signer --ks egtkorin-release.p12 \
   --new-signer --ks egtkorin-release-2.p12
+```
 
-# 2. Firmar la APK: la clave antigua es el primer firmante; la nueva, tras --next-signer
+2. Firmar la APK (la clave antigua es el primer firmante; la nueva va tras `--next-signer`):
+
+```
 apksigner sign --ks egtkorin-release.p12 --next-signer --ks egtkorin-release-2.p12 \
   --lineage lineage --rotation-min-sdk-version 28 app.apk
 ```
@@ -388,42 +392,77 @@ de prueba **no** está firmada con la clave de publicación; si lo estuviera, fa
 
 ### 3.1 Generar el keystore
 
-En un equipo de confianza (véanse las reglas comunes), con `keytool` del JDK. Sin nombre real en el
-certificado: se usa el seudónimo.
+Hágalo en un equipo de confianza (véanse las reglas comunes). Necesita `keytool`, que viene con Java (JDK).
+El certificado no lleva su nombre real, solo el seudónimo `Egt17baa`.
+
+Abra una terminal en una carpeta de trabajo y copie esta orden tal cual:
 
 ```
-keytool -genkeypair -keystore egtkorin-prueba.p12 -storetype PKCS12 \
-  -keyalg RSA -keysize 4096 -validity 10000 -alias egtkorin-prueba \
-  -dname "CN=Egt17baa"
+keytool -genkeypair -keystore egtkorin-prueba.p12 -storetype PKCS12 -keyalg RSA -keysize 4096 -validity 10000 -alias clave-prueba -dname "CN=Egt17baa"
 ```
 
-`keytool` pide la contraseña del keystore: genere una nueva, larga y aleatoria, en Clavero (no reutilice la
-de publicación). En PKCS12 la contraseña de la clave es la misma que la del almacén.
+`keytool` le pedirá una contraseña (dos veces). Cree antes en Clavero una contraseña **nueva**, larga y
+aleatoria (no use la de la clave de publicación) y péguela. En este tipo de fichero (PKCS12) la contraseña
+de la clave es la misma que la del fichero.
+
+El nombre interno de la clave (el «alias») es `clave-prueba`. Es a propósito un texto que no aparece en
+ningún nombre de fichero ni de artefacto: GitHub tapa con `***` en los registros cualquier texto igual a un
+secreto, y con otro alias taparía, por ejemplo, el nombre de la APK.
 
 ### 3.2 Guardar en Clavero
 
-Guarde en Clavero una entrada «EgtKorin – clave de prueba de la APK» con el fichero `egtkorin-prueba.p12`
-adjunto, la contraseña y el alias (`egtkorin-prueba`). Basta con esa copia: si se pierde, se genera otra
-(apartado 3.5).
+Cree en Clavero una entrada llamada «EgtKorin – clave de prueba de la APK» y guarde en ella:
+
+- el fichero `egtkorin-prueba.p12` (como adjunto),
+- la contraseña,
+- el alias: `clave-prueba`.
+
+Basta con esa copia: si se pierde, se genera otra (apartado 3.5).
 
 ### 3.3 Entorno `prueba` y secretos
 
-1. Repositorio → **Settings → Environments → New environment**, nombre `prueba`. En *Deployment branches
-   and tags* elija *Selected branches and tags* y añada solo la rama `main`. Sin revisores obligatorios (si
-   no, cada `push` a `main` esperaría una aprobación).
-2. Cree los cuatro secretos **por la entrada estándar**, nunca como argumento (`--body`), para que no queden
-   en el historial de la terminal. Con la CLI `gh` autenticada:
+**Primero el entorno, después los secretos.** Si el entorno `prueba` todavía no existe, el primer `push` a
+`main` con este flujo lo **crea solo, sin ninguna restricción de rama**. Por eso, tanto si lo crea usted
+como si ya lo creó GitHub, compruebe la restricción antes de añadir secretos:
+
+1. En GitHub, abra el repositorio y vaya a **Settings → Environments**.
+   - Si ya aparece `prueba`, haga clic en él.
+   - Si no aparece, pulse **New environment**, escriba `prueba` y pulse **Configure environment**.
+2. En **Deployment branches and tags**, cambie *No restriction* por **Selected branches and tags**.
+3. Pulse **Add deployment branch or tag rule**, deje el tipo *Branch*, escriba `main` y pulse **Add rule**.
+   Debe quedar solo `main` en la lista.
+4. No marque **Required reviewers**: si lo marca, cada `push` a `main` se quedaría esperando su aprobación.
+
+Después cree los cuatro secretos. Use la herramienta `gh` (GitHub CLI) ya autenticada y dé cada valor por
+la entrada estándar, nunca escrito en la propia orden: así no queda en el historial de la terminal.
+
+Abra la terminal en la carpeta donde está `egtkorin-prueba.p12` y ejecute estas cuatro órdenes, una a una:
 
 ```
 base64 -w0 egtkorin-prueba.p12 | gh secret set PRUEBA_KEYSTORE --env prueba
-gh secret set PRUEBA_KEYSTORE_PASSWORD --env prueba   # gh pide el valor: pegue la contraseña desde Clavero
-gh secret set PRUEBA_KEY_PASSWORD --env prueba        # la misma contraseña (PKCS12)
-printf 'egtkorin-prueba' | gh secret set PRUEBA_KEY_ALIAS --env prueba
+gh secret set PRUEBA_KEYSTORE_PASSWORD --env prueba
+gh secret set PRUEBA_KEY_PASSWORD --env prueba
+printf 'clave-prueba' | gh secret set PRUEBA_KEY_ALIAS --env prueba
 ```
 
-   (macOS: `base64 -i egtkorin-prueba.p12 | gh secret set ...`. PowerShell:
-   `[Convert]::ToBase64String([IO.File]::ReadAllBytes("egtkorin-prueba.p12")) | gh secret set PRUEBA_KEYSTORE --env prueba`.)
-3. Borre `egtkorin-prueba.p12` del equipo (la copia está en Clavero).
+- La primera guarda el fichero de la clave convertido a texto (base64).
+- La segunda y la tercera le piden un valor: pegue en las dos la misma contraseña de Clavero y pulse Intro.
+- La cuarta guarda el alias.
+
+En macOS cambie la primera orden por esta:
+
+```
+base64 -i egtkorin-prueba.p12 | gh secret set PRUEBA_KEYSTORE --env prueba
+```
+
+En Windows (PowerShell), por esta:
+
+```
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("egtkorin-prueba.p12")) | gh secret set PRUEBA_KEYSTORE --env prueba
+```
+
+Para comprobarlo, en **Settings → Environments → prueba** deben verse los cuatro secretos (GitHub nunca
+muestra su valor). Al final, borre `egtkorin-prueba.p12` de su equipo: la copia buena está en Clavero.
 
 El job `prueba-sign-main` (único que referencia `PRUEBA_*`, solo en `push` a `main`) escribe el keystore
 desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner` (v2 y v3) pasando las contraseñas por

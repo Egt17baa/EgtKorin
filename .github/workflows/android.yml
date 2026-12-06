@@ -647,7 +647,7 @@ jobs:
           done
           wrong="$(grep -Ev "^application-label(-[^:]+)?:'EgtKorin \(prueba\)'$" <<<"$labels" || true)"
           if [ -n "$wrong" ]; then
-            echo "::error::$apk: visible name is not 'EgtKorin (prueba)' in: $(echo $wrong)"
+            echo "::error::$apk: visible name is not 'EgtKorin (prueba)' in: ${wrong//$'\n'/ }"
             fail=1
           fi
           exit "$fail"
