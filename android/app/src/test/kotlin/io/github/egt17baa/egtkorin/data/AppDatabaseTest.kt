@@ -62,7 +62,11 @@ class AppDatabaseTest {
             assertEquals(2, deleted)
             assertEquals(
                 listOf("new.example", "edge.example"),
-                db.blockEvents().recent(10).first().map { it.domain },
+                db
+                    .blockEvents()
+                    .recent(10)
+                    .first()
+                    .map { it.domain },
             )
             assertEquals(7L * 24 * 60 * 60 * 1000, BLOCK_EVENT_RETENTION_MS)
         }
@@ -113,7 +117,11 @@ class AppDatabaseTest {
 
             assertEquals(
                 listOf("www.example.com", "xn--bcher-kva.example"),
-                dao.all().first().map { it.domain }.sorted(),
+                dao
+                    .all()
+                    .first()
+                    .map { it.domain }
+                    .sorted(),
             )
 
             dao.remove("WWW.EXAMPLE.com.")
