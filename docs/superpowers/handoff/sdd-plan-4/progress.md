@@ -59,3 +59,23 @@ Task 4: complete (commits 1a384f6..ae21d1a, review clean after 1 round; minors d
 - CI c41d6b9 android: failed only on ktlint import order HomeViewModelTest.kt (the Important already fixed in fe00497) — confirms the review. Waiting fe00497.
 - CI fe00497: android, core, lists all green.
 Task 5: complete (commits ae21d1a..fe00497, review clean after 1 round; minor deferred: formats.md wrap).
+- Task 6: commit 54c8a7b pushed (DONE_WITH_CONCERNS: no local build; Room KSP abstract-class DAO, Room 2.8.5/KSP 2.3.15/Kotlin 2.5.0, DataStore file release in test; AllowedDomainDao abstract class; EgtKorinApplication; exportSchema=false → Plan 6; backup exclusion is Task 8). verification-metadata run 47663380012 dispatched. Review dispatched (opus).
+- Task 6 review: Needs fixes — Important 1: AppDatabaseTest.kt:27 unresolved ApplicationProvider + unused import. Minors: protected abstract DAO risk, settings flow completes after IOException, expression bodies, schema-export wording, NOTICE placement. Ruling: fix round 1 takes Important + Minors 2-5; Minor 1 only on evidence. Metadata run 47663380012 (on 54c8a7b) will likely fail at test compile → rerun on fix commit.
+- Task 6: fix commit ef86c89 pushed. Stale metadata run 47663380012 cancelled; new run 47663865981 on ef86c89. Scoped re-review dispatched (sonnet).
+- Task 6: fix round 1/5 (6 addressed, 0 open; commits 54c8a7b..ef86c89). Review clean; pending: verification-metadata 47663865981 + Android CI (first compile).
+- Metadata run 47663865981 failed only on ktlint chain-method-continuation (AppDatabaseTest:65,116); unit tests, KSP/Room, detekt, licensee passed. Controller mechanical fix committed (style commit); metadata re-dispatched.
+- Metadata run 47664596554 green; regenerated file = 512 added lines, 0 removed (Room/DataStore/KSP + build-time processor deps). Committed and pushed; Android CI running.
+- Task 7: BASE 81783d2, rulings appended (main-only signing env, ephemeral branch key, secret handling, required checks unchanged, cache restore-only).
+- User (2026-12-06): legal notice + liability disclaimer (open source, non-profit, no ads/donations, no external audit, AS IS) → spec v1 §10 item 7, separate 'Aviso legal / Condiciones de uso' doc, Plan 6.
+- Task 7: commit 6003c4f pushed (DONE_WITH_CONCERNS: metadata workflow now builds assemblePrueba; prueba env auto-created unrestricted on first main run → user restricts; versionCode=run number). Review dispatched (opus).
+- Task 7 review: Approved 0 C/I. Minors: alias masks log lines, auto-created env doc, zsh inline comments in copy block, heavier build check (accept, document), unquoted var. Ruling: after CI, one small round for minors 1,2,3,5 + doc line for 4 (user will follow these steps verbatim) — cost: small round. ⚠️ prueba on permission/E2E checks → Task 11.
+- CI 6003c4f android: gradle-deps warm-up failed resolving licensee plugin (transient, Maven); dependents failed for missing cache. Rerun failed jobs.
+- CI 81783d2: android green (build, unit tests, 3 emulators, reproducible), core green.
+Task 6: complete (commits 32d0766..81783d2 incl. controller style dfe7edd + metadata 81783d2; review clean after 1 round).
+- Metadata run on 6003c4f: identical file (prueba adds no artifacts). Task 7 minor round sent to implementer (1,2,3,4 doc line,5).
+- Task 8 brief + rulings ready; dispatch after Task 7 minor round commits (same worktree).
+- Task 7: fix round 1 (minors 1-5) commit 5e23acb pushed; controller spot-check (alias clave-prueba, env restriction steps, quoting) instead of re-review (docs-only minors). Pending: Android CI with prueba artifact.
+- Task 8: BASE 5e23acb, implementer dispatched (opus).
+- User (2026-12-06): will install/test the APK only when V1 is finished; don't push install steps before. Keystore/env 'prueba' steps: give them when V1 is ready.
+- User clarification: will NOT use the prueba APK; installs only the final finished version (release). Ruling: keep Task 7 variant (harmless without secrets: CI warns, branch builds still check R8/identity); do not ask the user to create the prueba key/env. Revisit in Plan 6 whether to keep or drop it.
+- CI 6003c4f (rerun): android all green incl. prueba APK + throwaway signing; artifact egtkorin-prueba-6003c4fb4ed0.apk 7.2 MB, 30 days; main signing job skipped (branch) as designed. Awaiting 5e23acb android to close Task 7.
