@@ -72,7 +72,7 @@ una tarea lee también la sección de la spec que cita.
 
 ---
 
-### Tarea 1: CI fiable frente a los 429 de Maven Central
+### Task 1: CI fiable frente a los 429 de Maven Central
 
 **Spec:** §2.6, §6.8 (primera tarea). Skill: `superpowers:systematic-debugging` primero.
 
@@ -106,7 +106,7 @@ una tarea lee también la sección de la spec que cita.
 
 ---
 
-### Tarea 2: Fuentes aprobadas en el flujo de listas
+### Task 2: Fuentes aprobadas en el flujo de listas
 
 **Spec:** §2.4, §6.9; pendientes «Fuentes de datos aprobadas para el Plan 4». Skills:
 `abogado-digital:propiedad-intelectual-ia` (fichas y NOTICE) y Doctor Rust para `korin-cli`.
@@ -152,7 +152,7 @@ una tarea lee también la sección de la spec que cita.
 
 ---
 
-### Tarea 3: Nombres estables de listas
+### Task 3: Nombres estables de listas
 
 **Spec:** §6.2 «Nombres estables». Skills: Doctor Rust (`seguridad-cripto-rust`).
 
@@ -177,7 +177,7 @@ una tarea lee también la sección de la spec que cita.
 
 ---
 
-### Tarea 4: Bucle del filtro en Rust (`korin-core::tunnel`)
+### Task 4: Bucle del filtro en Rust (`korin-core::tunnel`)
 
 **Spec:** §6.3, §6.4. Skills: Doctor Rust (`doctor-rust`, `async-concurrencia`, `unsafe-ffi`,
 `rendimiento`). Probado en el host (Linux) con un `socketpair` `SOCK_DGRAM` como túnel falso.
@@ -244,7 +244,7 @@ esa zona ⇒ `FilterStatus::Failed`, el hilo termina **sin** cerrar el proceso; 
 
 ---
 
-### Tarea 5: Puente JNI del filtro y endurecimiento de la interfaz
+### Task 5: Puente JNI del filtro y endurecimiento de la interfaz
 
 **Spec:** §6.2 (varias claves), §6.3, §6.4, §6.10 (RUST-M1, M3, M4, M7). Skills: Doctor Rust
 (`unsafe-ffi`, `rust-movil`).
@@ -287,7 +287,7 @@ propia que no deja `null` sin excepción; RUST-M4: longitud de cadenas comprobad
 
 ---
 
-### Tarea 6: Almacenamiento y ajustes
+### Task 6: Almacenamiento y ajustes
 
 **Spec:** §6.6. Skills: `ingeniero-movil-senior:desarrollo-movil-senior`, abogado digital
 (Room, DataStore, WorkManager, KSP/compilador de Room, navegación de Compose).
@@ -334,7 +334,7 @@ Base de datos y DataStore en almacenamiento interno, excluidos de copias (Tarea 
 
 ---
 
-### Tarea 7: Variante «prueba» de la APK
+### Task 7: Variante «prueba» de la APK
 
 **Spec:** §6.7. Skills: `seguridad-criptografia-movil`.
 
@@ -361,7 +361,7 @@ referencia `PRUEBA_*`.
 
 ---
 
-### Tarea 8: Actualizador de listas
+### Task 8: Actualizador de listas
 
 **Spec:** §6.2; CRY-003, CRY-004. Skills: `desarrollo-movil-senior`, `seguridad-criptografia-movil`.
 
@@ -417,7 +417,7 @@ descargar. `CLOCK_SKEW` cuando `generated_at` > ahora + 48 h.
 
 ---
 
-### Tarea 9: Servicio VPN, notificaciones y control del filtro
+### Task 9: Servicio VPN, notificaciones y control del filtro
 
 **Spec:** §6.3, §6.4, §6.5 (notificaciones), §6.6. Skills: `desarrollo-movil-senior`,
 `seguridad-criptografia-movil` (superficie de la VPN).
@@ -478,7 +478,7 @@ túnel).
 
 ---
 
-### Tarea 10: Interfaz (inicio, registro, excepciones, ajustes)
+### Task 10: Interfaz (inicio, registro, excepciones, ajustes)
 
 **Spec:** §6.5; Final M1. Skills: `desarrollo-movil-senior`; estilo Aurora del Plan 3.
 
@@ -512,7 +512,7 @@ y sin `privateDnsBypass`), «Hemos bloqueado una web peligrosa: <dominio>», «P
 
 ---
 
-### Tarea 11: Pruebas en dispositivo y comprobaciones de la APK
+### Task 11: Pruebas en dispositivo y comprobaciones de la APK
 
 **Spec:** §6.8; Final M4, M5, Final fix 2 Minor.
 
@@ -537,7 +537,7 @@ y sin `privateDnsBypass`), «Hemos bloqueado una web peligrosa: <dominio>», «P
 
 ---
 
-### Tarea 12: Revisión de seguridad del Plan 4
+### Task 12: Revisión de seguridad del Plan 4
 
 Igual que la Tarea 8 del Plan 3: auditorías de solo lectura en paralelo
 (`auditor-android-cripto:revisor-cripto` sobre actualizador, claves, firma de la variante y
