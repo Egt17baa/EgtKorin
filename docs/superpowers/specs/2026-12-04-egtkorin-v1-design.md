@@ -397,6 +397,32 @@ Presente en todo el proyecto. Entregables de la v1:
    difamatorias sobre apps de terceros).
 6. Permiso de acceso a todos los archivos y cuarentena: explicación al
    usuario y tratamiento de datos (todo local).
+7. **Aviso legal y exención de responsabilidad** (pedido por el usuario,
+   2026-12-06; lo redacta el abogado digital en el Plan 6). Sin auditoría
+   externa, así que hay que dejar claro:
+   - Proyecto de **código abierto (Apache-2.0)**, hecho por un particular
+     (seudónimo Egt17baa), **sin ánimo de lucro**: sin publicidad, sin
+     donaciones, sin pagos, sin venta de datos, sin auditoría externa.
+   - Se ofrece **«tal cual», sin garantías**: no garantiza detectar todo el
+     malware ni bloquear todo el phishing; puede dar falsos positivos o
+     negativos y bloquear dominios legítimos; el usuario puede desactivarla.
+   - **Limitación de responsabilidad** en la medida máxima que permita la ley
+     (base: cláusulas 7 y 8 de Apache-2.0).
+   - Dónde va: **no en la política de privacidad** (esa solo trata datos), sino
+     en un documento propio «Aviso legal / Condiciones de uso» enlazado desde
+     la app (pantalla «Acerca de/Legal», primer arranque) y el README, junto a
+     la política de privacidad.
+   - Límites que el texto debe respetar (España/UE): no se puede excluir la
+     responsabilidad por dolo (art. 1102 CC) ni, frente a consumidores, la
+     que la ley no permite limitar (TRLGDCU arts. 82-86); por eso la fórmula
+     es «en la medida máxima permitida por la ley», sin prometer exclusión
+     total. A favor del proyecto: al ser software libre suministrado fuera de
+     una actividad comercial, queda fuera de la nueva Directiva (UE)
+     2024/2853 de responsabilidad por productos defectuosos (art. 2.2) y del
+     Reglamento (UE) 2024/2847 (CRA); mantener ese carácter no comercial (sin
+     ingresos ligados al proyecto) es lo que conserva esas exclusiones.
+     Fechas de aplicación y transposición española: pendiente de verificar
+     al redactar.
 
 ## 11. Decidido por el usuario
 
