@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.filter
+
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.ListsStore
+import io.github.egt17baa.egtkorin.lists.OnListsChanged
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class ServiceLifecycleTest {
+    private val clock = TestClock()
+    private val native = FakeFilterNative()
+    private val host = FakeHost()
+    private val status = FilterStatus()
+    private val runner = FilterRunner(native, host, status, clock).also { it.claim() }
+    private var restarts = 0
+
+    @Test
+    fun `revoke_is_never_followed_by_a_restart - even while the settings write is still pending`() =
+        runBlocking {
+            val settings = GatedSettings()
+            runner.apply(inputs())
+            val end = FilterTeardown(runner, settings, status) { restarts++ }
+
+            // onRevoke, then onDestroy: both queued on the same serial dispatcher.
+            val revoke = launch { end.revoke() }
+            val destroy = launch { end.destroyed() }
+            destroy.join() // the write in revoke() is suspended: the stale settings still say enabled
+            settings.gate.complete(Unit)
+            revoke.join()
+
+            assertEquals(0, restarts)
+            assertEquals(FilterState.Off, status.state.value)
+            assertFalse(settings.state.value.filterEnabled)
+        }
+
+    @Test
+    fun `raced_start_restarts - a stop that raced with a start brings the service back`() =
+        runBlocking {
+            val settings = FakeSettings()
+            runner.apply(inputs())
+
+            FilterTeardown(runner, settings, status) { restarts++ }.destroyed()
+
+            assertEquals(1, restarts)
+        }
+
+    @Test
+    fun `no_restart_after_error_or_with_a_newer_instance`() =
+        runBlocking {
+            val settings = FakeSettings()
+            runner.apply(inputs())
+            val newer = FilterRunner(native, FakeHost(), status, clock)
+            newer.claim()
+
+            FilterTeardown(runner, settings, status) { restarts++ }.destroyed()
+            assertEquals(0, restarts) // the newer instance runs the filter
+
+            newer.fail("filter failed")
+            FilterTeardown(newer, settings, status) { restarts++ }.destroyed()
+            assertEquals(0, restarts) // after an error the user turns it on again
+        }
+
+    @Test
+    fun `lists_listener_registered_before_the_first_read - a switch during the read is not lost`() {
+        val gen1 = ActiveLists(1, mapOf("ads" to File("/data/lists/gen-1/ads.kfl")))
+        val gen2 = ActiveLists(2, mapOf("ads" to File("/data/lists/gen-2/ads.kfl")))
+        var listener: OnListsChanged? = null
+        val store =
+            object : ListsStore {
+                override fun active(): ActiveLists {
+                    listener?.onListsChanged(gen2) // the updater commits gen2 right after this read
+                    return gen1
+                }
+
+                override fun stageDir(): File = error("not used")
+
+                override fun commit(
+                    stage: File,
+                    generatedAtUnix: Long,
+                ): Unit = error("not used")
+
+                override fun installedGeneratedAtUnix(): Long? = null
+            }
+
+        val lists = watchLists(store) { listener = it }
+
+        assertEquals(gen2, lists.value)
+        listener?.onListsChanged(gen1)
+        assertEquals(gen1, lists.value)
+    }
+
+    @Test
+    fun `survive - an Error in a loop step is logged and contained, cancellation is not`() {
+        assertNull(survive("step") { throw StackOverflowError() })
+        assertEquals(7, survive("step") { 7 })
+        var cancelled = false
+        try {
+            survive("step") { throw CancellationException("stop") }
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+    }
+}

@@ -52,15 +52,14 @@ class PrivateDnsMonitor(
 
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
+            // No onLost(): losing the default network keeps the last values. Without a network no query
+            // leaves the phone anyway, and the next network's link properties replace them: one filter
+            // reload per network switch instead of two (one to the Quad9 stand-in, one to the new DNS).
             override fun onLinkPropertiesChanged(
                 network: Network,
                 linkProperties: LinkProperties,
             ) {
                 contained { mutable.value = read(linkProperties) }
-            }
-
-            override fun onLost(network: Network) {
-                contained { mutable.value = DefaultNetwork() }
             }
         }
 

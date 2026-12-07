@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -28,6 +29,7 @@ internal class FakeFilterNative : KorinNativeApi {
     val starts = mutableListOf<Pair<Int, String>>()
     val passthroughs = mutableListOf<Pair<Int, String>>()
     val updates = mutableListOf<Pair<Long, String>>()
+    var updateAttempts = 0
     val stops = mutableListOf<Long>()
     val status = mutableMapOf<Long, Int>()
     val polls = mutableListOf<Pair<Long, Int>>()
@@ -39,10 +41,11 @@ internal class FakeFilterNative : KorinNativeApi {
     var failUpdate = false
     var statusThrows = false
     var libraryMissing = false
+    var engineAvailable = true
     var events = """{"dropped":0,"events":[]}"""
     private var next = 1L
 
-    override fun isEngineAvailable() = true
+    override fun isEngineAvailable() = engineAvailable
 
     override fun nativeVerifyManifest(
         publicKeysHex: Array<String>,
@@ -86,6 +89,7 @@ internal class FakeFilterNative : KorinNativeApi {
         handle: Long,
         configJson: String,
     ) {
+        updateAttempts++
         if (failUpdate) throw KorinException("invalid list malware")
         updates += handle to configJson
         configs += configJson
@@ -178,6 +182,20 @@ internal class FakeSettings(
     override val settings: Flow<Settings> = state
 
     override suspend fun update(transform: (Settings) -> Settings) {
+        state.value = transform(state.value)
+    }
+}
+
+/** Settings whose writes wait for [gate]: a DataStore write that suspends, freeing the dispatcher. */
+internal class GatedSettings(
+    initial: Settings = Settings(filterEnabled = true),
+) : SettingsRepository {
+    val state = MutableStateFlow(initial)
+    val gate = CompletableDeferred<Unit>()
+    override val settings: Flow<Settings> = state
+
+    override suspend fun update(transform: (Settings) -> Settings) {
+        gate.await()
         state.value = transform(state.value)
     }
 }

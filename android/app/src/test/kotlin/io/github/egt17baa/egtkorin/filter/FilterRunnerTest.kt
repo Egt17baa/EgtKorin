@@ -15,7 +15,7 @@ class FilterRunnerTest {
     private val native = FakeFilterNative()
     private val host = FakeHost()
     private val status = FilterStatus()
-    private val runner = FilterRunner(native, host, status, clock)
+    private val runner = FilterRunner(native, host, status, clock).also { it.claim() }
 
     /** Starts the filter, then makes its thread fail [times] times (one tick each). */
     private fun failThread(times: Int) {
@@ -137,7 +137,7 @@ class FilterRunnerTest {
             val settings = FakeSettings()
             runner.apply(inputs())
 
-            revokeFilter(runner, settings)
+            FilterTeardown(runner, settings, status) { error("no restart after a revoke") }.revoke()
 
             assertEquals(listOf(1L), native.stops)
             assertEquals(1, host.closes)
@@ -221,17 +221,115 @@ class FilterRunnerTest {
     }
 
     @Test
-    fun `library_missing_closes_every_dup - no copy of the tunnel is left open, then the tunnel closes`() {
+    fun `library_missing_closes_every_dup - the dup is closed and the filter stops at once, no restarts`() {
         host.lockdown = true
         native.libraryMissing = true
         runner.apply(inputs())
 
         repeat(4) { runner.tick() }
 
-        // 4 filter starts and 1 pass-through attempt, each on its own dup, all closed here.
-        assertEquals(listOf(100, 101, 102, 103, 104), host.closedFds)
-        assertTrue(status.state.value is FilterState.Error)
+        assertEquals(listOf(100), host.closedFds) // the only dup handed out, never taken by the native side
+        assertTrue(native.passthroughs.isEmpty()) // a pass-through cannot work without the library either
+        assertEquals(FilterState.Error("engine unavailable"), status.state.value)
         assertEquals(1, host.closes)
+        assertEquals(1, host.errors)
+        assertEquals(1, host.shutdowns)
+    }
+
+    @Test
+    fun `engine_unavailable_goes_straight_to_error - no tunnel dup, no start, no restart, no pass-through`() {
+        host.lockdown = true
+        native.engineAvailable = false
+
+        assertFalse(runner.ensureEngine())
+        runner.apply(inputs())
+        repeat(4) { runner.tick() }
+
+        assertEquals(100, host.nextFd) // no descriptor was ever handed out
+        assertTrue(native.starts.isEmpty())
+        assertTrue(native.passthroughs.isEmpty())
+        assertEquals(FilterState.Error("engine unavailable"), status.state.value)
+        assertEquals(1, host.errors)
+        assertEquals(1, host.shutdowns)
+    }
+
+    @Test
+    fun `engine_available - ensureEngine lets the filter start`() {
+        assertTrue(runner.ensureEngine())
+        runner.apply(inputs())
+
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+    }
+
+    @Test
+    fun `stale_runner_keeps_out_of_the_status - an old instance stopping late does not report Off`() {
+        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = true)))
+        val newer = FilterRunner(native, FakeHost(), status, clock)
+        newer.claim()
+        newer.apply(inputs(network = DefaultNetwork(privateDnsStrict = true)))
+
+        runner.stop() // the old instance's teardown lands after the new one is Active
+        runner.revoke()
+
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+        assertTrue(status.privateDnsBypass.value)
+        assertFalse(status.isIdle())
+        newer.stop()
+        assertEquals(FilterState.Off, status.state.value)
+        assertTrue(status.isIdle())
+    }
+
+    @Test
+    fun `failed_thread_shows_starting - nothing filters until the restart`() {
+        runner.apply(inputs())
+        native.status[1L] = 2
+
+        runner.tick()
+
+        assertEquals(FilterState.Starting, status.state.value)
+        runner.tick()
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+    }
+
+    @Test
+    fun `failed_reload_is_retried_with_backoff - from the tick until the engine accepts it`() {
+        runner.apply(inputs())
+        native.failUpdate = true
+        val adsOnly = Settings(filterEnabled = true, categories = setOf(FilterCategory.ADS))
+
+        runner.apply(inputs(settings = adsOnly)) // attempt 1 fails
+        runner.tick() // too early
+        clock.now += 1_000
+        runner.tick() // attempt 2 fails
+        clock.now += 1_000
+        runner.tick() // too early: the wait doubled
+        clock.now += 1_000
+        runner.tick() // attempt 3 fails
+        assertEquals(3, native.updateAttempts)
+        assertEquals(FilterState.Active(emptySet()), status.state.value) // the old filter goes on
+
+        native.failUpdate = false
+        clock.now += 4_000
+        runner.tick()
+        runner.tick()
+
+        assertEquals(4, native.updateAttempts)
+        assertEquals(1, native.starts.size)
+        val missing = FilterCategory.entries.toSet() - FilterCategory.ADS
+        assertEquals(FilterState.Active(missing), status.state.value)
+    }
+
+    @Test
+    fun `fail_closes_with_error - an early failure of the service never leaves it in Starting`() {
+        runner.apply(inputs())
+
+        runner.fail("start failed")
+
+        assertEquals(FilterState.Error("start failed"), status.state.value)
+        assertEquals(listOf(1L), native.stops)
+        assertEquals(1, host.closes)
+        assertEquals(1, host.errors)
+        assertEquals(1, host.shutdowns)
     }
 
     @Test

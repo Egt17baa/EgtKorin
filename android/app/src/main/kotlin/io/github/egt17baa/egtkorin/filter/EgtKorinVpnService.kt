@@ -28,9 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.isActive
@@ -60,6 +58,7 @@ class EgtKorinVpnService :
     private val shuttingDown = AtomicBoolean(false)
     private var started = false // main thread only
     private lateinit var runner: FilterRunner
+    private lateinit var end: FilterTeardown
     private lateinit var notifications: FilterNotifications
     private lateinit var monitor: PrivateDnsMonitor
 
@@ -71,6 +70,7 @@ class EgtKorinVpnService :
         notifications = FilterNotifications(this)
         monitor = PrivateDnsMonitor(getSystemService(ConnectivityManager::class.java))
         runner = FilterRunner(graph.native, this, graph.filterStatus, System::currentTimeMillis)
+        end = FilterTeardown(runner, graph.settings, graph.filterStatus) { start(applicationContext) }
         contained("notification channels") { notifications.createChannels() }
     }
 
@@ -83,7 +83,7 @@ class EgtKorinVpnService :
         val fromSystem = intent?.action == VpnService.SERVICE_INTERFACE // «VPN siempre activa» started us
         if (!started) {
             started = true
-            graph.filterStatus.state.value = FilterState.Starting
+            runner.claim() // from now on an older instance's late teardown cannot overwrite the status
             scope.launch { run(fromSystem) }
         } else if (fromSystem) {
             scope.launch { graph.settings.update { it.copy(filterEnabled = true) } }
@@ -92,8 +92,9 @@ class EgtKorinVpnService :
     }
 
     override fun onRevoke() {
-        val r = runner
-        teardown.launch { revokeFilter(r, graph.settings) }
+        end.markRevoked() // before onDestroy queues its step: no restart after a revoke
+        val e = end
+        teardown.launch { e.revoke() }
         shutdown()
     }
 
@@ -103,32 +104,32 @@ class EgtKorinVpnService :
         if (ours != null && graph.listsListener === ours) graph.listsListener = null
         monitor.stop()
         closeTunnel() // at once; the native thread is stopped (and waited for) off the main thread
-        val r = runner
-        teardown.launch {
-            r.stop()
-            restartIfStillWanted()
-        }
+        val e = end
+        teardown.launch { e.destroyed() }
         super.onDestroy()
     }
 
-    /**
-     * A start that raced with a stop (the user turned the filter off and on again within a moment) can
-     * reach this instance after it began shutting down: start a fresh one if the filter is still wanted.
-     * Not after an error (the user must turn it on again) and not after a revoke (that turned it off).
-     */
-    private suspend fun restartIfStillWanted() {
-        val repository = graph.settings
-        val wanted = contained("settings") { repository.settings.first().filterEnabled } == true
-        if (wanted && graph.filterStatus.state.value == FilterState.Off) start(applicationContext)
+    /** Sets the filter up and follows its inputs; a failure on the way ends in Error, never in Starting. */
+    @Suppress("TooGenericExceptionCaught") // whatever breaks here, the tunnel must not stay up unserved
+    private suspend fun run(fromSystem: Boolean) {
+        try {
+            if (runner.ensureEngine()) runFilter(fromSystem)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            safeLog("vpn service: setup failed", e)
+            runner.fail("start failed")
+        }
     }
 
-    private suspend fun run(fromSystem: Boolean) {
+    private suspend fun runFilter(fromSystem: Boolean) {
         if (fromSystem) contained("enable") { graph.settings.update { it.copy(filterEnabled = true) } }
         contained("lists maintenance") { graph.startListsMaintenance() }
-        val lists = MutableStateFlow(contained("active lists") { graph.listsStore.active() })
-        val listener = OnListsChanged { lists.value = it }
-        listsListener = listener
-        graph.listsListener = listener
+        val lists =
+            watchLists(graph.listsStore) { listener ->
+                listsListener = listener
+                graph.listsListener = listener
+            }
         monitor.start()
         if (!scope.isActive) monitor.stop() // onDestroy ran meanwhile: do not leave the callback registered
         scope.launch { showStatus() }
@@ -165,9 +166,10 @@ class EgtKorinVpnService :
             contained("event pump") {
                 EventPump(graph.native, graph.db.blockEvents(), attribution, DangerAlertGate(), notifications)
             }
+        // survive(): even an Error in one step must not end the loop that notices a failed filter.
         while (scope.isActive) {
-            contained("tick") { runner.tick() }
-            pump?.pump(runner.filterHandle, System.currentTimeMillis())
+            survive("tick") { runner.tick() }
+            survive("event pump") { pump?.pump(runner.filterHandle, System.currentTimeMillis()) }
             delay(TICK_MS)
         }
     }
@@ -188,7 +190,7 @@ class EgtKorinVpnService :
 
     private fun neverBlock(): List<String> =
         contained("never-block list") {
-            val bytes = assets.open(NEVER_BLOCK_ASSET).use { readBounded(it, MAX_NEVER_BLOCK_BYTES) }
+            val bytes = assets.open(NEVER_BLOCK_ASSET).use { readBounded(it, EngineConfig.MAX_NEVER_BLOCK_BYTES) }
             EngineConfig.parseNeverBlock(bytes.toString(Charsets.UTF_8))
         }.orEmpty()
 
@@ -250,7 +252,7 @@ class EgtKorinVpnService :
     }
 
     override fun onPauseExpired() {
-        graph.filter.launch { resumeIfDue() }
+        graph.filter.launch { commands -> commands.resumeIfDue() }
     }
 
     override fun notifyFallback() {
@@ -287,7 +289,6 @@ class EgtKorinVpnService :
         private const val MAX_RETRY_MS = 60_000L
         private const val MAX_SHIFT = 6L
         private const val NEVER_BLOCK_ASSET = "never-block.txt"
-        private const val MAX_NEVER_BLOCK_BYTES = 64 * 1024
 
         /** Starts (or pokes) the service as a foreground service; false if Android refused. */
         @Suppress("TooGenericExceptionCaught")

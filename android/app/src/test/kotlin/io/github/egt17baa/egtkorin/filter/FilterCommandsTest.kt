@@ -37,7 +37,7 @@ class FilterCommandsTest {
     fun `allow_action_adds_domain_and_reloads - the notification action stores it and the filter reloads it`() =
         runBlocking {
             val native = FakeFilterNative()
-            val runner = FilterRunner(native, FakeHost(), FilterStatus(), clock)
+            val runner = FilterRunner(native, FakeHost(), FilterStatus(), clock).also { it.claim() }
             val inputs = inputsFrom(testLists("malware"), listOf("github.com"))
             val follow = launch { runner.follow(inputs) }
             until { native.starts.isNotEmpty() }
@@ -92,7 +92,7 @@ class FilterCommandsTest {
             assertEquals(FilterCategory.entries.toSet(), settings.state.value.categories)
 
             val native = FakeFilterNative()
-            val runner = FilterRunner(native, FakeHost(), FilterStatus(), clock)
+            val runner = FilterRunner(native, FakeHost(), FilterStatus(), clock).also { it.claim() }
             val inputs = inputsFrom(lists = null, neverBlock = emptyList())
             val follow = launch { runner.follow(inputs) }
             until { native.starts.isNotEmpty() }

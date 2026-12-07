@@ -29,8 +29,7 @@ class EngineConfigTest {
             setOf("upstream", "block_mode", "categories", "paused", "lists", "allow"),
             config.keys,
         )
-        val quad9 = listOf("9.9.9.9:53", "149.112.112.112:53", "[2620:fe::fe]:53", "[2620:fe::9]:53")
-        assertEquals(quad9, config["upstream"])
+        assertEquals(listOf("9.9.9.9:53", "149.112.112.112:53", "[2620:fe::fe]:53"), config["upstream"])
         assertEquals("zero", config["block_mode"])
         val categories = mapOf("ads" to false, "trackers" to false, "phishing" to true, "malware" to false)
         assertEquals(categories, config["categories"])
@@ -58,13 +57,14 @@ class EngineConfigTest {
     @Test
     fun `resolvers - Cloudflare, operator and the Quad9 stand-in while the operator has no DNS`() {
         val cloudflare = inputs(Settings(filterEnabled = true, upstream = Upstream.CLOUDFLARE))
-        assertEquals("1.1.1.1:53", EngineConfig.upstreams(cloudflare).first())
+        val fixed = listOf("1.1.1.1:53", "1.0.0.1:53", "[2606:4700:4700::1111]:53")
+        assertEquals(fixed, EngineConfig.upstreams(cloudflare))
 
         val five = List(5) { "192.0.2.${it + 1}:53" }
         val operator = Settings(filterEnabled = true, upstream = Upstream.OPERATOR)
         assertEquals(five.take(4), EngineConfig.upstreams(inputs(operator, network = DefaultNetwork(five))))
         assertEquals("9.9.9.9:53", EngineConfig.upstreams(inputs(operator)).first())
-        val quad9 = "[\"9.9.9.9:53\",\"149.112.112.112:53\",\"[2620:fe::fe]:53\",\"[2620:fe::9]:53\"]"
+        val quad9 = "[\"9.9.9.9:53\",\"149.112.112.112:53\",\"[2620:fe::fe]:53\"]"
         assertEquals(quad9, EngineConfig.upstreamJson(inputs()))
     }
 
@@ -76,6 +76,19 @@ class EngineConfigTest {
         val odd = ActiveLists(1, mapOf("ads" to File("/data/a\"b\\c\n.kfl")))
         val lists = parse(inputs(lists = odd))["lists"] as List<*>
         assertEquals("/data/a\"b\\c\n.kfl", (lists.single() as Map<*, *>)["path"])
+    }
+
+    @Test
+    fun `allow_byte_cap - long names never push the configuration past the engine's 1 MiB limit`() {
+        val label = "a".repeat(60)
+        val long = List(EngineConfig.MAX_ALLOW) { "$it.$label.$label.$label.example" } // about 200 bytes each
+        val config = EngineConfig.json(inputs(allowed = long), now)
+
+        assertTrue(config.toByteArray().size <= 1024 * 1024)
+        val allow = EngineConfig.allow(inputs(allowed = long))
+        assertTrue(allow.size < EngineConfig.MAX_ALLOW)
+        assertEquals("github.com", allow.first()) // never-block always comes first
+        assertEquals(long.take(allow.size - 1), allow.drop(1))
     }
 
     @Test
@@ -98,6 +111,13 @@ class EngineConfigTest {
 
         assertTrue(names.size >= 10)
         assertTrue("connectivitycheck.gstatic.com" in names)
+    }
+
+    @Test
+    fun `never_block_asset_fits_the_read_limit - a larger file would be dropped on the device`() {
+        val file = File("../../data/never-block.txt")
+
+        assertTrue(file.length() <= EngineConfig.MAX_NEVER_BLOCK_BYTES)
     }
 
     @Test

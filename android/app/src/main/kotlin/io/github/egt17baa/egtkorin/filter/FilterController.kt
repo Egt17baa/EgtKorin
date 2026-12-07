@@ -89,8 +89,8 @@ class FilterController(
 
     /** Turns the filter on (and clears any pause), then starts the VPN service. */
     fun start() {
-        launch {
-            enable()
+        launch { commands ->
+            commands.enable()
             val started = EgtKorinVpnService.start(app)
             if (!started) graph.filterStatus.state.value = FilterState.Error("service not started")
         }
@@ -98,8 +98,8 @@ class FilterController(
 
     /** Turns the filter off; the running service sees it and closes the tunnel. */
     fun stop() {
-        launch {
-            disable()
+        launch { commands ->
+            commands.disable()
             // No service left to report Off after an error: clear the error here.
             if (graph.filterStatus.state.value is FilterState.Error) graph.filterStatus.state.value = FilterState.Off
         }
@@ -110,18 +110,18 @@ class FilterController(
      * until resumed.
      */
     fun pause(untilMs: Long) {
-        launch { pause(untilMs) }
+        launch { commands -> commands.pause(untilMs) }
     }
 
     fun resume() {
-        launch { resume() }
+        launch { commands -> commands.resume() }
     }
 
     fun setCategory(
         c: FilterCategory,
         enabled: Boolean,
     ) {
-        launch { setCategory(c, enabled) }
+        launch { commands -> commands.setCategory(c, enabled) }
     }
 
     /** Adds an exception; the running filter reloads it in place. An invalid domain is ignored. */
@@ -129,6 +129,10 @@ class FilterController(
         withContext(Dispatchers.IO) { commands.allow(domain) }
     }
 
-    /** Runs [block] in the background; failures are logged, never thrown. */
-    internal fun launch(block: suspend FilterCommands.() -> Unit): Job = scope.launch { commands.block() }
+    /**
+     * Runs [block] with the commands in the background; failures are logged, never thrown. The commands
+     * come as a parameter, not a receiver, so a call inside [block] can never resolve to this class's
+     * methods of the same name (which would launch again, without end).
+     */
+    internal fun launch(block: suspend (FilterCommands) -> Unit): Job = scope.launch { block(commands) }
 }

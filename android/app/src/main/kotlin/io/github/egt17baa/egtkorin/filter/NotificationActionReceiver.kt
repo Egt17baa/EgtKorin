@@ -25,9 +25,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val app = context.applicationContext as? EgtKorinApplication ?: return
         val pending = goAsync()
         try {
-            app.graph.filter.launch {
+            app.graph.filter.launch { commands ->
                 try {
-                    if (handleAction(action, duration, domain, this)) FilterNotifications(app).cancel(notificationId)
+                    val dismiss = handleAction(action, duration, domain, commands)
+                    if (dismiss) FilterNotifications(app).cancel(notificationId)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

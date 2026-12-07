@@ -42,7 +42,7 @@
     <string name="notif_channel_alerts">Avisos de peligro</string>
     <string name="filter_starting">Iniciando el filtro DNS…</string>
     <string name="filter_active">Filtro DNS activo</string>
-    <string name="filter_active_partial">Filtro DNS activo; algunas categorías están desactivadas</string>
+    <string name="filter_active_partial">Filtro DNS activo; algunas categorías están desactivadas o aún no están disponibles</string>
     <string name="filter_paused_until">Filtro en pausa hasta las %1$s</string>
     <string name="filter_paused_indefinitely">Filtro en pausa hasta que lo reanudes</string>
     <string name="filter_fallback">La protección está detenida por un error; tienes internet sin filtrar</string>

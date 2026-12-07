@@ -22,12 +22,21 @@ fun interface UidLookup {
     ): Int?
 }
 
-/** Best-effort attribution of an event to an app: never on Android 8–9 ([sdkInt] < 29, «app desconocida»). */
+/**
+ * Best-effort attribution of an event to an app: never on Android 8–9 ([sdkInt] < 29, «app desconocida»).
+ * Labels are cached per UID (at most [MAX_LABELS], least recently used dropped first): a burst of events
+ * from one app costs one package lookup, not one per event. The owner UID itself is looked up per query.
+ */
 class Attribution(
     private val sdkInt: Int,
     private val lookup: UidLookup,
     private val label: (Int) -> String?,
 ) {
+    private val labels =
+        object : LinkedHashMap<Int, String?>(MAX_LABELS, LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String?>?) = size > MAX_LABELS
+        }
+
     /** UID and label of the app behind the query from [src] to [dst]; (null, null) when unknown. */
     fun of(
         src: String,
@@ -37,11 +46,18 @@ class Attribution(
         val from = parseEndpoint(src)
         val to = parseEndpoint(dst)
         val uid = if (from != null && to != null) lookup.ownerUid(from, to) else null
-        return uid to uid?.let(label)
+        return uid to uid?.let(::labelOf)
+    }
+
+    private fun labelOf(uid: Int): String? {
+        if (labels.containsKey(uid)) return labels[uid]
+        return label(uid).also { labels[uid] = it }
     }
 
     private companion object {
         const val API_29 = 29
+        const val MAX_LABELS = 64
+        const val LOAD_FACTOR = 0.75f
     }
 }
 

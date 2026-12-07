@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.os.Build
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.settings.FilterCategory
@@ -106,7 +107,9 @@ class FilterNotifications(
         val kind = if (category == FilterCategory.PHISHING) R.string.danger_phishing else R.string.danger_malware
         val what = ctx.getString(kind, domain)
         val text = appLabel?.let { ctx.getString(R.string.danger_from_app, what, it) } ?: what
-        val allow = action(R.string.action_allow_domain, NotificationActionReceiver.allow(ctx, domain, id))
+        // Allowing a dangerous domain needs the phone unlocked (Android 12+), even from the lock screen.
+        val allowIntent = NotificationActionReceiver.allow(ctx, domain, id)
+        val allow = action(R.string.action_allow_domain, allowIntent, authenticationRequired = true)
         val n =
             alertBuilder(text)
                 .setContentTitle(ctx.getString(R.string.danger_title))
@@ -168,10 +171,15 @@ class FilterNotifications(
     private fun action(
         title: Int,
         intent: PendingIntent,
-    ): Notification.Action =
-        Notification.Action
-            .Builder(Icon.createWithResource(ctx, R.drawable.ic_notification), ctx.getString(title), intent)
-            .build()
+        authenticationRequired: Boolean = false,
+    ): Notification.Action {
+        val icon = Icon.createWithResource(ctx, R.drawable.ic_notification)
+        val builder = Notification.Action.Builder(icon, ctx.getString(title), intent)
+        if (authenticationRequired && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAuthenticationRequired(true)
+        }
+        return builder.build()
+    }
 
     private fun openApp(): PendingIntent =
         PendingIntent.getActivity(

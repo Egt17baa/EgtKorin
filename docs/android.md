@@ -232,7 +232,17 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
 - **Hilos**: los métodos del ciclo de vida solo encolan trabajo. Toda llamada JNI, Room y DataStore del servicio
   va por un único despachador serie (`Dispatchers.IO.limitedParallelism(1)`), así que el hilo principal nunca se
   bloquea y `FilterRunner` nunca se usa desde dos hilos. Cada callback (red, receptores, acciones, alarma,
-  recarga de listas, bombeo de eventos) captura y registra sus excepciones (la cancelación se propaga).
+  recarga de listas, bombeo de eventos) captura y registra sus excepciones (la cancelación se propaga); el bucle
+  de 1 s (tic y bombeo) captura incluso un `Error` (`survive`), porque es el que detecta un hilo caído. Si la
+  preparación del servicio falla antes de seguir las entradas (base de datos, listas...), el estado pasa a
+  `Error` y el servicio se para: nunca se queda en `Starting`.
+- **Estado compartido** (`FilterStatus`): dos instancias del servicio pueden solaparse un momento (apagar y
+  encender rápido). Cada una reclama el estado en `onStartCommand` y solo la última que lo reclamó puede
+  escribirlo; la parada tardía de una instancia vieja no lo pone en `Off` mientras la nueva filtra.
+- **Biblioteca nativa**: lo primero de cada arranque es `isEngineAvailable()` (carga `libkorin_jni.so` si hace
+  falta; el filtro no depende de que otro componente la haya cargado). Si no se puede cargar, o un arranque
+  lanza `LinkageError`, el estado pasa directamente a `Error("engine unavailable")`: se cierra el túnel (y el
+  `dup` que Rust no llegó a tomar), sin reintentos ni paso directo de reserva, que tampoco funcionarían.
 - **Descriptor**: el servicio guarda el `ParcelFileDescriptor` y pasa a Rust `pfd.dup().detachFd()` (Rust lo
   cierra). `closeTunnel()` es idempotente (`AtomicReference.getAndSet(null)`): el `ParcelFileDescriptor` se cierra
   una sola vez, en `onDestroy` al momento; la parada del hilo Rust (que espera a que termine) va al despachador
@@ -242,15 +252,21 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   sin VPN» (`isLockdownEnabled`, Android 10+) arranca el paso directo de reserva (`nativePassthroughStart` sobre
   un `dup` nuevo, estado `Fallback`, aviso «La protección está detenida por un error; tienes internet sin
   filtrar»); sin él cierra el túnel (estado `Error`, aviso «La protección se ha detenido por un error») y para
-  el servicio. Una recarga que falla (`nativeFilterUpdate` lanza) deja el filtro con el motor anterior: ni se
-  para ni se cierra el túnel. Una configuración idéntica a la aplicada no se recarga.
+  el servicio. Mientras se espera el reinicio el estado es `Starting` (no se filtra nada). Una recarga que falla
+  (`nativeFilterUpdate` lanza) deja el filtro con el motor anterior: ni se para ni se cierra el túnel, y el tic
+  la reintenta con espera creciente (1 s, 2 s, 4 s... hasta 60 s) hasta que el motor la acepta. Una
+  configuración idéntica a la aplicada no se recarga.
 - **Entradas del motor** (`EngineConfig`): ajustes (categorías, pausa, resolvedor), excepciones de Room ∪
   `never-block.txt` (copiado de `data/never-block.txt` a los assets por la tarea `copyNeverBlock`; como mucho
-  10 000), las listas activas (`OnListsChanged` recarga en caliente) y la red por defecto. Resolvedores: Quad9
-  (`9.9.9.9`, `149.112.112.112`, `[2620:fe::fe]`, `[2620:fe::9]`), Cloudflare (`1.1.1.1`, `1.0.0.1`,
-  `[2606:4700:4700::1111]`, `[2606:4700:4700::1001]`) u «Operador»: los 4 primeros DNS de la red por defecto
-  (sin direcciones del túnel, de bucle local ni de enlace local), actualizados en cada cambio de red; mientras
-  la red no tiene ninguno se usa Quad9.
+  64 KiB, comprobado por una prueba; `allow` lleva como mucho 10 000 nombres y 768 KiB, para que la configuración
+  nunca pase el límite de 1 MiB del motor), las listas activas (`OnListsChanged`, registrado antes de leer la
+  generación activa, recarga en caliente) y la red por defecto. Resolvedores (valores fijos, exactamente estos):
+  Quad9 (`9.9.9.9`, `149.112.112.112`, `[2620:fe::fe]`), Cloudflare (`1.1.1.1`, `1.0.0.1`,
+  `[2606:4700:4700::1111]`) u «Operador»: los 4 primeros DNS de la red por defecto (sin direcciones del túnel,
+  de bucle local ni de enlace local), actualizados en cada cambio de red; mientras la red no tiene ninguno (por
+  ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, en silencio (la interfaz de la tarea 10 debe
+  mostrarlo). Perder la red por defecto conserva los valores anteriores: sin red no sale ninguna consulta, y la
+  red siguiente los sustituye con una sola recarga.
 - **Pausa**: `paused: true` sin cerrar el túnel; alarma inexacta (`setAndAllowWhileIdle`, sin permiso de alarmas
   exactas) a `NotificationActionReceiver`, y el tic de 1 s reanuda en cuanto vence si el móvil está despierto.
 - **DNS privado estricto** (`PrivateDnsMonitor`, Android 9+): `isPrivateDnsActive` con nombre de servidor en la
@@ -258,18 +274,22 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   a los servidores del túnel.
 - **Eventos** (`EventPump`): cada segundo, hasta 1024 eventos por llamada, una inserción por lote en Room,
   atribución con `getConnectionOwnerUid(IPPROTO_UDP, origen, destino)` en Android 10+ («app desconocida» antes;
-  la etiqueta de la app solo si el sistema deja ver el paquete) y borrado de eventos de más de 7 días una vez al
-  día.
+  la etiqueta de la app solo si el sistema deja ver el paquete; las etiquetas se guardan por UID, como mucho 64)
+  y borrado de eventos de más de 7 días una vez al día. La consulta del dueño se hace hasta ≈ 1 s después de la
+  pregunta DNS, cuando el socket UDP puede estar ya cerrado: la atribución puede fallar a menudo (se comprueba en
+  el E2E de la tarea 11).
 - **Notificaciones** (`FilterNotifications`): canal `filter_status` (prioridad baja; «Pausar 15 min», «Pausar
   1 h», «Hasta reactivar» y «Reanudar») y canal `filter_alerts` (prioridad alta): avisos de peligro solo para
   phishing y malware, como mucho uno por dominio cada 10 minutos (como mucho 256 dominios recordados), con
-  «Permitir este dominio». Todas las acciones son `PendingIntent` explícitos e inmutables hacia un receptor no
+  «Permitir este dominio», que en Android 12+ exige desbloquear el móvil (`setAuthenticationRequired`), también
+  desde la pantalla de bloqueo. Todas las acciones son `PendingIntent` explícitos e inmutables hacia un receptor no
   exportado. Sin el permiso `POST_NOTIFICATIONS` (Android 13+) no se muestran; pedirlo en contexto es de la
   interfaz.
 - **Arranque**: `BootReceiver` (`BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`, para que una actualización de la APK
   no deje el filtro apagado) reactiva el servicio solo si el filtro estaba activo y la app conserva el permiso de
   VPN. Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
-  filtro como activo. `onRevoke` (otra VPN o el usuario) ⇒ `Off` y `filterEnabled = false`.
+  filtro como activo. `onRevoke` (otra VPN o el usuario) ⇒ `Off` y `filterEnabled = false`, y la instancia no
+  se vuelve a arrancar aunque la escritura de los ajustes aún no haya terminado (`FilterTeardown`).
 - Permisos que añade: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS` y
   `RECEIVE_BOOT_COMPLETED`; el servicio exige `BIND_VPN_SERVICE` (solo el sistema puede enlazarlo).
   `ManifestTest` falla si aparece cualquier otro permiso.

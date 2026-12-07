@@ -42,7 +42,7 @@
     <string name="notif_channel_alerts">Danger alerts</string>
     <string name="filter_starting">Starting the DNS filter…</string>
     <string name="filter_active">DNS filter on</string>
-    <string name="filter_active_partial">DNS filter on; some categories are off</string>
+    <string name="filter_active_partial">DNS filter on; some categories are off or not available yet</string>
     <string name="filter_paused_until">Filter paused until %1$s</string>
     <string name="filter_paused_indefinitely">Filter paused until you resume it</string>
     <string name="filter_fallback">Protection is stopped because of an error; you have unfiltered internet</string>

@@ -17,6 +17,7 @@ class EventPumpTest {
     private val alerts = mutableListOf<Triple<String, FilterCategory, String?>>()
     private val lookups = mutableListOf<Pair<InetSocketAddress, InetSocketAddress>>()
     private var notifierThrows = false
+    private var labelCalls = 0
 
     private fun pump(sdkInt: Int = 35): EventPump {
         val lookup =
@@ -24,7 +25,11 @@ class EventPumpTest {
                 lookups += src to dst
                 10_123
             }
-        val attribution = Attribution(sdkInt, lookup) { uid -> "app$uid" }
+        val attribution =
+            Attribution(sdkInt, lookup) { uid ->
+                labelCalls++
+                "app$uid"
+            }
         val notifier =
             DangerNotifier { domain, category, label ->
                 if (notifierThrows) error("notification bug")
@@ -65,6 +70,26 @@ class EventPumpTest {
             assertEquals(1, lookups.size) // never asked below API 29
             assertEquals(InetSocketAddress("10.111.222.2", 40000), lookups.single().first)
             assertEquals(InetSocketAddress("10.111.222.1", 53), lookups.single().second)
+        }
+
+    @Test
+    fun `labels_cached_per_uid - one package lookup per app, not one per event`() =
+        runBlocking {
+            val pump = pump()
+            native.events = eventsJson(eventJson("a.example", "ads"), eventJson("b.example", "ads"))
+            pump.pump(1, clock.now)
+            native.events = eventsJson(eventJson("c.example", "trackers"))
+            pump.pump(1, clock.now)
+
+            assertEquals(1, labelCalls)
+            assertEquals(3, lookups.size) // the owner of each query is still looked up
+            assertEquals(
+                listOf("app10123"),
+                dao.inserted
+                    .flatten()
+                    .map { it.appLabel }
+                    .distinct(),
+            )
         }
 
     @Test

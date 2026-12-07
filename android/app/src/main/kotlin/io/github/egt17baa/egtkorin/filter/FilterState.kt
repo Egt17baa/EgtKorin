@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.settings.FilterCategory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** What the DNS filter is doing right now (spec Plan 4 §6.3, §6.4). */
@@ -29,12 +30,51 @@ sealed interface FilterState {
     ) : FilterState
 }
 
-/** The process's filter status, written by the VPN service and read by the UI ([FilterController]). */
+/**
+ * The process's filter status, written by the VPN service and read by the UI ([FilterController]).
+ * Several service instances can overlap for a moment (a quick off and on, a stop followed by a start):
+ * only the instance that [claim]ed the status last may write it, so a late teardown of an old instance
+ * never reports Off while the new one filters.
+ */
 class FilterStatus {
     val state = MutableStateFlow<FilterState>(FilterState.Off)
 
     /** Strict private DNS is on: Android sends DNS over TLS to that server and the filter sees nothing. */
     val privateDnsBypass = MutableStateFlow(false)
+
+    private val lock = Any()
+    private var owner: Any? = null
+
+    /** [token] (one per service instance) becomes the only writer, starting from [initial]. */
+    fun claim(
+        token: Any,
+        initial: FilterState,
+    ) = synchronized(lock) {
+        owner = token
+        state.value = initial
+    }
+
+    /** Writes [newState] and/or [bypass] if [token] still owns the status; false (nothing written) if not. */
+    fun publish(
+        token: Any,
+        newState: FilterState? = null,
+        bypass: Boolean? = null,
+    ): Boolean =
+        synchronized(lock) {
+            if (owner !== token) return false
+            if (newState != null) state.value = newState
+            if (bypass != null) privateDnsBypass.value = bypass
+            true
+        }
+
+    /** [token] stops writing; a newer owner keeps the status. */
+    fun release(token: Any) =
+        synchronized(lock) {
+            if (owner === token) owner = null
+        }
+
+    /** No instance owns the status and it reads Off: nothing runs and nothing failed. */
+    fun isIdle(): Boolean = synchronized(lock) { owner == null && state.value == FilterState.Off }
 }
 
 /** Logs a warning; never throws (`android.util.Log` is a throwing stub in plain JVM unit tests). */
@@ -48,3 +88,22 @@ internal fun safeLog(
         // Nothing else to do: logging must never be the thing that fails.
     }
 }
+
+/**
+ * Runs one step of a long-lived loop: whatever it throws, an [Error] too (out of memory, stack
+ * overflow), is logged and yields null, so the loop that restarts a failed filter never dies.
+ * Cancellation still propagates.
+ */
+@Suppress("TooGenericExceptionCaught")
+internal inline fun <T> survive(
+    what: String,
+    block: () -> T,
+): T? =
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        safeLog("$what failed", e)
+        null
+    }

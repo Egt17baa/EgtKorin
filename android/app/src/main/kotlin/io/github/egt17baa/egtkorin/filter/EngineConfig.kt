@@ -27,11 +27,21 @@ data class FilterInputs(
 object EngineConfig {
     /** The engine's limit for `allow`. */
     const val MAX_ALLOW = 10_000
+
+    /**
+     * Bytes the `allow` array may take in the configuration. The engine refuses a `configJson` over
+     * 1 MiB; the rest of it (resolvers, four list paths of at most 4096 bytes) stays far below the
+     * remaining 256 KiB, so a long allowlist can never make every start fail.
+     */
+    const val MAX_ALLOW_BYTES = 768 * 1024
+
+    /** The largest `never-block.txt` the service reads; the repository file is tested against it. */
+    const val MAX_NEVER_BLOCK_BYTES = 64 * 1024
     private const val MAX_UPSTREAMS = 4
 
-    private val QUAD9 = listOf("9.9.9.9:53", "149.112.112.112:53", "[2620:fe::fe]:53", "[2620:fe::9]:53")
-    private val CLOUDFLARE =
-        listOf("1.1.1.1:53", "1.0.0.1:53", "[2606:4700:4700::1111]:53", "[2606:4700:4700::1001]:53")
+    // The fixed resolver lists (spec Plan 4 §6.3; docs/android.md, "Filtro DNS"): exactly these.
+    private val QUAD9 = listOf("9.9.9.9:53", "149.112.112.112:53", "[2620:fe::fe]:53")
+    private val CLOUDFLARE = listOf("1.1.1.1:53", "1.0.0.1:53", "[2606:4700:4700::1111]:53")
 
     /** The engine's name for [c]: `ads`, `trackers`, `phishing` or `malware`. */
     fun kindOf(c: FilterCategory): String = c.name.lowercase(Locale.ROOT)
@@ -59,8 +69,20 @@ object EngineConfig {
             FilterCategory.entries.filter { it !in inputs.settings.categories || files[kindOf(it)] == null }.toSet()
         }
 
-    /** The `allow` array: never-block first, then the user's exceptions, without duplicates, capped. */
-    fun allow(inputs: FilterInputs): List<String> = (inputs.neverBlock + inputs.allowed).distinct().take(MAX_ALLOW)
+    /**
+     * The `allow` array: never-block first, then the user's exceptions, without duplicates, capped at
+     * [MAX_ALLOW] entries and [MAX_ALLOW_BYTES] bytes of JSON.
+     */
+    fun allow(inputs: FilterInputs): List<String> {
+        var bytes = 0
+        return (inputs.neverBlock + inputs.allowed)
+            .distinct()
+            .take(MAX_ALLOW)
+            .takeWhile { name ->
+                bytes += quote(name).toByteArray().size + 1 // the comma
+                bytes <= MAX_ALLOW_BYTES
+            }
+    }
 
     fun json(
         inputs: FilterInputs,
