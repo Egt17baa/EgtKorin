@@ -5,13 +5,11 @@
 
     <string name="shield_checking">Checking protection…</string>
     <string name="shield_partial">Partial protection</string>
-    <!-- Unreachable until Plans 4 and 5 activate the modules (see Shield.Protected). -->
+    <!-- Only while the DNS filter runs with phishing and malware on and no private DNS bypass (Shield.Protected). -->
     <string name="shield_protected">You are protected</string>
     <string name="shield_unavailable">Protection unavailable</string>
     <string name="shield_detail_checking">Verifying the engine and the threat lists.</string>
-    <string name="shield_detail_modules">Protection modules are not active yet.</string>
-    <string name="shield_detail_lists">The bundled threat lists could not be verified.</string>
-    <string name="shield_detail_protected">The engine, the lists and every module are active.</string>
+    <string name="shield_detail_protected">The DNS filter blocks phishing and malware.</string>
     <string name="shield_detail_unavailable">The security engine could not start on this device.</string>
     <string name="shield_description">Protection status: %1$s</string>
     <string name="engine_version">Engine %1$s</string>
@@ -25,8 +23,6 @@
     <string name="module_trackers">Trackers</string>
     <string name="module_status_not_active">Not active</string>
     <string name="module_status_active">Active</string>
-    <string name="module_count_placeholder">—</string>
-    <string name="module_count_none">No data yet</string>
     <string name="module_description">%1$s: %2$s</string>
 
     <string name="tab_home">Home</string>
@@ -54,7 +50,78 @@
     <string name="action_resume">Resume</string>
     <string name="action_allow_domain">Allow this domain</string>
     <string name="danger_title">Dangerous site blocked</string>
-    <string name="danger_phishing">Blocked a phishing site: %1$s</string>
-    <string name="danger_malware">Blocked a malware site: %1$s</string>
+    <string name="danger_phishing">We blocked a dangerous site: %1$s (phishing)</string>
+    <string name="danger_malware">We blocked a dangerous site: %1$s (malware)</string>
     <string name="danger_from_app">%1$s (app: %2$s)</string>
+
+    <!-- Protection controls, block log, exceptions and settings (Plan 4 task 10). -->
+    <string name="shield_off">Protection is off</string>
+    <string name="shield_detail_off">Turn on the switch to block dangerous sites.</string>
+    <string name="shield_starting">Turning protection on…</string>
+    <string name="shield_detail_starting">Starting the DNS filter.</string>
+    <string name="shield_detail_disabled">Switched off by you: %1$s</string>
+    <string name="shield_detail_not_ready">Not available yet (the lists are being prepared): %1$s</string>
+    <string name="shield_private_dns">Private DNS is on</string>
+    <string name="shield_detail_private_dns">Android sends DNS to another server and the filter cannot see it. Set private DNS to Off or Automatic in the network settings.</string>
+    <string name="shield_paused">Protection paused</string>
+    <string name="shield_detail_retry">Turn protection off and on again to retry.</string>
+    <string name="engine_not_available">The protection engine is not available on this device</string>
+    <string name="operator_fallback">Your carrier offers no usable DNS; using Quad9</string>
+    <string name="protection_switch">Protection</string>
+    <string name="vpn_denied">Without the VPN permission, protection cannot be turned on.</string>
+    <string name="alerts_hidden">Danger alerts are hidden because notifications are not allowed.</string>
+    <string name="action_allow_notifications">Allow notifications</string>
+    <string name="lists_date">Lists from %1$s</string>
+    <string name="lists_stale">The lists are more than 7 days old. They update by themselves when online; you can also update them in Settings.</string>
+    <string name="lists_not_installed">The lists are still being prepared.</string>
+    <string name="state_failed">The protection status could not be read.</string>
+    <string name="module_status_not_ready">Not available yet</string>
+    <string name="module_malware_sites">Malware sites</string>
+    <string name="open_settings">Settings</string>
+    <string name="open_log">Block log</string>
+    <string name="open_allow_list">Exceptions</string>
+    <string name="navigate_back">Back</string>
+    <string name="log_empty">Nothing was blocked in the last 7 days.</string>
+    <string name="log_filter_all">All</string>
+    <string name="category_ads">Ads</string>
+    <string name="category_trackers">Trackers</string>
+    <string name="category_phishing">Phishing</string>
+    <string name="category_malware">Malware</string>
+    <string name="log_unknown_app">Unknown app</string>
+    <string name="log_item_meta">%1$s · %2$s · %3$s</string>
+    <string name="log_allowed">Allowed</string>
+    <string name="allow_domain_description">Allow this domain: %1$s</string>
+    <string name="load_failed">The data could not be read.</string>
+    <string name="allow_hint">Domains that are never blocked (nor their subdomains).</string>
+    <string name="allow_input">Domain</string>
+    <string name="action_add">Add</string>
+    <string name="action_remove">Remove</string>
+    <string name="remove_description">Remove %1$s</string>
+    <string name="allow_empty">There are no exceptions.</string>
+    <string name="msg_added">%1$s was added to the exceptions</string>
+    <string name="msg_removed">%1$s was removed from the exceptions</string>
+    <string name="msg_invalid">That is not a valid domain</string>
+    <string name="msg_full">The exception list is full; remove one before adding another.</string>
+    <string name="msg_failed">The change could not be saved.</string>
+    <string name="action_dismiss">Close</string>
+    <string name="settings_dns">Outgoing DNS</string>
+    <string name="upstream_quad9">Quad9</string>
+    <string name="upstream_cloudflare">Cloudflare</string>
+    <string name="upstream_operator">Carrier (your network’s DNS)</string>
+    <string name="settings_updates">List updates</string>
+    <string name="settings_wifi_only">Update only on Wi-Fi</string>
+    <string name="action_update_now">Update now</string>
+    <string name="update_requested">Update requested; it will run as soon as there is a connection.</string>
+    <string name="settings_last_update">Last update: %1$s — %2$s</string>
+    <string name="settings_no_update">No update has been tried since the app was opened.</string>
+    <string name="update_up_to_date">The lists were already up to date</string>
+    <string name="update_updated">Lists updated</string>
+    <string name="update_failed_network">Could not download (no connection or server error)</string>
+    <string name="update_failed_signature">The lists’ signature is not valid; the previous lists are kept</string>
+    <string name="update_failed_rollback">The published lists are older than the installed ones; the current lists are kept</string>
+    <string name="update_failed_clock">Check the phone’s date and time</string>
+    <string name="update_failed_file">A downloaded list is damaged; the previous lists are kept</string>
+    <string name="update_failed_too_large">A list is too large; the previous lists are kept</string>
+    <string name="update_failed_storage">The lists could not be saved on the phone</string>
+    <string name="settings_failed">The settings could not be read or saved.</string>
 </resources>

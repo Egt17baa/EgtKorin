@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.log
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
+import io.github.egt17baa.egtkorin.data.BlockEventEntity
+import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.ui.allow.AllowListPolicy
+import io.github.egt17baa.egtkorin.ui.allow.AllowMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** One blocked query on the log screen. */
+data class LogItem(
+    val id: Long,
+    val domain: String,
+    val category: FilterCategory,
+    /** Null when Android could not tell which app asked: shown as «App desconocida». */
+    val appLabel: String?,
+    val timeMs: Long,
+    /** The domain (or a parent of it) is already an exception. */
+    val allowed: Boolean,
+)
+
+data class LogState(
+    val items: List<LogItem> = emptyList(),
+    /** Only this category, or every one (null). */
+    val filter: FilterCategory? = null,
+    val loading: Boolean = true,
+    val failed: Boolean = false,
+    val message: AllowMessage? = null,
+) {
+    val visible: List<LogItem> get() = filter?.let { f -> items.filter { it.category == f } } ?: items
+}
+
+/**
+ * The block log (spec Plan 4 §6.5): the newest [MAX_ITEMS] events (the database keeps 7 days), a category filter
+ * and «Permitir este dominio». Collection and writes run on [dispatcher]; failures are logged and shown.
+ */
+class LogViewModel(
+    events: Flow<List<BlockEventEntity>>,
+    allowed: Flow<List<AllowedDomainEntity>>,
+    private val allow: suspend (String) -> Boolean,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val log: (String, Throwable?) -> Unit = ::safeLog,
+) : ViewModel() {
+    private val scope =
+        CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("block log failed", e) })
+    private val mutableState = MutableStateFlow(LogState())
+
+    @Volatile private var exceptions: List<String> = emptyList()
+    val state: StateFlow<LogState> = mutableState.asStateFlow()
+
+    init {
+        scope.launch {
+            combine(events, allowed) { e, a ->
+                val names = a.map { it.domain }
+                exceptions = names
+                val set = names.toHashSet()
+                e.map { item(it, covered(it.domain, set)) }
+            }.catch { e ->
+                log("block log unreadable", e)
+                mutableState.update { it.copy(loading = false, failed = true) }
+            }.collect { items ->
+                mutableState.update { it.copy(items = items, loading = false, failed = false) }
+            }
+        }
+    }
+
+    fun setFilter(category: FilterCategory?) = mutableState.update { it.copy(filter = category) }
+
+    fun allow(domain: String) {
+        if (!AllowListPolicy.canAdd(exceptions, domain)) {
+            mutableState.update { it.copy(message = AllowMessage.Full) }
+            return
+        }
+        scope.launch {
+            val message = tryAllow(domain)
+            mutableState.update { it.copy(message = message) }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Database work: any failure is a message, never a crash.
+    private suspend fun tryAllow(domain: String): AllowMessage =
+        try {
+            if (allow.invoke(domain)) AllowMessage.Added(domain) else AllowMessage.Invalid
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("allow from the log failed", e)
+            AllowMessage.Failed
+        }
+
+    fun dismissMessage() = mutableState.update { it.copy(message = null) }
+
+    fun close() = scope.cancel()
+
+    override fun onCleared() = close()
+
+    companion object {
+        /** At most this many events in memory (the newest), whatever the database holds. */
+        const val MAX_ITEMS = 500
+
+        private fun item(
+            e: BlockEventEntity,
+            allowed: Boolean,
+        ) = LogItem(e.id, e.domain, e.category, e.appLabel, e.timeMs, allowed)
+
+        /** An exception covers its subdomains too: true if [domain] or one of its parents is in [exceptions]. */
+        private fun covered(
+            domain: String,
+            exceptions: Set<String>,
+        ): Boolean {
+            var name = domain
+            while (true) {
+                if (name in exceptions) return true
+                val dot = name.indexOf('.')
+                if (dot < 0) return false
+                name = name.substring(dot + 1)
+            }
+        }
+
+        fun factory(
+            events: () -> Flow<List<BlockEventEntity>>,
+            allowed: () -> Flow<List<AllowedDomainEntity>>,
+            allow: suspend (String) -> Boolean,
+        ): ViewModelProvider.Factory = viewModelFactory { initializer { LogViewModel(events(), allowed(), allow) } }
+    }
+}
+
+/** What the log screen can ask for. */
+class LogActions(
+    val onFilter: (FilterCategory?) -> Unit = {},
+    val onAllow: (String) -> Unit = {},
+    val onDismissMessage: () -> Unit = {},
+    val onBack: () -> Unit = {},
+)

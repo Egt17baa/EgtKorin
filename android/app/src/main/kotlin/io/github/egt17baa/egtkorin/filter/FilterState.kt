@@ -5,6 +5,9 @@ import io.github.egt17baa.egtkorin.settings.FilterCategory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 
+/** The [FilterState.Error.reason] when the native engine cannot be loaded (nothing can filter on this device). */
+const val ENGINE_UNAVAILABLE_REASON = "engine unavailable"
+
 /** What the DNS filter is doing right now (spec Plan 4 §6.3, §6.4). */
 sealed interface FilterState {
     data object Off : FilterState
@@ -42,6 +45,12 @@ class FilterStatus {
     /** Strict private DNS is on: Android sends DNS over TLS to that server and the filter sees nothing. */
     val privateDnsBypass = MutableStateFlow(false)
 
+    /**
+     * «Operador» is chosen but the network offers no usable DNS server (none, or only link-local ones), so the
+     * filter forwards to the Quad9 stand-in. Read-only information for the UI; it changes nothing in the filter.
+     */
+    val operatorFallback = MutableStateFlow(false)
+
     private val lock = Any()
     private var owner: Any? = null
 
@@ -54,16 +63,18 @@ class FilterStatus {
         state.value = initial
     }
 
-    /** Writes [newState] and/or [bypass] if [token] still owns the status; false (nothing written) if not. */
+    /** Writes the non-null values if [token] still owns the status; false (nothing written) if not. */
     fun publish(
         token: Any,
         newState: FilterState? = null,
         bypass: Boolean? = null,
+        operatorStandIn: Boolean? = null,
     ): Boolean =
         synchronized(lock) {
             if (owner !== token) return false
             if (newState != null) state.value = newState
             if (bypass != null) privateDnsBypass.value = bypass
+            if (operatorStandIn != null) operatorFallback.value = operatorStandIn
             true
         }
 

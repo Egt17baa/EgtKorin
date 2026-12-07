@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.lists.UpdateResult
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import io.github.egt17baa.egtkorin.settings.Upstream
+import io.github.egt17baa.egtkorin.ui.ListsAge
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** What the settings screen needs from the list updater. */
+interface ListsStatus {
+    /** Time (ms) and outcome of the last update attempt in this process. */
+    val lastResult: StateFlow<Pair<Long, UpdateResult>?>
+
+    /** `generated_at` of the installed lists (seconds), null if none; reads a small file. */
+    fun installedGeneratedAtUnix(): Long?
+
+    /** Enqueues one update as soon as a network is connected (unique work, a pending one is kept). */
+    fun updateNow()
+}
+
+data class SettingsState(
+    val upstream: Upstream = Settings().upstream,
+    val updateOnlyUnmetered: Boolean = Settings().updateOnlyUnmetered,
+    val listsInstalledAtUnix: Long? = null,
+    val nowMs: Long = 0,
+    val lastUpdate: Pair<Long, UpdateResult>? = null,
+    /** «Operador» chosen, but the network has no usable DNS: Quad9 stands in. */
+    val operatorFallback: Boolean = false,
+    /** «Actualizar ahora» was accepted. */
+    val updateRequested: Boolean = false,
+    /** Something failed (logged); the screen shows a notice. */
+    val failed: Boolean = false,
+) {
+    val listsStale: Boolean get() = ListsAge.isStale(listsInstalledAtUnix, nowMs)
+}
+
+/**
+ * Settings (spec Plan 4 §6.5): resolver, update network, «Actualizar ahora», installed lists and last result. Reads
+ * and writes run on [dispatcher]; every failure is logged and shown, never thrown. [clock] is in milliseconds.
+ */
+class SettingsViewModel(
+    private val settings: SettingsRepository,
+    private val lists: ListsStatus,
+    operatorFallback: Flow<Boolean>,
+    private val clock: () -> Long,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val log: (String, Throwable?) -> Unit = ::safeLog,
+) : ViewModel() {
+    private val scope =
+        CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> fail("settings failed", e) })
+    private val mutableState = MutableStateFlow(SettingsState())
+    val state: StateFlow<SettingsState> = mutableState.asStateFlow()
+
+    init {
+        scope.launch {
+            combine(settings.settings, operatorFallback) { s, o ->
+                mutableState.update {
+                    it.copy(upstream = s.upstream, updateOnlyUnmetered = s.updateOnlyUnmetered, operatorFallback = o)
+                }
+            }.catch { fail("settings unreadable", it) }
+                .collect { }
+        }
+        scope.launch {
+            // The installed date changes only through an update run: read it again after each one.
+            lists.lastResult.collect { last ->
+                val installed = contained("lists date unreadable") { lists.installedGeneratedAtUnix() }
+                mutableState.update { it.copy(lastUpdate = last, listsInstalledAtUnix = installed, nowMs = clock()) }
+            }
+        }
+    }
+
+    fun setUpstream(u: Upstream) = write { it.copy(upstream = u) }
+
+    fun setUpdateOnlyUnmetered(only: Boolean) = write { it.copy(updateOnlyUnmetered = only) }
+
+    fun updateNow() {
+        scope.launch {
+            val done = contained("update request failed") { lists.updateNow() } != null
+            mutableState.update { it.copy(updateRequested = done) }
+        }
+    }
+
+    /** Forgets an earlier «Actualizar ahora» confirmation (the screen is shown afresh). */
+    fun clearRequest() = mutableState.update { it.copy(updateRequested = false) }
+
+    private fun write(transform: (Settings) -> Settings) {
+        scope.launch { contained("settings write failed") { settings.update(transform) } }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Framework and disk work: any failure is logged and shown.
+    private inline fun <T> contained(
+        what: String,
+        block: () -> T,
+    ): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            fail(what, e)
+            null
+        }
+
+    private fun fail(
+        what: String,
+        e: Throwable,
+    ) {
+        log(what, e)
+        mutableState.update { it.copy(failed = true) }
+    }
+
+    fun close() = scope.cancel()
+
+    override fun onCleared() = close()
+
+    companion object {
+        fun factory(
+            settings: () -> SettingsRepository,
+            lists: () -> ListsStatus,
+            operatorFallback: () -> Flow<Boolean>,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { SettingsViewModel(settings(), lists(), operatorFallback(), System::currentTimeMillis) }
+            }
+    }
+}
+
+/** What the settings screen can ask for. */
+class SettingsActions(
+    val onUpstream: (Upstream) -> Unit = {},
+    val onUpdateOnlyUnmetered: (Boolean) -> Unit = {},
+    val onUpdateNow: () -> Unit = {},
+    val onBack: () -> Unit = {},
+)

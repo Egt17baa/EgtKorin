@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class AppGraph(
     context: Context,
 ) {
-    private val appContext: Context = context.applicationContext
+    val appContext: Context = context.applicationContext
 
     /**
      * The process's only [NativeLoader]: the one [KorinNative] itself uses, since a native library is

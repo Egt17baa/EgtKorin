@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.home
+
+import io.github.egt17baa.egtkorin.filter.ENGINE_UNAVAILABLE_REASON
+import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.settings.FilterCategory.ADS
+import io.github.egt17baa.egtkorin.settings.FilterCategory.MALWARE
+import io.github.egt17baa.egtkorin.settings.FilterCategory.PHISHING
+import io.github.egt17baa.egtkorin.settings.FilterCategory.TRACKERS
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.DAY_MS
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HomeStateTest {
+    private val all = FilterCategory.entries.toSet()
+
+    private fun state(
+        filter: FilterState,
+        bypass: Boolean = false,
+        categories: Set<FilterCategory> = all,
+    ) = HomeState(
+        engine = EngineStatus.Ready("1"),
+        checking = false,
+        filter = filter,
+        privateDnsBypass = bypass,
+        settings = Settings(filterEnabled = true, categories = categories),
+    )
+
+    @Test
+    fun `shield_protected_only_when_dangerous_categories_on - ads and trackers do not matter`() {
+        assertEquals(Shield.Protected, state(FilterState.Active(emptySet())).shield)
+        val noAds = state(FilterState.Active(setOf(ADS, TRACKERS)), categories = setOf(PHISHING, MALWARE))
+        assertEquals(Shield.Protected, noAds.shield)
+
+        val notProtected =
+            listOf(
+                state(FilterState.Active(setOf(MALWARE))),
+                state(FilterState.Active(setOf(PHISHING))),
+                state(FilterState.Off),
+                state(FilterState.Starting),
+                state(FilterState.Paused(Settings.PAUSED_UNTIL_REENABLED)),
+                state(FilterState.Fallback),
+                state(FilterState.Error("x")),
+                state(FilterState.Active(emptySet())).copy(checking = true),
+                state(FilterState.Active(emptySet()), bypass = true),
+            )
+        notProtected.forEach { assertNotEquals(it.toString(), Shield.Protected, it.shield) }
+    }
+
+    @Test
+    fun `shield_warns_when_phishing_off - the user switched it off`() {
+        val s = state(FilterState.Active(setOf(PHISHING)), categories = all - PHISHING)
+
+        assertEquals(Shield.Partial(disabled = setOf(PHISHING), notReady = emptySet()), s.shield)
+    }
+
+    @Test
+    fun `lists not installed yet are not ready, not switched off`() {
+        val s = state(FilterState.Active(setOf(PHISHING, MALWARE, ADS)))
+
+        assertEquals(Shield.Partial(disabled = emptySet(), notReady = setOf(PHISHING, MALWARE)), s.shield)
+    }
+
+    @Test
+    fun `shield_shows_private_dns_warning - strict private DNS is never Protected`() {
+        assertEquals(Shield.PrivateDns, state(FilterState.Active(emptySet()), bypass = true).shield)
+    }
+
+    @Test
+    fun `filter states map to their shields`() {
+        assertEquals(Shield.Off, state(FilterState.Off).shield)
+        assertEquals(Shield.Starting, state(FilterState.Starting).shield)
+        assertEquals(Shield.Paused(42), state(FilterState.Paused(42)).shield)
+        assertEquals(Shield.Fallback, state(FilterState.Fallback).shield)
+        assertEquals(Shield.Error(engineUnavailable = false), state(FilterState.Error("vpn unavailable")).shield)
+        val engine = state(FilterState.Error(ENGINE_UNAVAILABLE_REASON))
+        assertEquals(Shield.Error(engineUnavailable = true), engine.shield)
+        assertEquals(Shield.Checking, state(FilterState.Off).copy(checking = true).shield)
+        val noEngine = state(FilterState.Off).copy(engine = EngineStatus.Unavailable)
+        assertEquals(Shield.Unavailable, noEngine.shield)
+    }
+
+    @Test
+    fun `modules follow the settings and the running filter`() {
+        val s = state(FilterState.Active(setOf(ADS, MALWARE)), categories = all - ADS)
+        val byCategory = s.modules.associateBy { it.kind.category }
+
+        assertEquals(ModuleKind.entries, s.modules.map { it.kind })
+        assertEquals(ModuleStatus.NotActive, byCategory.getValue(ADS).status)
+        assertFalse(byCategory.getValue(ADS).enabled)
+        assertEquals(ModuleStatus.NotReady, byCategory.getValue(MALWARE).status)
+        assertTrue(byCategory.getValue(MALWARE).enabled)
+        assertEquals(ModuleStatus.Active, byCategory.getValue(PHISHING).status)
+        assertTrue(state(FilterState.Off).modules.all { it.status == ModuleStatus.NotActive && it.enabled })
+    }
+
+    @Test
+    fun `lists_older_than_7_days_shows_warning - on the home state`() {
+        val now = 1_800_000_000_000L
+        val base = state(FilterState.Off).copy(nowMs = now)
+
+        assertTrue(base.copy(listsInstalledAtUnix = (now - 8 * DAY_MS) / 1000).listsStale)
+        assertFalse(base.copy(listsInstalledAtUnix = (now - 6 * DAY_MS) / 1000).listsStale)
+        assertFalse(base.copy(listsInstalledAtUnix = null).listsStale)
+    }
+}

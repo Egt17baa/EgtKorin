@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.allow
+
+import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
+import io.github.egt17baa.egtkorin.filter.EngineConfig
+import io.github.egt17baa.egtkorin.ui.FakeFilterControls
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AllowListViewModelTest {
+    private val controls = FakeFilterControls()
+    private val log = RecordingLog()
+    private val removed = mutableListOf<String>()
+
+    private fun TestScope.viewModel(remove: suspend (String) -> Unit = { removeFake(it) }) =
+        AllowListViewModel(controls.allowed, controls::allow, remove, StandardTestDispatcher(testScheduler), log)
+
+    private fun removeFake(domain: String) {
+        removed += domain
+        controls.allowed.value = controls.allowed.value.filter { it.domain != domain }
+    }
+
+    @Test
+    fun `adds a normalized domain`() =
+        runTest {
+            val vm = viewModel()
+            vm.add("  Example.COM. ")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("example.com"), vm.state.value.domains)
+            assertEquals(AllowMessage.Added("example.com"), vm.state.value.message)
+            vm.close()
+        }
+
+    @Test
+    fun `an invalid domain is refused before the database`() =
+        runTest {
+            val vm = viewModel()
+            vm.add("not a domain")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AllowMessage.Invalid, vm.state.value.message)
+            assertTrue(controls.calls.isEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun `allowlist_remove - the domain leaves the list`() =
+        runTest {
+            controls.allowed.value = listOf(AllowedDomainEntity("a.example", 1), AllowedDomainEntity("b.example", 2))
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.remove("a.example")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("a.example"), removed)
+            assertEquals(listOf("b.example"), vm.state.value.domains)
+            assertEquals(AllowMessage.Removed("a.example"), vm.state.value.message)
+            vm.close()
+        }
+
+    @Test
+    fun `a failing remove is logged and reported`() =
+        runTest {
+            controls.allowed.value = listOf(AllowedDomainEntity("a.example", 1))
+            val vm = viewModel(remove = { throw IllegalStateException("db") })
+            testScheduler.advanceUntilIdle()
+
+            vm.remove("a.example")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AllowMessage.Failed, vm.state.value.message)
+            assertTrue(log.entries.isNotEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun `the cap counts entries and bytes and keeps room for never-block`() {
+        val few = listOf("a.example", "b.example")
+        assertTrue(AllowListPolicy.canAdd(few, "c.example"))
+        assertTrue(AllowListPolicy.canAdd(few, "a.example")) // already there: nothing grows
+
+        val many = (0 until AllowListPolicy.MAX_ENTRIES).map { "d$it.example" }
+        assertFalse(AllowListPolicy.canAdd(many, "new.example"))
+
+        val long = "a".repeat(60) + "." + "b".repeat(60) + "." + "c".repeat(60) + ".example"
+        val heavy = (0 until 5_000).map { "$it$long" }
+        assertTrue(heavy.size < AllowListPolicy.MAX_ENTRIES)
+        assertFalse(AllowListPolicy.canAdd(heavy, "new.example"))
+        assertTrue(AllowListPolicy.MAX_ENTRIES < EngineConfig.MAX_ALLOW)
+        assertTrue(AllowListPolicy.MAX_BYTES < EngineConfig.MAX_ALLOW_BYTES)
+    }
+
+    @Test
+    fun `the never-block list fits in the room the cap keeps for it`() {
+        val names = EngineConfig.parseNeverBlock(File("../../data/never-block.txt").readText())
+
+        assertTrue(names.size <= EngineConfig.MAX_ALLOW - AllowListPolicy.MAX_ENTRIES)
+        assertTrue(AllowListPolicy.bytes(names) <= EngineConfig.MAX_ALLOW_BYTES - AllowListPolicy.MAX_BYTES)
+    }
+
+    @Test
+    fun `a full list refuses new domains with a message`() =
+        runTest {
+            controls.allowed.value =
+                (0 until AllowListPolicy.MAX_ENTRIES).map { AllowedDomainEntity("d$it.example", 1) }
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.add("new.example")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AllowMessage.Full, vm.state.value.message)
+            vm.close()
+        }
+}

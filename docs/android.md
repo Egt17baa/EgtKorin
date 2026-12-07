@@ -308,6 +308,35 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   `~/.m2`. Si una prueba pide otro nivel de SDK, añada su `android-all-instrumented` a `robolectricRuntime`
   (la versión exacta sale del error `offline` de Robolectric) y regenere los metadatos.
 
+### Pantallas del filtro (Plan 4, tarea 10)
+
+- **Navegación**: un navegador propio (`ui/Navigation.kt`: pila de `Route` guardada como texto con
+  `rememberSaveable` y `BackHandler`); navigation-compose no es dependencia y cuatro pantallas no lo justifican.
+  Inicio; «Red» lleva a Registro de bloqueos y Excepciones; «Avanzado» y la cabecera, a Ajustes; «Apps» sigue en
+  «Próximamente» (Plan 5).
+- **Escudo**: «Estás protegido» solo con el filtro `Active` sin phishing ni malware en `missing` y sin DNS privado
+  estricto. Si falta phishing o malware distingue «Desactivado por ti» (no está en los ajustes) de «Aún no
+  disponible» (está activado pero sin lista instalada). Anuncios y rastreadores no cambian el escudo. `Fallback`,
+  `Error` y `Error("engine unavailable")` usan los textos fijados por la spec; sin bucle de reintentos: basta con
+  apagar y encender.
+- **Interruptor**: primero el consentimiento de VPN (`VpnService.prepare` con la API ActivityResult; si se niega,
+  sigue apagado y lo dice), después se arranca el filtro y solo entonces, en Android 13+, se pide
+  `POST_NOTIFICATIONS` (nunca al abrir la app y nunca bloquea el filtro). Si falta el permiso, el escudo avisa de
+  que los avisos de peligro están ocultos, con un botón a los ajustes de notificaciones de la app.
+- **Tarjetas de módulo**: cada tarjeta es el interruptor de su categoría (Antivirus = webs de malware hasta que el
+  Plan 5 añada el análisis de apps; Antiphishing = phishing; Anuncios; Rastreadores).
+- **Registro**: los 500 bloqueos más recientes (la base de datos guarda 7 días), filtro por categoría, «App
+  desconocida» si Android no dijo qué app preguntó, y «Permitir este dominio».
+- **Excepciones**: se normalizan con `DomainNames`; la parte del usuario deja sitio a never-block (256 entradas y
+  96 KiB de JSON menos que los topes del motor, 10 000 y 768 KiB), así que todo lo que la pantalla acepta llega al
+  motor; si está llena, lo dice.
+- **Ajustes**: DNS de salida (Quad9, Cloudflare, Operador; si el operador no ofrece DNS utilizable se muestra
+  «usando Quad9», bandera de solo lectura `FilterStatus.operatorFallback`), solo Wi-Fi, «Actualizar ahora» (trabajo
+  único con `KEEP`: pulsar otra vez no corta una descarga en curso), fecha de las listas, aviso a los 7 días y
+  resultado de la última actualización con un texto por cada `UpdateFailure`.
+- Ninguna lectura de disco, Room, DataStore o JNI en el hilo principal (todo en `Dispatchers.IO` dentro de los
+  ViewModel); cada colector registra su error con `Log.w` y muestra un aviso, nunca se cae.
+
 ### Wrapper de Gradle
 
 `gradlew` usa Gradle 9.9.3 con `distributionSha256Sum` fijado, y `gradle/wrapper/gradle-wrapper.jar` es el de esa

@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.settings
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.settings.Upstream
+import io.github.egt17baa.egtkorin.ui.Formats
+import io.github.egt17baa.egtkorin.ui.GlassCard
+import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
+import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+
+/** Outgoing DNS and list updates (spec Plan 4 §6.5). */
+@Composable
+fun SettingsScreen(
+    state: SettingsState,
+    modifier: Modifier = Modifier,
+    actions: SettingsActions = SettingsActions(),
+) {
+    SubScreen(stringResource(R.string.open_settings), actions.onBack, modifier) {
+        if (state.failed) item { NoticeCard(stringResource(R.string.settings_failed)) }
+        item { UpstreamCard(state, actions.onUpstream) }
+        item { UpdatesCard(state, actions) }
+    }
+}
+
+@Composable
+private fun UpstreamCard(
+    state: SettingsState,
+    onUpstream: (Upstream) -> Unit,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    GlassCard {
+        SectionTitle(stringResource(R.string.settings_dns))
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            Upstream.entries.forEach { u ->
+                val selected = u == state.upstream
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = MIN_TOUCH)
+                        .selectable(selected = selected, role = Role.RadioButton, onClick = { onUpstream(u) }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = selected, onClick = null)
+                    Text(stringResource(upstreamText(u)), color = text, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+        if (state.upstream == Upstream.OPERATOR && state.operatorFallback) {
+            Text(stringResource(R.string.operator_fallback), color = text, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun UpdatesCard(
+    state: SettingsState,
+    actions: SettingsActions,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    GlassCard {
+        SectionTitle(stringResource(R.string.settings_updates))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = MIN_TOUCH)
+                .toggleable(
+                    value = state.updateOnlyUnmetered,
+                    role = Role.Switch,
+                    onValueChange = actions.onUpdateOnlyUnmetered,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.settings_wifi_only), color = text, modifier = Modifier.weight(1f))
+            Switch(checked = state.updateOnlyUnmetered, onCheckedChange = null)
+        }
+        ListsLines(state)
+        Button(onClick = actions.onUpdateNow, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
+            Text(stringResource(R.string.action_update_now))
+        }
+        if (state.updateRequested) {
+            Text(
+                stringResource(R.string.update_requested),
+                color = text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ListsLines(state: SettingsState) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    val style = MaterialTheme.typography.bodyMedium
+    val installed = state.listsInstalledAtUnix
+    val date =
+        if (installed ==
+            null
+        ) {
+            stringResource(R.string.lists_not_installed)
+        } else {
+            stringResource(R.string.lists_date, Formats.date(installed))
+        }
+    Text(date, color = text, style = style)
+    if (state.listsStale) Text(stringResource(R.string.lists_stale), color = text, style = style)
+    val last = state.lastUpdate
+    val lastLine =
+        if (last == null) {
+            stringResource(R.string.settings_no_update)
+        } else {
+            val result = stringResource(updateResultText(last.second))
+            stringResource(R.string.settings_last_update, Formats.dateTime(last.first), result)
+        }
+    Text(lastLine, color = text, style = style)
+}
+
+@Composable
+private fun SectionTitle(title: String) {
+    Text(
+        title,
+        color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+    )
+}

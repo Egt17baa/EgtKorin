@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.home
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class FakeGate(
+    var vpnGranted: Boolean = true,
+    var notificationsGranted: Boolean = false,
+) : PermissionGate {
+    val requests = mutableListOf<String>()
+
+    override fun requestVpnIfNeeded(): Boolean {
+        if (vpnGranted) return true
+        requests += "vpn"
+        return false
+    }
+
+    override fun notificationsGranted() = notificationsGranted
+
+    override fun requestNotifications() {
+        requests += "notifications"
+    }
+}
+
+class ProtectionSwitchTest {
+    private val calls = mutableListOf<String>()
+
+    private fun switch(
+        gate: PermissionGate,
+        sdk: Int = 34,
+    ) = ProtectionSwitch(sdk, gate, start = { calls += "start" }, stop = { calls += "stop" })
+
+    @Test
+    fun `toggle_requests_vpn_permission_when_needed - start waits for the consent`() {
+        val gate = FakeGate(vpnGranted = false, notificationsGranted = true)
+        val s = switch(gate)
+
+        s.toggle(true)
+        assertEquals(listOf("vpn"), gate.requests)
+        assertTrue(calls.isEmpty())
+
+        s.onVpnResult(granted = true)
+        assertEquals(listOf("start"), calls)
+        assertNull(s.notice.value)
+    }
+
+    @Test
+    fun `vpn consent denied keeps the filter off with a clear notice`() {
+        val s = switch(FakeGate(vpnGranted = false, notificationsGranted = true))
+
+        s.toggle(true)
+        s.onVpnResult(granted = false)
+
+        assertTrue(calls.isEmpty())
+        assertEquals(SwitchNotice.VPN_DENIED, s.notice.value)
+        s.toggle(false)
+        assertNull(s.notice.value)
+        assertEquals(listOf("stop"), calls)
+    }
+
+    @Test
+    fun `consent already given starts at once`() {
+        val gate = FakeGate(vpnGranted = true, notificationsGranted = true)
+        switch(gate).toggle(true)
+
+        assertEquals(listOf("start"), calls)
+        assertTrue(gate.requests.isEmpty())
+    }
+
+    @Test
+    fun `notification_permission_requested_on_api33_plus - after the start, never before 33`() {
+        val modern = FakeGate()
+        val s = switch(modern, sdk = 33)
+        s.toggle(true)
+        assertEquals(listOf("start"), calls) // never blocks turning protection on
+        assertEquals(listOf("notifications"), modern.requests)
+
+        s.onNotificationsResult(granted = false)
+        assertTrue(s.notificationsMissing.value)
+
+        val legacy = FakeGate()
+        switch(legacy, sdk = 32).toggle(true)
+        assertTrue(legacy.requests.isEmpty())
+
+        val granted = FakeGate(notificationsGranted = true)
+        switch(granted, sdk = 34).toggle(true)
+        assertTrue(granted.requests.isEmpty())
+    }
+
+    @Test
+    fun `refresh follows the permission granted later in the system settings`() {
+        val gate = FakeGate()
+        val s = switch(gate, sdk = 34)
+        s.refresh()
+        assertTrue(s.notificationsMissing.value)
+
+        gate.notificationsGranted = true
+        s.refresh()
+        assertFalse(s.notificationsMissing.value)
+        assertFalse(switch(FakeGate(), sdk = 30).also { it.refresh() }.notificationsMissing.value)
+    }
+
+    @Test
+    fun `a gate that throws never crashes the switch`() {
+        val broken =
+            object : PermissionGate {
+                override fun requestVpnIfNeeded(): Boolean = error("no activity")
+
+                override fun notificationsGranted(): Boolean = throw SecurityException("x")
+
+                override fun requestNotifications() = error("x")
+            }
+        val s = switch(broken)
+
+        s.toggle(true)
+
+        assertEquals(SwitchNotice.VPN_DENIED, s.notice.value)
+        assertTrue(calls.isEmpty())
+    }
+}

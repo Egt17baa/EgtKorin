@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.settings
+
+import io.github.egt17baa.egtkorin.lists.UpdateFailure
+import io.github.egt17baa.egtkorin.lists.UpdateResult
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.Upstream
+import io.github.egt17baa.egtkorin.ui.DAY_MS
+import io.github.egt17baa.egtkorin.ui.MemorySettings
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class FakeLists(
+    var installed: Long?,
+) : ListsStatus {
+    override val lastResult = MutableStateFlow<Pair<Long, UpdateResult>?>(null)
+    var updates = 0
+    var updateThrows = false
+
+    override fun installedGeneratedAtUnix(): Long? = installed
+
+    override fun updateNow() {
+        check(!updateThrows) { "WorkManager not initialised" }
+        updates++
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SettingsViewModelTest {
+    private val now = 1_800_000_000_000L
+    private val settings = MemorySettings()
+    private val lists = FakeLists((now - DAY_MS) / 1000)
+    private val operatorFallback: StateFlow<Boolean> = MutableStateFlow(false)
+    private val log = RecordingLog()
+
+    private fun TestScope.viewModel() =
+        SettingsViewModel(settings, lists, operatorFallback, { now }, StandardTestDispatcher(testScheduler), log)
+
+    @Test
+    fun `settings_upstream_choice_persists - written to the repository and shown back`() =
+        runTest {
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertEquals(Upstream.QUAD9, vm.state.value.upstream)
+
+            vm.setUpstream(Upstream.CLOUDFLARE)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(Upstream.CLOUDFLARE, settings.state.value.upstream)
+            assertEquals(Upstream.CLOUDFLARE, vm.state.value.upstream)
+            vm.close()
+        }
+
+    @Test
+    fun `wifi only setting persists`() =
+        runTest {
+            val vm = viewModel()
+            vm.setUpdateOnlyUnmetered(false)
+            testScheduler.advanceUntilIdle()
+
+            assertFalse(settings.state.value.updateOnlyUnmetered)
+            assertFalse(vm.state.value.updateOnlyUnmetered)
+            vm.close()
+        }
+
+    @Test
+    fun `settings_update_now_enqueues_work - once per tap, and says so`() =
+        runTest {
+            val vm = viewModel()
+            vm.updateNow()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(1, lists.updates)
+            assertTrue(vm.state.value.updateRequested)
+            vm.close()
+        }
+
+    @Test
+    fun `a failing enqueue is logged and reported`() =
+        runTest {
+            lists.updateThrows = true
+            val vm = viewModel()
+            vm.updateNow()
+            testScheduler.advanceUntilIdle()
+
+            assertFalse(vm.state.value.updateRequested)
+            assertTrue(vm.state.value.failed)
+            assertTrue(log.entries.isNotEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun `lists_older_than_7_days_shows_warning - and the last result is shown`() =
+        runTest {
+            lists.installed = (now - 8 * DAY_MS) / 1000
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.state.value.listsStale)
+
+            lists.installed = now / 1000
+            lists.lastResult.value = now to UpdateResult.Updated(now / 1000)
+            testScheduler.advanceUntilIdle()
+
+            assertFalse(vm.state.value.listsStale)
+            assertEquals(now to UpdateResult.Updated(now / 1000), vm.state.value.lastUpdate)
+            vm.close()
+        }
+
+    @Test
+    fun `operator stand-in is shown`() =
+        runTest {
+            val flag = MutableStateFlow(false)
+            val vm = SettingsViewModel(settings, lists, flag, { now }, StandardTestDispatcher(testScheduler), log)
+            settings.state.value = Settings(upstream = Upstream.OPERATOR)
+            flag.value = true
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(vm.state.value.operatorFallback)
+            vm.close()
+        }
+
+    @Test
+    fun `every update result has its own text`() {
+        val failures = UpdateFailure.entries.map { updateFailureText(it) }
+        assertEquals(UpdateFailure.entries.size, failures.toSet().size)
+        val all = failures + updateResultText(UpdateResult.UpToDate) + updateResultText(UpdateResult.Updated(1))
+        assertEquals(all.size, all.toSet().size)
+        val skew = UpdateFailure.CLOCK_SKEW
+        assertEquals(updateFailureText(skew), updateResultText(UpdateResult.Failed(skew)))
+    }
+}

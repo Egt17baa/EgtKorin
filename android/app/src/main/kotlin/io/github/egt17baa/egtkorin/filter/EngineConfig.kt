@@ -21,6 +21,9 @@ data class FilterInputs(
 ) {
     /** Paused at [nowMs]: a pause in the future (or until re-enabled). */
     fun isPaused(nowMs: Long): Boolean = settings.pausedUntilMs > nowMs
+
+    /** «Operador» is chosen but the network has no usable DNS server: the filter forwards to Quad9 instead. */
+    val usesOperatorStandIn: Boolean get() = settings.upstream == Upstream.OPERATOR && network.operatorDns.isEmpty()
 }
 
 /** Builds the `configJson` of `nativeFilterStart`/`nativeFilterUpdate` (docs/formats.md, "Filtro DNS"). */

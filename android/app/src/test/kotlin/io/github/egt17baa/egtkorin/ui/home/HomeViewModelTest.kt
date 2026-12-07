@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.ui.home
 
-import io.github.egt17baa.egtkorin.core.KorinException
-import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
-import io.github.egt17baa.egtkorin.core.NoFilterNative
-import io.github.egt17baa.egtkorin.lists.AssetSource
-import io.github.egt17baa.egtkorin.lists.BundledLists
-import io.github.egt17baa.egtkorin.lists.SnapshotState
+import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.DAY_MS
+import io.github.egt17baa.egtkorin.ui.FakeFilterControls
+import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -17,79 +20,61 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-private class FakeAssets : AssetSource {
-    override fun readListAsset(
-        name: String,
-        maxBytes: Int,
-    ): ByteArray? =
-        when (name) {
-            "manifest.json" -> "{}".toByteArray()
-            "manifest.sig" -> ByteArray(64)
-            else -> ByteArray(0)
-        }
-}
-
-private class FakeNative(
-    private val available: Boolean = true,
-    private val verifyError: KorinException? = null,
-) : NoFilterNative() {
-    override fun isEngineAvailable() = available
-
-    override fun nativeVerifyManifest(
-        publicKeysHex: Array<String>,
-        sig: ByteArray,
-        manifest: ByteArray,
-    ): String {
-        verifyError?.let { throw it }
-        return """{"generated_at_unix":1796342400,"lists":[]}"""
-    }
-
-    override fun nativeCheckListFile(
-        sha256Hex: String,
-        size: Long,
-        bytes: ByteArray,
-    ) = Unit
-}
-
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModelTest {
+    private val now = 1_800_000_000_000L
+    private val controls = FakeFilterControls()
+    private val settings = MutableStateFlow(Settings())
+    private val listsChanged = MutableStateFlow<Any?>(null)
+    private var installedAt: Long? = (now - DAY_MS) / 1000
+    private val log = RecordingLog()
+
     private fun TestScope.viewModel(
-        native: KorinNativeApi,
-        loaded: Boolean = native.isEngineAvailable(),
+        loader: NativeLoader = NativeLoader {},
+        settingsFlow: Flow<Settings> = settings,
         version: () -> String = { "0.1.0" },
     ) = HomeViewModel(
-        loader = NativeLoader { if (!loaded) throw UnsatisfiedLinkError("no lib") },
-        bundledLists = BundledLists(FakeAssets(), native),
+        loader = loader,
+        sources = HomeSources(controls, settingsFlow, listsChanged, { installedAt }, { now }),
         dispatcher = StandardTestDispatcher(testScheduler),
         engineVersion = version,
+        log = log,
     )
 
     @Test
     fun `before the check finishes the shield is only Checking`() =
         runTest {
-            val vm = viewModel(FakeNative())
+            val vm = viewModel()
             assertEquals(Shield.Checking, vm.state.value.shield)
             vm.close()
         }
 
     @Test
-    fun `engine unavailable gives Unavailable and never Protected`() =
+    fun `the state follows the filter, the bypass flag and the settings`() =
         runTest {
-            val vm = viewModel(FakeNative(available = false))
+            val vm = viewModel()
             testScheduler.advanceUntilIdle()
-            val state = vm.state.value
-            assertEquals(EngineStatus.Unavailable, state.engine)
-            assertEquals(SnapshotState.EngineUnavailable, state.lists)
-            assertEquals(Shield.Unavailable, state.shield)
+            assertEquals(EngineStatus.Ready("0.1.0"), vm.state.value.engine)
+            assertEquals(Shield.Off, vm.state.value.shield)
+
+            settings.value = Settings(filterEnabled = true)
+            controls.state.value = FilterState.Active(emptySet())
+            testScheduler.advanceUntilIdle()
+            assertEquals(Shield.Protected, vm.state.value.shield)
+            assertTrue(vm.state.value.settings.filterEnabled)
+
+            controls.privateDnsBypass.value = true
+            controls.operatorFallback.value = true
+            testScheduler.advanceUntilIdle()
+            assertEquals(Shield.PrivateDns, vm.state.value.shield)
+            assertTrue(vm.state.value.operatorFallback)
             vm.close()
         }
 
     @Test
     fun `a loader that fails with a linkage error still leaves Checking`() =
         runTest {
-            val broken = NativeLoader { throw NoClassDefFoundError("io/github/egt17baa/egtkorin/core/KorinNative") }
-            val lists = BundledLists(FakeAssets(), FakeNative())
-            val vm = HomeViewModel(broken, lists, StandardTestDispatcher(testScheduler)) { "1" }
+            val vm = viewModel(loader = NativeLoader { throw NoClassDefFoundError("KorinNative") })
             testScheduler.advanceUntilIdle()
             assertEquals(Shield.Unavailable, vm.state.value.shield)
             assertFalse(vm.state.value.checking)
@@ -97,28 +82,9 @@ class HomeViewModelTest {
         }
 
     @Test
-    fun `an initializer failure while verifying the lists still leaves Checking`() =
-        runTest {
-            val native =
-                object : KorinNativeApi by FakeNative() {
-                    override fun isEngineAvailable(): Boolean = throw ExceptionInInitializerError("init")
-                }
-            val vm =
-                HomeViewModel(
-                    NativeLoader {},
-                    BundledLists(FakeAssets(), native),
-                    StandardTestDispatcher(testScheduler),
-                ) { "1" }
-            testScheduler.advanceUntilIdle()
-            assertFalse(vm.state.value.checking)
-            assertFalse(vm.state.value.shield is Shield.Protected)
-            vm.close()
-        }
-
-    @Test
     fun `an engine whose version call fails is Unavailable`() =
         runTest {
-            val vm = viewModel(FakeNative(), version = { throw UnsatisfiedLinkError("no symbol") })
+            val vm = viewModel(version = { throw UnsatisfiedLinkError("no symbol") })
             testScheduler.advanceUntilIdle()
             assertEquals(EngineStatus.Unavailable, vm.state.value.engine)
             assertEquals(Shield.Unavailable, vm.state.value.shield)
@@ -126,42 +92,85 @@ class HomeViewModelTest {
         }
 
     @Test
-    fun `invalid lists are never Protected`() =
+    fun `home_viewmodel_logs_unexpected_error - an Error that is not a LinkageError`() =
         runTest {
-            val vm = viewModel(FakeNative(verifyError = KorinException("bad signature")))
+            val vm = viewModel(version = { throw AssertionError("engine bug") })
             testScheduler.advanceUntilIdle()
-            val state = vm.state.value
-            assertTrue(state.lists is SnapshotState.Invalid)
-            assertFalse(state.shield is Shield.Protected)
-            assertTrue(state.shield is Shield.Partial)
+
+            assertEquals(Shield.Unavailable, vm.state.value.shield)
+            assertFalse(vm.state.value.checking)
+            assertTrue(log.entries.any { it.second is AssertionError })
             vm.close()
         }
 
     @Test
-    fun `everything fine but modules not active is Partial`() =
+    fun `module_card_toggles_category - the switch goes to the filter`() =
         runTest {
-            val vm = viewModel(FakeNative())
-            testScheduler.advanceUntilIdle()
-            val state = vm.state.value
-            assertEquals(EngineStatus.Ready("0.1.0"), state.engine)
-            assertTrue(state.lists is SnapshotState.Verified)
-            assertEquals(Shield.Partial(ModuleKind.entries), state.shield)
-            assertTrue(state.modules.all { it.status == ModuleStatus.NotActive && it.count == null })
-            assertEquals(ModuleKind.entries, state.modules.map { it.kind })
+            val vm = viewModel()
+            vm.setCategory(FilterCategory.PHISHING, false)
+            vm.setCategory(FilterCategory.ADS, true)
+
+            assertEquals(listOf("category:PHISHING:false", "category:ADS:true"), controls.calls)
             vm.close()
         }
 
     @Test
-    fun `Protected needs engine, verified lists and every module active`() {
-        val verified = SnapshotState.Verified(java.time.Instant.EPOCH, emptyList())
-        val active = ModuleKind.entries.map { ModuleCard(it, ModuleStatus.Active) }
-        val ready = EngineStatus.Ready("1")
+    fun `pause and resume go to the filter with absolute times`() =
+        runTest {
+            val vm = viewModel()
+            vm.pause(15 * 60 * 1000L)
+            vm.pause(-1)
+            vm.resume()
+            vm.stop()
 
-        assertEquals(Shield.Protected, HomeState(ready, verified, active, checking = false).shield)
-        val oneInactive = active.drop(1) + ModuleCard(ModuleKind.Antivirus)
-        val partial = HomeState(ready, verified, oneInactive, false)
-        assertEquals(Shield.Partial(listOf(ModuleKind.Antivirus)), partial.shield)
-        assertTrue(HomeState(ready, SnapshotState.Invalid("x"), active, false).shield is Shield.Partial)
-        assertEquals(Shield.Unavailable, HomeState(EngineStatus.Unavailable, verified, active, false).shield)
-    }
+            val until = Settings.PAUSED_UNTIL_REENABLED
+            val expected = listOf("pause:${now + 15 * 60 * 1000L}", "pause:$until", "resume", "stop")
+            assertEquals(expected, controls.calls)
+            vm.close()
+        }
+
+    @Test
+    fun `lists_older_than_7_days_shows_warning - read in the background, again after an update`() =
+        runTest {
+            installedAt = (now - 8 * DAY_MS) / 1000
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.state.value.listsStale)
+
+            installedAt = (now - DAY_MS) / 1000
+            listsChanged.value = "updated"
+            testScheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.listsStale)
+            assertEquals(installedAt, vm.state.value.listsInstalledAtUnix)
+            vm.close()
+        }
+
+    @Test
+    fun `a failing settings flow is logged and marks the state, never crashes`() =
+        runTest {
+            val vm = viewModel(settingsFlow = flow { throw IllegalStateException("datastore") })
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(vm.state.value.failed)
+            assertTrue(log.entries.any { it.second is IllegalStateException })
+            vm.close()
+        }
+
+    @Test
+    fun `a failing lists read is logged and leaves the date unknown`() =
+        runTest {
+            val vm =
+                HomeViewModel(
+                    loader = NativeLoader {},
+                    sources = HomeSources(controls, settings, listsChanged, { error("disk") }, { now }),
+                    dispatcher = StandardTestDispatcher(testScheduler),
+                    engineVersion = { "1" },
+                    log = log,
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(null, vm.state.value.listsInstalledAtUnix)
+            assertTrue(log.entries.isNotEmpty())
+            vm.close()
+        }
 }

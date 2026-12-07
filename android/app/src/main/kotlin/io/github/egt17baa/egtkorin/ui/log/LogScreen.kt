@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.log
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.ui.Formats
+import io.github.egt17baa.egtkorin.ui.GlassCard
+import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.MessageCard
+import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.allow.messageText
+import io.github.egt17baa.egtkorin.ui.categoryText
+import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
+import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+
+/** Recent blocks (domain, category, app, time), a category filter and «Permitir este dominio» (spec Plan 4 §6.5). */
+@Composable
+fun LogScreen(
+    state: LogState,
+    modifier: Modifier = Modifier,
+    actions: LogActions = LogActions(),
+) {
+    SubScreen(stringResource(R.string.open_log), actions.onBack, modifier) {
+        item { CategoryFilter(state.filter, actions.onFilter) }
+        state.message?.let { message ->
+            item { MessageCard(messageText(message), actions.onDismissMessage) }
+        }
+        when {
+            state.failed -> item { NoticeCard(stringResource(R.string.load_failed)) }
+            !state.loading && state.visible.isEmpty() -> item { NoticeCard(stringResource(R.string.log_empty)) }
+            else -> items(state.visible, key = { it.id }) { LogRow(it, actions.onAllow) }
+        }
+    }
+}
+
+@Composable
+private fun CategoryFilter(
+    selected: FilterCategory?,
+    onFilter: (FilterCategory?) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Chip(stringResource(R.string.log_filter_all), selected == null) { onFilter(null) }
+        FilterCategory.entries.forEach { c ->
+            Chip(stringResource(categoryText(c)), selected == c) { onFilter(c) }
+        }
+    }
+}
+
+@Composable
+private fun Chip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, color = LocalAuroraColors.current.onBase) },
+        modifier = Modifier.heightIn(min = MIN_TOUCH),
+    )
+}
+
+@Composable
+private fun LogRow(
+    item: LogItem,
+    onAllow: (String) -> Unit,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    val app = item.appLabel ?: stringResource(R.string.log_unknown_app)
+    val category = stringResource(categoryText(item.category))
+    val meta = stringResource(R.string.log_item_meta, category, app, Formats.dateTime(item.timeMs))
+    GlassCard {
+        Text(item.domain, color = text, style = MaterialTheme.typography.titleMedium)
+        Text(meta, color = text, style = MaterialTheme.typography.bodyMedium)
+        if (item.allowed) {
+            Text(stringResource(R.string.log_allowed), color = text, style = MaterialTheme.typography.labelLarge)
+        } else {
+            val description = stringResource(R.string.allow_domain_description, item.domain)
+            OutlinedButton(
+                onClick = { onAllow(item.domain) },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = MIN_TOUCH)
+                        .semantics { contentDescription = description },
+            ) {
+                Text(stringResource(R.string.action_allow_domain), color = text)
+            }
+        }
+    }
+}

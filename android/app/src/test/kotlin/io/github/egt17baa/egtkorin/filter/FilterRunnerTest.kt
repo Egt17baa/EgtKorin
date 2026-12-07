@@ -221,6 +221,23 @@ class FilterRunnerTest {
     }
 
     @Test
+    fun `operator_fallback_flag - Operador without usable DNS raises the flag, real DNS or stop clears it`() {
+        val operator = Settings(filterEnabled = true, upstream = Upstream.OPERATOR)
+        runner.apply(inputs(settings = operator, network = DefaultNetwork()))
+        assertTrue(status.operatorFallback.value)
+
+        runner.apply(inputs(settings = operator, network = DefaultNetwork(listOf("192.0.2.53:53"))))
+        assertFalse(status.operatorFallback.value)
+
+        runner.apply(inputs(network = DefaultNetwork())) // Quad9 chosen: no stand-in
+        assertFalse(status.operatorFallback.value)
+
+        runner.apply(inputs(settings = operator, network = DefaultNetwork()))
+        runner.stop()
+        assertFalse(status.operatorFallback.value)
+    }
+
+    @Test
     fun `library_missing_closes_every_dup - the dup is closed and the filter stops at once, no restarts`() {
         host.lockdown = true
         native.libraryMissing = true

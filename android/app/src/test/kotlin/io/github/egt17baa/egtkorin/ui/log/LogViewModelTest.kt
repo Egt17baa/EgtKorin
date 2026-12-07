@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.log
+
+import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
+import io.github.egt17baa.egtkorin.data.BlockEventEntity
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.ui.FakeFilterControls
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import io.github.egt17baa.egtkorin.ui.allow.AllowListPolicy
+import io.github.egt17baa.egtkorin.ui.allow.AllowMessage
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LogViewModelTest {
+    private val controls = FakeFilterControls()
+    private val log = RecordingLog()
+    private val events =
+        MutableStateFlow(
+            listOf(
+                event(3, "evil.example", FilterCategory.PHISHING, "Browser"),
+                event(2, "ads.example", FilterCategory.ADS, null),
+                event(1, "cdn.bad.example", FilterCategory.MALWARE, null),
+            ),
+        )
+
+    private fun event(
+        id: Long,
+        domain: String,
+        category: FilterCategory,
+        app: String?,
+    ) = BlockEventEntity(id, timeMs = id * 1000, domain = domain, category = category, appUid = null, appLabel = app)
+
+    private fun TestScope.viewModel(): LogViewModel {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        return LogViewModel(events, controls.allowed, controls::allow, dispatcher, log)
+    }
+
+    @Test
+    fun `the newest events are listed with their app or none`() =
+        runTest {
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            val items = vm.state.value.visible
+
+            assertEquals(listOf("evil.example", "ads.example", "cdn.bad.example"), items.map { it.domain })
+            assertEquals("Browser", items.first().appLabel)
+            assertEquals(null, items[1].appLabel)
+            assertFalse(vm.state.value.loading)
+            vm.close()
+        }
+
+    @Test
+    fun `filter by category`() =
+        runTest {
+            val vm = viewModel()
+            vm.setFilter(FilterCategory.ADS)
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                listOf("ads.example"),
+                vm.state.value.visible
+                    .map { it.domain },
+            )
+
+            vm.setFilter(null)
+            assertEquals(3, vm.state.value.visible.size)
+            vm.close()
+        }
+
+    @Test
+    fun `log_allow_button_adds_exception - and the row then shows it as allowed, subdomains too`() =
+        runTest {
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.allow("evil.example")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("evil.example"), controls.allowed.value.map { it.domain })
+            assertEquals(AllowMessage.Added("evil.example"), vm.state.value.message)
+            assertTrue(
+                vm.state.value.visible
+                    .first()
+                    .allowed,
+            )
+            assertFalse(
+                vm.state.value.visible[1]
+                    .allowed,
+            )
+
+            controls.allowed.value = listOf(AllowedDomainEntity("bad.example", 1))
+            testScheduler.advanceUntilIdle()
+            assertTrue(
+                vm.state.value.visible
+                    .last()
+                    .allowed,
+            ) // cdn.bad.example is covered by bad.example
+            vm.dismissMessage()
+            assertEquals(null, vm.state.value.message)
+            vm.close()
+        }
+
+    @Test
+    fun `a full allow list refuses with a message`() =
+        runTest {
+            controls.allowed.value =
+                (0 until AllowListPolicy.MAX_ENTRIES).map { AllowedDomainEntity("d$it.example", 1) }
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.allow("evil.example")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AllowMessage.Full, vm.state.value.message)
+            assertFalse(controls.calls.any { it.startsWith("allow:") })
+            vm.close()
+        }
+
+    @Test
+    fun `a failing allow is logged and reported, never thrown`() =
+        runTest {
+            controls.allowThrows = true
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.allow("evil.example")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AllowMessage.Failed, vm.state.value.message)
+            assertTrue(log.entries.isNotEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun `a failing event flow is logged and shows the error state`() =
+        runTest {
+            val vm =
+                LogViewModel(
+                    flow { throw IllegalStateException("db") },
+                    controls.allowed,
+                    controls::allow,
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(vm.state.value.failed)
+            assertFalse(vm.state.value.loading)
+            assertTrue(log.entries.isNotEmpty())
+            vm.close()
+        }
+}

@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +38,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.ui.Formats
+import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.Route
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.glass
@@ -49,11 +55,31 @@ private enum class Tab(
     Advanced(R.string.tab_advanced),
 }
 
-/** Stateless home screen: header, shield, scan button, module grid and the glass bottom bar. */
+/** Everything the home screen can ask for. */
+class HomeActions(
+    /** The protection switch (the activity asks for the VPN and notification permissions first). */
+    val onToggle: (Boolean) -> Unit = {},
+    val onCategory: (FilterCategory, Boolean) -> Unit = { _, _ -> },
+    /** Pause for this many ms; negative: until resumed. */
+    val onPause: (Long) -> Unit = {},
+    val onResume: () -> Unit = {},
+    val onOpen: (Route) -> Unit = {},
+    val onNotificationSettings: () -> Unit = {},
+)
+
+/** Hints from the permission flow ([ProtectionSwitch]). */
+data class HomeNotice(
+    val vpnDenied: Boolean = false,
+    val alertsHidden: Boolean = false,
+)
+
+/** Stateless home screen: header, shield and switch, lists, scan button, module grid and the glass bottom bar. */
 @Composable
 fun HomeScreen(
     state: HomeState,
     modifier: Modifier = Modifier,
+    actions: HomeActions = HomeActions(),
+    notice: HomeNotice = HomeNotice(),
 ) {
     var selected by rememberSaveable { mutableIntStateOf(Tab.Home.ordinal) }
     val tab = Tab.entries[selected]
@@ -65,10 +91,15 @@ fun HomeScreen(
                 .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = BAR_CLEARANCE),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Header()
+            Header { actions.onOpen(Route.Settings) }
             when (tab) {
-                Tab.Home -> HomeContent(state)
-                else -> ComingSoon()
+                Tab.Home -> HomeContent(state, actions, notice)
+                Tab.Network -> {
+                    LinkCard(stringResource(R.string.open_log)) { actions.onOpen(Route.Log) }
+                    LinkCard(stringResource(R.string.open_allow_list)) { actions.onOpen(Route.AllowList) }
+                }
+                Tab.Apps -> ComingSoon()
+                Tab.Advanced -> LinkCard(stringResource(R.string.open_settings)) { actions.onOpen(Route.Settings) }
             }
         }
         BottomBar(tab, { selected = it.ordinal }, Modifier.align(Alignment.BottomCenter))
@@ -78,29 +109,67 @@ fun HomeScreen(
 private val BAR_CLEARANCE = 96.dp
 
 @Composable
-private fun Header() {
-    Text(
-        stringResource(R.string.app_name),
-        color = LocalAuroraColors.current.onBase,
-        style = MaterialTheme.typography.headlineMedium,
-        modifier = Modifier.heightIn(min = 48.dp).semantics { heading() },
-    )
+private fun Header(onSettings: () -> Unit) {
+    val colors = LocalAuroraColors.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.app_name),
+            color = colors.onBase,
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.weight(1f).heightIn(min = MIN_TOUCH).semantics { heading() },
+        )
+        TextButton(onClick = onSettings, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+            Text(stringResource(R.string.open_settings), color = colors.onBase)
+        }
+    }
 }
 
 @Composable
-private fun HomeContent(state: HomeState) {
+private fun HomeContent(
+    state: HomeState,
+    actions: HomeActions,
+    notice: HomeNotice,
+) {
+    ShieldCard(state, actions = actions, notice = notice)
+    ListsAgeCard(state)
+    ScanButton()
+    ModuleGrid(state.modules, onToggle = actions.onCategory)
+}
+
+@Composable
+private fun ListsAgeCard(state: HomeState) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    val installed = state.listsInstalledAtUnix
+    Column(
+        Modifier.fillMaxWidth().glass(GlassLevel.Subtle).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val line =
+            if (installed == null) {
+                stringResource(R.string.lists_not_installed)
+            } else {
+                stringResource(R.string.lists_date, Formats.date(installed))
+            }
+        Text(line, color = text, style = MaterialTheme.typography.bodyMedium)
+        if (state.listsStale) {
+            Text(stringResource(R.string.lists_stale), color = text, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun ScanButton() {
     val colors = LocalAuroraColors.current
-    ShieldCard(state)
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // Disabled until Plan 4 brings the scanner; the explanation sits beside it so it is read as one unit.
+        // Disabled until Plan 5 brings the scanner; the explanation sits beside it so it is read as one unit.
         Button(
             onClick = {},
             enabled = false,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
             colors =
                 ButtonDefaults.buttonColors(
                     disabledContainerColor = colors.seed.copy(alpha = 0.25f),
@@ -115,7 +184,26 @@ private fun HomeContent(state: HomeState) {
             style = MaterialTheme.typography.labelMedium,
         )
     }
-    ModuleGrid(state.modules)
+}
+
+/** A glass row that opens another screen. */
+@Composable
+private fun LinkCard(
+    label: String,
+    onClick: () -> Unit,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .glass(GlassLevel.Medium)
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text("$label  ›", color = text, style = MaterialTheme.typography.titleMedium)
+    }
 }
 
 @Composable

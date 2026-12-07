@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.allow
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.ui.GlassCard
+import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.MessageCard
+import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
+import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+
+/** The user's exceptions with «Quitar», and a field to add one (spec Plan 4 §6.5). */
+@Composable
+fun AllowListScreen(
+    state: AllowListState,
+    modifier: Modifier = Modifier,
+    actions: AllowListActions = AllowListActions(),
+) {
+    SubScreen(stringResource(R.string.open_allow_list), actions.onBack, modifier) {
+        item { AddDomain(actions.onAdd) }
+        state.message?.let { message ->
+            item { MessageCard(messageText(message), actions.onDismissMessage) }
+        }
+        when {
+            state.failed -> item { NoticeCard(stringResource(R.string.load_failed)) }
+            !state.loading && state.domains.isEmpty() -> item { NoticeCard(stringResource(R.string.allow_empty)) }
+            else -> items(state.domains, key = { it }) { DomainRow(it, actions.onRemove) }
+        }
+    }
+}
+
+@Composable
+private fun AddDomain(onAdd: (String) -> Unit) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    var input by rememberSaveable { mutableStateOf("") }
+    val submit = {
+        onAdd(input)
+        input = ""
+    }
+    GlassCard {
+        Text(stringResource(R.string.allow_hint), color = text, style = MaterialTheme.typography.bodyMedium)
+        OutlinedTextField(
+            value = input,
+            onValueChange = { input = it },
+            label = { Text(stringResource(R.string.allow_input)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = submit,
+            enabled = input.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+        ) {
+            Text(stringResource(R.string.action_add))
+        }
+    }
+}
+
+@Composable
+private fun DomainRow(
+    domain: String,
+    onRemove: (String) -> Unit,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    val description = stringResource(R.string.remove_description, domain)
+    GlassCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(domain, color = text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            OutlinedButton(
+                onClick = { onRemove(domain) },
+                modifier = Modifier.heightIn(min = MIN_TOUCH).semantics { contentDescription = description },
+            ) {
+                Text(stringResource(R.string.action_remove), color = text)
+            }
+        }
+    }
+}
+
+/** The text of an [AllowMessage] (shared with the log screen). */
+@Composable
+fun messageText(message: AllowMessage): String =
+    when (message) {
+        is AllowMessage.Added -> stringResource(R.string.msg_added, message.domain)
+        is AllowMessage.Removed -> stringResource(R.string.msg_removed, message.domain)
+        AllowMessage.Invalid -> stringResource(R.string.msg_invalid)
+        AllowMessage.Full -> stringResource(R.string.msg_full)
+        AllowMessage.Failed -> stringResource(R.string.msg_failed)
+    }

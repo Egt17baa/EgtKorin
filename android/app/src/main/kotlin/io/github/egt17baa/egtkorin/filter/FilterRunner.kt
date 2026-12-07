@@ -105,7 +105,11 @@ class FilterRunner(
     fun apply(inputs: FilterInputs) {
         if (finished) return
         desired = inputs
-        status.publish(this, bypass = inputs.network.privateDnsStrict)
+        status.publish(
+            this,
+            bypass = inputs.network.privateDnsStrict,
+            operatorStandIn = inputs.usesOperatorStandIn,
+        )
         when {
             passthrough -> Unit // the fallback has no engine to reload
             handle == 0L -> if (!retryPending) startFilter()
@@ -142,7 +146,7 @@ class FilterRunner(
         stopNative()
         host.closeTunnel()
         host.cancelResume()
-        status.publish(this, final, bypass = false)
+        status.publish(this, final, bypass = false, operatorStandIn = false)
         status.release(this)
     }
 
@@ -314,7 +318,7 @@ class FilterRunner(
     private companion object {
         const val STATUS_RUNNING = 0
         const val NOT_STARTED = 0L
-        const val ENGINE_UNAVAILABLE = "engine unavailable"
+        const val ENGINE_UNAVAILABLE = ENGINE_UNAVAILABLE_REASON
         const val RELOAD_FIRST_RETRY_MS = 1_000L
         const val RELOAD_MAX_RETRY_MS = 60_000L
     }

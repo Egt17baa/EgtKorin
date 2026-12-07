@@ -9,11 +9,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,12 +28,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
-import io.github.egt17baa.egtkorin.lists.SnapshotState
+import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.glass
@@ -37,64 +47,131 @@ private const val GLOW_BASE = 0.55f
 private const val GLOW_PEAK = 0.85f
 private const val GLOW_MILLIS = 2400
 
-/** Glass card with the shield, its status and a short reason. */
+/** Glass card with the shield, its status and reasons, the protection switch, pause controls and hints. */
 @Composable
 fun ShieldCard(
     state: HomeState,
     modifier: Modifier = Modifier,
+    actions: HomeActions = HomeActions(),
+    notice: HomeNotice = HomeNotice(),
 ) {
-    val colors = LocalAuroraColors.current
-    val level = GlassLevel.Medium
-    val text = colors.onGlass(level)
-    val title = stringResource(shieldTitle(state.shield))
-    val detail = stringResource(shieldDetail(state))
-    val version = (state.engine as? EngineStatus.Ready)?.let { stringResource(R.string.engine_version, it.version) }
-    // TalkBack reads this instead of the child texts, so it carries status, detail and engine version.
-    val status = stringResource(R.string.shield_description, title)
-    val description = listOfNotNull("$status.", detail, version).joinToString(" ")
     Column(
-        modifier
-            .fillMaxWidth()
-            .glass(level)
-            .padding(24.dp)
-            .semantics(mergeDescendants = true) { contentDescription = description },
+        modifier.fillMaxWidth().glass(GlassLevel.Medium).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        ShieldSummary(state)
+        ProtectionToggle(state.settings.filterEnabled, enabled = !state.checking, onToggle = actions.onToggle)
+        PauseControls(state.filter, actions)
+        ShieldHints(notice, actions.onNotificationSettings)
+    }
+}
+
+/** Glyph, title and reasons, announced by TalkBack as one sentence (the controls below are separate nodes). */
+@Composable
+private fun ShieldSummary(state: HomeState) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    val title = stringResource(shieldTitle(state.shield))
+    val details = shieldDetails(state)
+    val version = (state.engine as? EngineStatus.Ready)?.let { stringResource(R.string.engine_version, it.version) }
+    val status = stringResource(R.string.shield_description, title)
+    val description = (listOf("$status.") + details + listOfNotNull(version)).joinToString(" ")
+    Column(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = description },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         ShieldGlyph(state.shield)
         Text(title, color = text, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+        details.forEach {
+            Text(it, color = text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+        }
+        version?.let { Text(it, color = text, style = MaterialTheme.typography.labelMedium) }
+    }
+}
+
+/** The master switch: the whole row (≥ 48 dp) is the target, labelled by its text. */
+@Composable
+private fun ProtectionToggle(
+    checked: Boolean,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = MIN_TOUCH)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onToggle),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
-            detail,
+            stringResource(R.string.protection_switch),
+            color = text,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+@Composable
+private fun PauseControls(
+    filter: FilterState,
+    actions: HomeActions,
+) {
+    when (filter) {
+        is FilterState.Active ->
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PauseButton(R.string.action_pause_15m) { actions.onPause(PAUSE_15_MIN_MS) }
+                PauseButton(R.string.action_pause_1h) { actions.onPause(PAUSE_1_H_MS) }
+                PauseButton(R.string.action_pause_until) { actions.onPause(-1) }
+            }
+        is FilterState.Paused -> PauseButton(R.string.action_resume, actions.onResume)
+        else -> Unit
+    }
+}
+
+@Composable
+private fun PauseButton(
+    label: Int,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
+        Text(stringResource(label), color = LocalAuroraColors.current.onGlass(GlassLevel.Medium))
+    }
+}
+
+@Composable
+private fun ShieldHints(
+    notice: HomeNotice,
+    onNotificationSettings: () -> Unit,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    if (notice.vpnDenied) {
+        Text(
+            stringResource(R.string.vpn_denied),
+            color = text,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+    if (notice.alertsHidden) {
+        Text(
+            stringResource(R.string.alerts_hidden),
             color = text,
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
-        version?.let {
-            Text(
-                it,
-                color = text,
-                style = MaterialTheme.typography.labelMedium,
-            )
+        TextButton(onClick = onNotificationSettings, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+            Text(stringResource(R.string.action_allow_notifications), color = text)
         }
     }
 }
 
-private fun shieldTitle(shield: Shield): Int =
-    when (shield) {
-        Shield.Checking -> R.string.shield_checking
-        Shield.Protected -> R.string.shield_protected
-        is Shield.Partial -> R.string.shield_partial
-        Shield.Unavailable -> R.string.shield_unavailable
-    }
-
-private fun shieldDetail(state: HomeState): Int =
-    when (state.shield) {
-        Shield.Checking -> R.string.shield_detail_checking
-        Shield.Protected -> R.string.shield_detail_protected
-        is Shield.Partial ->
-            if (state.lists is SnapshotState.Verified) R.string.shield_detail_modules else R.string.shield_detail_lists
-        Shield.Unavailable -> R.string.shield_detail_unavailable
-    }
+private const val PAUSE_15_MIN_MS = 15L * 60 * 1000
+private const val PAUSE_1_H_MS = 60L * 60 * 1000
 
 @Composable
 private fun ShieldGlyph(shield: Shield) {

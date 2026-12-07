@@ -64,6 +64,33 @@ class FilterCommands(
     }
 }
 
+/** What the screens need from the DNS filter (implemented by [FilterController]; faked in tests). */
+interface FilterControls {
+    val state: StateFlow<FilterState>
+
+    /** Strict private DNS is on: the filter sees no DNS traffic. */
+    val privateDnsBypass: StateFlow<Boolean>
+
+    /** «Operador» chosen but the network has no usable DNS: the filter uses the Quad9 stand-in. */
+    val operatorFallback: StateFlow<Boolean>
+
+    fun start()
+
+    fun stop()
+
+    fun pause(untilMs: Long)
+
+    fun resume()
+
+    fun setCategory(
+        c: FilterCategory,
+        enabled: Boolean,
+    )
+
+    /** Adds an exception; false (nothing stored) if [domain] is not a valid domain. May throw (database). */
+    suspend fun allow(domain: String): Boolean
+}
+
 /**
  * The UI's handle on the DNS filter (spec Plan 4 §6.3–§6.5). One per process, from [AppGraph.filter].
  * Commands return at once and run in the background; [state] and [privateDnsBypass] come from the VPN
@@ -72,7 +99,7 @@ class FilterCommands(
 class FilterController(
     context: Context,
     private val graph: AppGraph,
-) {
+) : FilterControls {
     private val app = context.applicationContext
     private val failures = CoroutineExceptionHandler { _, e -> safeLog("filter command failed", e) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + failures)
@@ -81,14 +108,15 @@ class FilterController(
         FilterCommands(graph.settings, graph.db.allowedDomains(), System::currentTimeMillis)
     }
 
-    val state: StateFlow<FilterState> = graph.filterStatus.state.asStateFlow()
-    val privateDnsBypass: StateFlow<Boolean> = graph.filterStatus.privateDnsBypass.asStateFlow()
+    override val state: StateFlow<FilterState> = graph.filterStatus.state.asStateFlow()
+    override val privateDnsBypass: StateFlow<Boolean> = graph.filterStatus.privateDnsBypass.asStateFlow()
+    override val operatorFallback: StateFlow<Boolean> = graph.filterStatus.operatorFallback.asStateFlow()
 
     /** The system's VPN consent screen to show first, or null if the app may already open the tunnel. */
     fun prepareIntent(): Intent? = VpnService.prepare(app)
 
     /** Turns the filter on (and clears any pause), then starts the VPN service. */
-    fun start() {
+    override fun start() {
         launch { commands ->
             commands.enable()
             val started = EgtKorinVpnService.start(app)
@@ -97,7 +125,7 @@ class FilterController(
     }
 
     /** Turns the filter off; the running service sees it and closes the tunnel. */
-    fun stop() {
+    override fun stop() {
         launch { commands ->
             commands.disable()
             // No service left to report Off after an error: clear the error here.
@@ -109,25 +137,23 @@ class FilterController(
      * Pauses (pass-through without closing the tunnel) until [untilMs]; `Settings.PAUSED_UNTIL_REENABLED`:
      * until resumed.
      */
-    fun pause(untilMs: Long) {
+    override fun pause(untilMs: Long) {
         launch { commands -> commands.pause(untilMs) }
     }
 
-    fun resume() {
+    override fun resume() {
         launch { commands -> commands.resume() }
     }
 
-    fun setCategory(
+    override fun setCategory(
         c: FilterCategory,
         enabled: Boolean,
     ) {
         launch { commands -> commands.setCategory(c, enabled) }
     }
 
-    /** Adds an exception; the running filter reloads it in place. An invalid domain is ignored. */
-    suspend fun allow(domain: String) {
-        withContext(Dispatchers.IO) { commands.allow(domain) }
-    }
+    /** Adds an exception; the running filter reloads it in place. An invalid domain is ignored (false). */
+    override suspend fun allow(domain: String): Boolean = withContext(Dispatchers.IO) { commands.allow(domain) }
 
     /**
      * Runs [block] with the commands in the background; failures are logged, never thrown. The commands

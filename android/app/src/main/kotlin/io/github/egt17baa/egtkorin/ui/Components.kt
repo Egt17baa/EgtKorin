@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
+import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+import io.github.egt17baa.egtkorin.ui.theme.glass
+
+/** Minimum touch target (spec v1 §7: ≥ 48 dp). */
+val MIN_TOUCH = 48.dp
+
+/** A secondary screen: a back button, a heading and a lazy list of [content], inside the safe drawing area. */
+@Composable
+fun SubScreen(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit,
+) {
+    val colors = LocalAuroraColors.current
+    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+                Text("‹ " + stringResource(R.string.navigate_back), color = colors.onBase)
+            }
+        }
+        Text(
+            title,
+            color = colors.onBase,
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(horizontal = 16.dp).heightIn(min = MIN_TOUCH).semantics { heading() },
+        )
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
+    }
+}
+
+/** A glass card with a column of content. */
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    level: GlassLevel = GlassLevel.Subtle,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier.fillMaxWidth().glass(level).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
+}
+
+/** A short message (announced by TalkBack as it appears) with a button that closes it. */
+@Composable
+fun MessageCard(
+    text: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val color = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    GlassCard(modifier, GlassLevel.Medium) {
+        Text(
+            text,
+            color = color,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = MIN_TOUCH).align(Alignment.End)) {
+            Text(stringResource(R.string.action_dismiss), color = color)
+        }
+    }
+}
+
+/** Plain text on a glass card (empty states, errors). */
+@Composable
+fun NoticeCard(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    GlassCard(modifier) {
+        val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+        Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
+    }
+}

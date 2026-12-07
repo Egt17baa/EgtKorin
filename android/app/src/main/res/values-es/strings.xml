@@ -5,13 +5,11 @@
 
     <string name="shield_checking">Comprobando la protección…</string>
     <string name="shield_partial">Protección parcial</string>
-    <!-- Unreachable until Plans 4 and 5 activate the modules (see Shield.Protected). -->
+    <!-- Only while the DNS filter runs with phishing and malware on and no private DNS bypass (Shield.Protected). -->
     <string name="shield_protected">Estás protegido</string>
     <string name="shield_unavailable">Protección no disponible</string>
     <string name="shield_detail_checking">Verificando el motor y las listas de amenazas.</string>
-    <string name="shield_detail_modules">Los módulos de protección aún no están activos.</string>
-    <string name="shield_detail_lists">No se pudieron verificar las listas de amenazas incluidas.</string>
-    <string name="shield_detail_protected">El motor, las listas y todos los módulos están activos.</string>
+    <string name="shield_detail_protected">El filtro DNS bloquea phishing y malware.</string>
     <string name="shield_detail_unavailable">El motor de seguridad no pudo iniciarse en este dispositivo.</string>
     <string name="shield_description">Estado de la protección: %1$s</string>
     <string name="engine_version">Motor %1$s</string>
@@ -25,8 +23,6 @@
     <string name="module_trackers">Rastreadores</string>
     <string name="module_status_not_active">No activo</string>
     <string name="module_status_active">Activo</string>
-    <string name="module_count_placeholder">—</string>
-    <string name="module_count_none">Sin datos todavía</string>
     <string name="module_description">%1$s: %2$s</string>
 
     <string name="tab_home">Inicio</string>
@@ -54,7 +50,78 @@
     <string name="action_resume">Reanudar</string>
     <string name="action_allow_domain">Permitir este dominio</string>
     <string name="danger_title">Sitio peligroso bloqueado</string>
-    <string name="danger_phishing">Se ha bloqueado un sitio de phishing: %1$s</string>
-    <string name="danger_malware">Se ha bloqueado un sitio de malware: %1$s</string>
+    <string name="danger_phishing">Hemos bloqueado una web peligrosa: %1$s (phishing)</string>
+    <string name="danger_malware">Hemos bloqueado una web peligrosa: %1$s (malware)</string>
     <string name="danger_from_app">%1$s (app: %2$s)</string>
+
+    <!-- Controles de la protección, registro, excepciones y ajustes (Plan 4, tarea 10). -->
+    <string name="shield_off">Protección desactivada</string>
+    <string name="shield_detail_off">Activa el interruptor para bloquear las webs peligrosas.</string>
+    <string name="shield_starting">Activando la protección…</string>
+    <string name="shield_detail_starting">Iniciando el filtro DNS.</string>
+    <string name="shield_detail_disabled">Desactivado por ti: %1$s</string>
+    <string name="shield_detail_not_ready">Aún no disponible (las listas se están preparando): %1$s</string>
+    <string name="shield_private_dns">El DNS privado está activado</string>
+    <string name="shield_detail_private_dns">Android envía el DNS a otro servidor y el filtro no lo ve. Pon el DNS privado en «Desactivado» o «Automático» en los ajustes de red.</string>
+    <string name="shield_paused">Protección en pausa</string>
+    <string name="shield_detail_retry">Desactiva y vuelve a activar la protección para intentarlo de nuevo.</string>
+    <string name="engine_not_available">El motor de protección no está disponible en este dispositivo</string>
+    <string name="operator_fallback">Tu operador no ofrece DNS utilizable; usando Quad9</string>
+    <string name="protection_switch">Protección</string>
+    <string name="vpn_denied">Sin el permiso de VPN la protección no puede activarse.</string>
+    <string name="alerts_hidden">Los avisos de peligro están ocultos porque las notificaciones no están permitidas.</string>
+    <string name="action_allow_notifications">Permitir notificaciones</string>
+    <string name="lists_date">Listas del %1$s</string>
+    <string name="lists_stale">Las listas tienen más de 7 días. Se actualizan solas con conexión; también puedes actualizarlas en Ajustes.</string>
+    <string name="lists_not_installed">Las listas aún se están preparando.</string>
+    <string name="state_failed">No se pudo leer el estado de la protección.</string>
+    <string name="module_status_not_ready">Aún no disponible</string>
+    <string name="module_malware_sites">Webs de malware</string>
+    <string name="open_settings">Ajustes</string>
+    <string name="open_log">Registro de bloqueos</string>
+    <string name="open_allow_list">Excepciones</string>
+    <string name="navigate_back">Atrás</string>
+    <string name="log_empty">No se ha bloqueado nada en los últimos 7 días.</string>
+    <string name="log_filter_all">Todo</string>
+    <string name="category_ads">Anuncios</string>
+    <string name="category_trackers">Rastreadores</string>
+    <string name="category_phishing">Phishing</string>
+    <string name="category_malware">Malware</string>
+    <string name="log_unknown_app">App desconocida</string>
+    <string name="log_item_meta">%1$s · %2$s · %3$s</string>
+    <string name="log_allowed">Permitido</string>
+    <string name="allow_domain_description">Permitir este dominio: %1$s</string>
+    <string name="load_failed">No se pudieron leer los datos.</string>
+    <string name="allow_hint">Dominios que nunca se bloquean (ni sus subdominios).</string>
+    <string name="allow_input">Dominio</string>
+    <string name="action_add">Añadir</string>
+    <string name="action_remove">Quitar</string>
+    <string name="remove_description">Quitar %1$s</string>
+    <string name="allow_empty">No hay excepciones.</string>
+    <string name="msg_added">%1$s se ha añadido a las excepciones</string>
+    <string name="msg_removed">%1$s se ha quitado de las excepciones</string>
+    <string name="msg_invalid">No es un dominio válido</string>
+    <string name="msg_full">La lista de excepciones está llena; quita alguna antes de añadir otra.</string>
+    <string name="msg_failed">No se pudo guardar el cambio.</string>
+    <string name="action_dismiss">Cerrar</string>
+    <string name="settings_dns">DNS de salida</string>
+    <string name="upstream_quad9">Quad9</string>
+    <string name="upstream_cloudflare">Cloudflare</string>
+    <string name="upstream_operator">Operador (el DNS de tu red)</string>
+    <string name="settings_updates">Actualización de listas</string>
+    <string name="settings_wifi_only">Actualizar solo con Wi-Fi</string>
+    <string name="action_update_now">Actualizar ahora</string>
+    <string name="update_requested">Actualización pedida; se hará en cuanto haya conexión.</string>
+    <string name="settings_last_update">Última actualización: %1$s — %2$s</string>
+    <string name="settings_no_update">No se ha intentado ninguna actualización desde que se abrió la app.</string>
+    <string name="update_up_to_date">Las listas ya estaban al día</string>
+    <string name="update_updated">Listas actualizadas</string>
+    <string name="update_failed_network">No se pudo descargar (sin conexión o error del servidor)</string>
+    <string name="update_failed_signature">La firma de las listas no es válida; se conservan las anteriores</string>
+    <string name="update_failed_rollback">Las listas publicadas son más antiguas que las instaladas; se conservan las actuales</string>
+    <string name="update_failed_clock">Comprueba la fecha y hora del móvil</string>
+    <string name="update_failed_file">Una lista descargada está dañada; se conservan las anteriores</string>
+    <string name="update_failed_too_large">Una lista es demasiado grande; se conservan las anteriores</string>
+    <string name="update_failed_storage">No se pudieron guardar las listas en el móvil</string>
+    <string name="settings_failed">No se pudieron leer o guardar los ajustes.</string>
 </resources>
