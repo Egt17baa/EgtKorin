@@ -63,7 +63,6 @@ class LogScreenTest {
             .performClick()
         rule
             .onNodeWithText("‹ Atrás")
-            .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
 
