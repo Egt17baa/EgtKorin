@@ -7,10 +7,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.BlockEventEntity
+import io.github.egt17baa.egtkorin.filter.AllowListPolicy
+import io.github.egt17baa.egtkorin.filter.AllowResult
 import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
-import io.github.egt17baa.egtkorin.ui.allow.AllowListPolicy
 import io.github.egt17baa.egtkorin.ui.allow.AllowMessage
+import io.github.egt17baa.egtkorin.ui.allow.message
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -57,7 +59,7 @@ data class LogState(
 class LogViewModel(
     events: Flow<List<BlockEventEntity>>,
     allowed: Flow<List<AllowedDomainEntity>>,
-    private val allow: suspend (String) -> Boolean,
+    private val allow: suspend (String) -> AllowResult,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String, Throwable?) -> Unit = ::safeLog,
 ) : ViewModel() {
@@ -100,7 +102,7 @@ class LogViewModel(
     @Suppress("TooGenericExceptionCaught") // Database work: any failure is a message, never a crash.
     private suspend fun tryAllow(domain: String): AllowMessage =
         try {
-            if (allow.invoke(domain)) AllowMessage.Added(domain) else AllowMessage.Invalid
+            allow.invoke(domain).message(domain)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -140,7 +142,7 @@ class LogViewModel(
         fun factory(
             events: () -> Flow<List<BlockEventEntity>>,
             allowed: () -> Flow<List<AllowedDomainEntity>>,
-            allow: suspend (String) -> Boolean,
+            allow: suspend (String) -> AllowResult,
         ): ViewModelProvider.Factory = viewModelFactory { initializer { LogViewModel(events(), allowed(), allow) } }
     }
 }

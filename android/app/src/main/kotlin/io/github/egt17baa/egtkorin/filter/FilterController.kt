@@ -56,11 +56,17 @@ class FilterCommands(
         enabled: Boolean,
     ) = settings.update { it.copy(categories = if (enabled) it.categories + c else it.categories - c) }
 
-    /** Adds [domain] to the exceptions; false (nothing stored) if it is not a valid domain. */
-    suspend fun allow(domain: String): Boolean {
-        val normalized = DomainNames.normalize(domain) ?: return false
-        allowed.add(AllowedDomainEntity(normalized, clock()))
-        return true
+    /**
+     * Adds [domain] to the exceptions: the only write path (screens and the notification action), so the cap
+     * ([AllowListPolicy]) holds however the exception arrives.
+     */
+    suspend fun allow(domain: String): AllowResult {
+        val normalized = DomainNames.normalize(domain) ?: return AllowResult.INVALID
+        val stored =
+            allowed.addIfFits(AllowedDomainEntity(normalized, clock())) { usage, name ->
+                AllowListPolicy.fits(usage.entries, usage.bytes, name)
+            }
+        return if (stored) AllowResult.ADDED else AllowResult.FULL
     }
 }
 
@@ -87,8 +93,8 @@ interface FilterControls {
         enabled: Boolean,
     )
 
-    /** Adds an exception; false (nothing stored) if [domain] is not a valid domain. May throw (database). */
-    suspend fun allow(domain: String): Boolean
+    /** Adds an exception within the cap; nothing is stored unless [AllowResult.ADDED]. May throw (database). */
+    suspend fun allow(domain: String): AllowResult
 }
 
 /**
@@ -152,8 +158,8 @@ class FilterController(
         launch { commands -> commands.setCategory(c, enabled) }
     }
 
-    /** Adds an exception; the running filter reloads it in place. An invalid domain is ignored (false). */
-    override suspend fun allow(domain: String): Boolean = withContext(Dispatchers.IO) { commands.allow(domain) }
+    /** Adds an exception within the cap; the running filter reloads it in place. */
+    override suspend fun allow(domain: String): AllowResult = withContext(Dispatchers.IO) { commands.allow(domain) }
 
     /**
      * Runs [block] with the commands in the background; failures are logged, never thrown. The commands

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -30,7 +31,11 @@ class AllowListScreenTest {
         val actions = AllowListActions(onRemove = { removed = it })
         rule.setContent { AuroraTheme { AllowListScreen(state, actions = actions) } }
 
-        rule.onNode(hasContentDescription("Quitar b.example")).assertHeightIsAtLeast(48.dp).performClick()
+        rule
+            .onNode(hasContentDescription("Quitar b.example"))
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
 
         assertEquals("b.example", removed)
     }
@@ -40,8 +45,12 @@ class AllowListScreenTest {
         var added: String? = null
         val actions = AllowListActions(onAdd = { added = it })
         rule.setContent { AuroraTheme { AllowListScreen(AllowListState(loading = false), actions = actions) } }
-        rule.onNode(hasSetTextAction()).performTextInput("example.com")
-        rule.onNodeWithText("Añadir").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNode(hasSetTextAction()).performScrollTo().performTextInput("example.com")
+        rule
+            .onNodeWithText("Añadir")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
 
         assertEquals("example.com", added)
     }

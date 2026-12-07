@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -33,9 +34,41 @@ abstract class AllowedDomainDao {
         DomainNames.normalize(domain)?.let { delete(it) }
     }
 
+    /**
+     * Adds the exception (normalized) if it is already there or [fits] allows one more, in one transaction, so two
+     * adds can never both squeeze past the cap. [fits] gets the current [AllowListUsage] and the normalized name.
+     * True if stored. Throws [IllegalArgumentException] for an invalid domain, like [add].
+     */
+    @Transaction
+    open suspend fun addIfFits(
+        d: AllowedDomainEntity,
+        fits: (AllowListUsage, String) -> Boolean,
+    ): Boolean {
+        val domain = requireNotNull(DomainNames.normalize(d.domain)) { "invalid domain" }
+        if (!exists(domain) && !fits(usage(), domain)) return false
+        insert(d.copy(domain = domain))
+        return true
+    }
+
+    /**
+     * How many exceptions there are, and the bytes their names take in the engine's JSON `allow` array: each name
+     * plus 3 (two quotes and a comma; names are ASCII), as `AllowListPolicy.cost`.
+     */
+    @Query("SELECT COUNT(*) AS entries, COALESCE(SUM(LENGTH(domain) + 3), 0) AS bytes FROM allowed_domains")
+    abstract suspend fun usage(): AllowListUsage
+
+    @Query("SELECT EXISTS(SELECT 1 FROM allowed_domains WHERE domain = :domain)")
+    protected abstract suspend fun exists(domain: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun insert(d: AllowedDomainEntity)
 
     @Query("DELETE FROM allowed_domains WHERE domain = :domain")
     protected abstract suspend fun delete(domain: String)
 }
+
+/** Size of the allow list: rows and the bytes of their names in the engine's JSON (see [AllowedDomainDao.usage]). */
+data class AllowListUsage(
+    val entries: Int,
+    val bytes: Long,
+)

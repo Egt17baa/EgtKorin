@@ -15,6 +15,7 @@ internal fun shieldTitle(shield: Shield): Int =
     when (shield) {
         Shield.Checking -> R.string.shield_checking
         Shield.Unavailable -> R.string.shield_unavailable
+        Shield.Unknown -> R.string.shield_unknown
         Shield.Off -> R.string.shield_off
         Shield.Starting -> R.string.shield_starting
         Shield.Protected -> R.string.shield_protected
@@ -38,14 +39,14 @@ internal fun shieldDetails(state: HomeState): List<String> {
         }
     val running = state.filter is FilterState.Active || state.filter is FilterState.Paused
     val operator = if (running && state.operatorFallback) stringResource(R.string.operator_fallback) else null
-    val failed = if (state.failed) stringResource(R.string.state_failed) else null
-    return main + listOfNotNull(operator, failed)
+    return main + listOfNotNull(operator)
 }
 
 private fun simpleDetail(shield: Shield): Int =
     when (shield) {
         Shield.Checking -> R.string.shield_detail_checking
         Shield.Unavailable -> R.string.shield_detail_unavailable
+        Shield.Unknown -> R.string.state_failed
         Shield.Off -> R.string.shield_detail_off
         Shield.Starting -> R.string.shield_detail_starting
         Shield.Protected -> R.string.shield_detail_protected

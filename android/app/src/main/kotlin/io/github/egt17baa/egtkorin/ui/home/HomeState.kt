@@ -54,6 +54,9 @@ sealed interface Shield {
     /** The engine cannot run on this device. */
     data object Unavailable : Shield
 
+    /** The filter state or the settings could not be read: never shown as protected. */
+    data object Unknown : Shield
+
     data object Off : Shield
 
     data object Starting : Shield
@@ -96,15 +99,21 @@ data class HomeState(
     /** `generated_at` of the installed lists (seconds), null while none are installed or it is unknown. */
     val listsInstalledAtUnix: Long? = null,
     val nowMs: Long = 0,
-    /** Reading the settings or the filter state failed (logged); the screen shows a notice. */
-    val failed: Boolean = false,
+    /** Reading the settings failed (logged); retried with backoff, cleared by the next good read. */
+    val settingsFailed: Boolean = false,
+    /** Following the filter state failed (logged). */
+    val filterFailed: Boolean = false,
 ) {
+    /** Part of the state is unknown: the shield and the modules then claim nothing (fail-safe). */
+    val failed: Boolean get() = settingsFailed || filterFailed
+
     val listsStale: Boolean get() = ListsAge.isStale(listsInstalledAtUnix, nowMs)
 
     val shield: Shield
         get() =
             when {
                 checking -> Shield.Checking
+                failed -> Shield.Unknown
                 filter is FilterState.Error -> Shield.Error(filter.reason == ENGINE_UNAVAILABLE_REASON)
                 engine !is EngineStatus.Ready -> Shield.Unavailable
                 else -> filterShield(filter)
@@ -136,7 +145,7 @@ data class HomeState(
                 val active = filter as? FilterState.Active
                 val status =
                     when {
-                        active == null || !enabled -> ModuleStatus.NotActive
+                        failed || active == null || !enabled -> ModuleStatus.NotActive
                         kind.category in active.missing -> ModuleStatus.NotReady
                         else -> ModuleStatus.Active
                     }

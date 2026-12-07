@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -58,6 +59,37 @@ class FilterCommandsTest {
             assertFalse(handleAction(NotificationActionReceiver.ACTION_ALLOW, 0, "not a domain", commands))
             assertFalse(handleAction(NotificationActionReceiver.ACTION_ALLOW, 0, null, commands))
             assertTrue(dao.rows.value.isEmpty())
+        }
+
+    @Test
+    fun `allow_cap_on_the_write_path - a full list stores nothing, a domain already there still counts`() =
+        runBlocking {
+            val full = (0 until AllowListPolicy.MAX_ENTRIES).map { AllowedDomainEntity("d$it.example", 1) }
+            dao.rows.value = full
+
+            assertEquals(AllowResult.FULL, commands.allow("new.example"))
+            assertFalse(handleAction(NotificationActionReceiver.ACTION_ALLOW, 0, "new.example", commands))
+            assertEquals(full, dao.rows.value)
+            assertEquals(AllowResult.ADDED, commands.allow("D7.Example."))
+            assertEquals(AllowResult.INVALID, commands.allow("not a domain"))
+            assertEquals(AllowListPolicy.MAX_ENTRIES, dao.rows.value.size)
+        }
+
+    @Test
+    fun `allow_cap_counts_bytes - long names fill the list before the entry cap`() =
+        runBlocking {
+            val long = "a".repeat(60) + "." + "b".repeat(60) + "." + "c".repeat(60) + ".example"
+            var n = 0
+            var last = AllowResult.ADDED
+            while (last == AllowResult.ADDED && n <= AllowListPolicy.MAX_ENTRIES) {
+                last = commands.allow("$n.$long")
+                if (last == AllowResult.ADDED) n++
+            }
+
+            assertEquals(AllowResult.FULL, last)
+            assertTrue(n < AllowListPolicy.MAX_ENTRIES)
+            assertTrue(dao.usage().bytes <= AllowListPolicy.MAX_BYTES)
+            assertEquals(n, dao.rows.value.size)
         }
 
     @Test

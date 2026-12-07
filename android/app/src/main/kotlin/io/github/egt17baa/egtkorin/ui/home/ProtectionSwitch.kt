@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.ui.home
 
+import androidx.lifecycle.ViewModel
 import io.github.egt17baa.egtkorin.filter.safeLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,17 @@ enum class SwitchNotice {
 }
 
 /**
+ * What the switch remembers across activity recreation (rotation): a ViewModel, kept by the activity.
+ */
+class SwitchMemory : ViewModel() {
+    internal val notice = MutableStateFlow<SwitchNotice?>(null)
+    internal val notificationsMissing = MutableStateFlow(false)
+
+    /** The user refused POST_NOTIFICATIONS in this process: do not ask again (the hint stays). */
+    @Volatile internal var notificationsRefused = false
+}
+
+/**
  * Turning protection on: VPN consent first (without it nothing can filter), then start, then, on Android 13+ and
  * only now (in context, never at launch), the notification permission. A refused notification permission never
  * blocks the filter: the screen only shows a hint that danger alerts are hidden ([notificationsMissing]).
@@ -36,10 +48,11 @@ class ProtectionSwitch(
     private val gate: PermissionGate,
     private val start: () -> Unit,
     private val stop: () -> Unit,
+    private val memory: SwitchMemory = SwitchMemory(),
     private val log: (String, Throwable?) -> Unit = ::safeLog,
 ) {
-    private val mutableNotice = MutableStateFlow<SwitchNotice?>(null)
-    private val mutableMissing = MutableStateFlow(false)
+    private val mutableNotice = memory.notice
+    private val mutableMissing = memory.notificationsMissing
 
     val notice: StateFlow<SwitchNotice?> = mutableNotice.asStateFlow()
 
@@ -65,6 +78,7 @@ class ProtectionSwitch(
 
     fun onNotificationsResult(granted: Boolean) {
         mutableMissing.value = !granted
+        if (!granted) memory.notificationsRefused = true
     }
 
     /** Reads the notification permission again (the user may have changed it in the system settings). */
@@ -74,7 +88,8 @@ class ProtectionSwitch(
 
     private fun proceed() {
         start()
-        if (needsNotificationPermission()) contained("notification permission", Unit) { gate.requestNotifications() }
+        if (memory.notificationsRefused || !needsNotificationPermission()) return
+        contained("notification permission", Unit) { gate.requestNotifications() }
     }
 
     private fun onVpnDenied() {

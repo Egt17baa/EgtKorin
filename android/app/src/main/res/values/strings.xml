@@ -8,6 +8,7 @@
     <!-- Only while the DNS filter runs with phishing and malware on and no private DNS bypass (Shield.Protected). -->
     <string name="shield_protected">You are protected</string>
     <string name="shield_unavailable">Protection unavailable</string>
+    <string name="shield_unknown">Protection status unknown</string>
     <string name="shield_detail_checking">Verifying the engine and the threat lists.</string>
     <string name="shield_detail_protected">The DNS filter blocks phishing and malware.</string>
     <string name="shield_detail_unavailable">The security engine could not start on this device.</string>
@@ -49,9 +50,9 @@
     <string name="action_pause_until">Until resumed</string>
     <string name="action_resume">Resume</string>
     <string name="action_allow_domain">Allow this domain</string>
-    <string name="danger_title">Dangerous site blocked</string>
-    <string name="danger_phishing">We blocked a dangerous site: %1$s (phishing)</string>
-    <string name="danger_malware">We blocked a dangerous site: %1$s (malware)</string>
+    <string name="danger_title_phishing">Phishing site blocked</string>
+    <string name="danger_title_malware">Malware site blocked</string>
+    <string name="danger_text">We blocked a dangerous site: %1$s</string>
     <string name="danger_from_app">%1$s (app: %2$s)</string>
 
     <!-- Protection controls, block log, exceptions and settings (Plan 4 task 10). -->

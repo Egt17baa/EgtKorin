@@ -83,6 +83,13 @@ class HomeScreenTest {
     }
 
     @Test
+    fun `failed settings show an unknown status, never protected`() {
+        show(state().copy(settingsFailed = true))
+        rule.onNodeWithText("Estado de la protección desconocido").assertExists()
+        rule.onNodeWithText("Estás protegido").assertDoesNotExist()
+    }
+
+    @Test
     fun `engine unavailable error explains it`() {
         show(state(FilterState.Error("engine unavailable")))
         rule.onNodeWithText("La protección se ha detenido por un error").assertExists()

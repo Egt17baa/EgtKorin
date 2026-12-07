@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -149,10 +150,43 @@ class HomeViewModelTest {
     fun `a failing settings flow is logged and marks the state, never crashes`() =
         runTest {
             val vm = viewModel(settingsFlow = flow { throw IllegalStateException("datastore") })
-            testScheduler.advanceUntilIdle()
+            testScheduler.runCurrent()
 
             assertTrue(vm.state.value.failed)
             assertTrue(log.entries.any { it.second is IllegalStateException })
+            vm.close()
+        }
+
+    @Test
+    fun `settings that fail while the filter runs leave the shield Unknown, then recover`() =
+        runTest {
+            controls.state.value = FilterState.Active(emptySet())
+            var reads = 0
+            val flaky =
+                flow {
+                    reads++
+                    check(reads > 1) { "datastore" }
+                    emit(Settings(filterEnabled = true))
+                }
+            val vm = viewModel(settingsFlow = flaky)
+            testScheduler.runCurrent()
+
+            assertEquals(Shield.Unknown, vm.state.value.shield) // never Protected on stale defaults
+            assertTrue(
+                vm.state.value.modules
+                    .none { it.status == ModuleStatus.Active },
+            )
+            controls.state.value = FilterState.Off // the filter stops while the settings are failing
+            testScheduler.runCurrent()
+            assertEquals(FilterState.Off, vm.state.value.filter) // still followed, apart from the settings
+            assertNotEquals(Shield.Protected, vm.state.value.shield)
+            controls.state.value = FilterState.Active(emptySet())
+
+            testScheduler.advanceTimeBy(1_001)
+            testScheduler.runCurrent()
+
+            assertFalse(vm.state.value.failed)
+            assertEquals(Shield.Protected, vm.state.value.shield)
             vm.close()
         }
 

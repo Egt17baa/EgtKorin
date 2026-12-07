@@ -32,7 +32,40 @@ class ProtectionSwitchTest {
     private fun switch(
         gate: PermissionGate,
         sdk: Int = 34,
-    ) = ProtectionSwitch(sdk, gate, start = { calls += "start" }, stop = { calls += "stop" })
+        memory: SwitchMemory = SwitchMemory(),
+    ) = ProtectionSwitch(sdk, gate, start = { calls += "start" }, stop = { calls += "stop" }, memory = memory)
+
+    @Test
+    fun `a refused notification permission is not asked again on the next start`() {
+        val gate = FakeGate()
+        val s = switch(gate, sdk = 33)
+        s.toggle(true)
+        s.onNotificationsResult(granted = false)
+        s.toggle(false)
+
+        s.toggle(true)
+
+        assertEquals(listOf("start", "stop", "start"), calls) // protection still starts
+        assertEquals(listOf("notifications"), gate.requests)
+        assertTrue(s.notificationsMissing.value)
+    }
+
+    @Test
+    fun `the notice and the refusal survive a new activity (rotation)`() {
+        val memory = SwitchMemory()
+        val first = switch(FakeGate(vpnGranted = false), sdk = 33, memory = memory)
+        first.toggle(true)
+        first.onVpnResult(granted = false)
+        first.onNotificationsResult(granted = false)
+
+        val gate = FakeGate()
+        val second = switch(gate, sdk = 33, memory = memory)
+
+        assertEquals(SwitchNotice.VPN_DENIED, second.notice.value)
+        assertTrue(second.notificationsMissing.value)
+        second.toggle(true)
+        assertTrue(gate.requests.isEmpty())
+    }
 
     @Test
     fun `toggle_requests_vpn_permission_when_needed - start waits for the consent`() {

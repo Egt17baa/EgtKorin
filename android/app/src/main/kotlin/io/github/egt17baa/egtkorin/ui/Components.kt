@@ -111,3 +111,10 @@ fun NoticeCard(
         Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
     }
 }
+
+/** «Listas del <fecha>», or that they are still being prepared ([installedAtUnix] null). */
+@Composable
+fun listsDateText(installedAtUnix: Long?): String =
+    installedAtUnix
+        ?.let { stringResource(R.string.lists_date, Formats.date(it)) }
+        ?: stringResource(R.string.lists_not_installed)

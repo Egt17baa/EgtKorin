@@ -86,6 +86,16 @@ class HomeStateTest {
     }
 
     @Test
+    fun `failed sources never look protected - the shield is Unknown and no module is Active`() {
+        val running = state(FilterState.Active(emptySet()))
+        for (s in listOf(running.copy(settingsFailed = true), running.copy(filterFailed = true))) {
+            assertEquals(Shield.Unknown, s.shield)
+            assertTrue(s.modules.all { it.status == ModuleStatus.NotActive })
+        }
+        assertEquals(Shield.Checking, running.copy(checking = true, settingsFailed = true).shield)
+    }
+
+    @Test
     fun `modules follow the settings and the running filter`() {
         val s = state(FilterState.Active(setOf(ADS, MALWARE)), categories = all - ADS)
         val byCategory = s.modules.associateBy { it.kind.category }

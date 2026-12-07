@@ -23,6 +23,7 @@ private class FakeLists(
     var installed: Long?,
 ) : ListsStatus {
     override val lastResult = MutableStateFlow<Pair<Long, UpdateResult>?>(null)
+    override val installs = MutableStateFlow(0L)
     var updates = 0
     var updateThrows = false
 
@@ -112,6 +113,23 @@ class SettingsViewModelTest {
 
             assertFalse(vm.state.value.listsStale)
             assertEquals(now to UpdateResult.Updated(now / 1000), vm.state.value.lastUpdate)
+            vm.close()
+        }
+
+    @Test
+    fun `a lists switch without an update re-reads the date`() =
+        runTest {
+            lists.installed = (now - 8 * DAY_MS) / 1000
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.state.value.listsStale)
+
+            lists.installed = now / 1000 // bundled lists installed, or a rollback: no new update result
+            lists.installs.value += 1
+            testScheduler.advanceUntilIdle()
+
+            assertFalse(vm.state.value.listsStale)
+            assertEquals(now / 1000, vm.state.value.listsInstalledAtUnix)
             vm.close()
         }
 

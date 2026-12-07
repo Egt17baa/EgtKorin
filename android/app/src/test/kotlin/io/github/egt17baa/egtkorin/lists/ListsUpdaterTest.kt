@@ -83,6 +83,19 @@ class ListsUpdaterTest {
     private fun generations() = root.listFiles().orEmpty().count { it.name.startsWith("gen-") }
 
     @Test
+    fun installs_counts_every_switch_and_nothing_else() {
+        val u = updater()
+        publish(release1)
+        assertEquals(0L, u.installs.value)
+
+        runBlocking { u.runOnce() }
+        assertEquals(1L, u.installs.value)
+
+        runBlocking { u.runOnce() } // up to date: nothing switched
+        assertEquals(1L, u.installs.value)
+    }
+
+    @Test
     fun valid_update_switches_atomically() {
         val first = installFirst()
         val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)

@@ -7,6 +7,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.DomainNames
+import io.github.egt17baa.egtkorin.filter.AllowListPolicy
+import io.github.egt17baa.egtkorin.filter.AllowResult
 import io.github.egt17baa.egtkorin.filter.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -37,7 +39,7 @@ data class AllowListState(
  */
 class AllowListViewModel(
     allowed: Flow<List<AllowedDomainEntity>>,
-    private val addDomain: suspend (String) -> Boolean,
+    private val addDomain: suspend (String) -> AllowResult,
     private val removeDomain: suspend (String) -> Unit,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String, Throwable?) -> Unit = ::safeLog,
@@ -67,7 +69,7 @@ class AllowListViewModel(
             !AllowListPolicy.canAdd(state.value.domains, domain) -> show(AllowMessage.Full)
             else ->
                 scope.launch {
-                    show(contained { if (addDomain(domain)) AllowMessage.Added(domain) else AllowMessage.Invalid })
+                    show(contained { addDomain(domain).message(domain) })
                 }
         }
     }
@@ -105,7 +107,7 @@ class AllowListViewModel(
     companion object {
         fun factory(
             allowed: () -> Flow<List<AllowedDomainEntity>>,
-            add: suspend (String) -> Boolean,
+            add: suspend (String) -> AllowResult,
             remove: suspend (String) -> Unit,
         ): ViewModelProvider.Factory = viewModelFactory { initializer { AllowListViewModel(allowed(), add, remove) } }
     }

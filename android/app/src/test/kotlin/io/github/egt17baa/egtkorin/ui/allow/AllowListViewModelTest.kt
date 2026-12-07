@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.ui.allow
 
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
+import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.filter.EngineConfig
 import io.github.egt17baa.egtkorin.ui.FakeFilterControls
 import io.github.egt17baa.egtkorin.ui.RecordingLog
@@ -103,7 +104,7 @@ class AllowListViewModelTest {
 
     @Test
     fun `the never-block list fits in the room the cap keeps for it`() {
-        val names = EngineConfig.parseNeverBlock(File("../../data/never-block.txt").readText())
+        val names = EngineConfig.parseNeverBlock(repoFile("data/never-block.txt").readText())
 
         assertTrue(names.size <= EngineConfig.MAX_ALLOW - AllowListPolicy.MAX_ENTRIES)
         assertTrue(AllowListPolicy.bytes(names) <= EngineConfig.MAX_ALLOW_BYTES - AllowListPolicy.MAX_BYTES)
@@ -123,4 +124,26 @@ class AllowListViewModelTest {
             assertEquals(AllowMessage.Full, vm.state.value.message)
             vm.close()
         }
+
+    @Test
+    fun `a full answer from the write path is reported as full`() =
+        runTest {
+            controls.allowFull = true // the screen's own count says it fits; the database decides
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.add("new.example")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AllowMessage.Full, vm.state.value.message)
+            assertTrue(controls.allowed.value.isEmpty())
+            vm.close()
+        }
 }
+
+/** [path] from the repository root, found by walking up from the working directory (Gradle and IDEs differ). */
+private fun repoFile(path: String): File =
+    generateSequence(File(System.getProperty("user.dir") ?: ".").absoluteFile) { it.parentFile }
+        .map { File(it, path) }
+        .firstOrNull { it.isFile }
+        ?: error("$path not found above ${System.getProperty("user.dir")}")

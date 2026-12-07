@@ -104,15 +104,17 @@ class FilterNotifications(
         appLabel: String?,
     ) {
         val id = dangerId(domain)
-        val kind = if (category == FilterCategory.PHISHING) R.string.danger_phishing else R.string.danger_malware
-        val what = ctx.getString(kind, domain)
+        // The text is the spec's sentence, verbatim; the category goes in the title.
+        val title =
+            if (category == FilterCategory.PHISHING) R.string.danger_title_phishing else R.string.danger_title_malware
+        val what = ctx.getString(R.string.danger_text, domain)
         val text = appLabel?.let { ctx.getString(R.string.danger_from_app, what, it) } ?: what
         // Allowing a dangerous domain needs the phone unlocked (Android 12+), even from the lock screen.
         val allowIntent = NotificationActionReceiver.allow(ctx, domain, id)
         val allow = action(R.string.action_allow_domain, allowIntent, authenticationRequired = true)
         val n =
             alertBuilder(text)
-                .setContentTitle(ctx.getString(R.string.danger_title))
+                .setContentTitle(ctx.getString(title))
                 .addAction(allow)
                 .build()
         manager?.notify(id, n)

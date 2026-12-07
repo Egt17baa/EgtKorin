@@ -39,9 +39,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.settings.FilterCategory
-import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.Route
+import io.github.egt17baa.egtkorin.ui.listsDateText
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.glass
@@ -83,12 +83,15 @@ fun HomeScreen(
 ) {
     var selected by rememberSaveable { mutableIntStateOf(Tab.Home.ordinal) }
     val tab = Tab.entries[selected]
-    Box(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+    // The bar sits below the scrolling area, never on top of it: a node scrolled into view (a test's
+    // performScrollTo, TalkBack or the keyboard bringing it into view) is never hidden under the bar.
+    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(
             Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = BAR_CLEARANCE),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Header { actions.onOpen(Route.Settings) }
@@ -102,11 +105,9 @@ fun HomeScreen(
                 Tab.Advanced -> LinkCard(stringResource(R.string.open_settings)) { actions.onOpen(Route.Settings) }
             }
         }
-        BottomBar(tab, { selected = it.ordinal }, Modifier.align(Alignment.BottomCenter))
+        BottomBar(tab, { selected = it.ordinal })
     }
 }
-
-private val BAR_CLEARANCE = 96.dp
 
 @Composable
 private fun Header(onSettings: () -> Unit) {
@@ -139,18 +140,11 @@ private fun HomeContent(
 @Composable
 private fun ListsAgeCard(state: HomeState) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
-    val installed = state.listsInstalledAtUnix
     Column(
         Modifier.fillMaxWidth().glass(GlassLevel.Subtle).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val line =
-            if (installed == null) {
-                stringResource(R.string.lists_not_installed)
-            } else {
-                stringResource(R.string.lists_date, Formats.date(installed))
-            }
-        Text(line, color = text, style = MaterialTheme.typography.bodyMedium)
+        Text(listsDateText(state.listsInstalledAtUnix), color = text, style = MaterialTheme.typography.bodyMedium)
         if (state.listsStale) {
             Text(stringResource(R.string.lists_stale), color = text, style = MaterialTheme.typography.bodyMedium)
         }

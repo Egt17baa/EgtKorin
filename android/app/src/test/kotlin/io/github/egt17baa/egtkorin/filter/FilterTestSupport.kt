@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import io.github.egt17baa.egtkorin.data.AllowListUsage
 import io.github.egt17baa.egtkorin.data.AllowedDomainDao
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.BlockEventDao
@@ -212,6 +213,11 @@ internal class FakeAllowedDao : AllowedDomainDao() {
     override suspend fun delete(domain: String) {
         rows.value = rows.value.filter { it.domain != domain }
     }
+
+    override suspend fun usage(): AllowListUsage =
+        AllowListUsage(rows.value.size, rows.value.sumOf { AllowListPolicy.cost(it.domain).toLong() })
+
+    override suspend fun exists(domain: String): Boolean = rows.value.any { it.domain == domain }
 
     fun domains(): Flow<List<String>> = rows.map { list -> list.map { it.domain } }
 }

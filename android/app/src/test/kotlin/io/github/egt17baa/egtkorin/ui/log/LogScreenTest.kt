@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -39,6 +40,7 @@ class LogScreenTest {
 
         rule
             .onNode(hasContentDescription("Permitir este dominio: evil.example"))
+            .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
 
@@ -54,8 +56,16 @@ class LogScreenTest {
         rule.setContent {
             AuroraTheme { LogScreen(state, actions = LogActions(onFilter = { filter = it }, onBack = { back = true })) }
         }
-        rule.onNodeWithText("Todo").assertHeightIsAtLeast(48.dp).performClick()
-        rule.onNodeWithText("‹ Atrás").assertHeightIsAtLeast(48.dp).performClick()
+        rule
+            .onNodeWithText("Todo")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        rule
+            .onNodeWithText("‹ Atrás")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
 
         assertEquals(null, filter)
         assertEquals(true, back)

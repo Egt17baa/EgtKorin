@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -34,7 +36,7 @@ import kotlinx.coroutines.launch
 class HomeSources(
     val filter: FilterControls,
     val settings: Flow<Settings>,
-    /** Emits after every update attempt ([io.github.egt17baa.egtkorin.lists.ListsUpdater.lastResult]). */
+    /** Emits after every update attempt and every switch to new lists (the bundled install too). */
     val listsChanged: Flow<Any?>,
     /** [io.github.egt17baa.egtkorin.lists.ListsStore.installedGeneratedAtUnix]: a small file read. */
     val listsInstalledAtUnix: () -> Long?,
@@ -66,6 +68,14 @@ class HomeViewModel(
     init {
         scope.launch { checkEngine() }
         scope.launch { followFilter() }
+        scope.launch {
+            // A failure marks the state (fail-safe shield: never Protected on stale settings) and is retried.
+            sources.settings
+                .retryWithBackoff { e ->
+                    log("home screen settings failed", e)
+                    mutableState.update { it.copy(settingsFailed = true) }
+                }.collect { s -> mutableState.update { it.copy(settings = s, settingsFailed = false) } }
+        }
         scope.launch {
             // Read once at start, then after every update attempt and every refresh (the screen coming back).
             merge(sources.listsChanged, refreshes).collect {
@@ -110,15 +120,16 @@ class HomeViewModel(
         }
     }
 
+    /** The three filter flows, apart from the settings: a settings failure never freezes the filter state. */
     private suspend fun followFilter() {
         val filter = sources.filter
-        combine(filter.state, filter.privateDnsBypass, filter.operatorFallback, sources.settings) { f, b, o, s ->
+        combine(filter.state, filter.privateDnsBypass, filter.operatorFallback) { f, b, o ->
             mutableState.update {
-                it.copy(filter = f, privateDnsBypass = b, operatorFallback = o, settings = s, failed = false)
+                it.copy(filter = f, privateDnsBypass = b, operatorFallback = o, filterFailed = false)
             }
         }.catch { e ->
-            log("home screen state failed", e)
-            mutableState.update { it.copy(failed = true) }
+            log("filter state failed", e)
+            mutableState.update { it.copy(filterFailed = true) }
         }.collect { }
     }
 
@@ -168,4 +179,17 @@ private fun readInstalled(
     } catch (e: Exception) {
         log("lists date unreadable", e)
         null
+    }
+
+private const val RETRY_FIRST_MS = 1_000L
+private const val RETRY_MAX_MS = 60_000L
+private const val RETRY_MAX_SHIFT = 6L
+
+/** Retries for ever after [onFailure], waiting 1 s, 2 s, 4 s... up to 60 s; cancellation is never retried. */
+private fun <T> Flow<T>.retryWithBackoff(onFailure: (Throwable) -> Unit): Flow<T> =
+    retryWhen { e, attempt ->
+        if (e is CancellationException) throw e
+        onFailure(e)
+        delay(minOf(RETRY_MAX_MS, RETRY_FIRST_MS shl minOf(attempt, RETRY_MAX_SHIFT).toInt()))
+        true
     }

@@ -7,7 +7,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -128,6 +130,35 @@ class AppDatabaseTest {
             dao.remove("BÜCHER.example")
 
             assertEquals(emptyList<AllowedDomainEntity>(), dao.all().first())
+        }
+
+    @Test
+    fun `allowed_domain_usage_and_capped_add - counts in SQL as the policy does, refuses past the cap`() =
+        runBlocking {
+            val dao = db.allowedDomains()
+            assertEquals(AllowListUsage(0, 0), dao.usage())
+            dao.add(AllowedDomainEntity("a.example", addedMs = 1))
+            dao.add(AllowedDomainEntity("bb.example", addedMs = 1))
+            assertEquals(AllowListUsage(2, "a.example".length + "bb.example".length + 6L), dao.usage())
+
+            val seen = mutableListOf<Pair<AllowListUsage, String>>()
+            val refuse = { u: AllowListUsage, name: String ->
+                seen += u to name
+                false
+            }
+            assertFalse(dao.addIfFits(AllowedDomainEntity("New.Example.", addedMs = 2), refuse))
+            assertEquals(listOf(dao.usage() to "new.example"), seen)
+            assertTrue(dao.addIfFits(AllowedDomainEntity("A.EXAMPLE", addedMs = 3), refuse)) // already there
+            assertTrue(dao.addIfFits(AllowedDomainEntity("c.example", addedMs = 4)) { _, _ -> true })
+
+            assertEquals(
+                listOf(
+                    AllowedDomainEntity("a.example", 3),
+                    AllowedDomainEntity("bb.example", 1),
+                    AllowedDomainEntity("c.example", 4),
+                ),
+                dao.all().first(),
+            )
         }
 
     @Test

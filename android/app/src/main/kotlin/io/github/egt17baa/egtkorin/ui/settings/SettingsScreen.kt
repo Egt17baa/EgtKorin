@@ -29,6 +29,7 @@ import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.listsDateText
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -116,16 +117,7 @@ private fun UpdatesCard(
 private fun ListsLines(state: SettingsState) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     val style = MaterialTheme.typography.bodyMedium
-    val installed = state.listsInstalledAtUnix
-    val date =
-        if (installed ==
-            null
-        ) {
-            stringResource(R.string.lists_not_installed)
-        } else {
-            stringResource(R.string.lists_date, Formats.date(installed))
-        }
-    Text(date, color = text, style = style)
+    Text(listsDateText(state.listsInstalledAtUnix), color = text, style = style)
     if (state.listsStale) Text(stringResource(R.string.lists_stale), color = text, style = style)
     val last = state.lastUpdate
     val lastLine =

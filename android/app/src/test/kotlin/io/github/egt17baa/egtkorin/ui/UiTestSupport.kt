@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.ui
 
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.DomainNames
+import io.github.egt17baa.egtkorin.filter.AllowResult
 import io.github.egt17baa.egtkorin.filter.FilterControls
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.settings.FilterCategory
@@ -19,6 +20,7 @@ internal class FakeFilterControls : FilterControls {
     val calls = mutableListOf<String>()
     val allowed = MutableStateFlow<List<AllowedDomainEntity>>(emptyList())
     var allowThrows = false
+    var allowFull = false
 
     override fun start() {
         calls += "start"
@@ -43,13 +45,21 @@ internal class FakeFilterControls : FilterControls {
         calls += "category:$c:$enabled"
     }
 
-    override suspend fun allow(domain: String): Boolean {
+    override suspend fun allow(domain: String): AllowResult {
         check(!allowThrows) { "database closed" }
-        val name = DomainNames.normalize(domain) ?: return false
-        val others = allowed.value.filter { it.domain != name }
-        allowed.value = (others + AllowedDomainEntity(name, 1)).sortedBy { it.domain }
-        calls += "allow:$name"
-        return true
+        val name = DomainNames.normalize(domain)
+        val result =
+            when {
+                name == null -> AllowResult.INVALID
+                allowFull -> AllowResult.FULL
+                else -> AllowResult.ADDED
+            }
+        if (name != null && result == AllowResult.ADDED) {
+            val others = allowed.value.filter { it.domain != name }
+            allowed.value = (others + AllowedDomainEntity(name, 1)).sortedBy { it.domain }
+            calls += "allow:$name"
+        }
+        return result
     }
 }
 

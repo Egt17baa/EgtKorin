@@ -98,6 +98,14 @@ class ListsUpdater(
     /** Time ([clock] ms) and outcome of the last [runOnce] in this process, for the settings screen. */
     val lastResult: StateFlow<Pair<Long, UpdateResult>?> = last.asStateFlow()
 
+    private val switches = MutableStateFlow(0L)
+
+    /**
+     * Counts the switches to a new generation in this process (the bundled snapshot or a download), so the
+     * screens re-read the installed lists' date: [lastResult] alone misses the bundled install at first start.
+     */
+    val installs: StateFlow<Long> = switches.asStateFlow()
+
     /** Installs the bundled snapshot if it is newer than the active generation; null without [bundled]. */
     suspend fun installBundled(): BundledInstall? =
         withContext(Dispatchers.IO) {
@@ -137,6 +145,7 @@ class ListsUpdater(
 
     /** Tells [onListsChanged]; its own failure must not undo or hide a committed switch. */
     private fun notifyChanged() {
+        switches.value += 1
         val active = store.active() ?: return
         try {
             onListsChanged.onListsChanged(active)

@@ -23,10 +23,13 @@ import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
 import io.github.egt17baa.egtkorin.ui.home.ProtectionSwitch
+import io.github.egt17baa.egtkorin.ui.home.SwitchMemory
 import io.github.egt17baa.egtkorin.ui.log.LogViewModel
 import io.github.egt17baa.egtkorin.ui.settings.ListsStatus
 import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 
 /**
  * The only activity: the four screens, plus the permissions behind the protection switch ([PermissionGate]): VPN
@@ -42,7 +45,7 @@ class MainActivity :
             HomeSources(
                 filter = graph.filter,
                 settings = graph.settings.settings,
-                listsChanged = graph.listsUpdater.lastResult,
+                listsChanged = combine(graph.listsUpdater.lastResult, graph.listsUpdater.installs) { r, n -> r to n },
                 listsInstalledAtUnix = graph.listsStore::installedGeneratedAtUnix,
                 clock = System::currentTimeMillis,
             )
@@ -66,6 +69,7 @@ class MainActivity :
         SettingsViewModel.factory({ graph.settings }, { AppListsStatus(graph) }, { graph.filter.operatorFallback })
     }
 
+    private val switchMemory by viewModels<SwitchMemory>()
     private lateinit var protection: ProtectionSwitch
     private val vpnConsent =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -77,7 +81,14 @@ class MainActivity :
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         graph.startListsMaintenance()
-        protection = ProtectionSwitch(Build.VERSION.SDK_INT, this, start = { home.start() }, stop = { home.stop() })
+        protection =
+            ProtectionSwitch(
+                Build.VERSION.SDK_INT,
+                this,
+                start = { home.start() },
+                stop = { home.stop() },
+                memory = switchMemory,
+            )
         enableEdgeToEdge()
         val models = ScreenModels({ home }, { log }, { allowList }, { settings })
         setContent { AppContent(models, protection, ::openNotificationSettings) }
@@ -121,6 +132,8 @@ private class AppListsStatus(
     private val graph: AppGraph,
 ) : ListsStatus {
     override val lastResult: StateFlow<Pair<Long, UpdateResult>?> get() = graph.listsUpdater.lastResult
+
+    override val installs: Flow<Any?> get() = graph.listsUpdater.installs
 
     override fun installedGeneratedAtUnix(): Long? = graph.listsStore.installedGeneratedAtUnix()
 

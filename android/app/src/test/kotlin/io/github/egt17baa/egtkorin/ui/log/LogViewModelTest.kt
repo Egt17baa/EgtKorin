@@ -3,10 +3,10 @@ package io.github.egt17baa.egtkorin.ui.log
 
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.BlockEventEntity
+import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.ui.FakeFilterControls
 import io.github.egt17baa.egtkorin.ui.RecordingLog
-import io.github.egt17baa.egtkorin.ui.allow.AllowListPolicy
 import io.github.egt17baa.egtkorin.ui.allow.AllowMessage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -121,6 +121,21 @@ class LogViewModelTest {
 
             assertEquals(AllowMessage.Full, vm.state.value.message)
             assertFalse(controls.calls.any { it.startsWith("allow:") })
+            vm.close()
+        }
+
+    @Test
+    fun `a full answer from the write path is reported as full`() =
+        runTest {
+            controls.allowFull = true
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.allow("evil.example")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AllowMessage.Full, vm.state.value.message)
+            assertTrue(controls.allowed.value.isEmpty())
             vm.close()
         }
 
