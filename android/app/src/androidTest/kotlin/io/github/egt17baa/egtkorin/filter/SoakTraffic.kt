@@ -61,7 +61,7 @@ class SoakSender(
         // An exception escaping a thread would kill the process: record it as a violation instead.
         try {
             while (!stop.get()) {
-                one(i % MIX, i and 0xffff, "s$port-$i")
+                one(i % MIX, i and 0xffff, i / MIX)
                 i++
             }
         } catch (e: IllegalStateException) {
@@ -74,12 +74,12 @@ class SoakSender(
     private fun one(
         kind: Int,
         id: Int,
-        label: String,
+        round: Int,
     ) {
         val blocked = kind < 8 || kind == 18
         val ipv6 = kind >= 17 && kind != 19
         val type = if (kind == 17 || kind == 18) DnsWire.TYPE_AAAA else DnsWire.TYPE_A
-        val name = nameFor(kind, blocked, label)
+        val name = nameFor(kind, blocked, round)
         val query = DnsWire.query(name, id, type, if (kind == 19) EDNS else null)
         stats.queries.incrementAndGet()
         if (blocked) stats.blockedSent.incrementAndGet() else stats.allowedSent.incrementAndGet()
@@ -100,10 +100,10 @@ class SoakSender(
     private fun nameFor(
         kind: Int,
         blocked: Boolean,
-        label: String,
+        round: Int,
     ): String =
         when {
-            blocked -> "$label.${E2e.BLOCKED}"
+            blocked -> E2e.blockedName(round + kind)
             kind < 13 || kind == 17 -> E2e.STUB_OK
             kind == 19 -> E2e.STUB_BIG
             else -> "r${random.nextLong().toULong()}.e2e.test"
@@ -175,7 +175,7 @@ class MalformedSender(
 
     private val fixed: List<ByteArray> =
         run {
-            val blocked = DnsWire.query("m.${E2e.BLOCKED}", 0x7777)
+            val blocked = DnsWire.query(E2e.BLOCKED, 0x7777)
             val asResponse = blocked.copyOf().also { it[2] = (it[2].toInt() or 0x80).toByte() }
             val longLabel = DnsWire.query("x".repeat(64) + ".e2e.test", 0x7778)
             val v4 = DnsWire.ipv4(blocked, MALFORMED_PORT)

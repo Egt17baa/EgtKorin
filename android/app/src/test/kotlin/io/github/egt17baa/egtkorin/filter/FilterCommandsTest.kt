@@ -124,7 +124,9 @@ class FilterCommandsTest {
             assertEquals(FilterCategory.entries.toSet(), settings.state.value.categories)
 
             val native = FakeFilterNative()
-            val runner = FilterRunner(native, FakeHost(), FilterStatus(), clock).also { it.claim() }
+            val host = FakeHost()
+            val status = FilterStatus()
+            val runner = FilterRunner(native, host, status, clock).also { it.claim() }
             val inputs = inputsFrom(lists = null, neverBlock = emptyList())
             val follow = launch { runner.follow(inputs) }
             until { native.starts.isNotEmpty() }
@@ -134,6 +136,11 @@ class FilterCommandsTest {
             follow.join() // follow returns once the filter is disabled
             assertFalse(settings.state.value.filterEnabled)
             assertEquals(0L, settings.state.value.pausedUntilMs)
+            // follow itself closed the tunnel: Android never destroys a VpnService whose interface is up.
+            assertFalse(host.tunnelOpen)
+            assertEquals(native.starts.size, native.stops.size)
+            assertEquals(FilterState.Off, status.state.value)
+            assertTrue(status.isIdle())
         }
 
     @Test

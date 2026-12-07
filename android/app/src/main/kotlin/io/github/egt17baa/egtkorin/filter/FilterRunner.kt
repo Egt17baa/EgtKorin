@@ -325,11 +325,14 @@ class FilterRunner(
 }
 
 /**
- * Applies every [inputs] to the runner while the filter is enabled; returns when the user turns it off
- * (the caller then stops the service). Runs on the service's serial dispatcher.
+ * Applies every [inputs] to the runner while the filter is enabled. When the user turns it off it stops the
+ * runner (engine stopped, tunnel closed, Off) and returns; the caller then stops the service. The tunnel
+ * must be closed here, not in `onDestroy`: Android keeps a `VpnService` bound, so `stopSelf()` never
+ * destroys it, for as long as its VPN interface exists. Runs on the service's serial dispatcher.
  */
 suspend fun FilterRunner.follow(inputs: Flow<FilterInputs>) {
     inputs.takeWhile { it.settings.filterEnabled }.collect { apply(it) }
+    stop()
 }
 
 /** The inputs from their sources; equal successive inputs are dropped. */

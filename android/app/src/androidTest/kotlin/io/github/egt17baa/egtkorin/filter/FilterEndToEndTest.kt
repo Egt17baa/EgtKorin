@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import androidx.test.core.app.ActivityScenario
@@ -16,23 +19,26 @@ import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.random.Random
 
 /**
  * The real DNS filter end to end on the emulator (spec Plan 4 §6.8): the VPN service, the engine and the
  * snapshot bundled in the APK. VPN consent comes from `appops set <pkg> ACTIVATE_VPN allow`. The app
  * itself is outside its own VPN, so the queries are made by the shell user (`ping`, which resolves the
  * name through Android's resolver and prints the address it got), like any other app on the device.
+ * Android caches answers per network and every start of the filter is a new VPN network, so a name
+ * queried again in another test is asked again.
  */
 @RunWith(AndroidJUnit4::class)
 class FilterEndToEndTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val graph: AppGraph = (context.applicationContext as EgtKorinApplication).graph
+    private val connectivity = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
     private var scenario: ActivityScenario<MainActivity>? = null
 
     @Before
@@ -45,18 +51,20 @@ class FilterEndToEndTest {
 
     @After
     fun stopFilter() {
-        graph.filter.stop()
-        E2e.waitUntil("filter off", STATE_TIMEOUT_MS) { graph.filterStatus.state.value == FilterState.Off }
-        scenario?.close()
+        try {
+            graph.filter.stop()
+            waitForState("filter off") { it == FilterState.Off }
+        } finally {
+            scenario?.close()
+        }
     }
 
     @Test
     fun filter_blocks_domain_from_bundled_snapshot() {
         startFilter()
-        val name = fresh(E2e.BLOCKED)
-        val out = resolve(name)
-        assertTrue("$name was not sinkholed by the filter:\n$out", SINKHOLE.containsMatchIn(out))
-        E2e.log("blocked $name: ${out.lineSequence().firstOrNull()}")
+        val out = resolve(E2e.BLOCKED)
+        assertSinkholed(E2e.BLOCKED, out)
+        E2e.log("blocked ${E2e.BLOCKED}: ${out.lineSequence().firstOrNull()}")
     }
 
     @Test
@@ -66,30 +74,40 @@ class FilterEndToEndTest {
         assertFalse("$ALLOWED was sinkholed:\n$out", SINKHOLE.containsMatchIn(out))
         val answered = ANSWERED.find(out)
         // Without network on the emulator the engine answers SERVFAIL after its upstream timeout.
-        val failedCleanly = UNRESOLVED.containsMatchIn(out)
+        // Before Android 12 only stdout is read: a name ping cannot resolve prints nothing there.
+        val silent = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && out.isEmpty()
+        val failedCleanly = UNRESOLVED.containsMatchIn(out) || silent
         assertTrue("$ALLOWED neither resolved nor failed cleanly:\n$out", answered != null || failedCleanly)
         E2e.log("allowed $ALLOWED: ${answered?.groupValues?.get(1) ?: "SERVFAIL/no answer"}")
         val state = graph.filterStatus.state.value
         assertTrue("filter left Active: $state", state is FilterState.Active)
     }
 
+    /**
+     * After the stop no VPN network is left and Android's own resolver answers again: a blocked name gets
+     * its real address (the emulator reaches the internet through the runner).
+     */
     @Test
     fun filter_stop_restores_system_resolution() {
         startFilter()
-        assertTrue(SINKHOLE.containsMatchIn(resolve(fresh(E2e.BLOCKED))))
-        val tunVisible = E2e.shell("ip addr").contains(VpnConfig.INTERFACE_V4)
+        val blocked = E2e.blockedName(1)
+        val before = resolve(blocked)
+        assertSinkholed(blocked, before)
+        E2e.waitUntil("a VPN network while the filter is on", STATE_TIMEOUT_MS, diagnose = ::diagnostics) {
+            vpnNetworks().isNotEmpty()
+        }
+
         graph.filter.stop()
-        E2e.waitUntil("filter off", STATE_TIMEOUT_MS) { graph.filterStatus.state.value == FilterState.Off }
-        if (tunVisible) {
-            E2e.waitUntil("tunnel interface gone", STATE_TIMEOUT_MS) {
-                !E2e.shell("ip addr").contains(VpnConfig.INTERFACE_V4)
-            }
-        } else {
-            E2e.log("`ip addr` does not list the tunnel on this image: interface check skipped")
+        waitForState("filter off") { it == FilterState.Off }
+        E2e.waitUntil("no VPN network left", STATE_TIMEOUT_MS, diagnose = ::diagnostics) { vpnNetworks().isEmpty() }
+        var after = ""
+        E2e.waitUntil("a real answer from the system resolver", STATE_TIMEOUT_MS, pollMs = 500, diagnose = {
+            "last answer:\n$after\n${diagnostics()}"
+        }) {
+            after = resolve(blocked)
+            ANSWERED.containsMatchIn(after) && !SINKHOLE.containsMatchIn(after)
         }
-        E2e.waitUntil("system resolution without the filter", STATE_TIMEOUT_MS, pollMs = 500) {
-            !SINKHOLE.containsMatchIn(resolve(fresh(E2e.BLOCKED)))
-        }
+        E2e.log("after the stop $blocked: ${after.lineSequence().firstOrNull()}")
     }
 
     /**
@@ -101,10 +119,16 @@ class FilterEndToEndTest {
         assumeTrue("app attribution needs Android 10", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         startFilter()
         val since = System.currentTimeMillis()
-        val names = List(ATTRIBUTION_QUERIES) { fresh(E2e.BLOCKED) }
+        // Distinct names: the system resolver caches answers, and a cached one never reaches the filter.
+        val names = E2e.BLOCKED_NAMES.take(ATTRIBUTION_QUERIES)
         names.forEach { resolve(it) }
         var rows = emptyList<BlockEventEntity>()
-        E2e.waitUntil("block events of the ${names.size} queries in the database", EVENTS_TIMEOUT_MS, pollMs = 250) {
+        E2e.waitUntil(
+            "block events of the ${names.size} queries in the database",
+            EVENTS_TIMEOUT_MS,
+            pollMs = 250,
+            diagnose = { "stored: ${rows.map { it.domain }}\n${diagnostics()}" },
+        ) {
             rows =
                 runBlocking {
                     graph.db
@@ -129,12 +153,16 @@ class FilterEndToEndTest {
         try {
             E2e.shell("settings put global private_dns_specifier dns.google")
             E2e.shell("settings put global private_dns_mode hostname")
-            E2e.waitUntil("bypass reported", STATE_TIMEOUT_MS) { graph.filterStatus.privateDnsBypass.value }
+            E2e.waitUntil("bypass reported", STATE_TIMEOUT_MS, diagnose = ::diagnostics) {
+                graph.filterStatus.privateDnsBypass.value
+            }
         } finally {
             restore("private_dns_mode", mode)
             restore("private_dns_specifier", specifier)
         }
-        E2e.waitUntil("bypass cleared", STATE_TIMEOUT_MS) { !graph.filterStatus.privateDnsBypass.value }
+        E2e.waitUntil("bypass cleared", STATE_TIMEOUT_MS, diagnose = ::diagnostics) {
+            !graph.filterStatus.privateDnsBypass.value
+        }
     }
 
     private fun restore(
@@ -151,16 +179,53 @@ class FilterEndToEndTest {
     /** Turns the filter on and waits until it filters with every category's list installed. */
     private fun startFilter() {
         graph.filter.start()
-        E2e.waitUntil("filter active with every list", START_TIMEOUT_MS) {
-            val state = graph.filterStatus.state.value
-            state is FilterState.Active && state.missing.isEmpty()
+        waitForState("filter active with every list", START_TIMEOUT_MS) {
+            it is FilterState.Active && it.missing.isEmpty()
         }
     }
 
-    /** Resolves [name] as the shell user; returns `ping`'s output (its first line names the address). */
-    private fun resolve(name: String): String = E2e.shell("ping -c 1 -W 2 $name")
+    private fun assertSinkholed(
+        name: String,
+        out: String,
+    ) {
+        if (!SINKHOLE.containsMatchIn(out)) fail("$name was not sinkholed by the filter:\n$out\n${diagnostics()}")
+    }
 
-    private fun fresh(parent: String): String = "e2e${Random.nextInt(1_000_000)}.$parent"
+    private fun waitForState(
+        what: String,
+        timeoutMs: Long = STATE_TIMEOUT_MS,
+        condition: (FilterState) -> Boolean,
+    ) = E2e.waitUntil(what, timeoutMs, diagnose = ::diagnostics) { condition(graph.filterStatus.state.value) }
+
+    /** Resolves [name] as the shell user; returns `ping`'s output (its first line names the address). */
+    private fun resolve(name: String): String = E2e.shellWithErrors("ping -c 1 -W 2 $name")
+
+    /** The VPN networks Android knows of (the filter's tunnel while it is on). */
+    @Suppress("DEPRECATION") // allNetworks: the only list of every network, the app's own VPN included
+    private fun vpnNetworks(): List<Network> =
+        connectivity.allNetworks.filter {
+            connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+
+    /** What a failed wait reports: the filter's status, the VPN networks and the service as Android sees it. */
+    private fun diagnostics(): String {
+        val service =
+            E2e
+                .shell("dumpsys activity services ${context.packageName}")
+                .lineSequence()
+                .take(DIAGNOSTIC_LINES)
+                .joinToString("\n")
+        val vpn =
+            E2e
+                .shell("dumpsys connectivity")
+                .lineSequence()
+                .filter { "VPN" in it }
+                .take(DIAGNOSTIC_LINES)
+                .joinToString("\n")
+        val status = graph.filterStatus
+        return "state=${status.state.value} bypass=${status.privateDnsBypass.value} " +
+            "vpnNetworks=${vpnNetworks()}\nservice:\n$service\nconnectivity (VPN lines):\n$vpn"
+    }
 
     private companion object {
         const val ALLOWED = "example.com"
@@ -169,6 +234,7 @@ class FilterEndToEndTest {
         const val EVENTS_TIMEOUT_MS = 20_000L
         const val ATTRIBUTION_QUERIES = 10
         const val RECENT = 500
+        const val DIAGNOSTIC_LINES = 40
 
         /** `PING name (0.0.0.0)` or `(::)`: the engine's block answer. */
         val SINKHOLE = Regex("""\((0\.0\.0\.0|::)\)""")

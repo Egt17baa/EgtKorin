@@ -135,8 +135,8 @@ class EgtKorinVpnService :
         scope.launch { showStatus() }
         scope.launch { pumpEvents() }
         val inputs = filterInputs(graph.settings.settings, allowedDomains(), lists, monitor.network, neverBlock())
-        runner.follow(inputs)
-        shutdown() // the user turned the filter off
+        runner.follow(inputs) // the user turned the filter off: the tunnel is closed and the state is Off
+        shutdown()
     }
 
     private suspend fun showStatus() {

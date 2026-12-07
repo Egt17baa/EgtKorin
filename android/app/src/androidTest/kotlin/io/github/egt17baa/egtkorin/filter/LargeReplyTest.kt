@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.core.KorinNative
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -20,23 +22,31 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class LargeReplyTest {
-    private lateinit var tun: FakeTun
-    private lateinit var client: DnsClient
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private var tun: FakeTun? = null
+    private var client: DnsClient? = null
     private var handle = 0L
 
     @Before
     fun startEngineOnStub() {
+        // In the foreground: Android 15+ may refuse the network to an app in the background (EPERM), and the
+        // engine's upstream sockets belong to this process.
+        scenario = ActivityScenario.launch(MainActivity::class.java)
         val stub = E2e.stubResolver()
         E2e.requireStubReachable(stub)
-        tun = FakeTun()
-        client = DnsClient(tun, CLIENT_PORT)
-        handle = startEngine(tun, stubInputs(stub))
+        val t = FakeTun().also { tun = it }
+        client = DnsClient(t, CLIENT_PORT)
+        handle = startEngine(t, stubInputs(stub))
     }
 
     @After
     fun stopEngine() {
-        if (handle != 0L) KorinNative.nativeFilterStop(handle)
-        tun.close()
+        try {
+            if (handle != 0L) KorinNative.nativeFilterStop(handle)
+            tun?.close()
+        } finally {
+            scenario?.close()
+        }
     }
 
     /**
@@ -49,7 +59,8 @@ class LargeReplyTest {
     fun non_edns_query_over_512_bytes_gets_a_complete_well_formed_reply() {
         val reply = ask(E2e.STUB_BIG, id = 0x0b01, ednsPayload = null)
         E2e.log("non-EDNS big: ${reply.size} bytes, TC=${reply.truncated}, answers=${reply.answers.size}")
-        assertTrue("TC set or every record present", reply.truncated || reply.answers.size == E2e.STUB_BIG_RECORDS)
+        assertFalse("no TC: the whole answer fits the engine's 1232 bytes", reply.truncated)
+        assertEquals("every record present", E2e.STUB_BIG_RECORDS, reply.answers.size)
         assertEquals("no OPT goes back to a client that sent none", 0, reply.additional.size)
         assertTrue("larger than the engine's upstream payload: ${reply.size}", reply.size <= EDNS_ENGINE_PAYLOAD)
         assertEquals(DnsWire.RCODE_NOERROR, reply.rcode)
@@ -92,7 +103,7 @@ class LargeReplyTest {
         ipv6: Boolean = false,
     ): DnsMessage {
         val query = DnsWire.query(name, id, DnsWire.TYPE_A, ednsPayload)
-        val raw = checkNotNull(client.ask(query, ipv6)) { "no reply to $name" }
+        val raw = checkNotNull(checkNotNull(client).ask(query, ipv6)) { "no reply to $name" }
         val reply = checkNotNull(DnsMessage.parse(raw)) { "malformed reply to $name: ${raw.size} bytes" }
         assertEquals(id, reply.id)
         assertTrue(reply.isResponse)

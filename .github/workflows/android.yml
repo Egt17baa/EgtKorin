@@ -527,12 +527,14 @@ jobs:
           trap 'sudo -n kill "$stub" 2>/dev/null || true' EXIT
           for _ in $(seq 1 20); do
             python3 scripts/e2e_dns_stub.py --probe --host 127.0.0.1 --port 53 --timeout 0.5 && break
+            sleep 0.25
           done
           python3 scripts/e2e_dns_stub.py --probe --host 127.0.0.1 --port 53 \
             || { echo "::error::e2e DNS stub did not start"; cat "$RUNNER_TEMP/e2e-stub.log"; exit 1; }
           apks=android/app/build/outputs/apk
           adb install -r "$apks/debug/app-debug.apk"
           adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
+          # API 26 cannot clear its 'main' buffer ("failed to clear"): harmless, the dumps below are bounded.
           adb logcat -c || true
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
@@ -543,7 +545,14 @@ jobs:
           if ! grep -Eq '^OK \([1-9][0-9]* tests?\)' <<<"$out" \
             || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$out"; then
             echo "::error::instrumented tests failed on the emulator"
-            adb logcat -d -s AndroidRuntime TestRunner linker DEBUG EgtKorin | tail -n 300 || true
+            # The stack traces are in the instrument output above; here the app's own warnings, crashes,
+            # the VPN as the system sees it and the stub's log.
+            echo "--- logcat (EgtKorin, AndroidRuntime, linker, DEBUG, Vpn)"
+            adb logcat -d -s EgtKorin AndroidRuntime linker DEBUG Vpn | tail -n 300 || true
+            echo "--- dumpsys connectivity (VPN lines)"
+            adb shell dumpsys connectivity | grep -i vpn | head -n 40 || true
+            echo "--- e2e DNS stub log"
+            tail -n 50 "$RUNNER_TEMP/e2e-stub.log" || true
             exit 1
           fi
           EOF

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for e2e_dns_stub.py: the fixed answers, the 512-byte / EDNS0 size limits and the probe, over a
 real UDP socket on an ephemeral loopback port."""
+import contextlib
+import io
 import struct
 import subprocess
 import sys
@@ -62,6 +64,42 @@ class ReplyTest(unittest.TestCase):
         for bad in (b"", q[:11], q[:20], bytes([q[0], q[1], 0x81]) + q[3:], q[:4] + b"\x00\x02" + q[6:],
                     q[:12] + b"\x40" + q[13:]):
             self.assertIsNone(st.build_reply(bad), bad.hex())
+
+
+class FakeSocket:
+    """recvfrom gives the queued datagrams (or raises the queued errors); sendto raises send_error."""
+
+    def __init__(self, incoming, send_error=None):
+        self.incoming = list(incoming)
+        self.send_error = send_error
+        self.sent = []
+
+    def recvfrom(self, _size):
+        item = self.incoming.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item, ("10.0.2.15", 40000)
+
+    def sendto(self, data, addr):
+        if self.send_error is not None:
+            raise self.send_error
+        self.sent.append((data, addr))
+
+
+class ServeOneTest(unittest.TestCase):
+    def test_socket_errors_lose_one_reply_not_the_stub(self):
+        q = st.query("ok.e2e.test")
+        failing = FakeSocket([q], send_error=OSError(105, "No buffer space available"))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            st.serve_one(failing)  # must not raise
+            st.serve_one(FakeSocket([OSError(111, "Connection refused")]))
+        self.assertIn("sendto", err.getvalue())
+        self.assertIn("recvfrom", err.getvalue())
+        ok = FakeSocket([q, b"junk"])
+        st.serve_one(ok)
+        st.serve_one(ok)
+        self.assertEqual(len(ok.sent), 1)  # the junk gets no reply
+        self.assertEqual(ok.sent[0][0], st.build_reply(q))
 
 
 class ServeTest(unittest.TestCase):

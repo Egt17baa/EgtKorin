@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.fail
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -28,14 +30,33 @@ object E2e {
     val STUB_OK_V4 = DnsWire.bytes(192, 0, 2, 1)
 
     /**
-     * A name of `data/lists/ads.txt`, so it is in the snapshot bundled in the APK; its subdomains are
-     * blocked too, which gives every query a fresh name (no cache anywhere on the way).
+     * Names of `data/lists/ads.txt`, so they are in the snapshot bundled in the APK. That list (format
+     * `domains`) holds exact names: a subdomain of one of them is not blocked.
      */
-    const val BLOCKED = "ad.doubleclick.net"
+    val BLOCKED_NAMES =
+        listOf(
+            "ad.doubleclick.net",
+            "googleads.g.doubleclick.net",
+            "securepubads.g.doubleclick.net",
+            "pagead2.googlesyndication.com",
+            "tpc.googlesyndication.com",
+            "googleadservices.com",
+            "www.googleadservices.com",
+            "an.facebook.com",
+            "unityads.unity3d.com",
+            "auction.unityads.unity3d.com",
+            "config.unityads.unity3d.com",
+            "webview.unityads.unity3d.com",
+        )
+    val BLOCKED = BLOCKED_NAMES.first()
+
+    /** One of [BLOCKED_NAMES], by [index] (any value). */
+    fun blockedName(index: Int): String = BLOCKED_NAMES[Math.floorMod(index, BLOCKED_NAMES.size)]
 
     private const val PROBE_TIMEOUT_MS = 2_000
     private const val PROBE_ATTEMPTS = 5
     private const val PROBE_BUFFER = 4096
+    private const val DIAGNOSTIC_LINES = 40
 
     fun log(message: String) {
         Log.i(TAG, message)
@@ -50,13 +71,21 @@ object E2e {
         return ip.orEmpty()
     }
 
-    /** Fails unless the stub answers a direct query from this process (the app is outside its own VPN). */
+    /**
+     * Fails unless the stub answers a direct query from this process (the app is outside its own VPN).
+     * A refused send (EPERM: Android's firewall blocks the app's network, e.g. in the background) fails
+     * at once, with the app's process and network-policy state.
+     */
     fun requireStubReachable(ip: String) {
         val query = DnsWire.query(STUB_OK, id = 0x5151)
         DatagramSocket().use { socket ->
             socket.soTimeout = PROBE_TIMEOUT_MS
             repeat(PROBE_ATTEMPTS) {
-                socket.send(DatagramPacket(query, query.size, InetAddress.getByName(ip), DnsWire.DNS_PORT))
+                try {
+                    socket.send(DatagramPacket(query, query.size, InetAddress.getByName(ip), DnsWire.DNS_PORT))
+                } catch (e: IOException) {
+                    fail("cannot send to the stub resolver $ip:53: $e\n${networkDiagnostics()}")
+                }
                 val buffer = ByteArray(PROBE_BUFFER)
                 val reply = DatagramPacket(buffer, buffer.size)
                 try {
@@ -70,23 +99,62 @@ object E2e {
         fail("the stub resolver $ip:53 does not answer (is scripts/e2e_dns_stub.py running on the host?)")
     }
 
-    /** Polls [condition] every [pollMs] until it holds; fails with [what] after [timeoutMs]. */
+    /** The app's process state and the network-policy lines about its uid (why its sockets may be refused). */
+    fun networkDiagnostics(): String {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uid = context.applicationInfo.uid.toString()
+        val policy =
+            shell("dumpsys netpolicy")
+                .lineSequence()
+                .filter { line -> uid in line || "estrict" in line || "hain" in line }
+                .take(DIAGNOSTIC_LINES)
+                .joinToString("\n")
+        val process =
+            shell("dumpsys activity processes ${context.packageName}")
+                .lineSequence()
+                .filter { line -> "procState" in line || "curProcState" in line || "ProcessRecord" in line }
+                .take(DIAGNOSTIC_LINES)
+                .joinToString("\n")
+        return "uid $uid process:\n$process\nnetpolicy:\n$policy"
+    }
+
+    /**
+     * Polls [condition] every [pollMs] until it holds; fails with [what] after [timeoutMs], adding
+     * [diagnose]'s report (taken at that moment) to the message.
+     */
     fun waitUntil(
         what: String,
         timeoutMs: Long,
         pollMs: Long = 100,
+        diagnose: () -> String = { "" },
         condition: () -> Boolean,
     ) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (!condition()) {
-            if (SystemClock.elapsedRealtime() > deadline) fail("timed out after $timeoutMs ms waiting for $what")
+            if (SystemClock.elapsedRealtime() > deadline) {
+                fail("timed out after $timeoutMs ms waiting for $what\n${diagnose()}")
+            }
             SystemClock.sleep(pollMs)
         }
     }
 
-    /** Runs [command] as the shell user (no shell syntax: arguments are split on spaces) and returns its output. */
+    /** Runs [command] as the shell user (no shell syntax: arguments are split on spaces) and returns its stdout. */
     fun shell(command: String): String {
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
         return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    /**
+     * Like [shell], with stderr after stdout on Android 12+ (`executeShellCommandRwe`); before that only
+     * stdout is available (`ping` then prints nothing for a name it cannot resolve).
+     */
+    fun shellWithErrors(command: String): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return shell(command)
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val (out, input, err) = automation.executeShellCommandRwe(command)
+        input.close()
+        val stdout = ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes().toString(Charsets.UTF_8) }
+        val stderr = ParcelFileDescriptor.AutoCloseInputStream(err).use { it.readBytes().toString(Charsets.UTF_8) }
+        return if (stderr.isEmpty()) stdout else "$stdout[stderr] $stderr"
     }
 }

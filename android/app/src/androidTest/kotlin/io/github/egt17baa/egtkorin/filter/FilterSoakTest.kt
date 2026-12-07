@@ -3,8 +3,10 @@ package io.github.egt17baa.egtkorin.filter
 
 import android.os.Debug
 import android.os.SystemClock
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
@@ -38,6 +40,12 @@ class FilterSoakTest {
 
     @Test
     fun filter_survives_a_dns_flood_with_reloads_and_a_network_change() {
+        // In the foreground: Android 15+ may refuse the network to an app in the background (EPERM), and the
+        // engine's upstream sockets belong to this process.
+        ActivityScenario.launch(MainActivity::class.java).use { soak() }
+    }
+
+    private fun soak() {
         val stub = E2e.stubResolver()
         E2e.requireStubReachable(stub)
         val generations = listOf(installBundled("soak-a"), installBundled("soak-b"))
@@ -55,7 +63,8 @@ class FilterSoakTest {
                 try {
                     flood(tun, stats) { control(runner, stub, generations) }.also { run ->
                         // The engine read every blocked query before the senders stopped: take the last events.
-                        E2e.waitUntil("one block event per blocked query", EVENTS_WAIT_MS) {
+                        val report = { "$stats; ${run.summary()}; violations: ${stats.firstViolations()}" }
+                        E2e.waitUntil("one block event per blocked query", EVENTS_WAIT_MS, diagnose = report) {
                             run.drainEvents(runner.filterHandle)
                             run.events >= stats.blockedSent.get()
                         }

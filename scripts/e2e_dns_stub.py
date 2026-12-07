@@ -125,13 +125,27 @@ def serve(host, port):
     sock.bind((host, port))
     print("e2e DNS stub on %s:%d" % (host, port), flush=True)
     while True:
+        serve_one(sock)
+
+
+def serve_one(sock):
+    """Answers one datagram. A socket error (ENOBUFS or EAGAIN under the soak's flood, an ICMP error
+    reported on the socket) loses that one reply, never the stub: every later test depends on it."""
+    try:
         msg, addr = sock.recvfrom(65535)
-        try:
-            reply = build_reply(msg)
-        except (struct.error, IndexError, ValueError):
-            reply = None
-        if reply is not None:
-            sock.sendto(reply, addr)
+    except OSError as e:
+        print("recvfrom failed: %s" % e, file=sys.stderr, flush=True)
+        return
+    try:
+        reply = build_reply(msg)
+    except (struct.error, IndexError, ValueError):
+        reply = None
+    if reply is None:
+        return
+    try:
+        sock.sendto(reply, addr)
+    except OSError as e:
+        print("sendto %s failed: %s" % (addr, e), file=sys.stderr, flush=True)
 
 
 def probe(host, port, timeout):

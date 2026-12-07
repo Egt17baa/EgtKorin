@@ -245,8 +245,11 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   `dup` que Rust no llegó a tomar), sin reintentos ni paso directo de reserva, que tampoco funcionarían.
 - **Descriptor**: el servicio guarda el `ParcelFileDescriptor` y pasa a Rust `pfd.dup().detachFd()` (Rust lo
   cierra). `closeTunnel()` es idempotente (`AtomicReference.getAndSet(null)`): el `ParcelFileDescriptor` se cierra
-  una sola vez, en `onDestroy` al momento; la parada del hilo Rust (que espera a que termine) va al despachador
-  serie, fuera del hilo principal.
+  una sola vez. Al apagar el filtro, `follow` para el motor y cierra el túnel (estado `Off`) **antes** de
+  `stopSelf()`: Android mantiene enlazado un `VpnService` mientras exista su interfaz VPN, así que `onDestroy`
+  no llega hasta que el túnel está cerrado (si el cierre esperase a `onDestroy`, el túnel no se cerraría nunca).
+  `onDestroy` (revocación, sistema) también lo cierra al momento; la parada del hilo Rust (que espera a que
+  termine) va al despachador serie, fuera del hilo principal.
 - **Fallos** (`FilterRunner`, `RestartPolicy`): estado `2` del hilo (o un fallo al arrancar) se relanza en el
   siguiente tic (≈ 1 s) hasta 3 veces en 10 min; el 4.º fallo en esa ventana abandona: con «Bloquear conexiones
   sin VPN» (`isLockdownEnabled`, Android 10+) arranca el paso directo de reserva (`nativePassthroughStart` sobre
@@ -424,11 +427,17 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
 ```
 
 - **`FilterEndToEndTest`** (servicio VPN real; consentimiento con `appops set <pkg> ACTIVATE_VPN allow`, la
-  actividad en primer plano para poder arrancar el servicio): un subdominio nuevo de `ad.doubleclick.net`
-  (de `data/lists/ads.txt`, en la instantánea de la APK) se resuelve a `0.0.0.0`/`::`;
-  `example.com` recibe respuesta real o SERVFAIL controlado (sin red); al parar, el túnel desaparece
-  (`ip addr`) y el sistema vuelve a resolver. La app está excluida de su propia VPN, así que las consultas
-  las hace el usuario `shell` con `ping`, que resuelve con el resolvedor de Android e imprime la dirección.
+  actividad en primer plano para poder arrancar el servicio): `ad.doubleclick.net` (de `data/lists/ads.txt`,
+  en la instantánea de la APK; esa lista tiene formato `domains`, nombres exactos, así que sus subdominios
+  **no** se bloquean) se resuelve a `0.0.0.0`/`::`; `example.com` recibe respuesta real o SERVFAIL controlado
+  (sin red); al parar, el estado pasa a `Off`, no queda ninguna red con `TRANSPORT_VPN`
+  (`ConnectivityManager`, que sí la veía con el filtro encendido) y el resolvedor del sistema vuelve a dar la
+  dirección real de un nombre bloqueado (el emulador sale a internet por el runner). La app está excluida de
+  su propia VPN, así que las consultas las hace el usuario `shell` con `ping`, que resuelve con el
+  resolvedor de Android e imprime la dirección (en Android 12+ también su stderr). Android guarda en caché
+  las respuestas por red y cada arranque del filtro es una red VPN nueva; dentro de una prueba se usan
+  nombres distintos de esa lista. Si una espera falla, el mensaje incluye el estado del filtro, las redes
+  VPN, `dumpsys activity services` y las líneas VPN de `dumpsys connectivity`.
   En Android 10+ mide la atribución de `getConnectionOwnerUid` (cuántos eventos guardados tienen UID; se
   registra en logcat, etiqueta `EgtKorinE2E`, y la CI lo imprime). En Android 9+ comprueba que el DNS
   privado estricto (`settings put global private_dns_mode hostname`) se refleja como `privateDnsBypass` y
@@ -450,7 +459,14 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   bloqueadas siempre `0.0.0.0`/`::`, también durante las recargas), SERVFAIL ≤ 1 % de las permitidas,
   ≥ 3000 consultas, un evento de bloqueo por consulta bloqueada (contando los descartados), y el montón
   nativo (`Debug.getNativeHeapAllocatedSize`) y el de Java (tras GC) no crecen más de 16 MiB y 32 MiB entre
-  la mediana del primer y del último tercio (muestras cada 2 s).
+  la mediana del primer y del último tercio (muestras cada 2 s). Límites de la cobertura: el estrés recorre
+  `FilterRunner` y el motor, no el bucle del propio servicio VPN (`EventPump`, notificaciones, recargas por
+  `PrivateDnsMonitor`), que cubren `FilterEndToEndTest` y las pruebas JVM; y el «cambio de red» simulado solo
+  añade un resolvedor secundario (`10.0.2.3:53`): el principal (el stub) no cambia, así que no se ejerce el
+  cambio del resolvedor activo bajo carga.
+- `LargeReplyTest` y `FilterSoakTest` abren `MainActivity` mientras corren: en Android 15+ el cortafuegos
+  puede negar la red (EPERM) a una app en segundo plano, y los sockets del motor son de este proceso. Si el
+  envío al stub falla, el mensaje incluye el estado del proceso y las líneas de `dumpsys netpolicy` de su UID.
 
 **Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
 VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →
