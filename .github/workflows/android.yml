@@ -235,6 +235,15 @@ jobs:
             done < <(find "$x/lib" -name '*.so' -print0)
             rm -rf "$x"
           done
+      # The merged manifest of the release APK: exactly the permissions pinned in
+      # android/expected-permissions.txt, allowBackup=false and no component
+      # exported beyond the reviewed ones (docs/android.md, "Permisos").
+      - name: pinned permissions and manifest (release APK)
+        run: |
+          set -euo pipefail
+          aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
+          python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt \
+            --package io.github.egt17baa.egtkorin android/app/build/outputs/apk/release/app-release-unsigned.apk
       # A device picks one lib/<abi>/ directory from the APK; if that one lacks
       # libkorin_jni.so the engine cannot load. So the packaged ABIs must be
       # exactly the ones cargo-ndk builds (egtkorin.abis default), each with it.
@@ -383,10 +392,12 @@ jobs:
           diff <(zipinfo -l "$a" | tail -n +3) <(zipinfo -l "$b" | tail -n +3) || true
           exit 1
 
-  # "The engine must not fail": the debug APK and its instrumented test, built
+  # "The engine must not fail": the debug APK and its instrumented tests, built
   # here with one debug key, run on x86_64 emulators. EngineSmokeTest loads the
-  # real libkorin_jni.so through NativeLoader, calls nativeVersion() and checks
-  # that BundledLists.verify() returns Verified with 5 lists.
+  # real libkorin_jni.so through NativeLoader, checks the bundled snapshot and
+  # hostile inputs; the filter/ tests run the DNS filter end to end (VPN service,
+  # large replies, a 60 s soak) against scripts/e2e_dns_stub.py on the runner.
+  # docs/android.md, "Pruebas en el emulador".
   emulator:
     # Explicit name: adding the page-size key to the matrix must not change the
     # check names the main ruleset requires ("emulator (26, google_apis)"...).
@@ -486,20 +497,22 @@ jobs:
           # may fail is guarded so the clear error below is what ends the run.
           ps=""
           method=""
-          gc="$(adb shell getconf PAGE_SIZE 2>/dev/null | tr -d '\r' || true)"
+          gc="$(adb shell getconf PAGE_SIZE 2>&1 | tr -d '\r' || true)"
+          smaps=""
           if [[ "$gc" =~ ^[0-9]+$ ]]; then
             ps="$gc"
             method="getconf"
           else
-            kb="$(adb shell 'grep KernelPageSize /proc/self/smaps | head -n 1' 2>/dev/null \
-              | tr -d '\r' | sed -n 's/^KernelPageSize:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*kB.*/\1/p' || true)"
+            smaps="$(adb shell 'grep KernelPageSize /proc/self/smaps | head -n 1' 2>&1 | tr -d '\r' || true)"
+            kb="$(sed -n 's/^KernelPageSize:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*kB.*/\1/p' <<<"$smaps" || true)"
             if [[ "$kb" =~ ^[0-9]+$ ]]; then
               ps=$((kb * 1024))
               method="smaps"
             fi
           fi
           if [ -z "$ps" ]; then
-            echo "::error::could not determine guest PAGE_SIZE"
+            # The raw outputs, newlines flattened, so the annotation shows what each method returned.
+            echo "::error::could not determine guest PAGE_SIZE (getconf: '${gc//$'\n'/ }'; smaps: '${smaps//$'\n'/ }')"
             exit 1
           fi
           echo "guest PAGE_SIZE=$ps via $method (expected $EXPECTED_PAGE_SIZE)"
@@ -507,15 +520,30 @@ jobs:
             echo "::error::guest PAGE_SIZE is $ps, expected $EXPECTED_PAGE_SIZE: this emulator does not test what its matrix entry claims"
             exit 1
           fi
+          # Fixed-answer resolver for the end-to-end tests on the runner's 127.0.0.1:53, which
+          # the emulator reaches as 10.0.2.2:53 (the engine only forwards to port 53).
+          sudo -n python3 scripts/e2e_dns_stub.py --host 127.0.0.1 --port 53 > "$RUNNER_TEMP/e2e-stub.log" 2>&1 &
+          stub=$!
+          trap 'sudo -n kill "$stub" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 20); do
+            python3 scripts/e2e_dns_stub.py --probe --host 127.0.0.1 --port 53 --timeout 0.5 && break
+          done
+          python3 scripts/e2e_dns_stub.py --probe --host 127.0.0.1 --port 53 \
+            || { echo "::error::e2e DNS stub did not start"; cat "$RUNNER_TEMP/e2e-stub.log"; exit 1; }
           apks=android/app/build/outputs/apk
           adb install -r "$apks/debug/app-debug.apk"
           adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
-          out="$(adb shell am instrument -w io.github.egt17baa.egtkorin.test/androidx.test.runner.AndroidJUnitRunner 2>&1)"
+          adb logcat -c || true
+          # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
+          out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
+            io.github.egt17baa.egtkorin.test/androidx.test.runner.AndroidJUnitRunner 2>&1 || true)"
           printf '%s\n' "$out"
+          # Measurements of the end-to-end tests (attribution hit rate, soak counters, reply sizes).
+          adb logcat -d -s EgtKorinE2E:I || true
           if ! grep -Eq '^OK \([1-9][0-9]* tests?\)' <<<"$out" \
             || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$out"; then
-            echo "::error::engine smoke test failed on the emulator"
-            adb logcat -d -s AndroidRuntime TestRunner linker DEBUG | tail -n 200 || true
+            echo "::error::instrumented tests failed on the emulator"
+            adb logcat -d -s AndroidRuntime TestRunner linker DEBUG EgtKorin | tail -n 300 || true
             exit 1
           fi
           EOF
@@ -652,6 +680,13 @@ jobs:
             fail=1
           fi
           exit "$fail"
+      # Same permission and manifest gate as the release APK in the build job.
+      - name: pinned permissions and manifest (prueba APK)
+        run: |
+          set -euo pipefail
+          aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
+          python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt \
+            --package io.github.egt17baa.egtkorin.prueba android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
       - name: upload unsigned prueba APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Exact `aapt2 dump permissions` output of the release and the prueba APK (the merged manifest, so
+# library permissions included). ${applicationId} stands for the APK's application id. Checked by
+# scripts/check_apk_manifest.py in CI (order ignored); a new line here needs the reason in
+# docs/android.md, "Permisos".
+package: ${applicationId}
+permission: ${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
+uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
+uses-permission: name='android.permission.WAKE_LOCK'
+uses-permission: name='${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'

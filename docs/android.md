@@ -294,6 +294,39 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   `RECEIVE_BOOT_COMPLETED`; el servicio exige `BIND_VPN_SERVICE` (solo el sistema puede enlazarlo).
   `ManifestTest` falla si aparece cualquier otro permiso.
 
+### Permisos
+
+La APK final (manifiesto combinado con el de las bibliotecas) lleva exactamente estos permisos; los fija
+`android/expected-permissions.txt` (salida de `aapt2 dump permissions`, con `${applicationId}` en lugar del
+id) y los comprueba `scripts/check_apk_manifest.py` sobre la APK de release (job **build**) y la `prueba`
+(job **prueba APK**). Cualquier permiso más, de la app o de una biblioteca, hace fallar la CI hasta que se
+revise y se añada aquí con su motivo.
+
+| Permiso | Origen | Para qué |
+|---|---|---|
+| `INTERNET` | app | Descargar las listas firmadas (`lists-current`) y reenviar las consultas DNS permitidas. |
+| `ACCESS_NETWORK_STATE` | app y WorkManager | Restricciones de red de la actualización (Wi-Fi / cualquier red) y DNS de «Operador». |
+| `FOREGROUND_SERVICE` | app y WorkManager | El servicio VPN en primer plano (y el servicio en primer plano de WorkManager, que la app no usa). |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | app | Tipo del servicio VPN (ver «Filtro DNS»). |
+| `POST_NOTIFICATIONS` | app | Notificación de estado y alertas de phishing/malware (Android 13+ lo pide al usuario). |
+| `RECEIVE_BOOT_COMPLETED` | app y WorkManager | Reactivar el filtro tras reiniciar; WorkManager reprograma su trabajo periódico. |
+| `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización. |
+| `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
+
+El mismo script exige `android:allowBackup="false"` y que ningún componente (actividad, servicio, receptor,
+proveedor) esté exportado, salvo esta lista revisada, cada uno con su permiso exacto:
+
+- `MainActivity`: el lanzador (sin permiso).
+- `androidx.work.impl.background.systemjob.SystemJobService` (WorkManager): `BIND_JOB_SERVICE`, solo el
+  sistema lo enlaza.
+- `androidx.work.impl.diagnostics.DiagnosticsReceiver` (WorkManager) y
+  `androidx.profileinstaller.ProfileInstallReceiver` (Compose): `DUMP`, solo el sistema y `adb`.
+
+`EgtKorinVpnService` **no** está exportado (lo enlaza el sistema con `BIND_VPN_SERVICE`, también para «VPN
+siempre activa»), ni `BootReceiver` (las difusiones de arranque son protegidas y llegan igual) ni
+`NotificationActionReceiver`. Un componente sin `android:exported` cuenta como exportado si tiene
+`intent-filter`.
+
 ### Interfaz y pruebas de interfaz
 
 - Desenfoque de cristal: Haze (`haze` + `haze-blur`, Apache-2.0), solo en Android 12+ (API 31); por debajo se usa
@@ -372,6 +405,59 @@ adb shell am instrument -w io.github.egt17baa.egtkorin.test/androidx.test.runner
 
 Los dos APK deben compilarse en la misma máquina: van firmados con su clave de depuración, y la
 instrumentación exige que coincida.
+
+`EngineSmokeTest` también prueba entradas hostiles en el dispositivo (Final M5): firma o manifiesto alterados,
+claves inválidas, `nativeCheckListFile` con tamaños erróneos y una lista dispersa de 64 MiB + 1 byte deben
+lanzar `KorinException`, y el proceso sigue vivo (`nativeVersion()` responde después).
+
+### Pruebas en el emulador
+
+Las pruebas de `app/src/androidTest/.../filter/` necesitan el resolvedor de respuestas fijas
+`scripts/e2e_dns_stub.py` (el motor solo reenvía al puerto 53): en la CI corre en el runner como
+`127.0.0.1:53` (con `sudo`) y el emulador lo alcanza como `10.0.2.2:53`. Sin `-e e2eStubResolver <ip>`
+las pruebas que lo usan fallan (no se omiten):
+
+```sh
+sudo python3 scripts/e2e_dns_stub.py &        # en el ordenador que ejecuta el emulador
+adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
+  io.github.egt17baa.egtkorin.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+- **`FilterEndToEndTest`** (servicio VPN real; consentimiento con `appops set <pkg> ACTIVATE_VPN allow`, la
+  actividad en primer plano para poder arrancar el servicio): un subdominio nuevo de `ad.doubleclick.net`
+  (de `data/lists/ads.txt`, en la instantánea de la APK) se resuelve a `0.0.0.0`/`::`;
+  `example.com` recibe respuesta real o SERVFAIL controlado (sin red); al parar, el túnel desaparece
+  (`ip addr`) y el sistema vuelve a resolver. La app está excluida de su propia VPN, así que las consultas
+  las hace el usuario `shell` con `ping`, que resuelve con el resolvedor de Android e imprime la dirección.
+  En Android 10+ mide la atribución de `getConnectionOwnerUid` (cuántos eventos guardados tienen UID; se
+  registra en logcat, etiqueta `EgtKorinE2E`, y la CI lo imprime). En Android 9+ comprueba que el DNS
+  privado estricto (`settings put global private_dns_mode hostname`) se refleja como `privateDnsBypass` y
+  restaura el ajuste. Las pruebas de Android 9/10+ se omiten (`Assume`) en la API 26.
+- **`LargeReplyTest`** (motor real sobre un tun simulado, `FakeTun`: un par `SOCK_SEQPACKET` no
+  bloqueante): sin EDNS0, una respuesta de ~990 bytes llega **entera y sin TC** (el motor pide 1232 bytes al
+  resolvedor y quita el OPT; no se sirve DNS por TCP en la dirección virtual, así que truncar la perdería) y
+  una de más de 1232 llega truncada (TC, ≤ 512 bytes); con EDNS0 llega la respuesta completa hasta el tamaño
+  anunciado (4096: 100 registros, ~1630 bytes, también por IPv6). Cada respuesta se lee de forma estricta
+  (contadores, longitudes y fin exacto).
+- **`FilterSoakTest`** (estrés): el `FilterRunner` de producción con el motor real sobre `FakeTun` durante
+  60 s; 6 clientes en bucle cerrado (de cada 20: 8 bloqueadas A, 5 permitidas A, 4 nombres inexistentes, una
+  AAAA permitida y una bloqueada por IPv6, una EDNS0 de ~990 bytes) y un goteo de paquetes hostiles cada 5 ms
+  (basura, cabeceras cortadas, respuestas, otro puerto, TCP, fragmentos, etiquetas de 64 bytes). Cada 5 s
+  cambian las entradas (otra generación de listas, la lista de excepciones, la categoría malware) y el motor
+  recarga en caliente; entre los segundos 30 y 45 «cambia la red» (otro juego de resolvedores). Pasa si: el
+  túnel se abre una vez, un solo arranque nativo, sin pass-through, fallback ni error, todas las recargas
+  aceptadas (≥ 10), estado nativo `Running` en cada tic, cada consulta recibe respuesta bien formada (las
+  bloqueadas siempre `0.0.0.0`/`::`, también durante las recargas), SERVFAIL ≤ 1 % de las permitidas,
+  ≥ 3000 consultas, un evento de bloqueo por consulta bloqueada (contando los descartados), y el montón
+  nativo (`Debug.getNativeHeapAllocatedSize`) y el de Java (tras GC) no crecen más de 16 MiB y 32 MiB entre
+  la mediana del primer y del último tercio (muestras cada 2 s).
+
+**Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
+VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →
+siempre activa + bloquear; comprobar que el filtro arranca solo tras reiniciar, que un dominio de la lista se
+bloquea, que la descarga de listas sigue funcionando (la app está excluida de su VPN) y que, si el filtro
+falla repetidamente, pasa a «Fallback» con aviso en vez de dejar el móvil sin red. La lógica de fallback la
+cubren las pruebas JVM de `FilterRunner`.
 
 ## Publicar
 
@@ -471,28 +557,33 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   (`assembleDebug`, `assembleRelease` sin firmar con R8, pruebas JVM, `lintDebug`, detekt, ktlint, licensee);
   la compilación del APK de pruebas instrumentadas; la alineación de 16 KB de ambos APK (`zipalign -c -P 16 -v 4`
   y, en cada `.so`, `llvm-readelf -lW` con todos los segmentos `LOAD` alineados a 0x4000 o más, y que las ABI
-  empaquetadas sean exactamente `arm64-v8a`, `armeabi-v7a` y `x86_64`, cada una con `libkorin_jni.so`); la reproducibilidad de `verification-metadata.xml`, y la subida del APK de
+  empaquetadas sean exactamente `arm64-v8a`, `armeabi-v7a` y `x86_64`, cada una con `libkorin_jni.so`); los
+  permisos y el manifiesto de la APK de release («Permisos»); la reproducibilidad de `verification-metadata.xml`, y la subida del APK de
   depuración como artefacto (7 días).
 - **reproducible**: descarga y verifica una vez la instantánea de listas, copia el árbol con `git archive` a dos
   directorios limpios con rutas de distinta longitud y compila `assembleRelease` en cada uno con
   `--no-build-cache` y `-PlistsSnapshotDir`. Los dos APK sin firmar deben tener el mismo SHA-256; si no, el job
   descomprime ambos y lista las entradas que difieren (`unzip` + `cmp`, más `zipinfo`), porque `diffoscope` no
   está disponible.
-- **emulator**: compila el APK de depuración y el de pruebas y ejecuta `EngineSmokeTest` en emuladores x86_64
+- **emulator**: compila el APK de depuración y el de pruebas y ejecuta todas las pruebas instrumentadas
+  (`EngineSmokeTest` y las de «Pruebas en el emulador», con `scripts/e2e_dns_stub.py` en el runner) en emuladores x86_64
   con KVM (`reactivecircus/android-emulator-runner`): API 26 (`google_apis`, la minSdk), API 37.0
   (`google_apis`, la imagen x86_64 estable más reciente con páginas de 4 KB) y API 37.2
   (`google_apis_ps16k`, páginas de 16 KB: el cargador del sistema rechazaría una `.so` mal alineada). La
   compilación usa el SDK fijado vía `local.properties`; el emulador y la imagen se instalan en el SDK del
   runner, fuera de la caché. Cada pata declara en la matriz el `page-size` esperado (4096, 4096, 16384) y
   `smoke.sh` falla si `adb shell getconf PAGE_SIZE` no coincide, de modo que la pata de 16 KB no puede pasar
-  en verde con un invitado de 4 KB. El nombre del job se fija con `name:` para que la clave nueva no cambie
+  en verde con un invitado de 4 KB; si no puede medirlo, el error incluye la salida cruda de `getconf` y de
+  `smaps`. `am instrument` va acotado con `timeout` y tras la ejecución se imprimen las líneas `EgtKorinE2E`
+  de logcat (mediciones). El nombre del job se fija con `name:` para que la clave nueva no cambie
   los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
   los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la
   revisión de la imagen (`ro.build.fingerprint`) se registra en el log de cada ejecución.
 - **prueba APK** («APK de prueba», arriba; no es un check obligatorio): mismo entorno que `build`; compila
   `:app:assemblePrueba` sin firmar y comprueba con `aapt2 dump badging` el paquete
   `io.github.egt17baa.egtkorin.prueba`, que no hay `application-debuggable` y que el nombre es «EgtKorin
-  (prueba)» en todas las etiquetas (`application-label` y `application-label-es` obligatorias). Sube la APK
+  (prueba)» en todas las etiquetas (`application-label` y `application-label-es` obligatorias), y los permisos
+  y el manifiesto como en **build**. Sube la APK
   sin firmar como artefacto de un día para los jobs de firma, que usan solo el JDK del runner y el zip de
   build-tools fijado (`scripts/build-tools.sh`):
   - **prueba APK signing (test key, main)** (`prueba-sign-main`): solo en `push` a `main`, con

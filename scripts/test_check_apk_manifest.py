@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for check_apk_manifest.py. Uses `aapt2 dump` output recorded from build-tools 37.0.0 and a fake
+aapt2 script; the real aapt2 runs on the release and prueba APKs in the android workflow."""
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_apk_manifest as cm  # noqa: E402
+
+SCRIPT = Path(__file__).resolve().parent / "check_apk_manifest.py"
+EXPECTED_FILE = Path(__file__).resolve().parent.parent / "android" / "expected-permissions.txt"
+PKG = "io.github.egt17baa.egtkorin"
+NS = "http://schemas.android.com/apk/res/android:"
+
+PERMISSIONS = """package: io.github.egt17baa.egtkorin
+permission: io.github.egt17baa.egtkorin.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
+uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
+uses-permission: name='android.permission.WAKE_LOCK'
+uses-permission: name='io.github.egt17baa.egtkorin.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+"""
+
+
+def s(name, value):
+    return '            A: %s%s(0x01010003)="%s" (Raw: "%s")' % (NS, name, value, value)
+
+
+def component(tag, name, exported=None, permission=None, intent_filter=False):
+    lines = ["          E: %s (line=1)" % tag, s("name", name)]
+    if permission is not None:
+        lines.append(s("permission", permission))
+    if exported is not None:
+        lines.append("            A: %sexported(0x01010010)=%s" % (NS, exported))
+    if intent_filter:
+        lines += ["              E: intent-filter (line=2)", "                  E: action (line=2)",
+                  '                    A: %sname(0x01010003)="android.intent.action.MAIN" (Raw: "x")' % NS]
+    return lines
+
+
+def tree(allow_backup="false", extra=()):
+    lines = [
+        "N: android=http://schemas.android.com/apk/res/android (line=2)",
+        "  E: manifest (line=2)",
+        '    A: package="%s" (Raw: "%s")' % (PKG, PKG),
+        "      E: uses-permission (line=5)",
+        s("name", "android.permission.INTERNET").replace("            ", "        "),
+        "      E: application (line=13)",
+    ]
+    if allow_backup is not None:
+        lines.append("        A: %sallowBackup(0x01010280)=%s" % (NS, allow_backup))
+    lines += component("activity", PKG + ".MainActivity", "true", intent_filter=True)
+    lines += component("service", PKG + ".filter.EgtKorinVpnService", "false", "android.permission.BIND_VPN_SERVICE",
+                       intent_filter=True)
+    lines += component("receiver", PKG + ".filter.BootReceiver", "false", intent_filter=True)
+    lines += component("provider", "androidx.startup.InitializationProvider", "false")
+    lines += component("service", "androidx.work.impl.background.systemjob.SystemJobService", "true",
+                       "android.permission.BIND_JOB_SERVICE")
+    lines += component("receiver", "androidx.work.impl.diagnostics.DiagnosticsReceiver", "true",
+                       "android.permission.DUMP", intent_filter=True)
+    lines += component("receiver", "androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver")
+    for e in extra:
+        lines += e
+    return "\n".join(lines) + "\n"
+
+
+class PermissionsTest(unittest.TestCase):
+    def expected(self):
+        return cm.expected_lines(EXPECTED_FILE.read_text(encoding="utf-8"))
+
+    def test_repository_file_matches_the_recorded_release_dump(self):
+        actual = cm.normalised_permissions(PERMISSIONS, PKG)
+        self.assertEqual(cm.compare_permissions(actual, self.expected()), [])
+
+    def test_prueba_id_is_normalised_too(self):
+        dump = PERMISSIONS.replace(PKG, PKG + ".prueba")
+        actual = cm.normalised_permissions(dump, PKG + ".prueba")
+        self.assertEqual(cm.compare_permissions(actual, self.expected()), [])
+
+    def test_order_does_not_matter(self):
+        actual = list(reversed(cm.normalised_permissions(PERMISSIONS, PKG)))
+        self.assertEqual(cm.compare_permissions(actual, self.expected()), [])
+
+    def test_an_extra_permission_fails(self):
+        dump = PERMISSIONS + "uses-permission: name='android.permission.READ_CONTACTS'\n"
+        errors = cm.compare_permissions(cm.normalised_permissions(dump, PKG), self.expected())
+        self.assertEqual(len(errors), 1)
+        self.assertIn("READ_CONTACTS", errors[0])
+
+    def test_a_max_sdk_variant_is_another_line(self):
+        dump = PERMISSIONS.replace("'android.permission.WAKE_LOCK'", "'android.permission.WAKE_LOCK' maxSdkVersion='30'")
+        errors = cm.compare_permissions(cm.normalised_permissions(dump, PKG), self.expected())
+        self.assertEqual(len(errors), 2, errors)
+
+    def test_a_missing_permission_fails(self):
+        dump = PERMISSIONS.replace("uses-permission: name='android.permission.INTERNET'\n", "")
+        errors = cm.compare_permissions(cm.normalised_permissions(dump, PKG), self.expected())
+        self.assertEqual(errors, ["expected permission missing from the APK: uses-permission: "
+                                  "name='android.permission.INTERNET'"])
+
+    def test_another_package_id_is_not_normalised(self):
+        dump = PERMISSIONS.replace(PKG, "com.example")
+        self.assertTrue(cm.compare_permissions(cm.normalised_permissions(dump, PKG), self.expected()))
+
+    def test_comments_and_blank_lines_are_ignored(self):
+        self.assertEqual(cm.expected_lines("# c\n\n  a  \n#d\nb\n"), ["a", "b"])
+
+
+class ManifestTest(unittest.TestCase):
+    def test_reviewed_manifest_passes(self):
+        self.assertEqual(cm.check_manifest(tree()), [])
+
+    def test_allow_backup_must_be_false(self):
+        self.assertEqual(len(cm.check_manifest(tree(allow_backup="true"))), 1)
+        self.assertEqual(len(cm.check_manifest(tree(allow_backup=None))), 1, "absent means true")
+
+    def test_old_aapt2_boolean_format(self):
+        old = tree().replace("=false", "=(type 0x12)0x0").replace("=true", "=(type 0x12)0xffffffff")
+        self.assertEqual(cm.check_manifest(old), [])
+        bad = tree(allow_backup="(type 0x12)0xffffffff")
+        self.assertEqual(len(cm.check_manifest(bad)), 1)
+
+    def test_an_unreviewed_exported_component_fails(self):
+        extra = component("receiver", PKG + ".Leak", "true")
+        errors = cm.check_manifest(tree(extra=[extra]))
+        self.assertEqual(errors, ["receiver %s.Leak is exported and not in the reviewed list" % PKG])
+
+    def test_implicit_export_through_an_intent_filter_fails(self):
+        extra = component("service", PKG + ".Implicit", intent_filter=True)
+        self.assertEqual(len(cm.check_manifest(tree(extra=[extra]))), 1)
+
+    def test_reviewed_component_with_the_wrong_permission_fails(self):
+        extra = component("receiver", "androidx.profileinstaller.ProfileInstallReceiver", "true")
+        errors = cm.check_manifest(tree(extra=[extra]))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("android.permission.DUMP", errors[0])
+
+    def test_vpn_service_must_not_be_exported(self):
+        t = tree().replace(
+            '%sexported(0x01010010)=false\n              E: intent-filter' % NS,
+            '%sexported(0x01010010)=true\n              E: intent-filter' % NS, 1)
+        errors = cm.check_manifest(t)
+        self.assertEqual(errors, ["service %s.filter.EgtKorinVpnService is exported and not in the reviewed list" % PKG])
+
+    def test_a_resource_reference_for_exported_fails(self):
+        extra = component("service", PKG + ".Ref", "@0x7f050001")
+        errors = cm.check_manifest(tree(extra=[extra]))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("not a literal boolean", errors[0])
+
+
+class MainTest(unittest.TestCase):
+    def fake_aapt2(self, d, permissions, xmltree, fail=False):
+        (d / "perm.txt").write_text(permissions, encoding="utf-8")
+        (d / "tree.txt").write_text(xmltree, encoding="utf-8")
+        aapt2 = d / "aapt2"
+        aapt2.write_text(
+            "#!/bin/sh\n%s"
+            '[ "$2" = permissions ] && exec cat "%s"\nexec cat "%s"\n' % (
+                "echo broken >&2; exit 3\n" if fail else "", d / "perm.txt", d / "tree.txt"),
+            encoding="utf-8")
+        aapt2.chmod(aapt2.stat().st_mode | stat.S_IXUSR)
+        return aapt2
+
+    def run_main(self, permissions=PERMISSIONS, xmltree=None, fail=False):
+        with tempfile.TemporaryDirectory() as t:
+            aapt2 = self.fake_aapt2(Path(t), permissions, xmltree or tree(), fail)
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--aapt2", str(aapt2), "--expected", str(EXPECTED_FILE),
+                 "--package", PKG, "app.apk"], capture_output=True, text=True, env=dict(os.environ))
+
+    def test_passes(self):
+        r = self.run_main()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ok app.apk", r.stdout)
+
+    def test_fails_on_permission_and_manifest_problems_together(self):
+        r = self.run_main(PERMISSIONS + "uses-permission: name='android.permission.CAMERA'\n",
+                          tree(allow_backup="true"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("CAMERA", r.stderr)
+        self.assertIn("allowBackup", r.stderr)
+
+    def test_fails_when_aapt2_fails(self):
+        r = self.run_main(fail=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("broken", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

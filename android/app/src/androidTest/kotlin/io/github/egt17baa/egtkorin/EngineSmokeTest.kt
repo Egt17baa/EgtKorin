@@ -3,16 +3,22 @@ package io.github.egt17baa.egtkorin
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
+import io.github.egt17baa.egtkorin.lists.ListsKeys
 import io.github.egt17baa.egtkorin.lists.SnapshotState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.io.RandomAccessFile
+import java.security.MessageDigest
 
 /**
  * Smoke test on a real device or emulator: the `libkorin_jni.so` packaged in the debug APK loads
@@ -37,7 +43,59 @@ class EngineSmokeTest {
         }
     }
 
+    /** Final M5: a tampered manifest or signature, or bad keys, throw KorinException and the process lives on. */
+    @Test
+    fun hostile_manifest_throws_korin_exception() {
+        assertTrue(KorinNative.loader.ensureLoaded().isSuccess)
+        val assets = AndroidAssetSource(InstrumentationRegistry.getInstrumentation().targetContext.assets)
+        val manifest = checkNotNull(assets.readListAsset("manifest.json", MAX_MANIFEST)) { "no bundled manifest" }
+        val sig = checkNotNull(assets.readListAsset("manifest.sig", SIGNATURE_BYTES)) { "no bundled signature" }
+        val keys = ListsKeys.PUBLIC_KEYS_HEX.toTypedArray()
+        // The untouched pair verifies, so each failure below is caused by its one change.
+        KorinNative.nativeVerifyManifest(keys, sig, manifest)
+
+        assertThrows(KorinException::class.java) { KorinNative.nativeVerifyManifest(keys, flipped(sig, 0), manifest) }
+        assertThrows(KorinException::class.java) {
+            KorinNative.nativeVerifyManifest(keys, sig, flipped(manifest, manifest.size / 2))
+        }
+        assertThrows(KorinException::class.java) { KorinNative.nativeVerifyManifest(keys, sig.copyOf(32), manifest) }
+        assertThrows(KorinException::class.java) { KorinNative.nativeVerifyManifest(arrayOf("zz"), sig, manifest) }
+        assertThrows(KorinException::class.java) { KorinNative.nativeVerifyManifest(emptyArray(), sig, manifest) }
+        assertEquals("the process and the engine are still alive", "0.1.0", KorinNative.nativeVersion())
+    }
+
+    /** Final M5: a list whose size does not match, or that is over 64 MiB, throws KorinException. */
+    @Test
+    fun hostile_list_size_throws_korin_exception() {
+        assertTrue(KorinNative.loader.ensureLoaded().isSuccess)
+        val bytes = "example.com\n".toByteArray()
+        val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        KorinNative.nativeCheckListFile(sha, bytes.size.toLong(), bytes)
+
+        for (size in listOf(bytes.size + 1L, bytes.size - 1L, 0L, -1L, Long.MAX_VALUE, Long.MIN_VALUE)) {
+            assertThrows("size $size", KorinException::class.java) { KorinNative.nativeCheckListFile(sha, size, bytes) }
+        }
+        // A sparse file one byte over the 64 MiB limit: refused by its size, without being read.
+        val big = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "hostile-ads.kfl")
+        try {
+            RandomAccessFile(big, "rw").use { it.setLength(LIST_LIMIT + 1) }
+            assertThrows(KorinException::class.java) { KorinNative.nativeValidateListFile("ads", big.absolutePath) }
+        } finally {
+            big.delete()
+        }
+        assertEquals("the process and the engine are still alive", "0.1.0", KorinNative.nativeVersion())
+    }
+
+    private fun flipped(
+        bytes: ByteArray,
+        at: Int,
+    ): ByteArray = bytes.copyOf().also { it[at] = (it[at].toInt() xor 1).toByte() }
+
     private companion object {
+        const val MAX_MANIFEST = 1 shl 20
+        const val SIGNATURE_BYTES = 64
+        const val LIST_LIMIT = 64L shl 20
+
         /** ads, trackers, phishing, malware and hashes: the five lists of the `lists-current` release. */
         const val EXPECTED_LISTS = 5
     }
