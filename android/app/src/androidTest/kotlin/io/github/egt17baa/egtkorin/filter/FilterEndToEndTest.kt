@@ -41,6 +41,9 @@ class FilterEndToEndTest {
     private val connectivity = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
     private var scenario: ActivityScenario<MainActivity>? = null
 
+    /** When [startFilter] turned the filter on: every block event of this test's VPN network is newer. */
+    private var filterStartMs = Long.MAX_VALUE
+
     @Before
     fun consentAndForeground() {
         E2e.shell("appops set ${context.packageName} ACTIVATE_VPN allow")
@@ -116,8 +119,11 @@ class FilterEndToEndTest {
     fun blocked_queries_are_stored_and_attribution_is_measured() {
         assumeTrue("app attribution needs Android 10", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         startFilter()
-        val since = System.currentTimeMillis()
-        // Distinct names: the system resolver caches answers, and a cached one never reaches the filter.
+        // Distinct names; and events since the filter's start, not since the queries: Android caches answers
+        // per network, for every app on it, so a name another app (e.g. Google Play services, which asks for
+        // pagead2.googlesyndication.com by itself) resolved on this VPN network a moment earlier is answered
+        // from that cache and its only event is the other app's. Either way the filter answered the name on
+        // this network, which is new for this test.
         val names = E2e.BLOCKED_NAMES.take(ATTRIBUTION_QUERIES)
         names.forEach { resolve(it) } // startFilter() made sure the shell's queries reach the filter
         var rows = emptyList<BlockEventEntity>()
@@ -125,9 +131,9 @@ class FilterEndToEndTest {
             "block events of the ${names.size} queries in the database",
             EVENTS_TIMEOUT_MS,
             pollMs = 250,
-            diagnose = { "stored: ${rows.map { it.domain }}\n${diagnostics()}" },
+            diagnose = { "stored: ${rows.map { it.domain }}\n${eventsOf(names)}\n${diagnostics()}" },
         ) {
-            rows = blockEvents(since).filter { it.domain in names }
+            rows = blockEvents(filterStartMs).filter { it.domain in names }
             rows.map { it.domain }.toSet().size == names.size
         }
         val attributed = rows.count { it.appUid != null }
@@ -169,38 +175,50 @@ class FilterEndToEndTest {
     }
 
     /**
-     * Turns the filter on, waits until it filters with every category's list installed, then until the
-     * shell's queries reach it: Android may route a query sent right after the VPN came up through the
-     * previous default network (seen on API 37), so a warm-up name is resolved until its block event is
-     * stored.
+     * Turns the filter on and waits until it filters with every category's list installed, then until the
+     * shell's queries reach it. Android may still send a query issued right after the VPN came up through
+     * the previous default network (seen on API 37: a real address while the VPN network was listed), so
+     * a warm-up name is resolved until ping gets the sinkhole and the filter has stored the name's event.
      */
     private fun startFilter() {
+        filterStartMs = System.currentTimeMillis()
         graph.filter.start()
         waitForState("filter active with every list", START_TIMEOUT_MS) {
             it is FilterState.Active && it.missing.isEmpty()
         }
-        resolveBlocked(WARM_UP)
+        var out = ""
+        E2e.waitUntil("the shell's queries reach the filter", EVENTS_TIMEOUT_MS, pollMs = 500, diagnose = {
+            "last answer:\n$out\n${diagnostics()}"
+        }) {
+            out = resolve(WARM_UP)
+            SINKHOLE.containsMatchIn(out) && hasEvent(WARM_UP)
+        }
     }
 
     /**
-     * Resolves the blocked [name] as the shell user until the filter has stored a block event for it (the
-     * proof that the filter answered), then checks what `ping` got: the sinkhole address. Returns `ping`'s
-     * output.
+     * Resolves the blocked [name] once as the shell user (after [startFilter]: through the filter) and
+     * requires the sinkhole and a stored block event for it since the filter was turned on: this test's VPN
+     * network is new, so whoever asked first on it, this query or another app's (see the attribution test
+     * about answers cached for every app), the filter answered the name. Returns `ping`'s output.
      */
     private fun resolveBlocked(name: String): String {
-        val since = System.currentTimeMillis()
-        var out = ""
-        E2e.waitUntil("a block event for $name", EVENTS_TIMEOUT_MS, pollMs = 500, diagnose = {
-            "last answer:\n$out\n${diagnostics()}"
-        }) {
-            out = resolve(name)
-            blockEvents(since).any { it.domain == name }
-        }
-        if (!SINKHOLE.containsMatchIn(out)) {
-            fail("$name was blocked but ping got another address:\n$out\n${diagnostics()}")
-        }
+        val out = resolve(name)
+        if (!SINKHOLE.containsMatchIn(out)) fail("$name was not sinkholed:\n$out\n${diagnostics()}")
+        E2e.waitUntil("a block event for $name", EVENTS_TIMEOUT_MS, pollMs = 250, diagnose = {
+            "${eventsOf(listOf(name))}\n${diagnostics()}"
+        }) { hasEvent(name) }
         return out
     }
+
+    private fun hasEvent(name: String): Boolean = blockEvents(filterStartMs).any { it.domain == name }
+
+    /** Every stored event of [names], whenever it happened: time, UID and app, for a failed wait. */
+    private fun eventsOf(names: List<String>): String =
+        blockEvents(0)
+            .filter { it.domain in names }
+            .joinToString("\n", prefix = "events of these names (filter on at $filterStartMs):\n") {
+                "${it.timeMs} ${it.domain} uid=${it.appUid} app=${it.appLabel}"
+            }
 
     private fun blockEvents(since: Long): List<BlockEventEntity> =
         runBlocking {
