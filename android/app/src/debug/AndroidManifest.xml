@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Debug build only (the APK of the instrumented tests); never in release or prueba, whose permissions are
+     pinned (android/expected-permissions.txt). Android 17 (API 37) local network protection refuses (EPERM) the
+     app's packets to private addresses without this runtime permission, and the tests' fixed-answer resolver
+     is on the runner at 10.0.2.2. The tests grant it on API 37+ (docs/android.md, "Pruebas en el emulador"). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+</manifest>

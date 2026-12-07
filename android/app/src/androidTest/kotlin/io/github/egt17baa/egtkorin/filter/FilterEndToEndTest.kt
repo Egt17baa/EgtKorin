@@ -62,8 +62,7 @@ class FilterEndToEndTest {
     @Test
     fun filter_blocks_domain_from_bundled_snapshot() {
         startFilter()
-        val out = resolve(E2e.BLOCKED)
-        assertSinkholed(E2e.BLOCKED, out)
+        val out = resolveBlocked(E2e.BLOCKED)
         E2e.log("blocked ${E2e.BLOCKED}: ${out.lineSequence().firstOrNull()}")
     }
 
@@ -91,8 +90,7 @@ class FilterEndToEndTest {
     fun filter_stop_restores_system_resolution() {
         startFilter()
         val blocked = E2e.blockedName(1)
-        val before = resolve(blocked)
-        assertSinkholed(blocked, before)
+        resolveBlocked(blocked)
         E2e.waitUntil("a VPN network while the filter is on", STATE_TIMEOUT_MS, diagnose = ::diagnostics) {
             vpnNetworks().isNotEmpty()
         }
@@ -121,7 +119,7 @@ class FilterEndToEndTest {
         val since = System.currentTimeMillis()
         // Distinct names: the system resolver caches answers, and a cached one never reaches the filter.
         val names = E2e.BLOCKED_NAMES.take(ATTRIBUTION_QUERIES)
-        names.forEach { resolve(it) }
+        names.forEach { resolve(it) } // startFilter() made sure the shell's queries reach the filter
         var rows = emptyList<BlockEventEntity>()
         E2e.waitUntil(
             "block events of the ${names.size} queries in the database",
@@ -129,13 +127,7 @@ class FilterEndToEndTest {
             pollMs = 250,
             diagnose = { "stored: ${rows.map { it.domain }}\n${diagnostics()}" },
         ) {
-            rows =
-                runBlocking {
-                    graph.db
-                        .blockEvents()
-                        .recent(RECENT)
-                        .first()
-                }.filter { it.timeMs >= since && it.domain in names }
+            rows = blockEvents(since).filter { it.domain in names }
             rows.map { it.domain }.toSet().size == names.size
         }
         val attributed = rows.count { it.appUid != null }
@@ -176,20 +168,47 @@ class FilterEndToEndTest {
         }
     }
 
-    /** Turns the filter on and waits until it filters with every category's list installed. */
+    /**
+     * Turns the filter on, waits until it filters with every category's list installed, then until the
+     * shell's queries reach it: Android may route a query sent right after the VPN came up through the
+     * previous default network (seen on API 37), so a warm-up name is resolved until its block event is
+     * stored.
+     */
     private fun startFilter() {
         graph.filter.start()
         waitForState("filter active with every list", START_TIMEOUT_MS) {
             it is FilterState.Active && it.missing.isEmpty()
         }
+        resolveBlocked(WARM_UP)
     }
 
-    private fun assertSinkholed(
-        name: String,
-        out: String,
-    ) {
-        if (!SINKHOLE.containsMatchIn(out)) fail("$name was not sinkholed by the filter:\n$out\n${diagnostics()}")
+    /**
+     * Resolves the blocked [name] as the shell user until the filter has stored a block event for it (the
+     * proof that the filter answered), then checks what `ping` got: the sinkhole address. Returns `ping`'s
+     * output.
+     */
+    private fun resolveBlocked(name: String): String {
+        val since = System.currentTimeMillis()
+        var out = ""
+        E2e.waitUntil("a block event for $name", EVENTS_TIMEOUT_MS, pollMs = 500, diagnose = {
+            "last answer:\n$out\n${diagnostics()}"
+        }) {
+            out = resolve(name)
+            blockEvents(since).any { it.domain == name }
+        }
+        if (!SINKHOLE.containsMatchIn(out)) {
+            fail("$name was blocked but ping got another address:\n$out\n${diagnostics()}")
+        }
+        return out
     }
+
+    private fun blockEvents(since: Long): List<BlockEventEntity> =
+        runBlocking {
+            graph.db
+                .blockEvents()
+                .recent(RECENT)
+                .first()
+        }.filter { it.timeMs >= since }
 
     private fun waitForState(
         what: String,
@@ -236,8 +255,15 @@ class FilterEndToEndTest {
         const val RECENT = 500
         const val DIAGNOSTIC_LINES = 40
 
-        /** `PING name (0.0.0.0)` or `(::)`: the engine's block answer. */
-        val SINKHOLE = Regex("""\((0\.0\.0\.0|::)\)""")
+        /** Not among the names the tests block ([E2e.BLOCKED_NAMES] up to [ATTRIBUTION_QUERIES]). */
+        val WARM_UP = E2e.BLOCKED_NAMES.last()
+
+        /**
+         * The engine's block answer as `ping` prints it: `0.0.0.0` / `::`, or the loopback address, since
+         * ping (iputils) replaces an unspecified destination with its source address (`127.0.0.1`, seen on
+         * API 26 and 37). Only checked after the filter's block event for the name is stored.
+         */
+        val SINKHOLE = Regex("""\((0\.0\.0\.0|::|127\.0\.0\.1|::1)\)""")
 
         /** `PING name (address)` with any other address. */
         val ANSWERED = Regex("""PING .*?\(([0-9a-fA-F.:]+)\)""")

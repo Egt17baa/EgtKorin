@@ -54,6 +54,7 @@ class FilterSoakTest {
             val host = SoakHost(tun)
             val status = FilterStatus()
             val runner = FilterRunner(native, host, status, System::currentTimeMillis)
+            val before = MemorySamples.settledNative()
             runner.claim()
             runner.apply(inputsAt(0, stub, generations))
             assertTrue("filter did not start: ${status.state.value}", status.state.value is FilterState.Active)
@@ -72,11 +73,15 @@ class FilterSoakTest {
                 } finally {
                     runner.stop()
                 }
+            val after = MemorySamples.settledNative()
 
             E2e.log("soak: $stats; ${run.summary()}; reloads=${native.updates.get()}")
+            val kib = MemorySamples.KIB
+            E2e.log("soak native heap: before ${before / kib} KiB, after stop ${after / kib} KiB")
             assertNoRestart(native, host, run)
             assertTraffic(stats, run, tun)
             run.memory.assertStable()
+            MemorySamples.assertReleased(before, after)
         }
     }
 
@@ -115,8 +120,10 @@ class FilterSoakTest {
             runner.tick()
             run.statuses += KorinNative.nativeFilterStatus(runner.filterHandle)
             run.drainEvents(runner.filterHandle)
-            if (second % RELOAD_EVERY_S == 0L) runner.apply(inputsAt(second, stub, generations))
+            // Sampled before this second's reload: the previous one is at least a second old, so a sample
+            // never catches the moment when the new generation is loaded and the old one not yet dropped.
             if (second % SAMPLE_EVERY_S == 0L) run.memory.sample()
+            if (second % RELOAD_EVERY_S == 0L) runner.apply(inputsAt(second, stub, generations))
         }
         return run
     }
@@ -218,7 +225,17 @@ class SoakRun {
     }
 }
 
-/** Native heap ([Debug.getNativeHeapAllocatedSize]) and Java heap (after a GC) over the run. */
+/**
+ * Native heap ([Debug.getNativeHeapAllocatedSize]) and Java heap (after a GC) over the run.
+ *
+ * The native figure is noisy while the engine runs: on API 26 one run gave 22 MB to 357 MB with no trend
+ * (the first 20 s alone spanned 22-322 MB, the last 20 s 22-346 MB), as every reload builds a new
+ * generation and the allocator keeps freed blocks in per-thread caches that still count as allocated. So
+ * the running check compares the lower quartile of the first and last thirds (a leak raises the floor;
+ * transient peaks do not), and the decisive check is [assertReleased]: after the stop (engine thread
+ * ended, its caches flushed) the native heap is back to its level before the start. A generation kept
+ * alive after a reload, or anything else the engine leaks, stays allocated after the stop.
+ */
 class MemorySamples {
     private val native = mutableListOf<Long>()
     private val java = mutableListOf<Long>()
@@ -230,27 +247,54 @@ class MemorySamples {
         java += rt.totalMemory() - rt.freeMemory()
     }
 
-    fun summary(): String = "native ${growth(native) / KIB} KiB, java ${growth(java) / KIB} KiB (last - first third)"
+    fun summary(): String =
+        "native ${growth(native, ::lowerQuartile) / KIB} KiB (lower quartile), " +
+            "java ${growth(java, ::median) / KIB} KiB (median) (last - first third); native samples $native"
 
     fun assertStable() {
         assertTrue("too few memory samples: ${native.size}", native.size >= MIN_SAMPLES)
-        assertTrue("native heap grew: ${summary()} $native", growth(native) <= NATIVE_GROWTH_MAX)
-        assertTrue("Java heap grew: ${summary()} $java", growth(java) <= JAVA_GROWTH_MAX)
+        assertTrue("native heap grew: ${summary()}", growth(native, ::lowerQuartile) <= NATIVE_GROWTH_MAX)
+        assertTrue("Java heap grew: ${summary()} $java", growth(java, ::median) <= JAVA_GROWTH_MAX)
     }
 
-    /** Median of the last third minus median of the first third. */
-    private fun growth(samples: List<Long>): Long {
+    /** [statistic] of the last third minus [statistic] of the first third. */
+    private fun growth(
+        samples: List<Long>,
+        statistic: (List<Long>) -> Long,
+    ): Long {
         if (samples.size < MIN_SAMPLES) return 0
         val third = samples.size / 3
-        return median(samples.takeLast(third)) - median(samples.take(third))
+        return statistic(samples.takeLast(third)) - statistic(samples.take(third))
     }
 
     private fun median(values: List<Long>): Long = values.sorted()[values.size / 2]
+
+    private fun lowerQuartile(values: List<Long>): Long = values.sorted()[values.size / 4]
 
     companion object {
         const val KIB = 1024L
         const val MIN_SAMPLES = 9
         const val NATIVE_GROWTH_MAX = 16L * 1024 * 1024
         const val JAVA_GROWTH_MAX = 32L * 1024 * 1024
+        private const val SETTLE_SAMPLES = 3
+        private const val SETTLE_MS = 500L
+
+        /** The native heap with no engine running: the highest of a few samples after a GC (no lucky low). */
+        fun settledNative(): Long =
+            (1..SETTLE_SAMPLES).maxOf {
+                Runtime.getRuntime().gc()
+                SystemClock.sleep(SETTLE_MS)
+                Debug.getNativeHeapAllocatedSize()
+            }
+
+        fun assertReleased(
+            before: Long,
+            after: Long,
+        ) {
+            assertTrue(
+                "native heap not released after the stop: before ${before / KIB} KiB, after ${after / KIB} KiB",
+                after - before <= NATIVE_GROWTH_MAX,
+            )
+        }
     }
 }

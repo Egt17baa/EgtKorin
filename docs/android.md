@@ -429,7 +429,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
 - **`FilterEndToEndTest`** (servicio VPN real; consentimiento con `appops set <pkg> ACTIVATE_VPN allow`, la
   actividad en primer plano para poder arrancar el servicio): `ad.doubleclick.net` (de `data/lists/ads.txt`,
   en la instantánea de la APK; esa lista tiene formato `domains`, nombres exactos, así que sus subdominios
-  **no** se bloquean) se resuelve a `0.0.0.0`/`::`; `example.com` recibe respuesta real o SERVFAIL controlado
+  **no** se bloquean) queda bloqueado: la prueba es el evento de bloqueo que el filtro guarda en Room para ese
+  nombre, y además `ping` muestra la dirección del sumidero (`0.0.0.0`/`::`, o `127.0.0.1`: ping de iputils
+  cambia un destino sin especificar por su dirección de origen; visto en las API 26 y 37). Tras arrancar el
+  filtro se resuelve un nombre de calentamiento hasta que su evento aparece: justo después de levantarse la
+  VPN, Android puede mandar una consulta aún por la red anterior (visto en la API 37); `example.com` recibe respuesta real o SERVFAIL controlado
   (sin red); al parar, el estado pasa a `Off`, no queda ninguna red con `TRANSPORT_VPN`
   (`ConnectivityManager`, que sí la veía con el filtro encendido) y el resolvedor del sistema vuelve a dar la
   dirección real de un nombre bloqueado (el emulador sale a internet por el runner). La app está excluida de
@@ -459,14 +463,24 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   bloqueadas siempre `0.0.0.0`/`::`, también durante las recargas), SERVFAIL ≤ 1 % de las permitidas,
   ≥ 3000 consultas, un evento de bloqueo por consulta bloqueada (contando los descartados), y el montón
   nativo (`Debug.getNativeHeapAllocatedSize`) y el de Java (tras GC) no crecen más de 16 MiB y 32 MiB entre
-  la mediana del primer y del último tercio (muestras cada 2 s). Límites de la cobertura: el estrés recorre
+  el cuartil inferior del primer y del último tercio (muestras cada 2 s, tomadas antes de la recarga de ese
+  segundo) y, sobre todo, tras parar el motor el montón nativo vuelve a su nivel de antes del arranque (± 16 MiB,
+  el máximo de 3 muestras tras GC en cada lado). Motivo: con el motor en marcha la cifra nativa es muy ruidosa
+  (en la API 26, de 22 a 357 MB sin tendencia, ya en los primeros 20 s), porque cada recarga construye una
+  generación nueva y el asignador cuenta como asignados los bloques libres de sus cachés por hilo; una
+  generación que siguiera viva tras una recarga, o cualquier otra fuga del motor, seguiría asignada tras la
+  parada. Todas las muestras se registran en logcat. Límites de la cobertura: el estrés recorre
   `FilterRunner` y el motor, no el bucle del propio servicio VPN (`EventPump`, notificaciones, recargas por
   `PrivateDnsMonitor`), que cubren `FilterEndToEndTest` y las pruebas JVM; y el «cambio de red» simulado solo
   añade un resolvedor secundario (`10.0.2.3:53`): el principal (el stub) no cambia, así que no se ejerce el
   cambio del resolvedor activo bajo carga.
-- `LargeReplyTest` y `FilterSoakTest` abren `MainActivity` mientras corren: en Android 15+ el cortafuegos
-  puede negar la red (EPERM) a una app en segundo plano, y los sockets del motor son de este proceso. Si el
-  envío al stub falla, el mensaje incluye el estado del proceso y las líneas de `dumpsys netpolicy` de su UID.
+- `LargeReplyTest` y `FilterSoakTest` abren `MainActivity` mientras corren (en Android 15+ una app en segundo
+  plano puede quedarse sin red, y los sockets del motor son de este proceso). En Android 17 (API 37) la
+  protección de la red local niega (EPERM) los paquetes de la app a direcciones privadas como `10.0.2.2` sin el
+  permiso de ejecución `ACCESS_LOCAL_NETWORK`: solo la compilación debug (la APK de las pruebas) lo declara,
+  en `src/debug/AndroidManifest.xml`, y las pruebas lo conceden (`grantRuntimePermission`) en la API 37+; la
+  APK release y la de prueba no lo llevan (permisos fijados). Si el envío al stub falla, el mensaje incluye si
+  el permiso está concedido, el estado del proceso y las líneas de `dumpsys netpolicy` de su UID.
 
 **Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
 VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →

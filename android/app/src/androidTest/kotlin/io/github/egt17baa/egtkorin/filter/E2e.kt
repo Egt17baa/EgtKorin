@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -57,6 +58,8 @@ object E2e {
     private const val PROBE_ATTEMPTS = 5
     private const val PROBE_BUFFER = 4096
     private const val DIAGNOSTIC_LINES = 40
+    private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+    private const val LOCAL_NETWORK_API = 37
 
     fun log(message: String) {
         Log.i(TAG, message)
@@ -77,6 +80,7 @@ object E2e {
      * at once, with the app's process and network-policy state.
      */
     fun requireStubReachable(ip: String) {
+        grantLocalNetwork()
         val query = DnsWire.query(STUB_OK, id = 0x5151)
         DatagramSocket().use { socket ->
             socket.soTimeout = PROBE_TIMEOUT_MS
@@ -99,6 +103,21 @@ object E2e {
         fail("the stub resolver $ip:53 does not answer (is scripts/e2e_dns_stub.py running on the host?)")
     }
 
+    /**
+     * Android 17+ (local network protection): without `ACCESS_LOCAL_NETWORK` (declared by the debug build
+     * only) the app's packets to private addresses such as 10.0.2.2 are refused with EPERM.
+     */
+    private fun grantLocalNetwork() {
+        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_API) return
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        try {
+            val pkg = instrumentation.targetContext.packageName
+            instrumentation.uiAutomation.grantRuntimePermission(pkg, LOCAL_NETWORK)
+        } catch (e: SecurityException) {
+            log("cannot grant $LOCAL_NETWORK: $e")
+        }
+    }
+
     /** The app's process state and the network-policy lines about its uid (why its sockets may be refused). */
     fun networkDiagnostics(): String {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -115,7 +134,9 @@ object E2e {
                 .filter { line -> "procState" in line || "curProcState" in line || "ProcessRecord" in line }
                 .take(DIAGNOSTIC_LINES)
                 .joinToString("\n")
-        return "uid $uid process:\n$process\nnetpolicy:\n$policy"
+        val local = context.checkSelfPermission(LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+        return "uid $uid API ${Build.VERSION.SDK_INT} $LOCAL_NETWORK granted=$local\n" +
+            "process:\n$process\nnetpolicy:\n$policy"
     }
 
     /**
