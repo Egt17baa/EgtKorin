@@ -76,7 +76,12 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
 
 - `buildRustLibs` (conectada a `preBuild`) ejecuta `cargo ndk` desde `core/`, de modo que se aplican
   las opciones de enlazado de 16 KB de `core/.cargo/config.toml`, y deja las `.so` en
-  `app/build/generated/jniLibs`. `-Pegtkorin.abis=x86_64` compila una sola ABI (por defecto,
+  `app/build/generated/jniLibs` (las de release y prueba). `buildRustLibsHeapStats` compila la de la
+  compilación debug (la APK de las pruebas instrumentadas) en `app/build/generated/jniLibsHeapStats` con la
+  función de cargo `heap-stats`: un asignador global que cuenta el montón Rust del motor
+  (`nativeHeapLiveBytes`, `nativeHeapTakePeakBytes`; `FilterSoakTest` lo exige). Ese `unsafe` extra solo existe
+  en esa compilación de pruebas; en release y prueba la función no está y ambas llamadas devuelven `-1`. Las dos
+  tareas comparten el directorio de cargo y nunca corren a la vez (`mustRunAfter`). `-Pegtkorin.abis=x86_64` compila una sola ABI (por defecto,
   `arm64-v8a,armeabi-v7a,x86_64`). La misma lista fija `abiFilters` del APK: el APK solo lleva las ABI que
   tienen `libkorin_jni.so` (sin el filtro, una `.so` de una dependencia, como `libandroidx.graphics.path.so`,
   añadía `lib/x86/` sin el motor, y un dispositivo x86 se quedaba sin él). La CI lo comprueba en ambos APK. Una `RUSTFLAGS` exportada se descarta para no perder esas opciones.
@@ -432,8 +437,16 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   **no** se bloquean) queda bloqueado: la prueba es el evento de bloqueo que el filtro guarda en Room para ese
   nombre, y además `ping` muestra la dirección del sumidero (`0.0.0.0`/`::`, o `127.0.0.1`: ping de iputils
   cambia un destino sin especificar por su dirección de origen; visto en las API 26 y 37). Tras arrancar el
-  filtro se resuelve un nombre de calentamiento hasta que su evento aparece: justo después de levantarse la
-  VPN, Android puede mandar una consulta aún por la red anterior (visto en la API 37); `example.com` recibe respuesta real o SERVFAIL controlado
+  filtro se resuelve un nombre de calentamiento hasta que ping recibe el sumidero y su evento aparece: justo
+  después de levantarse la VPN, Android puede mandar una consulta aún por la red anterior (visto en la API 37:
+  dirección real con la red VPN ya listada). Es una ventana de la puesta en marcha de Android, no del filtro:
+  el estado pasa a `Active` cuando `establish()` devuelve el túnel y el motor arranca, y Android aplica la VPN
+  a las demás apps un instante después; lo que se consulte en ese instante no se filtra (y su respuesta queda
+  en la caché de la red anterior). Los eventos se cuentan desde que se encendió el filtro, no desde cada
+  consulta: Android guarda en caché las respuestas por red y para todas las apps, así que si otra app (Google
+  Play services pide `pagead2.googlesyndication.com` por su cuenta) resolvió el nombre en esa red VPN un
+  momento antes, la consulta de la prueba sale de la caché y el único evento es el de esa app; en ambos casos
+  lo respondió el filtro en una red que es nueva para cada prueba; `example.com` recibe respuesta real o SERVFAIL controlado
   (sin red); al parar, el estado pasa a `Off`, no queda ninguna red con `TRANSPORT_VPN`
   (`ConnectivityManager`, que sí la veía con el filtro encendido) y el resolvedor del sistema vuelve a dar la
   dirección real de un nombre bloqueado (el emulador sale a internet por el runner). La app está excluida de
@@ -464,7 +477,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   ≥ 3000 consultas, un evento de bloqueo por consulta bloqueada (contando los descartados), y el montón
   nativo (`Debug.getNativeHeapAllocatedSize`) y el de Java (tras GC) no crecen más de 16 MiB y 32 MiB entre
   la memoria cumple tres cotas. (1) El montón Rust del motor, medido exacto por su asignador global contador
-  (`nativeHeapLiveBytes`, y cada segundo el máximo de `nativeHeapTakePeakBytes`, recargas incluidas), nunca pasa
+  (solo en la APK debug, función `heap-stats`; sin ella la prueba falla) (`nativeHeapLiveBytes`, y cada segundo el máximo de `nativeHeapTakePeakBytes`, recargas incluidas), nunca pasa
   de su nivel inicial + 4 × el tamaño de las listas + 8 MiB. Durante una recarga conviven la generación nueva y
   la vieja (2×), y al cargar una lista están a la vez sus bytes de fichero y su tabla (como mucho 1× más); el
   resto lo acota el diseño: como mucho 512 consultas en vuelo, 1024 eventos, búferes de 64 KiB del tun y del

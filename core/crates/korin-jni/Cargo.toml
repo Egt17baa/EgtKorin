@@ -15,6 +15,9 @@ crate-type = ["cdylib", "rlib"]
 [features]
 # Host-only JVM integration test (tests/jvm.rs) plus a panic-forcing entry point.
 jvm-test = ["jni/invocation"]
+# Counting global allocator and live/peak heap figures (src/heap.rs) for the instrumented tests: only the
+# debug APK's libkorin_jni.so is built with it (android/app/build.gradle.kts), never release or prueba.
+heap-stats = []
 
 [dependencies]
 korin-core = { path = "../korin-core" }

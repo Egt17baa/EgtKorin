@@ -449,8 +449,8 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | `nativeFilterPollEvents(handle: Long, max: Int): String` | `(JI)Ljava/lang/String;` | JSON con los eventos de bloqueo. |
 | `nativeFilterStatus(handle: Long): Int` | `(J)I` | `0` en marcha, `1` parado, `2` fallido. |
 | `nativeFilterStop(handle: Long)` | `(J)V` | Nada; idempotente. |
-| `nativeHeapLiveBytes(): Long` | `()J` | Bytes vivos del montón Rust de la biblioteca (asignador global contador; solo en Android, en el host `0`). |
-| `nativeHeapTakePeakBytes(): Long` | `()J` | Máximo de bytes vivos desde la llamada anterior; el máximo vuelve a empezar desde los vivos. |
+| `nativeHeapLiveBytes(): Long` | `()J` | Bytes vivos del montón Rust de la biblioteca (asignador global contador, función de cargo `heap-stats`, solo en la APK debug; sin ella `-1`; en el host `0`). |
+| `nativeHeapTakePeakBytes(): Long` | `()J` | Máximo de bytes vivos desde la llamada anterior; el máximo vuelve a empezar desde los vivos; `-1` sin `heap-stats`. |
 
 `nativeVerifyManifest` verifica la firma (ver «Manifiesto firmado») y después valida el JSON. Su
 resultado refleja los campos por lista del manifiesto (`sources` incluido, para mostrar fuente y

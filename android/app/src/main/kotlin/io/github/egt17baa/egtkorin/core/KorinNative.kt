@@ -58,9 +58,12 @@ object KorinNative : KorinNativeApi {
 
     external override fun nativeFilterStop(handle: Long)
 
-    /** Bytes allocated through the engine library's Rust heap right now (its counting allocator). */
+    /**
+     * Bytes allocated through the engine library's Rust heap right now (its counting allocator), or -1:
+     * only the debug build's library has the counter (cargo feature `heap-stats`), never release or prueba.
+     */
     external fun nativeHeapLiveBytes(): Long
 
-    /** The highest [nativeHeapLiveBytes] since the previous call; the peak then restarts from the live bytes. */
+    /** The highest [nativeHeapLiveBytes] since the previous call (the peak restarts from the live bytes), or -1. */
     external fun nativeHeapTakePeakBytes(): Long
 }

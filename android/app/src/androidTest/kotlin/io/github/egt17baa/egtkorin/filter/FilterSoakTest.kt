@@ -57,6 +57,10 @@ class FilterSoakTest {
             val before = MemorySamples.settledNative()
             val listBytes = generations.maxOf { lists -> lists.files.values.sumOf(File::length) }
             val engineBase = KorinNative.nativeHeapLiveBytes()
+            assertTrue(
+                "libkorin_jni.so has no heap counter: the debug build must use cargo feature heap-stats",
+                engineBase >= 0,
+            )
             KorinNative.nativeHeapTakePeakBytes() // the peak counts from here
             runner.claim()
             runner.apply(inputsAt(0, stub, generations))

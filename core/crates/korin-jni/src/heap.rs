@@ -4,8 +4,8 @@
 //! [`Counting`] wraps the system allocator (`malloc`/`free` of bionic) and only adds two relaxed
 //! atomic updates per call, so the app can tell the engine's own memory apart from the rest of the
 //! process (the ART runtime and the Java side also use `malloc`, so `Debug.getNativeHeapAllocatedSize`
-//! cannot). It is the global allocator on Android only (`lib.rs`); on the host the counters stay
-//! at 0. The counters are statistics: relaxed ordering is enough, and nothing reads them to decide
+//! cannot). Test builds only: feature `heap-stats` (the debug APK; never release or prueba), and
+//! the global allocator on Android only (`lib.rs`); on the host the counters stay at 0. The counters are statistics: relaxed ordering is enough, and nothing reads them to decide
 //! anything inside the engine.
 
 use std::alloc::{GlobalAlloc, Layout, System};

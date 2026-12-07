@@ -45,6 +45,10 @@ val appVersionCode: Int =
 
 val generatedJniLibs: Provider<Directory> = layout.buildDirectory.dir("generated/jniLibs")
 
+// The debug build (the APK of the instrumented tests) gets its own libkorin_jni.so with the `heap-stats`
+// feature (the engine's Rust heap counted, for FilterSoakTest); release and prueba never carry it.
+val generatedJniLibsHeapStats: Provider<Directory> = layout.buildDirectory.dir("generated/jniLibsHeapStats")
+
 /**
  * The Ed25519 keys that may sign the lists manifest: every `.pub` file in `data/keys`, sorted by file name, 1 to 8 (the
  * limit of nativeVerifyManifest), 64 lowercase hex characters each, no duplicates. They reach the app as the
@@ -118,9 +122,15 @@ android {
     }
 
     sourceSets
-        .getByName("main")
+        .getByName("debug")
         .jniLibs.directories
-        .add(generatedJniLibs.get().asFile.path)
+        .add(generatedJniLibsHeapStats.get().asFile.path)
+    listOf("release", "prueba").forEach { type ->
+        sourceSets
+            .getByName(type)
+            .jniLibs.directories
+            .add(generatedJniLibs.get().asFile.path)
+    }
 }
 
 kotlin {
@@ -167,38 +177,52 @@ fun Exec.cleanCargoEnvironment() {
     environment.remove("CARGO_ENCODED_RUSTFLAGS")
 }
 
-val buildRustLibs =
-    tasks.register<Exec>("buildRustLibs") {
-        group = "build"
-        description = "Builds libkorin_jni.so for the Android ABIs with cargo-ndk (core/.cargo/config.toml applies)."
-        workingDir = coreDir
-        inputs.files(rustSources).withPropertyName("rustSources").withPathSensitivity(PathSensitivity.RELATIVE)
-        inputs.property("abis", abis.joinToString(","))
-        inputs.property("ndk", sdkVersion("ndk"))
-        inputs.property("minSdk", sdkVersion("minSdk"))
-        outputs.dir(generatedJniLibs)
-        cleanCargoEnvironment()
-        // cargo-ndk finds the NDK through ANDROID_NDK_HOME; derive it from the SDK when not exported.
-        if (System.getenv("ANDROID_NDK_HOME").isNullOrEmpty()) {
-            val sdkDir =
-                loadProperties(rootDir.resolve("local.properties")).getProperty("sdk.dir")
-                    ?: System.getenv("ANDROID_HOME")
-            if (sdkDir != null) environment("ANDROID_NDK_HOME", "$sdkDir/ndk/${sdkVersion("ndk")}")
-        }
-        val outDir = generatedJniLibs.get().asFile
-        doFirst { delete(outDir) }
-        commandLine(
-            buildList {
-                add("cargo")
-                add("ndk")
-                abis.forEach { addAll(listOf("-t", it)) }
-                addAll(listOf("--platform", sdkVersion("minSdk"), "-o", outDir.path))
-                addAll(listOf("build", "--locked", "--release", "-p", "korin-jni"))
-            },
-        )
+/** cargo-ndk build of libkorin_jni.so into [outDirectory], with the cargo [features] (none for release). */
+fun registerRustLibs(
+    name: String,
+    outDirectory: Provider<Directory>,
+    features: List<String>,
+) = tasks.register<Exec>(name) {
+    group = "build"
+    description = "Builds libkorin_jni.so for the Android ABIs with cargo-ndk (core/.cargo/config.toml applies)."
+    workingDir = coreDir
+    inputs.files(rustSources).withPropertyName("rustSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.property("abis", abis.joinToString(","))
+    inputs.property("ndk", sdkVersion("ndk"))
+    inputs.property("minSdk", sdkVersion("minSdk"))
+    inputs.property("features", features.joinToString(","))
+    outputs.dir(outDirectory)
+    cleanCargoEnvironment()
+    // cargo-ndk finds the NDK through ANDROID_NDK_HOME; derive it from the SDK when not exported.
+    if (System.getenv("ANDROID_NDK_HOME").isNullOrEmpty()) {
+        val sdkDir =
+            loadProperties(rootDir.resolve("local.properties")).getProperty("sdk.dir")
+                ?: System.getenv("ANDROID_HOME")
+        if (sdkDir != null) environment("ANDROID_NDK_HOME", "$sdkDir/ndk/${sdkVersion("ndk")}")
+    }
+    val outDir = outDirectory.get().asFile
+    doFirst { delete(outDir) }
+    commandLine(
+        buildList {
+            add("cargo")
+            add("ndk")
+            abis.forEach { addAll(listOf("-t", it)) }
+            addAll(listOf("--platform", sdkVersion("minSdk"), "-o", outDir.path))
+            addAll(listOf("build", "--locked", "--release", "-p", "korin-jni"))
+            if (features.isNotEmpty()) addAll(listOf("--features", features.joinToString(",")))
+        },
+    )
+}
+
+val buildRustLibs = registerRustLibs("buildRustLibs", generatedJniLibs, emptyList())
+
+// Same cargo target directory: one at a time, each copying its own output before the other builds.
+val buildRustLibsHeapStats =
+    registerRustLibs("buildRustLibsHeapStats", generatedJniLibsHeapStats, listOf("heap-stats")).also {
+        it.configure { mustRunAfter(buildRustLibs) }
     }
 
-tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(buildRustLibs) }
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(buildRustLibs, buildRustLibsHeapStats) }
 
 // Host build of the same crate, loaded by the JVM unit test KorinNativeHostTest.
 val hostLibDir: File = coreDir.resolve("target/release")
