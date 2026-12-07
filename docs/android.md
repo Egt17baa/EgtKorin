@@ -463,13 +463,17 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   bloqueadas siempre `0.0.0.0`/`::`, también durante las recargas), SERVFAIL ≤ 1 % de las permitidas,
   ≥ 3000 consultas, un evento de bloqueo por consulta bloqueada (contando los descartados), y el montón
   nativo (`Debug.getNativeHeapAllocatedSize`) y el de Java (tras GC) no crecen más de 16 MiB y 32 MiB entre
-  el cuartil inferior del primer y del último tercio (muestras cada 2 s, tomadas antes de la recarga de ese
-  segundo) y, sobre todo, tras parar el motor el montón nativo vuelve a su nivel de antes del arranque (± 16 MiB,
-  el máximo de 3 muestras tras GC en cada lado). Motivo: con el motor en marcha la cifra nativa es muy ruidosa
-  (en la API 26, de 22 a 357 MB sin tendencia, ya en los primeros 20 s), porque cada recarga construye una
-  generación nueva y el asignador cuenta como asignados los bloques libres de sus cachés por hilo; una
-  generación que siguiera viva tras una recarga, o cualquier otra fuga del motor, seguiría asignada tras la
-  parada. Todas las muestras se registran en logcat. Límites de la cobertura: el estrés recorre
+  la memoria cumple tres cotas. (1) El montón Rust del motor, medido exacto por su asignador global contador
+  (`nativeHeapLiveBytes`, y cada segundo el máximo de `nativeHeapTakePeakBytes`, recargas incluidas), nunca pasa
+  de su nivel inicial + 4 × el tamaño de las listas + 8 MiB. Durante una recarga conviven la generación nueva y
+  la vieja (2×), y al cargar una lista están a la vez sus bytes de fichero y su tabla (como mucho 1× más); el
+  resto lo acota el diseño: como mucho 512 consultas en vuelo, 1024 eventos, búferes de 64 KiB del tun y del
+  resolvedor, y respuestas escritas lote a lote. (2) Su mediana no crece más de 4 MiB entre el primer y el último
+  tercio (muestras cada 2 s, antes de la recarga de ese segundo). (3) Tras parar el motor, el montón nativo del
+  proceso vuelve a su nivel de antes del arranque (± 16 MiB, máximo de 3 muestras tras GC). El montón nativo del
+  proceso no se acota mientras dura el flood: también cuenta ART y lo nativo de la propia prueba (copias JNI,
+  sockets, hilos), y osciló entre 22 y 360 MB (API 26) y entre 25 y 134 MB (API 37) sin tendencia, volviendo a
+  su nivel tras la parada. Todas las muestras se registran en logcat. Límites de la cobertura: el estrés recorre
   `FilterRunner` y el motor, no el bucle del propio servicio VPN (`EventPump`, notificaciones, recargas por
   `PrivateDnsMonitor`), que cubren `FilterEndToEndTest` y las pruebas JVM; y el «cambio de red» simulado solo
   añade un resolvedor secundario (`10.0.2.3:53`): el principal (el stub) no cambia, así que no se ejerce el

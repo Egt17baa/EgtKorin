@@ -8,12 +8,13 @@
 //! `jobject`, so the same symbols would serve `@JvmStatic` declarations).
 //!
 //! This crate is the only place in the workspace that is allowed `unsafe`.
-//! It uses it for exactly three things, each with a `// SAFETY:` comment:
+//! It uses it for exactly four things, each with a `// SAFETY:` comment:
 //! the `#[unsafe(no_mangle)]` attribute that exports the `Java_*` symbols;
 //! two raw JNI calls (`GetStringLength`, `GetStringUTFLength`) that measure a
 //! Java string before it is copied, which the `jni` crate does not expose;
-//! and `OwnedFd::from_raw_fd`, which takes over the tun descriptor Kotlin
-//! hands to the filter. Everything else is done by the `jni` crate; the real
+//! `OwnedFd::from_raw_fd`, which takes over the tun descriptor Kotlin
+//! hands to the filter; and the global allocator of [`heap`], which forwards
+//! every call to the system allocator and counts the bytes. Everything else is done by the `jni` crate; the real
 //! work is in the safe [`api`] module.
 //!
 //! # Panic and error safety
@@ -86,6 +87,15 @@ compile_error!(
 );
 
 pub mod api;
+pub mod heap;
+
+/// Counts the Rust heap ([`heap`]): `KorinNative.nativeHeapLiveBytes` / `nativeHeapTakePeakBytes`.
+/// Android only: a global allocator in this rlib would clash with the counting
+/// allocators of the host test binaries (`tests/alloc_caps.rs`); on the host
+/// both counters read 0.
+#[cfg(target_os = "android")]
+#[global_allocator]
+static ALLOCATOR: heap::Counting = heap::Counting;
 
 use std::io::Read;
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -587,6 +597,44 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeF
         api::filter_stop(handle)?;
         Ok(())
     });
+}
+
+/// `KorinNative.nativeHeapLiveBytes(): Long`: bytes allocated through the Rust
+/// heap of this library right now ([`heap::live_bytes`]).
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `()J` (receiver only).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeHeapLiveBytes<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+) -> jlong {
+    entry(unowned, |_env| Ok(saturating_jlong(heap::live_bytes())))
+}
+
+/// `KorinNative.nativeHeapTakePeakBytes(): Long`: the highest live bytes since
+/// the previous call; the peak restarts from the current live bytes
+/// ([`heap::take_peak_bytes`]).
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `()J` (receiver only).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeHeapTakePeakBytes<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+) -> jlong {
+    entry(unowned, |_env| {
+        Ok(saturating_jlong(heap::take_peak_bytes()))
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn saturating_jlong(n: usize) -> jlong {
+    jlong::try_from(n).unwrap_or(jlong::MAX)
 }
 
 /// Test-only `KorinNative.nativeForcePanic()`: panics inside [`entry`] so the

@@ -55,6 +55,9 @@ class FilterSoakTest {
             val status = FilterStatus()
             val runner = FilterRunner(native, host, status, System::currentTimeMillis)
             val before = MemorySamples.settledNative()
+            val listBytes = generations.maxOf { lists -> lists.files.values.sumOf(File::length) }
+            val engineBase = KorinNative.nativeHeapLiveBytes()
+            KorinNative.nativeHeapTakePeakBytes() // the peak counts from here
             runner.claim()
             runner.apply(inputsAt(0, stub, generations))
             assertTrue("filter did not start: ${status.state.value}", status.state.value is FilterState.Active)
@@ -62,7 +65,8 @@ class FilterSoakTest {
             val stats = SoakStats()
             val run =
                 try {
-                    flood(tun, stats) { control(runner, stub, generations) }.also { run ->
+                    val memory = MemorySamples(engineBase, listBytes)
+                    flood(tun, stats) { control(runner, stub, generations, memory) }.also { run ->
                         // The engine read every blocked query before the senders stopped: take the last events.
                         val report = { "$stats; ${run.summary()}; violations: ${stats.firstViolations()}" }
                         E2e.waitUntil("one block event per blocked query", EVENTS_WAIT_MS, diagnose = report) {
@@ -112,14 +116,16 @@ class FilterSoakTest {
         runner: FilterRunner,
         stub: String,
         generations: List<ActiveLists>,
+        memory: MemorySamples,
     ): SoakRun {
-        val run = SoakRun()
+        val run = SoakRun(memory)
         val start = SystemClock.elapsedRealtime()
         for (second in 1..DURATION_MS / 1_000) {
             SystemClock.sleep((start + second * 1_000L - SystemClock.elapsedRealtime()).coerceAtLeast(0))
             runner.tick()
             run.statuses += KorinNative.nativeFilterStatus(runner.filterHandle)
             run.drainEvents(runner.filterHandle)
+            run.memory.notePeak(KorinNative.nativeHeapTakePeakBytes())
             // Sampled before this second's reload: the previous one is at least a second old, so a sample
             // never catches the moment when the new generation is loaded and the old one not yet dropped.
             if (second % SAMPLE_EVERY_S == 0L) run.memory.sample()
@@ -198,9 +204,10 @@ class FilterSoakTest {
 }
 
 /** Measurements of one soak run, taken on the test thread. */
-class SoakRun {
+class SoakRun(
+    val memory: MemorySamples,
+) {
     val statuses = mutableListOf<Int>()
-    val memory = MemorySamples()
     var events = 0L
         private set
 
@@ -226,56 +233,73 @@ class SoakRun {
 }
 
 /**
- * Native heap ([Debug.getNativeHeapAllocatedSize]) and Java heap (after a GC) over the run.
+ * Memory over the run: the engine's own Rust heap (exact, from its counting allocator:
+ * [KorinNative.nativeHeapLiveBytes] and the per-second peak of [KorinNative.nativeHeapTakePeakBytes]), the
+ * process's native heap ([Debug.getNativeHeapAllocatedSize]) and the Java heap (after a GC).
  *
- * The native figure is noisy while the engine runs: on API 26 one run gave 22 MB to 357 MB with no trend
- * (the first 20 s alone spanned 22-322 MB, the last 20 s 22-346 MB), as every reload builds a new
- * generation and the allocator keeps freed blocks in per-thread caches that still count as allocated. So
- * the running check compares the lower quartile of the first and last thirds (a leak raises the floor;
- * transient peaks do not), and the decisive check is [assertReleased]: after the stop (engine thread
- * ended, its caches flushed) the native heap is back to its level before the start. A generation kept
- * alive after a reload, or anything else the engine leaks, stays allocated after the stop.
+ * The process's native figure is not asserted while the flood runs: it also counts ART and the test's own
+ * native use (JNI copies, sockets, threads) and swung between 22 and 360 MB on API 26 and 25 and 134 MB on
+ * API 37 with no trend, returning to its starting level after the stop ([assertReleased], which stays).
+ * The engine is held to fixed bounds instead:
+ * - **peak** at most [engineBase] + 4 × [listBytes] + [ENGINE_RUNTIME_MAX] at every second, reloads included.
+ *   A reload builds the new generation while the old one still serves (2 × lists), and loading one list
+ *   holds its file bytes and its parsed table at once (at most one more × lists); 4 × leaves one more
+ *   generation of margin. Everything else the engine allocates is capped by design: at most 512 queries in
+ *   flight (`MAX_PENDING`), 1024 block events, a 64 KiB tun buffer and a 64 KiB upstream buffer, replies
+ *   written out batch by batch (here at most ~1.7 KB each);
+ * - **no growth**: the median live bytes of the last third at most [ENGINE_GROWTH_MAX] above the first's.
  */
-class MemorySamples {
+class MemorySamples(
+    private val engineBase: Long,
+    private val listBytes: Long,
+) {
     private val native = mutableListOf<Long>()
     private val java = mutableListOf<Long>()
+    private val engine = mutableListOf<Long>()
+    private var enginePeak = 0L
 
     fun sample() {
         val rt = Runtime.getRuntime()
         rt.gc()
         native += Debug.getNativeHeapAllocatedSize()
         java += rt.totalMemory() - rt.freeMemory()
+        engine += KorinNative.nativeHeapLiveBytes()
     }
+
+    fun notePeak(peak: Long) {
+        enginePeak = maxOf(enginePeak, peak)
+    }
+
+    private val engineBound: Long get() = engineBase + 4 * listBytes + ENGINE_RUNTIME_MAX
 
     fun summary(): String =
-        "native ${growth(native, ::lowerQuartile) / KIB} KiB (lower quartile), " +
-            "java ${growth(java, ::median) / KIB} KiB (median) (last - first third); native samples $native"
+        "engine peak ${enginePeak / KIB} KiB (bound ${engineBound / KIB} KiB, lists ${listBytes / KIB} KiB), " +
+            "engine ${growth(engine) / KIB} KiB, java ${growth(java) / KIB} KiB (median, last - first third); " +
+            "engine samples $engine; process native samples $native"
 
     fun assertStable() {
-        assertTrue("too few memory samples: ${native.size}", native.size >= MIN_SAMPLES)
-        assertTrue("native heap grew: ${summary()}", growth(native, ::lowerQuartile) <= NATIVE_GROWTH_MAX)
-        assertTrue("Java heap grew: ${summary()} $java", growth(java, ::median) <= JAVA_GROWTH_MAX)
+        assertTrue("too few memory samples: ${engine.size}", engine.size >= MIN_SAMPLES)
+        assertTrue("engine heap over its bound: ${summary()}", enginePeak in 1..engineBound)
+        assertTrue("engine heap grew: ${summary()}", growth(engine) <= ENGINE_GROWTH_MAX)
+        assertTrue("Java heap grew: ${summary()} $java", growth(java) <= JAVA_GROWTH_MAX)
     }
 
-    /** [statistic] of the last third minus [statistic] of the first third. */
-    private fun growth(
-        samples: List<Long>,
-        statistic: (List<Long>) -> Long,
-    ): Long {
+    /** Median of the last third minus median of the first third. */
+    private fun growth(samples: List<Long>): Long {
         if (samples.size < MIN_SAMPLES) return 0
         val third = samples.size / 3
-        return statistic(samples.takeLast(third)) - statistic(samples.take(third))
+        return median(samples.takeLast(third)) - median(samples.take(third))
     }
 
     private fun median(values: List<Long>): Long = values.sorted()[values.size / 2]
-
-    private fun lowerQuartile(values: List<Long>): Long = values.sorted()[values.size / 4]
 
     companion object {
         const val KIB = 1024L
         const val MIN_SAMPLES = 9
         const val NATIVE_GROWTH_MAX = 16L * 1024 * 1024
         const val JAVA_GROWTH_MAX = 32L * 1024 * 1024
+        const val ENGINE_RUNTIME_MAX = 8L * 1024 * 1024
+        const val ENGINE_GROWTH_MAX = 4L * 1024 * 1024
         private const val SETTLE_SAMPLES = 3
         private const val SETTLE_MS = 500L
 
