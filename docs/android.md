@@ -177,9 +177,12 @@ que el informe de dependencias muestra resueltos, nunca añaden uno nuevo:
 
 BouncyCastle, Guava y httpclient van a la versión que pide AGP 9.6.0-alpha08; los demás, a la menor versión
 corregida. Los identificadores de los avisos (según OSV a 2026-12-08) están en cada `because(…)`. Las
-configuraciones de variante (`*CompileClasspath`, `*RuntimeClasspath`, `ksp*`) no se tocan: el Guava 33.2.1-jre
-que trae `room-compiler` al procesador KSP queda fuera de estas restricciones. **Al pasar a AGP 9.6.0 o posterior
-se borran los dos bloques enteros** y se regenera `verification-metadata.xml`.
+configuraciones de variante (`*CompileClasspath`, `*RuntimeClasspath`) no se tocan. Única excepción: en
+`android/app/build.gradle.kts` un bloque propio pone Guava 33.7.2-jre en el bucket `ksp`, el classpath del procesador
+de Room (`room-compiler` 2.8.5 trae Guava 33.2.1-jre; solo de compilación, no entra en la APK). Ese bloque se borra
+cuando `room-compiler` resuelva por sí solo Guava 33.7.2 o posterior (se comprueba en cada actualización de Room);
+no depende de AGP 9.6. **Al pasar a AGP 9.6.0 o posterior
+se borran los dos bloques de arriba (`buildscript` y `androidLintTool`)** y se regenera `verification-metadata.xml`.
 
 ### Almacenamiento (Plan 4, tarea 6)
 
@@ -279,7 +282,8 @@ se borran los dos bloques enteros** y se regenera `verification-metadata.xml`.
   procesador de KSP. Lo trae `androidx.room:room-compiler-processing` 2.8.5 (declarado en su `.module` de Google
   Maven como `requires 33.2.1-jre`), que entra por `ksp(libs.androidx.room.compiler)`; ni `room-runtime` ni
   `room-runtime-android` 2.8.5 declaran dependencia alguna de `com.google.guava`. Las configuraciones `ksp*` no
-  extienden `releaseRuntimeClasspath`, y WorkManager solo arrastra `listenablefuture` (sin código). La APK no lleva
+  extienden `releaseRuntimeClasspath`, y WorkManager solo arrastra `listenablefuture` (sin código). Desde la tarea D3c un
+  constraint sobre `ksp` la sube a 33.7.2-jre (ver arriba). La APK no lleva
   Guava y el fallo (deserialización de `CompactHashMap`) exige datos no confiables que el procesador nunca lee.
 
 ### Filtro DNS (Plan 4, tarea 9)

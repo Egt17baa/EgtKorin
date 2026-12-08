@@ -486,6 +486,19 @@ dependencies {
     }
 }
 
+// Build time only (Room's KSP processor classpath, not packaged in the APK): room-compiler 2.8.5 brings Guava
+// 33.2.1-jre through room-compiler-processing. Delete this block when room-compiler resolves Guava 33.7.2 or later
+// by itself (check at every Room update). Not tied to AGP 9.6. If the dependency report shows it does not reach
+// _agp_internal_{debug,prueba,release}_kspClasspath, name kspDebug, kspPrueba and kspRelease instead (never an
+// _agp_internal_* configuration).
+dependencies {
+    constraints {
+        "ksp"("com.google.guava:guava:33.7.2-jre") {
+            because("GHSA-xxph-c9ww-hj94 (via room-compiler 2.8.5)")
+        }
+    }
+}
+
 detekt {
     buildUponDefaultConfig = true
     config.setFrom(rootDir.resolve("detekt.yml"))
