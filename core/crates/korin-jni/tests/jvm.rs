@@ -8,8 +8,9 @@
 //!    `JvmHarness`) are compiled with `javac` into `CARGO_TARGET_TMPDIR`.
 //! 2. A JVM is started in-process with the `jni` crate's `invocation`
 //!    feature, with that class path and `-Djava.library.path` pointing at the
-//!    directory holding the host `libkorin_jni.so` cdylib cargo built for
-//!    this test (same features, so it exports `nativeForcePanic`).
+//!    directory of the host `libkorin_jni.so` cdylib that `cargo build --lib`
+//!    reports for this test's profile and features (so it exports
+//!    `nativeForcePanic`); see `cdylib_dir`.
 //! 3. `KorinNative`'s static initialiser runs `System.loadLibrary("korin_jni")`,
 //!    exactly like the app, and the JVM binds the native methods to the
 //!    exported `Java_io_github_egt17baa_egtkorin_core_KorinNative_*` symbols.
@@ -65,15 +66,74 @@ fn javac() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("javac"))
 }
 
-/// Directory holding the host cdylib: cargo puts it next to the test binary
-/// (`target/<profile>/deps`).
-fn cdylib_dir() -> PathBuf {
-    let exe = std::env::current_exe().expect("current_exe");
-    exe.parent().expect("deps dir").to_path_buf()
+/// Cargo profile this test binary was built with, read from its path: the
+/// directory above `deps` (layout before Cargo 1.100:
+/// `target/<profile>/deps/<test>`) or above `build` (Cargo 1.100:
+/// `target/<profile>/build/<package>/<hash>/out/<test>`). `debug` is the
+/// `dev` profile's directory.
+fn test_profile() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let profile_dir = exe
+        .ancestors()
+        .skip(1)
+        .find(|d| d.file_name().is_some_and(|n| n == "deps" || n == "build"))
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("no Cargo profile directory above {}", exe.display()))?;
+    Ok(match profile_dir {
+        "debug" => "dev".to_string(),
+        other => other.to_string(),
+    })
+}
+
+/// Directory holding the host `libkorin_jni.so` built with this test's
+/// profile and features. Cargo 1.100 no longer leaves the cdylib next to an
+/// integration-test binary, and `cargo test` does not copy it to
+/// `target/<profile>`, so ask Cargo itself: `cargo build --lib` (a no-op when
+/// fresh, a rebuild when stale) reports the exact file in its
+/// `compiler-artifact` message, whatever the build-directory layout.
+fn cdylib_dir() -> Result<PathBuf, String> {
+    let mut features = Vec::new();
+    if cfg!(feature = "jvm-test") {
+        features.push("jvm-test");
+    }
+    if cfg!(feature = "heap-stats") {
+        features.push("heap-stats");
+    }
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = Command::new(cargo)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["build", "--locked", "--lib", "-p", "korin-jni"])
+        .args(["--profile", &test_profile()?])
+        .args(["--features", &features.join(",")])
+        .arg("--message-format=json-render-diagnostics")
+        .output()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cargo build of the cdylib failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "korin_jni")
+        .filter_map(|m| m["filenames"].as_array().cloned())
+        .flatten()
+        .filter_map(|f| f.as_str().map(PathBuf::from))
+        .find(|f| f.file_name().is_some_and(|n| n == "libkorin_jni.so"))
+        .and_then(|f| f.parent().map(Path::to_path_buf))
+        .ok_or_else(|| "cargo reported no libkorin_jni.so artifact".to_string())
 }
 
 fn start_jvm() -> Option<JavaVM> {
-    let lib_dir = cdylib_dir();
+    let lib_dir = match cdylib_dir() {
+        Ok(d) => d,
+        Err(e) => return skip_or_fail(&e),
+    };
     if !lib_dir.join("libkorin_jni.so").exists() {
         return skip_or_fail(&format!("no libkorin_jni.so in {}", lib_dir.display()));
     }
