@@ -32,23 +32,45 @@ data class DefaultNetwork(
             )
 
         /**
-         * The value to publish after a link-properties [callback] for the default network. A VPN network is
-         * ignored ([previous] stays): the app is excluded from its own VPN, so its tunnel addresses are never
-         * the operator's DNS. If the callback's link properties carry no usable DNS but [getter]
-         * (`getLinkProperties` of the same network) does, the getter's view wins: on Android 17 the app read
-         * the network's DNS with the getter while «Operador» had fallen back to Quad9 (final review I5).
+         * The value to publish for a link-properties report of the default network ([reported]). Two
+         * separate decisions (CI on Android 17: the app's default network callback reports the app's own VPN,
+         * whose DNS servers are the tunnel's and whose link properties carry the global private DNS state):
+         * - private DNS strictness is always [reported]'s own: the setting is global and our VPN carries it;
+         * - the operator's DNS servers come from a physical network ([operatorDns]).
          */
         fun next(
             previous: DefaultNetwork,
-            callback: DefaultNetwork,
+            reported: DefaultNetwork,
             getter: DefaultNetwork?,
-            vpn: Boolean,
+            vpn: Boolean?,
+            underlying: DefaultNetwork? = null,
         ): DefaultNetwork =
-            when {
-                vpn -> previous
-                callback.operatorDns.isEmpty() && getter != null && getter.operatorDns.isNotEmpty() -> getter
-                else -> callback
+            DefaultNetwork(
+                operatorDns = operatorDns(previous, reported, getter, vpn, underlying),
+                privateDnsStrict = reported.privateDnsStrict,
+            )
+
+        /**
+         * The operator's DNS servers after a report. [vpn] true: the reported network is our VPN (the app is
+         * excluded from it, its DNS servers are the tunnel's): the DNS of the network [underlying] it, else the
+         * [previous] ones. [vpn] null: the capabilities could not be read: any DNS servers found, else the
+         * [previous] ones. A physical network: its own servers; if the report carries none, the ones
+         * `getLinkProperties` gives for it ([getter]); none at all: empty (the Quad9 stand-in and its notice).
+         */
+        private fun operatorDns(
+            previous: DefaultNetwork,
+            reported: DefaultNetwork,
+            getter: DefaultNetwork?,
+            vpn: Boolean?,
+            underlying: DefaultNetwork?,
+        ): List<String> {
+            val found = reported.operatorDns.ifEmpty { getter?.operatorDns.orEmpty() }
+            return when (vpn) {
+                true -> underlying?.operatorDns.orEmpty().ifEmpty { previous.operatorDns }
+                null -> found.ifEmpty { previous.operatorDns }
+                false -> found
             }
+        }
 
         private fun usable(a: InetAddress): Boolean =
             !VpnConfig.isTunnelAddress(a) &&
@@ -88,7 +110,9 @@ class PrivateDnsMonitor(
         contained {
             val cm = connectivity ?: return
             cm.registerDefaultNetworkCallback(callback)
-            cm.getLinkProperties(cm.activeNetwork)?.let { mutable.value = read(it) }
+            // The same handling as a callback: the default network may already be our VPN (a quick restart).
+            val network = cm.activeNetwork ?: return
+            cm.getLinkProperties(network)?.let { mutable.value = next(network, read(it)) }
         }
     }
 
@@ -98,21 +122,53 @@ class PrivateDnsMonitor(
 
     private fun next(
         network: Network,
-        fromCallback: DefaultNetwork,
+        reported: DefaultNetwork,
     ): DefaultNetwork {
-        val cm = connectivity ?: return fromCallback
-        val vpn = cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        val fromGetter = if (fromCallback.operatorDns.isEmpty()) cm.getLinkProperties(network)?.let(::read) else null
-        val chosen = DefaultNetwork.next(mutable.value, fromCallback, fromGetter, vpn)
-        // Kept in the log: which of the two views Android filled in is what the I5 check on Android 17 tells.
-        if (vpn || chosen !== fromCallback) {
+        val cm = connectivity ?: return reported
+        val caps = cm.getNetworkCapabilities(network)
+        val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        val wantGetter = vpn != true && reported.operatorDns.isEmpty()
+        val getter = if (wantGetter) cm.getLinkProperties(network)?.let(::read) else null
+        val underlying = if (vpn == true) underlyingOf(cm, caps) else null
+        val chosen = DefaultNetwork.next(mutable.value, reported, getter, vpn, underlying)
+        // Kept in the log: which network Android reported and where the operator's DNS came from (I5).
+        if (vpn != false || chosen.operatorDns != reported.operatorDns) {
             Log.i(
                 TAG,
-                "default network callback: vpn=$vpn, callback DNS ${fromCallback.operatorDns}, " +
-                    "getter DNS ${fromGetter?.operatorDns}, using ${chosen.operatorDns}",
+                "default network: vpn=$vpn, reported DNS ${reported.operatorDns}, " +
+                    "getter ${getter?.operatorDns}, underlying ${underlying?.operatorDns}, " +
+                    "using ${chosen.operatorDns}, strict ${chosen.privateDnsStrict}",
             )
         }
         return chosen
+    }
+
+    /**
+     * The physical network under our VPN, as far as public APIs tell: `getUnderlyingNetworks` is hidden from
+     * apps, but the VPN's capabilities carry the transports of the network it runs on (CI, API 37: `WIFI|VPN`
+     * over the Wi-Fi network). So: a non-VPN network with internet that shares one of those transports,
+     * validated ones first, with usable DNS servers. Null if none (the previous DNS then stays).
+     */
+    @Suppress("DEPRECATION") // allNetworks: the only public list of every network the app can see
+    private fun underlyingOf(
+        cm: ConnectivityManager,
+        vpnCaps: NetworkCapabilities?,
+    ): DefaultNetwork? {
+        val transports = PHYSICAL_TRANSPORTS.filter { vpnCaps?.hasTransport(it) == true }
+        val candidates =
+            cm.allNetworks.mapNotNull { n ->
+                val caps = cm.getNetworkCapabilities(n) ?: return@mapNotNull null
+                val physical =
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        transports.any { caps.hasTransport(it) }
+                if (physical) n to caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) else null
+            }
+        return candidates
+            .sortedByDescending { it.second }
+            .mapNotNull { (n, _) -> cm.getLinkProperties(n) }
+            .map(::read)
+            .firstOrNull { it.operatorDns.isNotEmpty() }
     }
 
     private fun read(lp: LinkProperties): DefaultNetwork =
@@ -134,5 +190,12 @@ class PrivateDnsMonitor(
 
     private companion object {
         const val TAG = "EgtKorin"
+        val PHYSICAL_TRANSPORTS =
+            listOf(
+                NetworkCapabilities.TRANSPORT_WIFI,
+                NetworkCapabilities.TRANSPORT_CELLULAR,
+                NetworkCapabilities.TRANSPORT_ETHERNET,
+                NetworkCapabilities.TRANSPORT_BLUETOOTH,
+            )
     }
 }

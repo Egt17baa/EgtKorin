@@ -360,10 +360,15 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   generación activa, recarga en caliente) y la red por defecto. Resolvedores (valores fijos, exactamente estos):
   Quad9 (`9.9.9.9`, `149.112.112.112`, `[2620:fe::fe]`), Cloudflare (`1.1.1.1`, `1.0.0.1`,
   `[2606:4700:4700::1111]`) u «Operador»: los 4 primeros DNS de la red por defecto (sin direcciones del túnel,
-  de bucle local ni de enlace local), actualizados en cada cambio de red (`PrivateDnsMonitor`: una red VPN que se
-  anuncie como predeterminada se ignora, y si el aviso de cambio llega sin DNS utilizables se leen con
-  `getLinkProperties` de esa red; en Android 17 sin `ACCESS_LOCAL_NETWORK` el aviso dejaba «Operador» en el
-  sustituto Quad9 aunque la red tenía `10.0.2.3`, revisión final I5); mientras la red no tiene ninguno (por
+  de bucle local ni de enlace local), actualizados en cada cambio de red. `PrivateDnsMonitor` toma dos decisiones
+  separadas (visto en CI en Android 17: el aviso de red predeterminada de la app informa de **su propia VPN**,
+  aunque la app está excluida de ella, con los DNS del túnel y el estado global del DNS privado): si el DNS
+  privado es estricto se lee siempre de la red informada, VPN incluida; los DNS del operador salen de una red
+  física: si la informada es nuestra VPN, de la red no VPN con internet que comparte transporte con ella
+  (`getUnderlyingNetworks` no es pública; las capacidades de la VPN llevan p. ej. `WIFI|VPN`), y si no se
+  encuentra, se conservan los anteriores; si la red es física y el aviso no trae DNS, los de `getLinkProperties`;
+  si no se pueden leer sus capacidades, los que haya o, si no, los anteriores. La lectura inicial (`start()`)
+  sigue el mismo camino. Antes, la VPN informada dejaba «Operador» en el sustituto Quad9 (revisión final I5); mientras la red no tiene ninguno (por
   ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, en silencio (la interfaz de la tarea 10 debe
   mostrarlo). Perder la red por defecto conserva los valores anteriores: sin red no sale ninguna consulta, y la
   red siguiente los sustituye con una sola recarga. El paso directo de reserva (`Fallback`) y el puente de
