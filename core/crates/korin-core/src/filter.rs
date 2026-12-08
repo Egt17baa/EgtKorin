@@ -224,11 +224,8 @@ impl DomainSet {
         values
             .try_reserve_exact(count)
             .map_err(|_| FilterError::OutOfMemory)?;
-        values.extend(
-            b[HEADER..]
-                .chunks_exact(8)
-                .filter_map(|c| c.first_chunk::<8>().map(|c| u64::from_le_bytes(*c))),
-        );
+        let (entries, _) = b[HEADER..].as_chunks::<8>();
+        values.extend(entries.iter().map(|c| u64::from_le_bytes(*c)));
         if values.windows(2).any(|w| w[0] >= w[1]) {
             return Err(FilterError::NotSorted);
         }

@@ -27,7 +27,7 @@ fn grew(size: usize) {
 fn shrank(size: usize) {
     // Saturating: a block allocated before the counter started (or freed by another allocator's
     // accounting) must not wrap the statistic around to an absurd value.
-    let _ = LIVE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+    let _ = LIVE.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
         Some(v.saturating_sub(size))
     });
 }

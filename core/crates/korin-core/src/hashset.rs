@@ -123,10 +123,8 @@ impl HashSet256 {
         if b.len() != expected {
             return Err(HashSetError::Truncated);
         }
-        let hashes: Vec<Sha256> = b[HEADER..]
-            .chunks_exact(ENTRY)
-            .filter_map(|c| Sha256::try_from(c).ok())
-            .collect();
+        let (entries, _) = b[HEADER..].as_chunks::<ENTRY>();
+        let hashes: Vec<Sha256> = entries.to_vec();
         if hashes.windows(2).any(|w| w[0] >= w[1]) {
             return Err(HashSetError::NotSorted);
         }

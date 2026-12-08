@@ -132,11 +132,8 @@ impl<'a> StringPool<'a> {
                 .ok()
                 .map(str::to_owned)
         } else {
-            let units: Vec<u16> = self
-                .raw_utf16(pos)?
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect();
+            let (pairs, _) = self.raw_utf16(pos)?.as_chunks::<2>();
+            let units: Vec<u16> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();
             String::from_utf16(&units).ok()
         }
     }
@@ -153,9 +150,11 @@ impl<'a> StringPool<'a> {
             self.raw_utf16(pos).is_some_and(|raw| {
                 raw.len() == want.len() * 2
                     && raw
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .zip(want)
-                        .all(|(c, &w)| c[0] == w && c[1] == 0)
+                        .all(|(&[lo, hi], &w)| lo == w && hi == 0)
             })
         }
     }

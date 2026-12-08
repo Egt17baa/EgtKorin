@@ -24,11 +24,11 @@ pub enum BlockMode {
 }
 
 fn sum_words(data: &[u8], mut sum: u64) -> u64 {
-    let mut chunks = data.chunks_exact(2);
-    for c in &mut chunks {
-        sum += u64::from(u16::from_be_bytes([c[0], c[1]]));
+    let (words, rest) = data.as_chunks::<2>();
+    for word in words {
+        sum += u64::from(u16::from_be_bytes(*word));
     }
-    if let [last] = chunks.remainder() {
+    if let [last] = rest {
         sum += u64::from(*last) << 8;
     }
     sum

@@ -38,9 +38,9 @@ pub fn siphash24(key: &[u8; 16], msg: &[u8]) -> u64 {
         k0 ^ 0x6c79_6765_6e65_7261,
         k1 ^ 0x7465_6462_7974_6573,
     ];
-    let mut blocks = msg.chunks_exact(8);
-    for block in blocks.by_ref() {
-        let m = block.first_chunk::<8>().map_or(0, le_u64);
+    let (blocks, rest) = msg.as_chunks::<8>();
+    for block in blocks {
+        let m = le_u64(block);
         v[3] ^= m;
         sip_round(&mut v);
         sip_round(&mut v);
@@ -48,7 +48,6 @@ pub fn siphash24(key: &[u8; 16], msg: &[u8]) -> u64 {
     }
     // Final block: remaining bytes little-endian, length (mod 256) in the top byte.
     let mut last = [0u8; 8];
-    let rest = blocks.remainder();
     last[..rest.len()].copy_from_slice(rest);
     // The specification takes the length modulo 256: the shift keeps only its low byte (`as u64`
     // is lossless on every supported target, and bits shifted past bit 63 are discarded).
