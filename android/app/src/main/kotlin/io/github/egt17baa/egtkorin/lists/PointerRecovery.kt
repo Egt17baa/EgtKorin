@@ -16,19 +16,31 @@ internal sealed interface PointerRecovery {
     /** No generation verified: the store was emptied; the bundled snapshot is installed next. */
     data object Reset : PointerRecovery
 
+    /**
+     * A generation whose signed manifest verifies says the floor is [floorUnix], but no intact generation
+     * reaches it (one of its lists no longer verifies). Nothing was changed: an older generation is never
+     * chosen, as that would lower the floor (re-review N2). Only lists at least that new may be installed.
+     */
+    data class Blocked(
+        val floorUnix: Long,
+    ) : PointerRecovery
+
     /** Nothing was changed: the engine is missing, or a generation could not be read (try again later). */
     data object Inconclusive : PointerRecovery
 }
 
 /**
- * Rebuilds an unreadable pointer (CRY-008, final review I7) from what is on disk: every `gen-*` directory
- * is verified from scratch with the current [publicKeys] (its `manifest.json` and `manifest.sig`, then the
- * signed name, size and SHA-256 of each list), and the pointer is rewritten, atomically and with fsync, to
- * the newest one that verifies, with that generation's `generated_at` as the anti-rollback floor. A
- * generation is never trusted on less than that, so nothing unsigned or revoked is reinstated, and the
- * floor is the newest `generated_at` that is still provably installed. If none verifies the store is
- * reset; the caller then installs the bundled snapshot, which raises the floor to it if it is newer. If a
- * generation cannot be read (a transient storage error) and none verified, nothing is touched.
+ * Rebuilds an unreadable pointer (CRY-008, final review I7) from what is on disk, without ever lowering the
+ * anti-rollback floor (re-review N2). Every `gen-*` directory is verified from scratch with the current
+ * [publicKeys]: its `manifest.json` and `manifest.sig`, then the signed name, size and SHA-256 of each list.
+ * The floor is the newest `generated_at` among the generations whose signed manifest verifies, intact or
+ * not. Then:
+ * - a generation cannot be read (a storage error: its age is unknown): nothing is touched, [Inconclusive];
+ * - no manifest verifies (nothing on disk is trusted with the current keys): the store is reset, [Reset],
+ *   and the caller installs the bundled snapshot;
+ * - the newest intact generation reaches the floor: the pointer is rewritten to it, atomically and with
+ *   fsync, [Repointed];
+ * - otherwise (the newest signed generation lost a list): nothing is touched, [Blocked] with the floor.
  */
 internal fun ListsStore.recoverPointer(
     native: KorinNativeApi,
@@ -37,56 +49,75 @@ internal fun ListsStore.recoverPointer(
 ): PointerRecovery {
     if (!native.isEngineAvailable()) return PointerRecovery.Inconclusive
     var unreadable = false
-    val verified =
+    val signed =
         generations().mapNotNull { dir ->
             try {
-                verifiedGeneration(native, publicKeys, dir, read)
+                checkedGeneration(native, publicKeys, dir, read)
             } catch (_: IOException) {
                 unreadable = true
                 null
             }
         }
-    val best = verified.maxByOrNull { it.second.generatedAtUnix }
+    val floor = signed.maxOfOrNull { it.manifest.generatedAtUnix }
+    val best = signed.filter { it.intact }.maxByOrNull { it.manifest.generatedAtUnix }
     return when {
-        best != null -> {
-            val (dir, manifest) = best
-            repoint(dir, manifest.generatedAtUnix, manifest.lists.map { it.file }, ListsKeys.fingerprint(publicKeys))
-            PointerRecovery.Repointed(manifest.generatedAtUnix)
-        }
         unreadable -> PointerRecovery.Inconclusive
-        else -> {
+        floor == null -> {
             reset()
             PointerRecovery.Reset
         }
+        best != null && best.manifest.generatedAtUnix >= floor -> {
+            val manifest = best.manifest
+            val keys = ListsKeys.fingerprint(publicKeys)
+            repoint(best.dir, manifest.generatedAtUnix, manifest.lists.map { it.file }, keys)
+            PointerRecovery.Repointed(manifest.generatedAtUnix)
+        }
+        else -> PointerRecovery.Blocked(floor)
     }
 }
 
+/** A generation whose signed manifest verifies; [intact]: every list it names verifies too. */
+private class CheckedGeneration(
+    val dir: File,
+    val manifest: SignedManifest,
+    val intact: Boolean,
+)
+
 /**
- * [dir] and its manifest if everything in it verifies; null if it does not (bad signature, malformed,
- * a list missing or not matching the signed size and hash). Throws [IOException] if a file that is there
- * cannot be read.
+ * [dir]'s verified manifest, and whether its lists match it; null if the manifest itself does not verify
+ * (bad signature, malformed, missing). Throws [IOException] if a file that is there cannot be read.
  */
-private fun verifiedGeneration(
+private fun checkedGeneration(
     native: KorinNativeApi,
     publicKeys: List<String>,
     dir: File,
     read: (File, Int) -> ByteArray,
-): Pair<File, SignedManifest>? {
+): CheckedGeneration? {
+    val manifest = verifiedManifest(native, publicKeys, dir, read) ?: return null
+    val intact =
+        manifest.lists.all { list ->
+            val file = File(dir, list.file)
+            val fits = file.isFile && file.length() == list.size && list.size <= MAX_LIST_BYTES
+            fits && native.checks(list, read(file, list.size.toInt()))
+        }
+    return CheckedGeneration(dir, manifest, intact)
+}
+
+/** [dir]'s manifest if it is there and its signature verifies with [publicKeys]; null if not. */
+private fun verifiedManifest(
+    native: KorinNativeApi,
+    publicKeys: List<String>,
+    dir: File,
+    read: (File, Int) -> ByteArray,
+): SignedManifest? {
     val manifestFile = File(dir, ListFileNames.MANIFEST)
     val sigFile = File(dir, ListFileNames.SIGNATURE)
     val complete = manifestFile.isFile && sigFile.isFile && manifestFile.length() <= MAX_MANIFEST_BYTES
     if (!complete || sigFile.length() != SIGNATURE_BYTES.toLong()) return null
     return try {
         val sig = read(sigFile, SIGNATURE_BYTES)
-        val info = native.nativeVerifyManifest(publicKeys.toTypedArray(), sig, read(manifestFile, MAX_MANIFEST_BYTES))
-        val manifest = SignedManifest.parse(info)
-        val intact =
-            manifest.lists.all { list ->
-                val file = File(dir, list.file)
-                val fits = file.isFile && file.length() == list.size && list.size <= MAX_LIST_BYTES
-                fits && native.checks(list, read(file, list.size.toInt()))
-            }
-        if (intact) dir to manifest else null
+        val bytes = read(manifestFile, MAX_MANIFEST_BYTES)
+        SignedManifest.parse(native.nativeVerifyManifest(publicKeys.toTypedArray(), sig, bytes))
     } catch (_: KorinException) {
         null
     } catch (_: JsonException) {

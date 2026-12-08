@@ -71,6 +71,29 @@ class BundledLists(
         return if (state is SnapshotState.Verified) outcome else BundledInstall.Failed(state)
     }
 
+    /**
+     * Installs the snapshot if its `generated_at` is at least [floorUnix], whatever the store's pointer holds:
+     * the recovery of an unreadable pointer whose newest signed generation lost a list (re-review N2). The
+     * commit replaces the pointer atomically; nothing is deleted first, so a failure leaves the store as it was.
+     */
+    internal fun installAtLeast(
+        store: ListsStore,
+        floorUnix: Long,
+    ): BundledInstall {
+        var outcome: BundledInstall = BundledInstall.NotNewer
+        val state =
+            guarded {
+                val signed = verifySignature()
+                val generatedAt = signed.info.generatedAt.epochSecond
+                if (generatedAt >= floorUnix) {
+                    stageAndCommit(store, signed, generatedAt)
+                    outcome = BundledInstall.Installed(generatedAt)
+                }
+                signed.info
+            }
+        return if (state is SnapshotState.Verified) outcome else BundledInstall.Failed(state)
+    }
+
     private fun stageAndCommit(
         store: ListsStore,
         signed: Signed,

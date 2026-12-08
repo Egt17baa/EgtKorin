@@ -62,9 +62,11 @@ ID, qué es, motivo del aplazamiento, plan de destino.
   las acciones de pausa de esas versiones no piden desbloqueo (la versión privada de la notificación oculta las
   acciones en pantallas de bloqueo seguras). Valorar una pantalla de confirmación en el Plan 6.
 - **CRY-008**: ~~un puntero corrupto de forma permanente deja las actualizaciones en `STORAGE`~~. **Corregido en la
-  ronda final (I7)**: `recoverPointer` vuelve a verificar cada `gen-*` y reescribe el puntero a la más reciente que
-  verifica, sin bajar el suelo; si ninguna verifica, instantánea de la APK. Queda un límite: se intenta una vez por
-  proceso, así que un error de lectura pasajero durante esa recuperación espera al siguiente arranque de la app.
+  ronda final (I7) y en la de seguimiento (N2)**: `recoverPointer` vuelve a verificar cada `gen-*` y nunca baja el
+  suelo (el `generated_at` más reciente con manifiesto firmado válido): si la generación íntegra más reciente no lo
+  alcanza, solo la repara una instantánea o una descarga al menos igual de reciente; si una generación no se puede
+  leer, no se toca nada (`STORAGE`). Detalle exacto en `docs/android.md`. Límite que queda: hasta esa reparación el
+  filtro no tiene listas instaladas (se ve como «Parcial»).
 - **CRY-012**: la comprobación del motor compara secciones con la compilación normal y la `heap-stats` dentro del mismo
   job `build`; `test-tuning` se vigila con `cargo tree` (la característica solo entra por la auto-dependencia de
   desarrollo, que no participa en `cargo ndk build -p korin-jni`). Los pasos nuevos de `release.yml` solo se

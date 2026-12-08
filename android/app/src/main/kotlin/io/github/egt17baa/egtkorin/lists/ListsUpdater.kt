@@ -100,7 +100,10 @@ private class StorageException(
  * (first start, or an app update with a newer snapshot). [onListsChanged] is called after every switch,
  * outside the result: if it throws, the update still counts as done.
  */
-@Suppress("LongParameterList") // Dependencies injected by hand (spec §8.6): one parameter each, all but three optional.
+@Suppress(
+    "LongParameterList", // dependencies injected by hand (spec §8.6), one parameter each, all but three optional
+    "TooManyFunctions", // the recovery of an unreadable pointer is a few small private steps (CRY-008, N2)
+)
 class ListsUpdater(
     private val store: ListsStore,
     private val http: ListsDownloader,
@@ -133,7 +136,12 @@ class ListsUpdater(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val before = store.active()
-                val outcome = if (revalidated()) bundled?.installInto(store) else null
+                val outcome =
+                    when (val ready = readiness()) {
+                        Readiness.Ready -> bundled?.installInto(store)
+                        is Readiness.Blocked -> bundledAtLeast(ready.floorUnix)
+                        Readiness.NotReady -> null
+                    }
                 notifyIfChanged(before)
                 outcome
             }
@@ -144,57 +152,96 @@ class ListsUpdater(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val before = store.active()
-                val ready = revalidated()
-                if (ready) bundled?.installInto(store)
-                val result = if (ready) attempt() else UpdateResult.Failed(UpdateFailure.STORAGE)
+                val result =
+                    when (val ready = readiness()) {
+                        Readiness.Ready -> {
+                            bundled?.installInto(store)
+                            attempt()
+                        }
+                        is Readiness.Blocked -> heal(ready.floorUnix)
+                        Readiness.NotReady -> UpdateResult.Failed(UpdateFailure.STORAGE)
+                    }
                 last.value = clock() to result
                 notifyIfChanged(before)
                 result
             }
         }
 
+    /** Whether a run may change the store, after the key-set check and, if needed, the pointer recovery. */
+    private sealed interface Readiness {
+        data object Ready : Readiness
+
+        /** The pointer is unreadable and only lists at least [floorUnix] may replace it (re-review N2). */
+        data class Blocked(
+            val floorUnix: Long,
+        ) : Readiness
+
+        /** A storage failure: nothing may change. */
+        data object NotReady : Readiness
+    }
+
     /**
-     * Drops lists installed with a key that is no longer trusted (CRY-007); false if the pointer or the
-     * generation cannot be read, in which case nothing is touched and the run is a storage failure (CRY-008,
-     * M1). An unreadable pointer is rebuilt once per process ([recoverPointer], final review I7).
+     * Drops lists installed with a key that is no longer trusted (CRY-007); if the pointer or the
+     * generation cannot be read nothing is touched and the run is a storage failure (CRY-008, M1). An
+     * unreadable pointer is rebuilt once per process ([recoverPointer], final review I7), never below the
+     * anti-rollback floor (re-review N2).
      */
-    private fun revalidated(): Boolean =
+    private fun readiness(): Readiness =
+        try {
+            store.revalidate(native, publicKeys)
+            Readiness.Ready
+        } catch (_: IOException) {
+            recover()
+        }
+
+    private fun recover(): Readiness {
+        if (pointerRecovered || !store.pointerUnreadable()) return Readiness.NotReady
+        val outcome =
+            try {
+                store.recoverPointer(native, publicKeys)
+            } catch (_: IOException) {
+                PointerRecovery.Inconclusive
+            }
+        if (outcome != PointerRecovery.Inconclusive) safeLog("lists pointer was unreadable: $outcome")
+        return when (outcome) {
+            is PointerRecovery.Repointed, PointerRecovery.Reset -> {
+                pointerRecovered = true
+                if (revalidates()) Readiness.Ready else Readiness.NotReady
+            }
+            is PointerRecovery.Blocked -> Readiness.Blocked(outcome.floorUnix)
+            PointerRecovery.Inconclusive -> Readiness.NotReady
+        }
+    }
+
+    private fun revalidates(): Boolean =
         try {
             store.revalidate(native, publicKeys)
             true
         } catch (_: IOException) {
-            recoverOnce()
+            false
         }
 
-    private fun recoverOnce(): Boolean {
-        val outcome =
-            when {
-                pointerRecovered || !store.pointerUnreadable() -> PointerRecovery.Inconclusive
-                else ->
-                    try {
-                        store.recoverPointer(native, publicKeys)
-                    } catch (_: IOException) {
-                        PointerRecovery.Inconclusive
-                    }
-            }
-        if (outcome != PointerRecovery.Inconclusive) {
-            pointerRecovered = true
-            safeLog("lists pointer was unreadable: $outcome")
-        }
-        return outcome != PointerRecovery.Inconclusive &&
-            try {
-                store.revalidate(native, publicKeys)
-                true
-            } catch (_: IOException) {
-                false
-            }
+    /**
+     * A blocked store (re-review N2) is replaced only by lists at least [floorUnix]: the bundled snapshot if
+     * it is that new, else a download that is; any other outcome is a storage failure and nothing changes.
+     */
+    private fun heal(floorUnix: Long): UpdateResult {
+        if (bundledAtLeast(floorUnix) is BundledInstall.Installed) return attempt()
+        val result = attempt { floorUnix }
+        if (result is UpdateResult.Updated) pointerRecovered = true
+        return if (result is UpdateResult.Updated) result else UpdateResult.Failed(UpdateFailure.STORAGE)
     }
+
+    private fun bundledAtLeast(floorUnix: Long): BundledInstall? =
+        bundled?.installAtLeast(store, floorUnix)?.also {
+            if (it is BundledInstall.Installed) pointerRecovered = true
+        }
 
     // Deliberately broad: whatever goes wrong, the previous generation stays active and the run ends
     // with a result, so the worker and the settings screen always learn what happened.
-    private fun attempt(): UpdateResult =
+    private fun attempt(floor: () -> Long? = { local { store.installedGeneratedAtUnix() } }): UpdateResult =
         try {
-            update()
+            update(floor)
         } catch (e: UpdateAbort) {
             UpdateResult.Failed(e.reason)
         } catch (e: CancellationException) {
@@ -221,7 +268,8 @@ class ListsUpdater(
         }
     }
 
-    private fun update(): UpdateResult {
+    /** [floor]: the anti-rollback floor, from the pointer or, for a blocked store, from the recovery (N2). */
+    private fun update(floor: () -> Long?): UpdateResult {
         // Also loads the library: every native call below needs it.
         if (!native.isEngineAvailable()) abort(UpdateFailure.ENGINE_UNAVAILABLE)
         val manifestBytes = http.downloadBytes(ListFileNames.MANIFEST, MAX_MANIFEST_BYTES)
@@ -240,7 +288,7 @@ class ListsUpdater(
             } catch (_: JsonException) {
                 abort(UpdateFailure.BAD_FILE)
             }
-        val installed = local { store.installedGeneratedAtUnix() }
+        val installed = floor()
         val now = clock() / MILLIS
         // The same generation is downloaded again only if its files were lost (the floor stays in the pointer).
         val intact = store.active() != null

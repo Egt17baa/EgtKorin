@@ -141,18 +141,88 @@ class ListsRecoveryTest {
         assertActiveIs(release2)
     }
 
-    @Test
-    fun a_generation_whose_list_was_tampered_with_is_skipped() {
+    // Re-review N2: the recovery never lowers the anti-rollback floor. The floor is the newest generated_at of
+    // a generation whose signed manifest verifies, even if one of its lists no longer does.
+
+    /** release2 (the newest) is on disk with a broken list, release1 is intact, the pointer is garbage. */
+    private fun newestBroken() {
         twoGenerations()
-        val newest = checkNotNull(store.active()).files.getValue("ads")
-        newest.writeText("KFL2 tampered")
+        checkNotNull(store.active()).files.getValue("ads").writeText("KFL2 tampered")
         corruptPointer("garbage")
         server.files = emptyMap()
+    }
 
-        assertEquals(UpdateResult.Failed(UpdateFailure.NETWORK), runBlocking { updater().runOnce() })
+    private fun updaterWithBundled(release: TestRelease) =
+        ListsUpdater(
+            store,
+            server.downloader(),
+            engine,
+            { now },
+            bundled = BundledLists(releaseAssets(release), engine),
+            onListsChanged = { changes += it },
+        )
 
-        assertActiveIs(release1) // the newest generation that still verifies, list by list
-        assertEquals(release1.generatedAtUnix, store.installedGeneratedAtUnix())
+    private fun releaseAssets(release: TestRelease) =
+        object : AssetSource {
+            override fun readListAsset(
+                name: String,
+                maxBytes: Int,
+            ): ByteArray? = release.files()[name]
+        }
+
+    @Test
+    fun a_newer_generation_with_a_broken_list_keeps_its_floor_until_a_download_heals_it() {
+        newestBroken()
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { updater().runOnce() })
+        assertNull("the older intact generation is not chosen", store.active())
+        assertEquals(2, generations())
+
+        publish(release1) // older than the floor
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { updater().runOnce() })
+        assertNull(store.active())
+
+        publish(release2) // the floor's own generation, downloaded again: the store is whole again
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertActiveIs(release2)
+        assertEquals(release2.generatedAtUnix, store.installedGeneratedAtUnix())
+        assertEquals(listOf(store.active()), changes)
+    }
+
+    @Test
+    fun a_bundled_snapshot_at_least_as_new_as_the_floor_replaces_the_broken_store() {
+        newestBroken()
+
+        runBlocking { updaterWithBundled(release2).installBundled() }
+
+        assertActiveIs(release2)
+        assertEquals(release2.generatedAtUnix, store.installedGeneratedAtUnix())
+    }
+
+    @Test
+    fun an_older_bundled_snapshot_is_not_installed_below_the_floor() {
+        newestBroken()
+
+        runBlocking { updaterWithBundled(release1).installBundled() }
+
+        assertNull(store.active())
+        assertEquals(2, generations())
+    }
+
+    @Test
+    fun an_unreadable_generation_leaves_everything_as_it_is() {
+        twoGenerations()
+        val newest = checkNotNull(store.active()).files.getValue("ads").parentFile
+        corruptPointer("garbage")
+
+        val outcome =
+            store.recoverPointer(engine, ListsKeys.PUBLIC_KEYS_HEX) { file, max ->
+                if (file.parentFile == newest) throw IOException("bad sector") else readFileBounded(file, max)
+            }
+
+        assertEquals("its generated_at is unknown: nothing older may be chosen", PointerRecovery.Inconclusive, outcome)
+        assertNull(store.active())
+        assertEquals(2, generations())
     }
 
     @Test

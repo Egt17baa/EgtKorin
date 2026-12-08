@@ -212,11 +212,24 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   de la instantánea (`revalidate`): si verifica, reescribe el puntero; si no, `reset()` borra generaciones y suelo
   y se instala la instantánea de la APK (el suelo anti-retroceso es del conjunto de claves; `docs/claves.md` §1.9).
   Un puntero que existe pero no se puede leer o está corrupto **no** es «nada instalado» (revisión final I7,
-  `recoverPointer`): se vuelve a verificar desde cero cada `gen-*` con las claves actuales (manifiesto, firma y
-  nombre, tamaño y SHA-256 firmados de cada lista) y el puntero se reescribe, de forma atómica, a la más reciente
-  que verifica, con su `generated_at` como suelo; si ninguna verifica, `reset()` y se instala la instantánea de
-  la APK; si una no se puede leer y ninguna verifica, no se toca nada y la actualización falla como `STORAGE`.
-  Se intenta una vez por proceso. Al volver a verificar tras un cambio de claves, solo un fallo de verificación
+  `recoverPointer`), y su recuperación **nunca baja el suelo anti-retroceso** (re-revisión N2). Se vuelve a
+  verificar desde cero cada `gen-*` con las claves actuales: manifiesto y firma, y después nombre, tamaño y
+  SHA-256 firmados de cada lista. El suelo es el `generated_at` más reciente de las generaciones cuyo manifiesto
+  firmado verifica, aunque alguna de sus listas ya no. Entonces, exactamente:
+  - si alguna generación no se puede leer (error de almacenamiento: su fecha es desconocida), no se toca nada y
+    la ejecución falla como `STORAGE` (se reintenta en la siguiente);
+  - si ningún manifiesto verifica (nada en disco es de confianza con las claves actuales, p. ej. tras retirar
+    una clave), `reset()` y se instala la instantánea de la APK (el suelo era del conjunto de claves retirado);
+  - si la generación íntegra más reciente alcanza el suelo, el puntero se reescribe a ella, de forma atómica y
+    con `fsync`, con su `generated_at` como suelo;
+  - si no (la generación firmada más reciente perdió una lista), **no** se elige una más antigua: solo se
+    acepta la instantánea de la APK si es al menos igual de reciente (se instala sobre el puntero sin borrar
+    nada antes) o una descarga al menos igual de reciente (la misma generación vuelve a bajarse y repara el
+    almacén); cualquier otro resultado (sin red, una publicación más antigua) es `STORAGE` y no cambia nada, y
+    mientras tanto el filtro sigue sin listas instaladas (estado «Parcial», a la vista).
+
+  La recuperación se intenta una vez por proceso cuando reescribe el puntero o reinicia el almacén; en los
+  casos que no cambian nada se repite en cada ejecución. Al volver a verificar tras un cambio de claves, solo un fallo de verificación
   (`KorinException`, manifiesto o firma ausentes o de tamaño raro) cuenta como clave retirada; un error de lectura
   deja las listas y el suelo como están y da `STORAGE` (M1). Si una ejecución deja sin generación activa, se avisa
   al filtro con `onListsChanged(null)` para que deje de usar las listas borradas (I3).
