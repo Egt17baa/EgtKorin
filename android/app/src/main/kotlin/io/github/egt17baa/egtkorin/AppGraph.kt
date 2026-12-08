@@ -7,9 +7,15 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import io.github.egt17baa.egtkorin.apps.AndroidInstalledApps
+import io.github.egt17baa.egtkorin.apps.AppScanner
 import io.github.egt17baa.egtkorin.apps.DataStoreScanCursorStore
+import io.github.egt17baa.egtkorin.apps.NativeScanEngine
+import io.github.egt17baa.egtkorin.apps.PackageEvent
 import io.github.egt17baa.egtkorin.apps.ScanCursorStore
 import io.github.egt17baa.egtkorin.apps.TrackerSignatures
+import io.github.egt17baa.egtkorin.apps.androidRootSignals
+import io.github.egt17baa.egtkorin.apps.collectPackageEvents
 import io.github.egt17baa.egtkorin.apps.scanCursorDataStore
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
@@ -18,6 +24,7 @@ import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
+import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
 import io.github.egt17baa.egtkorin.lists.FileListsStore
@@ -29,10 +36,15 @@ import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -104,7 +116,44 @@ class AppGraph(
             native = native,
             clock = System::currentTimeMillis,
             bundled = bundledLists,
-            onListsChanged = { active -> listsListener?.onListsChanged(active) },
+            onListsChanged = { active ->
+                listsListener?.onListsChanged(active)
+                rematchHashesSoon()
+            },
+        )
+    }
+
+    private val packageEventsFlow =
+        MutableSharedFlow<PackageEvent>(
+            extraBufferCapacity = PACKAGE_EVENTS_BUFFER,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+
+    /**
+     * Installs, updates and removals seen by the package receiver, for the app scanner. Bounded: when it overflows the
+     * oldest event is dropped, and the next reconcile finds that app.
+     */
+    val packageEvents: SharedFlow<PackageEvent> = packageEventsFlow.asSharedFlow()
+
+    /** Hands [e] to the app scanner without suspending (a receiver's `onReceive` calls it). */
+    fun emitPackageEvent(e: PackageEvent) {
+        packageEventsFlow.tryEmit(e)
+    }
+
+    /** The process's only app scan queue (Plan 5a). Alerts are a no-op until Task 12. */
+    val appScanner: AppScanner by lazy {
+        AppScanner(
+            apps = AndroidInstalledApps(appContext),
+            engine = NativeScanEngine(native, trackerSignatures) { listsStore.active()?.files?.get(HASHES_LIST) },
+            results = db.appScans(),
+            trusted = db.trustedApps(),
+            settings = settings,
+            cursor = scanCursor,
+            root = androidRootSignals(appContext),
+            hashesListAt = { listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix },
+            alerts = { _, _, _ -> },
+            clock = System::currentTimeMillis,
+            selfPackage = appContext.packageName,
         )
     }
 
@@ -136,7 +185,8 @@ class AppGraph(
     /**
      * Once per process, in the background: installs the bundled snapshot if it is newer than the stored
      * lists, purges the block log past its 7 days, and keeps the periodic update scheduled with the network
-     * setting the user chose (the default, unmetered only, if the settings cannot be read).
+     * setting the user chose (the default, unmetered only, if the settings cannot be read). It also starts
+     * handing [packageEvents] to the app scanner.
      */
     fun startListsMaintenance() {
         if (!started.compareAndSet(false, true)) return
@@ -150,9 +200,27 @@ class AppGraph(
                 .distinctUntilChanged()
                 .collect { UpdateScheduler.schedule(appContext, it) }
         }
+        // Package events reach the app scanner from here on; each one is contained by the collector.
+        background.launch { collectPackageEvents(packageEvents, appScanner) }
+    }
+
+    /** A new list generation: match the stored app hashes again in the background (reconcile catches a missed one). */
+    @Suppress("TooGenericExceptionCaught") // Contained: the updater's callback must never fail.
+    private fun rematchHashesSoon() {
+        background.launch {
+            try {
+                appScanner.rematchHashes()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLog("app scan: re-matching hashes failed", e)
+            }
+        }
     }
 
     private companion object {
+        const val PACKAGE_EVENTS_BUFFER = 64
+        const val HASHES_LIST = "hashes"
         const val SETTINGS_FILE = "settings"
         const val SCAN_CURSOR_FILE = "app_scan"
         const val LISTS_DIR = "lists"

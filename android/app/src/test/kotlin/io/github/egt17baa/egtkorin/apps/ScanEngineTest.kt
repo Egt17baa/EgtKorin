@@ -222,6 +222,7 @@ class ScanEngineTest {
         assertTrue(native.opened.isEmpty())
         val unlinked = FakeNative(scanResult = { throw UnsatisfiedLinkError("nativeScanApp") })
         assertEquals(ScanFailure.ENGINE_UNAVAILABLE, failureOfScan(unlinked))
+        assertEquals(ScanFailure.ENGINE_UNAVAILABLE, failureOf(NoClassDefFoundError("KorinNative")))
         assertEquals(listOf(FakeNative.HANDLE), unlinked.closed)
     }
 

@@ -704,6 +704,47 @@ cubren las pruebas JVM de `FilterRunner`.
   - `changedSince(seq)`: `getChangedPackages`; `null` ⇒ reconciliación completa. Ojo: Android también devuelve `null`
     cuando no cambió nada desde `seq`, no solo tras un reinicio (la secuencia vive en memoria y empieza de cero al
     arrancar); la reconciliación es barata. `bootCount()`: `Settings.Global.BOOT_COUNT`, `null` si no se puede leer.
+- **Cola del análisis (`AppScanner`, tarea 10)**: una sola cola en serie (`Mutex`, no reentrante: los métodos
+  públicos la toman y los auxiliares internos no), cancelable entre apps (`ensureActive`), en `Dispatchers.IO`, con
+  una sesión nativa por llamada (abierta solo si hace falta y cerrada siempre con `use {}`). Cada app se escribe en su
+  propia sentencia de Room, nunca una transacción para toda la pasada, para no acaparar SQLite mientras «Permitir»
+  de la notificación del filtro espera. Con el módulo apagado, o ajustes ilegibles, todo devuelve 0 sin tocar nada.
+  EgtKorin (`selfPackage`) no se analiza nunca y su fila, si la hubiera, se borra.
+  - **Sin cambios** = mismos `versionCode`, `lastUpdateTime`, rutas (`pathsKey`) y tipo de análisis requerido
+    (`fullAnalysis`: no es del sistema, o «Analizar también las apps del sistema», o alguna señal de root, con una
+    comprobación por lote). Una fila válida sin archivos (celda JSON corrupta, que `ScanConverters` lee como lista
+    vacía) o con un hash guardado que no decodifica a 32 bytes se vuelve a analizar.
+  - **Lista `hashes` nueva**: la hora de la lista se lee una vez por lote **antes** de abrir el motor y se graba en
+    cada fila (si la lista cambia a mitad, el sello queda viejo y solo cuesta otra comparación). Una fila sin
+    cambios cuyo sello no es el actual se **vuelve a comparar** con sus hashes guardados (`match`), sin releer los
+    APK, en `scanPackages`, `scanAll`, `reconcile` y `rematchHashes`; solo `force` relee una app sin cambios. `known`
+    se recalcula por archivo; una fila que deja de ser «Malware conocido» se reanaliza desde los APK en la misma
+    pasada. Sin lista, `rematchHashes` devuelve 0. El actualizador de listas lo llama tras cada generación nueva.
+  - **Reintentos**: una fila FAILED sin cambios se reintenta con `force`, si el fallo fue `ENGINE_UNAVAILABLE` o
+    `NO_HASH_LIST`, o 24 h después de `scannedAtMs`; los fallos duraderos (archivo enorme, límite de tiempo…) no
+    vuelven a hashear gigas en cada pasada. **Un fallo nunca borra un resultado válido**: si la app no cambió y su
+    fila no es FAILED, el fallo se registra y la fila se queda. Si el motor lanza o un archivo es ilegible, se
+    releen los hechos: la app ya no está ⇒ se borra; cambió ⇒ se analiza una vez más con los hechos nuevos.
+  - **Fallos**: `facts()` que lanza o sin rutas ⇒ FAILED con `PACKAGE_UNREADABLE`; `LinkageError` ⇒
+    `ENGINE_UNAVAILABLE`; la cancelación nunca se guarda como fallo. Una fila FAILED siempre lleva motivo (sin lista
+    ⇒ `NO_HASH_LIST`, sin archivos ⇒ `PACKAGE_UNREADABLE`, si no `ENGINE_ERROR`), y el motivo sale solo de una
+    excepción o del primer archivo con `issue`, nunca de los avisos de la fase de rastreadores.
+  - **Más de 64 rutas**: llamadas de hasta 64 en orden, uniendo archivos (concatenados), rastreadores y avisos (sin
+    repetir). Más de 256 ⇒ FAILED / `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda
+    decide cuántos splits tiene; marcarla ilegible sería una forma de saltarse el hash).
+  - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
+    acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre
+    los datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis
+    completo que no son FAILED ni «Malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; no toca
+    `scannedAtMs`. `reconcile()` termina con `rescore()` (salvo las apps que acaba de analizar) y anota
+    `lastFullReconcileMs`.
+  - **Avisos**: tras cada escritura, `AppAlertSink.onResult(anterior, actual, confianza)`; hay confianza solo con fila
+    de confianza y la misma firma conocida. Un sumidero que lanza se registra y la cola sigue (hasta la tarea 12 es
+    un sumidero vacío).
+  - **Eventos de paquete**: `AppGraph.packageEvents` (búfer de 64, se descarta el más viejo; `emitPackageEvent` usa
+    `tryEmit` y nunca suspende). `collectPackageEvents` convierte cada evento en `scanPackages(listOf(nombre))`
+    (una app desinstalada se borra porque ya no tiene hechos) y contiene sus excepciones. Un evento perdido lo
+    recupera la siguiente reconciliación. Los borrados van en trozos de como mucho 900 nombres (`IN (…)` en API 26–29).
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin instalador,
   `com.google.android.packageinstaller` (APK abierto a mano), navegadores, gestores de archivos y `adb` ⇒ desconocido.

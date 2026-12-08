@@ -124,6 +124,23 @@ class AppScanDaoTest {
         }
 
     @Test
+    fun `corrupt_json_row_reads_as_unscanned - one corrupt cell breaks no query, its lists read empty`() =
+        runBlocking {
+            val dao = db.appScans()
+            dao.upsert(result("good"))
+            dao.upsert(result("bad"))
+            db.openHelper.writableDatabase.execSQL(
+                "UPDATE app_scan_results SET files = '{', reasons = 'x' WHERE packageName = 'bad'",
+            )
+
+            val all = dao.all().associateBy { it.packageName }
+            assertEquals(result("good"), all["good"])
+            assertEquals(emptyList<ScannedFile>(), all["bad"]?.files)
+            assertEquals(emptyList<String>(), all["bad"]?.reasons)
+            assertEquals(2, dao.observeAll().first().size)
+        }
+
+    @Test
     fun `trust_untrust - trust again replaces, untrust removes`() =
         runBlocking {
             val dao = db.trustedApps()

@@ -100,12 +100,13 @@ class NativeScanEngine(
 
 /**
  * The failure a scan engine exception stands for: its own for [ScanEngineException], `ENGINE_UNAVAILABLE` for a
- * library that is not linked, `ENGINE_ERROR` for anything else ([KorinException], [IOException], …).
+ * library or class that is not linked (any [LinkageError]), `ENGINE_ERROR` for anything else ([KorinException],
+ * [IOException], …).
  */
 fun failureOf(error: Throwable): ScanFailure =
     when (error) {
         is ScanEngineException -> error.failure
-        is UnsatisfiedLinkError -> ScanFailure.ENGINE_UNAVAILABLE
+        is LinkageError -> ScanFailure.ENGINE_UNAVAILABLE
         else -> ScanFailure.ENGINE_ERROR
     }
 
