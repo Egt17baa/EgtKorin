@@ -112,6 +112,27 @@ class FilterEndToEndTest {
     }
 
     /**
+     * Off and on again at once: the start reaches the old service while Android still holds its VPN
+     * binding (the instance is shutting down). Whatever the timing, the filter must end Active on a new
+     * VPN network and answer a blocked name with the sinkhole.
+     */
+    @Test
+    fun quick_off_on_ends_active() {
+        startFilter()
+        graph.filter.stop()
+        waitForState("filter off") { it == FilterState.Off }
+        startFilter() // no wait for the old instance to go: the race this test is about
+        E2e.waitUntil("a VPN network after the restart", STATE_TIMEOUT_MS, diagnose = ::diagnostics) {
+            vpnNetworks().isNotEmpty()
+        }
+        val blocked = E2e.blockedName(2)
+        val out = resolveBlocked(blocked)
+        E2e.log("after a quick off/on $blocked: ${out.lineSequence().firstOrNull()}")
+        val state = graph.filterStatus.state.value
+        assertTrue("filter left Active: $state", state is FilterState.Active)
+    }
+
+    /**
      * Task 9 Minor 4: how often `getConnectionOwnerUid` names the app behind a blocked query (Android 10+).
      * Measured and logged, not required: the event must be stored either way.
      */

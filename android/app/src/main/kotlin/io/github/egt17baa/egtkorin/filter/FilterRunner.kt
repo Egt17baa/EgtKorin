@@ -360,6 +360,14 @@ class FilterTeardown(
     private val restart: () -> Unit,
 ) {
     private val revoked = AtomicBoolean(false)
+    private val systemStart = AtomicBoolean(false)
+
+    /**
+     * «VPN siempre activa» started the service while this instance was shutting down
+     * ([ServiceStarts.Start.STOP_AFTER_TEARDOWN]): [destroyed] turns the filter setting on before it
+     * decides, so the relaunch follows the system's request.
+     */
+    fun systemStartedWhileShuttingDown() = systemStart.set(true)
 
     /** Called in `onRevoke` itself, before any step is queued. */
     fun markRevoked() = revoked.set(true)
@@ -373,14 +381,23 @@ class FilterTeardown(
 
     /**
      * `onDestroy`: stops the runner. A start that raced with a stop (the user turned the filter off and
-     * on within a moment) can reach this instance after it began shutting down: restart the service if
-     * the filter is still wanted and no other instance runs it. Not after an error (the user turns it on
-     * again) and never after a revoke.
+     * on within a moment) can reach this instance after it began shutting down ([ServiceStarts]): restart
+     * the service if the filter is still wanted (the settings hold the user's last request) and no other
+     * instance runs it. Not after an error (the user turns it on again) and never after a revoke.
      */
-    @Suppress("TooGenericExceptionCaught") // a settings read error must not escape the teardown
+    @Suppress("TooGenericExceptionCaught") // a settings error must not escape the teardown
     suspend fun destroyed() {
         runner.stop()
         if (revoked.get()) return
+        if (systemStart.getAndSet(false)) {
+            try {
+                settings.update { it.copy(filterEnabled = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLog("cannot enable the filter at teardown", e)
+            }
+        }
         val wanted =
             try {
                 settings.settings.first().filterEnabled

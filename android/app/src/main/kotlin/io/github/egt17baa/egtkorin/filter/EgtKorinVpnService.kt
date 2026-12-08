@@ -34,7 +34,6 @@ import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -55,8 +54,7 @@ class EgtKorinVpnService :
     /** Never cancelled: the final stop must run even after [onDestroy] cancelled [scope]. */
     private val teardown = CoroutineScope(SupervisorJob() + serial + handler)
     private val tunnel = AtomicReference<ParcelFileDescriptor?>(null)
-    private val shuttingDown = AtomicBoolean(false)
-    private var started = false // main thread only
+    private val starts = ServiceStarts()
     private lateinit var runner: FilterRunner
     private lateinit var end: FilterTeardown
     private lateinit var notifications: FilterNotifications
@@ -81,12 +79,19 @@ class EgtKorinVpnService :
     ): Int {
         enterForeground()
         val fromSystem = intent?.action == VpnService.SERVICE_INTERFACE // «VPN siempre activa» started us
-        if (!started) {
-            started = true
-            runner.claim() // from now on an older instance's late teardown cannot overwrite the status
-            scope.launch { run(fromSystem) }
-        } else if (fromSystem) {
-            scope.launch { graph.settings.update { it.copy(filterEnabled = true) } }
+        when (starts.onStart(fromSystem)) {
+            ServiceStarts.Start.RUN -> {
+                runner.claim() // from now on an older instance's late teardown cannot overwrite the status
+                scope.launch { run(fromSystem) }
+            }
+            ServiceStarts.Start.ENABLE -> scope.launch { graph.settings.update { it.copy(filterEnabled = true) } }
+            ServiceStarts.Start.NONE -> Unit
+            ServiceStarts.Start.STOP_AFTER_TEARDOWN -> {
+                // A started service is never destroyed: stop again, so onDestroy runs once the VPN binding
+                // ends and the teardown relaunches the service if the filter is still wanted.
+                if (fromSystem) end.systemStartedWhileShuttingDown()
+                stopSelf()
+            }
         }
         return Service.START_STICKY
     }
@@ -263,9 +268,12 @@ class EgtKorinVpnService :
         contained("error alert") { notifications.stoppedByError() }
     }
 
-    /** Stops the service (idempotent); [onDestroy] then stops the runner and closes the tunnel. */
+    /**
+     * Stops the service (idempotent). Android destroys it once the tunnel is closed (by the runner) and the
+     * VPN binding has ended; [onDestroy] then runs the teardown.
+     */
     override fun shutdown() {
-        if (!shuttingDown.compareAndSet(false, true)) return
+        if (!starts.shutdown()) return
         contained("stop foreground") { stopForeground(Service.STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }

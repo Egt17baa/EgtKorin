@@ -244,6 +244,16 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
 - **Estado compartido** (`FilterStatus`): dos instancias del servicio pueden solaparse un momento (apagar y
   encender rápido). Cada una reclama el estado en `onStartCommand` y solo la última que lo reclamó puede
   escribirlo; la parada tardía de una instancia vieja no lo pone en `Off` mientras la nueva filtra.
+- **Apagar y encender rápido** (`ServiceStarts`, `FilterTeardown.destroyed`): tras `stopSelf()` la instancia
+  sigue viva hasta que Android suelta el enlace de la VPN; un arranque que la alcanza en ese rato la vuelve a
+  dejar «iniciada», y Android nunca destruye un servicio iniciado (el filtro se quedaría en `Off` con el
+  ajuste encendido). Por eso ese arranque llama otra vez a `stopSelf()`: `onDestroy` llega al soltarse el
+  enlace y la parada final relanza el servicio si el ajuste sigue encendido (el ajuste se escribe antes de
+  cada arranque y de cada parada, así que gana la última petición: encender acaba en `Active`, apagar en
+  `Off`). Si el arranque es de «VPN siempre activa», la parada final enciende antes el ajuste. Lo prueban
+  `RestartRaceTest` (JVM, con el ciclo de vida de Android simulado: apagar y encender durante la parada,
+  encender-apagar-encender, apagar durante el arranque, encender y apagar durante la parada, siempre activa) y
+  `FilterEndToEndTest.quick_off_on_ends_active` en el emulador.
 - **Biblioteca nativa**: lo primero de cada arranque es `isEngineAvailable()` (carga `libkorin_jni.so` si hace
   falta; el filtro no depende de que otro componente la haya cargado). Si no se puede cargar, o un arranque
   lanza `LinkageError`, el estado pasa directamente a `Error("engine unavailable")`: se cierra el túnel (y el
@@ -449,7 +459,9 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   lo respondió el filtro en una red que es nueva para cada prueba; `example.com` recibe respuesta real o SERVFAIL controlado
   (sin red); al parar, el estado pasa a `Off`, no queda ninguna red con `TRANSPORT_VPN`
   (`ConnectivityManager`, que sí la veía con el filtro encendido) y el resolvedor del sistema vuelve a dar la
-  dirección real de un nombre bloqueado (el emulador sale a internet por el runner). La app está excluida de
+  dirección real de un nombre bloqueado (el emulador sale a internet por el runner); apagar y encender al
+  momento (sin esperar a que se vaya la instancia vieja) acaba en `Active` con una red VPN y un nombre
+  bloqueado recibe el sumidero. La app está excluida de
   su propia VPN, así que las consultas las hace el usuario `shell` con `ping`, que resuelve con el
   resolvedor de Android e imprime la dirección (en Android 12+ también su stderr). Android guarda en caché
   las respuestas por red y cada arranque del filtro es una red VPN nueva; dentro de una prueba se usan
@@ -474,9 +486,9 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   túnel se abre una vez, un solo arranque nativo, sin pass-through, fallback ni error, todas las recargas
   aceptadas (≥ 10), estado nativo `Running` en cada tic, cada consulta recibe respuesta bien formada (las
   bloqueadas siempre `0.0.0.0`/`::`, también durante las recargas), SERVFAIL ≤ 1 % de las permitidas,
-  ≥ 3000 consultas, un evento de bloqueo por consulta bloqueada (contando los descartados), y el montón
-  nativo (`Debug.getNativeHeapAllocatedSize`) y el de Java (tras GC) no crecen más de 16 MiB y 32 MiB entre
-  la memoria cumple tres cotas. (1) El montón Rust del motor, medido exacto por su asignador global contador
+  ≥ 3000 consultas, un evento de bloqueo por consulta bloqueada (contando los descartados), la mediana del
+  montón de Java (tras GC) no crece más de 32 MiB entre el primer y el último tercio, y la memoria nativa
+  cumple tres cotas. (1) El montón Rust del motor, medido exacto por su asignador global contador
   (solo en la APK debug, función `heap-stats`; sin ella la prueba falla) (`nativeHeapLiveBytes`, y cada segundo el máximo de `nativeHeapTakePeakBytes`, recargas incluidas), nunca pasa
   de su nivel inicial + 4 × el tamaño de las listas + 8 MiB. Durante una recarga conviven la generación nueva y
   la vieja (2×), y al cargar una lista están a la vez sus bytes de fichero y su tabla (como mucho 1× más); el
