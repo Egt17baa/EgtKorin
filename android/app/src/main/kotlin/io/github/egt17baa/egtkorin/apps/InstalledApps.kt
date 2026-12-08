@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.AppOpsManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
+import io.github.egt17baa.egtkorin.filter.safeLog
+
+/**
+ * What Android says about the installed apps (spec Plan 5a §5, "Datos de entrada"). Only the current user and
+ * profile; EgtKorin itself is left out. Every call reads `PackageManager` or system services and may take a while:
+ * never call it on the main thread.
+ */
+interface InstalledApps {
+    /** Every installed app but this one. A failure of the whole listing propagates. */
+    fun summaries(): List<AppSummary>
+
+    /** Who has each capability active right now: one read per batch, passed to [facts]. */
+    fun capabilities(): ActiveCapabilities
+
+    /**
+     * The facts of [packageName], or null when it is no longer installed. Each secondary read is contained (a
+     * failure leaves that fact null); any other failure to read the package itself propagates (Task 10 stores
+     * it as `PACKAGE_UNREADABLE`).
+     */
+    fun facts(
+        packageName: String,
+        caps: ActiveCapabilities,
+    ): AppFacts?
+
+    /** Packages changed after [sequence]; null means "reconcile in full" (reboot, old sequence, nothing new). */
+    fun changedSince(sequence: Int): ChangedPackages?
+
+    /** `Settings.Global.BOOT_COUNT`, or null when it cannot be read. */
+    fun bootCount(): Int?
+}
+
+/** Secure setting with the enabled notification listeners (what `NotificationManagerCompat` reads). */
+private const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
+
+private const val FACT_FLAGS =
+    PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS
+
+/**
+ * [InstalledApps] over `PackageManager` and the system services. [overlayMode] and [secureSetting] are seams for
+ * the tests: AppOps refuses (`SecurityException`) to tell an ordinary app about another one on many versions, and
+ * a secure setting may be unreadable.
+ */
+class AndroidInstalledApps internal constructor(
+    context: Context,
+    private val overlayMode: (uid: Int, packageName: String) -> Int,
+    private val secureSetting: (String) -> String?,
+) : InstalledApps {
+    constructor(context: Context) : this(
+        context,
+        overlayMode = appOpsOverlayMode(context.applicationContext),
+        secureSetting = { Settings.Secure.getString(context.applicationContext.contentResolver, it) },
+    )
+
+    private val app: Context = context.applicationContext
+    private val pm: PackageManager = app.packageManager
+    private val self: String = app.packageName
+
+    override fun summaries(): List<AppSummary> =
+        pm.installedPackagesCompat().mapNotNull { info ->
+            val appInfo = info.applicationInfo
+            if (info.packageName == self || appInfo == null) null else summaryOf(info, appInfo)
+        }
+
+    override fun capabilities(): ActiveCapabilities =
+        ActiveCapabilities(
+            accessibility =
+                read("accessibility services") {
+                    app
+                        .getSystemService(AccessibilityManager::class.java)
+                        .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                        .mapNotNull { it.packageNameOrNull() }
+                        .toSet()
+                },
+            deviceAdmins =
+                read("device admins") {
+                    val admins = app.getSystemService(DevicePolicyManager::class.java).activeAdmins
+                    admins.orEmpty().map { it.packageName }.toSet()
+                },
+            notificationListeners =
+                read("notification listeners") {
+                    // Unset means nobody has access, as NotificationManagerCompat reads it.
+                    secureSetting(ENABLED_NOTIFICATION_LISTENERS)
+                        .orEmpty()
+                        .split(':')
+                        .mapNotNull { ComponentName.unflattenFromString(it)?.packageName }
+                        .toSet()
+                },
+        )
+
+    override fun facts(
+        packageName: String,
+        caps: ActiveCapabilities,
+    ): AppFacts? {
+        val info =
+            try {
+                pm.packageInfoCompat(packageName, FACT_FLAGS or SigningDigest.FLAG)
+            } catch (_: PackageManager.NameNotFoundException) {
+                return null
+            }
+        return info.applicationInfo?.let { factsOf(info, it, caps) }
+    }
+
+    override fun changedSince(sequence: Int): ChangedPackages? =
+        read("changed packages") {
+            pm.getChangedPackages(sequence)?.let { changed ->
+                ChangedPackages(changed.sequenceNumber, changed.packageNames.orEmpty().filter { it != self })
+            }
+        }
+
+    override fun bootCount(): Int? {
+        val resolver = app.contentResolver
+        return read("boot count") { Settings.Global.getInt(resolver, Settings.Global.BOOT_COUNT) }
+    }
+
+    private fun factsOf(
+        info: PackageInfo,
+        appInfo: ApplicationInfo,
+        caps: ActiveCapabilities,
+    ): AppFacts {
+        val name = info.packageName
+        val summary = summaryOf(info, appInfo)
+        val requested = mutableSetOf<SensitivePermission>()
+        val granted = mutableSetOf<SensitivePermission>()
+        val flags = info.requestedPermissionsFlags ?: IntArray(0)
+        info.requestedPermissions.orEmpty().forEachIndexed { i, permission ->
+            SensitivePermission.of(permission)?.let { sensitive ->
+                requested += sensitive
+                if (flags.getOrElse(i) { 0 } and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0) granted += sensitive
+            }
+        }
+        val services = info.services.orEmpty().map { it.permission }
+        val receivers = info.receivers.orEmpty().map { it.permission }
+        val installer = read("installer") { pm.installerOf(name) }
+        return AppFacts(
+            summary = summary,
+            label = read("label") { appInfo.loadLabel(pm).toString() } ?: name,
+            versionName = info.versionName,
+            requested = requested,
+            granted = granted,
+            declaresAccessibilityService = Manifest.permission.BIND_ACCESSIBILITY_SERVICE in services,
+            declaresNotificationListener = Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE in services,
+            declaresDeviceAdmin = Manifest.permission.BIND_DEVICE_ADMIN in receivers,
+            accessibilityEnabled = caps.accessibility?.contains(name),
+            deviceAdminActive = caps.deviceAdmins?.contains(name),
+            notificationListenerEnabled = caps.notificationListeners?.contains(name),
+            overlayAllowed = overlayAllowed(appInfo.uid, name, requested, granted),
+            // A system app is the device maker's: it never counts as "outside a store".
+            origin = if (summary.system) InstallOrigin.KNOWN_STORE else KnownStores.originOf(installer),
+            installerPackage = installer,
+            hiddenFromLauncher =
+                if (summary.system) false else read("launcher activities") { !pm.hasLauncherActivity(name) },
+            signingDigest = read("signing digest") { SigningDigest.of(info) },
+        )
+    }
+
+    /**
+     * Overlay granted now. Not requested: false, and AppOps is not asked. `MODE_DEFAULT` defers to the permission.
+     * AppOps usually refuses to answer about another app: then null, and the scorer falls back to "requested".
+     */
+    private fun overlayAllowed(
+        uid: Int,
+        packageName: String,
+        requested: Set<SensitivePermission>,
+        granted: Set<SensitivePermission>,
+    ): Boolean? =
+        if (SensitivePermission.SYSTEM_ALERT_WINDOW !in requested) {
+            false
+        } else {
+            read("overlay") {
+                when (overlayMode(uid, packageName)) {
+                    AppOpsManager.MODE_ALLOWED -> true
+                    AppOpsManager.MODE_DEFAULT -> SensitivePermission.SYSTEM_ALERT_WINDOW in granted
+                    else -> false
+                }
+            }
+        }
+}
+
+private fun summaryOf(
+    info: PackageInfo,
+    appInfo: ApplicationInfo,
+): AppSummary {
+    val versionCode =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+    return AppSummary(
+        packageName = info.packageName,
+        versionCode = versionCode,
+        lastUpdateTime = info.lastUpdateTime,
+        apkPaths = listOfNotNull(appInfo.sourceDir) + appInfo.splitSourceDirs.orEmpty().filterNotNull(),
+        system = appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+    )
+}
+
+private fun AccessibilityServiceInfo.packageNameOrNull(): String? =
+    resolveInfo?.serviceInfo?.packageName ?: ComponentName.unflattenFromString(id.orEmpty())?.packageName
+
+/** One contained read: any failure is logged and gives null ("unknown"). */
+@Suppress("TooGenericExceptionCaught")
+private inline fun <T> read(
+    what: String,
+    block: () -> T?,
+): T? =
+    try {
+        block()
+    } catch (e: Exception) {
+        safeLog("installed apps: $what unreadable", e)
+        null
+    }
+
+private fun PackageManager.installerOf(packageName: String): String? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        getInstallSourceInfo(packageName).installingPackageName
+    } else {
+        @Suppress("DEPRECATION")
+        getInstallerPackageName(packageName)
+    }
+
+private fun PackageManager.hasLauncherActivity(packageName: String): Boolean {
+    val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName)
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0L)).isNotEmpty()
+    } else {
+        @Suppress("DEPRECATION")
+        queryIntentActivities(launcher, 0).isNotEmpty()
+    }
+}
+
+private fun PackageManager.packageInfoCompat(
+    packageName: String,
+    flags: Int,
+): PackageInfo =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        getPackageInfo(packageName, flags)
+    }
+
+private fun PackageManager.installedPackagesCompat(): List<PackageInfo> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+    } else {
+        @Suppress("DEPRECATION")
+        getInstalledPackages(0)
+    }
+
+private fun appOpsOverlayMode(context: Context): (Int, String) -> Int =
+    { uid, packageName ->
+        // checkOpNoThrow: what unsafeCheckOpNoThrow (API 29+, deprecated in the current SDK) also calls.
+        context
+            .getSystemService(AppOpsManager::class.java)
+            .checkOpNoThrow(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, uid, packageName)
+    }

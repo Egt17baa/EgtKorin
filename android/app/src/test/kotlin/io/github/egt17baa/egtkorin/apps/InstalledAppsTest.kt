@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.AppOpsManager
+import android.app.Application
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.ResolveInfo
+import android.content.pm.ServiceInfo
+import android.content.pm.Signature
+import android.content.pm.SigningInfo
+import android.os.Build
+import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowSigningInfo
+import org.robolectric.util.ReflectionHelpers
+import java.security.MessageDigest
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class InstalledAppsTest {
+    private val context: Application = RuntimeEnvironment.getApplication()
+    private val pm = shadowOf(context.packageManager)
+    private val noCaps = ActiveCapabilities(emptySet(), emptySet(), emptySet())
+
+    private fun apps(
+        overlayMode: (Int, String) -> Int = { _, _ -> AppOpsManager.MODE_DEFAULT },
+        secureSetting: (String) -> String? = { Settings.Secure.getString(context.contentResolver, it) },
+    ) = AndroidInstalledApps(context, overlayMode, secureSetting)
+
+    private fun install(
+        name: String,
+        flags: Int = 0,
+        permissions: Map<String, Boolean> = emptyMap(),
+        splits: Array<String>? = null,
+        configure: PackageInfo.() -> Unit = {},
+    ): PackageInfo {
+        val info =
+            PackageInfo().apply {
+                packageName = name
+                versionName = "1.2"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode = 7L
+                lastUpdateTime = 1_000L
+                applicationInfo =
+                    ApplicationInfo().apply {
+                        packageName = name
+                        this.flags = flags
+                        sourceDir = "/data/app/$name/base.apk"
+                        splitSourceDirs = splits
+                        uid = 10_123
+                        nonLocalizedLabel = "Label $name"
+                    }
+                requestedPermissions = permissions.keys.toTypedArray()
+                requestedPermissionsFlags =
+                    permissions.values.map { if (it) PackageInfo.REQUESTED_PERMISSION_GRANTED else 0 }.toIntArray()
+                configure()
+            }
+        pm.installPackage(info)
+        return info
+    }
+
+    private fun addLauncher(name: String) {
+        val component = ComponentName(name, "$name.Main")
+        pm.addActivityIfNotPresent(component)
+        pm.addIntentFilterForActivity(
+            component,
+            IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+        )
+    }
+
+    private fun service(
+        name: String,
+        permission: String,
+    ) = ServiceInfo().apply {
+        packageName = name
+        this.name = "$name.Svc"
+        this.permission = permission
+    }
+
+    private fun sha256(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun joinedDigests(vararg certificates: ByteArray): String {
+        val digests = certificates.map { sha256(it) }
+        return digests.sorted().joinToString(",")
+    }
+
+    /** Robolectric shadows SigningInfo: its public constructor gives an empty one there. */
+    private fun signing(
+        signers: List<Signature>,
+        past: List<Signature>? = null,
+    ) = SigningInfo().also { info ->
+        val shadow = Shadow.extract<ShadowSigningInfo>(info)
+        shadow.setSignatures(signers.toTypedArray())
+        past?.let { shadow.setPastSigningCertificates(it.toTypedArray()) }
+    }
+
+    @Test
+    fun summaries_exclude_self_and_put_base_first() {
+        install("com.example.split", splits = arrayOf("/data/app/s/split_b.apk", "/data/app/s/split_a.apk"))
+        install(context.packageName)
+
+        val summaries = apps().summaries()
+
+        assertTrue(summaries.none { it.packageName == context.packageName })
+        val split = summaries.single { it.packageName == "com.example.split" }
+        assertEquals(
+            listOf("/data/app/com.example.split/base.apk", "/data/app/s/split_b.apk", "/data/app/s/split_a.apk"),
+            split.apkPaths,
+        )
+        assertEquals(7L, split.versionCode)
+        assertEquals(1_000L, split.lastUpdateTime)
+    }
+
+    @Test
+    fun system_and_updated_system_flags() {
+        install("com.example.user")
+        install("com.example.system", flags = ApplicationInfo.FLAG_SYSTEM)
+        install("com.example.updated", flags = ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)
+
+        val system = apps().summaries().associate { it.packageName to it.system }
+
+        assertEquals(false, system["com.example.user"])
+        assertEquals(true, system["com.example.system"])
+        assertEquals(true, system["com.example.updated"])
+    }
+
+    @Test
+    fun granted_comes_from_requested_permissions_flags() {
+        install(
+            "com.example.perms",
+            permissions =
+                mapOf(
+                    "android.permission.READ_SMS" to true,
+                    "android.permission.CAMERA" to false,
+                    "android.permission.INTERNET" to true, // not sensitive: ignored
+                    "com.example.CUSTOM" to true,
+                ),
+        )
+
+        val facts = checkNotNull(apps().facts("com.example.perms", noCaps))
+
+        assertEquals(setOf(SensitivePermission.READ_SMS, SensitivePermission.CAMERA), facts.requested)
+        assertEquals(setOf(SensitivePermission.READ_SMS), facts.granted)
+        assertEquals("Label com.example.perms", facts.label)
+        assertEquals("1.2", facts.versionName)
+    }
+
+    @Test
+    fun declared_services_and_admin_receiver_detected() {
+        val name = "com.example.caps"
+        install(name) {
+            services =
+                arrayOf(
+                    service(name, "android.permission.BIND_ACCESSIBILITY_SERVICE"),
+                    service(name, "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"),
+                )
+            receivers =
+                arrayOf(
+                    ActivityInfo().apply {
+                        packageName = name
+                        this.name = "$name.Admin"
+                        permission = "android.permission.BIND_DEVICE_ADMIN"
+                    },
+                )
+        }
+        install("com.example.plain") {
+            services = arrayOf(service("com.example.plain", "android.permission.BIND_JOB_SERVICE"))
+        }
+
+        val caps = checkNotNull(apps().facts(name, noCaps))
+        val plain = checkNotNull(apps().facts("com.example.plain", noCaps))
+
+        assertTrue(caps.declaresAccessibilityService)
+        assertTrue(caps.declaresNotificationListener)
+        assertTrue(caps.declaresDeviceAdmin)
+        assertFalse(plain.declaresAccessibilityService)
+        assertFalse(plain.declaresNotificationListener)
+        assertFalse(plain.declaresDeviceAdmin)
+    }
+
+    @Test
+    fun active_capabilities_marked_per_package() {
+        install("com.example.a11y")
+        install("com.example.other")
+        val a11y =
+            AccessibilityServiceInfo().also { info ->
+                val resolve = ResolveInfo().apply { serviceInfo = service("com.example.a11y", "") }
+                ReflectionHelpers.setField(info, "mResolveInfo", resolve)
+            }
+        shadowOf(context.getSystemService(AccessibilityManager::class.java))
+            .setEnabledAccessibilityServiceList(listOf(a11y))
+        shadowOf(context.getSystemService(DevicePolicyManager::class.java))
+            .setActiveAdmin(ComponentName("com.example.a11y", "com.example.a11y.Admin"))
+        Settings.Secure.putString(
+            context.contentResolver,
+            "enabled_notification_listeners",
+            "com.example.a11y/com.example.a11y.Listener:com.example.x/.L",
+        )
+        val installed = apps()
+
+        val caps = installed.capabilities()
+        val active = checkNotNull(installed.facts("com.example.a11y", caps))
+        val other = checkNotNull(installed.facts("com.example.other", caps))
+
+        assertEquals(setOf("com.example.a11y"), caps.accessibility)
+        assertEquals(setOf("com.example.a11y"), caps.deviceAdmins)
+        assertEquals(setOf("com.example.a11y", "com.example.x"), caps.notificationListeners)
+        assertEquals(true, active.accessibilityEnabled)
+        assertEquals(true, active.deviceAdminActive)
+        assertEquals(true, active.notificationListenerEnabled)
+        assertEquals(false, other.accessibilityEnabled)
+        assertEquals(false, other.deviceAdminActive)
+        assertEquals(false, other.notificationListenerEnabled)
+        // A capability set that could not be read stays unknown for every app.
+        val unknown = checkNotNull(installed.facts("com.example.a11y", ActiveCapabilities(null, null, null)))
+        assertNull(unknown.accessibilityEnabled)
+        assertNull(unknown.deviceAdminActive)
+        assertNull(unknown.notificationListenerEnabled)
+    }
+
+    @Test
+    fun overlay_security_exception_is_unknown() {
+        install("com.example.overlay", permissions = mapOf("android.permission.SYSTEM_ALERT_WINDOW" to false))
+        install("com.example.nooverlay")
+
+        val unreadable = apps(overlayMode = { _, _ -> throw SecurityException("not for other apps") })
+        val allowed = apps(overlayMode = { _, _ -> AppOpsManager.MODE_ALLOWED })
+        val ignored = apps(overlayMode = { _, _ -> AppOpsManager.MODE_IGNORED })
+        val default = apps(overlayMode = { _, _ -> AppOpsManager.MODE_DEFAULT })
+
+        assertNull(checkNotNull(unreadable.facts("com.example.overlay", noCaps)).overlayAllowed)
+        assertEquals(true, checkNotNull(allowed.facts("com.example.overlay", noCaps)).overlayAllowed)
+        assertEquals(false, checkNotNull(ignored.facts("com.example.overlay", noCaps)).overlayAllowed)
+        // MODE_DEFAULT defers to the permission, not granted here.
+        assertEquals(false, checkNotNull(default.facts("com.example.overlay", noCaps)).overlayAllowed)
+        // Not requested: no overlay, and AppOps is not even asked.
+        assertEquals(false, checkNotNull(unreadable.facts("com.example.nooverlay", noCaps)).overlayAllowed)
+    }
+
+    @Test
+    fun notification_listeners_unreadable_is_unknown() {
+        val unreadable = apps(secureSetting = { throw SecurityException("not readable") })
+        val unset = apps(secureSetting = { null })
+
+        assertNull(unreadable.capabilities().notificationListeners)
+        assertEquals(emptySet<String>(), unset.capabilities().notificationListeners)
+    }
+
+    @Test
+    fun known_store_installers_are_known_origin() {
+        install("com.example.play")
+        pm.setInstallSourceInfo("com.example.play", "com.android.vending", "com.android.vending")
+
+        val facts = checkNotNull(apps().facts("com.example.play", noCaps))
+
+        assertEquals("com.android.vending", facts.installerPackage)
+        assertEquals(InstallOrigin.KNOWN_STORE, facts.origin)
+    }
+
+    @Test
+    fun null_and_package_installer_are_unknown_origin() {
+        install("com.example.sideloaded")
+        pm.setInstallSourceInfo("com.example.sideloaded", "com.android.chrome", "com.google.android.packageinstaller")
+        install("com.example.adb")
+
+        val sideloaded = checkNotNull(apps().facts("com.example.sideloaded", noCaps))
+        val adb = checkNotNull(apps().facts("com.example.adb", noCaps))
+
+        assertEquals(InstallOrigin.UNKNOWN, sideloaded.origin)
+        assertEquals("com.google.android.packageinstaller", sideloaded.installerPackage)
+        assertEquals(InstallOrigin.UNKNOWN, adb.origin)
+        assertNull(adb.installerPackage)
+    }
+
+    @Test
+    fun system_app_origin_is_known_store() {
+        install("com.example.factory", flags = ApplicationInfo.FLAG_SYSTEM)
+        install("com.example.updatedfactory", flags = ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)
+        pm.setInstallSourceInfo("com.example.updatedfactory", null, "com.google.android.packageinstaller")
+
+        assertEquals(InstallOrigin.KNOWN_STORE, checkNotNull(apps().facts("com.example.factory", noCaps)).origin)
+        assertEquals(InstallOrigin.KNOWN_STORE, checkNotNull(apps().facts("com.example.updatedfactory", noCaps)).origin)
+    }
+
+    @Test
+    fun hidden_from_launcher_only_for_non_system() {
+        install("com.example.visible")
+        addLauncher("com.example.visible")
+        install("com.example.hidden")
+        install("com.example.sysnolauncher", flags = ApplicationInfo.FLAG_SYSTEM)
+
+        assertEquals(false, checkNotNull(apps().facts("com.example.visible", noCaps)).hiddenFromLauncher)
+        assertEquals(true, checkNotNull(apps().facts("com.example.hidden", noCaps)).hiddenFromLauncher)
+        assertEquals(false, checkNotNull(apps().facts("com.example.sysnolauncher", noCaps)).hiddenFromLauncher)
+    }
+
+    @Test
+    fun signing_digest_survives_key_rotation() {
+        val original = Signature(byteArrayOf(1, 2, 3))
+        val rotated = Signature(byteArrayOf(4, 5, 6))
+        install("com.example.v1") { signingInfo = signing(listOf(original)) }
+        install("com.example.v2") { signingInfo = signing(listOf(rotated), past = listOf(original, rotated)) }
+        val other = Signature(byteArrayOf(7))
+        install("com.example.multi") { signingInfo = signing(listOf(rotated, other)) }
+
+        val v1 = checkNotNull(apps().facts("com.example.v1", noCaps)).signingDigest
+        val v2 = checkNotNull(apps().facts("com.example.v2", noCaps)).signingDigest
+        val multi = checkNotNull(apps().facts("com.example.multi", noCaps)).signingDigest
+
+        assertEquals(sha256(byteArrayOf(1, 2, 3)), v1)
+        assertEquals(v1, v2)
+        assertEquals(joinedDigests(byteArrayOf(4, 5, 6), byteArrayOf(7)), multi)
+        assertNotEquals(v1, multi)
+    }
+
+    @Test
+    fun removed_package_facts_is_null() {
+        assertNull(apps().facts("com.example.gone", noCaps))
+    }
+
+    @Test
+    fun changed_since_null_means_full_reconcile() {
+        pm.addChangedPackage(0, "com.example.new") // Robolectric: changed at exactly that sequence
+        pm.addChangedPackage(0, context.packageName)
+        val installed = apps()
+
+        val changed = checkNotNull(installed.changedSince(0))
+
+        assertEquals(listOf("com.example.new"), changed.names)
+        assertTrue(changed.sequence > 0)
+        assertNull(installed.changedSince(changed.sequence)) // nothing newer: the caller reconciles in full
+    }
+
+    @Test
+    @Config(sdk = [26])
+    @Suppress("DEPRECATION") // the pre-28/pre-30 sources are the point of this test
+    fun api_26_uses_legacy_installer_signatures_and_version_code() {
+        install("com.example.legacy", permissions = mapOf("android.permission.SEND_SMS" to true)) {
+            versionCode = 9
+            signatures = arrayOf(Signature(byteArrayOf(4, 5, 6)), Signature(byteArrayOf(7)))
+        }
+        context.packageManager.setInstallerPackageName("com.example.legacy", "org.fdroid.fdroid")
+        addLauncher("com.example.legacy")
+
+        val facts = checkNotNull(apps().facts("com.example.legacy", noCaps))
+
+        assertEquals(9L, facts.summary.versionCode)
+        assertEquals("org.fdroid.fdroid", facts.installerPackage)
+        assertEquals(InstallOrigin.KNOWN_STORE, facts.origin)
+        assertEquals(joinedDigests(byteArrayOf(4, 5, 6), byteArrayOf(7)), facts.signingDigest)
+        assertEquals(setOf(SensitivePermission.SEND_SMS), facts.granted)
+        assertEquals(false, facts.hiddenFromLauncher)
+    }
+
+    @Test
+    fun boot_count_is_read_or_unknown() {
+        Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 4)
+        assertEquals(4, apps().bootCount())
+    }
+}

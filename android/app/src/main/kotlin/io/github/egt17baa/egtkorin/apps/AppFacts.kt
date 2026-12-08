@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+/** The permissions the risk scorer looks at; each is `android.permission.<name>`. */
+enum class SensitivePermission {
+    READ_SMS,
+    RECEIVE_SMS,
+    SEND_SMS,
+    READ_CALL_LOG,
+    WRITE_CALL_LOG,
+    CALL_PHONE,
+    ANSWER_PHONE_CALLS,
+    PROCESS_OUTGOING_CALLS,
+    READ_CONTACTS,
+    ACCESS_BACKGROUND_LOCATION,
+    CAMERA,
+    RECORD_AUDIO,
+    SYSTEM_ALERT_WINDOW,
+    REQUEST_INSTALL_PACKAGES,
+    QUERY_ALL_PACKAGES,
+    READ_PHONE_STATE,
+    ;
+
+    val permission: String get() = "android.permission.$name"
+
+    companion object {
+        private val byPermission: Map<String, SensitivePermission> = entries.associateBy { it.permission }
+
+        /** The sensitive permission named [permission], or null when it is not one of them. */
+        fun of(permission: String?): SensitivePermission? = permission?.let { byPermission[it] }
+    }
+}
+
+/** Where an app came from: a known store (or the device maker, for system apps), or anything else. */
+enum class InstallOrigin { KNOWN_STORE, UNKNOWN }
+
+/** What says whether an app changed since its last scan. [apkPaths]: the base APK first, then the splits. */
+data class AppSummary(
+    val packageName: String,
+    val versionCode: Long,
+    val lastUpdateTime: Long,
+    val apkPaths: List<String>,
+    val system: Boolean,
+)
+
+/**
+ * The facts the risk scorer needs about one app. A nullable fact is null when Android would not tell
+ * (unknown), never a guess. In the Plan 5b the facts that only exist for an installed app are null.
+ */
+data class AppFacts(
+    val summary: AppSummary,
+    val label: String,
+    val versionName: String?,
+    val requested: Set<SensitivePermission>,
+    val granted: Set<SensitivePermission>,
+    val declaresAccessibilityService: Boolean,
+    val declaresNotificationListener: Boolean,
+    val declaresDeviceAdmin: Boolean,
+    val accessibilityEnabled: Boolean?,
+    val deviceAdminActive: Boolean?,
+    val notificationListenerEnabled: Boolean?,
+    val overlayAllowed: Boolean?,
+    val origin: InstallOrigin,
+    val installerPackage: String?,
+    val hiddenFromLauncher: Boolean?,
+    val signingDigest: String?,
+)
+
+/** Package names with each capability active right now, read once per batch; null = could not be read. */
+data class ActiveCapabilities(
+    val accessibility: Set<String>?,
+    val deviceAdmins: Set<String>?,
+    val notificationListeners: Set<String>?,
+)
+
+/** `PackageManager.getChangedPackages`: the new sequence number and the packages changed since the old one. */
+data class ChangedPackages(
+    val sequence: Int,
+    val names: List<String>,
+)

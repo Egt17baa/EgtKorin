@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- List updates (spec Plan 4 §6.2): HTTPS downloads from the lists-current release only. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -16,13 +17,12 @@
     <!-- Turn the filter back on after a reboot if it was on. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Package visibility (Android 11+) for the root-manager hints of the installed-app scan. -->
-    <queries>
-        <package android:name="com.topjohnwu.magisk" />
-        <package android:name="me.weishu.kernelsu" />
-        <package android:name="me.bmax.apatch" />
-        <package android:name="eu.chainfire.supersu" />
-    </queries>
+    <!-- Installed-app scan (spec Plan 5a §7): Android 11+ hides other apps without it, and the scan has to see
+         every app (the root-manager hints of RootSignals included, so no <queries> list is needed). Published on
+         GitHub only, not on Google Play; the app list never leaves the phone (docs/android.md, "Permisos"). -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <application
         android:name=".EgtKorinApplication"

@@ -429,6 +429,7 @@ revise y se añada aquí con su motivo.
 | `POST_NOTIFICATIONS` | app | Notificación de estado y alertas de phishing/malware (Android 13+ lo pide al usuario). |
 | `RECEIVE_BOOT_COMPLETED` | app y WorkManager | Reactivar el filtro tras reiniciar; WorkManager reprograma su trabajo periódico. |
 | `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización. |
+| `QUERY_ALL_PACKAGES` | app | Antivirus de apps (Plan 5a): en Android 11+ es la única forma de ver todas las apps instaladas para analizarlas (y los gestores de root de `RootSignals`). La APK se publica solo en GitHub, no en Google Play, cuya política restringe este permiso. La lista de apps, sus hashes y los resultados **no salen del móvil** (spec Plan 5a §3); la política de privacidad lo dirá (Plan 6). |
 | `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
 
 El mismo script exige `android:allowBackup="false"` y que ningún componente (actividad, servicio, receptor,
@@ -652,8 +653,10 @@ cubren las pruebas JVM de `FilterRunner`.
   y 128 bytes, nunca en el hilo principal). Cada sonda va contenida: si falla, esa señal se descarta y las demás
   siguen. Conjunto vacío = no se dice nada; la app no afirma «no está rooteado». Las imágenes `userdebug` de los
   emuladores de CI dan `DEBUGGABLE_BUILD` (`ro.debuggable=1`), así que ninguna prueba E2E debe esperar un conjunto
-  vacío en ellas. El `<queries>` del manifiesto declara los cuatro paquetes: sin él, Android 11+ oculta los
-  paquetes ajenos a `getPackageInfo`.
+  vacío en ellas. Los gestores de root se ven gracias a `QUERY_ALL_PACKAGES` (ver
+  «Permisos»): sin él, Android 11+ oculta los paquetes ajenos a `getPackageInfo`. Por eso el manifiesto ya no lleva
+  el `<queries>` con los cuatro paquetes que añadió la tarea 6, que sobraba; si algún día se quitara
+  `QUERY_ALL_PACKAGES`, habría que volver a ponerlo.
 - **Procedencia de `ROOT_MANAGERS`** (comprobada el 2026-12-08 en el código del proyecto oficial):
 
   | Paquete | Estado | Fuente |
@@ -663,6 +666,54 @@ cubren las pruebas JVM de `FilterRunner`.
   | `me.bmax.apatch` | confirmado | `namespace` en `app/build.gradle.kts` de `bmax121/APatch`, sin `applicationId` propio (AGP usa el `namespace`) |
   | `eu.chainfire.supersu` | **sin verificar** | nombre conocido de la ficha de Google Play; la ficha ya no responde (404) y el repositorio de Chainfire no tiene manifiesto. Un nombre erróneo es inocuo: no coincide con nada |
 
+- **Hechos de las apps instaladas (`InstalledApps`, `AndroidInstalledApps`)**: lo que el puntuador de riesgo (tarea 8)
+  necesita de cada app, leído de Android (spec Plan 5a §5). Solo el usuario y perfil actuales; EgtKorin no se incluye.
+  Nada de esto se llama en el hilo principal (lo usa el escáner, tarea 10, en segundo plano).
+  - `summaries()`: `getInstalledPackages`; rutas con el APK base primero y luego los splits; «del sistema» =
+    `FLAG_SYSTEM` o `FLAG_UPDATED_SYSTEM_APP`. Un fallo del listado entero se propaga.
+  - `facts()`: un solo `getPackageInfo(GET_PERMISSIONS | GET_SERVICES | GET_RECEIVERS` + firma`)`.
+    `NameNotFoundException` ⇒ `null` (ya no está); cualquier otra excepción al leer el paquete se propaga (la cola la
+    guarda como `PACKAGE_UNREADABLE`). Permisos concedidos según `requestedPermissionsFlags`; servicio declarado con
+    `BIND_ACCESSIBILITY_SERVICE` o `BIND_NOTIFICATION_LISTENER_SERVICE`, receptor con `BIND_DEVICE_ADMIN`.
+  - Cada lectura secundaria va contenida y, si falla, ese hecho queda en `null` («desconocido»), con un `safeLog`:
+    etiqueta (se usa el nombre del paquete), instalador, superposición, actividad de lanzador y firma. La
+    superposición se lee con `AppOpsManager.checkOpNoThrow(OPSTR_SYSTEM_ALERT_WINDOW)` solo si la app pide
+    `SYSTEM_ALERT_WINDOW` (si no, `false`); `MODE_DEFAULT` remite al permiso concedido; AppOps suele negar
+    (`SecurityException`) la consulta sobre otra app, y entonces queda en `null` y el puntuador usa «lo pide».
+  - `capabilities()`: una lectura por lote: accesibilidad activa
+    (`AccessibilityManager.getEnabledAccessibilityServiceList(FEEDBACK_ALL_MASK)`), administradores activos
+    (`DevicePolicyManager.activeAdmins`) y acceso a notificaciones (ajuste seguro `enabled_notification_listeners`, lo
+    que lee `NotificationManagerCompat`; sin valor = nadie). Cada conjunto ilegible es `null` y la app lo ve como
+    desconocido.
+  - Origen: `getInstallSourceInfo(pkg).installingPackageName` (API 30+) o `getInstallerPackageName`, comparado con
+    `KnownStores`. **Una app del sistema tiene siempre origen «tienda conocida»** (es del fabricante), así no se
+    puntúan como «fuera de tienda» las apps de fábrica cuando hay root o «Analizar también las apps del sistema».
+    Si no se pudo leer el instalador, el origen queda como desconocido, igual que sin instalador.
+  - Oculta del lanzador: sin actividad `MAIN`/`LAUNCHER` y no del sistema (una app del sistema da `false`).
+  - `SigningDigest`: identificador del firmante para «Confío en esta app», no una comprobación de certificados.
+    API 28+: SHA-256 (hex en minúsculas) del certificado **más antiguo** de `signingCertificateHistory`, que sobrevive
+    a la rotación de clave; con varios firmantes, los SHA-256 de `apkContentsSigners` ordenados y unidos por «,»;
+    antes de API 28, lo mismo con `signatures` (`GET_SIGNATURES`).
+  - `changedSince(seq)`: `getChangedPackages`; `null` ⇒ reconciliación completa. Ojo: Android también devuelve `null`
+    cuando no cambió nada desde `seq`, no solo tras un reinicio (la secuencia vive en memoria y empieza de cero al
+    arrancar); la reconciliación es barata. `bootCount()`: `Settings.Global.BOOT_COUNT`, `null` si no se puede leer.
+- **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
+  coincide con nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin instalador,
+  `com.google.android.packageinstaller` (APK abierto a mano), navegadores, gestores de archivos y `adb` ⇒ desconocido.
+
+  | Tienda | Paquete | Estado | Fuente |
+  |---|---|---|---|
+  | Google Play | `com.android.vending` | primaria | Ayuda de Play Console: «the package name for the Google Play Store is com.android.vending» |
+  | F-Droid | `org.fdroid.fdroid` | primaria | `f-droid.org/packages/org.fdroid.fdroid` |
+  | F-Droid Basic | `org.fdroid.basic` | primaria | `f-droid.org/packages/org.fdroid.basic` («F-Droid Basic»); incluido como F-Droid (decisión del controlador) |
+  | F-Droid Privileged Extension | `org.fdroid.fdroid.privileged` | primaria | `f-droid.org/packages/org.fdroid.fdroid.privileged`; instala en nombre de F-Droid, incluido como F-Droid |
+  | Neo Store | `com.machiav3lli.fdroid` | primaria | `f-droid.org/packages/com.machiav3lli.fdroid` |
+  | Droid-ify | `com.looker.droidify` | primaria | `f-droid.org/packages/com.looker.droidify` |
+  | Amazon Appstore | `com.amazon.venezia` | primaria | guía oficial de IAP de Amazon (`<queries>` del Appstore) |
+  | Samsung Galaxy Store | `com.sec.android.app.samsungapps` | primaria | Samsung Developers, «Get Age Signals» (Galaxy Store Content Provider API): `static final String GALAXYSTORE = "com.sec.android.app.samsungapps"` |
+  | Huawei AppGallery | `com.huawei.appmarket` | **secundaria** | fuentes secundarias coincidentes (APKMirror, respuestas de Stack Overflow con `setPackage`); la referencia de Quick App de developer.huawei.com que lo usa aparece en buscadores pero respondió 503 |
+  | Xiaomi GetApps | `com.xiaomi.mipicks` | **secundaria** | fuentes secundarias coincidentes (aviso técnico de NCC Group, CVE-2024-4406, «GetApps … (com.xiaomi.mipicks)»; bayton sysapps); dev.mi.com y el libro blanco de privacidad de Xiaomi no dan el paquete |
+  | Xiaomi GetApps (nombre antiguo) | `com.xiaomi.market` | **secundaria** | APKMirror («GetApps», paquete `com.xiaomi.market`); sin fuente de Xiaomi |
 
 ## Publicar
 

@@ -8,7 +8,7 @@ import org.w3c.dom.Element
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** The manifest asks for exactly the Plan 4 permissions and exposes the filter components safely. */
+/** The manifest asks for exactly the pinned permissions (Plan 4 and 5a) and exposes the filter components safely. */
 class ManifestTest {
     private val manifest: Element by lazy {
         val file = File("src/main/AndroidManifest.xml") // Gradle runs unit tests in android/app
@@ -29,7 +29,7 @@ class ManifestTest {
     ): Element = manifest.all(tag).single { it.getAttribute("android:name") == name }
 
     @Test
-    fun `permissions_are_exactly_plan_4 - nothing else`() {
+    fun `permissions_are_exactly_plan_4_and_5a - nothing else`() {
         val permissions = manifest.all("uses-permission").map { it.getAttribute("android:name") }.toSet()
 
         assertEquals(
@@ -40,6 +40,7 @@ class ManifestTest {
                 "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
                 "android.permission.POST_NOTIFICATIONS",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
+                "android.permission.QUERY_ALL_PACKAGES", // Plan 5a: the installed-app scan
             ),
             permissions,
         )
