@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,14 +84,20 @@ data class DefaultNetwork(
 
 /**
  * Follows the app's default network. The app is excluded from its own VPN ([VpnConfig.applyTo]), so this
- * is the physical network (Wi-Fi or mobile), never the tunnel. Its DNS servers feed «Operador» and its
- * private DNS state the bypass warning; every change is published in [network].
+ * should be the physical network (Wi-Fi or mobile); on Android 17 it is our VPN itself, whose link
+ * properties may not change when the network underneath does, so the physical networks are watched too.
+ * Their DNS servers feed «Operador» and the default network's private DNS state the bypass warning; every
+ * change is published in [network].
  */
 class PrivateDnsMonitor(
     private val connectivity: ConnectivityManager?,
 ) {
+    private val tracker = DefaultNetworkTracker()
     private val mutable = MutableStateFlow(DefaultNetwork())
     val network: StateFlow<DefaultNetwork> = mutable.asStateFlow()
+
+    @Volatile
+    private var lastDefault: Network? = null
 
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
@@ -101,7 +108,41 @@ class PrivateDnsMonitor(
                 network: Network,
                 linkProperties: LinkProperties,
             ) {
-                contained { mutable.value = next(network, read(linkProperties)) }
+                contained { onDefault(network, read(linkProperties)) }
+            }
+
+            // Our VPN's transports follow the network it runs on (Wi-Fi to cellular).
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities,
+            ) {
+                contained { onPhysicalChange() }
+            }
+        }
+
+    /** Any change of a physical network: only acted on while the default network is our VPN. */
+    private val physicalCallback =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                contained { onPhysicalChange() }
+            }
+
+            override fun onLinkPropertiesChanged(
+                network: Network,
+                linkProperties: LinkProperties,
+            ) {
+                contained { onPhysicalChange() }
+            }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities,
+            ) {
+                contained { onPhysicalChange() }
+            }
+
+            override fun onLost(network: Network) {
+                contained { onPhysicalChange() }
             }
         }
 
@@ -110,27 +151,37 @@ class PrivateDnsMonitor(
         contained {
             val cm = connectivity ?: return
             cm.registerDefaultNetworkCallback(callback)
+            val physical =
+                NetworkRequest
+                    .Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+            cm.registerNetworkCallback(physical, physicalCallback)
             // The same handling as a callback: the default network may already be our VPN (a quick restart).
             val network = cm.activeNetwork ?: return
-            cm.getLinkProperties(network)?.let { mutable.value = next(network, read(it)) }
+            cm.getLinkProperties(network)?.let { onDefault(network, read(it)) }
         }
     }
 
     fun stop() {
         contained { connectivity?.unregisterNetworkCallback(callback) }
+        contained { connectivity?.unregisterNetworkCallback(physicalCallback) }
     }
 
-    private fun next(
+    private fun onDefault(
         network: Network,
         reported: DefaultNetwork,
-    ): DefaultNetwork {
-        val cm = connectivity ?: return reported
+    ) {
+        val cm = connectivity ?: return
+        lastDefault = network
         val caps = cm.getNetworkCapabilities(network)
         val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         val wantGetter = vpn != true && reported.operatorDns.isEmpty()
         val getter = if (wantGetter) cm.getLinkProperties(network)?.let(::read) else null
         val underlying = if (vpn == true) underlyingOf(cm, caps) else null
-        val chosen = DefaultNetwork.next(mutable.value, reported, getter, vpn, underlying)
+        val chosen = tracker.onDefault(reported, getter, vpn, underlying)
+        mutable.value = chosen
         // Kept in the log: which network Android reported and where the operator's DNS came from (I5).
         if (vpn != false || chosen.operatorDns != reported.operatorDns) {
             Log.i(
@@ -140,35 +191,41 @@ class PrivateDnsMonitor(
                     "using ${chosen.operatorDns}, strict ${chosen.privateDnsStrict}",
             )
         }
-        return chosen
+    }
+
+    private fun onPhysicalChange() {
+        val cm = connectivity ?: return
+        val vpnCaps = lastDefault?.let(cm::getNetworkCapabilities)
+        val before = mutable.value
+        val chosen = tracker.onPhysicalChange(underlyingOf(cm, vpnCaps)) ?: return
+        mutable.value = chosen
+        if (chosen != before) Log.i(TAG, "physical network under our VPN: using ${chosen.operatorDns}")
     }
 
     /**
-     * The physical network under our VPN, as far as public APIs tell: `getUnderlyingNetworks` is hidden from
-     * apps, but the VPN's capabilities carry the transports of the network it runs on (CI, API 37: `WIFI|VPN`
-     * over the Wi-Fi network). So: a non-VPN network with internet that shares one of those transports,
-     * validated ones first, with usable DNS servers. Null if none (the previous DNS then stays).
+     * The physical network under our VPN, as far as public APIs tell ([underlyingAmong]):
+     * `getUnderlyingNetworks` is hidden from apps, but the VPN's capabilities carry the transports of the
+     * network it runs on (CI, API 37: `WIFI|VPN` over the Wi-Fi network). Null if none (the previous DNS
+     * then stays).
      */
     @Suppress("DEPRECATION") // allNetworks: the only public list of every network the app can see
     private fun underlyingOf(
         cm: ConnectivityManager,
         vpnCaps: NetworkCapabilities?,
     ): DefaultNetwork? {
-        val transports = PHYSICAL_TRANSPORTS.filter { vpnCaps?.hasTransport(it) == true }
+        val vpnTransports = PHYSICAL_TRANSPORTS.filter { vpnCaps?.hasTransport(it) == true }.toSet()
         val candidates =
             cm.allNetworks.mapNotNull { n ->
                 val caps = cm.getNetworkCapabilities(n) ?: return@mapNotNull null
-                val physical =
-                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        transports.any { caps.hasTransport(it) }
-                if (physical) n to caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) else null
+                NetworkCandidate(
+                    transports = PHYSICAL_TRANSPORTS.filter(caps::hasTransport).toSet(),
+                    vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                    internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                    validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    dns = cm.getLinkProperties(n)?.let(::read),
+                )
             }
-        return candidates
-            .sortedByDescending { it.second }
-            .mapNotNull { (n, _) -> cm.getLinkProperties(n) }
-            .map(::read)
-            .firstOrNull { it.operatorDns.isNotEmpty() }
+        return underlyingAmong(vpnTransports, candidates)
     }
 
     private fun read(lp: LinkProperties): DefaultNetwork =

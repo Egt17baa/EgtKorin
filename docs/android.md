@@ -364,11 +364,15 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   separadas (visto en CI en Android 17: el aviso de red predeterminada de la app informa de **su propia VPN**,
   aunque la app está excluida de ella, con los DNS del túnel y el estado global del DNS privado): si el DNS
   privado es estricto se lee siempre de la red informada, VPN incluida; los DNS del operador salen de una red
-  física: si la informada es nuestra VPN, de la red no VPN con internet que comparte transporte con ella
-  (`getUnderlyingNetworks` no es pública; las capacidades de la VPN llevan p. ej. `WIFI|VPN`), y si no se
-  encuentra, se conservan los anteriores; si la red es física y el aviso no trae DNS, los de `getLinkProperties`;
-  si no se pueden leer sus capacidades, los que haya o, si no, los anteriores. La lectura inicial (`start()`)
-  sigue el mismo camino. Antes, la VPN informada dejaba «Operador» en el sustituto Quad9 (revisión final I5); mientras la red no tiene ninguno (por
+  física: si la informada es nuestra VPN, de una red no VPN con internet y DNS, primero las que comparten
+  transporte con ella (`getUnderlyingNetworks` no es pública; las capacidades de la VPN llevan p. ej.
+  `WIFI|VPN`) y, dentro de cada grupo, las validadas; si no hay ninguna, se conservan los anteriores; si la red
+  es física y el aviso no trae DNS, los de `getLinkProperties`; si no se pueden leer sus capacidades, los que
+  haya o, si no, los anteriores. Como los avisos de nuestra VPN pueden no cambiar cuando cambia la red de debajo
+  (de Wi-Fi a datos, otro DNS), un segundo aviso sigue las redes no VPN con internet (disponible, cambio de
+  propiedades o capacidades, pérdida) y, mientras la red por defecto informada sea nuestra VPN, vuelve a elegir
+  así los DNS del operador; el DNS privado estricto sigue siendo el del último aviso de la red por defecto. Ambos
+  avisos se dan de baja en `stop()`. La lectura inicial (`start()`) sigue el mismo camino. Antes, la VPN informada dejaba «Operador» en el sustituto Quad9 (revisión final I5); mientras la red no tiene ninguno (por
   ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, en silencio (la interfaz de la tarea 10 debe
   mostrarlo). Perder la red por defecto conserva los valores anteriores: sin red no sale ninguna consulta, y la
   red siguiente los sustituye con una sola recarga. El paso directo de reserva (`Fallback`) y el puente de
