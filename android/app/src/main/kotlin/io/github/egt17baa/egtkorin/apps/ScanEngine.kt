@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import io.github.egt17baa.egtkorin.core.KorinException
+import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import io.github.egt17baa.egtkorin.data.ScanFailure
+import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.lists.JsonException
+import io.github.egt17baa.egtkorin.lists.MiniJson
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * One APK file of an app as the engine saw it. [sha256] is the engine's lowercase hex, kept verbatim; it is null
+ * exactly when [issue] (a `ScanIssue` code of korin-core, unknown codes included) says why the file was not hashed.
+ */
+data class FileScan(
+    val sha256: String?,
+    val size: Long,
+    val known: Boolean,
+    val issue: String?,
+)
+
+/**
+ * The result of `nativeScanApp` (docs/formats.md, «Análisis de apps»): [files] in the order of the paths, [trackers]
+ * the tracker ids found, [trackerIssues] why the tracker phase stopped short (empty when it did not).
+ */
+data class NativeScan(
+    val hashesLoaded: Boolean,
+    val files: List<FileScan>,
+    val trackers: List<String>,
+    val trackerIssues: List<String>,
+)
+
+/**
+ * A failure of the scan engine that already knows its [ScanFailure]. Turn any exception of [ScanEngine.open] or
+ * [ScanSession] into a failure with [failureOf].
+ */
+class ScanEngineException(
+    val failure: ScanFailure,
+    message: String,
+    cause: Throwable? = null,
+) : IOException(message, cause)
+
+/**
+ * An open scan context: one per batch of apps, always closed with `use {}` (success, error or cancellation). Closing
+ * twice is harmless and close never throws. Every call blocks: call it off the main thread.
+ */
+interface ScanSession : AutoCloseable {
+    /**
+     * Scans one app's APK files (base and splits, 1 to 64 absolute paths). With [fullAnalysis] false only the hashes
+     * are computed. A file that cannot be read is reported in the result, not thrown. Throws [ScanEngineException]
+     * (no paths ⇒ `PACKAGE_UNREADABLE`, malformed result or closed session ⇒ `ENGINE_ERROR`, library not linked ⇒
+     * `ENGINE_UNAVAILABLE`) or [KorinException] (any error of the engine).
+     */
+    fun scan(
+        paths: List<String>,
+        fullAnalysis: Boolean,
+    ): NativeScan
+
+    /**
+     * Whether each of [hashes] (32 raw bytes each) is in the hash list, in the same order, without reading any APK.
+     * Throws like [scan].
+     */
+    fun match(hashes: List<ByteArray>): BooleanArray
+
+    override fun close()
+}
+
+/**
+ * Opens [ScanSession]s. [open] throws [ScanEngineException] (engine not loaded ⇒ `ENGINE_UNAVAILABLE`, no hash
+ * list ⇒ `NO_HASH_LIST`), [KorinException] (the engine refused, e.g. too many open contexts) or [IOException] (the
+ * tracker signatures could not be read). Callers catch `Exception`, keep cancellation apart, and map it with
+ * [failureOf].
+ */
+fun interface ScanEngine {
+    fun open(): ScanSession
+}
+
+/**
+ * The [ScanEngine] of the Rust engine. [hashesFile] gives the active `hashes` list (`ActiveLists.files["hashes"]`), or
+ * null if there is none.
+ */
+class NativeScanEngine(
+    private val native: KorinNativeApi,
+    private val trackers: TrackerSignatures,
+    private val hashesFile: () -> File?,
+) : ScanEngine {
+    override fun open(): ScanSession {
+        if (!native.isEngineAvailable()) throw ScanEngineException(ScanFailure.ENGINE_UNAVAILABLE, "engine not loaded")
+        val hashes =
+            hashesFile()?.takeIf { it.isFile }
+                ?: throw ScanEngineException(ScanFailure.NO_HASH_LIST, "no hash list")
+        val json = trackers.json()
+        val handle = linked { native.nativeScanOpen(json, hashes.absolutePath) }
+        return NativeScanSession(native, handle)
+    }
+}
+
+/**
+ * The failure a scan engine exception stands for: its own for [ScanEngineException], `ENGINE_UNAVAILABLE` for a
+ * library that is not linked, `ENGINE_ERROR` for anything else ([KorinException], [IOException], …).
+ */
+fun failureOf(error: Throwable): ScanFailure =
+    when (error) {
+        is ScanEngineException -> error.failure
+        is UnsatisfiedLinkError -> ScanFailure.ENGINE_UNAVAILABLE
+        else -> ScanFailure.ENGINE_ERROR
+    }
+
+/** Runs a native call, reporting a missing native symbol as `ENGINE_UNAVAILABLE` instead of an [Error]. */
+private inline fun <T> linked(call: () -> T): T =
+    try {
+        call()
+    } catch (e: UnsatisfiedLinkError) {
+        throw ScanEngineException(ScanFailure.ENGINE_UNAVAILABLE, "engine not linked", e)
+    }
+
+private class NativeScanSession(
+    private val native: KorinNativeApi,
+    private val handle: Long,
+) : ScanSession {
+    private val closed = AtomicBoolean(false)
+
+    private fun ensureOpen() {
+        if (closed.get()) throw ScanEngineException(ScanFailure.ENGINE_ERROR, "scan session closed")
+    }
+
+    override fun scan(
+        paths: List<String>,
+        fullAnalysis: Boolean,
+    ): NativeScan {
+        ensureOpen()
+        if (paths.isEmpty()) throw ScanEngineException(ScanFailure.PACKAGE_UNREADABLE, "no APK paths")
+        val json = linked { native.nativeScanApp(handle, paths.toTypedArray(), fullAnalysis) }
+        return try {
+            NativeScanJson.parse(json, paths.size)
+        } catch (e: JsonException) {
+            throw ScanEngineException(ScanFailure.ENGINE_ERROR, "malformed scan result: ${e.message}", e)
+        }
+    }
+
+    override fun match(hashes: List<ByteArray>): BooleanArray {
+        ensureOpen()
+        val out = BooleanArray(hashes.size)
+        var start = 0
+        while (start < hashes.size) {
+            val batch = hashes.subList(start, minOf(start + MAX_MATCH_HASHES, hashes.size))
+            val found = linked { native.nativeMatchHashes(handle, batch.toTypedArray()) }
+            if (found.size != batch.size) throw ScanEngineException(ScanFailure.ENGINE_ERROR, "match result size")
+            found.copyInto(out, start)
+            start += batch.size
+        }
+        return out
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Closing must never mask a result or crash the app.
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        try {
+            native.nativeScanClose(handle)
+        } catch (e: RuntimeException) {
+            safeLog("closing scan context failed", e)
+        } catch (e: UnsatisfiedLinkError) {
+            safeLog("closing scan context failed", e)
+        }
+    }
+
+    private companion object {
+        /** The most hashes `nativeMatchHashes` takes in one call. */
+        const val MAX_MATCH_HASHES = 200_000
+    }
+}
+
+/** Strict reader of the `nativeScanApp` JSON: exact fields, exact types, and the engine's own invariants. */
+private object NativeScanJson {
+    private val SCAN_KEYS = setOf("hashes", "files", "trackers", "tracker_issues")
+    private val FILE_KEYS = setOf("sha256", "size", "known", "issue")
+    private val SHA256_HEX = Regex("[0-9a-f]{64}")
+
+    private fun ensure(
+        ok: Boolean,
+        what: String,
+    ) {
+        if (!ok) throw JsonException(what)
+    }
+
+    fun parse(
+        json: String,
+        pathCount: Int,
+    ): NativeScan {
+        val root = MiniJson.parse(json)
+        ensure(root is Map<*, *> && root.keys == SCAN_KEYS, "scan fields")
+        root as Map<*, *>
+        val hashes = root["hashes"]
+        ensure(hashes is Boolean, "hashes")
+        hashes as Boolean
+        val files = list(root["files"], "files").map { file(it, hashes) }
+        ensure(files.size == pathCount, "${files.size} results for $pathCount paths")
+        val trackers = strings(root["trackers"], "trackers")
+        return NativeScan(hashes, files, trackers, strings(root["tracker_issues"], "tracker_issues"))
+    }
+
+    private fun file(
+        value: Any?,
+        hashesLoaded: Boolean,
+    ): FileScan {
+        ensure(value is Map<*, *> && value.keys == FILE_KEYS, "file fields")
+        value as Map<*, *>
+        val sha = optionalString(value["sha256"], "sha256")
+        ensure(sha == null || SHA256_HEX.matches(sha), "sha256")
+        val size = value["size"]
+        ensure(size is Long && size >= 0, "size")
+        val known = value["known"]
+        ensure(known is Boolean, "known")
+        val issue = optionalString(value["issue"], "issue")
+        // korin-core: no hash exactly when there is an issue, and only a hash in a loaded list can be known.
+        ensure((sha == null) == (issue != null), "sha256 and issue disagree")
+        ensure(known == false || (sha != null && hashesLoaded), "known without a hash")
+        return FileScan(sha, size as Long, known as Boolean, issue)
+    }
+
+    private fun optionalString(
+        value: Any?,
+        what: String,
+    ): String? {
+        ensure(value == null || value is String, what)
+        return value as String?
+    }
+
+    private fun list(
+        value: Any?,
+        what: String,
+    ): List<*> {
+        ensure(value is List<*>, what)
+        return value as List<*>
+    }
+
+    private fun strings(
+        value: Any?,
+        what: String,
+    ): List<String> =
+        list(value, what).map {
+            ensure(it is String, what)
+            it as String
+        }
+}
