@@ -103,7 +103,7 @@ Aplazados, con su motivo y destino:
 ## Ronda de seguimiento (`final-rereview.md`, 2026-12-08)
 
 Corregidos: N1, N2, N3, N5, N6, N7, y los dos fallos de CI de 45215a2 (cola serie con el ámbito cancelado antes de
-arrancar; «Operador» en Android 17, pendiente de confirmar en la siguiente ejecución de CI). Aplazados:
+arrancar; «Operador» en Android 17, confirmado en la CI de 02762e3 en los emuladores 37.0 y 37.2). Aplazados:
 
 - **N4** — en un dispositivo que nunca informa de la red VPN, cada recarga (categoría, cambio de red, listas) vuelve a
   mostrar `Starting` unos 2 s y vuelve a publicar la notificación (`FilterRunner.markApplied` → `publishWhenRouted`).
@@ -114,3 +114,22 @@ arrancar; «Operador» en Android 17, pendiente de confirmar en la siguiente eje
   usuario el 2026-12-08 es disponibilidad acotada y visible (`docs/android.md`, «Política ante fallos del motor»);
   el modo estricto necesita ajuste, texto e interfaz. Plan 6.
 
+
+## Rondas de seguimiento 2 y 3 (`followup2-rereview.md`, `followup3-rereview.md`, 2026-12-08)
+
+Corregidos: aviso de DNS privado estricto en Android 17 (la red por defecto que ve la app es su propia VPN), lectura
+de `getOwnerUid` solo desde Android 11 (antes se llamaba en Android 10: riesgo de cierre), y el DNS de «Operador» que
+se quedaba con el de la red anterior tras pasar de Wi-Fi a datos bajo la VPN. Aplazados al Plan 5 (menores, se
+corrigen solos con el siguiente evento de red):
+
+- **Orden de publicación** — `PrivateDnsMonitor` asigna el valor publicado fuera del cerrojo del rastreador; la lectura
+  inicial de `start()` y una devolución de llamada pueden publicar en orden inverso. Arreglo: que el rastreador sea el
+  único dueño del valor.
+- **`start()`** — si `registerNetworkCallback` de las redes físicas falla, se salta la lectura inicial (bloques
+  `contained` separados).
+- **Coste** — cada evento de red física recorre `allNetworks` aunque la red por defecto sea física; comprobar antes el
+  estado del rastreador.
+- **Tests** — falta uno en el que compartir transporte gane a «validada», uno del rastreador con valor previo vacío, y
+  la conexión de las devoluciones de llamada solo se prueba en el emulador.
+- **Dos redes físicas del mismo transporte** — se elige la validada; heurística sin API pública de redes subyacentes.
+- **Docs** — mencionar que el cambio de capacidades de la red por defecto también recalcula.
