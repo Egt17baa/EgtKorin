@@ -11,9 +11,11 @@ import android.os.Process
 /**
  * Tells when Android has brought up this app's VPN network (TRANSPORT_VPN): from then on the other apps'
  * DNS goes through the tunnel. The filter is not shown as Active before that (final review M3); the
- * runner caps the wait at 2 s, so a device that never reports it only delays the status. From Android 10
- * a VPN network whose owner is known must be this app's ([ownUid]); before, the only VPN that can be up
- * while the tunnel is open is this one. [onReady] runs on a binder thread and must only post work.
+ * runner caps the wait at 2 s, so a device that never reports it only delays the status. From Android 11
+ * (API 30, where `NetworkCapabilities.getOwnerUid` exists) a VPN network whose owner is known must be this
+ * app's ([ownUid]); before, there is no owner to read, and the only VPN of this user that can be up while
+ * the tunnel is open is this one (Android runs one VPN per user; a second one revokes ours). [onReady] runs
+ * on a binder thread and must only post work.
  */
 class VpnNetworkWatch(
     private val connectivity: ConnectivityManager?,
@@ -53,7 +55,7 @@ class VpnNetworkWatch(
 
     private fun isOurs(caps: NetworkCapabilities): Boolean =
         caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-            (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || ownedByUs(caps.ownerUid))
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || ownedByUs(caps.ownerUid))
 
     private fun ownedByUs(owner: Int): Boolean = owner == Process.INVALID_UID || owner == ownUid
 
