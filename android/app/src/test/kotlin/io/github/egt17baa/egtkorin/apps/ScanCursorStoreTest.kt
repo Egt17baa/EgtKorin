@@ -53,6 +53,17 @@ class ScanCursorStoreTest {
     }
 
     @Test
+    fun `first_scan_paused_persists_and_null_clears - the pause survives reopening`() {
+        withStore { it.update { c -> c.copy(sequence = 4, firstScanPausedMs = 3_000) } }
+
+        assertEquals(ScanCursor(sequence = 4, firstScanPausedMs = 3_000), withStore { it.cursor.first() })
+
+        withStore { it.update { c -> c.copy(firstScanPausedMs = null) } }
+
+        assertEquals(ScanCursor(sequence = 4), withStore { it.cursor.first() })
+    }
+
+    @Test
     fun `scan_cursor_corrupt_file_falls_back_to_empty - and can be written again`() {
         file.writeBytes(byteArrayOf(0x7f, 0x01, 0x02, 0x03, 0x04, 0x05))
 

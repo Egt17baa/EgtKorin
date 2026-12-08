@@ -19,14 +19,22 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 
-/** What one worker run uses: the modes' logic, the queue's progress and the way into the foreground. */
+/**
+ * What one worker run uses: the modes' logic, the queue's progress and the way into the foreground (also the way the
+ * foreground notification is updated). [notificationIntervalMs]: at most one notification update per interval.
+ */
 class AppScanRun(
     val run: suspend (ScanMode) -> Boolean,
     val progress: Flow<ScanProgress>,
     val foreground: suspend CoroutineWorker.(ForegroundInfo) -> Unit = { setForeground(it) },
+    val notificationIntervalMs: Long = 1_000,
 )
 
 /**
@@ -34,7 +42,10 @@ class AppScanRun(
  * run in the foreground first (type `specialUse`, notification id 3, channel «Análisis de apps», low importance); if
  * Android refuses (`ForegroundServiceStartNotAllowedException` and the like), that is logged and the scan goes on.
  * A run that did not finish asks to run again ([Result.retry]), and the next one skips what is done. A stopped worker
- * lets the cancellation through. The queue's progress is published with [setProgress] ([KEY_DONE], [KEY_TOTAL]).
+ * lets the cancellation through. The queue's progress is published with [setProgress] ([KEY_DONE], [KEY_TOTAL]) and,
+ * in the foreground, in the notification (a count and a bar, never an app name), through the same foreground call:
+ * at most once per [AppScanRun.notificationIntervalMs], the latest value winning. A refused foreground gets no update;
+ * an update that fails is logged once and ends the updates of that run. The scan goes on in both cases.
  */
 class AppScanWorker internal constructor(
     context: Context,
@@ -52,14 +63,16 @@ class AppScanWorker internal constructor(
         }
         return try {
             val run = scan()
-            if (mode == ScanMode.FULL) enterForeground(run)
+            val inForeground = mode == ScanMode.FULL && enterForeground(run)
             val done =
                 coroutineScope {
                     val reporting = launch { run.progress.collect { report(it) } }
+                    val notifying = if (inForeground) launch { notifyProgress(run) } else null
                     try {
                         run.run(mode)
                     } finally {
                         reporting.cancel()
+                        notifying?.cancel()
                     }
                 }
             if (done) Result.success() else Result.retry()
@@ -71,16 +84,42 @@ class AppScanWorker internal constructor(
         }
     }
 
+    /** True = in the foreground; false = refused (logged), and the scan runs in the background. */
     @Suppress("TooGenericExceptionCaught") // Android may refuse the foreground: the scan runs all the same.
-    private suspend fun enterForeground(run: AppScanRun) {
+    private suspend fun enterForeground(run: AppScanRun): Boolean =
         try {
-            run.foreground(this, foregroundInfo(applicationContext))
+            run.foreground(this, foregroundInfo(applicationContext, progress = null))
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             safeLog("app scan: foreground refused, scanning in the background", e)
+            false
         }
+
+    /** The notification follows the progress: the latest value, at most once per interval, until an update fails. */
+    private suspend fun notifyProgress(run: AppScanRun) {
+        run.progress
+            .conflate()
+            .takeWhile { progress ->
+                updateNotification(run, progress).also { updated -> if (updated) delay(run.notificationIntervalMs) }
+            }.collect()
     }
+
+    @Suppress("TooGenericExceptionCaught") // The notification is only for the screen: the scan goes on without it.
+    private suspend fun updateNotification(
+        run: AppScanRun,
+        progress: ScanProgress,
+    ): Boolean =
+        try {
+            run.foreground(this, foregroundInfo(applicationContext, progress))
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("app scan: notification not updated, no further updates in this run", e)
+            false
+        }
 
     @Suppress("TooGenericExceptionCaught") // Progress is only for the screen: a failure to publish it is logged.
     private suspend fun report(progress: ScanProgress) {
@@ -109,19 +148,38 @@ class AppScanWorker internal constructor(
             return AppScanRun(runner::run, graph.appScanner.progress)
         }
 
-        /** The `FULL` run's foreground notification: no app name in it, so the lock screen may show it whole. */
-        private fun foregroundInfo(context: Context): ForegroundInfo {
+        /**
+         * The `FULL` run's foreground notification: a count and a bar while [progress] runs with a known total, an
+         * indeterminate bar otherwise. Never an app name ([ScanProgress.current] is not used): the lock screen may
+         * show it whole.
+         */
+        private fun foregroundInfo(
+            context: Context,
+            progress: ScanProgress?,
+        ): ForegroundInfo {
             val manager = context.getSystemService(NotificationManager::class.java)
             val name = context.getString(R.string.apps_scan_channel)
             manager?.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW))
             val app = Intent(context, MainActivity::class.java)
             val open = PendingIntent.getActivity(context, 0, app, PendingIntent.FLAG_IMMUTABLE)
+            val counting = progress != null && progress.running && progress.total > 0
+            val total = if (counting) progress.total else 0
+            val done = if (counting) progress.done.coerceIn(0, total) else 0
+            val text =
+                if (counting) {
+                    context.getString(R.string.apps_scan_progress, done, total)
+                } else {
+                    context.getString(R.string.apps_scan_running)
+                }
             val notification =
                 Notification
                     .Builder(context, CHANNEL)
                     .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle(context.getString(R.string.app_name))
-                    .setContentText(context.getString(R.string.apps_scan_running))
+                    .setContentText(text)
+                    .setProgress(total, done, !counting)
+                    .setCategory(Notification.CATEGORY_PROGRESS)
+                    .setOnlyAlertOnce(true)
                     .setContentIntent(open)
                     .setOngoing(true)
                     .setShowWhen(false)

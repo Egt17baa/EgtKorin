@@ -798,14 +798,29 @@ cubren las pruebas JVM de `FilterRunner`.
     `RECONCILE` (`apps-reconcile`, al abrir la app en `MainActivity.onResume`): `reconcile()` con el mismo anclaje
     si la secuencia no es de este arranque. `FULL` (`apps-full`, primer análisis, «Analizar ahora» y «Reanudar»):
     `reconcile()` **sin forzar**, nunca `scanAll` ni `force`: lo ya analizado y sin cambios se salta, así una vuelta
-    cortada se reanuda donde se quedó.
+    cortada se reanuda donde se quedó. `FULL` también ancla, siempre (también tras el primer análisis): lee el número
+    de arranque y el ancla **antes** de `reconcile()` y, si la prueba de `lastFullReconcileMs` se cumple, una sola
+    escritura guarda `initialScanDoneMs` (si era nulo), `firstScanPausedMs = null`, la secuencia y el arranque. Un
+    ancla guardada por `CHANGES` durante la pasada sería más nueva que su lista de apps, y una app instalada entre
+    medias no estaría en ninguna; el ancla anterior solo hace que el siguiente `CHANGES` nombre otra vez unas pocas
+    apps, que se saltan si no cambiaron.
+  - **Quién hace la primera pasada: solo `FULL`**, en primer plano (decisiones del director 4, ronda de arreglos 1 de
+    la tarea 11). «La ventana» es: el cursor se leyó bien y `initialScanDoneMs` es nulo. En ella `CHANGES` y
+    `RECONCILE` hacen lo mismo y **nunca reconcilian**: en el arranque de la secuencia guardada,
+    `changedSince(secuencia)` y `scanPackages(nombres)` (si la lectura falla, se registra y la secuencia se queda);
+    en otro arranque, solo un ancla nueva y el arranque, en una escritura, sin analizar nada (lo que falta es de la
+    primera pasada); no se aplica la regla de 24 h; y después la repuntuación de las capacidades activas. Así abrir la
+    app sigue viendo una app instalada hace un minuto. **Un cursor ilegible no es la ventana**: `CHANGES` y
+    `RECONCILE` reconcilian como fuera de ella (si no, un cursor que nunca se pudiera leer pararía toda
+    reconciliación).
   - **Quién escribe el cursor**: `lastFullReconcileMs` solo `reconcile()` (la cola); `sequence` y `bootCount` el
-    runner; `initialScanDoneMs` el runner en `FULL`, una sola vez y solo si `reconcile()` volvió **y**
+    runner; `firstScanPausedMs` «Pausar» (y lo borran «Reanudar», apagar el módulo y el runner en `FULL`);
+    `initialScanDoneMs` el runner en `FULL`, una sola vez y solo si `reconcile()` volvió **y**
     `lastFullReconcileMs` cambió durante la llamada (prueba de que la cola trabajó: con el módulo apagado devuelve 0
     y no anota nada). Cada escritura es `update { it.copy(...) }` de sus campos y va contenida: si falla, se
     registra y la vuelta sigue siendo buena (la siguiente reconcilia, que es barato). Un cursor ilegible
-    (`IOException`) cuenta como vacío ⇒ reconciliación. Cualquier otro fallo de la cola o de Android ⇒ `retry` con
-    el cursor como estaba.
+    (`IOException`) no es la ventana ⇒ reconciliación. Cualquier otro fallo de la cola o de Android ⇒ `retry` con el
+    cursor como estaba.
   - **Reintento de fallos duraderos**: una fila FAILED sin cambios se reintenta en la primera reconciliación al menos
     un día después del fallo; en segundo plano puede tardar hasta casi dos días (un fallo escrito fuera de la
     reconciliación diaria, o una reconciliación al abrir la app que reinicia el reloj diario), antes si se abre la
@@ -813,10 +828,37 @@ cubren las pruebas JVM de `FilterRunner`.
     acto.
   - **Programación (`AppScanScheduler`)**: solo el observador de `AppGraph` (en su ámbito de fondo, nunca por
     `SerialCommands` ni con `runBlocking`) llama a `enable`/`disable`, siguiendo `Settings.appScanEnabled` (el valor
-    guardado: un error de lectura se reintenta y nunca cuenta como «apagado»). `enable(context, initialScanDone)`
-    deja el periódico (`UPDATE`) y encola un `FULL` si el primer análisis no se hizo (cursor ilegible = no hecho) o
-    un `RECONCILE` si ya se hizo (así se ven las apps que cambiaron con el módulo apagado). `disable` cancela los
-    tres nombres. `scanNow` y `reconcileSoon` usan `KEEP`; `pause` cancela `apps-full`, y «Reanudar» es `scanNow`.
+    guardado: un error de lectura se reintenta y nunca cuenta como «apagado»). `enable(context, firstScan)` deja el
+    periódico (`UPDATE`) y, según `FirstScan`: `DONE` ⇒ un `RECONCILE` con `REPLACE` (así se ven las apps que
+    cambiaron con el módulo apagado; uno ya encolado se sustituye y la reconciliación se reanuda); `PENDING` (también
+    con el cursor ilegible) ⇒ el `FULL` con `KEEP`; `PAUSED` ⇒ ningún trabajo puntual. Al apagar el módulo,
+    `disable` cancela los tres nombres y después se borra la pausa, así encenderlo de nuevo empieza la pasada.
+    `reconcileSoon` (abrir la app) usa `KEEP`. Si el flujo de ajustes falla con algo que no es el `IOException` de
+    la lectura (que se reintenta), se registra y el observador **termina** hasta el siguiente arranque del proceso
+    (la tarea 15 decide un reintento): el trabajo guardado sigue corriendo y la cola devuelve 0 con el módulo
+    apagado.
+  - **Sin tope de reintentos ni restricciones**. El reintento es el de WorkManager por defecto (exponencial desde
+    30 s, como mucho 5 h) y no hay tope: `FULL` es el dueño de la primera pasada, así que termina, se pausa o sigue
+    encolado, nunca acaba en `Result.failure()` (un escáner que siempre falla queda en unas cinco vueltas al día).
+    Ninguna restricción de batería, ni en el periódico ni en `FULL`: el periódico es el único detector con el filtro
+    apagado, y quitarlo con poca batería pararía la detección justo cuando el usuario no lo puede notar; `FULL` se ve
+    y se puede pausar.
+  - **«Pausar», «Reanudar» y «Analizar ahora»**: sus únicas entradas son `AppGraph.pauseAppScan()` y
+    `AppGraph.resumeAppScan()` (la pestaña Apps, tarea 13; nunca el planificador). «Pausar» escribe
+    `firstScanPausedMs` (la hora de la pausa) **y después** cancela `apps-full`; lo que la pasada guardó se queda. Solo
+    se escribe mientras `initialScanDoneMs` es nulo (pausado ⇒ primer análisis no hecho); después del primer análisis
+    «Pausar» solo cancela el `FULL` en marcha y no guarda nada (una pausa que bloqueara la reconciliación diaria para
+    siempre sería una pérdida de seguridad). La pausa sobrevive a cerrar la app y a reiniciar, y **no caduca**: nada
+    reanuda la pasada solo. Termina con «Reanudar» o «Analizar ahora» (se borra el campo **y después** se encola
+    `FULL`; si no se puede borrar, no se encola y el resultado es `false`) o apagando el módulo. Un `FULL` que
+    encuentra la pausa no hace nada y termina bien (respaldo contra cualquier encolado que se cruce con la pausa).
+    «Reanudar» sustituye (`REPLACE`) un `FULL` que no está corriendo, por ejemplo uno que espera su reintento (con
+    `KEEP` podría no hacer nada durante horas); uno que está corriendo se queda. **Las apps nuevas se siguen
+    analizando**: con el módulo encendido cada `PackageEvent` va a `scanPackages(listOf(nombre))`, en la ventana,
+    con la pausa y después; la pausa para la pasada pendiente, nunca el aviso de una instalación. Límites: mientras
+    corre la pasada `FULL`, el evento espera a la cola hasta que acaba; sin filtro no hay receptor y la app la
+    encuentra el periódico (como mucho 15 min) o abrir la app.
+
   - **Primer plano**: solo `FULL`, con `setForeground` (notificación 3, canal «Análisis de apps» de importancia baja,
     sin nombres de apps). El servicio es el `SystemForegroundService` de WorkManager, fusionado en el manifiesto con
     `foregroundServiceType="specialUse"` y `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` «On-device scan of installed apps
@@ -824,7 +866,14 @@ cubren las pruebas JVM de `FilterRunner`.
     y no describe un análisis local; `specialUse` ya está declarado (`FOREGROUND_SERVICE_SPECIAL_USE`, por el filtro)
     y no tiene requisitos previos. Si Android niega el primer plano (`ForegroundServiceStartNotAllowedException` u
     otra excepción), se registra y el análisis sigue en segundo plano; si WorkManager lo corta, la siguiente vuelta
-    salta lo hecho. El progreso de la cola se publica con `setProgress` (`done`, `total`).
+    salta lo hecho. El progreso de la cola se publica con `setProgress` (`done`, `total`) y, en primer plano, en la
+    notificación: se vuelve a llamar a `setForeground` (mismo id y tipo) con «Revisando las apps instaladas: N de M» y
+    una barra (`setProgress`), o la barra indeterminada y «Revisando las apps instaladas…» si no hay total; categoría
+    de progreso y `setOnlyAlertOnce`. Como mucho una actualización por segundo, y gana el último valor. **Nunca el
+    nombre ni la etiqueta de una app** (`ScanProgress.current` no se usa): la pantalla de bloqueo puede mostrarla
+    entera. Si el primer `setForeground` se negó, no se intenta ninguna actualización; si una actualización falla, una
+    línea de registro y ninguna más en esa vuelta; el análisis sigue en los dos casos. Sin botón de acción: «Pausar»
+    está en la app (una acción en la notificación necesita su propio receptor; se decide en la tarea 13).
   - **Receptor de paquetes (`PackageChangeReceiver`)**: lo registra `EgtKorinVpnService` (tras
     `startListsMaintenance()`, que ya entrega `packageEvents` a la cola) con `RECEIVER_NOT_EXPORTED` en API 33+
     (`ContextCompat.registerReceiver`; son difusiones protegidas del sistema) y lo quita en `onDestroy`. `onReceive`

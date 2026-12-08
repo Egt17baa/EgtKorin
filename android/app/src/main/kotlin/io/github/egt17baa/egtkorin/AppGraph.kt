@@ -54,6 +54,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.egt17baa.egtkorin.apps.pauseAppScan as persistPauseAndCancel
+import io.github.egt17baa.egtkorin.apps.resumeAppScan as clearPauseAndStart
 
 /**
  * Manual dependency injection (spec v1 §8.6, no Hilt). The app builds exactly one, in
@@ -213,10 +215,29 @@ class AppGraph(
             followAppScanSetting(
                 settings.stored,
                 scanCursor,
-                enable = { done -> AppScanScheduler.enable(appContext, done) },
+                enable = { firstScan -> AppScanScheduler.enable(appContext, firstScan) },
                 disable = { AppScanScheduler.disable(appContext) },
             )
         }
+    }
+
+    /**
+     * «Pausar» (the Apps tab, Task 13): the only entry point. While the first scan is not done the pause is
+     * persisted and holds across app and device restarts; then the `FULL` work is cancelled. False = not persisted
+     * (shown).
+     */
+    suspend fun pauseAppScan(): Boolean =
+        persistPauseAndCancel(scanCursor, System::currentTimeMillis) {
+            AppScanScheduler.cancelFull(appContext)
+        }
+
+    /**
+     * «Reanudar» and «Analizar ahora» (the Apps tab, Task 13): the only entry point. The pause is cleared, then a
+     * `FULL` run starts (a running one is kept). False = not started (shown).
+     */
+    suspend fun resumeAppScan(): Boolean {
+        val start: suspend () -> Unit = { AppScanScheduler.startFull(appContext) }
+        return clearPauseAndStart(scanCursor, start)
     }
 
     /** A new list generation: match the stored app hashes again in the background (reconcile catches a missed one). */

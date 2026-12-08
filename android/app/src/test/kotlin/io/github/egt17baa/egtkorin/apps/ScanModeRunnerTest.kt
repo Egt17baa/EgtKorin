@@ -174,7 +174,7 @@ class ScanModeRunnerTest {
     @Test
     fun missing_sequence_triggers_full_reconcile() =
         runTest {
-            cursor.state.value = ScanCursor(bootCount = 5, lastFullReconcileMs = now)
+            cursor.state.value = ScanCursor(bootCount = 5, initialScanDoneMs = 1, lastFullReconcileMs = now)
 
             assertTrue(runner.run(ScanMode.CHANGES))
 
@@ -197,7 +197,7 @@ class ScanModeRunnerTest {
     @Test
     fun reconcile_anchor_is_read_before_the_reconcile() =
         runTest {
-            cursor.state.value = ScanCursor(sequence = 7, bootCount = 4)
+            cursor.state.value = ScanCursor(sequence = 7, bootCount = 4, initialScanDoneMs = 1)
             val late = ChangedPackages(99, listOf("late"))
             apps.changed = { if ("reconcile" in calls) late else ChangedPackages(3, emptyList()) }
 
@@ -210,7 +210,8 @@ class ScanModeRunnerTest {
     @Test
     fun failed_anchor_read_leaves_no_sequence() =
         runTest {
-            cursor.state.value = ScanCursor(sequence = 7, bootCount = 4, lastFullReconcileMs = now)
+            cursor.state.value =
+                ScanCursor(sequence = 7, bootCount = 4, initialScanDoneMs = 1, lastFullReconcileMs = now)
             apps.changed = { throw IllegalStateException("package manager died") }
 
             assertTrue(runner.run(ScanMode.CHANGES))
@@ -371,6 +372,118 @@ class ScanModeRunnerTest {
             assertEquals(listOf(setOf("admin")), queue.rescored)
         }
 
+    // ---- CHANGES and RECONCILE before the first scan (director decisions 4, Task 11 fix round 1) ----
+
+    /** The first scan not done yet, the cursor readable: "the window". */
+    private fun firstScanPending(
+        sequence: Int? = null,
+        bootCount: Int? = null,
+    ) {
+        cursor.state.value = ScanCursor(sequence = sequence, bootCount = bootCount)
+    }
+
+    @Test
+    fun changes_before_first_scan_never_reconciles() =
+        runTest {
+            firstScanPending()
+            apps.changed = { ChangedPackages(4, listOf("x")) }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(0)", "write"), calls)
+            assertEquals(4 to 5, cursor.state.value.sequence to cursor.state.value.bootCount)
+            assertTrue("what is not scanned yet belongs to the first pass", queue.scanned.isEmpty())
+            assertNull(cursor.state.value.lastFullReconcileMs)
+            assertEquals("one update", 1, cursor.writes.size)
+        }
+
+    @Test
+    fun changes_before_first_scan_scans_changed_packages() =
+        runTest {
+            firstScanPending(sequence = 7, bootCount = 5)
+            apps.changed = { ChangedPackages(9, listOf("a", "b")) }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(7)", "scan", "write"), calls)
+            assertEquals(listOf(listOf("a", "b") to false), queue.scanned)
+            assertEquals(9, cursor.state.value.sequence)
+
+            calls.clear()
+            apps.changed = { null }
+            assertTrue(runner.run(ScanMode.CHANGES))
+            assertEquals("null: nothing changed", listOf("changedSince(9)"), calls)
+        }
+
+    @Test
+    fun changes_before_first_scan_ignores_the_daily_rule() =
+        runTest {
+            cursor.state.value = ScanCursor(sequence = 7, bootCount = 5, lastFullReconcileMs = now - 2 * DAY)
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(7)"), calls)
+        }
+
+    @Test
+    fun failed_changes_read_before_first_scan_does_not_reconcile() =
+        runTest {
+            firstScanPending(sequence = 7, bootCount = 5)
+            apps.changed = { throw SecurityException("no access") }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(7)"), calls)
+            assertEquals("the sequence of this boot stays", 7, cursor.state.value.sequence)
+            assertTrue(cursor.writes.isEmpty())
+        }
+
+    @Test
+    fun reconcile_before_first_scan_acts_as_changes() =
+        runTest {
+            firstScanPending(sequence = 7, bootCount = 5)
+            apps.changed = { ChangedPackages(9, listOf("a")) }
+
+            assertTrue(runner.run(ScanMode.RECONCILE))
+            assertEquals(listOf("changedSince(7)", "scan", "write"), calls)
+            assertEquals(9, cursor.state.value.sequence)
+
+            calls.clear()
+            apps.boot = 6
+            apps.changed = { ChangedPackages(2, listOf("z")) }
+            assertTrue(runner.run(ScanMode.RECONCILE))
+            assertEquals(listOf("changedSince(0)", "write"), calls)
+            assertEquals(2 to 6, cursor.state.value.sequence to cursor.state.value.bootCount)
+            assertEquals(listOf(listOf("a") to false), queue.scanned)
+        }
+
+    @Test
+    fun changes_before_first_scan_still_rescores_active_capabilities() =
+        runTest {
+            apps.caps = ActiveCapabilities(setOf("a11y"), emptySet(), setOf("listener"))
+
+            firstScanPending()
+            assertTrue(runner.run(ScanMode.CHANGES))
+            firstScanPending(sequence = 7, bootCount = 5)
+            apps.changed = { throw SecurityException("no access") }
+            assertTrue(runner.run(ScanMode.CHANGES))
+            assertTrue(runner.run(ScanMode.RECONCILE))
+
+            assertEquals(List(3) { setOf("a11y", "listener") }, queue.rescored)
+            assertFalse("reconcile" in calls)
+        }
+
+    @Test
+    fun unreadable_cursor_is_not_the_window() =
+        runTest {
+            firstScanPending(sequence = 7, bootCount = 5)
+            cursor.readFailure = IOException("unreadable cursor")
+
+            assertTrue(runner.run(ScanMode.RECONCILE))
+
+            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
+        }
+
     // ---- RECONCILE ----
 
     @Test
@@ -397,7 +510,7 @@ class ScanModeRunnerTest {
 
             assertTrue(runner.run(ScanMode.FULL))
 
-            assertEquals("reconcile", calls.first())
+            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
             assertTrue(queue.scanned.isEmpty())
         }
 
@@ -422,6 +535,63 @@ class ScanModeRunnerTest {
 
             assertNull(cursor.state.value.initialScanDoneMs)
             assertTrue(cursor.writes.isEmpty())
+            assertNull("no anchor without the proof", cursor.state.value.sequence)
+        }
+
+    @Test
+    fun full_run_does_nothing_while_paused() =
+        runTest {
+            cursor.state.value = ScanCursor(sequence = 3, bootCount = 4, firstScanPausedMs = now - 1)
+            val before = cursor.state.value
+
+            assertTrue(runner.run(ScanMode.FULL))
+
+            assertTrue("neither the queue nor Android is called", calls.isEmpty())
+            assertEquals(before, cursor.state.value)
+        }
+
+    @Test
+    fun full_run_anchors_before_the_reconcile_and_clears_the_pause_state() =
+        runTest {
+            cursor.state.value = ScanCursor(sequence = 77, bootCount = 4)
+            val late = ChangedPackages(99, listOf("late"))
+            apps.changed = { if ("reconcile" in calls) late else ChangedPackages(3, emptyList()) }
+
+            assertTrue(runner.run(ScanMode.FULL))
+
+            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
+            val written = ScanCursor(sequence = 3, bootCount = 5, initialScanDoneMs = now, lastFullReconcileMs = now)
+            assertEquals(written, cursor.state.value)
+            assertEquals("one write", 1, cursor.writes.size)
+
+            // After the first scan too: the anchor is the one read before the reconcile, and the done time stays.
+            calls.clear()
+            val first = now
+            now += DAY
+            apps.boot = 6
+            apps.changed = { ChangedPackages(if ("reconcile" in calls) 120 else 110, emptyList()) }
+            assertTrue(runner.run(ScanMode.FULL))
+            assertEquals(ScanCursor(110, 6, first, now), cursor.state.value)
+        }
+
+    @Test
+    fun full_run_that_fails_writes_nothing() =
+        runTest {
+            cursor.state.value = ScanCursor(sequence = 3, bootCount = 4)
+            val before = cursor.state.value
+            queue.failure = IllegalStateException("room failed")
+
+            assertFalse(runner.run(ScanMode.FULL))
+            queue.failure = CancellationException("paused")
+            try {
+                runner.run(ScanMode.FULL)
+                fail("cancellation must propagate")
+            } catch (_: CancellationException) {
+                // expected
+            }
+
+            assertTrue(cursor.writes.isEmpty())
+            assertEquals(before, cursor.state.value)
         }
 
     // ---- failures ----

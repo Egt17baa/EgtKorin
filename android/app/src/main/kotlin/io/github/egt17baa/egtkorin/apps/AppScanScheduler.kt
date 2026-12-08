@@ -6,19 +6,41 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
-/** Schedules [AppScanWorker] (spec Plan 5a §11 bis). Only the `AppGraph` observer calls [enable] and [disable]. */
+/** Where the first full scan stands, read from the scan cursor ([firstScanOf]). */
+enum class FirstScan {
+    /** [ScanCursor.initialScanDoneMs] is set. */
+    DONE,
+
+    /** Not done and not paused (also when the cursor cannot be read): `FULL` goes on by itself. */
+    PENDING,
+
+    /** Not done, and the user paused it ([ScanCursor.firstScanPausedMs]): nothing resumes it by itself. */
+    PAUSED,
+}
+
+/**
+ * Schedules [AppScanWorker] (spec Plan 5a §11 bis). Only the `AppGraph` observer calls [enable] and [disable];
+ * «Pausar», «Reanudar» and «Analizar ahora» go through `AppGraph.pauseAppScan()` and `AppGraph.resumeAppScan()` only.
+ *
+ * No constraint on any work (director decisions 4, M4): the periodic run is the only detector with the filter off.
+ * The backoff is WorkManager's default (exponential from 30 s, at most 5 h) and there is no retry cap: `FULL` owns the
+ * first pass, so it must finish, be paused or stay enqueued, never end in `Result.failure()`.
+ */
 object AppScanScheduler {
     const val PERIODIC_WORK = "apps-periodic"
     const val FULL_WORK = "apps-full"
@@ -27,12 +49,13 @@ object AppScanScheduler {
 
     /**
      * The module is on: the periodic `CHANGES` run every 15 minutes ([ExistingPeriodicWorkPolicy.UPDATE], which keeps
-     * its schedule), and one full pass now: the first `FULL` until [initialScanDone], a `RECONCILE` after it (apps
-     * that changed while the module was off are found at once).
+     * its schedule), then by [firstScan]: [FirstScan.DONE] a `RECONCILE` now, replacing one already enqueued (apps that
+     * changed while the module was off are found at once); [FirstScan.PENDING] the `FULL` run, one already enqueued or
+     * running kept; [FirstScan.PAUSED] no one-time work.
      */
     fun enable(
         context: Context,
-        initialScanDone: Boolean,
+        firstScan: FirstScan,
     ) {
         val periodic =
             PeriodicWorkRequestBuilder<AppScanWorker>(PERIOD_MINUTES, TimeUnit.MINUTES)
@@ -41,7 +64,11 @@ object AppScanScheduler {
         WorkManager
             .getInstance(context)
             .enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.UPDATE, periodic)
-        if (initialScanDone) reconcileSoon(context) else scanNow(context)
+        when (firstScan) {
+            FirstScan.DONE -> enqueue(context, RECONCILE_WORK, ScanMode.RECONCILE, ExistingWorkPolicy.REPLACE)
+            FirstScan.PENDING -> enqueue(context, FULL_WORK, ScanMode.FULL, ExistingWorkPolicy.KEEP)
+            FirstScan.PAUSED -> safeLog("app scan: first scan paused, no FULL run enqueued")
+        }
     }
 
     /** The module is off: no app scan work of any kind. A run in progress is cancelled (between apps). */
@@ -50,28 +77,35 @@ object AppScanScheduler {
         listOf(PERIODIC_WORK, FULL_WORK, RECONCILE_WORK).forEach(work::cancelUniqueWork)
     }
 
-    /** «Analizar ahora» and «Reanudar»: a `FULL` run in the foreground; one already pending or running is kept. */
-    fun scanNow(context: Context) {
-        enqueue(context, FULL_WORK, ScanMode.FULL)
+    /**
+     * The user's `FULL` run («Reanudar», «Analizar ahora»; through [resumeAppScan] only): a RUNNING one is kept, any
+     * other (one waiting for its retry, too) is replaced, so it starts now. The state is read off the main thread.
+     */
+    suspend fun startFull(context: Context) {
+        val work = WorkManager.getInstance(context)
+        val runs = withContext(Dispatchers.IO) { work.getWorkInfosForUniqueWorkFlow(FULL_WORK).first() }
+        if (runs.any { it.state == WorkInfo.State.RUNNING }) return
+        enqueue(context, FULL_WORK, ScanMode.FULL, ExistingWorkPolicy.REPLACE)
     }
 
-    /** «Pausar»: cancels the `FULL` run; what it saved stays, and [scanNow] goes on from there. */
-    fun pause(context: Context) {
+    /** Cancels the `FULL` run (through [pauseAppScan] only); what it saved stays, and the next run goes on from it. */
+    fun cancelFull(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(FULL_WORK)
     }
 
     /** A `RECONCILE` run soon (on app open); one already pending or running is kept. */
     fun reconcileSoon(context: Context) {
-        enqueue(context, RECONCILE_WORK, ScanMode.RECONCILE)
+        enqueue(context, RECONCILE_WORK, ScanMode.RECONCILE, ExistingWorkPolicy.KEEP)
     }
 
     private fun enqueue(
         context: Context,
         name: String,
         mode: ScanMode,
+        policy: ExistingWorkPolicy,
     ) {
         val request = OneTimeWorkRequestBuilder<AppScanWorker>().setInputData(input(mode)).build()
-        WorkManager.getInstance(context).enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(name, policy, request)
     }
 
     private fun input(mode: ScanMode) = workDataOf(AppScanWorker.KEY_MODE to mode.name)
@@ -79,14 +113,16 @@ object AppScanScheduler {
 
 /**
  * Follows `Settings.appScanEnabled` (the stored value: a read error is retried, never taken as "off"): [enable] with
- * whether the first full scan is done, read from [cursor] (unreadable = not done), or [disable]. Each call is
- * contained; only cancellation ends the collection.
+ * where the first scan stands ([firstScanOf]), or [disable] and then the pause cleared (switching the module on again
+ * starts the first pass). Each call is contained. A failure of the settings flow other than the stored value's own
+ * retried read is logged and **ends** the observer until the next process start (Task 15 decides a retry): persisted
+ * work keeps running, and the queue returns 0 with the module off.
  */
 @Suppress("TooGenericExceptionCaught") // A collector contains its exceptions (global constraints).
 suspend fun followAppScanSetting(
     settings: Flow<Settings>,
     cursor: ScanCursorStore,
-    enable: (initialScanDone: Boolean) -> Unit,
+    enable: (FirstScan) -> Unit,
     disable: () -> Unit,
 ) {
     settings
@@ -95,22 +131,91 @@ suspend fun followAppScanSetting(
         .catch { safeLog("app scan: settings unreadable, scheduling left as it is", it) }
         .collect { on ->
             try {
-                if (on) enable(initialScanDone(cursor)) else disable()
+                if (on) enable(firstScanOf(cursor)) else disable()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 safeLog("app scan: scheduling failed", e)
             }
+            if (!on) clearPause(cursor)
         }
 }
 
-@Suppress("TooGenericExceptionCaught") // An unreadable cursor (IOException) counts as "not done": a FULL run.
-private suspend fun initialScanDone(cursor: ScanCursorStore): Boolean =
+/**
+ * «Pausar» (through `AppGraph.pauseAppScan()` only): while the first scan is not done, the time of the pause is written
+ * ([ScanCursor.firstScanPausedMs]), **then** the `FULL` work is cancelled ([cancelFull]). After the first scan nothing
+ * is written: a pause that blocked the daily reconcile for ever would be a safety loss. False = the pause was not
+ * written or the work not cancelled (logged); the work is cancelled all the same.
+ */
+@Suppress("TooGenericExceptionCaught") // A pause that fails is reported to the caller, never a crash.
+suspend fun pauseAppScan(
+    cursor: ScanCursorStore,
+    clock: () -> Long,
+    cancelFull: () -> Unit,
+): Boolean {
+    var done = true
     try {
-        cursor.cursor.first().initialScanDoneMs != null
+        cursor.update { if (it.initialScanDoneMs == null) it.copy(firstScanPausedMs = clock()) else it }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        safeLog("app scan: pause not written", e)
+        done = false
+    }
+    try {
+        cancelFull()
+    } catch (e: Exception) {
+        safeLog("app scan: FULL work not cancelled", e)
+        done = false
+    }
+    return done
+}
+
+/**
+ * «Reanudar» and «Analizar ahora» (through `AppGraph.resumeAppScan()` only): the pause is cleared, **then** the `FULL`
+ * run is started ([startFull]). A pause that cannot be cleared starts nothing (the run would skip itself). False = not
+ * started (logged).
+ */
+@Suppress("TooGenericExceptionCaught") // A resume that fails is reported to the caller, never a crash.
+suspend fun resumeAppScan(
+    cursor: ScanCursorStore,
+    startFull: suspend () -> Unit,
+): Boolean =
+    try {
+        cursor.update { it.copy(firstScanPausedMs = null) }
+        startFull()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        safeLog("app scan: FULL run not started", e)
+        false
+    }
+
+/** Where the first scan stands; an unreadable cursor (IOException) is [FirstScan.PENDING]: a `FULL` run. */
+@Suppress("TooGenericExceptionCaught") // An unreadable cursor must not stop the scheduling.
+private suspend fun firstScanOf(cursor: ScanCursorStore): FirstScan =
+    try {
+        val stored = cursor.cursor.first()
+        when {
+            stored.initialScanDoneMs != null -> FirstScan.DONE
+            stored.firstScanPausedMs != null -> FirstScan.PAUSED
+            else -> FirstScan.PENDING
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         safeLog("app scan: scan cursor unreadable", e)
-        false
+        FirstScan.PENDING
     }
+
+@Suppress("TooGenericExceptionCaught") // The module is off: a pause that stays only delays the next first pass.
+private suspend fun clearPause(cursor: ScanCursorStore) {
+    try {
+        cursor.update { if (it.firstScanPausedMs != null) it.copy(firstScanPausedMs = null) else it }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        safeLog("app scan: pause not cleared", e)
+    }
+}

@@ -359,7 +359,7 @@ class InstalledAppsTest {
     }
 
     @Test
-    fun changed_since_null_means_full_reconcile() {
+    fun changed_since_null_means_nothing_changed() {
         pm.addChangedPackage(0, "com.example.new") // Robolectric: changed at exactly that sequence
         pm.addChangedPackage(0, context.packageName)
         val installed = apps()

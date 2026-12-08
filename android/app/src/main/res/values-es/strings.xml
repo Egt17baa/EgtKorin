@@ -157,4 +157,5 @@
     <!-- Análisis de apps en segundo plano (Plan 5a, tarea 11): la notificación del primer análisis completo. -->
     <string name="apps_scan_channel">Análisis de apps</string>
     <string name="apps_scan_running">Revisando las apps instaladas…</string>
+    <string name="apps_scan_progress">Revisando las apps instaladas: %1$d de %2$d</string>
 </resources>

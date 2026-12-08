@@ -19,12 +19,16 @@ import java.io.File
 /**
  * Where the installed-app scan stopped. [sequence] and [bootCount] are the `getChangedPackages` sequence number
  * and the boot count it was valid for (a reboot invalidates it); null = no incremental scan possible.
+ * [firstScanPausedMs]: when the user paused the first full scan («Pausar»); written only while [initialScanDoneMs] is
+ * null, so a pause means the first scan is not done. It has no expiry: only «Reanudar», «Analizar ahora» or the module
+ * switched off clear it.
  */
 data class ScanCursor(
     val sequence: Int? = null,
     val bootCount: Int? = null,
     val initialScanDoneMs: Long? = null,
     val lastFullReconcileMs: Long? = null,
+    val firstScanPausedMs: Long? = null,
 )
 
 interface ScanCursorStore {
@@ -60,6 +64,7 @@ class DataStoreScanCursorStore(
         val BOOT_COUNT = intPreferencesKey("boot_count")
         val INITIAL_SCAN_DONE_MS = longPreferencesKey("initial_scan_done_ms")
         val LAST_FULL_RECONCILE_MS = longPreferencesKey("last_full_reconcile_ms")
+        val FIRST_SCAN_PAUSED_MS = longPreferencesKey("first_scan_paused_ms")
 
         fun read(prefs: Preferences) =
             ScanCursor(
@@ -67,6 +72,7 @@ class DataStoreScanCursorStore(
                 bootCount = prefs[BOOT_COUNT],
                 initialScanDoneMs = prefs[INITIAL_SCAN_DONE_MS],
                 lastFullReconcileMs = prefs[LAST_FULL_RECONCILE_MS],
+                firstScanPausedMs = prefs[FIRST_SCAN_PAUSED_MS],
             )
 
         fun write(
@@ -77,6 +83,7 @@ class DataStoreScanCursorStore(
             prefs.put(BOOT_COUNT, c.bootCount)
             prefs.put(INITIAL_SCAN_DONE_MS, c.initialScanDoneMs)
             prefs.put(LAST_FULL_RECONCILE_MS, c.lastFullReconcileMs)
+            prefs.put(FIRST_SCAN_PAUSED_MS, c.firstScanPausedMs)
         }
 
         fun <T> MutablePreferences.put(

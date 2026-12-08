@@ -1032,6 +1032,25 @@ class AppScannerTest {
         }
 
     @Test
+    fun package_event_is_scanned_while_paused() =
+        runTest {
+            // A pause stops the first pass's backlog, never the alert for a new install (fix round 1, ruling 4).
+            cursor.state.value = ScanCursor(sequence = 3, firstScanPausedMs = now)
+            apps.install(appFacts("new"))
+            val s = scanner(this)
+            val flow = MutableSharedFlow<PackageEvent>(extraBufferCapacity = 4)
+            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }, s) }
+            runCurrent()
+            flow.emit(PackageEvent.Changed("new"))
+            flow.emit(PackageEvent.Changed("stop"))
+            collector.join()
+
+            assertEquals(listOf(listOf("/data/app/new/base.apk") to true), engine.scans)
+            assertNotNull(results.rows["new"])
+            assertEquals(now, cursor.state.value.firstScanPausedMs)
+        }
+
+    @Test
     fun package_event_failure_is_contained() =
         runTest {
             apps.install(appFacts("b"))

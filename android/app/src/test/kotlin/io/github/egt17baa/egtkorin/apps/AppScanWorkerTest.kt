@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.app.Application
+import android.app.Notification
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Looper
@@ -18,13 +19,18 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -36,30 +42,54 @@ import org.robolectric.annotation.Config
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What the workers of these tests do. WorkManager is initialised once per test JVM (its instance is static), so its
  * worker factory reads this object, which every test resets.
  */
 private object Doubles {
+    /** What the progress names as the app being scanned: it must never reach the notification. */
+    const val SECRET_APP = "com.example.secretbank"
+
     val modes: MutableList<ScanMode> = Collections.synchronizedList(mutableListOf())
     val foregrounds: MutableList<ForegroundInfo> = Collections.synchronizedList(mutableListOf())
     val cancelled: MutableList<ScanMode> = Collections.synchronizedList(mutableListOf())
+    val foregroundCalls = AtomicInteger()
+    val progress = MutableStateFlow(ScanProgress.IDLE)
 
     @Volatile var finished = true
 
+    /** Thrown by every foreground call from the [failFrom]th (1-based) on. */
     @Volatile var foregroundError: Exception? = null
+
+    @Volatile var failFrom = 1
 
     /** When set, every run waits for it (so a test can pause or disable work while it runs). */
     @Volatile var gate: CompletableDeferred<Unit>? = null
+
+    /** Progress the run publishes, one value every [STEP_MS], after the gate. */
+    @Volatile var steps: List<ScanProgress> = emptyList()
+
+    /** The run then waits (at most [WAIT_MS]) until this many foreground calls were made. */
+    @Volatile var awaitForegroundCalls = 0
+
+    const val STEP_MS = 20L
+    const val WAIT_MS = 5_000L
 
     fun reset() {
         modes.clear()
         foregrounds.clear()
         cancelled.clear()
+        foregroundCalls.set(0)
+        progress.value = ScanProgress(running = true, done = 1, total = 2, current = SECRET_APP)
         finished = true
         foregroundError = null
+        failFrom = 1
+        gate?.complete(Unit)
         gate = null
+        steps = emptyList()
+        awaitForegroundCalls = 0
     }
 
     fun run(): AppScanRun =
@@ -72,13 +102,20 @@ private object Doubles {
                     cancelled += mode
                     throw e
                 }
+                for (step in steps) {
+                    progress.value = step
+                    delay(STEP_MS)
+                }
+                withTimeoutOrNull(WAIT_MS) { while (foregroundCalls.get() < awaitForegroundCalls) delay(1) }
                 finished
             },
-            progress = MutableStateFlow(ScanProgress(running = true, done = 1, total = 2, current = "a")),
+            progress = progress,
             foreground = { info ->
-                foregroundError?.let { throw it }
+                val call = foregroundCalls.incrementAndGet()
+                foregroundError?.let { if (call >= failFrom) throw it }
                 foregrounds += info
             },
+            notificationIntervalMs = 0,
         )
 }
 
@@ -139,18 +176,31 @@ class AppScanWorkerTest {
 
     private fun retried(info: WorkInfo) = info.state == WorkInfo.State.ENQUEUED && info.runAttemptCount >= 1
 
+    private fun startFull() = runBlocking { AppScanScheduler.startFull(context) }
+
+    private fun latest(name: String): WorkInfo? = work.getWorkInfosForUniqueWork(name).get().lastOrNull()
+
+    private fun releaseGate() {
+        val gate = Doubles.gate
+        Doubles.gate = null
+        gate?.complete(Unit)
+    }
+
     @Test
     fun full_work_runs_in_the_foreground_and_succeeds() {
-        AppScanScheduler.scanNow(context)
+        startFull()
 
         val info = awaitWork(AppScanScheduler.FULL_WORK, ::finished)
 
         assertEquals(WorkInfo.State.SUCCEEDED, info.state)
         assertEquals(listOf(ScanMode.FULL), Doubles.modes)
-        val foreground = Doubles.foregrounds.single()
-        assertEquals(AppScanWorker.NOTIFICATION_ID, foreground.notificationId)
-        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, foreground.foregroundServiceType)
-        assertEquals(AppScanWorker.CHANNEL, foreground.notification.channelId)
+        // The first call enters the foreground; any later one is a progress update of the same notification (M2).
+        assertTrue(Doubles.foregrounds.isNotEmpty())
+        for (foreground in Doubles.foregrounds) {
+            assertEquals(AppScanWorker.NOTIFICATION_ID, foreground.notificationId)
+            assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, foreground.foregroundServiceType)
+            assertEquals(AppScanWorker.CHANNEL, foreground.notification.channelId)
+        }
     }
 
     @Test
@@ -158,7 +208,7 @@ class AppScanWorkerTest {
         Doubles.foregroundError = IllegalStateException("ForegroundServiceStartNotAllowedException")
         Doubles.finished = false // cut short: WorkManager runs it again later
 
-        AppScanScheduler.scanNow(context)
+        startFull()
 
         val info = awaitWork(AppScanScheduler.FULL_WORK, ::retried)
         assertEquals(listOf(ScanMode.FULL), Doubles.modes)
@@ -171,7 +221,7 @@ class AppScanWorkerTest {
         AppScanScheduler.reconcileSoon(context)
         assertEquals(WorkInfo.State.SUCCEEDED, awaitWork(AppScanScheduler.RECONCILE_WORK, ::finished).state)
 
-        AppScanScheduler.enable(context, initialScanDone = true)
+        AppScanScheduler.enable(context, FirstScan.DONE)
         awaitWork(AppScanScheduler.PERIODIC_WORK) { it.runAttemptCount == 0 && ScanMode.CHANGES in Doubles.modes }
 
         assertTrue(Doubles.foregrounds.isEmpty())
@@ -180,7 +230,7 @@ class AppScanWorkerTest {
 
     @Test
     fun enable_runs_full_until_the_initial_scan_is_done() {
-        AppScanScheduler.enable(context, initialScanDone = false)
+        AppScanScheduler.enable(context, FirstScan.PENDING)
 
         awaitWork(AppScanScheduler.FULL_WORK, ::finished)
         assertTrue(ScanMode.FULL in Doubles.modes)
@@ -190,26 +240,166 @@ class AppScanWorkerTest {
     }
 
     @Test
-    fun pause_cancels_full_work_and_resume_requeues() {
+    fun pause_holds_across_enable() {
+        val cursor = MemoryCursor()
         Doubles.gate = CompletableDeferred()
-        AppScanScheduler.scanNow(context)
+        startFull()
         awaitWork(AppScanScheduler.FULL_WORK) { it.state == WorkInfo.State.RUNNING && ScanMode.FULL in Doubles.modes }
 
-        AppScanScheduler.pause(context)
+        assertTrue(runBlocking { pauseAppScan(cursor, { 7L }) { AppScanScheduler.cancelFull(context) } })
 
-        assertEquals(WorkInfo.State.CANCELLED, awaitWork(AppScanScheduler.FULL_WORK, ::finished).state)
+        val paused = awaitWork(AppScanScheduler.FULL_WORK, ::finished)
+        assertEquals(WorkInfo.State.CANCELLED, paused.state)
         awaitCondition { ScanMode.FULL in Doubles.cancelled }
+        assertEquals(7L, cursor.state.value.firstScanPausedMs)
 
-        Doubles.gate = null
-        AppScanScheduler.scanNow(context) // «Reanudar»
+        // A process start with the module on: the observer reads PAUSED (app_scan_setting_drives_scheduler).
+        AppScanScheduler.enable(context, FirstScan.PAUSED)
+        assertEquals(paused.id, latest(AppScanScheduler.FULL_WORK)?.id)
+        assertTrue(latest(AppScanScheduler.PERIODIC_WORK) != null)
+        assertEquals(1, Doubles.modes.count { it == ScanMode.FULL })
+
+        releaseGate()
+        assertTrue(runBlocking { resumeAppScan(cursor) { AppScanScheduler.startFull(context) } }) // «Reanudar»
         assertEquals(WorkInfo.State.SUCCEEDED, awaitWork(AppScanScheduler.FULL_WORK, ::finished).state)
+        assertNull(cursor.state.value.firstScanPausedMs)
+        assertEquals(2, Doubles.modes.count { it == ScanMode.FULL })
+    }
+
+    @Test
+    fun resume_replaces_a_full_run_waiting_to_retry() {
+        Doubles.finished = false
+        startFull()
+        val waiting = awaitWork(AppScanScheduler.FULL_WORK, ::retried) // backoff: 30 s at least
+
+        Doubles.finished = true
+        startFull() // «Reanudar»
+
+        val info = awaitWork(AppScanScheduler.FULL_WORK, ::finished)
+        assertEquals(WorkInfo.State.SUCCEEDED, info.state)
+        assertTrue("a new run, not the one waiting", info.id != waiting.id)
         assertEquals(listOf(ScanMode.FULL, ScanMode.FULL), Doubles.modes)
+    }
+
+    @Test
+    fun resume_keeps_a_running_full_run() {
+        Doubles.gate = CompletableDeferred()
+        startFull()
+        val running =
+            awaitWork(AppScanScheduler.FULL_WORK) {
+                it.state == WorkInfo.State.RUNNING && ScanMode.FULL in Doubles.modes
+            }
+
+        startFull() // «Analizar ahora» while it runs
+
+        assertEquals(running.id, latest(AppScanScheduler.FULL_WORK)?.id)
+        assertEquals(WorkInfo.State.RUNNING, latest(AppScanScheduler.FULL_WORK)?.state)
+        releaseGate()
+        val info = awaitWork(AppScanScheduler.FULL_WORK, ::finished)
+        assertEquals(running.id, info.id)
+        assertEquals(WorkInfo.State.SUCCEEDED, info.state)
+        assertEquals(listOf(ScanMode.FULL), Doubles.modes)
+    }
+
+    @Test
+    fun enable_replaces_a_reconcile_already_enqueued() {
+        Doubles.gate = CompletableDeferred()
+        AppScanScheduler.reconcileSoon(context)
+        val first = awaitWork(AppScanScheduler.RECONCILE_WORK) { it.state == WorkInfo.State.RUNNING }
+
+        AppScanScheduler.enable(context, FirstScan.DONE)
+
+        awaitCondition { ScanMode.RECONCILE in Doubles.cancelled }
+        // REPLACE cancels the run and drops its record.
+        val replaced = work.getWorkInfoById(first.id).get()
+        assertTrue("$replaced", replaced == null || replaced.state == WorkInfo.State.CANCELLED)
+        releaseGate()
+        val info = awaitWork(AppScanScheduler.RECONCILE_WORK, ::finished)
+        assertTrue(info.id != first.id)
+        assertEquals(WorkInfo.State.SUCCEEDED, info.state)
+    }
+
+    // ---- the FULL run's notification (M2) ----
+
+    @Test
+    fun full_work_shows_progress_in_its_notification() {
+        Doubles.steps = listOf(ScanProgress(running = true, done = 3, total = 4, current = Doubles.SECRET_APP))
+        Doubles.awaitForegroundCalls = 2
+        startFull()
+
+        assertEquals(WorkInfo.State.SUCCEEDED, awaitWork(AppScanScheduler.FULL_WORK, ::finished).state)
+
+        val first = Doubles.foregrounds.first().notification
+        assertTrue(first.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        assertEquals("Checking the installed apps…", first.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        val updates = Doubles.foregrounds.drop(1)
+        assertTrue(updates.isNotEmpty())
+        for (update in updates) {
+            assertEquals(AppScanWorker.NOTIFICATION_ID, update.notificationId)
+            assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, update.foregroundServiceType)
+        }
+        val last = updates.last().notification
+        assertEquals(Notification.CATEGORY_PROGRESS, last.category)
+        assertTrue(last.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertEquals(4, last.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(3, last.extras.getInt(Notification.EXTRA_PROGRESS))
+        assertFalse(last.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        val text = last.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        assertEquals("Checking the installed apps: 3 of 4", text)
+        assertTrue(last.contentIntent != null)
+    }
+
+    @Test
+    fun refused_foreground_gets_no_notification_update() {
+        Doubles.foregroundError = IllegalStateException("ForegroundServiceStartNotAllowedException")
+        Doubles.steps = List(5) { ScanProgress(running = true, done = it, total = 5, current = null) }
+        startFull()
+
+        assertEquals(WorkInfo.State.SUCCEEDED, awaitWork(AppScanScheduler.FULL_WORK, ::finished).state)
+
+        assertEquals("only the refused call", 1, Doubles.foregroundCalls.get())
+        assertTrue(Doubles.foregrounds.isEmpty())
+    }
+
+    @Test
+    fun failed_notification_update_stops_the_updates() {
+        Doubles.foregroundError = IllegalStateException("notification rejected")
+        Doubles.failFrom = 2
+        Doubles.steps = List(5) { ScanProgress(running = true, done = it, total = 5, current = null) }
+        Doubles.awaitForegroundCalls = 2
+        startFull()
+
+        assertEquals(WorkInfo.State.SUCCEEDED, awaitWork(AppScanScheduler.FULL_WORK, ::finished).state)
+
+        assertEquals("the foreground, then one failed update", 2, Doubles.foregroundCalls.get())
+        assertEquals(listOf(ScanMode.FULL), Doubles.modes)
+    }
+
+    @Test
+    fun progress_notification_names_no_app() {
+        Doubles.steps =
+            listOf(
+                ScanProgress(running = true, done = 1, total = 3, current = Doubles.SECRET_APP),
+                ScanProgress(running = true, done = 0, total = 0, current = Doubles.SECRET_APP),
+            )
+        Doubles.awaitForegroundCalls = 3
+        startFull()
+        awaitWork(AppScanScheduler.FULL_WORK, ::finished)
+
+        assertTrue(Doubles.foregrounds.size >= 2)
+        for (info in Doubles.foregrounds) {
+            val n = info.notification
+
+            @Suppress("DEPRECATION") // Every extra, whatever its type: none may name the app.
+            val shown = n.extras.keySet().map { n.extras.get(it).toString() } + listOfNotNull(n.tickerText?.toString())
+            assertTrue(shown.toString(), shown.none { Doubles.SECRET_APP in it || "secret" in it.lowercase() })
+        }
     }
 
     @Test
     fun disable_cancels_all_work() {
         Doubles.gate = CompletableDeferred()
-        AppScanScheduler.enable(context, initialScanDone = false)
+        AppScanScheduler.enable(context, FirstScan.PENDING)
         AppScanScheduler.reconcileSoon(context)
         awaitWork(AppScanScheduler.FULL_WORK) { it.state == WorkInfo.State.RUNNING }
 
@@ -235,16 +425,19 @@ class AppScanWorkerTest {
     @Test
     fun app_scan_setting_drives_scheduler() =
         runTest {
-            val settings = MutableStateFlow(Settings())
+            val settings = MutableStateFlow(Settings(appScanEnabled = true))
             val cursor = MemoryCursor()
+            cursor.state.value = ScanCursor(firstScanPausedMs = 1)
             val calls = mutableListOf<String>()
             backgroundScope.launch {
-                followAppScanSetting(settings, cursor, { done -> calls += "enable($done)" }, { calls += "disable" })
+                followAppScanSetting(settings, cursor, { calls += "enable($it)" }, { calls += "disable" })
             }
             runCurrent()
-            settings.value = Settings(appScanEnabled = true)
-            runCurrent()
             settings.value = Settings(appScanEnabled = true, scanSystemApps = true) // not this setting: nothing
+            runCurrent()
+            settings.value = Settings(appScanEnabled = false)
+            runCurrent()
+            settings.value = Settings(appScanEnabled = true)
             runCurrent()
             cursor.state.value = ScanCursor(initialScanDoneMs = 1)
             settings.value = Settings(appScanEnabled = false)
@@ -258,9 +451,47 @@ class AppScanWorkerTest {
             runCurrent()
 
             assertEquals(
-                listOf("disable", "enable(false)", "disable", "enable(true)", "disable", "enable(false)"),
+                listOf(
+                    "enable(PAUSED)",
+                    "disable",
+                    "enable(PENDING)",
+                    "disable",
+                    "enable(DONE)",
+                    "disable",
+                    "enable(PENDING)",
+                ),
                 calls,
             )
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun module_off_clears_the_pause() =
+        runTest {
+            val settings = MutableStateFlow(Settings(appScanEnabled = true))
+            val cursor = MemoryCursor()
+            cursor.state.value = ScanCursor(sequence = 4, firstScanPausedMs = 1)
+            val calls = mutableListOf<String>()
+            backgroundScope.launch {
+                followAppScanSetting(
+                    settings,
+                    cursor,
+                    { calls += "enable($it)" },
+                    {
+                        calls += "disable(paused=${cursor.state.value.firstScanPausedMs})"
+                    },
+                )
+            }
+            runCurrent()
+            settings.value = Settings(appScanEnabled = false)
+            runCurrent()
+
+            assertEquals(listOf("enable(PAUSED)", "disable(paused=1)"), calls)
+            assertEquals("cleared after disable()", ScanCursor(sequence = 4), cursor.state.value)
+
+            settings.value = Settings(appScanEnabled = true)
+            runCurrent()
+            assertEquals("switched on again: the first pass starts", "enable(PENDING)", calls.last())
         }
 
     @OptIn(ExperimentalCoroutinesApi::class)

@@ -5,7 +5,11 @@ import io.github.egt17baa.egtkorin.filter.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
-/** What one run of the background app scan does (spec Plan 5a §11 bis). */
+/**
+ * What one run of the background app scan does (spec Plan 5a §11 bis). Until the first scan is done, only `FULL` owns
+ * the full pass; `CHANGES` and `RECONCILE` then only scan what Android says changed (director decisions 4, Task 11 fix
+ * round 1).
+ */
 enum class ScanMode {
     /** The packages Android says changed; a full reconcile when that cannot be known, or once a day. */
     CHANGES,
@@ -31,9 +35,14 @@ interface AppScanQueue {
 
 /**
  * The logic of each [ScanMode], without WorkManager ([AppScanWorker] only calls [run]). The runner reads the scan
- * cursor and writes [ScanCursor.sequence], [ScanCursor.bootCount] and [ScanCursor.initialScanDoneMs]; it never writes
- * [ScanCursor.lastFullReconcileMs] (the queue's `reconcile()` does). Every write is a `cursor.update { it.copy(...) }`
- * of only its own fields, and a write that fails is logged: the next run reconciles again, which is cheap.
+ * cursor and writes [ScanCursor.sequence], [ScanCursor.bootCount], [ScanCursor.initialScanDoneMs] and (to null)
+ * [ScanCursor.firstScanPausedMs]; it never writes [ScanCursor.lastFullReconcileMs] (the queue's `reconcile()` does).
+ * Every write is a `cursor.update { it.copy(...) }` of only its own fields, and a write that fails is logged: the next
+ * run reconciles again, which is cheap.
+ *
+ * "The window": the cursor was read and [ScanCursor.initialScanDoneMs] is null. In it `CHANGES` and `RECONCILE` never
+ * reconcile: the first pass belongs to `FULL`, so «Pausar» holds. An unreadable cursor is not the window (a cursor that
+ * can never be read would otherwise stop every reconcile).
  */
 class ScanModeRunner(
     private val scanner: AppScanQueue,
@@ -64,32 +73,20 @@ class ScanModeRunner(
     /**
      * On the boot the stored sequence belongs to: the changed packages (null = nothing changed, no reconcile). Without
      * that (no sequence, boot count unknown or another boot), or when the read fails, or when the last full reconcile
-     * is a day old: one reconcile. A run without a reconcile re-scores the apps with an active capability.
+     * is a day old: one reconcile. A run without a reconcile re-scores the apps with an active capability. In the
+     * window: [beforeFirstScan].
      */
-    @Suppress("TooGenericExceptionCaught") // A failed read of the changed packages is a reconcile.
     private suspend fun changes() {
-        val stored = readCursor()
+        val read = readCursor()
+        if (read != null && read.initialScanDoneMs == null) return beforeFirstScan(read)
+        val stored = read ?: ScanCursor()
         val boot = apps.bootCount()
         val sequence = stored.sequence?.takeIf { sameBoot(stored, boot) }
-        var mustReconcile = sequence == null
-        if (sequence != null) {
-            val changed =
-                try {
-                    apps.changedSince(sequence)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    safeLog("app scan: changed packages unreadable, reconciling", e)
-                    mustReconcile = true
-                    null
-                }
-            if (changed != null) {
-                if (changed.names.isNotEmpty()) scanner.scanPackages(changed.names)
-                write { it.copy(sequence = changed.sequence) }
-            }
-        }
         // A failed read on this boot keeps the stored sequence: only another boot needs a new anchor.
-        if (mustReconcile || reconcileDue(stored)) {
+        val unreadable = sequence != null && !scanChanged(sequence)
+        // Once a day; same form as the queue's retry: a clock that went back reconciles too.
+        val reconcileDue = stored.lastFullReconcileMs?.let { clock() - it !in 0 until DAY_MS } ?: true
+        if (sequence == null || unreadable || reconcileDue) {
             reconcileAnchored(anchored = sequence == null, boot = boot)
         } else {
             rescoreActive()
@@ -97,24 +94,82 @@ class ScanModeRunner(
     }
 
     private suspend fun reconcile() {
-        val stored = readCursor()
+        val read = readCursor()
+        if (read != null && read.initialScanDoneMs == null) return beforeFirstScan(read)
+        val stored = read ?: ScanCursor()
         val boot = apps.bootCount()
         reconcileAnchored(anchored = !sameBoot(stored, boot), boot = boot)
     }
 
     /**
-     * An unforced reconcile: an app scanned before is skipped, so a run that was cut resumes.
-     * [ScanCursor.initialScanDoneMs] is set (once) only when the reconcile really ran, which its new
-     * [ScanCursor.lastFullReconcileMs] proves: with the module off the queue returns 0 and records nothing.
+     * `CHANGES` and `RECONCILE` in the window: never a reconcile, and no daily rule. On the stored sequence's boot, the
+     * changed packages (a read that fails is logged and keeps the sequence); on another boot only a new anchor and the
+     * boot count, in one write, and nothing scanned: what is not scanned yet belongs to the first pass. Then the
+     * re-score of the apps with an active capability.
+     */
+    private suspend fun beforeFirstScan(stored: ScanCursor) {
+        val boot = apps.bootCount()
+        val sequence = stored.sequence
+        if (sequence != null && sameBoot(stored, boot)) {
+            scanChanged(sequence)
+        } else {
+            val anchor = apps.anchor()
+            write { it.copy(sequence = anchor, bootCount = boot) }
+        }
+        rescoreActive()
+    }
+
+    /**
+     * The first full scan, or a later one from «Analizar ahora»: an unforced reconcile (an app scanned before is
+     * skipped, so a run that was cut resumes). Paused ([ScanCursor.firstScanPausedMs]): nothing at all, the run is
+     * finished (a backstop against any enqueue that raced «Pausar»). The anchor and boot count are read **before** the
+     * reconcile, and stored with the done time (once) and the pause cleared in one write, only when the reconcile
+     * really ran, which its new [ScanCursor.lastFullReconcileMs] proves: with the module off the queue returns 0 and
+     * records nothing. An anchor stored by `CHANGES` during the pass would be newer than the pass's list of apps.
      */
     private suspend fun full() {
-        val before = readCursor().lastFullReconcileMs
-        scanner.reconcile()
-        val after = readCursor().lastFullReconcileMs
-        if (after != null && after != before) {
-            val now = clock()
-            write { if (it.initialScanDoneMs == null) it.copy(initialScanDoneMs = now) else it }
+        val stored = readCursor()
+        if (stored?.firstScanPausedMs != null) {
+            safeLog("app scan: first scan paused, FULL run skipped")
+            return
         }
+        val boot = apps.bootCount()
+        val anchor = apps.anchor()
+        scanner.reconcile()
+        val after = readCursor()?.lastFullReconcileMs
+        if (after != null && after != stored?.lastFullReconcileMs) {
+            val now = clock()
+            write {
+                it.copy(
+                    initialScanDoneMs = it.initialScanDoneMs ?: now,
+                    firstScanPausedMs = null,
+                    sequence = anchor,
+                    bootCount = boot,
+                )
+            }
+        }
+    }
+
+    /**
+     * The packages changed since [sequence], scanned, then the new sequence stored (null = nothing changed). False =
+     * the read failed (logged): the stored sequence is kept.
+     */
+    @Suppress("TooGenericExceptionCaught") // A failed read of the changed packages is the caller's decision.
+    private suspend fun scanChanged(sequence: Int): Boolean {
+        val changed =
+            try {
+                apps.changedSince(sequence)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLog("app scan: changed packages unreadable", e)
+                return false
+            }
+        if (changed != null) {
+            if (changed.names.isNotEmpty()) scanner.scanPackages(changed.names)
+            write { it.copy(sequence = changed.sequence) }
+        }
+        return true
     }
 
     /**
@@ -126,19 +181,10 @@ class ScanModeRunner(
         anchored: Boolean,
         boot: Int?,
     ) {
-        val anchor = if (anchored) readAnchor() else null
+        val anchor = if (anchored) apps.anchor() else null
         scanner.reconcile()
         if (anchored) write { it.copy(sequence = anchor, bootCount = boot) }
     }
-
-    @Suppress("TooGenericExceptionCaught") // No anchor is safe: the next run reconciles again.
-    private fun readAnchor(): Int? =
-        try {
-            apps.changedSince(0)?.sequence ?: 0
-        } catch (e: Exception) {
-            safeLog("app scan: changed packages unreadable, no anchor", e)
-            null
-        }
 
     /** The apps with a capability active now, re-scored; a set that cannot be read is left out. */
     private suspend fun rescoreActive() {
@@ -147,21 +193,16 @@ class ScanModeRunner(
         if (names.isNotEmpty()) scanner.rescore(names)
     }
 
-    private fun reconcileDue(stored: ScanCursor): Boolean {
-        val last = stored.lastFullReconcileMs ?: return true
-        // Same form as the queue's retry: a clock that went back reconciles too.
-        return clock() - last !in 0 until DAY_MS
-    }
-
-    @Suppress("TooGenericExceptionCaught") // An unreadable cursor (IOException) is an empty one: a full reconcile.
-    private suspend fun readCursor(): ScanCursor =
+    /** The stored cursor; null = unreadable (logged): not the window, and `CHANGES` and `RECONCILE` reconcile. */
+    @Suppress("TooGenericExceptionCaught") // An unreadable cursor (IOException) must not fail the run.
+    private suspend fun readCursor(): ScanCursor? =
         try {
             cursor.cursor.first()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             safeLog("app scan: scan cursor unreadable", e)
-            ScanCursor()
+            null
         }
 
     @Suppress("TooGenericExceptionCaught") // A cursor not written only makes the next reconcile sooner.
@@ -184,3 +225,13 @@ class ScanModeRunner(
         ): Boolean = stored.sequence != null && boot != null && boot == stored.bootCount
     }
 }
+
+/** The current `getChangedPackages` sequence, an anchor for the next run; null = unreadable (logged). */
+@Suppress("TooGenericExceptionCaught") // No anchor is safe: the next run reconciles again.
+private fun InstalledApps.anchor(): Int? =
+    try {
+        changedSince(0)?.sequence ?: 0
+    } catch (e: Exception) {
+        safeLog("app scan: changed packages unreadable, no anchor", e)
+        null
+    }
