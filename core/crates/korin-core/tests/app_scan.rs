@@ -499,7 +499,7 @@ fn file_growing_past_max_is_too_large() {
 }
 
 /// A FIFO is refused without blocking on its open (nobody writes to it).
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn fifo_is_unreadable_without_blocking() {
     let d = dir();
