@@ -108,6 +108,12 @@ propios, con las licencias de §5.
     2026-12-04): JUnit 4 (EPL-1.0) solo como dependencia de pruebas
     (`testImplementation`); nunca entra en la APK ni se redistribuye.
     No se extiende a otras dependencias ni licencias.
+  - **Excepción nominativa de herramientas de fuzzing** (decisión del usuario,
+    2026-12-08): `libfuzzer-sys` («(MIT OR Apache-2.0) AND NCSA»; NCSA es la
+    licencia permisiva de LLVM) solo como dependencia del crate de fuzzing
+    `core/fuzz` (`publish = false`), que se compila y ejecuta solo en la CI;
+    nunca entra en la APK, en la `.so` ni se redistribuye. No se extiende a
+    otras dependencias ni licencias.
 - Sin Google Play Services, Firebase, ni SDK propietarios (requisito F-Droid).
 - Compilación reproducible apta para F-Droid (incluida la parte Rust).
 - Sin root.
@@ -472,6 +478,8 @@ Presente en todo el proyecto. Entregables de la v1:
   «Si», 2026-12-04).
 - Excepción nominativa del §5 para JUnit 4 (EPL-1.0), solo en pruebas y fuera
   de la APK (2026-12-04).
+- Excepción nominativa del §5 para `libfuzzer-sys` (NCSA junto a MIT/Apache-2.0),
+  solo en el crate de fuzzing `core/fuzz` y fuera de la APK (2026-12-08).
 - Excepción nominativa del usuario (2026-12-06) a su principio «nada se copia de
   AdGuard» (§1, §3.1), solo para la lista de datos `AdguardTeam/cname-trackers`
   (MIT, datos propios de AdGuard DNS), y solo el fichero
