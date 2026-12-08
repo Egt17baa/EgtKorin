@@ -210,6 +210,18 @@ Si sospecha que la clave se ha filtrado (equipo infectado, copia perdida, secret
    aceptado hasta que se arreglase. **Requisito del Plan 3:** la app debe rechazar manifiestos con
    `generated_at` más de N horas en el futuro (p. ej. 48 h) y poder recuperarse de ese estado con
    la versión nueva que revoca la clave.
+   **Cómo lo cumple la app (Plan 4, CRY-007):** el puntero de las listas instaladas (`egtkorin-lists 2`)
+   guarda la huella (SHA-256 del conjunto ordenado de claves públicas) de las claves con las que se
+   verificó la generación activa; la instantánea de la APK se instala con la huella de su propia
+   compilación. Al arrancar y antes de cada actualización, si la huella guardada no es la de las claves
+   que lleva la app (o el puntero es del formato anterior, sin huella), la app **vuelve a verificar** el
+   `manifest.json` y el `manifest.sig` guardados con las claves actuales: si verifican, solo reescribe el
+   puntero; si no (la clave se retiró), **borra las listas instaladas y su suelo anti-retroceso** y
+   vuelve a la instantánea de la APK. Así, un `generated_at` en el futuro puesto por la clave robada no
+   bloquea el manifiesto de la clave nueva (el suelo anti-retroceso pertenece al conjunto de claves) y
+   las listas del atacante dejan de estar activas en cuanto el móvil tiene la versión que revoca la clave,
+   sin esperar a una descarga. Si el puntero no se puede leer (error de E/S), la app no toca nada y la
+   actualización falla como «almacenamiento» (no se reabre el suelo ni se borra la generación activa).
 8. La protección anti-retroceso limita el daño de listas viejas, pero no el de listas nuevas falsas;
    de ahí la urgencia del paso 4.
 

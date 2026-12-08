@@ -39,9 +39,18 @@ class LogViewModelTest {
         app: String?,
     ) = BlockEventEntity(id, timeMs = id * 1000, domain = domain, category = category, appUid = null, appLabel = app)
 
+    private var cleared = 0
+    private var clearFails = false
+
+    private suspend fun clearLog() {
+        check(!clearFails) { "database closed" }
+        cleared++
+        events.value = emptyList()
+    }
+
     private fun TestScope.viewModel(): LogViewModel {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        return LogViewModel(events, controls.allowed, controls::allow, dispatcher, log)
+        return LogViewModel(events, controls.allowed, controls::allow, ::clearLog, dispatcher, log)
     }
 
     @Test
@@ -162,6 +171,7 @@ class LogViewModelTest {
                     flow { throw IllegalStateException("db") },
                     controls.allowed,
                     controls::allow,
+                    ::clearLog,
                     StandardTestDispatcher(testScheduler),
                     log,
                 )
@@ -169,6 +179,37 @@ class LogViewModelTest {
 
             assertTrue(vm.state.value.failed)
             assertFalse(vm.state.value.loading)
+            assertTrue(log.entries.isNotEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun `clear_log - the whole log goes and the screen says so`() =
+        runTest {
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.clear()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(1, cleared)
+            assertEquals(emptyList<LogItem>(), vm.state.value.items)
+            assertEquals(AllowMessage.Cleared, vm.state.value.message)
+            vm.close()
+        }
+
+    @Test
+    fun `a failing clear is logged and reported, never thrown`() =
+        runTest {
+            clearFails = true
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.clear()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AllowMessage.Failed, vm.state.value.message)
+            assertEquals(3, vm.state.value.items.size)
             assertTrue(log.entries.isNotEmpty())
             vm.close()
         }

@@ -238,6 +238,8 @@ internal class FakeBlockEventDao : BlockEventDao {
         purges += cutoffMs
         return 0
     }
+
+    override suspend fun deleteAll(): Int = error("not used")
 }
 
 /** Fabricated list files (paths only: the fake engine never reads them). */

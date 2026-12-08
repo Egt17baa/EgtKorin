@@ -60,6 +60,7 @@ class LogViewModel(
     events: Flow<List<BlockEventEntity>>,
     allowed: Flow<List<AllowedDomainEntity>>,
     private val allow: suspend (String) -> AllowResult,
+    private val clearLog: suspend () -> Unit,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String, Throwable?) -> Unit = ::safeLog,
 ) : ViewModel() {
@@ -110,6 +111,26 @@ class LogViewModel(
             AllowMessage.Failed
         }
 
+    /** «Borrar registro»: deletes every stored block event (the exceptions stay). */
+    fun clear() {
+        scope.launch {
+            val message = tryClear()
+            mutableState.update { it.copy(message = message) }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Database work: any failure is a message, never a crash.
+    private suspend fun tryClear(): AllowMessage =
+        try {
+            clearLog.invoke()
+            AllowMessage.Cleared
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("clearing the block log failed", e)
+            AllowMessage.Failed
+        }
+
     fun dismissMessage() = mutableState.update { it.copy(message = null) }
 
     fun close() = scope.cancel()
@@ -143,7 +164,11 @@ class LogViewModel(
             events: () -> Flow<List<BlockEventEntity>>,
             allowed: () -> Flow<List<AllowedDomainEntity>>,
             allow: suspend (String) -> AllowResult,
-        ): ViewModelProvider.Factory = viewModelFactory { initializer { LogViewModel(events(), allowed(), allow) } }
+            clear: suspend () -> Unit,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { LogViewModel(events(), allowed(), allow, clear) }
+            }
     }
 }
 
@@ -153,4 +178,5 @@ class LogActions(
     val onAllow: (String) -> Unit = {},
     val onDismissMessage: () -> Unit = {},
     val onBack: () -> Unit = {},
+    val onClear: () -> Unit = {},
 )

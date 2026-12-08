@@ -16,6 +16,7 @@ import java.security.Signature
 import java.security.SignatureException
 import java.time.Instant
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val CONTEXT = "EgtKorin manifest v1\u0000"
 
@@ -88,6 +89,9 @@ internal class FakeEngine(
     val validated: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val checkedHashes: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
+    /** How many manifests the engine was asked to verify. */
+    val verifications = AtomicInteger()
+
     override fun isEngineAvailable() = true
 
     override fun nativeVerifyManifest(
@@ -95,6 +99,7 @@ internal class FakeEngine(
         sig: ByteArray,
         manifest: ByteArray,
     ): String {
+        verifications.incrementAndGet()
         if (manifest.size > 1 shl 20) refuse("manifest larger than 1 MiB")
         if (sig.size != 64) refuse("signature must be 64 bytes")
         if (publicKeysHex.toList() != expectedKeys) refuse("unexpected key set")

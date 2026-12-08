@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
+import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
@@ -107,12 +108,14 @@ class AppGraph(
 
     /**
      * Once per process, in the background: installs the bundled snapshot if it is newer than the stored
-     * lists, and keeps the periodic update scheduled with the network setting the user chose (the
-     * default, unmetered only, if the settings cannot be read).
+     * lists, purges the block log past its 7 days, and keeps the periodic update scheduled with the network
+     * setting the user chose (the default, unmetered only, if the settings cannot be read).
      */
     fun startListsMaintenance() {
         if (!started.compareAndSet(false, true)) return
         background.launch { listsUpdater.installBundled() }
+        // The block log's 7 days hold even if the filter is never turned on again (CRY-010).
+        background.launch { db.blockEvents().purgeExpired(System.currentTimeMillis()) }
         background.launch {
             settings.settings
                 .map { it.updateOnlyUnmetered }

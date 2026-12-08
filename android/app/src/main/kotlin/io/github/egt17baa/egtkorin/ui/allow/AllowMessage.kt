@@ -22,6 +22,9 @@ sealed interface AllowMessage {
 
     /** The database failed (logged). */
     data object Failed : AllowMessage
+
+    /** The block log was cleared («Borrar registro»). */
+    data object Cleared : AllowMessage
 }
 
 /** The message for the outcome of adding [domain]. */

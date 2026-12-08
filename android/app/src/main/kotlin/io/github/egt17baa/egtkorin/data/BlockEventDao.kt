@@ -4,6 +4,8 @@ package io.github.egt17baa.egtkorin.data
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import io.github.egt17baa.egtkorin.filter.safeLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 
 /** How long block events are kept (spec Plan 4 §6.6): 7 days. */
@@ -21,4 +23,27 @@ interface BlockEventDao {
     /** Deletes the events strictly older than [cutoffMs] and returns how many went. */
     @Query("DELETE FROM block_events WHERE timeMs < :cutoffMs")
     suspend fun deleteOlderThan(cutoffMs: Long): Int
+
+    /** Deletes the whole block log (the «Borrar registro» action) and returns how many events went. */
+    @Query("DELETE FROM block_events")
+    suspend fun deleteAll(): Int
 }
+
+/**
+ * Deletes the events past [BLOCK_EVENT_RETENTION_MS]. Called at app start and by the daily list update, so
+ * the 7 days hold even when the filter is off and nothing else runs (CRY-010). A failure is passed to [log]
+ * and gives null (cancellation is not swallowed).
+ */
+@Suppress("TooGenericExceptionCaught") // Database housekeeping must never crash a worker or the app start.
+suspend fun BlockEventDao.purgeExpired(
+    nowMs: Long,
+    log: (String, Throwable?) -> Unit = ::safeLog,
+): Int? =
+    try {
+        deleteOlderThan(nowMs - BLOCK_EVENT_RETENTION_MS)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log("block log purge failed", e)
+        null
+    }

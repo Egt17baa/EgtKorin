@@ -36,6 +36,7 @@
     <!-- DNS filter (Plan 4 task 9): VPN session, notifications and their actions. -->
     <string name="vpn_session">EgtKorin DNS filter</string>
     <string name="notif_channel_status">Protection status</string>
+    <string name="notif_public_alert">Security alert</string>
     <string name="notif_channel_alerts">Danger alerts</string>
     <string name="filter_starting">Starting the DNS filter…</string>
     <string name="filter_active">DNS filter on</string>
@@ -82,6 +83,7 @@
     <string name="open_log">Block log</string>
     <string name="open_allow_list">Exceptions</string>
     <string name="navigate_back">Back</string>
+    <string name="action_clear_log">Clear log</string>
     <string name="log_empty">Nothing was blocked in the last 7 days.</string>
     <string name="log_filter_all">All</string>
     <string name="category_ads">Ads</string>
@@ -103,6 +105,7 @@
     <string name="msg_removed">%1$s was removed from the exceptions</string>
     <string name="msg_invalid">That is not a valid domain</string>
     <string name="msg_full">The exception list is full; remove one before adding another.</string>
+    <string name="msg_log_cleared">The block log was cleared.</string>
     <string name="msg_failed">The change could not be saved.</string>
     <string name="action_dismiss">Close</string>
     <string name="settings_dns">Outgoing DNS</string>
@@ -118,6 +121,7 @@
     <string name="update_up_to_date">The lists were already up to date</string>
     <string name="update_updated">Lists updated</string>
     <string name="update_failed_network">Could not download (no connection or server error)</string>
+    <string name="update_failed_redirect">The download was redirected to a server the app does not trust; the previous lists are kept. A new version of the app may be needed</string>
     <string name="update_failed_signature">The lists’ signature is not valid; the previous lists are kept</string>
     <string name="update_failed_rollback">The published lists are older than the installed ones; the current lists are kept</string>
     <string name="update_failed_clock">Check the phone’s date and time</string>

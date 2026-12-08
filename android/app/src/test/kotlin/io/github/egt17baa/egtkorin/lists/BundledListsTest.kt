@@ -117,6 +117,33 @@ class BundledListsTest {
     }
 
     @Test
+    fun bundled_install_records_the_key_set_that_verified_it() {
+        val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a")), signer)
+        val store = FileListsStore(tmp.newFolder("lists"))
+        snapshot(release).installInto(store)
+        assertEquals(ListsKeys.fingerprint(listOf(KEY)), store.verifiedWithKeys())
+    }
+
+    @Test
+    fun bundled_snapshot_replaces_lists_installed_with_a_revoked_key_even_below_their_floor() {
+        val store = FileListsStore(tmp.newFolder("lists"))
+        // Installed with the old key set, dated far ahead (a stolen key's future manifest).
+        val future = TestRelease("2026-12-30T00:00:00Z", listOf(testList("ads", "attacker")), signer)
+        snapshot(future).installInto(store)
+        val newKey = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        val newSigner = TestSigner()
+        val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "genuine")), newSigner)
+        val assets = FakeAssets(release.files().toMutableMap())
+        val rotated = BundledLists(assets, FakeEngine(newSigner, listOf(newKey)), listOf(newKey))
+
+        assertEquals(BundledInstall.Installed(release.generatedAtUnix), rotated.installInto(store))
+
+        assertArrayEquals(release.lists.single().bytes, checkNotNull(store.active()).files.getValue("ads").readBytes())
+        assertEquals(release.generatedAtUnix, store.installedGeneratedAtUnix())
+        assertEquals(ListsKeys.fingerprint(listOf(newKey)), store.verifiedWithKeys())
+    }
+
+    @Test
     fun bundled_snapshot_is_installed_again_if_its_files_were_lost() {
         val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a")), signer)
         val store = FileListsStore(tmp.newFolder("lists"))

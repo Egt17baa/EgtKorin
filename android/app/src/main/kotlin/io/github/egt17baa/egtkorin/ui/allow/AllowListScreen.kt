@@ -111,4 +111,5 @@ fun messageText(message: AllowMessage): String =
         AllowMessage.Invalid -> stringResource(R.string.msg_invalid)
         AllowMessage.Full -> stringResource(R.string.msg_full)
         AllowMessage.Failed -> stringResource(R.string.msg_failed)
+        AllowMessage.Cleared -> stringResource(R.string.msg_log_cleared)
     }

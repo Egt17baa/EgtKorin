@@ -74,6 +74,20 @@ class AppDatabaseTest {
         }
 
     @Test
+    fun `delete_all - the whole block log goes, the exceptions stay`() =
+        runBlocking {
+            db.allowedDomains().add(AllowedDomainEntity("keep.example", 1))
+            db.blockEvents().insertAll(listOf(event(10, "a.example"), event(20, "b.example")))
+
+            assertEquals(2, db.blockEvents().deleteAll())
+
+            val log = db.blockEvents().recent(10).first()
+            assertTrue(log.isEmpty())
+            val exceptions = db.allowedDomains().all().first()
+            assertEquals(listOf("keep.example"), exceptions.map { it.domain })
+        }
+
+    @Test
     fun `recent returns the newest events first, at most limit, with every field`() =
         runBlocking {
             val stored =

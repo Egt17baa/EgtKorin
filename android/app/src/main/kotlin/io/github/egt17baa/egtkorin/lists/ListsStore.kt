@@ -45,18 +45,40 @@ interface ListsStore {
      * is kept on disk until the next [stageDir] (the next update run), so whoever still reads the old
      * [ActiveLists] files (Task 9's filter, until it reloads) never sees them vanish mid-switch. Throws
      * [IOException] (the previous generation then stays active).
+     *
+     * [verifiedWithKeys] is [ListsKeys.fingerprint] of the key set that verified the manifest, kept in the
+     * pointer so that a later key revocation can be noticed (CRY-007).
      */
     fun commit(
         stage: File,
         generatedAtUnix: Long,
+        verifiedWithKeys: String,
     )
 
     /**
      * `generated_at` recorded by the last [commit] (the anti-rollback floor), or null if nothing was ever
      * committed. Read from the pointer, so it stays even if the generation's files were lost ([active] is
-     * then null and the same generation may be installed again, never an older one).
+     * then null and the same generation may be installed again, never an older one). Throws [IOException]
+     * if a pointer exists but cannot be read or is corrupt: that is not "nothing installed" (CRY-008).
      */
     fun installedGeneratedAtUnix(): Long?
+
+    /**
+     * Fingerprint of the key set the pointer's generation was verified with, or null if nothing is
+     * installed or the pointer predates the record (format 1). Throws [IOException] like
+     * [installedGeneratedAtUnix].
+     */
+    fun verifiedWithKeys(): String?
+
+    /** Records that the active generation verified with [keys] again (same generation, same floor). */
+    fun markVerified(keys: String)
+
+    /**
+     * Deletes the pointer and every generation and staging directory: the next install starts from the
+     * bundled snapshot, with no anti-rollback floor. Used when the key that verified the installed lists
+     * was revoked (CRY-007).
+     */
+    fun reset()
 }
 
 /** The list file names the store accepts, as `korin manifest check` enforces before signing. */
@@ -86,28 +108,57 @@ internal object ListFileNames {
  * or transferred: CRY-003). Layout: `gen-<random>/` generations, `stage-<random>/` staging
  * directories and the pointer file `active`.
  */
+@Suppress("TooManyFunctions") // The pointer helpers are small and private; the interface is what is public.
 class FileListsStore(
     private val root: File,
 ) : ListsStore {
     private val random = SecureRandom()
 
     override fun active(): ActiveLists? {
-        val pointer = readPointer() ?: return null
+        val pointer = (readPointer() as? PointerRead.Ok)?.pointer ?: return null
         val dir = File(root, pointer.generation)
         // decode() admits only list names with a kind, so orEmpty() never applies.
         val files = pointer.lists.associateBy({ ListFileNames.kindOf(it).orEmpty() }, { File(dir, it) })
         return if (files.values.all { it.isFile }) ActiveLists(pointer.generatedAtUnix, files) else null
     }
 
-    override fun installedGeneratedAtUnix(): Long? = readPointer()?.generatedAtUnix
+    override fun installedGeneratedAtUnix(): Long? = pointerOrNull()?.generatedAtUnix
+
+    override fun verifiedWithKeys(): String? = pointerOrNull()?.keys
+
+    @Synchronized
+    override fun markVerified(keys: String) {
+        val pointer = pointerOrNull() ?: return
+        writePointer(pointer.copy(keys = keys))
+    }
+
+    @Synchronized
+    override fun reset() {
+        File(root, POINTER).delete()
+        File(root, POINTER_TMP).delete()
+        root.listFiles()?.forEach {
+            if (it.name.startsWith(GEN_PREFIX) || it.name.startsWith(STAGE_PREFIX)) it.deleteRecursively()
+        }
+    }
+
+    /** The pointer, or null if there is none; throws [IOException] if it exists but is unreadable or corrupt. */
+    private fun pointerOrNull(): Pointer? =
+        when (val read = readPointer()) {
+            PointerRead.Missing -> null
+            PointerRead.Unreadable -> fail("the pointer file of the lists is unreadable")
+            is PointerRead.Ok -> read.pointer
+        }
 
     @Synchronized
     override fun stageDir(): File {
         if (!root.isDirectory && !root.mkdirs()) fail("cannot create the lists directory")
-        val keep = readPointer()?.generation
+        // With a pointer that cannot be read, which generation is active is unknown: keep them all (CRY-008).
+        val read = readPointer()
+        val keepAll = read == PointerRead.Unreadable
+        val keep = (read as? PointerRead.Ok)?.pointer?.generation
         root.listFiles()?.forEach {
-            val stale = it.name.startsWith(STAGE_PREFIX) || (it.name.startsWith(GEN_PREFIX) && it.name != keep)
-            if (stale) it.deleteRecursively()
+            val oldGeneration = it.name.startsWith(GEN_PREFIX) && it.name != keep && !keepAll
+            if (it.name.startsWith(STAGE_PREFIX) || oldGeneration) it.deleteRecursively()
         }
         val stage = File(root, STAGE_PREFIX + token())
         if (!stage.mkdir()) fail("cannot create a staging directory")
@@ -118,6 +169,7 @@ class FileListsStore(
     override fun commit(
         stage: File,
         generatedAtUnix: Long,
+        verifiedWithKeys: String,
     ) {
         val names = checkedStage(stage)
         val lists = names.filter { it != ListFileNames.MANIFEST && it != ListFileNames.SIGNATURE }
@@ -126,7 +178,7 @@ class FileListsStore(
         move(stage, generation)
         syncDir(generation)
         syncDir(root)
-        writePointer(Pointer(generation.name, generatedAtUnix, lists))
+        writePointer(Pointer(generation.name, generatedAtUnix, lists, verifiedWithKeys))
     }
 
     /** The names in [stage], which must be one of ours and hold exactly what [commit] documents. */
@@ -160,33 +212,55 @@ class FileListsStore(
         syncDir(root)
     }
 
-    private fun readPointer(): Pointer? {
+    /** Absent (nothing installed yet) is told apart from present but unreadable, too long or corrupt. */
+    private fun readPointer(): PointerRead {
+        val file = File(root, POINTER)
         val bytes =
             try {
-                File(root, POINTER).inputStream().use { readBounded(it, MAX_POINTER_BYTES) }
+                if (file.exists()) file.inputStream().use { readBounded(it, MAX_POINTER_BYTES) } else null
             } catch (_: IOException) {
-                null // missing (nothing installed yet), unreadable or too long: no valid pointer
+                return PointerRead.Unreadable
             }
-        return bytes?.let { Pointer.decode(it.toString(Charsets.US_ASCII)) }
+        val pointer = bytes?.let { Pointer.decode(it.toString(Charsets.US_ASCII)) }
+        return when {
+            bytes == null -> PointerRead.Missing
+            pointer == null -> PointerRead.Unreadable
+            else -> PointerRead.Ok(pointer)
+        }
+    }
+
+    private sealed interface PointerRead {
+        data object Missing : PointerRead
+
+        data object Unreadable : PointerRead
+
+        data class Ok(
+            val pointer: Pointer,
+        ) : PointerRead
     }
 
     private data class Pointer(
         val generation: String,
         val generatedAtUnix: Long,
         val lists: List<String>,
+        /** [ListsKeys.fingerprint] of the key set that verified this generation; null in format 1. */
+        val keys: String?,
     ) {
         fun encode(): String =
             buildString {
-                append(MAGIC).append('\n')
+                append(if (keys == null) MAGIC_V1 else MAGIC).append('\n')
                 append("generation=").append(generation).append('\n')
                 append("generated_at=").append(generatedAtUnix).append('\n')
                 lists.forEach { append("list=").append(it).append('\n') }
+                keys?.let { append("keys=").append(it).append('\n') }
             }
 
         companion object {
             private val GENERATION = Regex("^$GEN_PREFIX[0-9a-f]{${TOKEN_BYTES * 2}}$")
 
-            private val KEYS = setOf("generation", "generated_at", "list")
+            private val KEY_SET = Regex("^[0-9a-f]{64}$")
+
+            private val NAMES = setOf("generation", "generated_at", "list", "keys")
 
             /** Strict: anything unexpected means "no valid pointer". */
             fun decode(text: String): Pointer? {
@@ -195,15 +269,24 @@ class FileListsStore(
                 val generation = fields.singleOrNull { it.first == "generation" }?.second
                 val generatedAt = fields.singleOrNull { it.first == "generated_at" }?.second?.toLongOrNull()
                 val lists = fields.filter { it.first == "list" }.map { it.second }
+                val keyLines = fields.filter { it.first == "keys" }
+                val keys = keyLines.singleOrNull()?.second
                 val kinds = lists.map(ListFileNames::kindOf)
+                // Format 1 has no keys line, format 2 exactly one (a v1 reader sees a v2 file as invalid).
+                val keysOk =
+                    when (lines.firstOrNull()) {
+                        MAGIC_V1 -> keyLines.isEmpty()
+                        MAGIC -> keys != null && KEY_SET.matches(keys)
+                        else -> false
+                    }
                 val valid =
-                    lines.firstOrNull() == MAGIC &&
-                        fields.all { it.first in KEYS } &&
+                    keysOk &&
+                        fields.all { it.first in NAMES } &&
                         null !in kinds &&
                         kinds.toSet().size == kinds.size &&
                         GENERATION.matches(generation.orEmpty())
                 return if (valid && generation != null && generatedAt != null) {
-                    Pointer(generation, generatedAt, lists)
+                    Pointer(generation, generatedAt, lists, keys)
                 } else {
                     null
                 }
@@ -216,7 +299,8 @@ class FileListsStore(
         const val STAGE_PREFIX = "stage-"
         const val POINTER = "active"
         const val POINTER_TMP = "active.tmp"
-        const val MAGIC = "egtkorin-lists 1"
+        const val MAGIC_V1 = "egtkorin-lists 1"
+        const val MAGIC = "egtkorin-lists 2"
         const val TOKEN_BYTES = 8
         const val MAX_POINTER_BYTES = 4096
 

@@ -205,11 +205,28 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   que quien aún lea sus ficheros (el filtro de la tarea 9, hasta que recargue) nunca los ve desaparecer. El
   suelo anti-retroceso es el `generated_at` del puntero aunque falten los ficheros: entonces se puede volver a
   instalar esa misma generación (descargada o de la APK), nunca una anterior.
+- Conjunto de claves y puntero ilegible (revisión de seguridad, CRY-007 y CRY-008): el puntero (`egtkorin-lists 2`;
+  el formato 1 se sigue leyendo) guarda también `keys=`, la huella (SHA-256) del conjunto de claves con el que se
+  verificó la generación. Si no coincide con el de la app (una clave se retiró) o falta (puntero 1), la app
+  vuelve a verificar el manifiesto guardado con las claves actuales antes de cualquier descarga o instalación
+  de la instantánea (`revalidate`): si verifica, reescribe el puntero; si no, `reset()` borra generaciones y suelo
+  y se instala la instantánea de la APK (el suelo anti-retroceso es del conjunto de claves; `docs/claves.md` §1.9).
+  Un puntero que existe pero no se puede leer o está corrupto **no** es «nada instalado»: no se borra ninguna
+  generación, no se baja el suelo y la actualización falla como `STORAGE`.
+- Redirección rechazada (CRY-015): una redirección fuera de la lista cerrada de hosts es `REDIRECT_REFUSED`
+  (con texto propio en Ajustes y el host rechazado en el registro), no `NETWORK`: no se reintenta con retroceso
+  (`UpdateFailure.transient` solo es cierto para `NETWORK` y `STORAGE`).
 - Primer arranque y actualizaciones de la app: `BundledLists.installInto` instala la instantánea de la APK si es
   más reciente que la generación guardada (gana la mayor de las dos).
 - Copias de seguridad (CRY-003): `data_extraction_rules.xml` (`<cloud-backup>` y `<device-transfer>`) y
   `full_backup_content.xml` excluyen todos los dominios; `DataExtractionRulesTest` falla si falta alguno.
 - Permisos que añade: `INTERNET` y `ACCESS_NETWORK_STATE`.
+- Guava (DEP-12-03, `com.google.guava:guava` 33.2.1-jre, GHSA-xxph-c9ww-hj94): solo está en el classpath del
+  procesador de KSP. Lo trae `androidx.room:room-compiler-processing` 2.8.5 (declarado en su `.module` de Google
+  Maven como `requires 33.2.1-jre`), que entra por `ksp(libs.androidx.room.compiler)`; ni `room-runtime` ni
+  `room-runtime-android` 2.8.5 declaran dependencia alguna de `com.google.guava`. Las configuraciones `ksp*` no
+  extienden `releaseRuntimeClasspath`, y WorkManager solo arrastra `listenablefuture` (sin código). La APK no lleva
+  Guava y el fallo (deserialización de `CompactHashMap`) exige datos no confiables que el procesador nunca lee.
 
 ### Filtro DNS (Plan 4, tarea 9)
 
@@ -299,8 +316,13 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
 - **Notificaciones** (`FilterNotifications`): canal `filter_status` (prioridad baja; «Pausar 15 min», «Pausar
   1 h», «Hasta reactivar» y «Reanudar») y canal `filter_alerts` (prioridad alta): avisos de peligro solo para
   phishing y malware, como mucho uno por dominio cada 10 minutos (como mucho 256 dominios recordados), con
-  «Permitir este dominio», que en Android 12+ exige desbloquear el móvil (`setAuthenticationRequired`), también
-  desde la pantalla de bloqueo. Todas las acciones son `PendingIntent` explícitos e inmutables hacia un receptor no
+  «Permitir este dominio». Pantalla de bloqueo (CRY-009): ambos canales y las notificaciones son
+  `VISIBILITY_PRIVATE` y llevan versión pública (solo el nombre de la app y «Alerta de seguridad»: ni dominio, ni
+  app, ni acciones); en Android 12+ «Permitir este dominio» y las tres de pausa exigen desbloquear el móvil
+  (`setAuthenticationRequired`); en Android 8–11, que no lo tienen, el receptor ignora «Permitir este dominio» si
+  el teclado está bloqueado (`AllowActionPolicy`) y la alerta se queda para abrirla en la app. El identificador de
+  cada alerta (y el `requestCode` de su `PendingIntent`) lo asigna un contador por dominio (`DangerIds`, tabla
+  acotada a 256 dominios), no 16 bits del `hashCode` (CRY-014). Todas las acciones son `PendingIntent` explícitos e inmutables hacia un receptor no
   exportado. Sin el permiso `POST_NOTIFICATIONS` (Android 13+) no se muestran; pedirlo en contexto es de la
   interfaz.
 - **Arranque**: `BootReceiver` (`BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`, para que una actualización de la APK
@@ -383,7 +405,10 @@ siempre activa»), ni `BootReceiver` (las difusiones de arranque son protegidas 
 - **Tarjetas de módulo**: cada tarjeta es el interruptor de su categoría (Antivirus = webs de malware hasta que el
   Plan 5 añada el análisis de apps; Antiphishing = phishing; Anuncios; Rastreadores).
 - **Registro**: los 500 bloqueos más recientes (la base de datos guarda 7 días), filtro por categoría, «App
-  desconocida» si Android no dijo qué app preguntó, y «Permitir este dominio».
+  desconocida» si Android no dijo qué app preguntó, «Permitir este dominio» y «Borrar registro» (borra todos los
+  eventos; las excepciones se conservan). Los 7 días se aplican aunque el filtro esté apagado (CRY-010): al abrir
+  la app (`AppGraph.startListsMaintenance`) y en el trabajo diario de listas (`UpdateWorker`), además de
+  `EventPump` con el filtro en marcha (`BlockEventDao.purgeExpired`).
 - **Excepciones**: se normalizan con `DomainNames`; la parte del usuario deja sitio a never-block (256 entradas y
   96 KiB de JSON menos que los topes del motor, 10 000 y 768 KiB), así que todo lo que se guarda llega al motor.
   El tope se aplica en la única vía de escritura (`FilterCommands.allow`, que usan las pantallas y la acción de la
@@ -552,7 +577,12 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   `README.md` publica esa misma huella; si no, falla. Sube `EgtKorin-X.Y.Z.apk` y su `.sha256`; la huella medida
   en la APK es la que va a las notas de la release.
 - **verify-signed** (`contents: read`, sin secretos): con el SDK y el NDK fijados (`scripts/android-sdk.sh`),
-  repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`).
+  repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`), la
+  puerta de permisos y manifiesto de la CI (`scripts/check_apk_manifest.py` con `android/expected-permissions.txt`) y
+  comprueba que las `.so` son byte a byte las de la APK sin firmar (`scripts/check_apk_engine.py --same-libs-as`).
+  El job **build** comprueba antes, en la APK sin firmar, que el motor empaquetado es la compilación normal y no
+  la variante `heap-stats` (mismas secciones `.text` y `.rodata` que `app/build/generated/jniLibs` y distintas de
+  `jniLibsHeapStats`) y que `cargo tree` del motor no activa `test-tuning`, `heap-stats` ni `jvm-test` (CRY-012).
 - **publish** (`contents: write`, sin secretos; necesita `sign` y `verify-signed`): resuelve la etiqueta con la
   API REST (pelando etiquetas anotadas) y exige que apunte al commit compilado (`github.sha`); después crea la
   release `vX.Y.Z` (no prerelease; `gh release create` falla si ya existe, así que nunca reemplaza una publicada)
@@ -564,7 +594,7 @@ cambie `release.yml` lanza también un ensayo. En el ensayo no se ejecutan ni `s
 referencia ningún secreto: el job **sign-dry-run** (mismas herramientas que `sign`) crea con `keytool` un
 keystore desechable, firma con él, exige que la comprobación acepte la huella de esa clave (calculada en el propio
 job) y que la comprobación de publicación la **rechace**; **verify-signed-dry-run** repite las comprobaciones de
-16 KB y ABI sobre esa APK.
+16 KB, ABI, permisos y manifiesto y motor sin cambios sobre esa APK.
 `dry_run` desmarcado solo se acepta lanzando el flujo sobre una etiqueta `v*`; sobre una rama, falla.
 
 Verificar una APK descargada: `sha256sum -c EgtKorin-X.Y.Z.apk.sha256` y

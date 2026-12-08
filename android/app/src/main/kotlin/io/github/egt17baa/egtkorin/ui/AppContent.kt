@@ -74,7 +74,7 @@ private fun LogRoute(
     back: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    LogScreen(state, actions = LogActions(vm::setFilter, vm::allow, vm::dismissMessage, back))
+    LogScreen(state, actions = LogActions(vm::setFilter, vm::allow, vm::dismissMessage, back, vm::clear))
 }
 
 @Composable

@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.filter
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** CRY-009 and CRY-014 on the real notification objects (Robolectric, API 35). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class FilterNotificationsTest {
+    private val context: Context = RuntimeEnvironment.getApplication()
+    private val notifications = FilterNotifications(context)
+    private val manager = context.getSystemService(NotificationManager::class.java)
+
+    private fun posted(): List<Notification> = shadowOf(manager).allNotifications
+
+    private fun Notification.text(): String =
+        listOfNotNull(
+            extras.getCharSequence(Notification.EXTRA_TITLE),
+            extras.getCharSequence(Notification.EXTRA_TEXT),
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
+        ).joinToString(" ")
+
+    @Before
+    fun channels() = notifications.createChannels()
+
+    @Test
+    fun `the danger alert is private and its public version hides the domain and the app`() {
+        notifications.danger("evil.example", FilterCategory.PHISHING, "Browser")
+
+        val alert = posted().single()
+
+        assertEquals(Notification.VISIBILITY_PRIVATE, alert.visibility)
+        assertTrue(alert.text().contains("evil.example"))
+        val public = alert.publicVersion
+        assertNotNull(public)
+        assertFalse(public.text().contains("evil.example"))
+        assertFalse(public.text().contains("Browser"))
+        assertTrue(public.actions == null || public.actions.isEmpty())
+    }
+
+    @Test
+    fun `the lock screen shows the private version of both channels`() {
+        for (id in listOf(FilterNotifications.CHANNEL_STATUS, FilterNotifications.CHANNEL_ALERTS)) {
+            assertEquals(Notification.VISIBILITY_PRIVATE, manager.getNotificationChannel(id).lockscreenVisibility)
+        }
+    }
+
+    @Test
+    fun `pausing and allowing need authentication, resuming does not`() {
+        val active = notifications.status(FilterState.Active(emptySet()), bypass = false)
+        assertEquals(Notification.VISIBILITY_PRIVATE, active.visibility)
+        assertEquals(3, active.actions.size)
+        assertTrue(active.actions.all { it.isAuthenticationRequired })
+
+        notifications.danger("evil.example", FilterCategory.MALWARE, null)
+        val alert = posted().single()
+        assertTrue(alert.actions.single().isAuthenticationRequired)
+
+        val paused = notifications.status(FilterState.Paused(Long.MAX_VALUE), bypass = false)
+        assertFalse(paused.actions.single().isAuthenticationRequired)
+    }
+
+    @Test
+    fun `two domains with the same hash code get two alerts`() {
+        assertEquals("AaAa".hashCode(), "BBBB".hashCode())
+
+        notifications.danger("AaAa", FilterCategory.PHISHING, null)
+        notifications.danger("BBBB", FilterCategory.PHISHING, null)
+
+        assertEquals(2, posted().size)
+    }
+}

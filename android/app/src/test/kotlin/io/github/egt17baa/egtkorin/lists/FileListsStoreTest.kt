@@ -14,6 +14,9 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 
+private const val KEYS = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
+private const val OTHER_KEYS = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22"
+
 class FileListsStoreTest {
     @get:Rule
     val tmp = TemporaryFolder()
@@ -56,7 +59,7 @@ class FileListsStoreTest {
 
     @Test
     fun commit_makes_the_stage_active_by_kind() {
-        store.commit(staged(ads, hashes), 100)
+        store.commit(staged(ads, hashes), 100, KEYS)
         val active = checkNotNull(store.active())
         assertEquals(100L, active.generatedAtUnix)
         assertEquals(setOf("ads", "hashes"), active.files.keys)
@@ -68,9 +71,9 @@ class FileListsStoreTest {
 
     @Test
     fun commit_keeps_the_previous_generation_until_the_next_stage_dir() {
-        store.commit(staged(ads), 100)
+        store.commit(staged(ads), 100, KEYS)
         val old = checkNotNull(store.active()).files.getValue("ads")
-        store.commit(staged(hashes), 200)
+        store.commit(staged(hashes), 200, KEYS)
         assertEquals(setOf("hashes"), checkNotNull(store.active()).files.keys)
         // Whoever still reads the old generation keeps it until the next update run starts.
         assertArrayEquals(ads.bytes, old.readBytes())
@@ -82,49 +85,52 @@ class FileListsStoreTest {
 
     @Test
     fun stage_with_an_unexpected_file_is_refused() {
-        store.commit(staged(ads), 100)
+        store.commit(staged(ads), 100, KEYS)
         val bad = staged(hashes)
         File(bad, "notes.txt").writeText("x")
-        assertThrows(IOException::class.java) { store.commit(bad, 200) }
+        assertThrows(IOException::class.java) { store.commit(bad, 200, KEYS) }
         assertEquals(100L, store.installedGeneratedAtUnix())
     }
 
     @Test
     fun stage_without_manifest_or_with_two_lists_of_a_kind_is_refused() {
         val noManifest = store.stageDir().also { File(it, ads.file).writeBytes(ads.bytes) }
-        assertThrows(IOException::class.java) { store.commit(noManifest, 1) }
+        assertThrows(IOException::class.java) { store.commit(noManifest, 1, KEYS) }
         val twice = staged(ads, testList("ads", "other ads"))
-        assertThrows(IOException::class.java) { store.commit(twice, 1) }
+        assertThrows(IOException::class.java) { store.commit(twice, 1, KEYS) }
         assertNull(store.active())
     }
 
     @Test
     fun a_directory_outside_the_store_is_refused() {
         val outside = tmp.newFolder("stage-elsewhere")
-        assertThrows(IOException::class.java) { store.commit(outside, 1) }
+        assertThrows(IOException::class.java) { store.commit(outside, 1, KEYS) }
     }
 
     @Test
     fun failed_pointer_write_keeps_the_previous_generation() {
-        store.commit(staged(ads), 100)
+        store.commit(staged(ads), 100, KEYS)
         val stage = staged(hashes)
         // The temporary pointer cannot be created: the switch fails before the pointer changes.
         File(root, "active.tmp").mkdirs()
         File(root, "active.tmp/blocker").writeText("x")
-        assertThrows(IOException::class.java) { store.commit(stage, 200) }
+        assertThrows(IOException::class.java) { store.commit(stage, 200, KEYS) }
         assertEquals(100L, store.installedGeneratedAtUnix())
         assertEquals(setOf("ads"), checkNotNull(store.active()).files.keys)
     }
 
     @Test
-    fun corrupt_or_foreign_pointer_means_nothing_active() {
-        store.commit(staged(ads), 100)
+    fun corrupt_or_foreign_pointer_means_nothing_active_and_fails_closed() {
+        store.commit(staged(ads), 100, KEYS)
         val pointer = File(root, "active")
         val good = pointer.readText()
         val bad =
             listOf(
                 "",
-                good.replace("egtkorin-lists 1", "egtkorin-lists 2"),
+                good.replace("egtkorin-lists 2", "egtkorin-lists 3"),
+                good.replace("egtkorin-lists 2", "egtkorin-lists 1"), // a v1 pointer has no keys line
+                good.replace(KEYS, "not-hex"),
+                good + "keys=$OTHER_KEYS\n",
                 good.replace("generated_at=100", "generated_at=x"),
                 good + "generated_at=5\n",
                 good + "list=../../etc/passwd\n",
@@ -136,7 +142,8 @@ class FileListsStoreTest {
         for (text in bad) {
             pointer.writeText(text)
             assertNull(text, store.active())
-            assertNull(text, store.installedGeneratedAtUnix())
+            // Unreadable is not the same as missing: no floor to reopen, so the caller must stop.
+            assertThrows(text, IOException::class.java) { store.installedGeneratedAtUnix() }
         }
         pointer.writeText(good)
         assertEquals(100L, store.installedGeneratedAtUnix())
@@ -144,7 +151,7 @@ class FileListsStoreTest {
 
     @Test
     fun missing_list_file_means_nothing_active() {
-        store.commit(staged(ads), 100)
+        store.commit(staged(ads), 100, KEYS)
         checkNotNull(store.active()).files.getValue("ads").delete()
         assertNull(store.active())
         // The anti-rollback floor is the pointer's, not the files': losing them never lowers it.
@@ -168,5 +175,82 @@ class FileListsStoreTest {
         for (name in bad) assertNull(name, ListFileNames.kindOf(name))
         val sha = "0123456789abcdef" + "0".repeat(48)
         assertEquals("malware-0123456789abcdef.kfl", ListFileNames.expected("malware", sha))
+    }
+
+    @Test
+    fun commit_records_the_key_set_it_was_verified_with() {
+        assertNull(store.verifiedWithKeys())
+        store.commit(staged(ads), 100, KEYS)
+        assertEquals(KEYS, store.verifiedWithKeys())
+        assertEquals(KEYS, FileListsStore(root).verifiedWithKeys())
+        assertTrue(File(root, "active").readText().startsWith("egtkorin-lists 2\n"))
+    }
+
+    @Test
+    fun pointer_v1_is_read_with_unknown_keys_and_mark_verified_upgrades_it() {
+        store.commit(staged(ads), 100, KEYS)
+        val pointer = File(root, "active")
+        pointer.writeText(
+            pointer.readText().replace("egtkorin-lists 2", "egtkorin-lists 1").replace(Regex("keys=.*\n"), ""),
+        )
+        val before = checkNotNull(store.active())
+        assertEquals(100L, store.installedGeneratedAtUnix())
+        assertNull(store.verifiedWithKeys())
+
+        store.markVerified(OTHER_KEYS)
+
+        assertEquals(OTHER_KEYS, store.verifiedWithKeys())
+        assertEquals(before, store.active()) // same generation and floor
+        assertEquals(100L, store.installedGeneratedAtUnix())
+    }
+
+    @Test
+    fun reset_removes_the_pointer_and_every_generation() {
+        store.commit(staged(ads), 100, KEYS)
+        store.commit(staged(hashes), 200, KEYS)
+        File(root, "stage-leftover").mkdirs()
+
+        store.reset()
+
+        assertNull(store.active())
+        assertNull(store.installedGeneratedAtUnix())
+        assertNull(store.verifiedWithKeys())
+        assertEquals(emptyList<String>(), root.list().orEmpty().toList())
+        store.commit(staged(ads), 50, KEYS) // usable again, with a floor of its own
+        assertEquals(50L, store.installedGeneratedAtUnix())
+    }
+
+    @Test
+    fun unreadable_pointer_keeps_the_active_generation_on_disk() {
+        store.commit(staged(ads), 100, KEYS)
+        val generation = checkNotNull(checkNotNull(store.active()).files.getValue("ads").parentFile)
+        val pointer = File(root, "active")
+        val good = pointer.readText()
+        pointer.delete()
+        pointer.mkdir() // reading a directory fails: present but unreadable
+
+        assertNull(store.active())
+        assertThrows(IOException::class.java) { store.installedGeneratedAtUnix() }
+        assertThrows(IOException::class.java) { store.verifiedWithKeys() }
+        val stage = store.stageDir() // would have deleted every generation
+        assertTrue(generation.isDirectory)
+        assertTrue(stage.isDirectory)
+
+        pointer.delete()
+        pointer.writeText("garbage")
+        File(root, "stage-old").mkdirs()
+        store.stageDir()
+        assertTrue(generation.isDirectory) // a corrupt pointer is also left alone
+        assertFalse(File(root, "stage-old").exists()) // leftovers of staging are still cleaned
+
+        pointer.writeText(good)
+        assertEquals(100L, store.installedGeneratedAtUnix())
+    }
+
+    @Test
+    fun a_missing_pointer_is_not_an_error() {
+        assertNull(store.installedGeneratedAtUnix())
+        assertNull(store.verifiedWithKeys())
+        assertNull(store.active())
     }
 }

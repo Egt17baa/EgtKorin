@@ -85,9 +85,16 @@ class ServiceLifecycleTest {
                 override fun commit(
                     stage: File,
                     generatedAtUnix: Long,
+                    verifiedWithKeys: String,
                 ): Unit = error("not used")
 
                 override fun installedGeneratedAtUnix(): Long? = null
+
+                override fun verifiedWithKeys(): String? = null
+
+                override fun markVerified(keys: String): Unit = error("not used")
+
+                override fun reset(): Unit = error("not used")
             }
 
         val lists = watchLists(store) { listener = it }

@@ -457,6 +457,7 @@ class ListsUpdaterTest {
                 override fun commit(
                     stage: File,
                     generatedAtUnix: Long,
+                    verifiedWithKeys: String,
                 ) {
                     // Everything is in place and verified before the switch is asked for.
                     val names = stage.list().orEmpty().toSet()
@@ -464,7 +465,7 @@ class ListsUpdaterTest {
                     assertEquals(release2.lists.size, engine.validated.count { it.startsWith(stage.path) })
                     assertActiveIs(release1)
                     events += "commit"
-                    store.commit(stage, generatedAtUnix)
+                    store.commit(stage, generatedAtUnix, verifiedWithKeys)
                 }
             }
 
@@ -484,8 +485,8 @@ class ListsUpdaterTest {
                 exchange.responseHeaders.add("Location", "${foreign.base}${ads2.file}")
                 exchange.sendResponseHeaders(302, -1)
             }
-            // Only the release server's own port is an allowed redirect target here.
-            assertEquals(UpdateResult.Failed(UpdateFailure.NETWORK), runBlocking { updater().runOnce() })
+            // Only the release server's own port is an allowed redirect target here (CRY-015: not "no network").
+            assertEquals(UpdateResult.Failed(UpdateFailure.REDIRECT_REFUSED), runBlocking { updater().runOnce() })
             assertTrue(foreign.requests.isEmpty())
         }
         assertActiveIs(release1)
@@ -516,5 +517,144 @@ class ListsUpdaterTest {
         assertEquals(UpdateResult.Updated(release1.generatedAtUnix), runBlocking { updater().runOnce() })
         assertActiveIs(release1)
         assertNotNull(changes.singleOrNull())
+    }
+
+    // CRY-007: the installed generation is only as trustworthy as the key set that verified it.
+
+    private val oldKeys = listOf("1a".repeat(32))
+    private val newKeys = listOf("2b".repeat(32))
+
+    private fun updaterWith(
+        withEngine: KorinNativeApi,
+        keys: List<String>,
+    ) = ListsUpdater(
+        store,
+        server.downloader(),
+        withEngine,
+        { now },
+        publicKeys = keys,
+        onListsChanged = { changes += it },
+    )
+
+    private fun toPointerV1() {
+        val pointer = File(root, "active")
+        pointer.writeText(
+            pointer.readText().replace("egtkorin-lists 2", "egtkorin-lists 1").replace(Regex("keys=.*\\n"), ""),
+        )
+    }
+
+    @Test
+    fun revoked_key_drops_the_lists_it_installed() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        assertNotNull(store.active())
+        server.files = emptyMap() // nothing to download: the drop must not depend on a successful update
+
+        val rotated = updaterWith(FakeEngine(TestSigner(), newKeys), newKeys)
+        assertEquals(UpdateResult.Failed(UpdateFailure.NETWORK), runBlocking { rotated.runOnce() })
+
+        assertNull(store.active())
+        assertNull(store.installedGeneratedAtUnix())
+        assertEquals(0, generations())
+    }
+
+    @Test
+    fun revoked_key_with_a_v1_pointer_drops_the_lists_too() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        toPointerV1()
+        server.files = emptyMap()
+
+        runBlocking { updaterWith(FakeEngine(TestSigner(), newKeys), newKeys).runOnce() }
+
+        assertNull(store.active())
+        assertNull(store.installedGeneratedAtUnix())
+    }
+
+    @Test
+    fun a_stolen_keys_future_manifest_cannot_block_the_new_keys_manifest() {
+        val future = TestRelease("2026-12-08T11:00:00Z", listOf(testList("ads", "attacker")), signer) // now + 47 h
+        publish(future)
+        assertEquals(
+            UpdateResult.Updated(future.generatedAtUnix),
+            runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() },
+        )
+        val newSigner = TestSigner()
+        val genuine = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "genuine"), malware1), newSigner)
+        publish(genuine)
+
+        val result = runBlocking { updaterWith(FakeEngine(newSigner, newKeys), newKeys).runOnce() }
+
+        assertEquals(UpdateResult.Updated(genuine.generatedAtUnix), result)
+        assertActiveIs(genuine)
+        assertEquals(ListsKeys.fingerprint(newKeys), store.verifiedWithKeys())
+    }
+
+    @Test
+    fun a_key_set_that_still_verifies_keeps_the_lists_and_is_recorded() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        val both = oldKeys + newKeys // a new key was added; the signing one stays
+        server.requests.clear()
+
+        val result = runBlocking { updaterWith(FakeEngine(signer, both), both).runOnce() }
+
+        assertEquals(UpdateResult.UpToDate, result)
+        assertActiveIs(release1)
+        assertEquals(ListsKeys.fingerprint(both), store.verifiedWithKeys())
+    }
+
+    @Test
+    fun pointer_v1_with_a_current_key_is_upgraded_without_downloading_lists() {
+        publish(release1)
+        val e = FakeEngine(signer, oldKeys)
+        runBlocking { updaterWith(e, oldKeys).runOnce() }
+        toPointerV1()
+        assertNull(store.verifiedWithKeys())
+        server.requests.clear()
+
+        assertEquals(UpdateResult.UpToDate, runBlocking { updaterWith(e, oldKeys).runOnce() })
+
+        assertEquals(ListsKeys.fingerprint(oldKeys), store.verifiedWithKeys())
+        assertEquals(listOf("/lists-current/manifest.json", "/lists-current/manifest.sig"), server.requests.toList())
+    }
+
+    @Test
+    fun an_unchanged_key_set_is_not_reverified() {
+        installFirst()
+        val before = engine.verifications.get()
+        assertEquals(UpdateResult.UpToDate, runBlocking { updater().runOnce() })
+        assertEquals(before + 1, engine.verifications.get()) // only the freshly downloaded manifest
+    }
+
+    // CRY-008: an unreadable pointer is not an empty store.
+
+    @Test
+    fun unreadable_pointer_is_a_storage_failure_and_the_active_generation_survives() {
+        val first = installFirst()
+        val generation = checkNotNull(first.files.getValue("ads").parentFile)
+        val pointer = File(root, "active")
+        val good = pointer.readText()
+        pointer.delete()
+        pointer.mkdir()
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two")), signer))
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { updater().runOnce() })
+
+        assertTrue(generation.isDirectory)
+        assertTrue(first.files.getValue("ads").isFile)
+        pointer.delete()
+        pointer.writeText(good)
+        assertActiveIs(release1) // nothing was lost, and the floor is back
+        assertEquals(release1.generatedAtUnix, store.installedGeneratedAtUnix())
+    }
+
+    // CRY-015: a permanent failure is not retried like a flaky network.
+
+    @Test
+    fun only_network_and_storage_failures_are_worth_retrying() {
+        val retried = UpdateFailure.entries.filter { it.transient }.toSet()
+        assertEquals(setOf(UpdateFailure.NETWORK, UpdateFailure.STORAGE), retried)
+        assertFalse(UpdateFailure.REDIRECT_REFUSED.transient)
     }
 }

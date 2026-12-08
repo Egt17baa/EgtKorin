@@ -36,6 +36,7 @@
     <!-- Filtro DNS (Plan 4, tarea 9): sesión VPN, notificaciones y sus acciones. -->
     <string name="vpn_session">Filtro DNS de EgtKorin</string>
     <string name="notif_channel_status">Estado de la protección</string>
+    <string name="notif_public_alert">Alerta de seguridad</string>
     <string name="notif_channel_alerts">Avisos de peligro</string>
     <string name="filter_starting">Iniciando el filtro DNS…</string>
     <string name="filter_active">Filtro DNS activo</string>
@@ -82,6 +83,7 @@
     <string name="open_log">Registro de bloqueos</string>
     <string name="open_allow_list">Excepciones</string>
     <string name="navigate_back">Atrás</string>
+    <string name="action_clear_log">Borrar registro</string>
     <string name="log_empty">No se ha bloqueado nada en los últimos 7 días.</string>
     <string name="log_filter_all">Todo</string>
     <string name="category_ads">Anuncios</string>
@@ -103,6 +105,7 @@
     <string name="msg_removed">%1$s se ha quitado de las excepciones</string>
     <string name="msg_invalid">No es un dominio válido</string>
     <string name="msg_full">La lista de excepciones está llena; quita alguna antes de añadir otra.</string>
+    <string name="msg_log_cleared">Registro borrado.</string>
     <string name="msg_failed">No se pudo guardar el cambio.</string>
     <string name="action_dismiss">Cerrar</string>
     <string name="settings_dns">DNS de salida</string>
@@ -118,6 +121,7 @@
     <string name="update_up_to_date">Las listas ya estaban al día</string>
     <string name="update_updated">Listas actualizadas</string>
     <string name="update_failed_network">No se pudo descargar (sin conexión o error del servidor)</string>
+    <string name="update_failed_redirect">La descarga se redirigió a un servidor en el que la app no confía; se conservan las listas anteriores. Puede hacer falta una versión nueva de la app</string>
     <string name="update_failed_signature">La firma de las listas no es válida; se conservan las anteriores</string>
     <string name="update_failed_rollback">Las listas publicadas son más antiguas que las instaladas; se conservan las actuales</string>
     <string name="update_failed_clock">Comprueba la fecha y hora del móvil</string>

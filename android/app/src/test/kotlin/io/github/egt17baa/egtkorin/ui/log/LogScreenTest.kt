@@ -75,4 +75,24 @@ class LogScreenTest {
         rule.setContent { AuroraTheme { LogScreen(LogState(loading = false)) } }
         rule.onNodeWithText("No se ha bloqueado nada en los últimos 7 días.").assertExists()
     }
+
+    @Test
+    fun `clear_log_button - is reachable and asks to clear`() {
+        var cleared = false
+        rule.setContent { AuroraTheme { LogScreen(state, actions = LogActions(onClear = { cleared = true })) } }
+
+        rule
+            .onNodeWithText("Borrar registro")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertEquals(true, cleared)
+    }
+
+    @Test
+    fun `an empty log has nothing to clear`() {
+        rule.setContent { AuroraTheme { LogScreen(LogState(loading = false)) } }
+        rule.onNodeWithText("Borrar registro").assertDoesNotExist()
+    }
 }

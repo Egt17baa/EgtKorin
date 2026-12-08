@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.lists
 
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import io.github.egt17baa.egtkorin.filter.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,9 +35,18 @@ sealed interface UpdateResult {
     ) : UpdateResult
 }
 
-enum class UpdateFailure {
-    /** Download failed (no network, HTTP error, refused redirect). */
-    NETWORK,
+enum class UpdateFailure(
+    /** Worth another attempt soon (the worker retries with backoff); false: wait for the next period. */
+    val transient: Boolean = false,
+) {
+    /** Download failed (no network, HTTP error). */
+    NETWORK(transient = true),
+
+    /**
+     * A redirect went outside the closed list of hosts (GitHub moved its CDN, or something in the path is
+     * forcing a redirect). Permanent until the app is updated: never retried (CRY-015).
+     */
+    REDIRECT_REFUSED,
 
     /** The manifest signature does not verify with any of the app's keys. */
     BAD_SIGNATURE,
@@ -54,7 +64,7 @@ enum class UpdateFailure {
     TOO_LARGE,
 
     /** The lists could not be written to storage, or an unexpected local error stopped the run. */
-    STORAGE,
+    STORAGE(transient = true),
 
     /** The native engine could not be loaded, so nothing can be verified (nothing is downloaded). */
     ENGINE_UNAVAILABLE,
@@ -72,7 +82,7 @@ private class StorageException(
 
 /**
  * Downloads, verifies and installs the published lists (spec §6.2). A run: `manifest.json` (≤ 1 MiB)
- * and `manifest.sig` (64 bytes); signature against [ListsKeys.PUBLIC_KEYS_HEX] (native); anti-rollback
+ * and `manifest.sig` (64 bytes); signature against [publicKeys] (native); anti-rollback
  * (strictly newer than the installed generation; equal is up to date) and at most 48 h ahead of
  * [clock]; every list size- and SHA-256-checked (native) and loaded once by the engine, all in a fresh
  * staging directory; only then [ListsStore.commit] switches the pointer and [onListsChanged] is told.
@@ -84,6 +94,7 @@ private class StorageException(
  * (first start, or an app update with a newer snapshot). [onListsChanged] is called after every switch,
  * outside the result: if it throws, the update still counts as done.
  */
+@Suppress("LongParameterList") // Dependencies injected by hand (spec §8.6): one parameter each, all but three optional.
 class ListsUpdater(
     private val store: ListsStore,
     private val http: ListsDownloader,
@@ -91,6 +102,7 @@ class ListsUpdater(
     private val clock: () -> Long,
     private val bundled: BundledLists? = null,
     private val onListsChanged: OnListsChanged = OnListsChanged { },
+    private val publicKeys: List<String> = ListsKeys.PUBLIC_KEYS_HEX,
 ) {
     private val mutex = Mutex()
     private val last = MutableStateFlow<Pair<Long, UpdateResult>?>(null)
@@ -110,7 +122,7 @@ class ListsUpdater(
     suspend fun installBundled(): BundledInstall? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val outcome = bundled?.installInto(store)
+                val outcome = if (revalidated()) bundled?.installInto(store) else null
                 if (outcome is BundledInstall.Installed) notifyChanged()
                 outcome
             }
@@ -120,12 +132,25 @@ class ListsUpdater(
     suspend fun runOnce(): UpdateResult =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val bundledInstalled = bundled?.installInto(store) is BundledInstall.Installed
-                val result = attempt()
+                val ready = revalidated()
+                val bundledInstalled = ready && bundled?.installInto(store) is BundledInstall.Installed
+                val result = if (ready) attempt() else UpdateResult.Failed(UpdateFailure.STORAGE)
                 last.value = clock() to result
                 if (bundledInstalled || result is UpdateResult.Updated) notifyChanged()
                 result
             }
+        }
+
+    /**
+     * Drops lists installed with a key that is no longer trusted (CRY-007); false if the pointer cannot be
+     * read, in which case nothing is touched and the run is a storage failure (CRY-008).
+     */
+    private fun revalidated(): Boolean =
+        try {
+            store.revalidate(native, publicKeys)
+            true
+        } catch (_: IOException) {
+            false
         }
 
     // Deliberately broad: whatever goes wrong, the previous generation stays active and the run ends
@@ -162,7 +187,7 @@ class ListsUpdater(
         if (sig.size != SIGNATURE_BYTES) abort(UpdateFailure.BAD_SIGNATURE)
         val info =
             try {
-                native.nativeVerifyManifest(ListsKeys.PUBLIC_KEYS_HEX.toTypedArray(), sig, manifestBytes)
+                native.nativeVerifyManifest(publicKeys.toTypedArray(), sig, manifestBytes)
             } catch (e: KorinException) {
                 // Fixed engine message (docs/formats.md): the signature verified but the signed JSON did not parse.
                 abort(if (e.message == INVALID_JSON) UpdateFailure.BAD_FILE else UpdateFailure.BAD_SIGNATURE)
@@ -173,7 +198,7 @@ class ListsUpdater(
             } catch (_: JsonException) {
                 abort(UpdateFailure.BAD_FILE)
             }
-        val installed = store.installedGeneratedAtUnix()
+        val installed = local { store.installedGeneratedAtUnix() }
         val now = clock() / MILLIS
         // The same generation is downloaded again only if its files were lost (the floor stays in the pointer).
         val intact = store.active() != null
@@ -195,7 +220,7 @@ class ListsUpdater(
         var committed = false
         try {
             fill(stage, manifest, manifestBytes, sig)
-            local { store.commit(stage, manifest.generatedAtUnix) }
+            local { store.commit(stage, manifest.generatedAtUnix, ListsKeys.fingerprint(publicKeys)) }
             committed = true
         } finally {
             if (!committed) stage.deleteRecursively()
@@ -278,6 +303,10 @@ private inline fun <T> network(block: () -> T): T =
         abort(UpdateFailure.TOO_LARGE)
     } catch (_: StorageException) {
         abort(UpdateFailure.STORAGE)
+    } catch (e: ForeignRedirectException) {
+        // Only a host name (never a user's domain) is logged: the closed list may need an update.
+        safeLog("lists download: ${e.message}")
+        abort(UpdateFailure.REDIRECT_REFUSED)
     } catch (_: IOException) {
         abort(UpdateFailure.NETWORK)
     }

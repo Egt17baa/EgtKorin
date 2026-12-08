@@ -56,6 +56,7 @@ class MainActivity :
             events = { graph.db.blockEvents().recent(LogViewModel.MAX_ITEMS) },
             allowed = { graph.db.allowedDomains().all() },
             allow = { graph.filter.allow(it) },
+            clear = { graph.db.blockEvents().deleteAll() },
         )
     }
     private val allowList by viewModels<AllowListViewModel> {

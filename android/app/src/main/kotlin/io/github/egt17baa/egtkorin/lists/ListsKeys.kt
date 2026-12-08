@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.lists
 
 import io.github.egt17baa.egtkorin.BuildConfig
+import java.security.MessageDigest
 
 /**
  * Ed25519 public keys (64 lowercase hex characters each) that may sign the lists manifest: every
@@ -10,4 +11,13 @@ import io.github.egt17baa.egtkorin.BuildConfig
  */
 object ListsKeys {
     val PUBLIC_KEYS_HEX: List<String> = BuildConfig.LISTS_PUBLIC_KEYS_HEX.split(',')
+
+    /**
+     * SHA-256 (64 lowercase hex) of the sorted key set. The store records it next to every installed
+     * generation: when the set changes (a key was revoked, CRY-007) what it verified is checked again.
+     */
+    fun fingerprint(keys: List<String>): String {
+        val text = keys.sorted().joinToString("\n")
+        return MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.US_ASCII)).toHexString()
+    }
 }

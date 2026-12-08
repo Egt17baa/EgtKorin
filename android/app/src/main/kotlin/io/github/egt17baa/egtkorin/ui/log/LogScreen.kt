@@ -40,6 +40,7 @@ fun LogScreen(
 ) {
     SubScreen(stringResource(R.string.open_log), actions.onBack, modifier) {
         item { CategoryFilter(state.filter, actions.onFilter) }
+        if (state.items.isNotEmpty()) item { ClearLog(actions.onClear) }
         state.message?.let { message ->
             item { MessageCard(messageText(message), actions.onDismissMessage) }
         }
@@ -64,6 +65,13 @@ private fun CategoryFilter(
         FilterCategory.entries.forEach { c ->
             Chip(stringResource(categoryText(c)), selected == c) { onFilter(c) }
         }
+    }
+}
+
+@Composable
+private fun ClearLog(onClear: () -> Unit) {
+    OutlinedButton(onClick = onClear, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
+        Text(stringResource(R.string.action_clear_log), color = LocalAuroraColors.current.onBase)
     }
 }
 

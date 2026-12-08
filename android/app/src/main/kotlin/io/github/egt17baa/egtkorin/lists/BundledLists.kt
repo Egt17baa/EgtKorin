@@ -57,6 +57,8 @@ class BundledLists(
             guarded {
                 val signed = verifySignature()
                 val generatedAt = signed.info.generatedAt.epochSecond
+                // Lists installed with a key that is no longer trusted go first, with their floor (CRY-007).
+                store.revalidate(native, publicKeys)
                 val installed = store.installedGeneratedAtUnix()
                 // Same generation again only if its files were lost; never below the floor in the pointer.
                 val lost = installed == generatedAt && store.active() == null
@@ -89,7 +91,7 @@ class BundledLists(
             for (list in signed.info.lists) {
                 native.nativeValidateListFile(list.kind, File(stage, list.file).absolutePath)
             }
-            store.commit(stage, generatedAt)
+            store.commit(stage, generatedAt, ListsKeys.fingerprint(publicKeys))
             committed = true
         } finally {
             if (!committed) stage.deleteRecursively()

@@ -12,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.data.purgeExpired
 import java.util.concurrent.TimeUnit
 
 /** Runs one [ListsUpdater.runOnce] of the app's single updater. */
@@ -21,15 +22,12 @@ class UpdateWorker(
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val graph = (applicationContext as EgtKorinApplication).graph
+        // Every 24 h, filter on or off: the 7-day retention of the block log does not depend on the filter.
+        graph.db.blockEvents().purgeExpired(System.currentTimeMillis())
         return when (val result = graph.listsUpdater.runOnce()) {
             UpdateResult.UpToDate, is UpdateResult.Updated -> Result.success()
             // Transient: WorkManager retries with backoff. Anything else waits for the next period.
-            is UpdateResult.Failed ->
-                if (result.reason == UpdateFailure.NETWORK || result.reason == UpdateFailure.STORAGE) {
-                    Result.retry()
-                } else {
-                    Result.failure()
-                }
+            is UpdateResult.Failed -> if (result.reason.transient) Result.retry() else Result.failure()
         }
     }
 }

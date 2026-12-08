@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import kotlinx.coroutines.CancellationException
 
@@ -23,11 +25,12 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val domain = intent.getStringExtra(EXTRA_DOMAIN)
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
         val app = context.applicationContext as? EgtKorinApplication ?: return
+        val mayAllow = AllowActionPolicy.permitted(Build.VERSION.SDK_INT, isLocked(context))
         val pending = goAsync()
         try {
             app.graph.filter.launch { commands ->
                 try {
-                    val dismiss = handleAction(action, duration, domain, commands)
+                    val dismiss = handleAction(action, duration, domain, commands, mayAllow)
                     if (dismiss) FilterNotifications(app).cancel(notificationId)
                 } catch (e: CancellationException) {
                     throw e
@@ -41,6 +44,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
             safeLog("notification action $action not started", e)
             pending.finish()
         }
+    }
+
+    private fun isLocked(context: Context): Boolean {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        return keyguard != null && keyguard.isKeyguardLocked
     }
 
     companion object {
@@ -107,14 +115,29 @@ class NotificationActionReceiver : BroadcastReceiver() {
 }
 
 /**
+ * Whether «Permitir este dominio» may run now (CRY-009). From Android 12 the action itself asks for
+ * authentication (`setAuthenticationRequired`), so this never blocks there. Before that the system has no
+ * such flag: with the phone locked, the action is ignored and the alert stays, for the user to open the
+ * app (tapping the alert) and decide there.
+ */
+internal object AllowActionPolicy {
+    fun permitted(
+        sdkInt: Int,
+        deviceLocked: Boolean,
+    ): Boolean = sdkInt >= Build.VERSION_CODES.S || !deviceLocked
+}
+
+/**
  * Carries out one notification action with [commands]. Returns true when the alert that offered it
- * should be dismissed (a domain was allowed).
+ * should be dismissed (a domain was allowed). [mayAllow] false (see [AllowActionPolicy]) ignores the
+ * «Permitir este dominio» action.
  */
 internal suspend fun handleAction(
     action: String,
     durationMs: Long,
     domain: String?,
     commands: FilterCommands,
+    mayAllow: Boolean = true,
 ): Boolean =
     when (action) {
         NotificationActionReceiver.ACTION_PAUSE -> {
@@ -129,6 +152,7 @@ internal suspend fun handleAction(
             commands.resumeIfDue()
             false
         }
-        NotificationActionReceiver.ACTION_ALLOW -> domain != null && commands.allow(domain) == AllowResult.ADDED
+        NotificationActionReceiver.ACTION_ALLOW ->
+            mayAllow && domain != null && commands.allow(domain) == AllowResult.ADDED
         else -> false
     }

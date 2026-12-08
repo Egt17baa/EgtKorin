@@ -15,6 +15,7 @@ import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import java.text.DateFormat
 import java.util.Date
+import kotlin.random.Random
 
 /**
  * At most one danger alert per domain every [windowMs] (spec Plan 4 §6.5: 10 minutes). Remembers at
@@ -44,6 +45,51 @@ class DangerAlertGate(
 }
 
 /**
+ * One notification id (and `PendingIntent` request code) per blocked domain, never shared by two domains
+ * (CRY-014: 16 bits of `String.hashCode` collided, and a collision silently replaced the other domain's
+ * alert). A counter hands out the ids and a bounded table remembers the most recent [maxDomains]
+ * domains, so a repeated alert for the same domain still replaces its earlier one. The counter starts
+ * at [first] and wraps at [limit], skipping ids still in the table.
+ */
+class DangerIds(
+    private val maxDomains: Int = DangerAlertGate.MAX_DOMAINS,
+    first: Int = FilterNotifications.DANGER_ID_BASE,
+    private val limit: Int = first + ID_SPACE,
+) {
+    private val start = first
+    private var next = first
+    private val ids =
+        object : LinkedHashMap<String, Int>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>): Boolean = size > maxDomains
+        }
+
+    init {
+        require(limit - first > maxDomains) { "the id space must be larger than the table" }
+    }
+
+    val size: Int get() = synchronized(this) { ids.size }
+
+    fun idFor(domain: String): Int =
+        synchronized(this) {
+            ids[domain] ?: allocate().also { ids[domain] = it }
+        }
+
+    private fun allocate(): Int {
+        while (true) {
+            val id = next
+            next = if (next + 1 >= limit) start else next + 1
+            if (id !in ids.values) return id
+        }
+    }
+
+    private companion object {
+        const val ID_SPACE = 1 shl 20
+        const val INITIAL_CAPACITY = 16
+        const val LOAD_FACTOR = 0.75f
+    }
+}
+
+/**
  * The filter's notifications (spec Plan 4 §6.5): the permanent status notification (low priority, with
  * the pause and resume actions) and the danger alerts (high priority, with «Permitir este dominio»).
  * Without the notification permission (Android 13+) the system simply does not show them.
@@ -60,6 +106,9 @@ class FilterNotifications(
         val alertsName = ctx.getString(R.string.notif_channel_alerts)
         val status = NotificationChannel(CHANNEL_STATUS, statusName, NotificationManager.IMPORTANCE_LOW)
         val alerts = NotificationChannel(CHANNEL_ALERTS, alertsName, NotificationManager.IMPORTANCE_HIGH)
+        // The lock screen shows the public version only (no domain, no app, no actions): CRY-009.
+        status.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        alerts.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         manager?.createNotificationChannels(listOf(status, alerts))
     }
 
@@ -77,6 +126,8 @@ class FilterNotifications(
                 .setContentIntent(openApp())
                 .setOngoing(true)
                 .setShowWhen(false)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion(CHANNEL_STATUS, null))
         when (state) {
             is FilterState.Active -> pauseActions().forEach(builder::addAction)
             is FilterState.Paused -> builder.addAction(resumeAction())
@@ -103,13 +154,14 @@ class FilterNotifications(
         category: FilterCategory,
         appLabel: String?,
     ) {
-        val id = dangerId(domain)
+        val id = dangerIds.idFor(domain)
         // The text is the spec's sentence, verbatim; the category goes in the title.
         val title =
             if (category == FilterCategory.PHISHING) R.string.danger_title_phishing else R.string.danger_title_malware
         val what = ctx.getString(R.string.danger_text, domain)
         val text = appLabel?.let { ctx.getString(R.string.danger_from_app, what, it) } ?: what
-        // Allowing a dangerous domain needs the phone unlocked (Android 12+), even from the lock screen.
+        // Allowing a dangerous domain needs the phone unlocked: Android 12+ asks for it, earlier versions
+        // through AllowActionPolicy.
         val allowIntent = NotificationActionReceiver.allow(ctx, domain, id)
         val allow = action(R.string.action_allow_domain, allowIntent, authenticationRequired = true)
         val n =
@@ -139,6 +191,23 @@ class FilterNotifications(
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(openApp())
             .setAutoCancel(true)
+            // Domain and app are not for the lock screen: it shows the public version (CRY-009).
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(CHANNEL_ALERTS, ctx.getString(R.string.notif_public_alert)))
+
+    /** What the lock screen shows instead of the notification: the app name and, at most, a generic line. */
+    private fun publicVersion(
+        channel: String,
+        text: String?,
+    ): Notification {
+        val builder =
+            Notification
+                .Builder(ctx, channel)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(ctx.getString(R.string.app_name))
+        text?.let(builder::setContentText)
+        return builder.build()
+    }
 
     private fun text(state: FilterState): String =
         when (state) {
@@ -163,7 +232,10 @@ class FilterNotifications(
             R.string.action_pause_15m to PAUSE_15_MIN_MS,
             R.string.action_pause_1h to PAUSE_1_H_MS,
             R.string.action_pause_until to NotificationActionReceiver.UNTIL_REENABLED,
-        ).map { (title, duration) -> action(title, NotificationActionReceiver.pause(ctx, duration)) }
+        ).map { (title, duration) ->
+            // Pausing the protection needs the phone unlocked (Android 12+), like allowing a domain (CRY-009).
+            action(title, NotificationActionReceiver.pause(ctx, duration), authenticationRequired = true)
+        }
 
     private fun resumeAction(): Notification.Action {
         val intent = NotificationActionReceiver.resume(ctx)
@@ -198,10 +270,13 @@ class FilterNotifications(
         const val ID_ERROR = 2
         const val PAUSE_15_MIN_MS = 15L * 60 * 1000
         const val PAUSE_1_H_MS = 60L * 60 * 1000
-        private const val DANGER_ID_BASE = 0x1000
-        private const val DANGER_ID_MASK = 0xFFFF
+        const val DANGER_ID_BASE = 0x1000
 
-        /** A stable id per domain: a second alert for the same domain replaces the first. */
-        fun dangerId(domain: String): Int = DANGER_ID_BASE + (domain.hashCode() and DANGER_ID_MASK)
+        /**
+         * One per process, shared by every [FilterNotifications] instance. Its counter starts at a random
+         * offset, so that ids of alerts posted by an earlier process are unlikely to be reused.
+         */
+        private val dangerIds = DangerIds(first = DANGER_ID_BASE + Random.nextInt(DANGER_ID_START_SPREAD))
+        private const val DANGER_ID_START_SPREAD = 1 shl 16
     }
 }
