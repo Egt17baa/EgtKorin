@@ -11,6 +11,8 @@ exceptions = [
 
 [advisories]
 yanked = "deny"
+unmaintained = "all"
+unsound = "all"
 
 [bans]
 multiple-versions = "warn"

@@ -5,6 +5,8 @@ confidence-threshold = 0.9
 
 [advisories]
 yanked = "deny"
+unmaintained = "all"
+unsound = "all"
 
 [bans]
 multiple-versions = "warn"
