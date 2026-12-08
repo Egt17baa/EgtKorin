@@ -132,6 +132,9 @@ private class FakeEngine(
     val matched = mutableListOf<List<String>>()
     var onScan: (List<String>) -> Unit = {}
 
+    /** Errors thrown by one call of `scan` only, by its index (0 = first call). */
+    val callErrors = mutableMapOf<Int, Throwable>()
+
     override fun open(): ScanSession {
         hashesAtReads()
         opens++
@@ -144,6 +147,7 @@ private class FakeEngine(
                 scans += paths to fullAnalysis
                 onScan(paths)
                 scanError?.let { throw it }
+                callErrors[scans.size - 1]?.let { throw it }
                 val files =
                     paths.map { p ->
                         val issue = issues[p]
@@ -211,10 +215,14 @@ private class FakeResults : AppScanDao {
 
 private class FakeTrusted : TrustedAppDao {
     val rows = mutableMapOf<String, TrustedAppEntity>()
+    var failGet = false
 
     override fun observeAll(): Flow<List<TrustedAppEntity>> = MutableStateFlow(rows.values.toList())
 
-    override suspend fun get(packageName: String): TrustedAppEntity? = rows[packageName]
+    override suspend fun get(packageName: String): TrustedAppEntity? {
+        if (failGet) throw IOException("disk I/O error")
+        return rows[packageName]
+    }
 
     override suspend fun trust(e: TrustedAppEntity) {
         rows[e.packageName] = e
@@ -734,6 +742,56 @@ class AppScannerTest {
         }
 
     @Test
+    fun chunk_failure_keeps_known_hit_of_earlier_chunk() =
+        runTest {
+            val paths = List(65) { "/data/app/big/split_$it.apk" }
+            apps.install(appFacts("big", paths = paths))
+            engine.malware += hashOf(paths.first())
+            engine.callErrors[1] = KorinException("scan failed")
+
+            assertEquals(1, scanner(this).scanPackages(listOf("big")))
+
+            val r = results.rows.getValue("big")
+            assertEquals(ScanStatus.PARTIAL to AppVerdict.KNOWN_MALWARE, r.status to r.verdict)
+            assertEquals(ScanFailure.ENGINE_ERROR, r.failure)
+            assertEquals(paths.take(64).map { it.substringAfterLast('/') }, r.files.map { it.name })
+            assertTrue(r.files.first().known)
+            assertEquals(1, engine.closes)
+        }
+
+    @Test
+    fun chunk_failure_without_known_hit_is_failed() =
+        runTest {
+            val paths = List(65) { "/data/app/big/split_$it.apk" }
+            apps.install(appFacts("big", paths = paths))
+            engine.callErrors[1] = ScanEngineException(ScanFailure.ENGINE_UNAVAILABLE, "unlinked")
+
+            assertEquals(1, scanner(this).scanPackages(listOf("big")))
+
+            val r = results.rows.getValue("big")
+            assertEquals(ScanStatus.FAILED to AppVerdict.UNSCANNED, r.status to r.verdict)
+            assertEquals(ScanFailure.ENGINE_UNAVAILABLE, r.failure)
+            assertTrue(r.reasons.isEmpty())
+        }
+
+    @Test
+    fun cancellation_in_a_later_chunk_propagates() =
+        runTest {
+            val paths = List(65) { "/data/app/big/split_$it.apk" }
+            apps.install(appFacts("big", paths = paths))
+            engine.malware += hashOf(paths.first())
+            engine.callErrors[1] = CancellationException("stopped")
+            try {
+                scanner(this).scanPackages(listOf("big"))
+                fail("cancellation must propagate")
+            } catch (_: CancellationException) {
+                // expected
+            }
+            assertNull(results.rows["big"])
+            assertEquals(1, engine.closes)
+        }
+
+    @Test
     fun app_over_256_paths_is_package_unreadable() =
         runTest {
             apps.install(appFacts("huge", paths = List(257) { "/data/app/huge/split_$it.apk" }))
@@ -1131,6 +1189,89 @@ class AppScannerTest {
 
             assertEquals(before, results.rows.toMap())
             assertEquals(0, engine.opens)
+        }
+
+    @Test
+    fun rescore_holds_a_downgrade_caused_by_an_unknown_fact() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            val high = results.rows.getValue("a")
+            assertEquals(AppVerdict.HIGH, high.verdict)
+            apps.install(appFacts("a", accessibility = null))
+
+            assertEquals(0, s.rescore())
+
+            assertEquals(high, results.rows.getValue("a"))
+            assertEquals(1, alerts.size)
+        }
+
+    @Test
+    fun rescore_applies_a_downgrade_with_known_facts() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            apps.install(appFacts("a", accessibility = false))
+
+            assertEquals(1, s.rescore())
+
+            assertEquals(AppVerdict.LOW, results.rows.getValue("a").verdict)
+            assertEquals(AppVerdict.HIGH, alerts.last().previous?.verdict)
+        }
+
+    @Test
+    fun rescore_applies_an_upgrade_with_unknown_facts() =
+        runTest {
+            apps.install(appFacts("a"))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            apps.install(appFacts("a", accessibility = true).copy(deviceAdminActive = null, hiddenFromLauncher = null))
+
+            assertEquals(1, s.rescore())
+
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
+        }
+
+    @Test
+    fun rescore_never_turns_partial_into_complete() =
+        runTest {
+            store(row("a", status = ScanStatus.PARTIAL))
+            apps.install(appFacts("a", accessibility = true))
+
+            assertEquals(1, scanner(this).rescore())
+
+            val r = results.rows.getValue("a")
+            assertEquals(ScanStatus.PARTIAL to AppVerdict.HIGH, r.status to r.verdict)
+        }
+
+    @Test
+    fun rematch_rescans_a_row_whose_files_cell_was_corrupt() =
+        runTest {
+            store(row("a", files = emptyList(), hashesListAt = 90))
+            apps.install(appFacts("a"))
+
+            scanner(this).rematchHashes()
+
+            assertEquals(1, engine.scans.size)
+            assertEquals(
+                1,
+                results.rows
+                    .getValue("a")
+                    .files.size,
+            )
+        }
+
+    @Test
+    fun trust_lookup_failure_still_alerts_untrusted() =
+        runTest {
+            apps.install(appFacts("a"))
+            trusted.failGet = true
+
+            scanner(this).scanPackages(listOf("a"))
+
+            assertFalse(alerts.single().trusted)
         }
 
     @Test

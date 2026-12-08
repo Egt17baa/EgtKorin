@@ -730,13 +730,18 @@ cubren las pruebas JVM de `FilterRunner`.
     ⇒ `NO_HASH_LIST`, sin archivos ⇒ `PACKAGE_UNREADABLE`, si no `ENGINE_ERROR`), y el motivo sale solo de una
     excepción o del primer archivo con `issue`, nunca de los avisos de la fase de rastreadores.
   - **Más de 64 rutas**: llamadas de hasta 64 en orden, uniendo archivos (concatenados), rastreadores y avisos (sin
-    repetir). Más de 256 ⇒ FAILED / `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda
+    repetir). Cada llamada se captura por separado: si una falla, se guardan los archivos de las anteriores con el
+    fallo, así un hash conocido ya encontrado sigue dando «Malware conocido» (PARTIAL); sin coincidencia, FAILED con
+    el motivo de esa llamada. La cancelación se propaga. Más de 256 ⇒ FAILED / `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda
     decide cuántos splits tiene; marcarla ilegible sería una forma de saltarse el hash).
   - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
     acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre
     los datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis
     completo que no son FAILED ni «Malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; no toca
-    `scannedAtMs`. `reconcile()` termina con `rescore()` (salvo las apps que acaba de analizar) y anota
+    `scannedAtMs`. **Nunca baja el nivel por no saber**: si el veredicto nuevo es menor y algún hecho `*_ACTIVE`, o
+    uno en el que se apoyan los motivos guardados (superposición, oculta, origen), es desconocido ahora (lectura
+    fallida, que el puntuador trata como ausente), la fila guardada se queda y no se avisa. Subir de nivel, o bajar
+    con todos los hechos conocidos, sí se aplica. Una fila PARTIAL sigue PARTIAL. `reconcile()` termina con `rescore()` (salvo las apps que acaba de analizar) y anota
     `lastFullReconcileMs`.
   - **Avisos**: tras cada escritura, `AppAlertSink.onResult(anterior, actual, confianza)`; hay confianza solo con fila
     de confianza y la misma firma conocida. Un sumidero que lanza se registra y la cola sigue (hasta la tarea 12 es

@@ -41,7 +41,8 @@ fun interface AppAlertSink {
  * alert. Every public method takes the queue, runs on [dispatcher] (I/O), checks cancellation between apps, opens at
  * most one native session per call, writes each app in its own short statement (never one transaction for a pass)
  * and returns how many rows it wrote (skipped and deleted apps do not count). With the module off, or settings that
- * cannot be read, every method returns 0 and touches nothing.
+ * cannot be read, every method returns 0 and touches nothing. A Room write that fails (a full disk) ends the call:
+ * the session is closed, the exception reaches the caller, and the remaining apps wait for the next call.
  *
  * An app is unchanged when its version code, update time, APK paths and required kind of analysis are the stored
  * ones. Unchanged apps are not read again: a newer hash list only re-matches the stored hashes; an unchanged FAILED
@@ -132,7 +133,9 @@ class AppScanner(
      * The risk of unchanged, fully analysed rows (not FAILED, not KNOWN_MALWARE) computed again from the facts of now,
      * on the stored file data: no native session, no APK read. [names] null = every stored row. A row is written, and
      * the alert sink told, only when its verdict or reasons changed; its scan time stays. An app no longer installed
-     * is deleted; one whose facts cannot be read is left as it is. Returns how many rows changed.
+     * is deleted; one whose facts cannot be read is left as it is. A lower verdict is not written while a fact it would
+     * rest on is unknown (a failed read scores as absent), and a PARTIAL row stays PARTIAL. Returns how many rows
+     * changed.
      */
     suspend fun rescore(names: Collection<String>? = null): Int =
         serial { current ->
@@ -230,6 +233,8 @@ class AppScanner(
     private fun readHashesListAt(): Long? =
         try {
             hashesListAt()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             safeLog("app scan: hash list time unreadable", e)
             null
@@ -381,6 +386,8 @@ class AppScanner(
         batch: Batch,
         stored: AppScanResultEntity,
     ): Rematch {
+        // A valid row without files had a corrupt cell: it is treated as changed (Task 5 minor 2).
+        if (stored.files.isEmpty()) return Rematch.NeedsScan
         val hashes = stored.files.mapNotNull { it.sha256 }.map { decodeSha256(it) ?: return Rematch.NeedsScan }
         val found =
             try {
@@ -440,7 +447,7 @@ class AppScanner(
      * Scans [facts]' APKs and writes the row. When the engine throws or a file cannot be read, the facts are read
      * again once: the app is gone ⇒ its row is deleted; it changed ⇒ it is scanned once more with the new facts.
      */
-    @Suppress("TooGenericExceptionCaught", "ReturnCount") // Engine failures become the row's failure.
+    @Suppress("ReturnCount") // One early exit per outcome reads clearer than nesting.
     private suspend fun scanApp(
         batch: Batch,
         facts: AppFacts,
@@ -454,22 +461,9 @@ class AppScanner(
             return failed(batch, name, summary, facts, stored, ScanFailure.PACKAGE_UNREADABLE)
         }
         val full = batch.requiresFull(summary.system)
-        var thrown: ScanFailure? = null
-        val scan =
-            try {
-                scanInChunks(batch.session(), paths, full)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                safeLog("app scan: engine failed", e)
-                thrown = failureOf(e)
-                null
-            } catch (e: LinkageError) {
-                safeLog("app scan: engine not linked", e)
-                thrown = failureOf(e)
-                null
-            }
-        if (!retried && (scan == null || scan.files.any { it.issue == ISSUE_UNREADABLE })) {
+        val (scan, error) = scanInChunks(batch, paths, full)
+        val thrown = error?.let(::failureOf)
+        if (!retried && (error != null || scan?.files.orEmpty().any { it.issue == ISSUE_UNREADABLE })) {
             // Gone or replaced while being read? A failure to read the facts again keeps the first answer.
             val again = readFacts(batch, name)
             if (again is FactsRead.Gone) return drop(name, stored)
@@ -544,20 +538,43 @@ class AppScanner(
             else -> ScanFailure.ENGINE_ERROR
         }
 
-    /** More than 64 paths: calls of at most 64, in order; files concatenated, trackers and their issues united. */
+    /**
+     * More than 64 paths: calls of at most 64, in order; files concatenated, trackers and their issues united. Each
+     * call is caught on its own: when one throws (or the session cannot open) the scan stops there, and the files of
+     * the earlier calls are kept with the error, so a known hash already found still decides (KNOWN_MALWARE, PARTIAL).
+     * The kept files are a prefix of the paths, in order. Null scan: not even the first call returned.
+     */
+    @Suppress("TooGenericExceptionCaught") // Engine failures become the row's failure; cancellation is rethrown.
     private fun scanInChunks(
-        session: ScanSession,
+        batch: Batch,
         paths: List<String>,
         full: Boolean,
-    ): NativeScan {
-        val parts = paths.chunked(MAX_PATHS_PER_CALL).map { session.scan(it, full) }
-        return parts.singleOrNull()
-            ?: NativeScan(
-                hashesLoaded = parts.all { it.hashesLoaded },
-                files = parts.flatMap { it.files },
-                trackers = parts.flatMap { it.trackers }.distinct(),
-                trackerIssues = parts.flatMap { it.trackerIssues }.distinct(),
-            )
+    ): Pair<NativeScan?, Throwable?> {
+        val parts = mutableListOf<NativeScan>()
+        var error: Throwable? = null
+        for (chunk in paths.chunked(MAX_PATHS_PER_CALL)) {
+            try {
+                parts += batch.session().scan(chunk, full)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e
+            } catch (e: LinkageError) {
+                error = e
+            }
+            if (error != null) break
+        }
+        error?.let { safeLog("app scan: engine failed", it) }
+        val scan =
+            parts.singleOrNull() ?: parts.takeIf { it.isNotEmpty() }?.let {
+                NativeScan(
+                    hashesLoaded = it.all { p -> p.hashesLoaded },
+                    files = it.flatMap { p -> p.files },
+                    trackers = it.flatMap { p -> p.trackers }.distinct(),
+                    trackerIssues = it.flatMap { p -> p.trackerIssues }.distinct(),
+                )
+            }
+        return scan to error
     }
 
     /** The facts could not be read: a FAILED row, unless that would replace a valid result. */
@@ -659,12 +676,48 @@ class AppScanner(
         val facts = (read as? FactsRead.Found)?.facts ?: return false
         if (!sameApp(facts.summary, row) || !batch.requiresFull(facts.summary.system)) return false
         val risk = RiskScorer.score(facts)
-        val (status, verdict) = Verdicts.decide(storedScan(row), risk, row.failure, fullAnalysis = true)
+        val (decided, verdict) = Verdicts.decide(storedScan(row), risk, row.failure, fullAnalysis = true)
         val reasons = risk.reasons.map { it.name }
         if (verdict == row.verdict && reasons == row.reasons) return false
+        if (rank(verdict) < rank(row.verdict) && unknownBehind(row, facts)) {
+            safeLog("app scan: lower risk from unknown facts, stored verdict kept")
+            return false
+        }
+        // The stored tracker issues may have been lost to a corrupt cell: a rescore never completes an analysis.
+        val status = if (row.status == ScanStatus.PARTIAL) ScanStatus.PARTIAL else decided
         write(row, row.copy(status = status, verdict = verdict, reasons = reasons))
         return true
     }
+
+    /**
+     * A fact the stored reasons rest on, or any `*_ACTIVE` fact, is unknown now (a failed read, scored as absent):
+     * a lower verdict would rest on not knowing, so the stored one stays.
+     */
+    private fun unknownBehind(
+        row: AppScanResultEntity,
+        facts: AppFacts,
+    ): Boolean {
+        val activeUnknown =
+            facts.accessibilityEnabled == null ||
+                facts.deviceAdminActive == null ||
+                facts.notificationListenerEnabled == null
+        return activeUnknown ||
+            row.reasons.any { reason ->
+                when (reason) {
+                    RiskReason.OVERLAY.name -> facts.overlayAllowed == null
+                    RiskReason.HIDDEN_FROM_LAUNCHER.name -> facts.hiddenFromLauncher == null
+                    RiskReason.UNKNOWN_SOURCE.name -> facts.origin == InstallOrigin.UNREADABLE
+                    else -> false
+                }
+            }
+    }
+
+    private fun rank(verdict: AppVerdict): Int =
+        when (verdict) {
+            AppVerdict.HIGH -> RANK_HIGH
+            AppVerdict.MEDIUM -> RANK_MEDIUM
+            else -> RANK_LOW
+        }
 
     private fun rescorable(row: AppScanResultEntity): Boolean =
         row.status != ScanStatus.FAILED &&
@@ -681,9 +734,8 @@ class AppScanner(
         row: AppScanResultEntity,
     ): AppScanResultEntity {
         results.upsert(row)
+        val isTrusted = isTrusted(row)
         try {
-            val trust = trusted.get(row.packageName)
-            val isTrusted = trust != null && row.signingDigest != null && trust.signingDigest == row.signingDigest
             alerts.onResult(previous, row, isTrusted)
         } catch (e: CancellationException) {
             throw e
@@ -692,6 +744,19 @@ class AppScanner(
         }
         return row
     }
+
+    /** Trusted only with a trust row and the same known signer; a trust row that cannot be read is no trust. */
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun isTrusted(row: AppScanResultEntity): Boolean =
+        try {
+            val trust = trusted.get(row.packageName)
+            trust != null && row.signingDigest != null && trust.signingDigest == row.signingDigest
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("app scan: trust unreadable, alerting as untrusted", e)
+            false
+        }
 
     /** Deletes [name]'s row if there is one. Always null: nothing was written. */
     private suspend fun drop(
@@ -722,6 +787,9 @@ class AppScanner(
         const val MAX_PATHS_PER_CALL = 64
         const val MAX_PATHS = 256
         const val MAX_DELETE_NAMES = 900
+        const val RANK_LOW = 0
+        const val RANK_MEDIUM = 1
+        const val RANK_HIGH = 2
         const val RETRY_FAILED_AFTER_MS = 24L * 60 * 60 * 1000
         const val ISSUE_UNREADABLE = "unreadable"
         const val SHA256_BYTES = 32
