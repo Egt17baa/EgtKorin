@@ -459,6 +459,33 @@ extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { varia
 
 // --- Static analysis and licences ----------------------------------------------------------------
 
+// Build tooling only, never in the APK: AGP 9.5.3's lint tool (lint-gradle 32.5.3, configuration androidLintTool)
+// resolves its own copies of these vulnerable modules; this raises them to fixed versions, like the buildscript block
+// in android/build.gradle.kts. Delete this whole block when AGP is 9.6.0 or later. Advisory IDs as reported by OSV on
+// 2026-12-08.
+dependencies {
+    constraints {
+        "androidLintTool"("org.bouncycastle:bcprov-jdk18on:1.86") {
+            because("GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26; 1.86 is what AGP 9.6.0-alpha08 uses")
+        }
+        "androidLintTool"("org.bouncycastle:bcpkix-jdk18on:1.86") {
+            because("GHSA-wg6q-6289-32hp; 1.86 is what AGP 9.6.0-alpha08 uses")
+        }
+        "androidLintTool"("org.bouncycastle:bcutil-jdk18on:1.86") {
+            because("Must match bcprov-jdk18on and bcpkix-jdk18on")
+        }
+        "androidLintTool"("com.google.guava:guava:33.7.2-jre") {
+            because("GHSA-xxph-c9ww-hj94; 33.7.2-jre is what AGP 9.6.0-alpha08 uses")
+        }
+        "androidLintTool"("org.apache.httpcomponents:httpclient:4.5.14") {
+            because("GHSA-7r82-7xv7-xcpj (via httpmime 4.5.6); 4.5.14 is what AGP 9.6.0-alpha08 uses")
+        }
+        "androidLintTool"("org.apache.commons:commons-lang3:3.18.0") {
+            because("GHSA-j288-q9x7-2f5v (via commons-compress)")
+        }
+    }
+}
+
 detekt {
     buildUponDefaultConfig = true
     config.setFrom(rootDir.resolve("detekt.yml"))

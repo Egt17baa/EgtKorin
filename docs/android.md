@@ -162,6 +162,25 @@ cd android
 La CI ejecuta esa misma orden de escritura tras compilar y exige `git diff --exit-code` sobre el fichero: así
 comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
 
+### Restricciones sobre módulos de AGP 9.5.3 (temporales)
+
+AGP 9.5.3 (y licensee, en el caso de plexus-utils) trae al build versiones de algunos módulos con avisos de
+seguridad. Son herramientas de compilación: **ninguno llega a la APK** (`releaseRuntimeClasspath` no cambia). Hasta
+que haya AGP 9.6.0 estable, unas restricciones (`constraints`) los suben a versiones corregidas; solo suben módulos
+que el informe de dependencias muestra resueltos, nunca añaden uno nuevo:
+
+- `android/build.gradle.kts`, bloque `buildscript { dependencies { constraints { … } } }` (classpath de plugins):
+  BouncyCastle `bcprov-jdk18on`, `bcpkix-jdk18on` y `bcutil-jdk18on` 1.86 (las tres iguales), Guava 33.7.2-jre,
+  jose4j 0.9.7 (bundletool), jdom2 2.0.6.1 (jetifier), plexus-utils 3.6.1 (licensee) y commons-lang3 3.18.0.
+- `android/app/build.gradle.kts`, configuración `androidLintTool` (el classpath propio de la herramienta lint):
+  BouncyCastle 1.86, Guava 33.7.2-jre, httpclient 4.5.14 y commons-lang3 3.18.0.
+
+BouncyCastle, Guava y httpclient van a la versión que pide AGP 9.6.0-alpha08; los demás, a la menor versión
+corregida. Los identificadores de los avisos (según OSV a 2026-12-08) están en cada `because(…)`. Las
+configuraciones de variante (`*CompileClasspath`, `*RuntimeClasspath`, `ksp*`) no se tocan: el Guava 33.2.1-jre
+que trae `room-compiler` al procesador KSP queda fuera de estas restricciones. **Al pasar a AGP 9.6.0 o posterior
+se borran los dos bloques enteros** y se regenera `verification-metadata.xml`.
+
 ### Almacenamiento (Plan 4, tarea 6)
 
 - **Room** 2.8.5 (`androidx.room:room-runtime`, Apache-2.0): registro de bloqueos (se borra a los 7 días,
@@ -833,6 +852,9 @@ keystore desechable, firma con él, exige que la comprobación acepte la huella 
 job) y que la comprobación de publicación la **rechace**; **verify-signed-dry-run** repite las comprobaciones de
 16 KB, ABI, permisos y manifiesto y motor sin cambios sobre esa APK.
 `dry_run` desmarcado solo se acepta lanzando el flujo sobre una etiqueta `v*`; sobre una rama, falla.
+
+**Primera publicación desde las restricciones de AGP** («Restricciones sobre módulos de AGP 9.5.3»): compare la
+salida del paso de firma con la de la publicación anterior (`release.yml` no se ejecuta en la CI de las ramas).
 
 Verificar una APK descargada: `sha256sum -c EgtKorin-X.Y.Z.apk.sha256` y
 `apksigner verify --print-certs EgtKorin-X.Y.Z.apk` (la huella debe ser la del README).
