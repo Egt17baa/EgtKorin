@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Looper
+import java.io.Closeable
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -80,27 +81,49 @@ fun androidRootSignals(context: Context): RootSignals {
             }
         },
         buildTags = { Build.TAGS },
-        systemProperty = ::readSystemProperty,
+        systemProperty = { readSystemProperty(it) },
     )
 }
 
 /**
  * Reads [name] with `getprop`: at most 1 s and 128 bytes, never on the main thread. Any failure is null.
  * (`System.getProperty` does not see Android system properties, hence the process.)
+ * [onMainThread] and [start] are seams for the tests.
  */
 @Suppress("TooGenericExceptionCaught", "ReturnCount")
-internal fun readSystemProperty(name: String): String? {
-    if (Looper.getMainLooper()?.thread === Thread.currentThread()) return null
+internal fun readSystemProperty(
+    name: String,
+    onMainThread: () -> Boolean = { Looper.getMainLooper()?.thread === Thread.currentThread() },
+    start: (String) -> Process = { ProcessBuilder(GETPROP, it).redirectErrorStream(true).start() },
+): String? {
     var process: Process? = null
     return try {
-        process = ProcessBuilder(GETPROP, name).redirectErrorStream(true).start()
+        if (onMainThread()) return null
+        process = start(name)
         if (!process.waitFor(GETPROP_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return null
         val buffer = ByteArray(GETPROP_MAX_BYTES)
-        val read = process.inputStream.use { it.read(buffer) }
+        val read = process.inputStream.read(buffer)
         if (read <= 0) null else String(buffer, 0, read, Charsets.UTF_8).trim()
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        null
     } catch (_: Exception) {
         null
     } finally {
-        process?.destroyForcibly()
+        process?.let { p ->
+            p.destroyForcibly()
+            closeQuietly(p.outputStream)
+            closeQuietly(p.inputStream)
+            closeQuietly(p.errorStream)
+        }
+    }
+}
+
+@Suppress("TooGenericExceptionCaught", "SwallowedException")
+private fun closeQuietly(stream: Closeable) {
+    try {
+        stream.close()
+    } catch (_: Exception) {
+        // nothing useful to do with a failed close
     }
 }

@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.apps
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -88,5 +89,38 @@ class RootSignalsTest {
                 systemProperty = { fail() },
             ).check()
         assertEquals(setOf(RootSignal.ROOT_MANAGER, RootSignal.TEST_KEYS), partial)
+    }
+
+    private fun echo(text: String) = { _: String -> ProcessBuilder("/bin/echo", text).start() }
+
+    @Test
+    fun property_is_read_from_the_process() {
+        assertEquals("1", readSystemProperty("x", { false }, echo("1")))
+    }
+
+    @Test
+    fun main_thread_or_failed_start_is_null() {
+        assertNull(readSystemProperty("x", { true }, echo("1")))
+        assertNull(readSystemProperty("x", { throw IllegalStateException("no looper") }, echo("1")))
+        assertNull(readSystemProperty("x", { false }, { throw java.io.IOException("no getprop") }))
+    }
+
+    @Test
+    fun timeout_is_null_and_kills_the_process() {
+        var started: Process? = null
+        val sleep = { _: String -> ProcessBuilder("/bin/sleep", "30").start().also { started = it } }
+        assertNull(readSystemProperty("x", { false }, sleep))
+        assertTrue(started!!.waitFor(5, java.util.concurrent.TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun interrupted_wait_is_null_and_keeps_the_flag() {
+        Thread.currentThread().interrupt()
+        try {
+            assertNull(readSystemProperty("x", { false }, echo("1")))
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
     }
 }
