@@ -211,6 +211,28 @@ class DomainFiles(unittest.TestCase):
         # The APK asset is read with a 1 MiB cap (TrackerSignatures).
         self.assertLessEqual((ROOT / "data" / "trackers.json").stat().st_size, 1 << 20)
 
+    def test_every_id_has_provenance(self):
+        # Opinion docs/legal/dictamenes/2026-12-08-firmas-de-rastreadores.md, condition 4: each
+        # signature names the vendor's own documentation page it was written from.
+        doc = json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8"))
+        rows = {}
+        text = (ROOT / "docs" / "legal" / "firmas-de-rastreadores.md").read_text(encoding="utf-8")
+        for line in text.splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            m = re.match(r"^`([a-z0-9-]+)`$", cells[0]) if len(cells) == 6 else None
+            if m:
+                self.assertNotIn(m.group(1), rows, f"{m.group(1)} listed twice")
+                rows[m.group(1)] = cells
+        self.assertEqual(set(rows), {t["id"] for t in doc["trackers"]})
+        for t in doc["trackers"]:
+            _, name, category, prefixes, url, date = rows[t["id"]]
+            self.assertEqual(name, t["name"], t["id"])
+            self.assertEqual(category, t["category"], t["id"])
+            self.assertEqual(re.findall(r"`(L[^`]+/)`", prefixes), t["prefixes"], t["id"])
+            # One or more vendor pages, each as an autolink: <https://…>.
+            self.assertRegex(url, r"^<https://[^ <>]+>(, <https://[^ <>]+>)*$", t["id"])
+            self.assertRegex(date, r"^\d{4}-\d{2}-\d{2}$", t["id"])
+
     def test_own_lists_have_license_header(self):
         for name in ("ads.txt", "trackers.txt"):
             head = (ROOT / "data" / "lists" / name).read_text(encoding="utf-8")[:600]

@@ -54,8 +54,43 @@ fn detect_sorted_and_unique() {
     assert_eq!(db().detect(&n), s(&["adjust", "appsflyer", "sentry"]));
 }
 
+/// The 11 original signatures; their ids never change.
+const ORIGINAL_IDS: [&str; 11] = [
+    "admob",
+    "firebase-analytics",
+    "facebook",
+    "appsflyer",
+    "adjust",
+    "unity-ads",
+    "applovin",
+    "branch",
+    "onesignal",
+    "sentry",
+    "mixpanel",
+];
+
+/// Every prefix of the bundled file, with the id that owns it.
+fn bundled_prefixes() -> Vec<(String, String)> {
+    let doc: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../data/trackers.json")).expect("json");
+    let mut out = Vec::new();
+    for t in doc["trackers"].as_array().expect("trackers") {
+        let id = t["id"].as_str().expect("id").to_string();
+        for p in t["prefixes"].as_array().expect("prefixes") {
+            out.push((id.clone(), p.as_str().expect("prefix").to_string()));
+        }
+    }
+    out
+}
+
 #[test]
-fn bundled_db_has_eleven_sdks() {
+fn bundled_db_has_60_to_100_signatures() {
+    let ids: std::collections::BTreeSet<String> =
+        bundled_prefixes().into_iter().map(|(id, _)| id).collect();
+    assert!((60..=100).contains(&ids.len()), "{} signatures", ids.len());
+    for id in ORIGINAL_IDS {
+        assert!(ids.contains(id), "original id {id} missing");
+    }
     let all = [
         "Lcom/google/android/gms/ads/X;",
         "Lcom/google/firebase/analytics/X;",
@@ -69,7 +104,55 @@ fn bundled_db_has_eleven_sdks() {
         "Lio/sentry/X;",
         "Lcom/mixpanel/X;",
     ];
-    assert_eq!(db().detect(&s(&all)).len(), 11);
+    let mut want = s(&ORIGINAL_IDS);
+    want.sort();
+    assert_eq!(db().detect(&s(&all)), want);
+}
+
+#[test]
+fn no_prefix_is_shorter_than_two_segments() {
+    for (id, p) in bundled_prefixes() {
+        let segs = p[1..p.len() - 1]
+            .split('/')
+            .filter(|x| !x.is_empty())
+            .count();
+        assert!(segs >= 2, "{id}: {p}");
+    }
+}
+
+#[test]
+fn no_prefix_covers_platform_namespaces() {
+    const PLATFORM: [&str; 5] = [
+        "Landroid/",
+        "Landroidx/",
+        "Ljava/",
+        "Lkotlin/",
+        "Lcom/google/android/gms/common/",
+    ];
+    for (id, p) in bundled_prefixes() {
+        for ns in PLATFORM {
+            // Neither inside a platform namespace nor covering it.
+            assert!(
+                !p.starts_with(ns) && !ns.starts_with(p.as_str()),
+                "{id}: {p} vs {ns}"
+            );
+        }
+    }
+}
+
+#[test]
+fn no_prefix_shadows_another_trackers_prefix() {
+    let all = bundled_prefixes();
+    for (a_id, a) in &all {
+        for (b_id, b) in &all {
+            if a_id != b_id {
+                assert!(
+                    !b.starts_with(a.as_str()),
+                    "{a_id}: {a} shadows {b_id}: {b}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

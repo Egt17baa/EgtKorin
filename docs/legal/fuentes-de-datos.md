@@ -820,3 +820,26 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
   seguido de `No cooperation, partnership or endorsement by Adguard Software Ltd is implied.` y
   del texto de permiso MIT.
 - **Veredicto:** aprobada (excepción nominativa del usuario, 2026-12-06).
+
+## 8. Datos propios: firmas de rastreadores (Plan 5a)
+
+### trackers-json
+
+- **Qué es:** `data/trackers.json` (formato 1, `docs/formats.md`), lista de prefijos de paquete de
+  SDK de publicidad, analítica, marketing y errores. No es una fuente de `data/sources.json`: no se
+  descarga de nadie. Viaja en el repositorio y como *asset* del APK.
+- **Dictamen:** `docs/legal/dictamenes/2026-12-08-firmas-de-rastreadores.md` (2026-12-08),
+  **favorable con condiciones**. Los prefijos son datos técnicos públicos que el proyecto redacta
+  desde la documentación de cada fabricante; la lista es una base propia.
+- **Procedencia:** `docs/legal/firmas-de-rastreadores.md`, con la página del fabricante y la fecha
+  de consulta de **cada** `id` (61 firmas a 2026-12-08), el aviso sobre marcas, el canal de
+  rectificación y los SDK omitidos. `scripts/test_data_files.py` comprueba que no falte ningún `id`.
+- **Condiciones:** (a) prohibido consultar o extraer εxodus Privacy (ficha `exodus-privacy`) o
+  cualquier otra base o lista de rastreadores de terceros; (b) solo el identificador, sin texto ni
+  código de la documentación; (c) prefijos específicos del producto de rastreo, nunca de
+  plataforma, y sin solaparse entre firmas (pruebas de `core/crates/korin-core/tests/trackers.rs`);
+  (d) categoría según la descripción del propio fabricante; (e) interfaz neutra: «incluye el SDK
+  *X*», sin calificar a la app ni al fabricante y sin efecto en la puntuación de riesgo.
+- **Licencia:** Apache-2.0 (campo `license` del fichero). **`NOTICE` no cambia:** no incorpora
+  datos ni textos de terceros.
+- **Veredicto:** aprobada (datos propios del proyecto).
