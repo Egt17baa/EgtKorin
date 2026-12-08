@@ -47,8 +47,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 pub use config::{
     EVENT_CAPACITY, EnabledCategories, FilterConfig, ListFile, MAX_LIST_BYTES, MAX_PENDING,
-    MAX_UPSTREAMS, TunnelError, UPSTREAM_SOCKET_LIFETIME, UPSTREAM_SOCKET_QUERIES,
-    UPSTREAM_TIMEOUT, load_engine,
+    MAX_TOTAL_LIST_BYTES, MAX_UPSTREAMS, TunnelError, UPSTREAM_SOCKET_LIFETIME,
+    UPSTREAM_SOCKET_QUERIES, UPSTREAM_TIMEOUT, load_engine,
 };
 // Test-only limits: compiled into the public API only with the `test-tuning` feature, which only
 // this crate's own tests enable. Production code cannot reach them.

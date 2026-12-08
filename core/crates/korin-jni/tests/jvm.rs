@@ -539,7 +539,7 @@ fn unknown_handle_over_jni_throws() {
 fn filter_start_errors_close_the_fd_once() {
     // Invalid config: KorinException, and the fd is closed by the native side.
     let (fd, peer) = raw_tun();
-    let Some(out) = filter_start(fd, "{\"upstream\":[\"127.0.0.1:53\"]}") else {
+    let Some(out) = filter_start(fd, "{\"upstream\":[\"192.0.2.53:53\"]}") else {
         return;
     };
     assert!(
@@ -581,7 +581,7 @@ fn filter_start_errors_close_the_fd_once() {
     let out = harness_call(
         "passthroughStart",
         "(ILjava/lang/String;)Ljava/lang/String;",
-        &[Arg::Int(fd), Arg::Str(Some("[\"127.0.0.1:5353\"]"))],
+        &[Arg::Int(fd), Arg::Str(Some("[\"192.0.2.53:5353\"]"))],
     )
     .expect("jvm");
     assert_eq!(
@@ -593,7 +593,7 @@ fn filter_start_errors_close_the_fd_once() {
     let out = harness_call(
         "passthroughStart",
         "(ILjava/lang/String;)Ljava/lang/String;",
-        &[Arg::Int(fd), Arg::Str(Some("[\"127.0.0.1:53\"]"))],
+        &[Arg::Int(fd), Arg::Str(Some("[\"192.0.2.53:53\"]"))],
     )
     .expect("jvm");
     let id: i64 = out

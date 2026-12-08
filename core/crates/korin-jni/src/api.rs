@@ -508,11 +508,19 @@ pub fn parse_upstream(json: &str) -> Result<Vec<SocketAddr>, String> {
 fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     let io = |e: std::io::Error| format!("cannot read list {path:?}: {e}");
     let file = std::fs::File::open(path).map_err(io)?;
+    let hint = file.metadata().map_err(io)?.len();
+    if hint > MAX_LIST_BYTES {
+        return Err(format!(
+            "list {path:?} is larger than {MAX_LIST_BYTES} bytes"
+        ));
+    }
+    // Fallible, exact reservation: failing to allocate is an error, not a process abort.
     let mut bytes = Vec::new();
-    file.take(MAX_LIST_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
-    if bytes.len() as u64 > MAX_LIST_BYTES {
+    bytes
+        .try_reserve_exact(usize::try_from(hint + 1).unwrap_or(usize::MAX))
+        .map_err(|_| io(std::io::ErrorKind::OutOfMemory.into()))?;
+    file.take(hint + 1).read_to_end(&mut bytes).map_err(io)?;
+    if bytes.len() as u64 > hint {
         return Err(format!(
             "list {path:?} is larger than {MAX_LIST_BYTES} bytes"
         ));

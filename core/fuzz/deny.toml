@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# cargo-deny for the fuzz crate only (a separate workspace, never shipped). Same rules as
+# ../deny.toml, plus one crate-scoped exception: libfuzzer-sys is "(MIT OR Apache-2.0) AND NCSA"
+# (user decision 2026-12-08, spec section 5). NCSA is never added to the global allow list.
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "0BSD", "Unicode-3.0"]
+confidence-threshold = 0.9
+exceptions = [
+    { crate = "libfuzzer-sys", allow = ["NCSA"] },
+]
+
+[advisories]
+yanked = "deny"
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -503,7 +503,7 @@ fn upstream_json_is_parsed() {
     assert!(parse_upstream(r#"["9.9.9.9:54"]"#).is_err());
     assert!(parse_upstream(r#"{"upstream":[]}"#).is_err());
     assert!(parse_upstream("[]").is_err());
-    let big = format!("[{}\"127.0.0.1:53\"]", " ".repeat(MAX_CONFIG_BYTES));
+    let big = format!("[{}\"192.0.2.53:53\"]", " ".repeat(MAX_CONFIG_BYTES));
     assert_eq!(
         parse_upstream(&big).unwrap_err(),
         "upstreamJson larger than 1 MiB"
@@ -599,7 +599,7 @@ fn filter_update_reloads_and_surfaces_errors() {
     assert!(err.starts_with("invalid list"), "{err}");
     let mut wrong_port: serde_json::Value =
         serde_json::from_str(&config_json(None, &[])).expect("json");
-    wrong_port["upstream"] = serde_json::json!(["127.0.0.1:5353"]);
+    wrong_port["upstream"] = serde_json::json!(["192.0.2.53:5353"]);
     assert!(filter_update(id, &wrong_port.to_string()).is_err());
     // The old engine keeps running and blocking.
     peer.send(&query_v4("ads.example.com", TYPE_A, 1))
@@ -608,7 +608,7 @@ fn filter_update_reloads_and_surfaces_errors() {
     assert_eq!(filter_status(id), Ok(0));
 
     // A valid update with an allowlist entry is applied: the name is no longer blocked, so it
-    // goes upstream (127.0.0.1:53, where nothing answers) and produces no event.
+    // goes upstream (192.0.2.53:53, where nothing answers) and produces no event.
     let ads = dir.write("ads2.kfl", &kfl(&["ads.example.com"]));
     filter_update(id, &config_json(Some(&ads), &["ads.example.com"])).expect("update");
     let _ = filter_poll_events(id, 100).expect("drain");
@@ -638,7 +638,7 @@ fn start_error_closes_the_fd() {
 #[test]
 fn passthrough_starts_and_stops() {
     let (tun, _peer) = tun_pair();
-    let id = passthrough_start(OwnedFd::from(tun), r#"["127.0.0.1:53"]"#).expect("start");
+    let id = passthrough_start(OwnedFd::from(tun), r#"["192.0.2.53:53"]"#).expect("start");
     assert_eq!(filter_status(id), Ok(0));
     assert_eq!(
         filter_poll_events(id, 10).expect("poll"),

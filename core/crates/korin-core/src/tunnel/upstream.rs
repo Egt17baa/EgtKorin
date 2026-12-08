@@ -6,6 +6,14 @@
 //! is rotated (every [`UPSTREAM_SOCKET_QUERIES`] queries or [`UPSTREAM_SOCKET_LIFETIME`]), and a
 //! retired slot keeps its socket until its in-flight queries are answered or time out.
 //!
+//! Failover: with two or more distinct resolvers the timeout is split in two attempt windows.
+//! A query that gets no answer in the first window is sent once more, to the next resolver, and
+//! gets SERVFAIL only when the second window also passes. A resolver that misses
+//! [`DEMOTE_AFTER`] windows in a row without any answer is tried last for [`DEMOTE_FOR`]; after
+//! that it is tried first again, which is the recovery probe. A reply resets its count. A query
+//! is kept for the retry only while it is at most [`RETRY_PAYLOAD_MAX`] bytes, so the memory held
+//! is bounded by the table size times that.
+//!
 //! Invariants (relied on by the loop's per-unit `catch_unwind`, see `loop_.rs`):
 //! - Every live [`Pending`] entry has exactly one `(id, seq)` in `order`; `order` may also hold
 //!   stale pairs (answered or failed entries), which are skipped. A new entry is pushed to `order`
@@ -13,6 +21,9 @@
 //!   pair, never an entry that can neither expire nor be evicted.
 //! - `order` is in insertion order and the timeout is fixed per forwarder, so it is also in
 //!   deadline order: the front holds the next deadline.
+//! - `Pending::deadline` is `sent + window()`, with `window()` the same for every entry, so the
+//!   deadline order is the send order; [`Forwarder::set_upstreams`] recomputes the deadlines when
+//!   the window changes.
 //! - `Slot::inflight` counts the live entries of a slot; it only guides when a retired socket is
 //!   closed, so an unwind that leaves it off by one delays or hastens that close, nothing else.
 
@@ -34,6 +45,12 @@ const RECV_BATCH: usize = 64;
 /// Attempts at drawing an upstream ID not in use. With at most 512 of 65 536 IDs taken, a draw
 /// collides with probability below 1/128, so 64 failures in a row do not happen in practice.
 const ID_DRAWS: usize = 64;
+/// Consecutive attempt windows without any answer after which a resolver is tried last.
+const DEMOTE_AFTER: u32 = 2;
+/// How long a resolver that stopped answering is tried last.
+const DEMOTE_FOR: Duration = Duration::from_secs(30);
+/// Largest upstream query kept for the retry (DNS over UDP fits in far less).
+const RETRY_PAYLOAD_MAX: usize = 1280;
 
 /// One connected socket to one resolver (the socket is created on first use).
 #[derive(Debug)]
@@ -46,6 +63,10 @@ struct Slot {
     /// Queries sent on the current socket and when it was opened (for rotation).
     sent: u32,
     born: Instant,
+    /// Attempt windows in a row that passed without any reply on this resolver.
+    misses: u32,
+    /// While in the future and `misses >= DEMOTE_AFTER`, the resolver is tried last.
+    demoted_until: Option<Instant>,
 }
 
 impl Slot {
@@ -57,6 +78,8 @@ impl Slot {
             inflight: 0,
             sent: 0,
             born: now,
+            misses: 0,
+            demoted_until: None,
         }
     }
 }
@@ -66,9 +89,13 @@ struct Pending {
     ctx: ReplyCtx,
     slot: usize,
     deadline: Instant,
+    /// When this attempt was sent (`deadline = sent + window()`).
+    sent: Instant,
     seq: u64,
     /// An OPT record was added to the query: remove the resolver's from the reply.
     strip_opt: bool,
+    /// The upstream query, kept for one retry on the next resolver.
+    retry: Option<Vec<u8>>,
 }
 
 #[derive(Debug)]
@@ -174,6 +201,11 @@ impl Forwarder {
                 s.sock = None;
             }
         }
+        // The window may have changed (one resolver <-> several): keep deadline = sent + window.
+        let window = self.window();
+        for p in self.pending.values_mut() {
+            p.deadline = p.sent.checked_add(window).unwrap_or(p.sent);
+        }
     }
 
     /// Active slot of the `k`-th resolver, after rotating its socket if it is due.
@@ -186,12 +218,17 @@ impl Forwarder {
         if !due {
             return Some(i);
         }
-        let addr = s.addr;
+        let (addr, misses, demoted_until) = (s.addr, s.misses, s.demoted_until);
         s.active = false;
         if s.inflight == 0 {
             s.sock = None;
         }
         let j = self.alloc_slot(addr, now);
+        // The resolver's health survives the change of socket.
+        if let Some(n) = self.slots.get_mut(j) {
+            n.misses = misses;
+            n.demoted_until = demoted_until;
+        }
         *self.active.get_mut(k)? = j;
         Some(j)
     }
@@ -236,16 +273,78 @@ impl Forwarder {
             return;
         };
         let (payload, strip_opt) = upstream_query(q, id);
-        for k in 0..self.active.len() {
+        for k in self.resolver_order(now) {
             let Some(slot) = self.current(k, now) else {
-                break;
+                continue;
             };
             if self.send_on(slot, &payload, now, out) {
-                self.register(id, ctx, slot, strip_opt, now);
+                let retry = self.keep_for_retry(payload);
+                self.register(id, ctx, slot, strip_opt, retry, now);
                 return;
             }
         }
         out.extend(servfail_ctx(&ctx));
+    }
+
+    /// Whether at least two distinct resolvers are configured (failover is possible).
+    fn has_alternative(&self) -> bool {
+        let mut addrs = self
+            .active
+            .iter()
+            .filter_map(|&i| self.slots.get(i).map(|s| s.addr));
+        addrs.next().is_some_and(|first| addrs.any(|a| a != first))
+    }
+
+    /// Time one attempt has: half the timeout when a second resolver can take the retry.
+    fn window(&self) -> Duration {
+        if self.has_alternative() {
+            self.timeout / 2
+        } else {
+            self.timeout
+        }
+    }
+
+    fn keep_for_retry(&self, payload: Vec<u8>) -> Option<Vec<u8>> {
+        (self.has_alternative() && payload.len() <= RETRY_PAYLOAD_MAX).then_some(payload)
+    }
+
+    fn is_demoted(&self, i: usize, now: Instant) -> bool {
+        self.slots
+            .get(i)
+            .is_some_and(|s| s.misses >= DEMOTE_AFTER && s.demoted_until.is_some_and(|t| now < t))
+    }
+
+    /// Positions in `active`, in the order resolvers are tried: configuration order, with the
+    /// demoted ones last.
+    fn resolver_order(&self, now: Instant) -> Vec<usize> {
+        let (mut healthy, demoted): (Vec<usize>, Vec<usize>) = (0..self.active.len())
+            .partition(|&k| self.active.get(k).is_none_or(|&i| !self.is_demoted(i, now)));
+        healthy.extend(demoted);
+        healthy
+    }
+
+    /// Resends `p` to the next resolver after its attempt window passed. Returns the new entry
+    /// state when sent. The resolver that missed the window is counted (and demoted when due).
+    fn retry(&mut self, id: u16, p: Pending, now: Instant, out: &mut Vec<Vec<u8>>) {
+        let failed_addr = self.slots.get(p.slot).map(|s| s.addr);
+        self.miss(p.slot, now);
+        let Some(payload) = p.retry else {
+            out.extend(servfail_ctx(&p.ctx));
+            return;
+        };
+        for k in self.resolver_order(now) {
+            let Some(slot) = self.current(k, now) else {
+                continue;
+            };
+            if self.slots.get(slot).map(|s| s.addr) == failed_addr {
+                continue;
+            }
+            if self.send_on(slot, &payload, now, out) {
+                self.register(id, p.ctx, slot, p.strip_opt, None, now);
+                return;
+            }
+        }
+        out.extend(servfail_ctx(&p.ctx));
     }
 
     /// Sends on `slot`, creating its socket if needed. A hard send error fails the slot (its
@@ -300,7 +399,15 @@ impl Forwarder {
         None
     }
 
-    fn register(&mut self, id: u16, ctx: ReplyCtx, slot: usize, strip_opt: bool, now: Instant) {
+    fn register(
+        &mut self,
+        id: u16,
+        ctx: ReplyCtx,
+        slot: usize,
+        strip_opt: bool,
+        retry: Option<Vec<u8>>,
+        now: Instant,
+    ) {
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
         // `order` first: see the module invariants.
@@ -312,9 +419,11 @@ impl Forwarder {
                 slot,
                 // An unrepresentable deadline (only with a test timeout near `Duration::MAX`)
                 // expires at once rather than never.
-                deadline: now.checked_add(self.timeout).unwrap_or(now),
+                deadline: now.checked_add(self.window()).unwrap_or(now),
+                sent: now,
                 seq,
                 strip_opt,
+                retry,
             },
         );
         if let Some(s) = self.slots.get_mut(slot) {
@@ -363,7 +472,8 @@ impl Forwarder {
         }
     }
 
-    /// Answers SERVFAIL to every query whose deadline is at or before `now`.
+    /// Handles every query whose deadline is at or before `now`: the first time (with a second
+    /// resolver available) it is sent to the next resolver, otherwise it is answered SERVFAIL.
     pub(crate) fn expire(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) {
         while let Some(deadline) = self.next_deadline() {
             if deadline > now {
@@ -372,7 +482,23 @@ impl Forwarder {
             if let Some((id, _)) = self.order.pop_front()
                 && let Some(p) = self.take(id)
             {
-                out.extend(servfail_ctx(&p.ctx));
+                // `retry` is `Some` at most once per query, so this cannot loop.
+                if p.retry.is_some() && self.has_alternative() {
+                    self.retry(id, p, now, out);
+                } else {
+                    self.miss(p.slot, now);
+                    out.extend(servfail_ctx(&p.ctx));
+                }
+            }
+        }
+    }
+
+    /// Counts an attempt window that passed without a reply on `slot`.
+    fn miss(&mut self, slot: usize, now: Instant) {
+        if let Some(s) = self.slots.get_mut(slot) {
+            s.misses = s.misses.saturating_add(1);
+            if s.misses >= DEMOTE_AFTER {
+                s.demoted_until = now.checked_add(DEMOTE_FOR);
             }
         }
     }
@@ -435,6 +561,10 @@ impl Forwarder {
             return;
         }
         if let Some(p) = self.take(id) {
+            if let Some(s) = self.slots.get_mut(slot) {
+                s.misses = 0;
+                s.demoted_until = None;
+            }
             out.extend(upstream_answer(&p.ctx, reply, p.strip_opt));
         }
     }
@@ -510,10 +640,10 @@ mod tests {
         let mut f = Forwarder::new(&["127.0.0.1:53".parse().unwrap()], &tuning(2)).unwrap();
         let now = Instant::now();
         // Two live entries, then many answered ones behind them.
-        f.register(1, ctx(1), 0, false, now);
-        f.register(2, ctx(2), 0, false, now);
+        f.register(1, ctx(1), 0, false, None, now);
+        f.register(2, ctx(2), 0, false, None, now);
         for i in 3..200u16 {
-            f.register(i, ctx(i), 0, false, now);
+            f.register(i, ctx(i), 0, false, None, now);
             assert!(f.take(i).is_some());
         }
         assert!(
@@ -534,10 +664,10 @@ mod tests {
     fn eviction_answers_the_oldest() {
         let mut f = Forwarder::new(&["127.0.0.1:53".parse().unwrap()], &tuning(2)).unwrap();
         let now = Instant::now();
-        f.register(10, ctx(10), 0, false, now);
-        f.register(11, ctx(11), 0, false, now);
+        f.register(10, ctx(10), 0, false, None, now);
+        f.register(11, ctx(11), 0, false, None, now);
         assert!(f.take(10).is_some());
-        f.register(12, ctx(12), 0, false, now);
+        f.register(12, ctx(12), 0, false, None, now);
         let mut out = Vec::new();
         f.evict_oldest(&mut out);
         assert_eq!(out.len(), 1);
@@ -553,7 +683,7 @@ mod tests {
         };
         let mut f = Forwarder::new(&["127.0.0.1:53".parse().unwrap()], &t).unwrap();
         let now = Instant::now();
-        f.register(1, ctx(1), 0, false, now);
+        f.register(1, ctx(1), 0, false, None, now);
         assert_eq!(
             f.next_deadline(),
             Some(now),
@@ -569,7 +699,7 @@ mod tests {
         let now = Instant::now();
         let mut out = Vec::new();
         assert!(f.send_on(0, b"x", now, &mut out));
-        f.register(1, ctx(1), 0, false, now);
+        f.register(1, ctx(1), 0, false, None, now);
         // Past the lifetime: the next query goes to a fresh slot, the old one stays open for
         // its in-flight query.
         let later = now + UPSTREAM_SOCKET_LIFETIME;

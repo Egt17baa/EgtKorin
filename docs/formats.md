@@ -499,14 +499,24 @@ desconocido es un error, para que una errata en la app no desactive una categor�
  "paused":false,"lists":[{"kind":"ads","path":"/data/…/ads-….kfl"}],"allow":["example.com"]}
 ```
 
-- `upstream`: de 1 a 4 resolvedores `ip:53` (IPv6 como `[2620:fe::fe]:53`), direcciones unicast;
-  se usa el primero y los siguientes solo si falla el envío al anterior. Puerto distinto de 53:
-  `invalid filter configuration: upstream port must be 53`.
+- `upstream`: de 1 a 4 resolvedores `ip:53` (IPv6 como `[2620:fe::fe]:53`), direcciones unicast
+  utilizables: se rechazan `0.0.0.0`/`::`, difusión IPv4, multicast, loopback (`127.0.0.0/8`,
+  `::1`) y una IPv6 link-local `fe80::/10` sin identificador de ámbito (con él, `fe80::1%3`, se
+  acepta; la `169.254/16` de IPv4 también), con `invalid filter configuration: upstream address
+  is not a usable unicast host`. Se usa el primero y los siguientes si falla el envío al
+  anterior; con dos o más resolvedores distintos, una consulta sin respuesta en la mitad del
+  tiempo (1,5 s de 3 s) se reenvía una vez al siguiente, y un resolvedor que no contesta en dos
+  ventanas seguidas pasa al final del orden 30 s (después se vuelve a probar el primero). Puerto
+  distinto de 53: `invalid filter configuration: upstream port must be 53`.
 - `block_mode`: `zero` (A/AAAA con `0.0.0.0`/`::`) o `nxdomain`.
 - `categories`: las cuatro categorías; una desactivada no se carga ni se aplica.
 - `paused`: `true` reenvía todo sin filtrar y sin eventos (pausa sin cerrar el túnel).
 - `lists`: como mucho una lista KFL2 por categoría (`kind` `ads|trackers|phishing|malware`), con
-  ruta absoluta de como mucho 4096 bytes; cada fichero como mucho 64 MiB.
+  ruta absoluta de como mucho 4096 bytes; cada fichero como mucho 64 MiB y todas las listas
+  de un motor juntas como mucho 128 MiB. La memoria se reserva con tolerancia a fallos: una lista
+  desmesurada da error (el motor en marcha sigue) y nunca aborta el proceso; el pico al cargar
+  es de unos 256 MiB en el peor caso (las listas ya cargadas más los bytes y el conjunto de la
+  que se lee), además del motor que se sustituye.
 - `allow`: excepciones del usuario, como mucho 10 000 (`allow has more than 10000 entries`; el
   array no se llega a construir entero); los nombres inválidos se descartan.
 
@@ -540,7 +550,9 @@ terminó de forma anómala: Kotlin lo para (`nativeFilterStop`) y arranca otro.
 todo carga y la configuración es válida; ante cualquier error lanza `KorinException` y el filtro
 sigue con el motor y la configuración anteriores. El registro recuerda si cada id es un filtro o un
 paso directo de reserva: sobre un paso directo (que no tiene motor y la ignoraría) lanza `filter is
-a pass-through`.
+a pass-through`. Si el hilo ya terminó (estado `2`, sin `nativeFilterStop` todavía) lanza `the
+filter is not running`: nada recogería la actualización. Si aplicar una actualización provoca un
+pánico, el hilo termina con estado `2` (nunca se pierde en silencio).
 
 `nativeFilterStop` quita el filtro del registro y espera a que su hilo termine (lo que cierra el
 descriptor). Solo espera la llamada que de verdad lo para: una segunda llamada concurrente con el

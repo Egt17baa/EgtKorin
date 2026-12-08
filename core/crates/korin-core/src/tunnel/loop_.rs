@@ -116,11 +116,19 @@ impl FilterHandle {
     /// [`load_engine`](super::load_engine)). On a pass-through handle a valid update is accepted
     /// and ignored.
     ///
+    /// An update the loop picks up and then fails to apply (a panic) ends the loop with
+    /// [`FilterStatus::Failed`], so it is never lost silently.
+    ///
     /// # Errors
     /// [`TunnelError::InvalidConfig`] if `cfg` fails [`FilterConfig::validate`]; nothing is
     /// published and the filter keeps its current engine and configuration.
+    /// [`TunnelError::NotRunning`] if the loop has ended (stopped or failed): nothing would
+    /// apply the update.
     pub fn update(&self, engine: DnsEngine, cfg: FilterConfig) -> Result<(), TunnelError> {
         validate_upstream(&cfg.upstream, self.shared.any_port)?;
+        if self.shared.status.load(Ordering::Acquire) != RUNNING {
+            return Err(TunnelError::NotRunning);
+        }
         let previous = self
             .shared
             .update
@@ -292,19 +300,27 @@ fn flush(tun: &OwnedFd, out: &mut Vec<Vec<u8>>) {
     }
 }
 
-fn apply_update<H: Handler>(shared: &Shared, handler: &mut H, fwd: &mut Forwarder) {
+/// Applies a published update. A panic while applying may leave the engine and the forwarder
+/// half-changed, so it ends the loop (`Failed`) instead of running on with a mix of old and new.
+fn apply_update<H: Handler>(
+    shared: &Shared,
+    handler: &mut H,
+    fwd: &mut Forwarder,
+) -> io::Result<()> {
     if !shared.update_ready.swap(false, Ordering::AcqRel) {
-        return;
+        return Ok(());
     }
     let update = shared
         .update
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take();
-    if let Some(update) = update {
-        // A panic here loses only this update; the previous engine and config stay.
-        let _ = guard(|| handler.apply(update, fwd));
+    if let Some(update) = update
+        && !guard(|| handler.apply(update, fwd))
+    {
+        return Err(io::Error::other("applying a filter update panicked"));
     }
+    Ok(())
 }
 
 fn run<H: Handler>(
@@ -377,7 +393,7 @@ fn run<H: Handler>(
         if shared.stop.load(Ordering::Acquire) {
             return Ok(());
         }
-        apply_update(shared, &mut handler, &mut fwd);
+        apply_update(shared, &mut handler, &mut fwd)?;
 
         // Drained: nothing left to read, so an error or hang-up flag is final (with data still
         // queued it is read first; with `IN` but nothing readable it would otherwise spin).
@@ -385,7 +401,7 @@ fn run<H: Handler>(
         if !drained {
             for _ in 0..TUN_BATCH {
                 // Per packet, so a packet written after `update` returns sees the new lists.
-                apply_update(shared, &mut handler, &mut fwd);
+                apply_update(shared, &mut handler, &mut fwd)?;
                 match rustix::io::read(&tun, &mut buf) {
                     // Zero bytes: an empty datagram, or end of file on a stream-like descriptor. Either
                     // way stop reading this turn; a hang-up flag then ends the loop below.
@@ -477,6 +493,73 @@ mod tests {
             recover(|| panic!("recovery")).is_err(),
             "a failed recovery ends the loop"
         );
+    }
+
+    struct PanicOnApply;
+    impl Handler for PanicOnApply {
+        fn on_packet(&mut self, _: &[u8], _: &mut Forwarder, _: &mut Vec<Vec<u8>>) {}
+        fn apply(&mut self, _: Update, _: &mut Forwarder) {
+            panic!("apply");
+        }
+    }
+
+    fn cfg() -> FilterConfig {
+        FilterConfig {
+            upstream: vec!["192.0.2.53:53".parse().unwrap()],
+            block_mode: crate::dns::BlockMode::NullIp,
+            categories: super::super::config::EnabledCategories {
+                ads: true,
+                trackers: true,
+                phishing: true,
+                malware: true,
+            },
+            paused: false,
+        }
+    }
+
+    #[test]
+    fn a_panic_in_apply_fails_the_loop_and_later_updates_are_errors() {
+        let (tun, _peer) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        let h = spawn(
+            OwnedFd::from(tun),
+            &cfg().upstream,
+            Tuning::default(),
+            |_| PanicOnApply,
+        )
+        .unwrap();
+        let engine = || DnsEngine::new(crate::dns::BlockMode::NullIp);
+        assert!(h.update(engine(), cfg()).is_ok());
+        let start = Instant::now();
+        while h.status() == FilterStatus::Running && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(h.status(), FilterStatus::Failed);
+        assert!(matches!(
+            h.update(engine(), cfg()),
+            Err(TunnelError::NotRunning)
+        ));
+    }
+
+    #[test]
+    fn update_after_stop_is_an_error() {
+        let (tun, _peer) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        let h = spawn(
+            OwnedFd::from(tun),
+            &cfg().upstream,
+            Tuning::default(),
+            |_| PanicOnApply,
+        )
+        .unwrap();
+        h.shared.stop.store(true, Ordering::Release);
+        h.shared.wake();
+        let start = Instant::now();
+        while h.status() == FilterStatus::Running && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(
+            h.update(DnsEngine::new(crate::dns::BlockMode::NullIp), cfg()),
+            Err(TunnelError::NotRunning)
+        ));
     }
 
     #[test]

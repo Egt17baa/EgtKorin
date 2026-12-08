@@ -40,6 +40,9 @@ pub enum FilterError {
     MaxLabelsZero,
     #[error("system random number generator failed")]
     Rng,
+    /// The memory for the entries could not be allocated (reported, never an abort).
+    #[error("not enough memory for the list")]
+    OutOfMemory,
     /// The set cannot be serialised: `KFL2` stores the count as a u32.
     #[error("set has more than u32::MAX entries")]
     TooLarge,
@@ -215,10 +218,17 @@ impl DomainSet {
         if b.len() != expected {
             return Err(FilterError::Truncated);
         }
-        let values: Vec<u64> = b[HEADER..]
-            .chunks_exact(8)
-            .filter_map(|c| c.first_chunk::<8>().map(|c| u64::from_le_bytes(*c)))
-            .collect();
+        // Fallible reservation: a failed allocation of a huge (but valid) list is an error the
+        // caller can survive, not an abort of the process.
+        let mut values: Vec<u64> = Vec::new();
+        values
+            .try_reserve_exact(count)
+            .map_err(|_| FilterError::OutOfMemory)?;
+        values.extend(
+            b[HEADER..]
+                .chunks_exact(8)
+                .filter_map(|c| c.first_chunk::<8>().map(|c| u64::from_le_bytes(*c))),
+        );
         if values.windows(2).any(|w| w[0] >= w[1]) {
             return Err(FilterError::NotSorted);
         }

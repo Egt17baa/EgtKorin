@@ -7,6 +7,12 @@ on:
     - cron: '17 3 * * 1'
   # Manual runs, e.g. to prove the fuzz smoke green before a merge.
   workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: "Seconds per fuzz target in fuzz-smoke (60 = the smoke; try 300 or 600 for a long run)"
+        required: false
+        default: "60"
+        type: string
 permissions:
   contents: read
 # Every third-party action is pinned to a full commit SHA (tag or branch in the comment).
@@ -43,12 +49,40 @@ jobs:
         run: cd core && cargo clippy --locked --all-targets -- -D warnings
       - name: test
         run: cd core && cargo test --locked
+      # The heap counter (a cargo feature, a global allocator that counts every
+      # allocation) is for the debug APK's own library only. Rust cannot tell a release build
+      # from the debug APK's (both are `--release`), so this checks the build definitions: the
+      # feature is named in exactly one line of the Gradle file (the debug library's task) and in
+      # workflow build command, so release, prueba and the CLI never get it. The pattern is split so that
+      # this file does not match itself.
+      - name: heap counter stays out of release builds
+        run: |
+          set -eu
+          pat='heap[-]stats'
+          n=$(grep -v '^[[:space:]]*\(//\|\*\|/\*\)' android/app/build.gradle.kts | grep -c "$pat" || true)
+          [ "$n" = 1 ] || { echo "the Gradle file must name the feature once (debug library only), found $n" >&2; exit 1; }
+          grep -q "registerRustLibs(\"buildRustLibsHeapStats\"[^)]*$pat" android/app/build.gradle.kts \
+            || { echo "the feature must only feed buildRustLibsHeapStats" >&2; exit 1; }
+          if grep -rnE -- "--features?[ =]['\"]?[^ ]*$pat" .github/workflows/*.yml; then
+            echo "a workflow builds with the heap counter feature" >&2; exit 1
+          fi
+          if grep -n "$pat" core/Cargo.toml core/crates/korin-cli/Cargo.toml core/crates/korin-core/Cargo.toml; then
+            echo "the feature must not be a default feature of another crate" >&2; exit 1
+          fi
+          echo "ok"
       # Full check (advisories, bans, licenses, sources) on every push and PR.
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: core/Cargo.toml
           arguments: --all-features --locked
           command: check
+      # The fuzz crate is a separate workspace (never shipped); its own deny.toml allows NCSA for
+      # libfuzzer-sys alone.
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: core/fuzz/Cargo.toml
+          arguments: --locked
+          command: check licenses
       - name: direct licences
         run: python3 scripts/check_direct_licenses.py
   scripts:
@@ -103,11 +137,14 @@ jobs:
       # nightly (-Zsanitizer), so every cargo call there names it explicitly.
       - name: check fuzz lockfile
         run: cd core/fuzz && cargo "+$NIGHTLY" fetch --locked
-      - name: fuzz smoke (60 s per target)
+      - name: fuzz smoke (fuzz_seconds per target, 60 by default)
+        env:
+          FUZZ_SECONDS: ${{ github.event.inputs.fuzz_seconds || '60' }}
         run: |
+          case "$FUZZ_SECONDS" in ''|*[!0-9]*) echo "fuzz_seconds must be a positive integer" >&2; exit 1;; esac
           cd core/fuzz
           for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines jni_verify_manifest jni_check_list_file jni_filter_config tunnel_packet; do
-            cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time=60
+            cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time="$FUZZ_SECONDS"
           done
   # The core job skips the weekly schedule, so check new RUSTSEC advisories
   # against the locked graph there.

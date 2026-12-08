@@ -444,12 +444,21 @@ fn ipv6_query_blocked_with_unspecified() {
 #[test]
 fn spawn_rejects_invalid_upstream() {
     let ok: SocketAddr = "9.9.9.9:53".parse().unwrap();
-    let cases: [Vec<SocketAddr>; 4] = [
-        vec![],
-        vec![ok; 5],
-        vec!["9.9.9.9:5353".parse().unwrap()],
-        vec!["0.0.0.0:53".parse().unwrap()],
-    ];
+    let cases: Vec<Vec<SocketAddr>> = [
+        "9.9.9.9:5353",
+        "0.0.0.0:53",
+        "[::]:53",
+        "255.255.255.255:53",
+        "224.0.0.251:53",
+        "[ff02::fb]:53",
+        "127.0.0.1:53",
+        "[::1]:53",
+        "[fe80::1]:53",
+    ]
+    .iter()
+    .map(|a| vec![a.parse().unwrap()])
+    .chain([vec![], vec![ok; 5]])
+    .collect();
     for upstream in cases {
         let mut cfg = config(ok);
         cfg.upstream = upstream.clone();
@@ -472,7 +481,13 @@ fn spawn_rejects_invalid_upstream() {
     }
     // Up to four resolvers on port 53, IPv4 and IPv6, are accepted.
     let mut cfg = config(ok);
-    cfg.upstream = vec![ok, "[2620:fe::fe]:53".parse().unwrap(), ok, ok];
+    // A scoped IPv6 link-local and an IPv4 link-local address are fine.
+    cfg.upstream = vec![
+        ok,
+        "[2620:fe::fe]:53".parse().unwrap(),
+        "[fe80::1%3]:53".parse().unwrap(),
+        "169.254.1.1:53".parse().unwrap(),
+    ];
     let (tun, _peer) = tun_pair();
     spawn_filter(tun, engine(&[], &[], &[]), cfg)
         .expect("valid config")
@@ -810,4 +825,66 @@ fn dropping_the_handle_stops_and_joins() {
         .send(&query_v4("a.example.net", TYPE_A, 1, CLIENT_PORT))
         .expect_err("tun closed");
     assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
+}
+
+fn config2(a: SocketAddr, b: SocketAddr) -> korin_core::tunnel::FilterConfig {
+    let mut c = config(a);
+    c.upstream = vec![a, b];
+    c
+}
+
+#[test]
+fn silent_first_resolver_fails_over_to_the_second() {
+    let mute = FakeDns::start(FakeMode::Silent);
+    let good = FakeDns::start(FakeMode::Answer);
+    let (h, peer) = start(engine(&[], &[], &[]), config2(mute.addr, good.addr));
+    let sent = Instant::now();
+    peer.send(&query_v4("a.example.net", TYPE_A, 11, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, Duration::from_secs(6));
+    assert_forwarded_answer(&r, 11);
+    let waited = sent.elapsed();
+    assert!(
+        waited >= Duration::from_millis(1400) && waited <= Duration::from_millis(2500),
+        "answered by the second resolver after one attempt window, got {waited:?}"
+    );
+    assert_eq!(mute.count.load(Ordering::Acquire), 1);
+    assert_eq!(good.count.load(Ordering::Acquire), 1);
+
+    // After two misses the mute resolver is tried last: later queries are answered at once.
+    peer.send(&query_v4("b.example.net", TYPE_A, 12, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, Duration::from_secs(6)), 12);
+    let sent = Instant::now();
+    peer.send(&query_v4("c.example.net", TYPE_A, 13, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 13);
+    assert!(sent.elapsed() < Duration::from_millis(500), "demoted");
+    assert_eq!(
+        mute.count.load(Ordering::Acquire),
+        2,
+        "no more queries to it"
+    );
+    h.stop();
+}
+
+#[test]
+fn all_resolvers_silent_gives_servfail_within_the_timeout() {
+    let a = FakeDns::start(FakeMode::Silent);
+    let b = FakeDns::start(FakeMode::Silent);
+    let (h, peer) = start(engine(&[], &[], &[]), config2(a.addr, b.addr));
+    let sent = Instant::now();
+    peer.send(&query_v4("a.example.net", TYPE_A, 5, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, Duration::from_secs(8));
+    assert_eq!((r.id(), r.rcode()), (5, 2));
+    let waited = sent.elapsed();
+    assert!(
+        waited >= Duration::from_millis(2900) && waited <= Duration::from_millis(3600),
+        "SERVFAIL after two windows (the 3 s budget), got {waited:?}"
+    );
+    assert_eq!(a.count.load(Ordering::Acquire), 1);
+    assert_eq!(b.count.load(Ordering::Acquire), 1);
+    assert_eq!(h.status(), FilterStatus::Running);
+    h.stop();
 }

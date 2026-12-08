@@ -25,7 +25,11 @@ fn grew(size: usize) {
 }
 
 fn shrank(size: usize) {
-    LIVE.fetch_sub(size, Ordering::Relaxed);
+    // Saturating: a block allocated before the counter started (or freed by another allocator's
+    // accounting) must not wrap the statistic around to an absurd value.
+    let _ = LIVE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+        Some(v.saturating_sub(size))
+    });
 }
 
 // SAFETY: every method forwards its arguments unchanged to `System`, which upholds the

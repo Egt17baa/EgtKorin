@@ -122,7 +122,7 @@ pub fn config_json(ads_path: Option<&str>, allow: &[&str]) -> String {
         .into_iter()
         .collect();
     serde_json::json!({
-        "upstream": ["127.0.0.1:53"],
+        "upstream": ["192.0.2.53:53"],
         "block_mode": "zero",
         "categories": {"ads": true, "trackers": true, "phishing": true, "malware": true},
         "paused": false,
