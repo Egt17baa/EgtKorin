@@ -92,6 +92,10 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
 - Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa, o exporte
   `GRADLE_OPTS="-Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500"`
   (lo que hace el job `gradle-deps` de la CI) para que Gradle reintente. No hay espejos configurados en el repositorio.
+- ktlint: el plugin `ktlintGradle` 14.2.0 se queda en su versión, pero el motor ktlint está fijado a 1.8.0
+  (`ktlint` en `android/gradle/libs.versions.toml`, `version.set` en el bloque `ktlint { }`): el motor por defecto
+  del plugin (1.5.0) arrastra una versión de logback-core con avisos de seguridad y 1.8.0 usa la 1.3.16. Se
+  quitará el ajuste cuando el motor por defecto del plugin sea ≥ 1.8.0.
 - Compose 2026.12.00 (1.13) exige `compileSdk` 37.1 o superior; por eso la plataforma es `android-37.2`.
 
 ### Instantánea de listas incluida

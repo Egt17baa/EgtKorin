@@ -121,14 +121,21 @@ private fun PauseControls(
     actions: HomeActions,
 ) {
     when (filter) {
-        is FilterState.Active ->
+        is FilterState.Active -> {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 PauseButton(R.string.action_pause_15m) { actions.onPause(PAUSE_15_MIN_MS) }
                 PauseButton(R.string.action_pause_1h) { actions.onPause(PAUSE_1_H_MS) }
                 PauseButton(R.string.action_pause_until) { actions.onPause(-1) }
             }
-        is FilterState.Paused -> PauseButton(R.string.action_resume, actions.onResume)
-        else -> Unit
+        }
+
+        is FilterState.Paused -> {
+            PauseButton(R.string.action_resume, actions.onResume)
+        }
+
+        else -> {
+            Unit
+        }
     }
 }
 

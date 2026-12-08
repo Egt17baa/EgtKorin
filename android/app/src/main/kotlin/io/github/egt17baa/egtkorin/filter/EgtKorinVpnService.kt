@@ -98,8 +98,15 @@ class EgtKorinVpnService :
                 runner.claim() // from now on an older instance's late teardown cannot overwrite the status
                 scope.launch { run(enable) }
             }
-            ServiceStarts.Start.ENABLE -> Unit
-            ServiceStarts.Start.NONE -> end.startArrived(fromSystem, enable)
+
+            ServiceStarts.Start.ENABLE -> {
+                Unit
+            }
+
+            ServiceStarts.Start.NONE -> {
+                end.startArrived(fromSystem, enable)
+            }
+
             ServiceStarts.Start.STOP_AFTER_TEARDOWN -> {
                 // A started service is never destroyed: stop again, so onDestroy runs once the VPN binding
                 // ends and the teardown relaunches the service if the filter is still wanted.

@@ -125,18 +125,39 @@ internal object MiniJson {
         private fun escape(): Char {
             if (i >= s.length) fail("bad escape")
             return when (val e = s[i++]) {
-                '"', '\\', '/' -> e
-                'b' -> '\b'
-                'f' -> '\u000C'
-                'n' -> '\n'
-                'r' -> '\r'
-                't' -> '\t'
+                '"', '\\', '/' -> {
+                    e
+                }
+
+                'b' -> {
+                    '\b'
+                }
+
+                'f' -> {
+                    '\u000C'
+                }
+
+                'n' -> {
+                    '\n'
+                }
+
+                'r' -> {
+                    '\r'
+                }
+
+                't' -> {
+                    '\t'
+                }
+
                 'u' -> {
                     val hex = s.substring(i, minOf(i + UNICODE_DIGITS, s.length))
                     i += UNICODE_DIGITS
                     hexChar(hex) ?: fail("bad \\u escape")
                 }
-                else -> fail("bad escape")
+
+                else -> {
+                    fail("bad escape")
+                }
             }
         }
 

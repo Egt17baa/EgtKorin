@@ -65,12 +65,19 @@ class AllowListViewModel(
     fun add(raw: String) {
         val domain = DomainNames.normalize(raw)
         when {
-            domain == null -> show(AllowMessage.Invalid)
-            !AllowListPolicy.canAdd(state.value.domains, domain) -> show(AllowMessage.Full)
-            else ->
+            domain == null -> {
+                show(AllowMessage.Invalid)
+            }
+
+            !AllowListPolicy.canAdd(state.value.domains, domain) -> {
+                show(AllowMessage.Full)
+            }
+
+            else -> {
                 scope.launch {
                     show(contained { addDomain(domain).message(domain) })
                 }
+            }
         }
     }
 

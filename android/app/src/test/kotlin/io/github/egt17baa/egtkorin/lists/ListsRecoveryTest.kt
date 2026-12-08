@@ -97,8 +97,14 @@ class ListsRecoveryTest {
     private fun corruptPointer(how: String) {
         val pointer = File(root, "active")
         when (how) {
-            "truncated" -> pointer.writeText(pointer.readText().take(20))
-            "garbage" -> pointer.writeBytes(ByteArray(300) { (it * 7).toByte() })
+            "truncated" -> {
+                pointer.writeText(pointer.readText().take(20))
+            }
+
+            "garbage" -> {
+                pointer.writeBytes(ByteArray(300) { (it * 7).toByte() })
+            }
+
             "directory" -> {
                 pointer.delete()
                 File(pointer, "x").mkdirs()

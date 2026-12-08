@@ -267,10 +267,17 @@ internal object DistrustedCas {
     fun refusal(chain: List<X509Certificate>): String? =
         chain.firstNotNullOfOrNull { cert ->
             when {
-                spkiSha256(cert) in SPKI_SHA256 -> "distrusted key in ${cert.subjectX500Principal.name}"
-                distrustedOrganization(cert.subjectX500Principal) || distrustedOrganization(cert.issuerX500Principal) ->
+                spkiSha256(cert) in SPKI_SHA256 -> {
+                    "distrusted key in ${cert.subjectX500Principal.name}"
+                }
+
+                distrustedOrganization(cert.subjectX500Principal) || distrustedOrganization(cert.issuerX500Principal) -> {
                     "distrusted organization in ${cert.subjectX500Principal.name}"
-                else -> null
+                }
+
+                else -> {
+                    null
+                }
             }
         }
 
@@ -324,12 +331,19 @@ internal object DistrustedCas {
                     current.append(c)
                     escaped = false
                 }
-                c == '\\' -> escaped = true
+
+                c == '\\' -> {
+                    escaped = true
+                }
+
                 c == ',' || c == '+' -> {
                     organization(current.toString())?.let(values::add)
                     current.clear()
                 }
-                else -> current.append(c)
+
+                else -> {
+                    current.append(c)
+                }
             }
         }
         organization(current.toString())?.let(values::add)

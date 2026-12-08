@@ -105,8 +105,15 @@ class RestartRaceTest {
                             shutdown()
                         }
                 }
-                ServiceStarts.Start.ENABLE -> Unit
-                ServiceStarts.Start.NONE -> end.startArrived(fromSystem, enable)
+
+                ServiceStarts.Start.ENABLE -> {
+                    Unit
+                }
+
+                ServiceStarts.Start.NONE -> {
+                    end.startArrived(fromSystem, enable)
+                }
+
                 ServiceStarts.Start.STOP_AFTER_TEARDOWN -> {
                     end.startArrived(fromSystem, enable)
                     android.stopSelf()

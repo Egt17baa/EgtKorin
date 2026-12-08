@@ -192,8 +192,14 @@ internal class FakeReleaseServer : AutoCloseable {
         val handler = special[path]
         val body = files[path.removePrefix("/lists-current/")]
         when {
-            handler != null -> handler(exchange)
-            body == null -> exchange.sendResponseHeaders(404, -1)
+            handler != null -> {
+                handler(exchange)
+            }
+
+            body == null -> {
+                exchange.sendResponseHeaders(404, -1)
+            }
+
             else -> {
                 exchange.sendResponseHeaders(200, body.size.toLong())
                 exchange.responseBody.write(body)

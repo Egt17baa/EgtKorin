@@ -96,13 +96,22 @@ fun HomeScreen(
         ) {
             Header { actions.onOpen(Route.Settings) }
             when (tab) {
-                Tab.Home -> HomeContent(state, actions, notice)
+                Tab.Home -> {
+                    HomeContent(state, actions, notice)
+                }
+
                 Tab.Network -> {
                     LinkCard(stringResource(R.string.open_log)) { actions.onOpen(Route.Log) }
                     LinkCard(stringResource(R.string.open_allow_list)) { actions.onOpen(Route.AllowList) }
                 }
-                Tab.Apps -> ComingSoon()
-                Tab.Advanced -> LinkCard(stringResource(R.string.open_settings)) { actions.onOpen(Route.Settings) }
+
+                Tab.Apps -> {
+                    ComingSoon()
+                }
+
+                Tab.Advanced -> {
+                    LinkCard(stringResource(R.string.open_settings)) { actions.onOpen(Route.Settings) }
+                }
             }
         }
         BottomBar(tab, { selected = it.ordinal })

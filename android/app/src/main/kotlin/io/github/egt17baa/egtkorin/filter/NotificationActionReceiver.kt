@@ -144,15 +144,22 @@ internal suspend fun handleAction(
             commands.pauseFor(durationMs)
             false
         }
+
         NotificationActionReceiver.ACTION_RESUME -> {
             commands.resume()
             false
         }
+
         NotificationActionReceiver.ACTION_RESUME_IF_DUE -> {
             commands.resumeIfDue()
             false
         }
-        NotificationActionReceiver.ACTION_ALLOW ->
+
+        NotificationActionReceiver.ACTION_ALLOW -> {
             mayAllow && domain != null && commands.allow(domain) == AllowResult.ADDED
-        else -> false
+        }
+
+        else -> {
+            false
+        }
     }

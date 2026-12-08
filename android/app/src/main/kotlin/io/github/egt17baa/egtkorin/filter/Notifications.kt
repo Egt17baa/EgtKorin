@@ -211,13 +211,29 @@ class FilterNotifications(
 
     private fun text(state: FilterState): String =
         when (state) {
-            FilterState.Off, FilterState.Starting -> ctx.getString(R.string.filter_starting)
-            is FilterState.Active ->
+            FilterState.Off, FilterState.Starting -> {
+                ctx.getString(R.string.filter_starting)
+            }
+
+            is FilterState.Active -> {
                 ctx.getString(if (state.missing.isEmpty()) R.string.filter_active else R.string.filter_active_partial)
-            is FilterState.Paused -> pausedText(state.untilMs)
-            FilterState.Retrying -> ctx.getString(R.string.filter_retrying)
-            FilterState.Fallback -> ctx.getString(R.string.filter_fallback)
-            is FilterState.Error -> ctx.getString(R.string.filter_error)
+            }
+
+            is FilterState.Paused -> {
+                pausedText(state.untilMs)
+            }
+
+            FilterState.Retrying -> {
+                ctx.getString(R.string.filter_retrying)
+            }
+
+            FilterState.Fallback -> {
+                ctx.getString(R.string.filter_fallback)
+            }
+
+            is FilterState.Error -> {
+                ctx.getString(R.string.filter_error)
+            }
         }
 
     private fun pausedText(untilMs: Long): String =

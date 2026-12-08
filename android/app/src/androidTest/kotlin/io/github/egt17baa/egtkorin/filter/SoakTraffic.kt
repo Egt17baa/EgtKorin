@@ -134,18 +134,27 @@ class SoakSender(
         }
         val ok =
             when {
-                kind == 19 -> !reply.truncated && reply.answers.size == E2e.STUB_BIG_RECORDS
-                kind == 17 ->
+                kind == 19 -> {
+                    !reply.truncated && reply.answers.size == E2e.STUB_BIG_RECORDS
+                }
+
+                kind == 17 -> {
                     reply.answers
                         .singleOrNull()
                         ?.data
                         ?.size == IPV6_SIZE
-                name == E2e.STUB_OK ->
+                }
+
+                name == E2e.STUB_OK -> {
                     reply.answers
                         .singleOrNull()
                         ?.data
                         ?.contentEquals(E2e.STUB_OK_V4) == true
-                else -> reply.rcode == DnsWire.RCODE_NXDOMAIN
+                }
+
+                else -> {
+                    reply.rcode == DnsWire.RCODE_NXDOMAIN
+                }
             }
         if (!ok) {
             stats.violation("$name: wrong answer rcode=${reply.rcode} answers=${reply.answers.size}")

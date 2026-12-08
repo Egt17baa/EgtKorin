@@ -32,11 +32,21 @@ internal fun shieldTitle(shield: Shield): Int =
 internal fun shieldDetails(state: HomeState): List<String> {
     val main =
         when (val shield = state.shield) {
-            is Shield.Partial -> partialDetails(shield)
-            is Shield.Paused -> listOf(pausedDetail(shield.untilMs))
-            is Shield.Error ->
+            is Shield.Partial -> {
+                partialDetails(shield)
+            }
+
+            is Shield.Paused -> {
+                listOf(pausedDetail(shield.untilMs))
+            }
+
+            is Shield.Error -> {
                 listOf(stringResource(errorDetail(shield)))
-            else -> listOf(stringResource(simpleDetail(shield)))
+            }
+
+            else -> {
+                listOf(stringResource(simpleDetail(shield)))
+            }
         }
     val running = state.filter is FilterState.Active || state.filter is FilterState.Paused
     val operator = if (running && state.operatorFallback) stringResource(R.string.operator_fallback) else null

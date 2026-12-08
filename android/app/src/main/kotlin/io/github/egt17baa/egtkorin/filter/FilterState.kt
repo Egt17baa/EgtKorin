@@ -109,7 +109,7 @@ class FilterStatus {
     fun canRelaunch(afterError: Boolean): Boolean =
         synchronized(lock) {
             val state = state.value
-            owner == null && (state == FilterState.Off || afterError && state is FilterState.Error)
+            owner == null && (state == FilterState.Off || (afterError && state is FilterState.Error))
         }
 
     /**

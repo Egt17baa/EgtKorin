@@ -158,8 +158,14 @@ class ListsUpdater(
                             bundled?.installInto(store)
                             attempt()
                         }
-                        is Readiness.Blocked -> heal(ready.floorUnix)
-                        Readiness.NotReady -> UpdateResult.Failed(UpdateFailure.STORAGE)
+
+                        is Readiness.Blocked -> {
+                            heal(ready.floorUnix)
+                        }
+
+                        Readiness.NotReady -> {
+                            UpdateResult.Failed(UpdateFailure.STORAGE)
+                        }
                     }
                 last.value = clock() to result
                 notifyIfChanged(before)
@@ -208,8 +214,14 @@ class ListsUpdater(
                 pointerRecovered = true
                 if (revalidates()) Readiness.Ready else Readiness.NotReady
             }
-            is PointerRecovery.Blocked -> Readiness.Blocked(outcome.floorUnix)
-            PointerRecovery.Inconclusive -> Readiness.NotReady
+
+            is PointerRecovery.Blocked -> {
+                Readiness.Blocked(outcome.floorUnix)
+            }
+
+            PointerRecovery.Inconclusive -> {
+                Readiness.NotReady
+            }
         }
     }
 

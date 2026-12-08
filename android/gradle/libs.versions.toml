@@ -14,6 +14,8 @@ androidxTestExtJunit = "1.3.0"
 coroutines = "1.11.0"
 detekt = "1.23.8"
 ktlintGradle = "14.2.0"
+# Plan 5a D2 (latest stable on 2026-12-08, GitHub release). Apache-2.0 (Pinterest ktlint engine).
+ktlint = "1.8.0"
 licensee = "1.14.1"
 # Plan 4 Task 6 (latest stable on 2026-12-06, from the Google Maven / Maven Central metadata).
 room = "2.8.5"

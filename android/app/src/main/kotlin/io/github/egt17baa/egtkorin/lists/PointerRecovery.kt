@@ -61,18 +61,25 @@ internal fun ListsStore.recoverPointer(
     val floor = signed.maxOfOrNull { it.manifest.generatedAtUnix }
     val best = signed.filter { it.intact }.maxByOrNull { it.manifest.generatedAtUnix }
     return when {
-        unreadable -> PointerRecovery.Inconclusive
+        unreadable -> {
+            PointerRecovery.Inconclusive
+        }
+
         floor == null -> {
             reset()
             PointerRecovery.Reset
         }
+
         best != null && best.manifest.generatedAtUnix >= floor -> {
             val manifest = best.manifest
             val keys = ListsKeys.fingerprint(publicKeys)
             repoint(best.dir, manifest.generatedAtUnix, manifest.lists.map { it.file }, keys)
             PointerRecovery.Repointed(manifest.generatedAtUnix)
         }
-        else -> PointerRecovery.Blocked(floor)
+
+        else -> {
+            PointerRecovery.Blocked(floor)
+        }
     }
 }
 

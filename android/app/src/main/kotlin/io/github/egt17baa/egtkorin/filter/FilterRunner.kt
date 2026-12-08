@@ -146,8 +146,11 @@ class FilterRunner(
             operatorStandIn = inputs.usesOperatorStandIn,
         )
         when {
-            passthrough -> followResolvers(inputs) // the fallback has no engine to reload
+            // the fallback has no engine to reload
+            passthrough -> followResolvers(inputs)
+
             handle == 0L -> if (retryPending) followBridge(inputs) else startFilter()
+
             else -> reload(inputs)
         }
     }
@@ -158,9 +161,18 @@ class FilterRunner(
         if (desired == null) return awaitInputs()
         val failed = handle != 0L && guard("status") { native.nativeFilterStatus(handle) } != STATUS_RUNNING
         when {
-            failed && passthrough -> restartPassthrough()
-            failed -> onFilterFailure()
-            retryPending -> if (clock() >= restartAt) restartNow() else checkBridge()
+            failed && passthrough -> {
+                restartPassthrough()
+            }
+
+            failed -> {
+                onFilterFailure()
+            }
+
+            retryPending -> {
+                if (clock() >= restartAt) restartNow() else checkBridge()
+            }
+
             else -> {
                 publishWaiting()
                 retryReload()
@@ -232,8 +244,15 @@ class FilterRunner(
             started = startEngine(inputs)
         }
         when (started) {
-            null -> Unit // closed with an error
-            NOT_STARTED -> onFilterFailure()
+            // closed with an error
+            null -> {
+                Unit
+            }
+
+            NOT_STARTED -> {
+                onFilterFailure()
+            }
+
             else -> {
                 handle = started
                 markApplied(inputs, EngineConfig.json(inputs, clock()))
@@ -393,7 +412,10 @@ class FilterRunner(
                 restartAt = clock() + policy.nextDelayMs()
                 startBridge() // Retrying while it answers, Starting if it cannot
             }
-            RestartPolicy.Decision.GIVE_UP -> giveUp()
+
+            RestartPolicy.Decision.GIVE_UP -> {
+                giveUp()
+            }
         }
     }
 

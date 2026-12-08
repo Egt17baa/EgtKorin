@@ -67,7 +67,10 @@ class ProtectionSwitch(
         }
         when (contained<Boolean?>("vpn consent", null) { gate.requestVpnIfNeeded() }) {
             true -> proceed()
-            false -> Unit // the consent screen is up: the answer arrives in onVpnResult
+
+            // the consent screen is up: the answer arrives in onVpnResult
+            false -> Unit
+
             null -> onVpnDenied() // the consent screen could not be shown
         }
     }

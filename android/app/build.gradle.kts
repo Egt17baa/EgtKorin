@@ -466,6 +466,9 @@ detekt {
 }
 
 ktlint {
+    // Pinned for logback-core 1.3.16 (the ktlint 1.5.0 default pulls a vulnerable logback); remove when the
+    // plugin's default is >= 1.8.0.
+    version.set(libs.versions.ktlint.get())
     // Room's KSP output (build/generated/ksp) is not our code.
     filter { exclude { it.file.path.contains("${File.separator}build${File.separator}generated${File.separator}") } }
 }

@@ -26,6 +26,7 @@ class UpdateWorker(
         graph.db.blockEvents().purgeExpired(System.currentTimeMillis())
         return when (val result = graph.listsUpdater.runOnce()) {
             UpdateResult.UpToDate, is UpdateResult.Updated -> Result.success()
+
             // Transient: WorkManager retries with backoff. Anything else waits for the next period.
             is UpdateResult.Failed -> if (result.reason.transient) Result.retry() else Result.failure()
         }
