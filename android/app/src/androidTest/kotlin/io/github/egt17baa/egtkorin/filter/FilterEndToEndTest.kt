@@ -206,6 +206,8 @@ class FilterEndToEndTest {
         if (local.isEmpty()) fail("no private DNS address on the default network ($dns): the test would prove nothing")
         // How the platform treats this app's own socket to that address (measured, not required).
         E2e.log("direct query from the app to ${local.first().hostAddress}:53: ${E2e.probeDns(local.first(), ALLOWED)}")
+        // What a default network callback delivers to this app, next to the getter (measured, not required).
+        E2e.log("DNS in a default network callback: ${callbackDns()}")
         val before =
             runBlocking {
                 graph.settings.stored
@@ -215,7 +217,9 @@ class FilterEndToEndTest {
         runBlocking { graph.settings.update { it.copy(upstream = Upstream.OPERATOR) } }
         try {
             startFilter()
-            assertFalse("the operator DNS was replaced by Quad9", graph.filterStatus.operatorFallback.value)
+            E2e.waitUntil("the operator's DNS in use (no Quad9 stand-in)", STATE_TIMEOUT_MS / 2, diagnose = {
+                "operator DNS seen by the app now: ${operatorDns()}, in a callback: ${callbackDns()}\n${diagnostics()}"
+            }) { !graph.filterStatus.operatorFallback.value }
             var out = ""
             var name = ""
             var attempt = 0
@@ -232,6 +236,26 @@ class FilterEndToEndTest {
             assertTrue("filter left Active: $state", state is FilterState.Active)
         } finally {
             runBlocking { graph.settings.update { it.copy(upstream = before) } }
+        }
+    }
+
+    /** The DNS servers of the default network as a default network callback delivers them (5 s at most). */
+    private fun callbackDns(): String {
+        val seen = java.util.concurrent.LinkedBlockingQueue<String>()
+        val callback =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onLinkPropertiesChanged(
+                    network: Network,
+                    linkProperties: android.net.LinkProperties,
+                ) {
+                    seen.offer("${linkProperties.dnsServers} (network $network)")
+                }
+            }
+        connectivity.registerDefaultNetworkCallback(callback)
+        return try {
+            seen.poll(CALLBACK_WAIT_S, java.util.concurrent.TimeUnit.SECONDS) ?: "no callback in $CALLBACK_WAIT_S s"
+        } finally {
+            connectivity.unregisterNetworkCallback(callback)
         }
     }
 
@@ -355,6 +379,7 @@ class FilterEndToEndTest {
         const val ATTRIBUTION_QUERIES = 10
         const val RECENT = 500
         const val DIAGNOSTIC_LINES = 40
+        const val CALLBACK_WAIT_S = 5L
 
         /** Not among the names the tests block ([E2e.BLOCKED_NAMES] up to [ATTRIBUTION_QUERIES]). */
         val WARM_UP = E2e.BLOCKED_NAMES.last()

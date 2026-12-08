@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.filter
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,25 @@ data class DefaultNetwork(
                 operatorDns = dnsServers.filter(::usable).map(VpnConfig::dnsEndpoint).distinct(),
                 privateDnsStrict = privateDnsActive && !privateDnsServerName.isNullOrEmpty(),
             )
+
+        /**
+         * The value to publish after a link-properties [callback] for the default network. A VPN network is
+         * ignored ([previous] stays): the app is excluded from its own VPN, so its tunnel addresses are never
+         * the operator's DNS. If the callback's link properties carry no usable DNS but [getter]
+         * (`getLinkProperties` of the same network) does, the getter's view wins: on Android 17 the app read
+         * the network's DNS with the getter while «Operador» had fallen back to Quad9 (final review I5).
+         */
+        fun next(
+            previous: DefaultNetwork,
+            callback: DefaultNetwork,
+            getter: DefaultNetwork?,
+            vpn: Boolean,
+        ): DefaultNetwork =
+            when {
+                vpn -> previous
+                callback.operatorDns.isEmpty() && getter != null && getter.operatorDns.isNotEmpty() -> getter
+                else -> callback
+            }
 
         private fun usable(a: InetAddress): Boolean =
             !VpnConfig.isTunnelAddress(a) &&
@@ -59,7 +79,7 @@ class PrivateDnsMonitor(
                 network: Network,
                 linkProperties: LinkProperties,
             ) {
-                contained { mutable.value = read(linkProperties) }
+                contained { mutable.value = next(network, read(linkProperties)) }
             }
         }
 
@@ -74,6 +94,25 @@ class PrivateDnsMonitor(
 
     fun stop() {
         contained { connectivity?.unregisterNetworkCallback(callback) }
+    }
+
+    private fun next(
+        network: Network,
+        fromCallback: DefaultNetwork,
+    ): DefaultNetwork {
+        val cm = connectivity ?: return fromCallback
+        val vpn = cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val fromGetter = if (fromCallback.operatorDns.isEmpty()) cm.getLinkProperties(network)?.let(::read) else null
+        val chosen = DefaultNetwork.next(mutable.value, fromCallback, fromGetter, vpn)
+        // Kept in the log: which of the two views Android filled in is what the I5 check on Android 17 tells.
+        if (vpn || chosen !== fromCallback) {
+            Log.i(
+                TAG,
+                "default network callback: vpn=$vpn, callback DNS ${fromCallback.operatorDns}, " +
+                    "getter DNS ${fromGetter?.operatorDns}, using ${chosen.operatorDns}",
+            )
+        }
+        return chosen
     }
 
     private fun read(lp: LinkProperties): DefaultNetwork =

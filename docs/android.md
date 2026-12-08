@@ -328,7 +328,10 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   generación activa, recarga en caliente) y la red por defecto. Resolvedores (valores fijos, exactamente estos):
   Quad9 (`9.9.9.9`, `149.112.112.112`, `[2620:fe::fe]`), Cloudflare (`1.1.1.1`, `1.0.0.1`,
   `[2606:4700:4700::1111]`) u «Operador»: los 4 primeros DNS de la red por defecto (sin direcciones del túnel,
-  de bucle local ni de enlace local), actualizados en cada cambio de red; mientras la red no tiene ninguno (por
+  de bucle local ni de enlace local), actualizados en cada cambio de red (`PrivateDnsMonitor`: una red VPN que se
+  anuncie como predeterminada se ignora, y si el aviso de cambio llega sin DNS utilizables se leen con
+  `getLinkProperties` de esa red; en Android 17 sin `ACCESS_LOCAL_NETWORK` el aviso dejaba «Operador» en el
+  sustituto Quad9 aunque la red tenía `10.0.2.3`, revisión final I5); mientras la red no tiene ninguno (por
   ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, en silencio (la interfaz de la tarea 10 debe
   mostrarlo). Perder la red por defecto conserva los valores anteriores: sin red no sale ninguna consulta, y la
   red siguiente los sustituye con una sola recarga. El paso directo de reserva (`Fallback`) y el puente de
@@ -576,8 +579,10 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   hace la prueba) y lanza solo esta prueba con `-e e2eLocalNetworkRevoked true`; en cualquier otra ejecución se
   salta. Falla si el permiso sigue concedido o si el DNS de la red por defecto no es una dirección privada
   (`10.0.2.3` en el emulador: sin eso no probaría nada). Con «Operador», exige que el filtro no haya caído en el
-  sustituto Quad9 y que un nombre permitido reciba una dirección real, no SERVFAIL. Registra además qué pasa con
-  un envío directo de la app a ese DNS (medida, no requisito). El script exige la línea que la prueba registra
+  sustituto Quad9 (espera hasta 15 s a que se aplique) y que un nombre permitido reciba una dirección real, no
+  SERVFAIL. Registra además qué pasa con un envío directo de la app a ese DNS y qué DNS trae un aviso de red
+  predeterminada frente a `getLinkProperties` (medidas, no requisitos; la primera ejecución en CI dio respuesta
+  directa de 61 bytes: la red local no bloquea el DNS de la red). El script exige la línea que la prueba registra
   al pasar (una prueba saltada también da `OK`). Si falla, el mensaje lleva el estado del permiso, `dumpsys
   netpolicy`, el estado del filtro y las redes VPN, y el script vuelca el logcat y las líneas VPN/DNS de
   `dumpsys connectivity`.
