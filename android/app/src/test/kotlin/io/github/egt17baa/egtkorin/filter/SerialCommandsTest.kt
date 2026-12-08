@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -89,6 +90,23 @@ class SerialCommandsTest {
 
             assertTrue("the next command ran", ran)
         }
+
+    @Test
+    fun `a scope cancelled before the queue's consumer ever ran still completes every job`() {
+        // CI saw this race on Dispatchers.Default: a coroutine cancelled before it is first dispatched
+        // completes without running its body, so a cleanup in the consumer's own finally never happens.
+        val dispatcher = StandardTestDispatcher()
+        val scope = CoroutineScope(Job() + dispatcher)
+        val queue = SerialCommands(scope)
+        val before = queue.submit { }
+        scope.cancel()
+        dispatcher.scheduler.runCurrent() // the consumer is dispatched only now, already cancelled
+
+        val after = queue.submit { }
+
+        assertTrue("a job queued before the cancellation completes", before.isCompleted)
+        assertTrue("a job queued after the cancellation completes", after.isCompleted)
+    }
 
     @Test
     fun `a queue whose scope ended completes every job - nobody waits forever`() =

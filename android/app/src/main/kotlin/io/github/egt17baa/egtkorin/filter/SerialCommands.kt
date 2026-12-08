@@ -23,8 +23,8 @@ class SerialCommands(
     private val queue = Channel<Pair<suspend () -> Unit, CompletableJob>>(Channel.UNLIMITED)
 
     init {
-        scope.launch {
-            try {
+        val consumer =
+            scope.launch {
                 for ((command, done) in queue) {
                     try {
                         run(command)
@@ -32,14 +32,17 @@ class SerialCommands(
                         done.complete()
                     }
                 }
-            } finally {
-                // The scope ended: nothing more runs, and nobody may wait for a command forever.
-                queue.close()
-                var left = queue.tryReceive().getOrNull()
-                while (left != null) {
-                    left.second.complete()
-                    left = queue.tryReceive().getOrNull()
-                }
+            }
+        // The scope ended: nothing more runs, and nobody may wait for a command forever. A completion
+        // handler, not a finally in the consumer: a coroutine cancelled before it first ran never runs its
+        // body (seen in CI on Dispatchers.Default), but its handlers always run. Closing first makes every
+        // later submit fail at once, so the drain below sees every command that got in.
+        consumer.invokeOnCompletion {
+            queue.close()
+            var left = queue.tryReceive().getOrNull()
+            while (left != null) {
+                left.second.complete()
+                left = queue.tryReceive().getOrNull()
             }
         }
     }
