@@ -245,9 +245,7 @@ class FilterRunner(
         }
         when (started) {
             // closed with an error
-            null -> {
-                Unit
-            }
+            null -> {}
 
             NOT_STARTED -> {
                 onFilterFailure()

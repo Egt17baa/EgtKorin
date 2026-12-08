@@ -271,7 +271,8 @@ internal object DistrustedCas {
                     "distrusted key in ${cert.subjectX500Principal.name}"
                 }
 
-                distrustedOrganization(cert.subjectX500Principal) || distrustedOrganization(cert.issuerX500Principal) -> {
+                distrustedOrganization(cert.subjectX500Principal) ||
+                    distrustedOrganization(cert.issuerX500Principal) -> {
                     "distrusted organization in ${cert.subjectX500Principal.name}"
                 }
 

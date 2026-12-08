@@ -106,9 +106,7 @@ class RestartRaceTest {
                         }
                 }
 
-                ServiceStarts.Start.ENABLE -> {
-                    Unit
-                }
+                ServiceStarts.Start.ENABLE -> {}
 
                 ServiceStarts.Start.NONE -> {
                     end.startArrived(fromSystem, enable)

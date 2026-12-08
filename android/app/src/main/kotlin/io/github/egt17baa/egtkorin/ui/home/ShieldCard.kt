@@ -133,9 +133,7 @@ private fun PauseControls(
             PauseButton(R.string.action_resume, actions.onResume)
         }
 
-        else -> {
-            Unit
-        }
+        else -> {}
     }
 }
 
