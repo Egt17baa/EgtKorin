@@ -23,13 +23,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.shadows.ShadowSigningInfo
 import org.robolectric.util.ReflectionHelpers
 import java.security.MessageDigest
@@ -364,7 +368,18 @@ class InstalledAppsTest {
 
         assertEquals(listOf("com.example.new"), changed.names)
         assertTrue(changed.sequence > 0)
-        assertNull(installed.changedSince(changed.sequence)) // nothing newer: the caller reconciles in full
+        assertNull(installed.changedSince(changed.sequence)) // nothing newer: no reconcile needed
+    }
+
+    @Test
+    @Config(shadows = [FailingChangedPackages::class])
+    fun changed_packages_read_failure_propagates() {
+        try {
+            apps().changedSince(0)
+            fail("a failed read must not look like \"nothing changed\"")
+        } catch (e: SecurityException) {
+            assertEquals("no access", e.message)
+        }
     }
 
     @Test
@@ -393,4 +408,11 @@ class InstalledAppsTest {
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 4)
         assertEquals(4, apps().bootCount())
     }
+}
+
+/** `getChangedPackages` that fails, as a package manager that dies or refuses would. */
+@Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+class FailingChangedPackages : ShadowApplicationPackageManager() {
+    @Implementation
+    override fun getChangedPackages(sequenceNumber: Int): Any? = throw SecurityException("no access")
 }

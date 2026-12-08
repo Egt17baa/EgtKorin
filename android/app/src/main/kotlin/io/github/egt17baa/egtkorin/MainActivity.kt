@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
@@ -100,6 +101,12 @@ class MainActivity :
         // The user may come back from the system settings (notifications) or after an update in the background.
         protection.refresh()
         home.refresh()
+        // Spec Plan 5a §11 bis: a reconcile at every app open (with the module off the queue does nothing).
+        try {
+            AppScanScheduler.reconcileSoon(graph.appContext)
+        } catch (e: IllegalStateException) {
+            safeLog("app scan: reconcile not scheduled", e)
+        }
     }
 
     override fun requestVpnIfNeeded(): Boolean {

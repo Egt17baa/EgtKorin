@@ -38,7 +38,10 @@ interface InstalledApps {
         caps: ActiveCapabilities,
     ): AppFacts?
 
-    /** Packages changed after [sequence]; null means "reconcile in full" (reboot, old sequence, nothing new). */
+    /**
+     * Packages changed after [sequence] (a sequence of the current boot: Android counts from 0 at every boot). Null
+     * only when Android says nothing changed since then; a read that fails throws (the caller reconciles in full).
+     */
     fun changedSince(sequence: Int): ChangedPackages?
 
     /** `Settings.Global.BOOT_COUNT`, or null when it cannot be read. */
@@ -117,10 +120,8 @@ class AndroidInstalledApps internal constructor(
     }
 
     override fun changedSince(sequence: Int): ChangedPackages? =
-        read("changed packages") {
-            pm.getChangedPackages(sequence)?.let { changed ->
-                ChangedPackages(changed.sequenceNumber, changed.packageNames.orEmpty().filter { it != self })
-            }
+        pm.getChangedPackages(sequence)?.let { changed ->
+            ChangedPackages(changed.sequenceNumber, changed.packageNames.orEmpty().filter { it != self })
         }
 
     override fun bootCount(): Int? {

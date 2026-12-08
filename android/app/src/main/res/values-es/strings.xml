@@ -154,4 +154,7 @@
     <string name="apps_reason_accessibility_declared">Pide la accesibilidad (leer la pantalla y pulsar por ti), sin tenerla activa ahora</string>
     <string name="apps_reason_device_admin_declared">Pide la administración del dispositivo, sin tenerla activa ahora</string>
     <string name="apps_reason_notification_access_declared">Pide el acceso a tus notificaciones, sin tenerlo activo ahora</string>
+    <!-- Análisis de apps en segundo plano (Plan 5a, tarea 11): la notificación del primer análisis completo. -->
+    <string name="apps_scan_channel">Análisis de apps</string>
+    <string name="apps_scan_running">Revisando las apps instaladas…</string>
 </resources>

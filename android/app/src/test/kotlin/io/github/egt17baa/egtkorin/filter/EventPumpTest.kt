@@ -73,6 +73,28 @@ class EventPumpTest {
         }
 
     @Test
+    fun `label_cache_cleared_on_package_change - an installed, updated or removed app is looked up again`() =
+        runBlocking {
+            var label = "Old name"
+            val attribution =
+                Attribution(35, { _, _ -> 10_123 }) { _ ->
+                    labelCalls++
+                    label
+                }
+            val pump = EventPump(native, dao, attribution, DangerAlertGate()) { _, _, _ -> }
+            native.events = eventsJson(eventJson("a.example", "ads"))
+            pump.pump(1, clock.now)
+            label = "New name" // the UID now belongs to an updated (or another) app
+
+            pump.forgetLabels()
+            native.events = eventsJson(eventJson("b.example", "ads"))
+            pump.pump(1, clock.now)
+
+            assertEquals(2, labelCalls)
+            assertEquals(listOf("Old name", "New name"), dao.inserted.flatten().map { it.appLabel })
+        }
+
+    @Test
     fun `labels_cached_per_uid - one package lookup per app, not one per event`() =
         runBlocking {
             val pump = pump()

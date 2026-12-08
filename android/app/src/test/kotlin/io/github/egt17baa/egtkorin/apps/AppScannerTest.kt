@@ -930,6 +930,28 @@ class AppScannerTest {
         }
 
     @Test
+    fun full_scan_resumes_skipping_unchanged() =
+        runTest {
+            // The FULL mode is an unforced reconcile (director decisions 4, 1.2): a cut pass goes on where it stopped.
+            listOf("a", "b", "c").forEach { apps.install(appFacts(it)) }
+            val s = scanner(this)
+            val job = launch { s.reconcile() }
+            engine.onScan = { paths -> if (paths.single().contains("/b/")) job.cancel() } // «Pausar»
+            job.join()
+            assertEquals(setOf("a", "b"), results.rows.keys)
+            assertNull("a cut pass records no reconcile", cursor.state.value.lastFullReconcileMs)
+            engine.onScan = {}
+
+            assertEquals(1, s.reconcile())
+
+            assertEquals(
+                listOf("a", "b", "c"),
+                engine.scans.map { (paths, _) -> paths.single().substringAfter("/data/app/").substringBefore('/') },
+            )
+            assertEquals(now, cursor.state.value.lastFullReconcileMs)
+        }
+
+    @Test
     fun cancellation_inside_the_engine_is_never_stored_as_a_failure() =
         runTest {
             apps.install(appFacts("a"))

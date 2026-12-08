@@ -49,6 +49,11 @@ class Attribution(
         return uid to uid?.let(::labelOf)
     }
 
+    /** Drops every cached label: an app installed, updated or removed may now have another one (or none). */
+    fun forgetLabels() {
+        labels.clear()
+    }
+
     private fun labelOf(uid: Int): String? {
         if (labels.containsKey(uid)) return labels[uid]
         return label(uid).also { labels[uid] = it }
@@ -83,6 +88,14 @@ class EventPump(
     private val notifier: DangerNotifier,
 ) {
     private var lastPurgeMs = Long.MIN_VALUE
+
+    /**
+     * A package was installed, updated or removed: the next event of each UID looks its label up again. Call it on
+     * the thread that calls [pump] (the cache is not thread-safe).
+     */
+    fun forgetLabels() {
+        attribution.forgetLabels()
+    }
 
     /** Takes the pending events of filter [handle] (0: none running), stores them and raises alerts. */
     suspend fun pump(

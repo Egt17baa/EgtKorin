@@ -154,4 +154,7 @@
     <string name="apps_reason_accessibility_declared">Asks for accessibility (reading the screen and tapping for you), without having it on right now</string>
     <string name="apps_reason_device_admin_declared">Asks to be a device admin app, without being one right now</string>
     <string name="apps_reason_notification_access_declared">Asks for access to your notifications, without having it on right now</string>
+    <!-- App scan in the background (Plan 5a task 11): the foreground notification of the first full scan. -->
+    <string name="apps_scan_channel">App scan</string>
+    <string name="apps_scan_running">Checking the installed apps…</string>
 </resources>

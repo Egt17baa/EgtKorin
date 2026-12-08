@@ -1,0 +1,460 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.IOException
+
+private const val DAY = 24L * 60 * 60 * 1000
+
+/** Every call the runner makes, in order, shared by the doubles. */
+private typealias Calls = MutableList<String>
+
+private class QueueDouble(
+    private val calls: Calls,
+    private val cursor: CursorDouble,
+    private val clock: () -> Long,
+) : AppScanQueue {
+    /** Off: every call returns 0 and records nothing, like the real queue with the module off. */
+    var moduleOn = true
+    var failure: Exception? = null
+    val scanned = mutableListOf<Pair<List<String>, Boolean>>()
+    val rescored = mutableListOf<Set<String>?>()
+
+    override suspend fun scanPackages(
+        names: Collection<String>,
+        force: Boolean,
+    ): Int {
+        calls += "scan"
+        failure?.let { throw it }
+        scanned += names.toList() to force
+        return if (moduleOn) names.size else 0
+    }
+
+    override suspend fun reconcile(): Int {
+        calls += "reconcile"
+        failure?.let { throw it }
+        if (!moduleOn) return 0
+        // What AppScanner.recordReconcile does; not through update(), so the cursor double sees only the runner's.
+        cursor.state.value = cursor.state.value.copy(lastFullReconcileMs = clock())
+        return 1
+    }
+
+    override suspend fun rescore(names: Collection<String>?): Int {
+        calls += "rescore"
+        failure?.let { throw it }
+        rescored += names?.toSet()
+        return 0
+    }
+}
+
+private class CursorDouble(
+    private val calls: Calls,
+) : ScanCursorStore {
+    val state = MutableStateFlow(ScanCursor())
+    var readFailure: Exception? = null
+    var writeFailure: Exception? = null
+
+    /** Before and after of each [update]: only the runner calls it. */
+    val writes = mutableListOf<Pair<ScanCursor, ScanCursor>>()
+
+    override val cursor: Flow<ScanCursor>
+        get() = readFailure?.let { e -> flow { throw e } } ?: state
+
+    override suspend fun update(transform: (ScanCursor) -> ScanCursor) {
+        calls += "write"
+        writeFailure?.let { throw it }
+        val before = state.value
+        state.value = transform(before)
+        writes += before to state.value
+    }
+}
+
+private class AppsDouble(
+    private val calls: Calls,
+) : InstalledApps {
+    var boot: Int? = 5
+    var changed: (Int) -> ChangedPackages? = { null }
+    var caps = ActiveCapabilities(emptySet(), emptySet(), emptySet())
+
+    override fun summaries(): List<AppSummary> = error("the runner never lists the apps")
+
+    override fun capabilities(): ActiveCapabilities = caps
+
+    override fun facts(
+        packageName: String,
+        caps: ActiveCapabilities,
+    ): AppFacts? = error("the runner never reads facts")
+
+    override fun changedSince(sequence: Int): ChangedPackages? {
+        calls += "changedSince($sequence)"
+        return changed(sequence)
+    }
+
+    override fun bootCount(): Int? = boot
+}
+
+class ScanModeRunnerTest {
+    private val calls = mutableListOf<String>()
+    private var now = 100 * DAY
+    private val cursor = CursorDouble(calls)
+    private val queue = QueueDouble(calls, cursor) { now }
+    private val apps = AppsDouble(calls)
+    private val runner = ScanModeRunner(queue, cursor, apps) { now }
+
+    /** A cursor of this boot (5) at [sequence], reconciled an hour ago, initial scan done. */
+    private fun anchored(sequence: Int = 7) {
+        cursor.state.value =
+            ScanCursor(sequence = sequence, bootCount = 5, initialScanDoneMs = 1, lastFullReconcileMs = now - DAY / 24)
+    }
+
+    // ---- CHANGES ----
+
+    @Test
+    fun changes_mode_scans_changed_packages_and_stores_sequence() =
+        runTest {
+            anchored()
+            apps.changed = { ChangedPackages(9, listOf("a", "b")) }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf(listOf("a", "b") to false), queue.scanned)
+            assertEquals(9, cursor.state.value.sequence)
+            assertEquals(5, cursor.state.value.bootCount)
+            assertFalse("reconcile" in calls)
+        }
+
+    @Test
+    fun null_changes_same_boot_does_not_reconcile() =
+        runTest {
+            anchored()
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(7)"), calls)
+            assertEquals(7, cursor.state.value.sequence)
+        }
+
+    @Test
+    fun reboot_triggers_full_reconcile() =
+        runTest {
+            anchored()
+            apps.boot = 6
+            apps.changed = { ChangedPackages(3, listOf("x")) }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
+            assertEquals(3 to 6, cursor.state.value.sequence to cursor.state.value.bootCount)
+            assertTrue("a reconcile scans every app; no separate scan", queue.scanned.isEmpty())
+        }
+
+    @Test
+    fun unreadable_boot_count_triggers_full_reconcile() =
+        runTest {
+            anchored()
+            apps.boot = null
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
+            // Stored as unknown: the next run reconciles again (director decisions 4, other concern 2).
+            assertEquals(0 to null, cursor.state.value.sequence to cursor.state.value.bootCount)
+        }
+
+    @Test
+    fun missing_sequence_triggers_full_reconcile() =
+        runTest {
+            cursor.state.value = ScanCursor(bootCount = 5, lastFullReconcileMs = now)
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
+            assertEquals(0 to 5, cursor.state.value.sequence to cursor.state.value.bootCount)
+        }
+
+    @Test
+    fun failed_changes_read_triggers_full_reconcile() =
+        runTest {
+            anchored()
+            apps.changed = { throw SecurityException("no access") }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(7)", "reconcile"), calls)
+            assertEquals("the sequence of this boot stays", 7, cursor.state.value.sequence)
+        }
+
+    @Test
+    fun reconcile_anchor_is_read_before_the_reconcile() =
+        runTest {
+            cursor.state.value = ScanCursor(sequence = 7, bootCount = 4)
+            val late = ChangedPackages(99, listOf("late"))
+            apps.changed = { if ("reconcile" in calls) late else ChangedPackages(3, emptyList()) }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
+            assertEquals("a change during the reconcile is seen by the next run", 3, cursor.state.value.sequence)
+        }
+
+    @Test
+    fun failed_anchor_read_leaves_no_sequence() =
+        runTest {
+            cursor.state.value = ScanCursor(sequence = 7, bootCount = 4, lastFullReconcileMs = now)
+            apps.changed = { throw IllegalStateException("package manager died") }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertNull(cursor.state.value.sequence)
+            assertEquals(5, cursor.state.value.bootCount)
+        }
+
+    @Test
+    fun sequence_is_stored_only_after_the_scan_returned() =
+        runTest {
+            anchored()
+            apps.changed = { ChangedPackages(9, listOf("a")) }
+
+            runner.run(ScanMode.CHANGES)
+            assertEquals(listOf("changedSince(7)", "scan", "write"), calls)
+
+            calls.clear()
+            queue.failure = IOException("disk full")
+            apps.changed = { ChangedPackages(11, listOf("b")) }
+            assertFalse(runner.run(ScanMode.CHANGES))
+            assertEquals(9, cursor.state.value.sequence)
+        }
+
+    @Test
+    fun daily_reconcile_when_older_than_24h() =
+        runTest {
+            anchored()
+            cursor.state.value = cursor.state.value.copy(lastFullReconcileMs = now - DAY + 1)
+            runner.run(ScanMode.CHANGES)
+            assertFalse("reconcile" in calls)
+
+            calls.clear()
+            cursor.state.value = cursor.state.value.copy(lastFullReconcileMs = now - DAY)
+            runner.run(ScanMode.CHANGES)
+            assertEquals(listOf("changedSince(7)", "reconcile"), calls)
+            assertEquals(now, cursor.state.value.lastFullReconcileMs)
+
+            calls.clear()
+            cursor.state.value = cursor.state.value.copy(lastFullReconcileMs = null)
+            runner.run(ScanMode.CHANGES)
+            assertEquals(listOf("changedSince(7)", "reconcile"), calls)
+        }
+
+    @Test
+    fun daily_reconcile_also_when_the_clock_went_back() =
+        runTest {
+            anchored()
+            cursor.state.value = cursor.state.value.copy(lastFullReconcileMs = now + 1)
+
+            runner.run(ScanMode.CHANGES)
+
+            assertEquals(listOf("changedSince(7)", "reconcile"), calls)
+        }
+
+    @Test
+    fun changes_and_daily_reconcile_in_one_run_reconcile_once() =
+        runTest {
+            anchored()
+            cursor.state.value = cursor.state.value.copy(lastFullReconcileMs = now - 2 * DAY)
+            apps.changed = { ChangedPackages(9, listOf("a")) }
+
+            runner.run(ScanMode.CHANGES)
+
+            assertEquals(listOf("changedSince(7)", "scan", "write", "reconcile"), calls)
+            assertEquals(9, cursor.state.value.sequence)
+        }
+
+    @Test
+    fun cursor_read_failure_is_contained_and_reconciles() =
+        runTest {
+            anchored()
+            cursor.readFailure = IOException("unreadable cursor")
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
+        }
+
+    @Test
+    fun cursor_write_failure_is_contained() =
+        runTest {
+            anchored()
+            cursor.writeFailure = IOException("disk full")
+            apps.changed = { ChangedPackages(9, listOf("a")) }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+            assertEquals(7, cursor.state.value.sequence)
+
+            apps.boot = 6
+            assertTrue(runner.run(ScanMode.RECONCILE))
+            cursor.state.value = cursor.state.value.copy(initialScanDoneMs = null)
+            now += 1 // the FULL run's reconcile is seen, and its write fails
+            assertTrue(runner.run(ScanMode.FULL))
+            assertNull(cursor.state.value.initialScanDoneMs)
+        }
+
+    @Test
+    fun runner_never_writes_last_full_reconcile() =
+        runTest {
+            anchored()
+            apps.changed = { ChangedPackages(9, listOf("a")) }
+            runner.run(ScanMode.CHANGES)
+            apps.boot = 6
+            runner.run(ScanMode.CHANGES)
+            runner.run(ScanMode.RECONCILE)
+            cursor.state.value = ScanCursor()
+            runner.run(ScanMode.FULL)
+
+            assertTrue(cursor.writes.size >= 3)
+            cursor.writes.forEach { (before, after) ->
+                assertEquals(before.lastFullReconcileMs, after.lastFullReconcileMs)
+            }
+        }
+
+    @Test
+    fun changes_run_rescores_packages_with_an_active_capability() =
+        runTest {
+            anchored()
+            apps.caps = ActiveCapabilities(setOf("a11y"), setOf("admin", "a11y"), setOf("listener"))
+
+            runner.run(ScanMode.CHANGES)
+
+            assertEquals(listOf(setOf("a11y", "admin", "listener")), queue.rescored)
+        }
+
+    @Test
+    fun empty_capabilities_rescore_nothing() =
+        runTest {
+            anchored()
+
+            runner.run(ScanMode.CHANGES)
+
+            assertTrue(queue.rescored.isEmpty())
+        }
+
+    @Test
+    fun run_that_reconciled_does_not_rescore_again() =
+        runTest {
+            anchored()
+            apps.boot = 6
+            apps.caps = ActiveCapabilities(setOf("a11y"), emptySet(), emptySet())
+
+            runner.run(ScanMode.CHANGES)
+
+            assertTrue("reconcile" in calls)
+            assertTrue(queue.rescored.isEmpty())
+        }
+
+    @Test
+    fun unknown_capability_set_is_left_out_of_the_rescore() =
+        runTest {
+            anchored()
+            apps.caps = ActiveCapabilities(null, setOf("admin"), null)
+
+            runner.run(ScanMode.CHANGES)
+
+            assertEquals(listOf(setOf("admin")), queue.rescored)
+        }
+
+    // ---- RECONCILE ----
+
+    @Test
+    fun reconcile_mode_anchors_only_on_another_boot() =
+        runTest {
+            anchored()
+            assertTrue(runner.run(ScanMode.RECONCILE))
+            assertEquals(listOf("reconcile"), calls)
+
+            calls.clear()
+            apps.boot = 6
+            apps.changed = { ChangedPackages(2, listOf("z")) }
+            assertTrue(runner.run(ScanMode.RECONCILE))
+            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
+            assertEquals(2 to 6, cursor.state.value.sequence to cursor.state.value.bootCount)
+        }
+
+    // ---- FULL ----
+
+    @Test
+    fun full_mode_reconciles_without_force() =
+        runTest {
+            anchored()
+
+            assertTrue(runner.run(ScanMode.FULL))
+
+            assertEquals("reconcile", calls.first())
+            assertTrue(queue.scanned.isEmpty())
+        }
+
+    @Test
+    fun full_scan_sets_initial_done() =
+        runTest {
+            assertTrue(runner.run(ScanMode.FULL))
+            assertEquals(now, cursor.state.value.initialScanDoneMs)
+
+            val first = now
+            now += DAY
+            assertTrue(runner.run(ScanMode.FULL))
+            assertEquals("set once", first, cursor.state.value.initialScanDoneMs)
+        }
+
+    @Test
+    fun module_off_full_run_does_not_set_initial_done() =
+        runTest {
+            queue.moduleOn = false
+
+            assertTrue(runner.run(ScanMode.FULL))
+
+            assertNull(cursor.state.value.initialScanDoneMs)
+            assertTrue(cursor.writes.isEmpty())
+        }
+
+    // ---- failures ----
+
+    @Test
+    fun scanner_failure_returns_false_and_keeps_the_cursor() =
+        runTest {
+            anchored()
+            val before = cursor.state.value
+            queue.failure = IllegalStateException("room failed")
+            apps.boot = 6
+
+            assertFalse(runner.run(ScanMode.CHANGES))
+            assertFalse(runner.run(ScanMode.RECONCILE))
+            assertFalse(runner.run(ScanMode.FULL))
+
+            assertEquals(before, cursor.state.value)
+        }
+
+    @Test
+    fun cancellation_is_rethrown() =
+        runTest {
+            anchored()
+            queue.failure = CancellationException("stopped")
+            apps.boot = 6
+
+            for (mode in ScanMode.entries) {
+                try {
+                    runner.run(mode)
+                    fail("$mode: cancellation must propagate")
+                } catch (_: CancellationException) {
+                    // expected
+                }
+            }
+        }
+}

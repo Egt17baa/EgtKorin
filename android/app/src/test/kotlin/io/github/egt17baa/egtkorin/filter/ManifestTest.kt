@@ -61,6 +61,20 @@ class ManifestTest {
     }
 
     @Test
+    fun `work_foreground_service - special use for the app scan, merged into WorkManager's own`() {
+        val service = component("service", "androidx.work.impl.foreground.SystemForegroundService")
+
+        assertEquals("merge", service.getAttribute("tools:node"))
+        assertEquals("specialUse", service.getAttribute("android:foregroundServiceType"))
+        val property = service.all("property").single()
+        assertEquals("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE", property.getAttribute("android:name"))
+        assertEquals(
+            "On-device scan of installed apps against a known-malware hash list",
+            property.getAttribute("android:value"),
+        )
+    }
+
+    @Test
     fun `receivers_not_exported - only this app and the system reach them`() {
         val actions = component("receiver", ".filter.NotificationActionReceiver")
         assertEquals("false", actions.getAttribute("android:exported"))

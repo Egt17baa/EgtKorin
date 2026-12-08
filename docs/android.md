@@ -720,9 +720,10 @@ cubren las pruebas JVM de `FilterRunner`.
     API 28+: SHA-256 (hex en minúsculas) del certificado **más antiguo** de `signingCertificateHistory`, que sobrevive
     a la rotación de clave; con varios firmantes, los SHA-256 de `apkContentsSigners` ordenados y unidos por «,»;
     antes de API 28, lo mismo con `signatures` (`GET_SIGNATURES`).
-  - `changedSince(seq)`: `getChangedPackages`; `null` ⇒ reconciliación completa. Ojo: Android también devuelve `null`
-    cuando no cambió nada desde `seq`, no solo tras un reinicio (la secuencia vive en memoria y empieza de cero al
-    arrancar); la reconciliación es barata. `bootCount()`: `Settings.Global.BOOT_COUNT`, `null` si no se puede leer.
+  - `changedSince(seq)`: `getChangedPackages`; `null` solo cuando Android dice que no cambió nada desde `seq`. Una
+    lectura que falla **lanza** (no se confunde con «nada cambió»). La secuencia vive en memoria y empieza de cero al
+    arrancar, así que solo vale en el arranque en que se leyó: quien la usa la guarda con el número de arranque (ver
+    «Trabajo en segundo plano»). `bootCount()`: `Settings.Global.BOOT_COUNT`, `null` si no se puede leer.
 - **Cola del análisis (`AppScanner`, tarea 10)**: una sola cola en serie (`Mutex`, no reentrante: los métodos
   públicos la toman y los auxiliares internos no), cancelable entre apps (`ensureActive`), en `Dispatchers.IO`, con
   una sesión nativa por llamada (abierta solo si hace falta y cerrada siempre con `use {}`). Cada app se escribe en su
@@ -779,7 +780,61 @@ cubren las pruebas JVM de `FilterRunner`.
   - **Eventos de paquete**: `AppGraph.packageEvents` (búfer de 64, se descarta el más viejo; `emitPackageEvent` usa
     `tryEmit` y nunca suspende). `collectPackageEvents` convierte cada evento en `scanPackages(listOf(nombre))`
     (una app desinstalada se borra porque ya no tiene hechos) y contiene sus excepciones. Un evento perdido lo
-    recupera la siguiente reconciliación. Los borrados van en trozos de como mucho 900 nombres (`IN (…)` en API 26–29).
+    recupera la siguiente vuelta `CHANGES` (tarea 11). Los borrados van en trozos de como mucho 900 nombres (`IN (…)` en API 26–29).
+- **Trabajo en segundo plano (tarea 11)**: `AppScanWorker` (WorkManager) solo construye un `ScanModeRunner` con la
+  cola (`AppScanQueue`, que implementa `AppScanner`), el cursor y `AppGraph.installedApps` (una sola instancia, la
+  misma que usa la cola), y traduce su resultado: terminado ⇒ `success`, sin terminar ⇒ `retry`. La cancelación
+  (un trabajo parado, «Pausar») siempre pasa.
+  - **Modos**. `CHANGES` (periódico, cada 15 min, nombre `apps-periodic`): si la secuencia guardada es de este
+    arranque (`bootCount` legible e igual al guardado), `changedSince(secuencia)`: `null` ⇒ no cambió nada, **no se
+    reconcilia**; con paquetes ⇒ `scanPackages(nombres)` y, cuando ha vuelto, se guarda la secuencia nueva; si la
+    lectura falla ⇒ reconciliación y la secuencia guardada se queda. Sin secuencia, con el número de arranque
+    ilegible o en otro arranque ⇒ reconciliación con un ancla nueva, leída **antes** de reconciliar
+    (`changedSince(0)`: su secuencia, o 0 si no cambió nada; si falla, ninguna, y la siguiente vuelta reconcilia
+    otra vez) y guardada con el número de arranque cuando `reconcile()` ha vuelto. Además se reconcilia si
+    `lastFullReconcileMs` falta o tiene 24 h o más (o el reloj fue hacia atrás: `ahora - última ∉ [0, 24 h)`). Como
+    mucho una reconciliación por vuelta; una vuelta sin reconciliación repuntúa las apps con accesibilidad,
+    administración o acceso a notificaciones activos ahora (la unión de los conjuntos legibles; vacía ⇒ nada).
+    `RECONCILE` (`apps-reconcile`, al abrir la app en `MainActivity.onResume`): `reconcile()` con el mismo anclaje
+    si la secuencia no es de este arranque. `FULL` (`apps-full`, primer análisis, «Analizar ahora» y «Reanudar»):
+    `reconcile()` **sin forzar**, nunca `scanAll` ni `force`: lo ya analizado y sin cambios se salta, así una vuelta
+    cortada se reanuda donde se quedó.
+  - **Quién escribe el cursor**: `lastFullReconcileMs` solo `reconcile()` (la cola); `sequence` y `bootCount` el
+    runner; `initialScanDoneMs` el runner en `FULL`, una sola vez y solo si `reconcile()` volvió **y**
+    `lastFullReconcileMs` cambió durante la llamada (prueba de que la cola trabajó: con el módulo apagado devuelve 0
+    y no anota nada). Cada escritura es `update { it.copy(...) }` de sus campos y va contenida: si falla, se
+    registra y la vuelta sigue siendo buena (la siguiente reconcilia, que es barato). Un cursor ilegible
+    (`IOException`) cuenta como vacío ⇒ reconciliación. Cualquier otro fallo de la cola o de Android ⇒ `retry` con
+    el cursor como estaba.
+  - **Reintento de fallos duraderos**: una fila FAILED sin cambios se reintenta en la primera reconciliación al menos
+    un día después del fallo; en segundo plano puede tardar hasta casi dos días (un fallo escrito fuera de la
+    reconciliación diaria, o una reconciliación al abrir la app que reinicia el reloj diario), antes si se abre la
+    app. Mientras tanto la app sale como «No se pudo analizar», nunca puntuada; una actualización la analiza en el
+    acto.
+  - **Programación (`AppScanScheduler`)**: solo el observador de `AppGraph` (en su ámbito de fondo, nunca por
+    `SerialCommands` ni con `runBlocking`) llama a `enable`/`disable`, siguiendo `Settings.appScanEnabled` (el valor
+    guardado: un error de lectura se reintenta y nunca cuenta como «apagado»). `enable(context, initialScanDone)`
+    deja el periódico (`UPDATE`) y encola un `FULL` si el primer análisis no se hizo (cursor ilegible = no hecho) o
+    un `RECONCILE` si ya se hizo (así se ven las apps que cambiaron con el módulo apagado). `disable` cancela los
+    tres nombres. `scanNow` y `reconcileSoon` usan `KEEP`; `pause` cancela `apps-full`, y «Reanudar» es `scanNow`.
+  - **Primer plano**: solo `FULL`, con `setForeground` (notificación 3, canal «Análisis de apps» de importancia baja,
+    sin nombres de apps). El servicio es el `SystemForegroundService` de WorkManager, fusionado en el manifiesto con
+    `foregroundServiceType="specialUse"` y `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` «On-device scan of installed apps
+    against a known-malware hash list». **Por qué `specialUse`**: `dataSync` tiene una cuota diaria desde Android 15
+    y no describe un análisis local; `specialUse` ya está declarado (`FOREGROUND_SERVICE_SPECIAL_USE`, por el filtro)
+    y no tiene requisitos previos. Si Android niega el primer plano (`ForegroundServiceStartNotAllowedException` u
+    otra excepción), se registra y el análisis sigue en segundo plano; si WorkManager lo corta, la siguiente vuelta
+    salta lo hecho. El progreso de la cola se publica con `setProgress` (`done`, `total`).
+  - **Receptor de paquetes (`PackageChangeReceiver`)**: lo registra `EgtKorinVpnService` (tras
+    `startListsMaintenance()`, que ya entrega `packageEvents` a la cola) con `RECEIVER_NOT_EXPORTED` en API 33+
+    (`ContextCompat.registerReceiver`; son difusiones protegidas del sistema) y lo quita en `onDestroy`. `onReceive`
+    solo llama a `AppGraph.emitPackageEvent`, sin E/S ni `goAsync`, y contiene sus excepciones:
+    `PACKAGE_ADDED` y `PACKAGE_REPLACED` ⇒ `Changed`, `PACKAGE_FULLY_REMOVED` ⇒ `Removed`; un `PACKAGE_ADDED` con
+    `EXTRA_REPLACING` se ignora (llega también `REPLACED`). Sin el filtro encendido no hay receptor: los cambios los
+    ve la siguiente vuelta `CHANGES`, igual que un evento perdido antes de que los colectores se suscriban. El
+    servicio tiene además su propio colector, que solo vacía la caché de etiquetas de `EventPump`
+    (`forgetLabels()`, en el mismo hilo que el bombeo): una app instalada, actualizada o quitada puede cambiar la
+    etiqueta de un UID.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin instalador,
   `com.google.android.packageinstaller` (APK abierto a mano), navegadores, gestores de archivos y `adb` ⇒ desconocido.

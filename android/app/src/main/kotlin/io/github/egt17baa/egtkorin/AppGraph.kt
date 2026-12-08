@@ -8,14 +8,17 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import io.github.egt17baa.egtkorin.apps.AndroidInstalledApps
+import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.apps.AppScanner
 import io.github.egt17baa.egtkorin.apps.DataStoreScanCursorStore
+import io.github.egt17baa.egtkorin.apps.InstalledApps
 import io.github.egt17baa.egtkorin.apps.NativeScanEngine
 import io.github.egt17baa.egtkorin.apps.PackageEvent
 import io.github.egt17baa.egtkorin.apps.ScanCursorStore
 import io.github.egt17baa.egtkorin.apps.TrackerSignatures
 import io.github.egt17baa.egtkorin.apps.androidRootSignals
 import io.github.egt17baa.egtkorin.apps.collectPackageEvents
+import io.github.egt17baa.egtkorin.apps.followAppScanSetting
 import io.github.egt17baa.egtkorin.apps.scanCursorDataStore
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
@@ -140,10 +143,13 @@ class AppGraph(
         packageEventsFlow.tryEmit(e)
     }
 
+    /** What Android says about the installed apps: one instance, for the app scan queue and its background runs. */
+    val installedApps: InstalledApps by lazy { AndroidInstalledApps(appContext) }
+
     /** The process's only app scan queue (Plan 5a). Alerts are a no-op until Task 12. */
     val appScanner: AppScanner by lazy {
         AppScanner(
-            apps = AndroidInstalledApps(appContext),
+            apps = installedApps,
             engine = NativeScanEngine(native, trackerSignatures) { listsStore.active()?.files?.get(HASHES_LIST) },
             results = db.appScans(),
             trusted = db.trustedApps(),
@@ -186,7 +192,8 @@ class AppGraph(
      * Once per process, in the background: installs the bundled snapshot if it is newer than the stored
      * lists, purges the block log past its 7 days, and keeps the periodic update scheduled with the network
      * setting the user chose (the default, unmetered only, if the settings cannot be read). It also starts
-     * handing [packageEvents] to the app scanner.
+     * handing [packageEvents] to the app scanner, and keeps the app scan work in step with
+     * `Settings.appScanEnabled` (the only caller of [AppScanScheduler.enable] and [AppScanScheduler.disable]).
      */
     fun startListsMaintenance() {
         if (!started.compareAndSet(false, true)) return
@@ -202,6 +209,14 @@ class AppGraph(
         }
         // Package events reach the app scanner from here on; each one is contained by the collector.
         background.launch { collectPackageEvents(packageEvents, appScanner) }
+        background.launch {
+            followAppScanSetting(
+                settings.stored,
+                scanCursor,
+                enable = { done -> AppScanScheduler.enable(appContext, done) },
+                disable = { AppScanScheduler.disable(appContext) },
+            )
+        }
     }
 
     /** A new list generation: match the stored app hashes again in the background (reconcile catches a missed one). */

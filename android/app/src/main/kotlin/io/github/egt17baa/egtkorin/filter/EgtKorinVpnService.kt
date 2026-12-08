@@ -18,6 +18,7 @@ import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.PackageChangeReceiver
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsKeys
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
@@ -58,6 +59,7 @@ class EgtKorinVpnService :
     /** Never cancelled: the final stop must run even after [onDestroy] cancelled [scope]. */
     private val teardown = CoroutineScope(SupervisorJob() + serial + handler)
     private val tunnel = AtomicReference<ParcelFileDescriptor?>(null)
+    private val packageReceiver = AtomicReference<PackageChangeReceiver?>(null)
     private val starts = ServiceStarts()
     private lateinit var runner: FilterRunner
     private lateinit var end: FilterTeardown
@@ -128,6 +130,7 @@ class EgtKorinVpnService :
         if (ours != null && graph.listsListener === ours) graph.listsListener = null
         monitor.stop()
         vpnNetwork.stop()
+        unregisterPackageReceiver()
         closeTunnel() // at once; the native thread is stopped (and waited for) off the main thread
         val e = end
         teardown.launch { e.destroyed() }
@@ -150,6 +153,7 @@ class EgtKorinVpnService :
     private suspend fun runFilter(enable: Job?) {
         enable?.join() // the system's "on" first, so the filter does not see the old "off" and stop at once
         contained("lists maintenance") { graph.startListsMaintenance() }
+        registerPackageReceiver()
         val lists =
             watchLists(graph.listsStore) { listener ->
                 listsListener = listener
@@ -196,12 +200,36 @@ class EgtKorinVpnService :
             contained("event pump") {
                 EventPump(graph.native, graph.db.blockEvents(), attribution, DangerAlertGate(), notifications)
             }
+        // A package change may give a UID another label: the next event looks it up again (same dispatcher as pump).
+        if (pump != null) scope.launch { forgetLabelsOnPackageChanges(pump) }
         // survive(): even an Error in one step must not end the loop that notices a failed filter.
         while (scope.isActive) {
             survive("tick") { runner.tick() }
             survive("event pump") { pump?.pump(runner.filterHandle, System.currentTimeMillis()) }
             delay(TICK_MS)
         }
+    }
+
+    private suspend fun forgetLabelsOnPackageChanges(pump: EventPump) {
+        graph.packageEvents.collect { contained("forget labels") { pump.forgetLabels() } }
+    }
+
+    /**
+     * Installs, updates and removals reach the app scanner (through `AppGraph.packageEvents`) while the service runs.
+     * Called on the serial dispatcher, after `startListsMaintenance()` launched the scanner's collector; if [onDestroy]
+     * ran meanwhile, the receiver is removed again here. An event missed before is found by the next `CHANGES` run.
+     */
+    private fun registerPackageReceiver() {
+        val receiver = PackageChangeReceiver(graph::emitPackageEvent)
+        val registered = contained("package receiver") { PackageChangeReceiver.register(this, receiver) } != null
+        if (!registered) return
+        packageReceiver.getAndSet(receiver)?.let { old -> contained("package receiver") { unregisterReceiver(old) } }
+        if (!scope.isActive) unregisterPackageReceiver()
+    }
+
+    private fun unregisterPackageReceiver() {
+        val receiver = packageReceiver.getAndSet(null) ?: return
+        contained("package receiver") { unregisterReceiver(receiver) }
     }
 
     /** The user's exceptions; a database error is retried with backoff and never ends the filter. */

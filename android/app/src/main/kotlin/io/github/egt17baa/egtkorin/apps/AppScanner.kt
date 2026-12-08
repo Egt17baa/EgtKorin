@@ -63,7 +63,7 @@ class AppScanner(
     private val clock: () -> Long,
     private val selfPackage: String,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-) {
+) : AppScanQueue {
     private val queue = Mutex()
     private val progressState = MutableStateFlow(ScanProgress.IDLE)
     private val rootState = MutableStateFlow<Set<RootSignal>>(emptySet())
@@ -74,9 +74,9 @@ class AppScanner(
     val rootSignals: StateFlow<Set<RootSignal>> = rootState.asStateFlow()
 
     /** Scans [names] (deleting the rows of those no longer installed); [force] re-reads unchanged apps too. */
-    suspend fun scanPackages(
+    override suspend fun scanPackages(
         names: Collection<String>,
-        force: Boolean = false,
+        force: Boolean,
     ): Int =
         serial { current ->
             Batch(current, force).use { batch ->
@@ -98,7 +98,7 @@ class AppScanner(
      * list re-matched, and then every other row re-scored from the facts ([rescore]). Records the time of the reconcile
      * in the scan cursor.
      */
-    suspend fun reconcile(): Int =
+    override suspend fun reconcile(): Int =
         serial { current ->
             Batch(current, force = false).use { batch ->
                 val written = pass(batch) + rescoreRows(batch, results.all())
@@ -137,7 +137,7 @@ class AppScanner(
      * rest on is unknown (a failed read scores as absent), and a PARTIAL row stays PARTIAL. Returns how many rows
      * changed.
      */
-    suspend fun rescore(names: Collection<String>? = null): Int =
+    override suspend fun rescore(names: Collection<String>?): Int =
         serial { current ->
             Batch(current, force = false).use { batch ->
                 val rows = names?.distinct()?.mapNotNull { results.get(it) } ?: results.all()

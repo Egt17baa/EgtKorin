@@ -55,6 +55,18 @@
                 android:value="Local DNS-only VPN that blocks malware, phishing, ad and tracker domains on the device" />
         </service>
 
+        <!-- WorkManager's foreground service, for the first full app scan (AppScanWorker, mode FULL): specialUse,
+             not dataSync (which has a daily quota since Android 15 and does not describe a local scan); see
+             docs/android.md, "Antivirus de apps". -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="specialUse"
+            tools:node="merge">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="On-device scan of installed apps against a known-malware hash list" />
+        </service>
+
         <!-- Notification actions and the resume alarm: this app's own immutable pending intents only. -->
         <receiver
             android:name=".filter.NotificationActionReceiver"
