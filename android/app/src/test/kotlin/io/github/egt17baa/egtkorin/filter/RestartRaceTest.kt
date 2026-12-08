@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.map
@@ -28,14 +29,24 @@ class RestartRaceTest {
     private val status = FilterStatus()
     private val settings = FakeSettings(Settings(filterEnabled = false))
 
+    /**
+     * [atOnce]: each request is written before the next one is made, so the filter never sees the one in
+     * between. Default: the filter may run between two requests, as it may in production.
+     */
     private inner class Android(
         val scope: CoroutineScope,
+        atOnce: Boolean = false,
     ) {
         /**
          * FilterController's queue: the user's and the system's requests, in the order they were made. On the
          * test's thread but not its child, so the test does not wait for the endless queue loop to end.
          */
-        val commands = SerialCommands(CoroutineScope(scope.coroutineContext.minusKey(Job) + Job()))
+        val commands =
+            if (atOnce) {
+                SerialCommands(CoroutineScope(Dispatchers.Unconfined + Job()))
+            } else {
+                SerialCommands(CoroutineScope(scope.coroutineContext.minusKey(Job) + Job()))
+            }
 
         var instance: Instance? = null
         var created = 0
@@ -180,7 +191,7 @@ class RestartRaceTest {
     @Test
     fun `on_off_on - an off the filter never saw leaves it running, an off it saw ends in a restart`() =
         runBlocking {
-            val android = Android(this)
+            val android = Android(this, atOnce = true)
             android.userOn()
             settle()
 
@@ -203,9 +214,47 @@ class RestartRaceTest {
     @Test
     fun `off_during_start - the filter ends Off and nothing restarts it`() =
         runBlocking {
-            val android = Android(this)
+            val android = Android(this, atOnce = true)
             android.userOn()
             android.userOff() // before the new instance applied anything
+            settle()
+
+            android.assertOff()
+            assertFalse(settings.state.value.filterEnabled)
+            assertEquals(1, android.created)
+        }
+
+    @Test
+    fun `on_off_on_seen - an off the filter saw between two requests ends Active after a restart`() =
+        runBlocking {
+            val android = Android(this)
+            android.userOn()
+            settle()
+
+            android.userOff()
+            android.userOn() // follow sees the off before the on lands
+            settle()
+            assertEquals(FilterState.Off, status.state.value) // the instance waits for its binding to end
+            assertEquals(1, android.created)
+            assertTrue(settings.state.value.filterEnabled)
+            android.unbind()
+            settle()
+
+            android.assertActive(instances = 2)
+            assertEquals(2, native.starts.size)
+            coroutineContext.cancelChildren()
+        }
+
+    @Test
+    fun `off_during_start_seen - an off after the filter started ends Off once the binding ends`() =
+        runBlocking {
+            val android = Android(this)
+            android.userOn()
+            android.userOff() // the new instance opens the tunnel before the off lands
+            settle()
+            assertEquals(FilterState.Off, status.state.value)
+            assertFalse(android.instance!!.fake.tunnelOpen)
+            android.unbind()
             settle()
 
             android.assertOff()
