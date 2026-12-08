@@ -103,6 +103,16 @@ copia texto.
 3. Por eso la condición clave es de **método**: no abrir ninguna base o lista de terceros durante
    la tarea; partir del conocimiento general del sector sobre qué fabricantes existen, y verificar
    cada prefijo en la página del propio fabricante, dejando la URL y la fecha.
+4. **Selección hecha por un modelo de IA.** La lista de SDK candidatos la propuso un modelo de IA
+   (el asistente que ejecutó la tarea). Su conocimiento general procede de su entrenamiento y puede
+   reflejar, de forma indirecta, listas de terceros publicadas en internet. Eso no altera el
+   análisis: (a) durante la tarea **no se consultó ni se extrajo** ninguna base o lista de
+   rastreadores de terceros; (b) el resultado de la selección es solo una relación de nombres de
+   fabricantes conocidos del sector, no el contenido de ninguna base; y (c) **cada** elemento (el
+   nombre de paquete y la categoría) se obtuvo y se verificó de forma independiente en la
+   documentación del propio fabricante, con la URL y la fecha registradas. Unas sesenta firmas de
+   SDK muy extendidos tampoco son una parte sustancial, ni cuantitativa ni cualitativamente, de
+   ninguna base ajena. Esto refuerza la defensa de creación independiente.
 
 **Conclusión 4.2:** la lista resultante es una base propia del proyecto, licenciable bajo
 Apache-2.0, siempre que se respete el método.
