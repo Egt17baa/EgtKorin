@@ -109,6 +109,43 @@ class SerialCommandsTest {
     }
 
     @Test
+    fun `a command handed to the waiting consumer just before the scope ends still completes its job`() {
+        // CI timed out on Dispatchers.Default: the channel gives the command straight to the suspended
+        // consumer and only queues its resumption; the scope is cancelled before that runs, so the consumer
+        // ends with a CancellationException and the command, already out of the channel, is dropped. The
+        // drain finds nothing and the job never completes. The same steps, one at a time:
+        val dispatcher = StandardTestDispatcher()
+        val scope = CoroutineScope(Job() + dispatcher)
+        val queue = SerialCommands(scope)
+        dispatcher.scheduler.runCurrent() // the consumer waits for a command
+        var ran = false
+
+        val job = queue.submit { ran = true } // taken off the channel by the consumer, not yet run
+        scope.cancel()
+        dispatcher.scheduler.runCurrent() // the consumer resumes already cancelled
+
+        assertTrue("the dropped command's job completes", job.isCompleted)
+        assertFalse("nothing runs once the scope ended", ran)
+    }
+
+    @Test
+    fun `a command queued behind the one that ended the scope does not run, and its job completes`() {
+        // The consumer takes a command that is already in the channel without suspending, so without a check
+        // of its own it would run it in a scope that has ended (seen in the stress runs on Dispatchers.Default).
+        val dispatcher = StandardTestDispatcher()
+        val scope = CoroutineScope(Job() + dispatcher)
+        val queue = SerialCommands(scope)
+        var ran = false
+
+        queue.submit { scope.cancel() } // e.g. a command that stops the service
+        val next = queue.submit { ran = true }
+        dispatcher.scheduler.runCurrent()
+
+        assertFalse("nothing runs once the scope ended", ran)
+        assertTrue("its job completes", next.isCompleted)
+    }
+
+    @Test
     fun `a queue whose scope ended completes every job - nobody waits forever`() =
         runBlocking {
             val scope = CoroutineScope(Job() + Dispatchers.Default)

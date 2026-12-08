@@ -20,7 +20,11 @@ import kotlinx.coroutines.launch
 class SerialCommands(
     scope: CoroutineScope,
 ) {
-    private val queue = Channel<Pair<suspend () -> Unit, CompletableJob>>(Channel.UNLIMITED)
+    // A command the channel hands to the consumer is out of the channel before the consumer runs; if the
+    // scope ends in between, the consumer resumes cancelled and the command is dropped, so the drain below
+    // never sees it. The channel reports every such command here, and its job completes all the same.
+    private val queue =
+        Channel<Pair<suspend () -> Unit, CompletableJob>>(Channel.UNLIMITED) { (_, done) -> done.complete() }
 
     init {
         val consumer =
@@ -61,6 +65,9 @@ class SerialCommands(
      */
     @Suppress("TooGenericExceptionCaught") // one failed command must not stop the ones after it
     private suspend fun run(command: suspend () -> Unit) {
+        // A command already in the channel is taken without suspending, so without a cancellation check:
+        // once the scope ended, it must not start.
+        currentCoroutineContext().ensureActive()
         try {
             command()
         } catch (e: Throwable) {
