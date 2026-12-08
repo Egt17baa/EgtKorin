@@ -16,6 +16,10 @@ data class Settings(
     val categories: Set<FilterCategory> = FilterCategory.entries.toSet(),
     /** List updates only on unmetered networks (Wi-Fi); false = on any network. */
     val updateOnlyUnmetered: Boolean = true,
+    /** Scan the installed apps (off until the user turns it on). */
+    val appScanEnabled: Boolean = false,
+    /** Also scan system apps, against the hash list only. */
+    val scanSystemApps: Boolean = false,
 ) {
     companion object {
         const val PAUSED_UNTIL_REENABLED = Long.MAX_VALUE

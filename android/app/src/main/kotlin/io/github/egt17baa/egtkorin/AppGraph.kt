@@ -7,7 +7,10 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import io.github.egt17baa.egtkorin.apps.DataStoreScanCursorStore
+import io.github.egt17baa.egtkorin.apps.ScanCursorStore
 import io.github.egt17baa.egtkorin.apps.TrackerSignatures
+import io.github.egt17baa.egtkorin.apps.scanCursorDataStore
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
@@ -63,6 +66,15 @@ class AppGraph(
                 scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
                 produceFile = { appContext.preferencesDataStoreFile(SETTINGS_FILE) },
             ),
+        )
+    }
+
+    /** Where the installed-app scan stopped (`getChangedPackages` sequence, boot count), in its own DataStore. */
+    val scanCursor: ScanCursorStore by lazy {
+        DataStoreScanCursorStore(
+            scanCursorDataStore(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+                appContext.preferencesDataStoreFile(SCAN_CURSOR_FILE)
+            },
         )
     }
 
@@ -142,6 +154,7 @@ class AppGraph(
 
     private companion object {
         const val SETTINGS_FILE = "settings"
+        const val SCAN_CURSOR_FILE = "app_scan"
         const val LISTS_DIR = "lists"
         const val TRACKERS_ASSET = "trackers.json"
         const val TAG = "EgtKorin"

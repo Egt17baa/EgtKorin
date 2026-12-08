@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+/** How far the scan of one app got. */
+enum class ScanStatus { COMPLETE, PARTIAL, FAILED }
+
+/** The verdict shown for an app. [NOT_RATED]: system apps, only checked against the hash list. */
+enum class AppVerdict { KNOWN_MALWARE, HIGH, MEDIUM, LOW, NOT_RATED, UNSCANNED }
+
+/** Why a scan could not be completed. */
+enum class ScanFailure {
+    ENGINE_UNAVAILABLE,
+    NO_HASH_LIST,
+    PACKAGE_UNREADABLE,
+    FILE_UNREADABLE,
+    FILE_TOO_LARGE,
+    TIME_LIMIT,
+    ENGINE_ERROR,
+}
+
+/** One scanned file of an app. [name] is `base.apk` or the split's file name. */
+data class ScannedFile(
+    val name: String,
+    val sha256: String?,
+    val known: Boolean,
+    val issue: String?,
+)
+
+/** The last scan of an installed app, one row per package. Lists are stored as JSON (see [ScanConverters]). */
+@Entity(tableName = "app_scan_results")
+data class AppScanResultEntity(
+    @PrimaryKey val packageName: String,
+    val label: String,
+    val versionName: String?,
+    val versionCode: Long,
+    val lastUpdateTime: Long,
+    /** The APK paths joined with '\n': a change means the app was reinstalled elsewhere. */
+    val pathsKey: String,
+    val files: List<ScannedFile>,
+    val system: Boolean,
+    val fullAnalysis: Boolean,
+    val status: ScanStatus,
+    val failure: ScanFailure?,
+    val verdict: AppVerdict,
+    /** `RiskReason.name` values. */
+    val reasons: List<String>,
+    val trackers: List<String>,
+    val trackerIssues: List<String>,
+    val signingDigest: String?,
+    /** `generated_at` of the hash list used; null if none was. */
+    val hashesListAtUnix: Long?,
+    val scannedAtMs: Long,
+)
+
+/** An app the user trusts: its findings are hidden while the signing certificate stays [signingDigest]. */
+@Entity(tableName = "trusted_apps")
+data class TrustedAppEntity(
+    @PrimaryKey val packageName: String,
+    val signingDigest: String,
+    val addedMs: Long,
+)

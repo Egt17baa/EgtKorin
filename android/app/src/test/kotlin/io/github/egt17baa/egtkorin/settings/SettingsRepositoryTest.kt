@@ -65,6 +65,25 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `settings_defaults_scan_off_and_no_system_apps - app scanning is opt-in`() {
+        val settings = withRepository { it.settings.first() }
+
+        assertEquals(false, settings.appScanEnabled)
+        assertEquals(false, settings.scanSystemApps)
+    }
+
+    @Test
+    fun `settings_scan_flags_persist - both flags survive reopening the store`() {
+        withRepository { repo -> repo.update { it.copy(appScanEnabled = true, scanSystemApps = true) } }
+
+        val settings = withRepository { it.settings.first() }
+
+        assertEquals(true, settings.appScanEnabled)
+        assertEquals(true, settings.scanSystemApps)
+        assertEquals(Settings(appScanEnabled = true, scanSystemApps = true), settings)
+    }
+
+    @Test
     fun `settings_update_persists - every field survives reopening the store`() {
         val changed =
             Settings(

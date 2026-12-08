@@ -40,6 +40,8 @@ internal object SettingsKeys {
     val UPSTREAM = stringPreferencesKey("upstream")
     val CATEGORIES = stringSetPreferencesKey("categories")
     val UPDATE_ONLY_UNMETERED = booleanPreferencesKey("update_only_unmetered")
+    val APP_SCAN_ENABLED = booleanPreferencesKey("app_scan_enabled")
+    val SCAN_SYSTEM_APPS = booleanPreferencesKey("scan_system_apps")
 }
 
 /** [SettingsRepository] over a Preferences DataStore. DataStore allows one active store per file and process. */
@@ -91,6 +93,8 @@ class DataStoreSettingsRepository(
                 upstream = prefs[SettingsKeys.UPSTREAM]?.let { upstreamNamed(it) } ?: defaults.upstream,
                 categories = prefs[SettingsKeys.CATEGORIES]?.let { categoriesNamed(it) } ?: defaults.categories,
                 updateOnlyUnmetered = prefs[SettingsKeys.UPDATE_ONLY_UNMETERED] ?: defaults.updateOnlyUnmetered,
+                appScanEnabled = prefs[SettingsKeys.APP_SCAN_ENABLED] ?: defaults.appScanEnabled,
+                scanSystemApps = prefs[SettingsKeys.SCAN_SYSTEM_APPS] ?: defaults.scanSystemApps,
             )
 
         private fun upstreamNamed(name: String): Upstream? = Upstream.entries.firstOrNull { it.name == name }
@@ -107,6 +111,8 @@ class DataStoreSettingsRepository(
             prefs[SettingsKeys.UPSTREAM] = settings.upstream.name
             prefs[SettingsKeys.CATEGORIES] = settings.categories.mapTo(mutableSetOf()) { it.name }
             prefs[SettingsKeys.UPDATE_ONLY_UNMETERED] = settings.updateOnlyUnmetered
+            prefs[SettingsKeys.APP_SCAN_ENABLED] = settings.appScanEnabled
+            prefs[SettingsKeys.SCAN_SYSTEM_APPS] = settings.scanSystemApps
         }
     }
 }
