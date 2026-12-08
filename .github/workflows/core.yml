@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       fuzz_seconds:
-        description: "Seconds per fuzz target in fuzz-smoke (60 = the smoke; try 300 or 600 for a long run)"
+        description: "Seconds per fuzz target in fuzz-smoke, 1 to 3600 (60 = the smoke; try 300 or 600 for a long run)"
         required: false
         default: "60"
         type: string
@@ -141,7 +141,12 @@ jobs:
         env:
           FUZZ_SECONDS: ${{ github.event.inputs.fuzz_seconds || '60' }}
         run: |
+          # libFuzzer reads -max_total_time=0 as "no limit": accept only 1..3600 (at most 4 digits, so no overflow).
           case "$FUZZ_SECONDS" in ''|*[!0-9]*) echo "fuzz_seconds must be a positive integer" >&2; exit 1;; esac
+          if [ "${#FUZZ_SECONDS}" -gt 4 ] || [ "$((10#$FUZZ_SECONDS))" -lt 1 ] || [ "$((10#$FUZZ_SECONDS))" -gt 3600 ]; then
+            echo "fuzz_seconds must be between 1 and 3600" >&2; exit 1
+          fi
+          FUZZ_SECONDS=$((10#$FUZZ_SECONDS))
           cd core/fuzz
           for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines jni_verify_manifest jni_check_list_file jni_filter_config tunnel_packet; do
             cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time="$FUZZ_SECONDS"
