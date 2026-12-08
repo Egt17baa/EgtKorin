@@ -74,4 +74,54 @@ class KorinNativeHostTest {
             assertEquals("file size does not match manifest", e.message)
         }
     }
+
+    @Test
+    fun `the app scan entry points bind and report errors as KorinException`() {
+        fun thrown(block: () -> Unit): String? =
+            try {
+                block()
+                null
+            } catch (e: KorinException) {
+                e.message
+            }
+        val trackers =
+            """{"format":1,"license":"Apache-2.0","trackers":[{"id":"fake","name":"Fake",""" +
+                """"category":"ads","prefixes":["Lio/github/egt17baa/fake/"]}]}"""
+        val scan = KorinNative.nativeScanOpen(trackers, null)
+        assertTrue(scan > 0)
+        try {
+            val json = KorinNative.nativeScanApp(scan, arrayOf("/nonexistent/egtkorin/base.apk"), false)
+            assertEquals(
+                """{"hashes":false,"files":[{"sha256":null,"size":0,"known":false,"issue":"unreadable"}],""" +
+                    """"trackers":[],"tracker_issues":[]}""",
+                json,
+            )
+            assertEquals(
+                "scan has no hash list",
+                thrown { KorinNative.nativeMatchHashes(scan, arrayOf(ByteArray(32))) },
+            )
+            assertEquals("path must be absolute", thrown { KorinNative.nativeScanApp(scan, arrayOf("a.apk"), true) })
+        } finally {
+            KorinNative.nativeScanClose(scan)
+        }
+        KorinNative.nativeScanClose(scan) // idempotent
+        assertEquals("unknown scan handle", thrown { KorinNative.nativeScanClose(0L) })
+        assertEquals(
+            "unknown scan handle",
+            thrown { KorinNative.nativeMatchHashes(0L, emptyArray()) },
+        )
+        assertEquals(
+            "invalid trackers: unexpected license \"MIT\"",
+            thrown { KorinNative.nativeScanOpen(trackers.replace("Apache-2.0", "MIT"), null) },
+        )
+        val empty = File.createTempFile("korin", ".kfl")
+        try {
+            assertEquals(
+                "file size does not match manifest",
+                thrown { KorinNative.nativeCheckListFileAt("00".repeat(32), 5L, empty.path) },
+            )
+        } finally {
+            empty.delete()
+        }
+    }
 }

@@ -47,6 +47,68 @@ public final class JvmHarness {
         }
     }
 
+    public static String checkListFileAt(String sha256Hex, long size, String path) {
+        try {
+            KorinNative.INSTANCE.nativeCheckListFileAt(sha256Hex, size, path);
+            return "OK";
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String scanOpen(String trackersJson, String hashesPath) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeScanOpen(trackersJson, hashesPath);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String scanApp(long scan, String[] paths, boolean fullAnalysis) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeScanApp(scan, paths, fullAnalysis);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    /** `paths` = { path, Integer 7 }: the second element is not a String. */
+    public static String scanAppNonString(long scan, String path) {
+        try {
+            Object[] paths = {path, Integer.valueOf(7)};
+            return "OK " + KorinNative.INSTANCE.nativeScanApp(scan, paths, true);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String matchHashes(long scan, byte[][] hashes) {
+        try {
+            return "OK " + java.util.Arrays.toString(KorinNative.INSTANCE.nativeMatchHashes(scan, hashes));
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    /** `hashes` = { 32 zero bytes, "x" }: the second element is not a byte[]. */
+    public static String matchHashesNonBytes(long scan) {
+        try {
+            Object[] hashes = {new byte[32], "x"};
+            return "OK " + java.util.Arrays.toString(KorinNative.INSTANCE.nativeMatchHashes(scan, hashes));
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String scanClose(long scan) {
+        try {
+            KorinNative.INSTANCE.nativeScanClose(scan);
+            return "OK";
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
     public static String filterStart(int tunFd, String configJson) {
         try {
             return "OK " + KorinNative.INSTANCE.nativeFilterStart(tunFd, configJson);

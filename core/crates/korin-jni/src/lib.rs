@@ -37,7 +37,9 @@
 //!   default (`null` / `0`) without an exception for Kotlin to see.
 //!
 //! Java input is never unwrapped: null references, oversize arrays and
-//! oversize strings become `KorinException`. Strings are decoded leniently
+//! oversize strings become `KorinException`. Every element of an object
+//! array (`String[]`, `byte[][]`) is checked with `IsInstanceOf` before it is
+//! used (`wrong element type: <name>`). Strings are decoded leniently
 //! (malformed MUTF-8 turns into U+FFFD) and then fail the validation of
 //! [`api`].
 //!
@@ -46,10 +48,14 @@
 //! Every Java string is measured before it is copied (UTF-16 length, then
 //! MUTF-8 byte length) and refused if it is over its cap: 64 bytes for hex
 //! keys and hashes, 16 for a list kind, 4096 for a path, 1 MiB for
-//! `configJson`/`upstreamJson`. `sig` (64 bytes) and `manifest` (at most 1
-//! MiB) are copied into Rust only after their array length passed the gate;
-//! at most 8 public keys are read. The list file of `nativeCheckListFile` is
-//! never copied: its declared size is checked against
+//! `configJson`/`upstreamJson`/`trackersJson`. `sig` (64 bytes) and
+//! `manifest` (at most 1 MiB) are copied into Rust only after their array
+//! length passed the gate; at most 8 public keys, 64 scan paths and 200 000
+//! hashes of exactly 32 bytes (each length-checked before it is copied) are
+//! read. The APK files of `nativeScanApp` and the list file of
+//! `nativeCheckListFileAt` are read by Rust from their paths, in 64 KiB
+//! chunks: none of their bytes go through Java. The list file of
+//! `nativeCheckListFile` is never copied: its declared size is checked against
 //! [`api::MAX_LIST_BYTES`] (64 MiB) and the array length first, then it is
 //! hashed in place, 64 KiB at a time, with `GetByteArrayRegion`, so the
 //! native memory used is constant whatever the file size. (An allocation
@@ -105,12 +111,12 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use jni::errors::ErrorPolicy;
-use jni::objects::{JByteArray, JObject, JObjectArray, JString};
+use jni::objects::{JBooleanArray, JByteArray, JClass, JObject, JObjectArray, JString};
 use jni::refs::Reference;
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-use jni::sys::jlong;
+use jni::strings::JNIStr;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-use jni::sys::{jint, jlong};
+use jni::sys::jint;
+use jni::sys::{jboolean, jlong};
 use jni::{Env, EnvUnowned, jni_str};
 
 /// Why an entry point failed. `Message` is shown to Kotlin as is.
@@ -321,6 +327,53 @@ fn read_string(
     Ok(s.try_to_string(env)?)
 }
 
+/// The class of the elements an object array must hold (`java/lang/String`,
+/// `[B`), looked up once per array.
+fn element_class<'local>(env: &mut Env<'local>, class: &JNIStr) -> Result<JClass<'local>, Failure> {
+    Ok(env.find_class(class)?)
+}
+
+/// Element `index` of a Java object array, checked to be non-null and an
+/// instance of `class` (M10: the JNI signature types the array, but nothing
+/// stops native callers or a mismatched declaration from passing another
+/// array; the `jni` crate's typed views trust the type without checking).
+fn array_element<'local>(
+    env: &mut Env<'local>,
+    array: &JObjectArray<'_>,
+    index: usize,
+    class: &JClass<'_>,
+    name: &str,
+) -> Result<JObject<'local>, Failure> {
+    let obj = array.get_element(env, index)?;
+    non_null(&obj, name)?;
+    // `IsInstanceOf` is true for null; null was refused above.
+    if !env.is_instance_of(&obj, class)? {
+        env.delete_local_ref(obj);
+        return Err(Failure::Message(format!("wrong element type: {name}")));
+    }
+    Ok(obj)
+}
+
+/// [`read_string`] over element `index` of a `String[]`, after
+/// [`array_element`]'s checks; the element's local reference is deleted
+/// before returning, so a loop over the array does not fill the local
+/// reference table.
+fn read_string_element(
+    env: &mut Env<'_>,
+    array: &JObjectArray<'_>,
+    index: usize,
+    string_class: &JClass<'_>,
+    name: &str,
+    max_bytes: usize,
+    too_long: &str,
+) -> Result<String, Failure> {
+    let obj = array_element(env, array, index, string_class, name)?;
+    let s = env.cast_local::<JString>(obj)?;
+    let out = read_string(env, &s, name, max_bytes, too_long);
+    env.delete_local_ref(s);
+    out
+}
+
 /// `KorinNative.nativeVersion(): String`.
 // SAFETY (`no_mangle`): the symbol name is unique to this crate (the JNI
 // mangled name of a method of a class this project owns), so it cannot clash
@@ -345,7 +398,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
 >(
     unowned: EnvUnowned<'local>,
     _this: JObject<'local>,
-    public_keys_hex: JObjectArray<'local, JString<'local>>,
+    public_keys_hex: JObjectArray<'local>,
     sig: JByteArray<'local>,
     manifest: JByteArray<'local>,
 ) -> JString<'local> {
@@ -360,19 +413,20 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
         if count == 0 || count > api::MAX_PUBLIC_KEYS {
             return Err(Failure::Message("need 1 to 8 public keys".into()));
         }
+        let string_class = element_class(env, jni_str!("java/lang/String"))?;
         let mut keys = Vec::with_capacity(count);
         for i in 0..count {
-            let key = public_keys_hex.get_element(env, i)?;
             // Length-gated: a key string over 64 bytes is never copied. The
             // format is checked by `api` (after the sig/manifest gates).
-            keys.push(read_string(
+            keys.push(read_string_element(
                 env,
-                &key,
+                &public_keys_hex,
+                i,
+                &string_class,
                 "publicKeysHex",
                 api::PUBLIC_KEY_HEX_CHARS,
                 api::BAD_KEY_MESSAGE,
             )?);
-            env.delete_local_ref(key);
         }
         let info = api::verify_manifest(&keys, &sig, &manifest)?;
         let json = serde_json::to_string(&info).map_err(|e| Failure::Message(e.to_string()))?;
@@ -447,6 +501,172 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
             "list path too long",
         )?;
         api::validate_list_file(&kind, &path)?;
+        Ok(())
+    });
+}
+
+/// `KorinNative.nativeCheckListFileAt(sha256Hex: String, size: Long, path:
+/// String)`: [`api::check_list_path`], the list file read from its path in
+/// 64 KiB chunks instead of from a Java array. Returns normally if the file
+/// matches.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(Ljava/lang/String;JLjava/lang/String;)V` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeCheckListFileAt<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    sha256_hex: JString<'local>,
+    size: jlong,
+    path: JString<'local>,
+) {
+    entry(unowned, |env| {
+        let sha256_hex = read_string(
+            env,
+            &sha256_hex,
+            "sha256Hex",
+            64,
+            "sha256 must be 64 lowercase hex characters",
+        )?;
+        // Same order as `api::check_list_path`: hash format and size before the path.
+        api::check_sha256_hex(&sha256_hex)?;
+        api::check_declared_list_size(size)?;
+        let path = read_string(
+            env,
+            &path,
+            "path",
+            api::MAX_PATH_BYTES,
+            "list path too long",
+        )?;
+        api::check_list_path(&sha256_hex, size, &path)?;
+        Ok(())
+    });
+}
+
+/// `KorinNative.nativeScanOpen(trackersJson: String, hashesPath: String?):
+/// Long`: [`api::scan_open`]; a null `hashesPath` opens a context without
+/// a hash list.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(Ljava/lang/String;Ljava/lang/String;)J` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeScanOpen<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    trackers_json: JString<'local>,
+    hashes_path: JString<'local>,
+) -> jlong {
+    entry(unowned, |env| {
+        let trackers = read_string(
+            env,
+            &trackers_json,
+            "trackersJson",
+            api::MAX_TRACKERS_JSON_BYTES,
+            "trackersJson larger than 1 MiB",
+        )?;
+        let hashes = if hashes_path.is_null() {
+            None
+        } else {
+            Some(read_string(
+                env,
+                &hashes_path,
+                "hashesPath",
+                api::MAX_PATH_BYTES,
+                "list path too long",
+            )?)
+        };
+        Ok(api::scan_open(&trackers, hashes.as_deref())?)
+    })
+}
+
+/// `KorinNative.nativeScanApp(scan: Long, paths: Array<String>,
+/// fullAnalysis: Boolean): String`: [`api::scan_app`]. The APK files are
+/// read by Rust from their paths; none of their bytes go through Java.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(J[Ljava/lang/String;Z)Ljava/lang/String;` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeScanApp<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    scan: jlong,
+    paths: JObjectArray<'local>,
+    full_analysis: jboolean,
+) -> JString<'local> {
+    entry(unowned, |env| {
+        non_null(&paths, "paths")?;
+        let count = paths.len(env)?;
+        // At most 64 elements are read, each length-gated before it is copied.
+        api::check_path_count(count)?;
+        let string_class = element_class(env, jni_str!("java/lang/String"))?;
+        let mut checked = Vec::with_capacity(count);
+        for i in 0..count {
+            checked.push(read_string_element(
+                env,
+                &paths,
+                i,
+                &string_class,
+                "paths",
+                api::MAX_PATH_BYTES,
+                "path too long",
+            )?);
+        }
+        let json = api::scan_app(scan, &checked, full_analysis)?;
+        Ok(env.new_string(json)?)
+    })
+}
+
+/// `KorinNative.nativeMatchHashes(scan: Long, hashes: Array<ByteArray>):
+/// BooleanArray`: [`api::match_hashes`], in the same order.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(J[[B)[Z` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeMatchHashes<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    scan: jlong,
+    hashes: JObjectArray<'local>,
+) -> JBooleanArray<'local> {
+    entry(unowned, |env| {
+        non_null(&hashes, "hashes")?;
+        let count = hashes.len(env)?;
+        // At most 200 000 elements of exactly 32 bytes are copied (6.4 MB).
+        api::check_hash_count(count)?;
+        let bytes_class = element_class(env, jni_str!("[B"))?;
+        let mut parsed: Vec<[u8; 32]> = Vec::with_capacity(count);
+        for i in 0..count {
+            let obj = array_element(env, &hashes, i, &bytes_class, "hashes")?;
+            let array = env.cast_local::<JByteArray>(obj)?;
+            let len = array.len(env);
+            let mut raw = [0i8; 32];
+            let copied = match len {
+                Ok(32) => array.get_region(env, 0, &mut raw).map_err(Failure::from),
+                Ok(_) => Err(Failure::Message("hash must be 32 bytes".into())),
+                Err(e) => Err(e.into()),
+            };
+            env.delete_local_ref(array);
+            copied?;
+            parsed.push(raw.map(i8::cast_unsigned));
+        }
+        let matched = api::match_hashes(scan, &parsed)?;
+        let out = JBooleanArray::new(env, matched.len())?;
+        out.set_region(env, 0, &matched)?;
+        Ok(out)
+    })
+}
+
+/// `KorinNative.nativeScanClose(scan: Long)`: idempotent for a known id.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(J)V` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeScanClose<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    scan: jlong,
+) {
+    entry(unowned, |_env| {
+        api::scan_close(scan)?;
         Ok(())
     });
 }

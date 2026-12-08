@@ -64,6 +64,30 @@ internal class FakeFilterNative : KorinNativeApi {
         bytes: ByteArray,
     ): Unit = error("not used")
 
+    override fun nativeCheckListFileAt(
+        sha256Hex: String,
+        size: Long,
+        path: String,
+    ): Unit = error("not used")
+
+    override fun nativeScanOpen(
+        trackersJson: String,
+        hashesPath: String?,
+    ): Long = error("not used")
+
+    override fun nativeScanApp(
+        scan: Long,
+        paths: Array<String>,
+        fullAnalysis: Boolean,
+    ): String = error("not used")
+
+    override fun nativeMatchHashes(
+        scan: Long,
+        hashes: Array<ByteArray>,
+    ): BooleanArray = error("not used")
+
+    override fun nativeScanClose(scan: Long): Unit = error("not used")
+
     override fun nativeValidateListFile(
         kind: String,
         path: String,

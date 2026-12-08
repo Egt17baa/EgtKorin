@@ -6,7 +6,8 @@ package io.github.egt17baa.egtkorin.core
  * No `@JvmStatic`: these are instance methods of the singleton, as the native symbols expect.
  * Call [NativeLoader.ensureLoaded] first. Every failure is a [KorinException]. Filter handles are
  * plain ids kept in a registry on the native side (never pointers); an unknown id throws
- * `KorinException("unknown filter handle")`.
+ * `KorinException("unknown filter handle")`; app scan contexts are kept the same way
+ * (`unknown scan handle`). Every call may block: call them off the main thread.
  */
 @Suppress("TooManyFunctions") // One external fun per native entry point.
 object KorinNative : KorinNativeApi {
@@ -27,6 +28,12 @@ object KorinNative : KorinNativeApi {
         sha256Hex: String,
         size: Long,
         bytes: ByteArray,
+    )
+
+    external override fun nativeCheckListFileAt(
+        sha256Hex: String,
+        size: Long,
+        path: String,
     )
 
     external override fun nativeValidateListFile(
@@ -57,6 +64,24 @@ object KorinNative : KorinNativeApi {
     external override fun nativeFilterStatus(handle: Long): Int
 
     external override fun nativeFilterStop(handle: Long)
+
+    external override fun nativeScanOpen(
+        trackersJson: String,
+        hashesPath: String?,
+    ): Long
+
+    external override fun nativeScanApp(
+        scan: Long,
+        paths: Array<String>,
+        fullAnalysis: Boolean,
+    ): String
+
+    external override fun nativeMatchHashes(
+        scan: Long,
+        hashes: Array<ByteArray>,
+    ): BooleanArray
+
+    external override fun nativeScanClose(scan: Long)
 
     /**
      * Bytes allocated through the engine library's Rust heap right now (its counting allocator), or -1:

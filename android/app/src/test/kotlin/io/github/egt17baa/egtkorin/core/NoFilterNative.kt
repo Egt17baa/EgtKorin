@@ -1,12 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.core
 
+import java.io.File
+import java.io.IOException
+
 /**
  * Base for test doubles of [KorinNativeApi] that only exercise manifest and list checks: every
- * filter entry point fails loudly, so a test that reaches one by mistake does not pass silently.
+ * filter and app-scan entry point fails loudly, so a test that reaches one by mistake does not pass
+ * silently. [nativeCheckListFileAt] reads the file and defers to the double's [nativeCheckListFile],
+ * as the engine applies the same check to both.
  */
 abstract class NoFilterNative : KorinNativeApi {
-    private fun unused(): Nothing = throw UnsupportedOperationException("filter not used by this test")
+    private fun unused(): Nothing = throw UnsupportedOperationException("not used by this test")
+
+    override fun nativeCheckListFileAt(
+        sha256Hex: String,
+        size: Long,
+        path: String,
+    ) {
+        val bytes =
+            try {
+                File(path).readBytes()
+            } catch (_: IOException) {
+                throw KorinException("cannot read list")
+            }
+        nativeCheckListFile(sha256Hex, size, bytes)
+    }
 
     override fun nativeValidateListFile(
         kind: String,
@@ -36,4 +55,22 @@ abstract class NoFilterNative : KorinNativeApi {
     override fun nativeFilterStatus(handle: Long): Int = unused()
 
     override fun nativeFilterStop(handle: Long): Unit = unused()
+
+    override fun nativeScanOpen(
+        trackersJson: String,
+        hashesPath: String?,
+    ): Long = unused()
+
+    override fun nativeScanApp(
+        scan: Long,
+        paths: Array<String>,
+        fullAnalysis: Boolean,
+    ): String = unused()
+
+    override fun nativeMatchHashes(
+        scan: Long,
+        hashes: Array<ByteArray>,
+    ): BooleanArray = unused()
+
+    override fun nativeScanClose(scan: Long): Unit = unused()
 }

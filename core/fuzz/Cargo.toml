@@ -108,3 +108,10 @@ path = "fuzz_targets/tunnel_packet.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "jni_scan_app"
+path = "fuzz_targets/jni_scan_app.rs"
+test = false
+doc = false
+bench = false

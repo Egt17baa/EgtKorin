@@ -27,6 +27,23 @@ public final class KorinNative {
 
     public native void nativeValidateListFile(String kind, String path);
 
+    public native void nativeCheckListFileAt(String sha256Hex, long size, String path);
+
+    public native long nativeScanOpen(String trackersJson, String hashesPath);
+
+    public native String nativeScanApp(long scan, String[] paths, boolean fullAnalysis);
+
+    // Test-only overloads with a looser array type: same short JNI symbol as the real methods (the
+    // JVM tries the short name first), so the native side receives arrays holding a non-String /
+    // non-byte[] element, which a String[] / byte[][] cannot hold (M10).
+    public native String nativeScanApp(long scan, Object[] paths, boolean fullAnalysis);
+
+    public native boolean[] nativeMatchHashes(long scan, byte[][] hashes);
+
+    public native boolean[] nativeMatchHashes(long scan, Object[] hashes);
+
+    public native void nativeScanClose(long scan);
+
     public native long nativeFilterStart(int tunFd, String configJson);
 
     public native long nativePassthroughStart(int tunFd, String upstreamJson);

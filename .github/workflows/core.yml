@@ -152,7 +152,7 @@ jobs:
           fi
           FUZZ_SECONDS=$((10#$FUZZ_SECONDS))
           cd core/fuzz
-          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines jni_verify_manifest jni_check_list_file jni_filter_config tunnel_packet; do
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app tunnel_packet; do
             cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time="$FUZZ_SECONDS"
           done
   # The core job skips the weekly schedule, so check new RUSTSEC advisories

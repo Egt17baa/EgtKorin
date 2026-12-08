@@ -129,10 +129,7 @@ pub fn check_sha256_hex(sha256_hex: &str) -> Result<(), String> {
 /// `negative size`, `list file larger than 64 MiB` or `file size does not
 /// match manifest`, in that order.
 pub fn check_list_size(size: i64, array_len: usize) -> Result<u64, String> {
-    let size = u64::try_from(size).map_err(|_| "negative size".to_owned())?;
-    if size > MAX_LIST_BYTES {
-        return Err("list file larger than 64 MiB".into());
-    }
+    let size = check_declared_list_size(size)?;
     if u64::try_from(array_len).ok() != Some(size) {
         return Err("file size does not match manifest".into());
     }
@@ -528,6 +525,62 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Reads and parses the KHS1 hash list at `path` (at most [`MAX_LIST_BYTES`]).
+fn load_hash_list(path: &str) -> Result<HashSet256, String> {
+    let path = list_path(path)?;
+    let bytes = read_bounded(&path)?;
+    HashSet256::from_bytes(&bytes).map_err(|e| format!("invalid list {path:?}: {e}"))
+}
+
+/// Size gate of `nativeCheckListFileAt`: the Kotlin `Long` size, converted
+/// and checked against [`MAX_LIST_BYTES`] (the first two checks of
+/// [`check_list_size`], which has an array length to compare as well).
+///
+/// # Errors
+///
+/// `negative size` or `list file larger than 64 MiB`.
+pub fn check_declared_list_size(size: i64) -> Result<u64, String> {
+    let size = u64::try_from(size).map_err(|_| "negative size".to_owned())?;
+    if size > MAX_LIST_BYTES {
+        return Err("list file larger than 64 MiB".into());
+    }
+    Ok(size)
+}
+
+/// Checks the list file at `path` exactly as [`check_list_file`] checks its
+/// bytes (same messages), streaming it from disk in 64 KiB chunks: the
+/// file is never loaded whole. `size` is the Kotlin `Long` of the manifest.
+///
+/// Checked in this order, before the file is opened: the hash format, the
+/// size (`negative size`, `list file larger than 64 MiB`), then the path
+/// (`list path too long`, `list path must be absolute`). The file must be a
+/// regular file (checked on the path, then on the open handle; the path is
+/// in the app's private storage, so the window between the two is the
+/// app's own); at most `size + 1` bytes are read.
+///
+/// # Errors
+///
+/// The messages of [`check_list_file`] and [`check_list_size`], the path
+/// errors above, `cannot read list ...` if it cannot be opened or is not a
+/// regular file, and `read error: ...` if a read fails.
+pub fn check_list_path(sha256_hex: &str, size: i64, path: &str) -> Result<(), String> {
+    check_sha256_hex(sha256_hex)?;
+    let size = check_declared_list_size(size)?;
+    let path = list_path(path)?;
+    let io = |e: std::io::Error| format!("cannot read list {path:?}: {e}");
+    let not_file = || io(std::io::Error::other("not a regular file"));
+    // Checked on the path first, so a FIFO is refused before an open that
+    // would block, then on the handle, which is what is read.
+    if !std::fs::metadata(&path).map_err(io)?.is_file() {
+        return Err(not_file());
+    }
+    let file = std::fs::File::open(&path).map_err(io)?;
+    if !file.metadata().map_err(io)?.is_file() {
+        return Err(not_file());
+    }
+    check_list_reader(sha256_hex, size, file)
+}
+
 /// Loads the list at `path` exactly as the filter (or the scanner, for
 /// `hashes`) would, and discards it: `ads`, `trackers`, `phishing` and
 /// `malware` are KFL2 domain sets loaded with
@@ -547,13 +600,10 @@ pub fn validate_list_file(kind: &str, path: &str) -> Result<(), String> {
         "hashes" => None,
         _ => return Err("unknown list kind".into()),
     };
-    let path = list_path(path)?;
     let Some(category) = category else {
-        let bytes = read_bounded(&path)?;
-        return HashSet256::from_bytes(&bytes)
-            .map(drop)
-            .map_err(|e| format!("invalid list {path:?}: {e}"));
+        return load_hash_list(path).map(drop);
     };
+    let path = list_path(path)?;
     let cfg = FilterConfig {
         upstream: Vec::new(),
         block_mode: BlockMode::NullIp,
@@ -807,5 +857,271 @@ mod registry {
             h.stop();
         }
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// App scan contexts
+// ---------------------------------------------------------------------------
+
+pub(crate) use scans::{check_hash_count, check_path_count};
+pub use scans::{match_hashes, scan_app, scan_close, scan_open};
+
+/// Most paths (base APK and splits) one `nativeScanApp` call takes.
+pub const MAX_SCAN_PATHS: usize = 64;
+/// Largest `trackersJson`, in bytes.
+pub const MAX_TRACKERS_JSON_BYTES: usize = 1024 * 1024;
+/// Most hashes one `nativeMatchHashes` call takes.
+pub const MAX_MATCH_HASHES: usize = 200_000;
+/// Most scan contexts open at once.
+pub const MAX_SCAN_CONTEXTS: usize = 4;
+
+/// The app scan bridge. Like the filter registry, every open context lives
+/// in a global registry and Kotlin holds only its numeric id. Ids start at 1,
+/// grow by one per open and are never reused: an id below the next one is
+/// known (open, or closed) and any other id is unknown. The registry holds an
+/// `Arc` of each context; a call clones it under the lock and does all its
+/// work after releasing it, so a long scan never blocks the other calls, and
+/// closing a context during a scan only frees it when the scan ends.
+mod scans {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+    use korin_core::hashset::HashSet256;
+    use korin_core::scan::{AppLimits, AppScan, TrackerDb, scan_app_files};
+    use serde::Serialize;
+
+    use super::{
+        MAX_DETAIL_CHARS, MAX_MATCH_HASHES, MAX_PATH_BYTES, MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS,
+        MAX_TRACKERS_JSON_BYTES, load_hash_list,
+    };
+
+    const UNKNOWN: &str = "unknown scan handle";
+
+    /// What one context holds: the validated tracker signatures and, if
+    /// given, the `hashes` list. Read-only once built.
+    struct ScanContext {
+        trackers: TrackerDb,
+        hashes: Option<HashSet256>,
+    }
+
+    struct Registry {
+        /// Next id to hand out; every id in `1..next` has been handed out.
+        next: i64,
+        /// Contexts not closed yet.
+        live: BTreeMap<i64, Arc<ScanContext>>,
+    }
+
+    static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
+        next: 1,
+        live: BTreeMap::new(),
+    });
+
+    /// The registry; every mutation is a single map or counter operation, so
+    /// a panic while it was locked cannot leave it inconsistent and poisoning
+    /// is ignored.
+    fn registry() -> MutexGuard<'static, Registry> {
+        REGISTRY.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The context `id`, cloned out of the registry (the lock is released
+    /// when this returns).
+    fn context(id: i64) -> Result<Arc<ScanContext>, String> {
+        registry()
+            .live
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| UNKNOWN.to_owned())
+    }
+
+    fn too_many() -> String {
+        "too many scan contexts".into()
+    }
+
+    /// Opens a scan context: validates `trackers_json` (`docs/formats.md`,
+    /// format and licence) and loads the KHS1 list at `hashes_path`, if
+    /// any. Returns its id (> 0).
+    ///
+    /// # Errors
+    ///
+    /// In this order: `trackersJson larger than 1 MiB`, `too many scan
+    /// contexts` (checked again when the context is registered), `invalid
+    /// trackers: ...` (the [`korin_core::scan::TrackerDbError`] text, cut
+    /// at 200 characters), then the errors of the hash list (`list path too
+    /// long`, `list path must be absolute`, `cannot read list ...`, `list
+    /// ... is larger than 67108864 bytes`, `invalid list ...`).
+    pub fn scan_open(trackers_json: &str, hashes_path: Option<&str>) -> Result<i64, String> {
+        if trackers_json.len() > MAX_TRACKERS_JSON_BYTES {
+            return Err("trackersJson larger than 1 MiB".into());
+        }
+        // Early refusal, before any parsing; the authoritative check is below.
+        if registry().live.len() >= MAX_SCAN_CONTEXTS {
+            return Err(too_many());
+        }
+        let trackers = TrackerDb::from_json(trackers_json).map_err(|e| {
+            let detail: String = e.to_string().chars().take(MAX_DETAIL_CHARS).collect();
+            format!("invalid trackers: {detail}")
+        })?;
+        let hashes = hashes_path.map(load_hash_list).transpose()?;
+        let ctx = Arc::new(ScanContext { trackers, hashes });
+        let mut reg = registry();
+        if reg.live.len() >= MAX_SCAN_CONTEXTS {
+            return Err(too_many());
+        }
+        let id = reg.next;
+        reg.next = id
+            .checked_add(1)
+            .ok_or_else(|| "scan ids exhausted".to_owned())?;
+        reg.live.insert(id, ctx);
+        Ok(id)
+    }
+
+    /// Closes the context and forgets it. Closing a context that is already
+    /// closed does nothing; a scan still running on it keeps it alive until
+    /// it ends.
+    ///
+    /// # Errors
+    ///
+    /// `unknown scan handle` for an id never handed out.
+    pub fn scan_close(id: i64) -> Result<(), String> {
+        let ctx = {
+            let mut reg = registry();
+            if !(id >= 1 && id < reg.next) {
+                return Err(UNKNOWN.into());
+            }
+            reg.live.remove(&id)
+        };
+        // Dropped outside the lock (it may hold a 64 MiB hash list).
+        drop(ctx);
+        Ok(())
+    }
+
+    /// `nativeScanApp` output (`docs/formats.md`, «Análisis de apps»).
+    #[derive(Serialize)]
+    struct ScanJson {
+        hashes: bool,
+        files: Vec<FileJson>,
+        trackers: Vec<String>,
+        tracker_issues: Vec<&'static str>,
+    }
+
+    #[derive(Serialize)]
+    struct FileJson {
+        sha256: Option<String>,
+        size: u64,
+        known: bool,
+        issue: Option<&'static str>,
+    }
+
+    fn to_json(has_hashes: bool, scan: AppScan) -> Result<String, String> {
+        let out = ScanJson {
+            hashes: has_hashes,
+            files: scan
+                .files
+                .into_iter()
+                .map(|f| FileJson {
+                    sha256: f.sha256.map(hex::encode),
+                    size: f.size,
+                    known: f.known,
+                    issue: f.issue.map(|i| i.code()),
+                })
+                .collect(),
+            trackers: scan.trackers,
+            tracker_issues: scan.tracker_issues.into_iter().map(|i| i.code()).collect(),
+        };
+        serde_json::to_string(&out).map_err(|e| e.to_string())
+    }
+
+    /// Checks the path list of [`scan_app`] (shared with the JNI layer,
+    /// which applies the count before reading any element).
+    ///
+    /// # Errors
+    ///
+    /// `need 1 to 64 paths`.
+    pub(crate) fn check_path_count(n: usize) -> Result<(), String> {
+        if n == 0 || n > MAX_SCAN_PATHS {
+            return Err("need 1 to 64 paths".into());
+        }
+        Ok(())
+    }
+
+    /// Scans the APK files of one app (base and splits) from their paths
+    /// with [`scan_app_files`] and the default [`AppLimits`], and returns
+    /// the result as compact JSON. `full_analysis == false` computes only the
+    /// hashes (no ZIP is opened and no DEX is read). Blocking: up to the
+    /// 90 s of [`AppLimits::max_duration`] plus the hashing of the last file.
+    ///
+    /// # Errors
+    ///
+    /// In this order: `need 1 to 64 paths`; for each path, `path too long`
+    /// (over 4096 bytes) or `path must be absolute`; `unknown scan handle`
+    /// (never handed out, or closed). A file that cannot be read is not an
+    /// error: it is reported in the JSON.
+    pub fn scan_app(
+        id: i64,
+        paths: &[impl AsRef<str>],
+        full_analysis: bool,
+    ) -> Result<String, String> {
+        check_path_count(paths.len())?;
+        let mut checked: Vec<&Path> = Vec::with_capacity(paths.len());
+        for p in paths {
+            let p = p.as_ref();
+            if p.len() > MAX_PATH_BYTES {
+                return Err("path too long".into());
+            }
+            let p = Path::new(p);
+            if !p.is_absolute() {
+                return Err("path must be absolute".into());
+            }
+            checked.push(p);
+        }
+        let ctx = context(id)?;
+        let scan = scan_app_files(
+            &checked,
+            ctx.hashes.as_ref(),
+            &ctx.trackers,
+            &AppLimits::default(),
+            full_analysis,
+        );
+        to_json(ctx.hashes.is_some(), scan)
+    }
+
+    /// Checks the hash list of [`match_hashes`] by its length.
+    ///
+    /// # Errors
+    ///
+    /// `too many hashes`.
+    pub(crate) fn check_hash_count(n: usize) -> Result<(), String> {
+        if n > MAX_MATCH_HASHES {
+            return Err("too many hashes".into());
+        }
+        Ok(())
+    }
+
+    /// Whether each hash is in the context's `hashes` list, in the same
+    /// order (stored hashes re-matched against a new list, without reading
+    /// any APK again).
+    ///
+    /// # Errors
+    ///
+    /// In this order: `too many hashes` (over 200 000), `hash must be 32
+    /// bytes`, `unknown scan handle`, `scan has no hash list`.
+    pub fn match_hashes(id: i64, hashes: &[impl AsRef<[u8]>]) -> Result<Vec<bool>, String> {
+        check_hash_count(hashes.len())?;
+        let mut parsed: Vec<[u8; 32]> = Vec::with_capacity(hashes.len());
+        for h in hashes {
+            parsed.push(
+                h.as_ref()
+                    .try_into()
+                    .map_err(|_| "hash must be 32 bytes".to_owned())?,
+            );
+        }
+        let ctx = context(id)?;
+        let set = ctx
+            .hashes
+            .as_ref()
+            .ok_or_else(|| "scan has no hash list".to_owned())?;
+        Ok(parsed.iter().map(|h| set.contains(h)).collect())
     }
 }

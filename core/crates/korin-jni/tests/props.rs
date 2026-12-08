@@ -12,6 +12,7 @@ use korin_jni::api::{
     MAX_ALLOW_ENTRIES, MAX_CONFIG_BYTES, MAX_LIST_BYTES, MAX_MANIFEST_BYTES, check_list_file,
     check_list_reader, check_list_size, parse_filter_config, parse_upstream, verify_manifest,
 };
+use korin_jni::api::{MAX_PATH_BYTES, MAX_SCAN_PATHS, scan_app, scan_close, scan_open};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -475,5 +476,107 @@ impl Read for Counting {
         buf.fill(0);
         self.n += buf.len() as u64;
         Ok(buf.len())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// App scan (Plan 5a): arbitrary `trackersJson` and `paths`
+// ---------------------------------------------------------------------------
+
+/// The scan registry holds at most four contexts: the cases open theirs one at a time.
+fn scan_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+const TRACKERS: &str = r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"fake","name":"Fake","category":"ads","prefixes":["Lio/github/egt17baa/fake/"]}]}"#;
+
+/// Directory of the absolute paths of S2. It is never created, so they
+/// never reach a real file (`..` is removed from the generated part).
+fn scan_dir() -> String {
+    std::env::temp_dir()
+        .join(format!("korin-jni-props-scan-{}", std::process::id()))
+        .to_str()
+        .expect("utf-8 temp path")
+        .to_owned()
+}
+
+/// One path of S2: relative, inside [`scan_dir`], or over 4096 bytes.
+fn scan_path() -> impl Strategy<Value = String> {
+    (0..3u8, any::<String>()).prop_map(|(mode, s)| {
+        let s = s.replace("..", "_");
+        match mode {
+            0 => s.trim_start_matches('/').to_owned(),
+            1 => format!("{}/{s}", scan_dir()),
+            _ => format!("{}/{}{s}", scan_dir(), "a".repeat(MAX_PATH_BYTES)),
+        }
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// S1: arbitrary `trackersJson` never panics; it opens a context or fails
+    /// with `invalid trackers: ...`, its detail cut at 200 characters.
+    #[test]
+    fn s1_trackers_json_never_panics(
+        text in prop_oneof![
+            any::<String>(),
+            any_json().prop_map(|v| v.to_string()),
+            any_json().prop_map(|v| json!({"format": 1, "license": "Apache-2.0", "trackers": [v]}).to_string()),
+            "[a-z-]{0,12}".prop_map(|id| TRACKERS.replace("fake", &id)),
+        ]
+    ) {
+        let _g = scan_lock();
+        match scan_open(&text, None) {
+            Ok(id) => {
+                prop_assert!(id > 0);
+                prop_assert_eq!(scan_close(id), Ok(()));
+            }
+            Err(e) => {
+                let detail = e.strip_prefix("invalid trackers: ");
+                prop_assert!(detail.is_some(), "unexpected error {:?}", e);
+                prop_assert!(detail.unwrap_or_default().chars().count() <= 200);
+            }
+        }
+    }
+
+    /// S2: arbitrary `paths` never panic; the first failing rule, in the
+    /// documented order, is the error, and otherwise every path has a result.
+    #[test]
+    fn s2_scan_paths_never_panic(
+        paths in prop::collection::vec(scan_path(), 0..=MAX_SCAN_PATHS + 2),
+        full in any::<bool>(),
+    ) {
+        let expected = if paths.is_empty() || paths.len() > MAX_SCAN_PATHS {
+            Some("need 1 to 64 paths")
+        } else {
+            paths.iter().find_map(|p| {
+                if p.len() > MAX_PATH_BYTES {
+                    Some("path too long")
+                } else if !p.starts_with('/') {
+                    Some("path must be absolute")
+                } else {
+                    None
+                }
+            })
+        };
+        let _g = scan_lock();
+        let id = scan_open(TRACKERS, None).expect("open");
+        let r = scan_app(id, &paths, full);
+        scan_close(id).expect("close");
+        match (expected, r) {
+            (Some(msg), r) => prop_assert_eq!(r, Err(msg.to_owned())),
+            (None, Ok(json)) => {
+                let v: Value = serde_json::from_str(&json).expect("json");
+                prop_assert_eq!(v["files"].as_array().map(Vec::len), Some(paths.len()));
+                if !full {
+                    prop_assert_eq!(&v["trackers"], &json!([]));
+                    prop_assert_eq!(&v["tracker_issues"], &json!([]));
+                }
+            }
+            (None, Err(e)) => prop_assert!(false, "unexpected error {:?}", e),
+        }
     }
 }

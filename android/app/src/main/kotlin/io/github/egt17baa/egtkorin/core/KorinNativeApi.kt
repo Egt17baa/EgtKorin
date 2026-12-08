@@ -6,6 +6,7 @@ package io.github.egt17baa.egtkorin.core
  * double. Methods throw [KorinException] on every failure. Contract and limits: docs/formats.md,
  * "Interfaz JNI".
  */
+@Suppress("TooManyFunctions") // One function per native entry point.
 interface KorinNativeApi {
     /** True when `libkorin_jni.so` is loaded (and so the other methods can be called). */
     fun isEngineAvailable(): Boolean
@@ -26,6 +27,17 @@ interface KorinNativeApi {
         sha256Hex: String,
         size: Long,
         bytes: ByteArray,
+    )
+
+    /**
+     * Same check as [nativeCheckListFile] (same order and messages), but the file is read by the
+     * engine from the absolute [path] in 64 KiB chunks, never loaded into the Java heap. At most
+     * 64 MiB; the path must name a regular file. Reads the file: call it off the main thread.
+     */
+    fun nativeCheckListFileAt(
+        sha256Hex: String,
+        size: Long,
+        path: String,
     )
 
     /**
@@ -93,4 +105,49 @@ interface KorinNativeApi {
      * on the same handle returns at once, possibly before the descriptor is closed.
      */
     fun nativeFilterStop(handle: Long)
+
+    /**
+     * Opens an app scan context and returns its handle (> 0): validates [trackersJson] (the
+     * `trackers.json` asset, at most 1 MiB, format and licence of docs/formats.md) and loads the
+     * KHS1 list at the absolute [hashesPath] (at most 64 MiB), or none if it is null. At most 4
+     * contexts are open at once (`too many scan contexts`). Reads the hash list: call it off the
+     * main thread.
+     */
+    fun nativeScanOpen(
+        trackersJson: String,
+        hashesPath: String?,
+    ): Long
+
+    /**
+     * Scans one app's APK files (base and splits: 1 to 64 absolute [paths], each at most 4096
+     * bytes) from their paths, with the context [scan], and returns the result as JSON (docs/formats.md,
+     * "Análisis de apps"):
+     * `{"hashes":true,"files":[{"sha256":"<64 hex>"|null,"size":n,"known":false,"issue":null|"<code>"}],
+     * "trackers":["id"],"tracker_issues":["<code>"]}`, `files` in the order of [paths]. With
+     * [fullAnalysis] false only the hashes are computed (no DEX is read): `trackers` and
+     * `tracker_issues` are empty. A file that cannot be read is reported in `files`, not thrown.
+     * Blocks for up to 90 s plus the hashing of the last file (several GB for some games): call it
+     * off the main thread.
+     */
+    fun nativeScanApp(
+        scan: Long,
+        paths: Array<String>,
+        fullAnalysis: Boolean,
+    ): String
+
+    /**
+     * Whether each of [hashes] (32 bytes each, at most 200 000) is in the context's hash list, in
+     * the same order: stored hashes re-matched against a new list without reading any APK again.
+     * Throws `scan has no hash list` for a context opened without one. Call it off the main thread.
+     */
+    fun nativeMatchHashes(
+        scan: Long,
+        hashes: Array<ByteArray>,
+    ): BooleanArray
+
+    /**
+     * Closes the scan context. Closing a closed handle does nothing; a scan still running on it
+     * finishes first. An id never handed out throws `unknown scan handle`.
+     */
+    fun nativeScanClose(scan: Long)
 }

@@ -2,42 +2,78 @@
 //! The size gates of `korin_jni::api` reject oversized input before doing
 //! any work that allocates in proportion to it (P4 of the Plan 3 Rust audit).
 //!
+//! It also checks that an app scan hashes a large file with constant memory
+//! (Plan 5a, review point 1: games with multi-GB splits).
+//!
 //! Its own test binary because the counting `#[global_allocator]` is per
-//! binary, and a single `#[test]` so no other test thread allocates while a
-//! measurement is running.
+//! binary; the tests run one at a time ([`measuring`]) so no other test
+//! thread allocates while a measurement is running.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use korin_jni::api::{
-    MAX_LIST_BYTES, MAX_MANIFEST_BYTES, check_list_reader, check_list_size, verify_manifest,
+    MAX_LIST_BYTES, MAX_MANIFEST_BYTES, check_list_reader, check_list_size, scan_app, scan_close,
+    scan_open, verify_manifest,
 };
 
-/// Wraps the system allocator and adds up the bytes requested.
+/// Wraps the system allocator, adds up the bytes requested and keeps the
+/// live bytes and their peak.
 struct Counting;
 
 static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+fn grew(size: usize) {
+    ALLOCATED.fetch_add(size, Ordering::Relaxed);
+    let now = LIVE.fetch_add(size, Ordering::Relaxed).wrapping_add(size);
+    PEAK.fetch_max(now, Ordering::Relaxed);
+}
+
+fn shrank(size: usize) {
+    LIVE.fetch_sub(size, Ordering::Relaxed);
+}
 
 // SAFETY: every method forwards to `System` with the caller's arguments
-// unchanged, so `System`'s guarantees carry over; the counter has no effect
-// on the returned memory.
+// unchanged, so `System`'s guarantees carry over; the counters have no effect
+// on the returned memory, and a failed call (null) changes none of them.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATED.fetch_add(layout.size(), Ordering::Relaxed);
         // SAFETY: same contract as the caller's (non-zero size layout).
-        unsafe { System.alloc(layout) }
+        let ptr = unsafe { System.alloc(layout) };
+        if !ptr.is_null() {
+            grew(layout.size());
+        }
+        ptr
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: as in `alloc`.
+        let ptr = unsafe { System.alloc_zeroed(layout) };
+        if !ptr.is_null() {
+            grew(layout.size());
+        }
+        ptr
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` was allocated by `System` (via `alloc` above) with
+        // SAFETY: `ptr` was allocated by `System` (via this allocator) with
         // this `layout`.
-        unsafe { System.dealloc(ptr, layout) }
+        unsafe { System.dealloc(ptr, layout) };
+        shrank(layout.size());
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATED.fetch_add(new_size, Ordering::Relaxed);
         // SAFETY: forwarded unchanged; `ptr`/`layout` come from `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
+        let new = unsafe { System.realloc(ptr, layout, new_size) };
+        if !new.is_null() {
+            // On failure the old block stays allocated: so do the counters.
+            shrank(layout.size());
+            grew(new_size);
+        }
+        new
     }
 }
 
@@ -51,11 +87,27 @@ fn allocated_by<T>(f: impl FnOnce() -> T) -> (T, usize) {
     (out, ALLOCATED.load(Ordering::Relaxed) - before)
 }
 
+/// Serialises the tests of this binary: a measurement sees only its own
+/// allocations.
+fn measuring() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Highest live bytes above the starting point while running `f`.
+fn peak_above_start<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let start = LIVE.load(Ordering::Relaxed);
+    PEAK.store(start, Ordering::Relaxed);
+    let out = f();
+    (out, PEAK.load(Ordering::Relaxed) - start)
+}
+
 /// Only the error `String` (a few dozen bytes) may be allocated.
 const MESSAGE_ONLY: usize = 64;
 
 #[test]
 fn size_gates_reject_before_allocating() {
+    let _m = measuring();
     let big = vec![b' '; MAX_MANIFEST_BYTES + 1];
     let (r, n) = allocated_by(|| verify_manifest(&["not hex"], &[0; 7], &big));
     assert_eq!(r.unwrap_err(), "manifest larger than 1 MiB");
@@ -77,4 +129,33 @@ fn size_gates_reject_before_allocating() {
     let (r, n) = allocated_by(|| check_list_reader(&sha, MAX_LIST_BYTES + 1, std::io::repeat(0)));
     assert_eq!(r.unwrap_err(), "list file larger than 64 MiB");
     assert!(n <= MESSAGE_ONLY, "{n} bytes allocated");
+}
+
+/// Size of the sparse file hashed by `large_file_hashed_with_constant_memory`.
+const LARGE_FILE: u64 = 300 * 1024 * 1024;
+/// Most heap the scan of that file may use at once.
+const CONSTANT_MEMORY: usize = 8 * 1024 * 1024;
+
+#[test]
+fn large_file_hashed_with_constant_memory() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("split.apk");
+    // Sparse: 300 MiB of zeros that take no disk space.
+    std::fs::File::create(&path)
+        .and_then(|f| f.set_len(LARGE_FILE))
+        .expect("sparse file");
+    let trackers = r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"fake","name":"Fake","category":"ads","prefixes":["Lio/github/egt17baa/fake/"]}]}"#;
+    let id = scan_open(trackers, None).expect("open");
+    let p = path.to_str().expect("utf-8 temp path").to_owned();
+    let (json, peak) = peak_above_start(|| scan_app(id, &[&p], true));
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    let v: serde_json::Value = serde_json::from_str(&json.expect("scan")).expect("json");
+    assert_eq!(v["files"][0]["size"], LARGE_FILE);
+    assert!(v["files"][0]["sha256"].is_string(), "{v}");
+    // Not a ZIP: the tracker phase reads its end only, and says so.
+    assert_eq!(v["tracker_issues"], serde_json::json!(["not_zip"]));
+    assert!(peak < CONSTANT_MEMORY, "peak {peak} bytes");
 }

@@ -27,13 +27,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use jni::objects::{JObject, JObjectArray, JString, JValue};
+use jni::objects::{JByteArray, JObject, JObjectArray, JString, JValue};
 use jni::{Env, InitArgsBuilder, JNIVersion, JavaVM, jni_sig, jni_str};
 use korin_core::manifest::{generate_keypair, sign_manifest};
 
 #[path = "support/filter.rs"]
 mod support;
 use support::*;
+#[path = "support/apk.rs"]
+mod apk;
+#[path = "../../korin-core/tests/support/dex.rs"]
+mod dex;
 
 const SHA_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -190,6 +194,11 @@ enum Arg<'a> {
     Str(Option<&'a str>),
     Int(i32),
     Long(i64),
+    Bool(bool),
+    /// A `String[]`; `None` elements are Java `null`.
+    Strs(&'a [Option<&'a str>]),
+    /// A `byte[][]`.
+    Bytes2(&'a [&'a [u8]]),
 }
 
 /// Calls the static `JvmHarness.<name>` with signature `sig` (returning `String`).
@@ -199,20 +208,43 @@ fn harness_call(name: &'static str, sig: &'static str, args: &[Arg<'_>]) -> Opti
         vm.attach_current_thread(|env| -> jni::errors::Result<String> {
             let mut objs: Vec<JObject> = Vec::new();
             for a in args {
-                if let Arg::Str(s) = a {
-                    objs.push(match s {
+                match a {
+                    Arg::Str(s) => objs.push(match s {
                         Some(v) => env.new_string(*v)?.into(),
                         None => JObject::null(),
-                    });
+                    }),
+                    Arg::Strs(items) => {
+                        let arr = JObjectArray::<JString>::new(env, items.len(), JString::null())?;
+                        for (i, item) in items.iter().enumerate() {
+                            if let Some(item) = item {
+                                let js = env.new_string(*item)?;
+                                arr.set_element(env, i, &js)?;
+                            }
+                        }
+                        objs.push(arr.into());
+                    }
+                    Arg::Bytes2(items) => {
+                        let arr =
+                            JObjectArray::<JByteArray>::new(env, items.len(), JByteArray::null())?;
+                        for (i, item) in items.iter().enumerate() {
+                            let b = env.byte_array_from_slice(item)?;
+                            arr.set_element(env, i, &b)?;
+                        }
+                        objs.push(arr.into());
+                    }
+                    Arg::Int(_) | Arg::Long(_) | Arg::Bool(_) => {}
                 }
             }
             let mut objs = objs.iter();
             let values: Vec<JValue> = args
                 .iter()
                 .map(|a| match a {
-                    Arg::Str(_) => JValue::Object(objs.next().expect("string arg")),
+                    Arg::Str(_) | Arg::Strs(_) | Arg::Bytes2(_) => {
+                        JValue::Object(objs.next().expect("object arg"))
+                    }
                     Arg::Int(i) => JValue::Int(*i),
                     Arg::Long(l) => JValue::Long(*l),
+                    Arg::Bool(b) => JValue::Bool(*b),
                 })
                 .collect();
             let name = jni::strings::JNIString::from(name);
@@ -721,6 +753,248 @@ fn validate_list_file_over_jni() {
     );
     assert_eq!(
         validate_list(Some("ads"), None).expect("jvm"),
+        "KorinException: null argument: path"
+    );
+}
+
+fn scan_open(trackers: &str, hashes: Option<&str>) -> Option<String> {
+    harness_call(
+        "scanOpen",
+        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        &[Arg::Str(Some(trackers)), Arg::Str(hashes)],
+    )
+}
+
+fn scan_app(id: i64, paths: &[Option<&str>], full: bool) -> String {
+    harness_call(
+        "scanApp",
+        "(J[Ljava/lang/String;Z)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Strs(paths), Arg::Bool(full)],
+    )
+    .expect("jvm")
+}
+
+fn match_hashes(id: i64, hashes: &[&[u8]]) -> String {
+    harness_call(
+        "matchHashes",
+        "(J[[B)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Bytes2(hashes)],
+    )
+    .expect("jvm")
+}
+
+fn scan_close(id: i64) -> String {
+    harness_call("scanClose", "(J)Ljava/lang/String;", &[Arg::Long(id)]).expect("jvm")
+}
+
+fn check_list_file_at(sha: Option<&str>, size: i64, path: Option<&str>) -> String {
+    harness_call(
+        "checkListFileAt",
+        "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;",
+        &[Arg::Str(sha), Arg::Long(size), Arg::Str(path)],
+    )
+    .expect("jvm")
+}
+
+fn ok_id(out: &str) -> i64 {
+    out.strip_prefix("OK ")
+        .unwrap_or_else(|| panic!("{out}"))
+        .parse()
+        .expect("id")
+}
+
+#[test]
+fn scan_app_over_jni_on_fabricated_apk() {
+    let dir = TempDir::new("jvm-scan");
+    let apk_bytes = apk::apk_with_dex(&dex::build_dex(&[apk::FAKE_TYPE]));
+    let base = dir.write("base.apk", &apk_bytes);
+    let sha = korin_core::hashset::sha256_reader(&apk_bytes[..]).expect("hash");
+    let hashes = dir.write("h.khs", &khs(&[&apk_bytes]));
+    let Some(out) = scan_open(&apk::trackers_json(), Some(&hashes)) else {
+        return;
+    };
+    let id = ok_id(&out);
+    assert!(id > 0);
+
+    let out = scan_app(id, &[Some(&base)], true);
+    let json = out.strip_prefix("OK ").unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(
+        json,
+        format!(
+            r#"{{"hashes":true,"files":[{{"sha256":"{}","size":{},"known":true,"issue":null}}],"trackers":["fake"],"tracker_issues":[]}}"#,
+            hex::encode(sha),
+            apk_bytes.len()
+        )
+    );
+    // fullAnalysis = false: hashes only.
+    let out = scan_app(id, &[Some(&base)], false);
+    assert!(
+        out.ends_with(r#""trackers":[],"tracker_issues":[]}"#),
+        "{out}"
+    );
+
+    assert_eq!(match_hashes(id, &[&[0u8; 32], &sha]), "OK [false, true]");
+    assert_eq!(
+        match_hashes(id, &[&[0u8; 31]]),
+        "KorinException: hash must be 32 bytes"
+    );
+    assert_eq!(match_hashes(id, &[]), "OK []");
+
+    // Argument errors.
+    assert_eq!(
+        scan_app(id, &[], true),
+        "KorinException: need 1 to 64 paths"
+    );
+    let many = vec![Some(base.as_str()); 65];
+    assert_eq!(
+        scan_app(id, &many, true),
+        "KorinException: need 1 to 64 paths"
+    );
+    assert_eq!(
+        scan_app(id, &[Some("base.apk")], true),
+        "KorinException: path must be absolute"
+    );
+    let long = format!("/{}", "a".repeat(5000));
+    assert_eq!(
+        scan_app(id, &[Some(&long)], true),
+        "KorinException: path too long"
+    );
+    assert_eq!(
+        scan_app(id, &[Some(&base), None], true),
+        "KorinException: null argument: paths"
+    );
+    assert_eq!(
+        scan_app(0, &[Some(&base)], true),
+        "KorinException: unknown scan handle"
+    );
+    assert_eq!(
+        harness_call(
+            "scanApp",
+            "(J[Ljava/lang/String;Z)Ljava/lang/String;",
+            &[Arg::Long(id), Arg::Str(None), Arg::Bool(true)],
+        )
+        .expect("jvm"),
+        "KorinException: null argument: paths"
+    );
+
+    assert_eq!(scan_close(id), "OK");
+    assert_eq!(scan_close(id), "OK", "close is idempotent");
+    assert_eq!(
+        scan_app(id, &[Some(&base)], true),
+        "KorinException: unknown scan handle"
+    );
+    assert_eq!(scan_close(-3), "KorinException: unknown scan handle");
+
+    // Without a hash list.
+    let id = ok_id(&scan_open(&apk::trackers_json(), None).expect("jvm"));
+    let out = scan_app(id, &[Some(&base)], true);
+    assert!(out.starts_with(r#"OK {"hashes":false,"#), "{out}");
+    assert_eq!(
+        match_hashes(id, &[&sha]),
+        "KorinException: scan has no hash list"
+    );
+    assert_eq!(scan_close(id), "OK");
+    assert_eq!(
+        scan_open(&apk::trackers_json().replace("Apache-2.0", "MIT"), None).expect("jvm"),
+        r#"KorinException: invalid trackers: unexpected license "MIT""#
+    );
+    assert_eq!(
+        harness_call(
+            "scanOpen",
+            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            &[Arg::Str(None), Arg::Str(None)],
+        )
+        .expect("jvm"),
+        "KorinException: null argument: trackersJson"
+    );
+}
+
+#[test]
+fn non_string_path_element_throws_korin_exception() {
+    let dir = TempDir::new("jvm-scan-types");
+    let base = dir.write(
+        "base.apk",
+        &apk::apk_with_dex(&dex::build_dex(&[apk::FAKE_TYPE])),
+    );
+    let hashes = dir.write("h.khs", &khs(&[b"fabricated"]));
+    let Some(out) = scan_open(&apk::trackers_json(), Some(&hashes)) else {
+        return;
+    };
+    let id = ok_id(&out);
+    assert_eq!(
+        harness_call(
+            "scanAppNonString",
+            "(JLjava/lang/String;)Ljava/lang/String;",
+            &[Arg::Long(id), Arg::Str(Some(&base))],
+        )
+        .expect("jvm"),
+        "KorinException: wrong element type: paths"
+    );
+    assert_eq!(
+        harness_call(
+            "matchHashesNonBytes",
+            "(J)Ljava/lang/String;",
+            &[Arg::Long(id)],
+        )
+        .expect("jvm"),
+        "KorinException: wrong element type: hashes"
+    );
+    assert_eq!(scan_close(id), "OK");
+}
+
+#[test]
+fn check_list_file_at_over_jni() {
+    let dir = TempDir::new("jvm-list-at");
+    let abc = dir.write("abc", b"abc");
+    let Some(ok) = harness_call(
+        "checkListFileAt",
+        "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;",
+        &[Arg::Str(Some(SHA_ABC)), Arg::Long(3), Arg::Str(Some(&abc))],
+    ) else {
+        return;
+    };
+    assert_eq!(ok, "OK");
+    let abd = dir.write("abd", b"abd");
+    assert_eq!(
+        check_list_file_at(Some(SHA_ABC), 3, Some(&abd)),
+        "KorinException: file hash does not match manifest"
+    );
+    assert_eq!(
+        check_list_file_at(Some(SHA_ABC), 4, Some(&abc)),
+        "KorinException: file size does not match manifest"
+    );
+    assert_eq!(
+        check_list_file_at(Some(SHA_ABC), -1, Some(&abc)),
+        "KorinException: negative size"
+    );
+    assert_eq!(
+        check_list_file_at(Some(SHA_ABC), (64 << 20) + 1, Some(&abc)),
+        "KorinException: list file larger than 64 MiB"
+    );
+    assert_eq!(
+        check_list_file_at(Some("ABC"), -1, Some(&abc)),
+        "KorinException: sha256 must be 64 lowercase hex characters"
+    );
+    // Size before path, as in `api::check_list_path`.
+    let long = format!("/{}", "a".repeat(5000));
+    assert_eq!(
+        check_list_file_at(Some(SHA_ABC), -1, Some(&long)),
+        "KorinException: negative size"
+    );
+    assert_eq!(
+        check_list_file_at(Some(SHA_ABC), 3, Some(&long)),
+        "KorinException: list path too long"
+    );
+    assert_eq!(
+        check_list_file_at(Some(SHA_ABC), 3, Some("abc")),
+        "KorinException: list path must be absolute"
+    );
+    assert_eq!(
+        check_list_file_at(None, 3, Some(&abc)),
+        "KorinException: null argument: sha256Hex"
+    );
+    assert_eq!(
+        check_list_file_at(Some(SHA_ABC), 3, None),
         "KorinException: null argument: path"
     );
 }

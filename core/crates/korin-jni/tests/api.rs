@@ -13,10 +13,18 @@ use korin_jni::api::{
     filter_start, filter_status, filter_stop, filter_update, parse_filter_config, parse_upstream,
     passthrough_start, validate_list_file, verify_manifest, version,
 };
+use korin_jni::api::{
+    MAX_MATCH_HASHES, MAX_PATH_BYTES, MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS, MAX_TRACKERS_JSON_BYTES,
+    check_list_path, match_hashes, scan_app, scan_close, scan_open,
+};
 
 #[path = "support/filter.rs"]
 mod support;
 use support::*;
+#[path = "support/apk.rs"]
+mod apk;
+#[path = "../../korin-core/tests/support/dex.rs"]
+mod dex;
 
 const SHA_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -693,5 +701,356 @@ fn validate_list_file_checks_khs_and_arguments() {
     );
     let missing = dir.0.join("missing.kfl");
     let err = validate_list_file("ads", missing.to_str().expect("utf-8")).unwrap_err();
+    assert!(err.starts_with("cannot read list"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// App scan contexts
+// ---------------------------------------------------------------------------
+
+/// The scan registry is global and holds at most four contexts: every test that opens one runs
+/// under this lock, so `fifth_context_is_refused` sees only its own.
+fn scan_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn sha_of(bytes: &[u8]) -> [u8; 32] {
+    korin_core::hashset::sha256_reader(bytes).expect("in-memory read")
+}
+
+/// `(dir, path of an APK whose DEX holds the fabricated tracker, its bytes)`.
+fn tracker_apk(tag: &str) -> (TempDir, String, Vec<u8>) {
+    let dir = TempDir::new(tag);
+    let bytes = apk::apk_with_dex(&dex::build_dex(&[apk::FAKE_TYPE, "Lcom/example/Main;"]));
+    let path = dir.write("base.apk", &bytes);
+    (dir, path, bytes)
+}
+
+#[test]
+fn scan_open_rejects_bad_license() {
+    let _g = scan_lock();
+    let mit = apk::trackers_json().replace("Apache-2.0", "MIT");
+    assert_eq!(
+        scan_open(&mit, None).unwrap_err(),
+        r#"invalid trackers: unexpected license "MIT""#
+    );
+    assert_eq!(
+        scan_open("not json", None).unwrap_err(),
+        "invalid trackers: invalid tracker JSON: expected ident at line 1 column 2"
+    );
+    // The detail is cut at 200 characters (it may quote the input).
+    let long_id = apk::trackers_json().replace("\"fake\"", &format!("\"{}\"", "X".repeat(1000)));
+    let err = scan_open(&long_id, None).unwrap_err();
+    assert!(err.starts_with("invalid trackers: invalid id"), "{err}");
+    assert_eq!(err.chars().count(), "invalid trackers: ".len() + 200);
+    let big = format!(
+        "{}{}",
+        apk::trackers_json(),
+        " ".repeat(MAX_TRACKERS_JSON_BYTES)
+    );
+    assert_eq!(
+        scan_open(&big, None).unwrap_err(),
+        "trackersJson larger than 1 MiB"
+    );
+    assert_eq!(MAX_TRACKERS_JSON_BYTES, 1024 * 1024);
+}
+
+#[test]
+fn scan_open_without_hashes_reports_hashes_false() {
+    let _g = scan_lock();
+    let (_dir, path, _) = tracker_apk("scan-nohash");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    assert!(id > 0);
+    let v: serde_json::Value =
+        serde_json::from_str(&scan_app(id, &[&path], true).expect("scan")).expect("json");
+    assert_eq!(v["hashes"], false);
+    assert_eq!(v["files"][0]["known"], false);
+    assert_eq!(v["trackers"], serde_json::json!(["fake"]));
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn scan_app_json_shape() {
+    let _g = scan_lock();
+    let (dir, path, bytes) = tracker_apk("scan-shape");
+    let split = dir.write(
+        "split.apk",
+        &apk::stored_zip(&[("res/raw/x", b"fabricated")]),
+    );
+    let missing = dir.0.join("gone.apk").to_str().expect("utf-8").to_owned();
+    let hashes = dir.write("h.khs", &khs(&[&bytes]));
+    let id = scan_open(&apk::trackers_json(), Some(&hashes)).expect("open");
+    let json = scan_app(id, &[&path, &split, &missing], true).expect("scan");
+    let split_bytes = std::fs::read(&split).expect("split");
+    assert_eq!(
+        json,
+        format!(
+            r#"{{"hashes":true,"files":[{{"sha256":"{}","size":{},"known":true,"issue":null}},{{"sha256":"{}","size":{},"known":false,"issue":null}},{{"sha256":null,"size":0,"known":false,"issue":"unreadable"}}],"trackers":["fake"],"tracker_issues":["unreadable"]}}"#,
+            hex::encode(sha_of(&bytes)),
+            bytes.len(),
+            hex::encode(sha_of(&split_bytes)),
+            split_bytes.len(),
+        )
+    );
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn scan_app_hash_only_skips_trackers() {
+    let _g = scan_lock();
+    let (_dir, path, bytes) = tracker_apk("scan-hashonly");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let v: serde_json::Value =
+        serde_json::from_str(&scan_app(id, &[&path], false).expect("scan")).expect("json");
+    assert_eq!(v["files"][0]["sha256"], hex::encode(sha_of(&bytes)));
+    assert_eq!(v["trackers"], serde_json::json!([]));
+    assert_eq!(v["tracker_issues"], serde_json::json!([]));
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn scan_app_rejects_65_paths() {
+    let _g = scan_lock();
+    let (_dir, path, _) = tracker_apk("scan-65");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    assert_eq!(MAX_SCAN_PATHS, 64);
+    let many = vec![path.as_str(); MAX_SCAN_PATHS + 1];
+    assert_eq!(
+        scan_app(id, &many, false).unwrap_err(),
+        "need 1 to 64 paths"
+    );
+    let none: [&str; 0] = [];
+    assert_eq!(
+        scan_app(id, &none, false).unwrap_err(),
+        "need 1 to 64 paths"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&scan_app(id, &many[..64], false).expect("64 paths")).expect("json");
+    assert_eq!(v["files"].as_array().expect("files").len(), 64);
+    // The count is checked before the handle.
+    assert_eq!(scan_app(0, &many, false).unwrap_err(), "need 1 to 64 paths");
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn scan_app_rejects_relative_path() {
+    let _g = scan_lock();
+    let (_dir, path, _) = tracker_apk("scan-rel");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    for bad in ["base.apk", "", "./base.apk"] {
+        assert_eq!(
+            scan_app(id, &[path.as_str(), bad], true).unwrap_err(),
+            "path must be absolute",
+            "{bad:?}"
+        );
+    }
+    let long = format!("/{}", "a".repeat(MAX_PATH_BYTES));
+    assert_eq!(
+        scan_app(id, &[path.as_str(), &long], true).unwrap_err(),
+        "path too long"
+    );
+    let longest = format!("/{}", "a".repeat(MAX_PATH_BYTES - 1));
+    assert!(scan_app(id, &[longest.as_str()], true).is_ok());
+    // Paths are checked before the handle.
+    assert_eq!(
+        scan_app(0, &["rel"], true).unwrap_err(),
+        "path must be absolute"
+    );
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn scan_app_unknown_handle_throws() {
+    let _g = scan_lock();
+    let (_dir, path, _) = tracker_apk("scan-unknown");
+    for id in [0, -1, i64::MIN, i64::MAX] {
+        assert_eq!(
+            scan_app(id, &[&path], true).unwrap_err(),
+            "unknown scan handle"
+        );
+        assert_eq!(
+            match_hashes(id, &[[0u8; 32]]).unwrap_err(),
+            "unknown scan handle"
+        );
+        assert_eq!(scan_close(id).unwrap_err(), "unknown scan handle");
+    }
+    // A closed context is no longer usable.
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    scan_close(id).expect("close");
+    assert_eq!(
+        scan_app(id, &[&path], true).unwrap_err(),
+        "unknown scan handle"
+    );
+    assert_eq!(
+        match_hashes(id, &[[0u8; 32]]).unwrap_err(),
+        "unknown scan handle"
+    );
+}
+
+#[test]
+fn scan_close_twice_is_ok() {
+    let _g = scan_lock();
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    assert_eq!(scan_close(id), Ok(()));
+    assert_eq!(scan_close(id), Ok(()));
+    // Ids are never reused.
+    let next = scan_open(&apk::trackers_json(), None).expect("open");
+    assert!(next > id);
+    scan_close(next).expect("close");
+}
+
+#[test]
+fn fifth_context_is_refused() {
+    let _g = scan_lock();
+    assert_eq!(MAX_SCAN_CONTEXTS, 4);
+    let ids: Vec<i64> = (0..MAX_SCAN_CONTEXTS)
+        .map(|_| scan_open(&apk::trackers_json(), None).expect("open"))
+        .collect();
+    assert_eq!(
+        scan_open(&apk::trackers_json(), None).unwrap_err(),
+        "too many scan contexts"
+    );
+    // Closing one frees a slot.
+    scan_close(ids[0]).expect("close");
+    let again = scan_open(&apk::trackers_json(), None).expect("open after close");
+    for id in ids.iter().skip(1).chain([&again]) {
+        scan_close(*id).expect("close");
+    }
+}
+
+#[test]
+fn match_hashes_order_and_values() {
+    let _g = scan_lock();
+    let dir = TempDir::new("match");
+    let hashes = dir.write("h.khs", &khs(&[b"fabricated one", b"fabricated two"]));
+    let id = scan_open(&apk::trackers_json(), Some(&hashes)).expect("open");
+    let one = sha_of(b"fabricated one");
+    let two = sha_of(b"fabricated two");
+    let other = sha_of(b"fabricated other");
+    assert_eq!(
+        match_hashes(id, &[other, two, one, other]),
+        Ok(vec![false, true, true, false])
+    );
+    let empty: [[u8; 32]; 0] = [];
+    assert_eq!(match_hashes(id, &empty), Ok(vec![]));
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn match_hashes_rejects_31_byte_hash() {
+    let _g = scan_lock();
+    let dir = TempDir::new("match-31");
+    let hashes = dir.write("h.khs", &khs(&[b"fabricated one"]));
+    let id = scan_open(&apk::trackers_json(), Some(&hashes)).expect("open");
+    let good = sha_of(b"fabricated one").to_vec();
+    for bad in [vec![0u8; 31], vec![0u8; 33], Vec::new()] {
+        assert_eq!(
+            match_hashes(id, &[good.clone(), bad]).unwrap_err(),
+            "hash must be 32 bytes"
+        );
+    }
+    assert_eq!(MAX_MATCH_HASHES, 200_000);
+    let too_many = vec![[0u8; 32]; MAX_MATCH_HASHES + 1];
+    assert_eq!(match_hashes(id, &too_many).unwrap_err(), "too many hashes");
+    let most = vec![[0u8; 32]; MAX_MATCH_HASHES];
+    assert_eq!(
+        match_hashes(id, &most).expect("200 000").len(),
+        MAX_MATCH_HASHES
+    );
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn match_hashes_without_list_throws() {
+    let _g = scan_lock();
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    assert_eq!(
+        match_hashes(id, &[[0u8; 32]]).unwrap_err(),
+        "scan has no hash list"
+    );
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn scan_open_hash_list_errors() {
+    let _g = scan_lock();
+    let dir = TempDir::new("scan-open-khs");
+    let good = khs(&[b"fabricated one"]);
+    let cut = dir.write("cut.khs", &good[..good.len() - 1]);
+    let err = scan_open(&apk::trackers_json(), Some(&cut)).unwrap_err();
+    assert!(err.starts_with("invalid list"), "{err}");
+    assert_eq!(
+        scan_open(&apk::trackers_json(), Some("rel.khs")).unwrap_err(),
+        "list path must be absolute"
+    );
+    let missing = dir.0.join("missing.khs");
+    let err = scan_open(
+        &apk::trackers_json(),
+        Some(missing.to_str().expect("utf-8")),
+    )
+    .unwrap_err();
+    assert!(err.starts_with("cannot read list"), "{err}");
+}
+
+#[test]
+fn check_list_file_at_matches_check_list_file() {
+    let dir = TempDir::new("list-at");
+    let multi: Vec<u8> = (0..200_003u32).map(|i| (i % 251) as u8).collect();
+    let multi_sha = hex::encode(sha_of(&multi));
+    let cases: Vec<(String, i64, Vec<u8>)> = vec![
+        (SHA_ABC.into(), 3, b"abc".to_vec()),
+        (SHA_ABC.into(), 3, b"abd".to_vec()),
+        (SHA_ABC.into(), 4, b"abc".to_vec()),
+        (SHA_ABC.into(), 2, b"abc".to_vec()),
+        (SHA_ABC.into(), 0, Vec::new()),
+        (SHA_ABC.to_uppercase(), 3, b"abc".to_vec()),
+        ("abc".into(), 3, b"abc".to_vec()),
+        (
+            SHA_ABC.into(),
+            i64::try_from(MAX_LIST_BYTES).expect("cap") + 1,
+            b"abc".to_vec(),
+        ),
+        (SHA_ABC.into(), i64::MAX, b"abc".to_vec()),
+        (multi_sha.clone(), 200_003, multi.clone()),
+        (multi_sha, 200_003, {
+            let mut t = multi.clone();
+            t[65_536] ^= 1;
+            t
+        }),
+    ];
+    for (i, (sha, size, bytes)) in cases.iter().enumerate() {
+        let path = dir.write(&format!("{i}.bin"), bytes);
+        let expected = check_list_file(sha, size.cast_unsigned(), bytes);
+        assert_eq!(check_list_path(sha, *size, &path), expected, "case {i}");
+    }
+    // Negative sizes: the same message as `nativeCheckListFile` (from `check_list_size`).
+    let abc = dir.write("abc", b"abc");
+    for size in [-1, i64::MIN] {
+        assert_eq!(
+            check_list_path(SHA_ABC, size, &abc).unwrap_err(),
+            check_list_size(size, 3).unwrap_err()
+        );
+    }
+    // A malformed hash is reported before the size, as in `nativeCheckListFile`.
+    assert_eq!(
+        check_list_path("ABC", -1, &abc).unwrap_err(),
+        "sha256 must be 64 lowercase hex characters"
+    );
+    // Path errors.
+    assert_eq!(
+        check_list_path(SHA_ABC, 3, "abc").unwrap_err(),
+        "list path must be absolute"
+    );
+    let long = format!("/{}", "a".repeat(MAX_PATH_BYTES));
+    assert_eq!(
+        check_list_path(SHA_ABC, 3, &long).unwrap_err(),
+        "list path too long"
+    );
+    let missing = dir.0.join("missing");
+    let err = check_list_path(SHA_ABC, 3, missing.to_str().expect("utf-8")).unwrap_err();
+    assert!(err.starts_with("cannot read list"), "{err}");
+    let err = check_list_path(SHA_ABC, 3, dir.0.to_str().expect("utf-8")).unwrap_err();
     assert!(err.starts_with("cannot read list"), "{err}");
 }

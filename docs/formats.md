@@ -528,6 +528,7 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | `nativeVersion(): String` | `()Ljava/lang/String;` | Versión del workspace (`0.1.0`). |
 | `nativeVerifyManifest(publicKeysHex: Array<String>, sig: ByteArray, manifest: ByteArray): String` | `([Ljava/lang/String;[B[B)Ljava/lang/String;` | JSON compacto de `ManifestInfo`. |
 | `nativeCheckListFile(sha256Hex: String, size: Long, bytes: ByteArray)` | `(Ljava/lang/String;J[B)V` | Nada si `bytes` tiene exactamente `size` bytes y ese SHA-256. |
+| `nativeCheckListFileAt(sha256Hex: String, size: Long, path: String)` | `(Ljava/lang/String;JLjava/lang/String;)V` | Lo mismo que `nativeCheckListFile`, leyendo el fichero desde su ruta. |
 | `nativeValidateListFile(kind: String, path: String)` | `(Ljava/lang/String;Ljava/lang/String;)V` | Nada si la lista carga como en el filtro. |
 | `nativeFilterStart(tunFd: Int, configJson: String): Long` | `(ILjava/lang/String;)J` | Identificador del filtro (> 0). |
 | `nativePassthroughStart(tunFd: Int, upstreamJson: String): Long` | `(ILjava/lang/String;)J` | Identificador del paso directo de reserva (> 0). |
@@ -535,6 +536,10 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | `nativeFilterPollEvents(handle: Long, max: Int): String` | `(JI)Ljava/lang/String;` | JSON con los eventos de bloqueo. |
 | `nativeFilterStatus(handle: Long): Int` | `(J)I` | `0` en marcha, `1` parado, `2` fallido. |
 | `nativeFilterStop(handle: Long)` | `(J)V` | Nada; idempotente. |
+| `nativeScanOpen(trackersJson: String, hashesPath: String?): Long` | `(Ljava/lang/String;Ljava/lang/String;)J` | Identificador del contexto de análisis (> 0). |
+| `nativeScanApp(scan: Long, paths: Array<String>, fullAnalysis: Boolean): String` | `(J[Ljava/lang/String;Z)Ljava/lang/String;` | JSON con el análisis de una app. |
+| `nativeMatchHashes(scan: Long, hashes: Array<ByteArray>): BooleanArray` | `(J[[B)[Z` | Si cada hash está en la lista `hashes`, en el mismo orden. |
+| `nativeScanClose(scan: Long)` | `(J)V` | Nada; idempotente. |
 | `nativeHeapLiveBytes(): Long` | `()J` | Bytes vivos del montón Rust de la biblioteca (asignador global contador, función de cargo `heap-stats`, solo en la APK debug; sin ella `-1`; en el host `0`). |
 | `nativeHeapTakePeakBytes(): Long` | `()J` | Máximo de bytes vivos desde la llamada anterior; el máximo vuelve a empezar desde los vivos; `-1` sin `heap-stats`. |
 
@@ -569,9 +574,11 @@ de 64 KiB (`GetByteArrayRegion`), así que la memoria nativa usada es constante 
 cual sea el tamaño del fichero. Todas las cadenas se **miden antes de copiarlas** (longitud UTF-16 con
 `GetStringLength` y después bytes MUTF-8 con `GetStringUTFLength`) y se rechazan si superan su tope:
 64 bytes cada clave (`public key must be 64 lowercase hex characters`) y `sha256Hex` (`sha256 must
-be 64 lowercase hex characters`), 16 bytes `kind` (`unknown list kind`), 4096 bytes `path` (`list
-path too long`) y 1 MiB `configJson` (`configJson larger than 1 MiB`) y `upstreamJson` (`upstreamJson larger than
-1 MiB`). Después se
+be 64 lowercase hex characters`), 16 bytes `kind` (`unknown list kind`), 4096 bytes `path` y `hashesPath` (`list
+path too long`) y cada elemento de `paths` (`path too long`), y 1 MiB `configJson` (`configJson larger than 1 MiB`), `upstreamJson` (`upstreamJson larger than
+1 MiB`) y `trackersJson` (`trackersJson larger than 1 MiB`). Cada elemento de un array de objetos
+(`publicKeysHex`, `paths`, `hashes`) se comprueba con `IsInstanceOf` (`java/lang/String` o `[B`)
+antes de usarlo: un elemento de otro tipo da `wrong element type: <nombre>`. Después se
 decodifican con pérdida (MUTF-8 mal formado pasa a U+FFFD) y la validación las rechaza si no
 encajan.
 
@@ -660,11 +667,67 @@ el filtro (`ads|trackers|phishing|malware`: KFL2 con `load_engine`) o como conju
 (`hashes`) y lo descarta. Errores: `unknown list kind`, `list path must be absolute`, `cannot read
 list …`, `list … is larger than 67108864 bytes`, `invalid list …`.
 
+`nativeCheckListFileAt(sha256Hex, size, path)` hace la misma comprobación que
+`nativeCheckListFile`, con el mismo orden y los mismos mensajes, pero el código nativo lee el
+fichero **desde su ruta** en trozos de 64 KiB: la lista nunca pasa por el montón de Java (pendiente
+M7 del Plan 4). Antes de abrir nada comprueba `sha256Hex`, `size` (`negative size`, `list file
+larger than 64 MiB`) y la ruta (absoluta y como mucho 4096 bytes: `list path must be absolute`,
+`list path too long`). El fichero tiene que ser un fichero regular (se mira en la ruta antes de
+abrirlo, para no bloquearse con una FIFO, y otra vez en el descriptor abierto); si no lo es o no
+se puede abrir, `cannot read list …`, y si falla una lectura, `read error: …`. Se leen como mucho
+`size + 1` bytes.
+
+### Análisis de apps
+
+`nativeScanOpen(trackersJson, hashesPath)` abre un **contexto de análisis**: valida `trackersJson`
+(el asset `trackers.json`, como mucho 1 MiB; ver «trackers.json») y, si `hashesPath` no es `null`,
+carga la lista KHS1 de esa ruta (absoluta, como mucho 64 MiB). Devuelve su identificador. Como
+mucho hay **4 contextos abiertos** a la vez. Errores, por este orden: `trackersJson larger than 1
+MiB`; `too many scan contexts`; `invalid trackers: <detalle>` (el texto de `TrackerDbError`, p. ej.
+`invalid trackers: unexpected license "MIT"`, recortado a 200 caracteres); y los de la lista
+(`list path too long`, `list path must be absolute`, `cannot read list …`, `list … is larger than
+67108864 bytes`, `invalid list …`).
+
+`nativeScanApp(scan, paths, fullAnalysis)` analiza los archivos de una app (APK base y splits) con
+`scan_app_files` y los `AppLimits` por defecto (ver «Análisis de una app instalada»). El código
+nativo **lee cada archivo desde su ruta**: ningún byte de los APK pasa por Java. `fullAnalysis =
+false` llega como `detect_trackers = false`: solo se calculan los hashes, no se abre ningún ZIP ni
+se lee ningún DEX, y `trackers` y `tracker_issues` salen vacíos. Puede tardar hasta los 90 s del
+plazo más el hash del último archivo: siempre fuera del hilo principal. Resultado, compacto:
+
+```json
+{"hashes":true,"files":[{"sha256":"<64 hex>","size":1234,"known":false,"issue":null},
+ {"sha256":null,"size":0,"known":false,"issue":"unreadable"}],"trackers":["fake"],"tracker_issues":["unreadable"]}
+```
+
+- `hashes`: si el contexto tiene lista `hashes` (sin ella, `known` es siempre `false` y la app no
+  puede decir «sin malware conocido»).
+- `files`: uno por ruta, en el orden de `paths`; `sha256` en hexadecimal en minúsculas, o `null`
+  exactamente cuando hay `issue`; `size`, los bytes hasheados (`0` sin hash).
+- `trackers`, `tracker_issues`: los de `AppScan`, con los códigos estables de `ScanIssue::code`.
+
+Errores, por este orden (un archivo que no se puede leer **no** es un error: sale en `files`):
+`need 1 to 64 paths`; para cada ruta, `path too long` (más de 4096 bytes) o `path must be
+absolute`; `unknown scan handle`. La capa JNI comprueba el número de rutas antes de leer ningún
+elemento y mide cada cadena antes de copiarla.
+
+`nativeMatchHashes(scan, hashes)` vuelve a comparar hashes guardados (32 bytes cada uno, como
+mucho 200 000) con la lista `hashes` del contexto, sin releer ningún APK, y devuelve un
+`BooleanArray` en el mismo orden. Errores, por este orden: `too many hashes`, `hash must be 32
+bytes` (comprobado con la longitud de cada array antes de copiarlo), `unknown scan handle`, `scan
+has no hash list`.
+
+`nativeScanClose(scan)` cierra el contexto. **Identificadores**: como los del filtro, empiezan en 1
+y no se reutilizan; un id nunca repartido da `unknown scan handle` en los cuatro métodos, y uno ya
+cerrado también en `nativeScanApp` y `nativeMatchHashes`, mientras que `nativeScanClose` sobre él no
+hace nada. El registro guarda un `Arc` de cada contexto y cada llamada lo clona bajo el cerrojo y
+trabaja **fuera** de él: un análisis largo no bloquea las demás llamadas, y cerrar un contexto
+mientras se analiza solo lo libera cuando ese análisis termina.
+
 ### Errores
 
 Cualquier fallo (firma o JSON inválidos, límites, argumento `null` (mensaje `null argument:
-<nombre>`, p. ej. `null argument: sig`; un elemento `null` de `publicKeysHex` da `null argument:
-publicKeysHex`), error de JNI) y
+<nombre>`, p. ej. `null argument: sig`; un elemento `null` de `publicKeysHex`, `paths` o `hashes` da `null argument: <nombre>`), error de JNI) y
 cualquier pánico de Rust lanzan `io.github.egt17baa.egtkorin.core.KorinException(message)`, con
 constructor `(String)`. Lo hace la política de errores propia de `korin-jni`
 (`ThrowKorinAndDefault`): si no puede lanzar `KorinException`, lanza `RuntimeException` con el
