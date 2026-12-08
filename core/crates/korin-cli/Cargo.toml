@@ -14,4 +14,4 @@ path = "src/main.rs"
 [dependencies]
 korin-core = { path = "../korin-core" }
 hex = "0.4"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
