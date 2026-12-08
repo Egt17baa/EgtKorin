@@ -54,6 +54,12 @@ object E2e {
     /** One of [BLOCKED_NAMES], by [index] (any value). */
     fun blockedName(index: Int): String = BLOCKED_NAMES[Math.floorMod(index, BLOCKED_NAMES.size)]
 
+    /**
+     * Instrumentation argument CI passes (`true`) to the run made after `pm revoke … ACCESS_LOCAL_NETWORK`
+     * (final review I5); the tests that need the permission revoked are skipped without it.
+     */
+    const val LOCAL_NETWORK_REVOKED_ARGUMENT = "e2eLocalNetworkRevoked"
+
     private const val PROBE_TIMEOUT_MS = 2_000
     private const val PROBE_ATTEMPTS = 5
     private const val PROBE_BUFFER = 4096
@@ -115,6 +121,45 @@ object E2e {
             instrumentation.uiAutomation.grantRuntimePermission(pkg, LOCAL_NETWORK)
         } catch (e: SecurityException) {
             log("cannot grant $LOCAL_NETWORK: $e")
+        }
+    }
+
+    /** True in the CI run made after `pm revoke` of the local network permission ([LOCAL_NETWORK_REVOKED_ARGUMENT]). */
+    fun localNetworkRevokedRun(): Boolean {
+        val value = InstrumentationRegistry.getArguments().getString(LOCAL_NETWORK_REVOKED_ARGUMENT)
+        return value == "true"
+    }
+
+    /** Android 17+ local network protection applies (`ACCESS_LOCAL_NETWORK` exists). */
+    fun hasLocalNetworkProtection(): Boolean = Build.VERSION.SDK_INT >= LOCAL_NETWORK_API
+
+    fun localNetworkGranted(): Boolean =
+        InstrumentationRegistry.getInstrumentation().targetContext.checkSelfPermission(LOCAL_NETWORK) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * One DNS query for [name] from this process (outside its own VPN) straight to [server]:53, as a line for
+     * the log: answered, refused at the send (EPERM: local network protection) or no answer. A measurement
+     * for the diagnosis, not a check.
+     */
+    fun probeDns(
+        server: InetAddress,
+        name: String,
+    ): String {
+        val query = DnsWire.query(name, id = 0x5252)
+        return try {
+            DatagramSocket().use { socket ->
+                socket.soTimeout = PROBE_TIMEOUT_MS
+                socket.send(DatagramPacket(query, query.size, server, DnsWire.DNS_PORT))
+                val buffer = ByteArray(PROBE_BUFFER)
+                val reply = DatagramPacket(buffer, buffer.size)
+                socket.receive(reply)
+                "answered (${reply.length} bytes)"
+            }
+        } catch (_: SocketTimeoutException) {
+            "no answer in $PROBE_TIMEOUT_MS ms"
+        } catch (e: IOException) {
+            "refused: $e"
         }
     }
 

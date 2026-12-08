@@ -536,24 +536,48 @@ jobs:
           adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
           # API 26 cannot clear its 'main' buffer ("failed to clear"): harmless, the dumps below are bounded.
           adb logcat -c || true
+          pkg=io.github.egt17baa.egtkorin
+          runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+          # Prints the run's output and its measurements; fails the job (with the app's logs) unless it passed.
+          check_run() {
+            printf '%s\n' "$2"
+            # Measurements of the end-to-end tests (attribution hit rate, soak counters, reply sizes).
+            adb logcat -d -s EgtKorinE2E:I || true
+            if ! grep -Eq '^OK \([1-9][0-9]* tests?\)' <<<"$2" \
+              || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$2"; then
+              echo "::error::$1 failed on the emulator"
+              # The stack traces are in the instrument output above; here the app's own warnings, crashes,
+              # the VPN and the default network as the system sees them and the stub's log.
+              echo "--- logcat (EgtKorin, AndroidRuntime, linker, DEBUG, Vpn)"
+              adb logcat -d -s EgtKorin AndroidRuntime linker DEBUG Vpn | tail -n 300 || true
+              echo "--- dumpsys connectivity (VPN and DNS lines)"
+              adb shell dumpsys connectivity | grep -iE 'vpn|dns' | head -n 60 || true
+              echo "--- e2e DNS stub log"
+              tail -n 50 "$RUNNER_TEMP/e2e-stub.log" || true
+              exit 1
+            fi
+          }
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
-          out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
-            io.github.egt17baa.egtkorin.test/androidx.test.runner.AndroidJUnitRunner 2>&1 || true)"
-          printf '%s\n' "$out"
-          # Measurements of the end-to-end tests (attribution hit rate, soak counters, reply sizes).
-          adb logcat -d -s EgtKorinE2E:I || true
-          if ! grep -Eq '^OK \([1-9][0-9]* tests?\)' <<<"$out" \
-            || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$out"; then
-            echo "::error::instrumented tests failed on the emulator"
-            # The stack traces are in the instrument output above; here the app's own warnings, crashes,
-            # the VPN as the system sees it and the stub's log.
-            echo "--- logcat (EgtKorin, AndroidRuntime, linker, DEBUG, Vpn)"
-            adb logcat -d -s EgtKorin AndroidRuntime linker DEBUG Vpn | tail -n 300 || true
-            echo "--- dumpsys connectivity (VPN lines)"
-            adb shell dumpsys connectivity | grep -i vpn | head -n 40 || true
-            echo "--- e2e DNS stub log"
-            tail -n 50 "$RUNNER_TEMP/e2e-stub.log" || true
-            exit 1
+          out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 "$runner" 2>&1 || true)"
+          check_run "instrumented tests" "$out"
+          # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
+          # prueba builds do not declare. Revoking kills the app's process, so it happens here, between two
+          # runs; the test itself fails if the permission is still granted.
+          sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+          if [[ "$sdk" =~ ^[0-9]+$ ]] && [ "$sdk" -ge 37 ]; then
+            adb shell pm revoke "$pkg" android.permission.ACCESS_LOCAL_NETWORK \
+              || echo "::warning::pm revoke of ACCESS_LOCAL_NETWORK failed (the test reports the permission state)"
+            adb shell dumpsys package "$pkg" | grep -A1 ACCESS_LOCAL_NETWORK | head -n 6 || true
+            adb logcat -c || true
+            out="$(timeout 300 adb shell am instrument -w -e e2eLocalNetworkRevoked true \
+              -e class "$pkg.filter.FilterEndToEndTest#operator_dns_works_without_local_network_permission" \
+              "$runner" 2>&1 || true)"
+            check_run "operator DNS without ACCESS_LOCAL_NETWORK (final review I5)" "$out"
+            # A test skipped by an assumption also reports OK: require the line it logs when it passed.
+            if ! adb logcat -d -s EgtKorinE2E:I | grep -q 'operator mode without ACCESS_LOCAL_NETWORK'; then
+              echo "::error::the operator DNS test (final review I5) was skipped instead of run"
+              exit 1
+            fi
           fi
           EOF
       - name: enable KVM

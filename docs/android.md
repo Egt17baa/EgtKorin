@@ -570,6 +570,17 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   en `src/debug/AndroidManifest.xml`, y las pruebas lo conceden (`grantRuntimePermission`) en la API 37+; la
   APK release y la de prueba no lo llevan (permisos fijados). Si el envío al stub falla, el mensaje incluye si
   el permiso está concedido, el estado del proceso y las líneas de `dumpsys netpolicy` de su UID.
+- «Operador» sin `ACCESS_LOCAL_NETWORK` (revisión final I5,
+  `FilterEndToEndTest.operator_dns_works_without_local_network_permission`): en los emuladores 37.x, tras la
+  ejecución principal, CI revoca el permiso (`pm revoke`; revocarlo mata el proceso de la app, por eso no lo
+  hace la prueba) y lanza solo esta prueba con `-e e2eLocalNetworkRevoked true`; en cualquier otra ejecución se
+  salta. Falla si el permiso sigue concedido o si el DNS de la red por defecto no es una dirección privada
+  (`10.0.2.3` en el emulador: sin eso no probaría nada). Con «Operador», exige que el filtro no haya caído en el
+  sustituto Quad9 y que un nombre permitido reciba una dirección real, no SERVFAIL. Registra además qué pasa con
+  un envío directo de la app a ese DNS (medida, no requisito). El script exige la línea que la prueba registra
+  al pasar (una prueba saltada también da `OK`). Si falla, el mensaje lleva el estado del permiso, `dumpsys
+  netpolicy`, el estado del filtro y las redes VPN, y el script vuelca el logcat y las líneas VPN/DNS de
+  `dumpsys connectivity`.
 
 **Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
 VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →

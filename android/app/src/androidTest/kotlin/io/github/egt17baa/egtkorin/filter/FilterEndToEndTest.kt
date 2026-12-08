@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.data.BlockEventEntity
+import io.github.egt17baa.egtkorin.settings.Upstream
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -24,6 +25,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.net.InetAddress
 
 /**
  * The real DNS filter end to end on the emulator (spec Plan 4 §6.8): the VPN service, the engine and the
@@ -184,6 +186,62 @@ class FilterEndToEndTest {
         }
     }
 
+    /**
+     * Final review I5: «Operador» on Android 17+ without `ACCESS_LOCAL_NETWORK`, as in the release and prueba
+     * builds (which do not declare it). The emulator network's DNS (10.0.2.3) is a private address: if local
+     * network protection refused the engine's packets to it, every allowed name would get SERVFAIL and the
+     * device would have no DNS while the filter is on. CI runs this alone, after `pm revoke` (revoking kills
+     * the app's process, so it cannot be done from here); every other run skips it.
+     */
+    @Test
+    fun operator_dns_works_without_local_network_permission() {
+        assumeTrue("CI's run after pm revoke only", E2e.localNetworkRevokedRun())
+        assumeTrue("local network protection is Android 17+", E2e.hasLocalNetworkProtection())
+        if (E2e.localNetworkGranted()) {
+            fail("ACCESS_LOCAL_NETWORK still granted after pm revoke\n${E2e.networkDiagnostics()}")
+        }
+        val dns = operatorDns()
+        val local = dns.filter { it.isSiteLocalAddress }
+        E2e.log("operator DNS of the default network: $dns")
+        if (local.isEmpty()) fail("no private DNS address on the default network ($dns): the test would prove nothing")
+        // How the platform treats this app's own socket to that address (measured, not required).
+        E2e.log("direct query from the app to ${local.first().hostAddress}:53: ${E2e.probeDns(local.first(), ALLOWED)}")
+        val before =
+            runBlocking {
+                graph.settings.stored
+                    .first()
+                    .upstream
+            }
+        runBlocking { graph.settings.update { it.copy(upstream = Upstream.OPERATOR) } }
+        try {
+            startFilter()
+            assertFalse("the operator DNS was replaced by Quad9", graph.filterStatus.operatorFallback.value)
+            var out = ""
+            var name = ""
+            var attempt = 0
+            E2e.waitUntil("a real answer through the operator's DNS", STATE_TIMEOUT_MS, pollMs = 500, diagnose = {
+                "last answer for $name:\n$out\n${E2e.networkDiagnostics()}\n${diagnostics()}"
+            }) {
+                // A different name each time: the system resolver would answer a repeat from its cache.
+                name = OPERATOR_NAMES[attempt++ % OPERATOR_NAMES.size]
+                out = resolve(name)
+                ANSWERED.containsMatchIn(out) && !SINKHOLE.containsMatchIn(out)
+            }
+            E2e.log("operator mode without ACCESS_LOCAL_NETWORK, $name: ${out.lineSequence().firstOrNull()}")
+            val state = graph.filterStatus.state.value
+            assertTrue("filter left Active: $state", state is FilterState.Active)
+        } finally {
+            runBlocking { graph.settings.update { it.copy(upstream = before) } }
+        }
+    }
+
+    /** DNS servers of the default network, read before the filter is on (the app is outside its VPN anyway). */
+    private fun operatorDns(): List<InetAddress> =
+        connectivity.activeNetwork
+            ?.let { connectivity.getLinkProperties(it) }
+            ?.dnsServers
+            .orEmpty()
+
     private fun restore(
         key: String,
         value: String,
@@ -287,6 +345,10 @@ class FilterEndToEndTest {
 
     private companion object {
         const val ALLOWED = "example.com"
+
+        /** Real names in no bundled list, for the «Operador» test (one per attempt). */
+        val OPERATOR_NAMES =
+            listOf("example.net", "example.org", "www.iana.org", "www.wikipedia.org", "www.example.com")
         const val START_TIMEOUT_MS = 60_000L
         const val STATE_TIMEOUT_MS = 30_000L
         const val EVENTS_TIMEOUT_MS = 20_000L
