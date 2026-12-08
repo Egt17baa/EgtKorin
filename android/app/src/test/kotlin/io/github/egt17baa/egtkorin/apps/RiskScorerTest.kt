@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import io.github.egt17baa.egtkorin.apps.RiskReason.ACCESSIBILITY_ACTIVE
+import io.github.egt17baa.egtkorin.apps.RiskReason.ACCESSIBILITY_DECLARED
+import io.github.egt17baa.egtkorin.apps.RiskReason.BACKGROUND_LOCATION
+import io.github.egt17baa.egtkorin.apps.RiskReason.CALLS
+import io.github.egt17baa.egtkorin.apps.RiskReason.CAMERA_OR_MIC
+import io.github.egt17baa.egtkorin.apps.RiskReason.CONTACTS
+import io.github.egt17baa.egtkorin.apps.RiskReason.DEVICE_ADMIN_ACTIVE
+import io.github.egt17baa.egtkorin.apps.RiskReason.DEVICE_ADMIN_DECLARED
+import io.github.egt17baa.egtkorin.apps.RiskReason.HIDDEN_FROM_LAUNCHER
+import io.github.egt17baa.egtkorin.apps.RiskReason.INSTALLS_APPS
+import io.github.egt17baa.egtkorin.apps.RiskReason.NOTIFICATION_ACCESS_ACTIVE
+import io.github.egt17baa.egtkorin.apps.RiskReason.NOTIFICATION_ACCESS_DECLARED
+import io.github.egt17baa.egtkorin.apps.RiskReason.OVERLAY
+import io.github.egt17baa.egtkorin.apps.RiskReason.PHONE_STATE
+import io.github.egt17baa.egtkorin.apps.RiskReason.SEES_ALL_APPS
+import io.github.egt17baa.egtkorin.apps.RiskReason.SMS
+import io.github.egt17baa.egtkorin.apps.RiskReason.UNKNOWN_SOURCE
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.ACCESS_BACKGROUND_LOCATION
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.ANSWER_PHONE_CALLS
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.CAMERA
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.QUERY_ALL_PACKAGES
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.READ_CALL_LOG
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.READ_CONTACTS
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.READ_PHONE_STATE
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.READ_SMS
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.RECORD_AUDIO
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.REQUEST_INSTALL_PACKAGES
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.SEND_SMS
+import io.github.egt17baa.egtkorin.apps.SensitivePermission.SYSTEM_ALERT_WINDOW
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RiskScorerTest {
+    private val sideloaded = InstallOrigin.UNKNOWN
+
+    private fun assertRule(
+        level: RiskLevel,
+        rule: String,
+        f: AppFacts,
+    ) {
+        val risk = RiskScorer.score(f)
+        assertEquals(level, risk.level)
+        assertEquals(rule, risk.rule)
+    }
+
+    @Test
+    fun h1_accessibility_overlay_sms_is_high() {
+        val f = facts(accessibilityEnabled = true, overlayAllowed = true, granted = setOf(SEND_SMS))
+
+        assertRule(RiskLevel.HIGH, "H1", f)
+    }
+
+    @Test
+    fun h2_device_admin_unknown_source_is_high() {
+        assertRule(RiskLevel.HIGH, "H2", facts(deviceAdminActive = true, origin = sideloaded))
+    }
+
+    @Test
+    fun h3_installs_hidden_unknown_source_is_high() {
+        val f = facts(requested = setOf(REQUEST_INSTALL_PACKAGES), hiddenFromLauncher = true, origin = sideloaded)
+
+        assertRule(RiskLevel.HIGH, "H3", f)
+    }
+
+    @Test
+    fun h4_accessibility_unknown_source_with_sms_or_notifications_is_high() {
+        val withSms = facts(accessibilityEnabled = true, origin = sideloaded, granted = setOf(READ_SMS))
+        val withNotifications =
+            facts(accessibilityEnabled = true, origin = sideloaded, notificationListenerEnabled = true)
+
+        assertRule(RiskLevel.HIGH, "H4", withSms)
+        assertRule(RiskLevel.HIGH, "H4", withNotifications)
+    }
+
+    @Test
+    fun m1_accessibility_unknown_source_is_medium() {
+        assertRule(RiskLevel.MEDIUM, "M1", facts(accessibilityEnabled = true, origin = sideloaded))
+    }
+
+    @Test
+    fun m2_notifications_and_sms_is_medium() {
+        assertRule(RiskLevel.MEDIUM, "M2", facts(notificationListenerEnabled = true, granted = setOf(READ_SMS)))
+    }
+
+    @Test
+    fun m3_overlay_unknown_source_is_medium() {
+        assertRule(RiskLevel.MEDIUM, "M3", facts(overlayAllowed = true, origin = sideloaded))
+    }
+
+    @Test
+    fun m4_device_admin_is_medium() {
+        assertRule(RiskLevel.MEDIUM, "M4", facts(deviceAdminActive = true))
+    }
+
+    @Test
+    fun m5_hidden_unknown_with_personal_data_is_medium() {
+        val personal =
+            listOf(SEND_SMS, ANSWER_PHONE_CALLS, READ_CONTACTS, ACCESS_BACKGROUND_LOCATION, CAMERA, RECORD_AUDIO)
+        for (permission in personal) {
+            val f = facts(hiddenFromLauncher = true, origin = sideloaded, granted = setOf(permission))
+            assertRule(RiskLevel.MEDIUM, "M5", f)
+        }
+        // Hidden and sideloaded alone, or with data that is not personal, is not enough.
+        assertEquals(RiskLevel.LOW, RiskScorer.score(facts(hiddenFromLauncher = true, origin = sideloaded)).level)
+        val phoneState = facts(hiddenFromLauncher = true, origin = sideloaded, granted = setOf(READ_PHONE_STATE))
+        assertEquals(RiskLevel.LOW, RiskScorer.score(phoneState).level)
+    }
+
+    @Test
+    fun no_rule_is_low_without_rule() {
+        val risk = RiskScorer.score(facts(granted = setOf(CAMERA, READ_CONTACTS)))
+
+        assertEquals(RiskLevel.LOW, risk.level)
+        assertNull(risk.rule)
+        assertEquals(listOf(CONTACTS, CAMERA_OR_MIC), risk.reasons)
+    }
+
+    @Test
+    fun the_first_matching_rule_decides() {
+        // Matches H1, H4, M1, M3 and M4: H1 wins.
+        val f =
+            facts(
+                accessibilityEnabled = true,
+                overlayAllowed = true,
+                granted = setOf(READ_SMS),
+                origin = sideloaded,
+                deviceAdminActive = true,
+            )
+
+        assertRule(RiskLevel.HIGH, "H1", f)
+    }
+
+    @Test
+    fun unknown_overlay_uses_requested() {
+        val unknownRequested = facts(overlayAllowed = null, requested = setOf(SYSTEM_ALERT_WINDOW), origin = sideloaded)
+        val unknownNotRequested = facts(overlayAllowed = null, origin = sideloaded)
+        val refused = facts(overlayAllowed = false, requested = setOf(SYSTEM_ALERT_WINDOW), origin = sideloaded)
+
+        assertRule(RiskLevel.MEDIUM, "M3", unknownRequested)
+        assertFalse(OVERLAY in RiskScorer.score(unknownNotRequested).reasons)
+        assertFalse(OVERLAY in RiskScorer.score(refused).reasons)
+        assertEquals(RiskLevel.LOW, RiskScorer.score(refused).level)
+    }
+
+    @Test
+    fun unknown_accessibility_counts_as_declared_only() {
+        val f =
+            facts(
+                accessibilityEnabled = null,
+                declaresAccessibilityService = true,
+                deviceAdminActive = null,
+                declaresDeviceAdmin = true,
+                notificationListenerEnabled = null,
+                declaresNotificationListener = true,
+                overlayAllowed = true,
+                granted = setOf(READ_SMS),
+                origin = sideloaded,
+            )
+
+        val risk = RiskScorer.score(f)
+
+        // Unknown is never "active": H1, H2, H4, M1, M2 and M4 cannot fire; overlay + sideloaded is M3.
+        assertEquals("M3", risk.rule)
+        assertEquals(RiskLevel.MEDIUM, risk.level)
+        val declared = listOf(ACCESSIBILITY_DECLARED, DEVICE_ADMIN_DECLARED, NOTIFICATION_ACCESS_DECLARED)
+        val active = listOf(ACCESSIBILITY_ACTIVE, DEVICE_ADMIN_ACTIVE, NOTIFICATION_ACCESS_ACTIVE)
+        assertTrue(risk.reasons.containsAll(declared))
+        assertFalse(risk.reasons.any { it in active })
+    }
+
+    @Test
+    fun declared_but_off_is_declared_and_active_is_not_also_declared() {
+        val off = RiskScorer.score(facts(accessibilityEnabled = false, declaresAccessibilityService = true))
+        val on = RiskScorer.score(facts(accessibilityEnabled = true))
+
+        assertEquals(listOf(ACCESSIBILITY_DECLARED), off.reasons)
+        assertEquals(listOf(ACCESSIBILITY_ACTIVE), on.reasons)
+    }
+
+    @Test
+    fun reasons_start_with_the_rule() {
+        val f =
+            facts(
+                origin = sideloaded,
+                deviceAdminActive = true,
+                hiddenFromLauncher = true,
+                granted = setOf(READ_CONTACTS, READ_CALL_LOG, READ_PHONE_STATE),
+                requested = setOf(QUERY_ALL_PACKAGES, REQUEST_INSTALL_PACKAGES),
+                declaresAccessibilityService = true,
+            )
+
+        val risk = RiskScorer.score(f)
+
+        // H2 (admin + sideloaded) first, though UNKNOWN_SOURCE comes late in the enum; then the rest in enum order.
+        assertEquals("H2", risk.rule)
+        assertEquals(
+            listOf(
+                DEVICE_ADMIN_ACTIVE,
+                UNKNOWN_SOURCE,
+                INSTALLS_APPS,
+                HIDDEN_FROM_LAUNCHER,
+                CALLS,
+                CONTACTS,
+                PHONE_STATE,
+                SEES_ALL_APPS,
+                ACCESSIBILITY_DECLARED,
+            ),
+            risk.reasons,
+        )
+    }
+
+    @Test
+    fun alternative_signals_of_the_rule_come_with_it() {
+        val f =
+            facts(
+                accessibilityEnabled = true,
+                origin = sideloaded,
+                granted = setOf(READ_SMS, ACCESS_BACKGROUND_LOCATION),
+                notificationListenerEnabled = true,
+            )
+
+        val risk = RiskScorer.score(f)
+
+        assertEquals("H4", risk.rule)
+        assertEquals(
+            listOf(ACCESSIBILITY_ACTIVE, UNKNOWN_SOURCE, NOTIFICATION_ACCESS_ACTIVE, SMS, BACKGROUND_LOCATION),
+            risk.reasons,
+        )
+    }
+
+    @Test
+    fun unreadable_origin_is_not_unknown_source() {
+        val unreadable = InstallOrigin.UNREADABLE
+        val profiles =
+            listOf(
+                facts(deviceAdminActive = true, origin = unreadable, installer = null),
+                facts(accessibilityEnabled = true, origin = unreadable, installer = null, granted = setOf(READ_SMS)),
+                facts(
+                    requested = setOf(REQUEST_INSTALL_PACKAGES),
+                    hiddenFromLauncher = true,
+                    origin = unreadable,
+                    installer = null,
+                ),
+                facts(overlayAllowed = true, origin = unreadable, installer = null),
+            )
+
+        for (f in profiles) {
+            val risk = RiskScorer.score(f)
+            assertFalse(UNKNOWN_SOURCE in risk.reasons)
+            assertFalse(risk.level == RiskLevel.HIGH)
+        }
+        assertEquals("M4", RiskScorer.score(profiles[0]).rule)
+        assertEquals(RiskLevel.LOW, RiskScorer.score(profiles[3]).level)
+    }
+
+    @Test
+    fun permissions_count_only_when_granted_and_install_or_query_when_requested() {
+        val requestedOnly =
+            facts(requested = setOf(READ_SMS, CAMERA, READ_CONTACTS, REQUEST_INSTALL_PACKAGES, QUERY_ALL_PACKAGES))
+
+        assertEquals(listOf(INSTALLS_APPS, SEES_ALL_APPS), RiskScorer.score(requestedOnly).reasons)
+    }
+
+    @Test
+    fun hidden_unknown_is_not_hidden() {
+        val f = facts(hiddenFromLauncher = null, origin = sideloaded, requested = setOf(REQUEST_INSTALL_PACKAGES))
+
+        val risk = RiskScorer.score(f)
+
+        assertEquals(RiskLevel.LOW, risk.level)
+        assertFalse(HIDDEN_FROM_LAUNCHER in risk.reasons)
+    }
+}

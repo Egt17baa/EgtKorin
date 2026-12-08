@@ -688,7 +688,10 @@ cubren las pruebas JVM de `FilterRunner`.
   - Origen: `getInstallSourceInfo(pkg).installingPackageName` (API 30+) o `getInstallerPackageName`, comparado con
     `KnownStores`. **Una app del sistema tiene siempre origen «tienda conocida»** (es del fabricante), así no se
     puntúan como «fuera de tienda» las apps de fábrica cuando hay root o «Analizar también las apps del sistema».
-    Si no se pudo leer el instalador, el origen queda como desconocido, igual que sin instalador.
+    Si no se pudo leer el instalador (la lectura lanzó una excepción), el origen es `UNREADABLE` («ilegible»), distinto
+    de `UNKNOWN` (se leyó bien y no hay instalador o no es una tienda conocida): el puntuador no acusa de «fuera de
+    tienda» sin saberlo, así que `UNREADABLE` no puntúa. Una app del sistema sigue siendo «tienda conocida» aunque
+    falle esa lectura.
   - Oculta del lanzador: sin actividad `MAIN`/`LAUNCHER` y no del sistema (una app del sistema da `false`).
   - `SigningDigest`: identificador del firmante para «Confío en esta app», no una comprobación de certificados.
     API 28+: SHA-256 (hex en minúsculas) del certificado **más antiguo** de `signingCertificateHistory`, que sobrevive
@@ -714,6 +717,18 @@ cubren las pruebas JVM de `FilterRunner`.
   | Huawei AppGallery | `com.huawei.appmarket` | **secundaria** | fuentes secundarias coincidentes (APKMirror, respuestas de Stack Overflow con `setPackage`); la referencia de Quick App de developer.huawei.com que lo usa aparece en buscadores pero respondió 503 |
   | Xiaomi GetApps | `com.xiaomi.mipicks` | **secundaria** | fuentes secundarias coincidentes (aviso técnico de NCC Group, CVE-2024-4406, «GetApps … (com.xiaomi.mipicks)»; bayton sysapps); dev.mi.com y el libro blanco de privacidad de Xiaomi no dan el paquete |
   | Xiaomi GetApps (nombre antiguo) | `com.xiaomi.market` | **secundaria** | APKMirror («GetApps», paquete `com.xiaomi.market`); sin fuente de Xiaomi |
+- **Puntuación de riesgo (`RiskScorer`)** (spec Plan 5a §5): función pura sobre `AppFacts`; no ve los rastreadores
+  (no puntúan) ni las señales de root. Cada señal es un `RiskReason` con su texto `apps_reason_<nombre>` (es y en), que
+  explica qué permite, sin acusar. `*_ACTIVE` solo si Android dice que está activa; si la app la declara y está
+  apagada o no se sabe, `*_DECLARED`. Superposición: concedida, o desconocida y pedida. SMS, llamadas, contactos,
+  ubicación en segundo plano, cámara o micrófono y estado del teléfono: concedidos; instalar apps y ver todas las apps:
+  pedidos. Fuera de tienda: solo `origin == UNKNOWN`. Oculta: solo `true`. Decide la primera regla que se cumple
+  (H1–H4 alto, M1–M5 medio; tabla en el plan, tarea 8); ninguna ⇒ bajo, sin regla. Los motivos van con los de la
+  regla primero y luego en el orden del enum. `CalibrationCases` fija perfiles de teclado, gestor de contraseñas,
+  lanzador, banca, cliente de F-Droid, MDM y apps de fábrica (ninguno sale alto), y de troyano bancario y stalkerware
+  (alto). `AppStringsTest` lee los `strings.xml` con el parser XML del JDK y comprueba que ningún `apps_*` dice
+  «virus», «maliciosa», «limpia» ni «segura» (palabras completas: «Seguridad» y «Antivirus» sí valen) y que todos
+  existen en los dos idiomas.
 
 ## Publicar
 

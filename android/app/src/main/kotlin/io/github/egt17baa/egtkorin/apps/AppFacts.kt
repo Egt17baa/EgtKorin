@@ -31,8 +31,12 @@ enum class SensitivePermission {
     }
 }
 
-/** Where an app came from: a known store (or the device maker, for system apps), or anything else. */
-enum class InstallOrigin { KNOWN_STORE, UNKNOWN }
+/**
+ * Where an app came from: a known store (or the device maker, for system apps), anything else ([UNKNOWN]: no
+ * installer, a browser, a file manager, adb...), or [UNREADABLE] when Android would not say who installed it. Only
+ * [UNKNOWN] counts as "installed outside a known store": a failed read accuses nobody.
+ */
+enum class InstallOrigin { KNOWN_STORE, UNKNOWN, UNREADABLE }
 
 /** What says whether an app changed since its last scan. [apkPaths]: the base APK first, then the splits. */
 data class AppSummary(

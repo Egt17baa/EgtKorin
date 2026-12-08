@@ -30,8 +30,8 @@ interface InstalledApps {
 
     /**
      * The facts of [packageName], or null when it is no longer installed. Each secondary read is contained (a
-     * failure leaves that fact null); any other failure to read the package itself propagates (Task 10 stores
-     * it as `PACKAGE_UNREADABLE`).
+     * failure leaves that fact null, or the origin [InstallOrigin.UNREADABLE]); any other failure to read the package
+     * itself propagates (Task 10 stores it as `PACKAGE_UNREADABLE`).
      */
     fun facts(
         packageName: String,
@@ -146,7 +146,8 @@ class AndroidInstalledApps internal constructor(
         }
         val services = info.services.orEmpty().map { it.permission }
         val receivers = info.receivers.orEmpty().map { it.permission }
-        val installer = read("installer") { pm.installerOf(name) }
+        // Boxed so that a failed read (null) differs from a read that found no installer (Box(null)).
+        val installer = read("installer") { Box(pm.installerOf(name)) }
         return AppFacts(
             summary = summary,
             label = read("label") { appInfo.loadLabel(pm).toString() } ?: name,
@@ -161,8 +162,13 @@ class AndroidInstalledApps internal constructor(
             notificationListenerEnabled = caps.notificationListeners?.contains(name),
             overlayAllowed = overlayAllowed(appInfo.uid, name, requested, granted),
             // A system app is the device maker's: it never counts as "outside a store".
-            origin = if (summary.system) InstallOrigin.KNOWN_STORE else KnownStores.originOf(installer),
-            installerPackage = installer,
+            origin =
+                when {
+                    summary.system -> InstallOrigin.KNOWN_STORE
+                    installer == null -> InstallOrigin.UNREADABLE
+                    else -> KnownStores.originOf(installer.value)
+                },
+            installerPackage = installer?.value,
             hiddenFromLauncher =
                 if (summary.system) false else read("launcher activities") { !pm.hasLauncherActivity(name) },
             signingDigest = read("signing digest") { SigningDigest.of(info) },
@@ -211,6 +217,10 @@ private fun summaryOf(
         system = appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
     )
 }
+
+private class Box<T>(
+    val value: T,
+)
 
 private fun AccessibilityServiceInfo.packageNameOrNull(): String? =
     resolveInfo?.serviceInfo?.packageName ?: ComponentName.unflattenFromString(id.orEmpty())?.packageName

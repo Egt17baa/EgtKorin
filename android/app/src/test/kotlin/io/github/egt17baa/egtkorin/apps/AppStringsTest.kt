@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
+/** Spec Plan 5a §4: the `apps_*` texts never accuse an app, and every one exists in English and Spanish. */
+class AppStringsTest {
+    private val languages = listOf("values", "values-es")
+
+    /** Whole words only: «Seguridad» and «Antivirus» are allowed. */
+    private val forbidden =
+        Regex(
+            """\b(virus|malicios[ao]s?|malicious|limpi[ao]s?|clean|segur[ao]s?|safe)\b""",
+            setOf(RegexOption.IGNORE_CASE),
+        )
+
+    /** The `apps_*` strings of one `res/values*` directory, by name. */
+    private fun appsStrings(dir: String): Map<String, String> {
+        // Gradle runs unit tests in the module directory (android/app).
+        val file = File("src/main/res/$dir/strings.xml")
+        assertTrue("missing ${file.absolutePath}", file.isFile)
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        val root = factory.newDocumentBuilder().parse(file).documentElement
+        val strings = root.getElementsByTagName("string")
+        return (0 until strings.length)
+            .map { strings.item(it) as Element }
+            .filter { it.getAttribute("name").startsWith("apps_") }
+            .associate { it.getAttribute("name") to it.textContent }
+    }
+
+    @Test
+    fun strings_never_say_virus_or_malicious() {
+        for (dir in languages) {
+            for ((name, text) in appsStrings(dir)) {
+                val found = forbidden.find(text)
+                assertTrue("$dir/$name says «${found?.value}»: $text", found == null)
+            }
+        }
+    }
+
+    @Test
+    fun forbidden_words_match_whole_words_only() {
+        val allowed = listOf("Ajustes de seguridad", "Antivirus de apps", "Security settings", "unsafety", "cleaner")
+        val refused = listOf("Esta app es segura", "app maliciosa", "Clean", "not safe", "un virus", "limpios")
+
+        allowed.forEach { assertTrue(it, forbidden.find(it) == null) }
+        refused.forEach { assertTrue(it, forbidden.find(it) != null) }
+    }
+
+    @Test
+    fun every_apps_string_has_both_languages() {
+        val english = appsStrings("values")
+        val spanish = appsStrings("values-es")
+
+        assertTrue("no apps_* strings", english.isNotEmpty())
+        assertEquals(english.keys.sorted(), spanish.keys.sorted())
+        val all = english + spanish.mapKeys { "es:${it.key}" }
+        all.forEach { (name, text) -> assertTrue("$name is blank", text.isNotBlank()) }
+    }
+
+    @Test
+    fun every_reason_and_level_has_a_text() {
+        val english = appsStrings("values")
+        val expected =
+            RiskReason.entries.map { "apps_reason_${it.name.lowercase()}" } +
+                RiskLevel.entries.map { "apps_risk_${it.name.lowercase()}" }
+
+        expected.forEach { assertTrue("missing $it", it in english) }
+    }
+}

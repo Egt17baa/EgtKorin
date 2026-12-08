@@ -132,4 +132,26 @@
     <string name="update_failed_too_large">A list is too large; the previous lists are kept</string>
     <string name="update_failed_storage">The lists could not be saved on the phone</string>
     <string name="settings_failed">The settings could not be read or saved.</string>
+
+    <!-- App risk (Plan 5a): levels and reasons. They explain what a permission allows; they never accuse the app. -->
+    <string name="apps_risk_high">High risk</string>
+    <string name="apps_risk_medium">Medium risk</string>
+    <string name="apps_risk_low">Low risk</string>
+    <string name="apps_reason_accessibility_active">Can read what is on the screen and tap for you (accessibility)</string>
+    <string name="apps_reason_device_admin_active">Is a device admin app: it can lock or erase the phone, and its admin rights must be removed before it can be uninstalled</string>
+    <string name="apps_reason_notification_access_active">Can read your notifications, including the codes that arrive in them</string>
+    <string name="apps_reason_overlay">Can appear on top of other apps</string>
+    <string name="apps_reason_sms">Can read, receive or send SMS messages</string>
+    <string name="apps_reason_installs_apps">Can ask to install other apps</string>
+    <string name="apps_reason_hidden_from_launcher">Has no icon in the app list</string>
+    <string name="apps_reason_unknown_source">Was installed outside a known store</string>
+    <string name="apps_reason_calls">Can see or manage your calls</string>
+    <string name="apps_reason_contacts">Can read your contacts</string>
+    <string name="apps_reason_background_location">Can know where you are even when you are not using it</string>
+    <string name="apps_reason_camera_or_mic">Can use the camera or the microphone</string>
+    <string name="apps_reason_phone_state">Can read details of the phone and the line</string>
+    <string name="apps_reason_sees_all_apps">Can see which apps you have installed</string>
+    <string name="apps_reason_accessibility_declared">Asks for accessibility (reading the screen and tapping for you), without having it on right now</string>
+    <string name="apps_reason_device_admin_declared">Asks to be a device admin app, without being one right now</string>
+    <string name="apps_reason_notification_access_declared">Asks for access to your notifications, without having it on right now</string>
 </resources>

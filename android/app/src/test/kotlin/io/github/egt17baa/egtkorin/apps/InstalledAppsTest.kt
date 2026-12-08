@@ -283,6 +283,7 @@ class InstalledAppsTest {
         install("com.example.sideloaded")
         pm.setInstallSourceInfo("com.example.sideloaded", "com.android.chrome", "com.google.android.packageinstaller")
         install("com.example.adb")
+        pm.setInstallSourceInfo("com.example.adb", null, null) // read fine: no installer recorded
 
         val sideloaded = checkNotNull(apps().facts("com.example.sideloaded", noCaps))
         val adb = checkNotNull(apps().facts("com.example.adb", noCaps))
@@ -291,6 +292,20 @@ class InstalledAppsTest {
         assertEquals("com.google.android.packageinstaller", sideloaded.installerPackage)
         assertEquals(InstallOrigin.UNKNOWN, adb.origin)
         assertNull(adb.installerPackage)
+    }
+
+    @Test
+    fun failed_installer_read_is_unreadable_origin() {
+        // Robolectric's getInstallSourceInfo throws NameNotFoundException when no install source was recorded.
+        install("com.example.noinstallsource")
+        install("com.example.sysnoinstallsource", flags = ApplicationInfo.FLAG_SYSTEM)
+
+        val facts = checkNotNull(apps().facts("com.example.noinstallsource", noCaps))
+        val system = checkNotNull(apps().facts("com.example.sysnoinstallsource", noCaps))
+
+        assertEquals(InstallOrigin.UNREADABLE, facts.origin)
+        assertNull(facts.installerPackage)
+        assertEquals(InstallOrigin.KNOWN_STORE, system.origin) // a factory app stays the device maker's
     }
 
     @Test

@@ -132,4 +132,26 @@
     <string name="update_failed_too_large">Una lista es demasiado grande; se conservan las anteriores</string>
     <string name="update_failed_storage">No se pudieron guardar las listas en el móvil</string>
     <string name="settings_failed">No se pudieron leer o guardar los ajustes.</string>
+
+    <!-- Riesgo de las apps (Plan 5a): niveles y motivos. Explican qué permite un permiso; nunca acusan a la app. -->
+    <string name="apps_risk_high">Riesgo alto</string>
+    <string name="apps_risk_medium">Riesgo medio</string>
+    <string name="apps_risk_low">Riesgo bajo</string>
+    <string name="apps_reason_accessibility_active">Puede leer lo que aparece en pantalla y pulsar por ti (accesibilidad)</string>
+    <string name="apps_reason_device_admin_active">Es administradora del dispositivo: puede bloquear o borrar el móvil, y hay que retirarla antes de desinstalarla</string>
+    <string name="apps_reason_notification_access_active">Puede leer tus notificaciones, también los códigos que llegan por ellas</string>
+    <string name="apps_reason_overlay">Puede mostrarse encima de otras apps</string>
+    <string name="apps_reason_sms">Puede leer, recibir o enviar SMS</string>
+    <string name="apps_reason_installs_apps">Puede pedir instalar otras apps</string>
+    <string name="apps_reason_hidden_from_launcher">No tiene icono en la lista de apps</string>
+    <string name="apps_reason_unknown_source">Se instaló fuera de una tienda conocida</string>
+    <string name="apps_reason_calls">Puede ver o gestionar tus llamadas</string>
+    <string name="apps_reason_contacts">Puede leer tus contactos</string>
+    <string name="apps_reason_background_location">Puede saber dónde estás aunque no la uses</string>
+    <string name="apps_reason_camera_or_mic">Puede usar la cámara o el micrófono</string>
+    <string name="apps_reason_phone_state">Puede leer datos del teléfono y de la línea</string>
+    <string name="apps_reason_sees_all_apps">Puede ver qué apps tienes instaladas</string>
+    <string name="apps_reason_accessibility_declared">Pide la accesibilidad (leer la pantalla y pulsar por ti), sin tenerla activa ahora</string>
+    <string name="apps_reason_device_admin_declared">Pide la administración del dispositivo, sin tenerla activa ahora</string>
+    <string name="apps_reason_notification_access_declared">Pide el acceso a tus notificaciones, sin tenerlo activo ahora</string>
 </resources>
