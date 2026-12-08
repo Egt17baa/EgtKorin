@@ -61,10 +61,39 @@ ID, qué es, motivo del aplazamiento, plan de destino.
   dominio» con el teclado bloqueado y la alerta se queda (se abre en la app). No hay pantalla de confirmación propia, y
   las acciones de pausa de esas versiones no piden desbloqueo (la versión privada de la notificación oculta las
   acciones en pantallas de bloqueo seguras). Valorar una pantalla de confirmación en el Plan 6.
-- **CRY-008**: un puntero corrupto de forma permanente (no ocurre con el renombrado atómico y `fsync`) deja las
-  actualizaciones en `STORAGE` hasta que el usuario borre los datos de la app; no se reinstala sola la instantánea para no
-  reabrir el suelo anti-retroceso.
+- **CRY-008**: ~~un puntero corrupto de forma permanente deja las actualizaciones en `STORAGE`~~. **Corregido en la
+  ronda final (I7)**: `recoverPointer` vuelve a verificar cada `gen-*` y reescribe el puntero a la más reciente que
+  verifica, sin bajar el suelo; si ninguna verifica, instantánea de la APK. Queda un límite: se intenta una vez por
+  proceso, así que un error de lectura pasajero durante esa recuperación espera al siguiente arranque de la app.
 - **CRY-012**: la comprobación del motor compara secciones con la compilación normal y la `heap-stats` dentro del mismo
   job `build`; `test-tuning` se vigila con `cargo tree` (la característica solo entra por la auto-dependencia de
   desarrollo, que no participa en `cargo ndk build -p korin-jni`). Los pasos nuevos de `release.yml` solo se
   ejercitan en una ejecución real del flujo (ensayo con push a rama).
+
+## Revisión final del Plan 4 (`docs/superpowers/handoff/sdd-plan-4/auditorias/final-review.md`)
+
+Corregidos en la ronda final: I1, I2, I3, I4, I5 (prueba en el emulador; la verifica CI), I7, M1, M2, M3, M4, M5, M6.
+Aplazados, con su motivo y destino:
+
+- **I6** — la APK R8 (release/prueba), la única que instalará el usuario, nunca se ejecuta en un dispositivo. Motivo:
+  necesita un job nuevo en `android.yml` que instale la APK prueba firmada con la clave efímera de rama, abra
+  `MainActivity`, conceda la VPN con `appops`, encienda el filtro y compruebe en logcat que no hay `FATAL EXCEPTION`
+  y que llega a `Active`; el controlador lo aplazó. **Plan 6, PUERTA OBLIGATORIA: antes de que el usuario instale
+  cualquier APK.**
+- **M7** — el actualizador carga cada lista entera en el montón de Java (`ListsUpdater`, hasta 64 MiB por copia). Motivo:
+  la solución es un `nativeCheckListFile` por ruta, que cambia la API JNI del motor. Plan 5.
+- **M8** — el motor sustituido se libera con el bloqueo del registro tomado (`korin-jni/src/api.rs`, `update`). Motivo:
+  latencia, no seguridad; va con M10 de la auditoría Rust. Plan 5.
+- **M9** — Room sin esquema exportado ni estrategia de migración (`data/AppDatabase.kt`). Motivo: sin efecto en la
+  versión 1; debe estar antes del primer cambio de esquema. Plan 6, junto a `exportSchema`.
+- **M10** — restos de la re-revisión 2 de la Tarea 11: la marca `revoked` descarta un arranque posterior de «VPN siempre
+  activa»; al modelo de `RestartRaceTest` le falta concurrencia real (la cola serie de I1 reduce lo que puede
+  intercalarse, pero el modelo sigue siendo de un hilo); el relanzamiento depende del desvinculado. Motivo: pulido, sin
+  riesgo de seguridad. Plan 5/6; la comprobación manual de «siempre activa» y del bloqueo sin VPN en un móvil va en el
+  Plan 6.
+- **M11** — cosméticos de las Tareas 9 y 10: caché de etiquetas sin invalidar al actualizarse una app (`EventPump`),
+  aviso de DNS privado estricto que se queda viejo sin red (`PrivateDnsMonitor`), `Unknown` en lugar de
+  `Fallback`/`Error` cuando solo fallan los ajustes, redacción «en este proceso». Motivo: pulido. Plan 5/6.
+- **Registro (7)** — ensayo de `release.yml` con push a una rama antes de la primera etiqueta `v*` (los pasos nuevos
+  solo se ejercitan en una ejecución real del flujo). Motivo: exige crear una rama y ejecutar el flujo de publicación,
+  fuera de esta ronda. Plan 6, antes de la primera `v*`.
