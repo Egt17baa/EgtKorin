@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `scan::app`: on-disk analysis of an installed app's APK files (base and
+//! splits). Every APK here is fabricated by the test.
+use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use korin_core::hashset::{HashSet256, Sha256, sha256_reader};
+use korin_core::scan::{AppLimits, AppScan, ScanIssue, TrackerDb, scan_app_files};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
+
+#[path = "support/dex.rs"]
+mod dex;
+use dex::build_dex;
+
+const FAKE: &str = "Lio/github/egt17baa/fake/Sdk;";
+const OTHER: &str = "Lio/github/egt17baa/other/Sdk;";
+const THIRD: &str = "Lio/github/egt17baa/third/Sdk;";
+
+fn trackers() -> TrackerDb {
+    TrackerDb::from_json(
+        r#"{"format":1,"license":"Apache-2.0","trackers":[
+            {"id":"fake","name":"Fake","category":"ads","prefixes":["Lio/github/egt17baa/fake/"]},
+            {"id":"other","name":"Other","category":"analytics","prefixes":["Lio/github/egt17baa/other/"]},
+            {"id":"third","name":"Third","category":"crash","prefixes":["Lio/github/egt17baa/third/"]}]}"#,
+    )
+    .unwrap()
+}
+
+fn sha(b: &[u8]) -> Sha256 {
+    sha256_reader(b).unwrap()
+}
+
+fn zip_with(files: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default().compression_method(method);
+    for (name, data) in files {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+    zip_with(files, CompressionMethod::Deflated)
+}
+
+/// A fresh directory for one test.
+fn dir() -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "app-scan-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn write(d: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let p = d.join(name);
+    std::fs::write(&p, bytes).unwrap();
+    p
+}
+
+fn scan(paths: &[&Path], hashes: Option<&HashSet256>, limits: &AppLimits) -> AppScan {
+    scan_app_files(paths, hashes, &trackers(), limits, true)
+}
+
+fn base_apk() -> Vec<u8> {
+    zip_of(&[
+        ("AndroidManifest.xml", b"manifest"),
+        ("classes.dex", &build_dex(&["Lcom/example/Main;"])),
+    ])
+}
+
+#[test]
+fn defaults_are_the_planned_limits() {
+    let l = AppLimits::default();
+    assert_eq!(l.max_file_bytes, 4 * 1024 * 1024 * 1024);
+    assert_eq!(l.max_dex_bytes, 64 * 1024 * 1024);
+    assert_eq!(l.max_total_dex_bytes, 512 * 1024 * 1024);
+    assert_eq!(l.max_entries, 65_535);
+    assert_eq!(l.max_ratio, korin_core::scan::Limits::default().max_ratio);
+    assert_eq!(l.max_duration, Duration::from_secs(90));
+}
+
+#[test]
+fn issue_codes_are_stable() {
+    let all = [
+        (ScanIssue::Unreadable, "unreadable"),
+        (ScanIssue::TooLarge, "too_large"),
+        (ScanIssue::NotZip, "not_zip"),
+        (ScanIssue::ZipLimit, "zip_limit"),
+        (ScanIssue::Ambiguous, "ambiguous"),
+        (ScanIssue::DexInvalid, "dex_invalid"),
+        (ScanIssue::DexTooLarge, "dex_too_large"),
+        (ScanIssue::Ratio, "ratio"),
+        (ScanIssue::TimeLimit, "time_limit"),
+    ];
+    for (issue, code) in all {
+        assert_eq!(issue.code(), code);
+    }
+}
+
+#[test]
+fn base_and_split_hashes_in_path_order() {
+    let d = dir();
+    let base = base_apk();
+    let split = zip_of(&[("res/a.xml", b"split")]);
+    let (pb, ps) = (write(&d, "base.apk", &base), write(&d, "split.apk", &split));
+    let r = scan(&[&ps, &pb], None, &AppLimits::default());
+    assert_eq!(r.files.len(), 2);
+    assert_eq!(r.files[0].sha256, Some(sha(&split)));
+    assert_eq!(r.files[0].size, split.len() as u64);
+    assert_eq!(r.files[1].sha256, Some(sha(&base)));
+    assert_eq!(r.files[1].size, base.len() as u64);
+    assert!(r.files.iter().all(|f| f.issue.is_none()));
+    assert!(r.tracker_issues.is_empty());
+    assert!(r.trackers.is_empty());
+}
+
+#[test]
+fn known_hash_in_split_marks_only_that_file() {
+    let d = dir();
+    let split = zip_of(&[("res/a.xml", b"bad split")]);
+    let (pb, ps) = (
+        write(&d, "base.apk", &base_apk()),
+        write(&d, "s.apk", &split),
+    );
+    let set = HashSet256::build([sha(&split)]);
+    let r = scan(&[&pb, &ps], Some(&set), &AppLimits::default());
+    assert!(!r.files[0].known);
+    assert!(r.files[1].known);
+}
+
+#[test]
+fn no_hash_set_never_marks_known() {
+    let d = dir();
+    let p = write(&d, "base.apk", &base_apk());
+    let r = scan(&[&p], None, &AppLimits::default());
+    assert!(r.files[0].sha256.is_some());
+    assert!(!r.files[0].known);
+}
+
+#[test]
+fn trackers_found_in_all_dex_of_base_and_splits() {
+    let d = dir();
+    let base = zip_of(&[
+        ("classes.dex", &build_dex(&["Lcom/example/Main;"])),
+        ("classes2.dex", &build_dex(&[FAKE])),
+        // Not first-level, and not a DEX name: never read.
+        ("assets/classes3.dex", &build_dex(&[OTHER])),
+        ("classes.dex.bak", &build_dex(&[OTHER])),
+    ]);
+    let split = zip_of(&[("classes.dex", &build_dex(&[THIRD, FAKE]))]);
+    let (pb, ps) = (write(&d, "base.apk", &base), write(&d, "split.apk", &split));
+    let r = scan(&[&pb, &ps], None, &AppLimits::default());
+    assert_eq!(r.trackers, vec!["fake".to_string(), "third".to_string()]);
+    assert!(r.tracker_issues.is_empty());
+}
+
+#[test]
+fn split_without_dex_is_not_an_issue() {
+    let d = dir();
+    let split = zip_of(&[("lib/arm64-v8a/libx.so", b"\x7fELF")]);
+    let p = write(&d, "split.apk", &split);
+    let r = scan(&[&p], None, &AppLimits::default());
+    assert!(r.tracker_issues.is_empty());
+    assert!(r.files[0].issue.is_none());
+}
+
+#[test]
+fn missing_file_is_unreadable_without_hash() {
+    let d = dir();
+    let pb = write(&d, "base.apk", &base_apk());
+    let missing = d.join("gone.apk");
+    let r = scan(&[&pb, &missing], None, &AppLimits::default());
+    assert!(r.files[0].sha256.is_some());
+    assert_eq!(r.files[1].sha256, None);
+    assert_eq!(r.files[1].issue, Some(ScanIssue::Unreadable));
+    assert!(!r.files[1].known);
+    // The missing file's DEX were not analysed either.
+    assert_eq!(r.tracker_issues, vec![ScanIssue::Unreadable]);
+}
+
+#[test]
+fn file_over_max_is_too_large_without_hash() {
+    let d = dir();
+    let small = write(&d, "small.apk", &[7u8; 1024]);
+    let big = write(&d, "big.apk", &[7u8; 1025]);
+    let limits = AppLimits {
+        max_file_bytes: 1024,
+        ..AppLimits::default()
+    };
+    let r = scan_app_files(&[&small, &big], None, &trackers(), &limits, false);
+    assert_eq!(r.files[0].sha256, Some(sha(&[7u8; 1024])));
+    assert_eq!(r.files[0].issue, None);
+    assert_eq!(r.files[1].sha256, None);
+    assert_eq!(r.files[1].issue, Some(ScanIssue::TooLarge));
+}
+
+#[test]
+fn dex_over_cap_is_partial_not_clean() {
+    let d = dir();
+    let mut names: Vec<String> = (0..200).map(|i| format!("Lcom/x/C{i};")).collect();
+    names.push(FAKE.into());
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let big_dex = build_dex(&refs);
+    let apk = zip_with(&[("classes.dex", &big_dex)], CompressionMethod::Stored);
+    let p = write(&d, "base.apk", &apk);
+    let limits = AppLimits {
+        max_dex_bytes: 1024,
+        ..AppLimits::default()
+    };
+    assert!(big_dex.len() > 1024);
+    let r = scan(&[&p], None, &limits);
+    assert_eq!(r.files[0].sha256, Some(sha(&apk)));
+    assert_eq!(r.files[0].issue, None);
+    assert_eq!(r.tracker_issues, vec![ScanIssue::DexTooLarge]);
+    assert!(r.trackers.is_empty());
+}
+
+#[test]
+fn total_dex_budget_is_partial() {
+    let d = dir();
+    let dex = build_dex(&[FAKE]);
+    let apk = zip_with(
+        &[("classes.dex", &dex), ("classes2.dex", &dex)],
+        CompressionMethod::Stored,
+    );
+    let p = write(&d, "base.apk", &apk);
+    let limits = AppLimits {
+        max_total_dex_bytes: dex.len() as u64 + 10,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&p], None, &limits);
+    assert_eq!(r.trackers, vec!["fake".to_string()]);
+    assert_eq!(r.tracker_issues, vec![ScanIssue::DexTooLarge]);
+}
+
+#[test]
+fn invalid_dex_is_partial_keeps_hash() {
+    let d = dir();
+    let apk = zip_of(&[
+        ("classes.dex", b"dex\n035\0 not really a dex".as_slice()),
+        ("classes2.dex", &build_dex(&[FAKE])),
+    ]);
+    let p = write(&d, "base.apk", &apk);
+    let r = scan(&[&p], None, &AppLimits::default());
+    assert_eq!(r.files[0].sha256, Some(sha(&apk)));
+    assert_eq!(r.tracker_issues, vec![ScanIssue::DexInvalid]);
+    // The valid DEX is still analysed.
+    assert_eq!(r.trackers, vec!["fake".to_string()]);
+}
+
+#[test]
+fn hash_only_mode_does_not_read_dex() {
+    let d = dir();
+    let apk = zip_with(
+        &[
+            ("classes.dex", b"corrupt".as_slice()),
+            ("classes2.dex", &vec![0u8; 4096]),
+            ("classes3.dex", &build_dex(&[FAKE])),
+        ],
+        CompressionMethod::Stored,
+    );
+    let p = write(&d, "base.apk", &apk);
+    let limits = AppLimits {
+        max_dex_bytes: 1024,
+        ..AppLimits::default()
+    };
+    let r = scan_app_files(&[&p], None, &trackers(), &limits, false);
+    assert_eq!(r.files[0].sha256, Some(sha(&apk)));
+    assert!(r.trackers.is_empty());
+    assert!(r.tracker_issues.is_empty());
+    // Not a ZIP at all: still nothing reported in hash-only mode.
+    let q = write(&d, "plain.bin", b"not a zip");
+    let r = scan_app_files(&[&q], None, &trackers(), &limits, false);
+    assert!(r.files[0].sha256.is_some());
+    assert!(r.tracker_issues.is_empty());
+}
+
+#[test]
+fn zip_bomb_dex_hits_ratio() {
+    let d = dir();
+    // 8 MiB of zeros deflate to a few KiB: far above a ratio of 100.
+    let apk = zip_of(&[("classes.dex", &vec![0u8; 8 * 1024 * 1024])]);
+    assert!(apk.len() < 64 * 1024);
+    let p = write(&d, "base.apk", &apk);
+    let r = scan(&[&p], None, &AppLimits::default());
+    assert_eq!(r.files[0].sha256, Some(sha(&apk)));
+    assert_eq!(r.tracker_issues, vec![ScanIssue::Ratio]);
+}
+
+/// `n` zeroed "records" followed by a classic end record declaring `n`
+/// entries in them: plausible for the pre-check, rejected by the ZIP parser.
+fn fake_directory(n: u16) -> Vec<u8> {
+    let cd_size = u32::from(n) * 46;
+    let mut b = vec![0u8; cd_size as usize];
+    b.extend_from_slice(b"PK\x05\x06");
+    b.extend_from_slice(&[0, 0, 0, 0]); // disk numbers
+    b.extend_from_slice(&n.to_le_bytes());
+    b.extend_from_slice(&n.to_le_bytes());
+    b.extend_from_slice(&cd_size.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes()); // directory offset
+    b.extend_from_slice(&0u16.to_le_bytes()); // comment length
+    b
+}
+
+#[test]
+fn declared_entries_over_cap_is_zip_limit_before_parsing() {
+    let d = dir();
+    let limits = AppLimits {
+        max_entries: 10,
+        ..AppLimits::default()
+    };
+    // The parser would reject this directory (NotZip); the pre-check runs first.
+    let over = write(&d, "over.apk", &fake_directory(11));
+    let r = scan(&[&over], None, &limits);
+    assert!(r.files[0].sha256.is_some());
+    assert_eq!(r.tracker_issues, vec![ScanIssue::ZipLimit]);
+    let at = write(&d, "at.apk", &fake_directory(10));
+    let r = scan(&[&at], None, &limits);
+    assert_eq!(r.tracker_issues, vec![ScanIssue::NotZip]);
+    // A real archive with more entries than the cap.
+    let files: Vec<(String, Vec<u8>)> = (0..11).map(|i| (format!("f{i}"), vec![1])).collect();
+    let refs: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let real = write(&d, "real.apk", &zip_of(&refs));
+    let r = scan(&[&real], None, &limits);
+    assert_eq!(r.tracker_issues, vec![ScanIssue::ZipLimit]);
+}
+
+#[test]
+fn duplicate_dex_name_is_ambiguous() {
+    let d = dir();
+    let apk = zip_with(
+        &[
+            ("classes.dex", &build_dex(&["Lcom/example/Main;"])),
+            ("classes.dey", &build_dex(&[FAKE])),
+        ],
+        CompressionMethod::Stored,
+    );
+    // Rename the second entry in its local header and its directory record.
+    let mut dup = apk.clone();
+    let pat = b"classes.dey";
+    let mut i = 0;
+    let mut renamed = 0;
+    while i + pat.len() <= dup.len() {
+        if &dup[i..i + pat.len()] == pat {
+            dup[i + pat.len() - 1] = b'x';
+            renamed += 1;
+        }
+        i += 1;
+    }
+    assert_eq!(renamed, 2);
+    let p = write(&d, "base.apk", &dup);
+    let r = scan(&[&p], None, &AppLimits::default());
+    assert_eq!(r.files[0].sha256, Some(sha(&dup)));
+    assert_eq!(r.tracker_issues, vec![ScanIssue::Ambiguous]);
+    assert!(r.trackers.is_empty());
+}
+
+#[test]
+fn not_a_zip_keeps_hash() {
+    let d = dir();
+    let p = write(&d, "base.apk", b"this is not a zip file at all");
+    let r = scan(&[&p], None, &AppLimits::default());
+    assert_eq!(
+        r.files[0].sha256,
+        Some(sha(b"this is not a zip file at all"))
+    );
+    assert_eq!(r.files[0].issue, None);
+    assert_eq!(r.tracker_issues, vec![ScanIssue::NotZip]);
+}
+
+#[test]
+fn deadline_stops_with_time_limit() {
+    let d = dir();
+    let (a, b) = (
+        write(&d, "a.apk", &base_apk()),
+        write(&d, "b.apk", &base_apk()),
+    );
+    let limits = AppLimits {
+        max_duration: Duration::ZERO,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&a, &b], None, &limits);
+    for f in &r.files {
+        assert_eq!(f.sha256, None);
+        assert_eq!(f.issue, Some(ScanIssue::TimeLimit));
+    }
+    assert_eq!(r.tracker_issues, vec![ScanIssue::TimeLimit]);
+}
+
+#[test]
+fn hostile_bytes_never_panic() {
+    let d = dir();
+    let apk = zip_of(&[("classes.dex", &build_dex(&[FAKE]))]);
+    let p = d.join("m.apk");
+    for i in (0..apk.len()).step_by(7) {
+        for v in [0u8, 0xFF] {
+            let mut m = apk.clone();
+            m[i] = v;
+            std::fs::write(&p, &m).unwrap();
+            let r = scan(&[&p], None, &AppLimits::default());
+            assert!(r.files[0].sha256.is_some());
+        }
+        std::fs::write(&p, &apk[..i]).unwrap();
+        let _ = scan(&[&p], None, &AppLimits::default());
+    }
+}

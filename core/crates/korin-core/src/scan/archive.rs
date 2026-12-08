@@ -7,7 +7,8 @@
 //! before it is allowed to widen the ratio cap.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::time::Instant;
 
 use crate::hashset::{Sha256, sha256_reader};
 
@@ -201,66 +202,132 @@ struct Eocd64 {
     cd_offset: u64,
 }
 
-/// Parses the ZIP64 end record at `at` if zip 9.9 would accept it for a
-/// locator at `locator` (the locator's own fields aside): its declared length
-/// ends exactly at the locator, it is single-disk, and the declared records
-/// fit between the directory offset and the record (zip rejects the record
-/// otherwise, before reading any directory).
-fn eocd64_at(bytes: &[u8], at: usize, locator: usize) -> Option<Eocd64> {
-    if bytes.get(at..at.checked_add(4)?)? != EOCD64_MAGIC {
+/// Parses the ZIP64 end record whose bytes start `rec` (absolute offset
+/// `at`) if zip 9.9 would accept it for a locator at `locator` (the
+/// locator's own fields aside): its declared length ends exactly at the
+/// locator, it is single-disk, and the declared records fit between the
+/// directory offset and the record (zip rejects the record otherwise, before
+/// reading any directory).
+fn eocd64_parse(rec: &[u8], at: u64, locator: u64) -> Option<Eocd64> {
+    if rec.get(..4)? != EOCD64_MAGIC {
         return None;
     }
-    bytes.get(at..at.checked_add(EOCD64_FIXED_LEN)?)?;
-    let record_size = le_u64(bytes, at + 4)?;
-    let end = record_size
-        .checked_add(EOCD64_OVERHEAD)?
-        .checked_add(at as u64)?;
-    if record_size < EOCD64_MIN_RECORD_SIZE || end != locator as u64 {
+    rec.get(..EOCD64_FIXED_LEN)?;
+    let record_size = le_u64(rec, 4)?;
+    let end = record_size.checked_add(EOCD64_OVERHEAD)?.checked_add(at)?;
+    if record_size < EOCD64_MIN_RECORD_SIZE || end != locator {
         return None;
     }
     let r = Eocd64 {
-        disk_with_cd: le_u32(bytes, at + 20)?,
-        total: le_u64(bytes, at + 32)?,
-        cd_size: le_u64(bytes, at + 40)?,
-        cd_offset: le_u64(bytes, at + 48)?,
+        disk_with_cd: le_u32(rec, 20)?,
+        total: le_u64(rec, 32)?,
+        cd_size: le_u64(rec, 40)?,
+        cd_offset: le_u64(rec, 48)?,
     };
-    let single_disk = le_u32(bytes, at + 16)? == 0 && le_u64(bytes, at + 24)? == r.total;
+    let single_disk = le_u32(rec, 16)? == 0 && le_u64(rec, 24)? == r.total;
     let room = r
         .total
         .saturating_mul(CDFH_MIN_LEN)
         .saturating_add(r.cd_offset);
-    (single_disk && room <= at as u64).then_some(r)
+    (single_disk && room <= at).then_some(r)
+}
+
+/// Why [`declared_entry_bound`] gave up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoundError {
+    /// The source could not be read or sought.
+    Io,
+    /// The deadline passed during the scan.
+    TimeLimit,
+}
+
+/// Chunk size of the full pass over the source.
+const SCAN_CHUNK: usize = 64 * 1024;
+
+/// Positioned reads over a `Read + Seek` source of known length.
+struct Src<'a, R: ?Sized> {
+    r: &'a mut R,
+    len: u64,
+    deadline: Option<Instant>,
+}
+
+impl<R: Read + Seek + ?Sized> Src<'_, R> {
+    fn fill(&mut self, at: u64, buf: &mut [u8]) -> Result<(), BoundError> {
+        self.r
+            .seek(SeekFrom::Start(at))
+            .map_err(|_| BoundError::Io)?;
+        self.r.read_exact(buf).map_err(|_| BoundError::Io)
+    }
+
+    /// The `N` bytes at `at`, or `None` when they are not all in the source.
+    fn array<const N: usize>(&mut self, at: u64) -> Result<Option<[u8; N]>, BoundError> {
+        if at.checked_add(N as u64).is_none_or(|end| end > self.len) {
+            return Ok(None);
+        }
+        let mut b = [0u8; N];
+        self.fill(at, &mut b)?;
+        Ok(Some(b))
+    }
+
+    fn check_deadline(&self) -> Result<(), BoundError> {
+        match self.deadline {
+            Some(d) if Instant::now() >= d => Err(BoundError::TimeLimit),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// For every locator position in `locators`, the largest entry count of any
-/// acceptable ZIP64 end record ending there. One pass over the buffer with
-/// O(1) lookups; at most one map entry per locator.
-fn eocd64_counts_by_locator(bytes: &[u8], locators: &HashSet<u64>) -> HashMap<u64, u64> {
+/// acceptable ZIP64 end record ending there. One pass over the source in
+/// chunks that overlap by a record's fixed part, so every record is parsed
+/// from the chunk that holds its signature; O(1) lookups and at most one map
+/// entry per locator. Each position is examined once.
+fn eocd64_counts_by_locator<R: Read + Seek + ?Sized>(
+    src: &mut Src<'_, R>,
+    locators: &HashSet<u64>,
+) -> Result<HashMap<u64, u64>, BoundError> {
     let mut counts = HashMap::new();
-    for (at, w) in bytes.windows(4).enumerate() {
-        probe();
-        if w != EOCD64_MAGIC {
-            continue;
+    let mut buf = vec![0u8; SCAN_CHUNK + EOCD64_FIXED_LEN - 1];
+    let mut pos = 0u64;
+    while pos < src.len {
+        src.check_deadline()?;
+        let n = usize::try_from((src.len - pos).min(buf.len() as u64)).unwrap_or(buf.len());
+        let chunk = &mut buf[..n];
+        src.fill(pos, chunk)?;
+        let step = n.min(SCAN_CHUNK);
+        for i in 0..step {
+            probe();
+            if chunk.get(i..i + 4) != Some(EOCD64_MAGIC) {
+                continue;
+            }
+            let at = pos + i as u64;
+            let Some(end) = le_u64(chunk, i + 4)
+                .and_then(|size| size.checked_add(EOCD64_OVERHEAD))
+                .and_then(|len| len.checked_add(at))
+                .filter(|end| locators.contains(end))
+            else {
+                continue;
+            };
+            if let Some(r) = eocd64_parse(&chunk[i..], at, end) {
+                let c = counts.entry(end).or_insert(0);
+                *c = r.total.max(*c);
+            }
         }
-        let Some(end) = le_u64(bytes, at + 4)
-            .and_then(|size| size.checked_add(EOCD64_OVERHEAD))
-            .and_then(|len| len.checked_add(at as u64))
-            .filter(|end| locators.contains(end))
-        else {
-            continue;
-        };
-        if let Some(r) = usize::try_from(end)
-            .ok()
-            .and_then(|loc| eocd64_at(bytes, at, loc))
-        {
-            let c = counts.entry(end).or_insert(0);
-            *c = r.total.max(*c);
-        }
+        pos += step as u64;
     }
-    counts
+    Ok(counts)
 }
 
-/// Upper bound on the central-directory records zip 9.9 parses for `bytes`.
+/// Upper bound on the central-directory records zip 9.9 parses for `bytes`
+/// (a nested archive in memory). `u64::MAX` if the bound cannot be computed,
+/// which cannot happen for an in-memory source without a deadline.
+fn nested_entry_bound(bytes: &[u8]) -> u64 {
+    declared_entry_bound(&mut Cursor::new(bytes), None).unwrap_or(u64::MAX)
+}
+
+/// Upper bound on the central-directory records zip 9.9 parses for the
+/// archive in `r`, computed before the crate parses anything, so a caller can
+/// refuse an archive whose directory alone would exceed its entry budget.
 ///
 /// Mirrors the crate's selection: classic end records are tried from the
 /// last one backwards, skipping those it rejects outright. The first record
@@ -268,79 +335,94 @@ fn eocd64_counts_by_locator(bytes: &[u8], locators: &HashSet<u64>) -> HashMap<u6
 /// final (the crate never falls back past such a record), so earlier
 /// candidates, including fake ones in stored data, are not consulted. Records
 /// it might use and then fall back from all count. Each count is clamped by
-/// the bytes that could hold its records (at least 46 each). Linear in
-/// `bytes.len()`. Returns 0 when there is no candidate (the crate then
-/// fails on its own).
-fn nested_entry_bound(bytes: &[u8]) -> u64 {
-    let len = bytes.len() as u64;
-    let start = bytes.len().saturating_sub(EOCD_WINDOW);
-    let tail = bytes.get(start..).unwrap_or_default();
-    let candidates: Vec<usize> = tail
+/// the bytes that could hold its records (at least 46 each). Reads the end
+/// window (about 66 KiB) and a few fixed-size records; only a ZIP64 locator
+/// whose record is not where it points costs one streaming pass over the
+/// source (as it does in the crate), checked against `deadline` between
+/// 64 KiB chunks. Returns 0 when there is no candidate (the crate then fails
+/// on its own).
+pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    deadline: Option<Instant>,
+) -> Result<u64, BoundError> {
+    let len = r.seek(SeekFrom::End(0)).map_err(|_| BoundError::Io)?;
+    let mut src = Src { r, len, deadline };
+    let start = len.saturating_sub(EOCD_WINDOW as u64);
+    // A candidate's locator lies up to 20 bytes before the window.
+    let base = start.saturating_sub(EOCD64_LOCATOR_LEN as u64);
+    let tail_len = usize::try_from(len - base).map_err(|_| BoundError::Io)?;
+    let mut tail = vec![0u8; tail_len];
+    src.fill(base, &mut tail)?;
+    // Offset in `tail` of an absolute position at or after `base`.
+    let rel = |abs: u64| usize::try_from(abs - base).unwrap_or(usize::MAX);
+    let candidates: Vec<u64> = tail[rel(start)..]
         .windows(4)
         .inspect(|_| probe())
         .enumerate()
         .filter(|(_, w)| *w == EOCD_MAGIC)
-        .map(|(i, _)| start + i)
+        .map(|(i, _)| start + i as u64)
         .collect();
-    let locator_of = |at: usize| -> Option<usize> {
-        let total = le_u16(bytes, at + 10)?;
-        let cd_size = le_u32(bytes, at + 12)?;
-        let cd_offset = le_u32(bytes, at + 16)?;
+    let locator_of = |at: u64| -> Option<u64> {
+        let total = le_u16(&tail, rel(at) + 10)?;
+        let cd_size = le_u32(&tail, rel(at) + 12)?;
+        let cd_offset = le_u32(&tail, rel(at) + 16)?;
         let maybe_zip64 = total == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF;
-        let loc = at.checked_sub(EOCD64_LOCATOR_LEN)?;
-        (maybe_zip64 && bytes.get(loc..loc + 4) == Some(EOCD64_LOCATOR_MAGIC)).then_some(loc)
+        let loc = at.checked_sub(EOCD64_LOCATOR_LEN as u64)?;
+        let magic = tail.get(rel(loc)..rel(loc).checked_add(4)?);
+        (maybe_zip64 && magic == Some(EOCD64_LOCATOR_MAGIC)).then_some(loc)
     };
     let mut by_locator: Option<HashMap<u64, u64>> = None;
     let mut max = 0u64;
     for &at in candidates.iter().rev() {
         probe();
-        let Some(comment_len) = le_u16(bytes, at + 20) else {
+        let Some(comment_len) = le_u16(&tail, rel(at) + 20) else {
             continue;
         };
-        if (at as u64) + EOCD_LEN as u64 + comment_len > len {
+        if at + EOCD_LEN as u64 + comment_len > len {
             continue;
         }
         if let Some(loc) = locator_of(at) {
             // ZIP64 path: the 16-bit counts of this record are never used.
+            let l = rel(loc);
             let (Some(disk_with_cd), Some(eocd64_offset), Some(disks)) = (
-                le_u32(bytes, loc + 4),
-                le_u64(bytes, loc + 8),
-                le_u32(bytes, loc + 16),
+                le_u32(&tail, l + 4),
+                le_u64(&tail, l + 8),
+                le_u32(&tail, l + 16),
             ) else {
                 continue;
             };
-            if eocd64_offset >= loc as u64 || disks > 1 {
+            if eocd64_offset >= loc || disks > 1 {
                 continue;
             }
             // The crate first tries the record where the locator points.
-            let guess = usize::try_from(eocd64_offset)
-                .ok()
-                .and_then(|p| eocd64_at(bytes, p, loc))
+            let guess = src
+                .array::<EOCD64_FIXED_LEN>(eocd64_offset)?
+                .and_then(|rec| eocd64_parse(&rec, eocd64_offset, loc))
                 .filter(|r| r.disk_with_cd == disk_with_cd);
             if let Some(r) = guess {
                 max = max.max(r.total);
                 if r.cd_offset.checked_add(r.cd_size) == Some(eocd64_offset) {
-                    return max;
+                    return Ok(max);
                 }
                 continue;
             }
             // Otherwise any acceptable record ending at the locator.
-            let counts = by_locator.get_or_insert_with(|| {
-                let locators = candidates
-                    .iter()
-                    .filter_map(|&a| locator_of(a))
-                    .map(|l| l as u64)
-                    .collect();
-                eocd64_counts_by_locator(bytes, &locators)
-            });
-            if let Some(&c) = counts.get(&(loc as u64)) {
+            let counts = match &by_locator {
+                Some(c) => c,
+                None => {
+                    let locators = candidates.iter().filter_map(|&a| locator_of(a)).collect();
+                    &*by_locator.insert(eocd64_counts_by_locator(&mut src, &locators)?)
+                }
+            };
+            if let Some(&c) = counts.get(&loc) {
                 max = max.max(c);
             }
             continue;
         }
-        let field = |off| le_u16(bytes, at + off).unwrap_or(u64::MAX);
+        let field = |off| le_u16(&tail, rel(at) + off).unwrap_or(u64::MAX);
         let (disk, cd_disk, on_disk, total) = (field(4), field(6), field(8), field(10));
-        let (Some(cd_size), Some(cd_offset)) = (le_u32(bytes, at + 12), le_u32(bytes, at + 16))
+        let (Some(cd_size), Some(cd_offset)) =
+            (le_u32(&tail, rel(at) + 12), le_u32(&tail, rel(at) + 16))
         else {
             continue;
         };
@@ -348,25 +430,26 @@ fn nested_entry_bound(bytes: &[u8]) -> u64 {
             continue;
         }
         if total == 0 {
-            if cd_offset > at as u64 {
+            if cd_offset > at {
                 continue;
             }
-            return max;
+            return Ok(max);
         }
-        if cd_offset >= at as u64 {
+        if cd_offset >= at {
             continue;
         }
         // Records are read from at or after `cd_offset`, each >= 46 bytes.
         max = max.max(total.min((len - cd_offset) / CDFH_MIN_LEN));
-        let abutting = (at as u64)
+        let abutting = at
             .checked_sub(cd_size)
-            .filter(|&s| s >= cd_offset && s + 4 <= at as u64)
-            .and_then(|s| usize::try_from(s).ok());
-        if abutting.is_some_and(|s| bytes.get(s..s + 4) == Some(CDFH_MAGIC)) {
-            return max;
+            .filter(|&s| s >= cd_offset && s + 4 <= at);
+        if let Some(s) = abutting
+            && src.array::<4>(s)?.as_ref().map(<[u8; 4]>::as_slice) == Some(CDFH_MAGIC)
+        {
+            return Ok(max);
         }
     }
-    max
+    Ok(max)
 }
 
 fn walk_level(
@@ -606,11 +689,11 @@ mod tests {
     fn eocd64_min_record_size_matches_zip() {
         for size in [40, 43, 44] {
             let r = eocd64_record(size);
-            let locator = usize::try_from(EOCD64_OVERHEAD + size).unwrap();
-            assert!(eocd64_at(&r, 0, locator).is_some(), "record_size {size}");
+            let locator = EOCD64_OVERHEAD + size;
+            assert!(eocd64_parse(&r, 0, locator).is_some(), "record_size {size}");
         }
         let r = eocd64_record(39);
-        assert!(eocd64_at(&r, 0, 51).is_none());
+        assert!(eocd64_parse(&r, 0, 51).is_none());
     }
 
     /// Wave D m3 (was a wall-clock assertion; I1 regression): a nested

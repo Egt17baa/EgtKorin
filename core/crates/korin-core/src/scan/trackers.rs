@@ -53,6 +53,10 @@ pub enum TrackerDbError {
 #[derive(Debug, Clone)]
 pub struct TrackerDb {
     sigs: Vec<TrackerSig>,
+    /// Every `(prefix, index into sigs)`, sorted by prefix bytes. A prefix
+    /// ends in `/`, so the prefixes of a name are its slices up to each `/`,
+    /// each found by binary search.
+    index: Vec<(String, usize)>,
 }
 
 fn validate(t: &TrackerSig) -> Result<(), TrackerDbError> {
@@ -104,22 +108,45 @@ impl TrackerDb {
                 return Err(TrackerDbError::DuplicateId(t.id.clone()));
             }
         }
-        Ok(TrackerDb { sigs: f.trackers })
+        let mut index: Vec<(String, usize)> = f
+            .trackers
+            .iter()
+            .enumerate()
+            .flat_map(|(i, t)| t.prefixes.iter().map(move |p| (p.clone(), i)))
+            .collect();
+        index.sort_unstable();
+        index.dedup();
+        Ok(TrackerDb {
+            sigs: f.trackers,
+            index,
+        })
     }
 
     /// Sorted, unique ids of trackers having a prefix of any type name.
+    ///
+    /// O(names x slashes per name x log prefixes): each `/` of a name ends
+    /// one candidate prefix, looked up in the sorted table.
     pub fn detect(&self, type_names: &[String]) -> Vec<String> {
+        let mut hit = vec![false; self.sigs.len()];
+        for name in type_names {
+            let n = name.as_bytes();
+            for (k, _) in n.iter().enumerate().filter(|&(_, &b)| b == b'/') {
+                let cand = &n[..=k];
+                let from = self.index.partition_point(|(p, _)| p.as_bytes() < cand);
+                for (_, i) in self.index[from..]
+                    .iter()
+                    .take_while(|(p, _)| p.as_bytes() == cand)
+                {
+                    hit[*i] = true;
+                }
+            }
+        }
         let mut ids: Vec<String> = self
             .sigs
             .iter()
-            .filter(|t| {
-                t.prefixes.iter().any(|p| {
-                    type_names
-                        .iter()
-                        .any(|n| n.as_bytes().starts_with(p.as_bytes()))
-                })
-            })
-            .map(|t| t.id.clone())
+            .zip(hit)
+            .filter(|&(_, h)| h)
+            .map(|(t, _)| t.id.clone())
             .collect();
         ids.sort();
         ids.dedup();

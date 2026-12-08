@@ -370,6 +370,80 @@ rastreadores. `TrackerDb::from_json` la rechaza entera si no cumple todas estas 
   sus prefijos. Como el prefijo acaba en `/`, `Lcom/adjust/sdk/` no coincide con
   `Lcom/adjust/sdkx/…`. `apk.trackers` lista los `id` detectados, ordenados y sin repetir.
 
+  La búsqueda usa una tabla de todos los prefijos ordenada por bytes: como cada prefijo acaba en
+  `/`, los prefijos posibles de un descriptor son sus trozos hasta cada `/`, y cada uno se busca por
+  búsqueda binaria. El resultado es el mismo que comparar cada prefijo con cada descriptor (lo
+  comprueba una prueba de propiedades), con coste O(descriptores × barras × log prefijos).
+
+## Análisis de una app instalada (`scan::app`)
+
+`korin_core::scan::scan_app_files(paths, hashes, trackers, limits, detect_trackers)` analiza los
+archivos de una app (el APK base y sus splits) **leyéndolos desde su ruta**, sin cargar ninguno
+entero en memoria. Devuelve un `AppScan`:
+
+- `files`: un `FileResult` por ruta, en el orden de `paths`: `sha256` (o ninguno), `size` (bytes
+  hasheados), `known` (el hash está en `hashes`; siempre `false` sin `hashes`) e `issue`.
+- `trackers`: los `id` de trackers.json encontrados en cualquier DEX de cualquier archivo, ordenados y
+  sin repetir.
+- `tracker_issues`: por qué la fase de rastreadores quedó incompleta, en el orden en que aparecen y
+  sin repetir. **Vacía significa que se analizaron todos los DEX de todos los archivos.**
+
+Dos fases, en este orden, para que la de rastreadores nunca cueste el hash de un archivo:
+
+1. **Hash.** Cada archivo se lee en trozos de 64 KiB y se calcula su SHA-256. El plazo se comprueba
+   antes de cada trozo. Un archivo que no es un fichero regular o no se puede abrir o leer da
+   `unreadable`; uno de más de `max_file_bytes` (por sus metadatos o por los bytes leídos, si crece)
+   da `too_large`; el plazo da `time_limit`. Los tres dejan el archivo **sin hash**.
+2. **Rastreadores** (solo con `detect_trackers`; con `false`, para las apps del sistema sin análisis
+   completo, esta fase no existe: ningún archivo se abre como ZIP, no se lee ningún DEX y
+   `trackers` y `tracker_issues` salen vacíos). Para cada archivo con hash:
+   - antes de que el lector de ZIP lea nada, se acota el número de registros del directorio central
+     con el registro de fin de directorio (la misma comprobación que el recorrido de ZIP hace con los
+     archivos anidados, ahora sobre `Read + Seek`); más de `max_entries` da `zip_limit`;
+   - un archivo que el lector no acepta da `not_zip`; un nombre de entrada repetido, `ambiguous` (el
+     lector se queda con una copia y Android puede usar otra), y no se lee ningún DEX de ese archivo;
+   - solo se descomprimen las entradas `classes.dex` y `classes<N>.dex` **de primer nivel**, una a
+     una (un solo DEX en memoria). Cada una se lee hasta su tope más un byte: el menor de
+     `max_dex_bytes`, `max_ratio` veces su tamaño comprimido declarado (con un mínimo de 1 MiB) y lo
+     que quede de `max_total_dex_bytes`. El tamaño comprimido declarado solo cuenta si cabe en el
+     archivo y la suma de los de los DEX no lo supera; si no, `dex_invalid`;
+   - pasar el tope da `ratio` si mandaba la ratio, `dex_too_large` si mandaba `max_dex_bytes`, y
+     `dex_too_large` también si se agotó `max_total_dex_bytes`, que termina la fase para toda la app;
+   - un DEX que no se puede leer o que no es un DEX válido da `dex_invalid`, y se sigue con los
+     demás;
+   - el plazo, que se comprueba antes de cada archivo y de cada entrada, da `time_limit` y termina
+     la fase;
+   - un archivo sin hash de la fase 1 no se analiza y su motivo pasa también a `tracker_issues`.
+   - Un split sin DEX no es ningún problema.
+
+Ninguna entrada hace entrar en pánico al análisis. Los códigos de `ScanIssue::code` son estables:
+`unreadable`, `too_large`, `not_zip`, `zip_limit`, `ambiguous`, `dex_invalid`, `dex_too_large`,
+`ratio`, `time_limit`.
+
+### Límites (`AppLimits`)
+
+| Campo | Valor por defecto |
+|-------|-------------------|
+| `max_file_bytes` | 4 GiB por archivo hasheado |
+| `max_dex_bytes` | 64 MiB por DEX descomprimido |
+| `max_total_dex_bytes` | 512 MiB de DEX por app |
+| `max_entries` | 65 535 registros declarados en el directorio central |
+| `max_ratio` | `Limits::default().max_ratio` (100) |
+| `max_duration` | 90 s por app |
+
+**Divergencia con `scan::Limits`.** `AppLimits` no reutiliza los límites del análisis de ficheros
+(`scan::Limits`: 10 000 entradas, 128 MiB por entrada, 512 MiB en total, tres niveles de
+anidamiento) aunque la spec del Plan 5a (§7) diga que los límites «salen de las constantes de
+`scan::Limits`». Solo `max_ratio` sale de ahí. El resto es propio de una app instalada: los APK de
+juegos pesan varios GiB y solo se hashean (en streaming), el directorio central de un APK grande
+puede tener decenas de miles de entradas, solo se descomprimen DEX (no hay anidamiento) y hay un
+plazo por app. Cambiar `scan::Limits` no cambia el análisis de apps.
+
+El propio lector de ZIP, si un localizador ZIP64 no apunta a su registro, recorre el archivo entero
+buscando uno; la cota previa hace ese mismo recorrido (en trozos de 64 KiB, con el plazo comprobado
+entre trozos), pero el del lector no tiene plazo. Un archivo que no es un fichero regular se rechaza
+antes de abrirlo, aunque sigue habiendo una carrera entre esa comprobación y la apertura.
+
 ## Salida de `korin scan`
 
 ```

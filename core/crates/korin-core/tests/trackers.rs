@@ -267,3 +267,92 @@ proptest! {
         let _ = dex_type_names(&d);
     }
 }
+
+/// A signature file with `sigs` (`id`, prefixes), all in category `ads`.
+fn db_of(sigs: &[(String, Vec<String>)]) -> TrackerDb {
+    let body: Vec<String> = sigs
+        .iter()
+        .map(|(id, p)| {
+            let p: Vec<String> = p.iter().map(|x| format!("\"{x}\"")).collect();
+            format!(
+                r#"{{"id":"{id}","name":"N","category":"ads","prefixes":[{}]}}"#,
+                p.join(",")
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"format":1,"license":"Apache-2.0","trackers":[{}]}}"#,
+        body.join(",")
+    );
+    TrackerDb::from_json(&json).expect("valid generated db")
+}
+
+/// The original quadratic algorithm: every prefix of every signature against
+/// every name.
+fn linear_detect(sigs: &[(String, Vec<String>)], names: &[String]) -> Vec<String> {
+    let mut ids: Vec<String> = sigs
+        .iter()
+        .filter(|(_, ps)| {
+            ps.iter()
+                .any(|p| names.iter().any(|n| n.as_bytes().starts_with(p.as_bytes())))
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Prefixes over a two-letter alphabet so that they nest (`La/`, `La/b/`)
+/// and share bytes with the names.
+fn prefix() -> impl Strategy<Value = String> {
+    proptest::collection::vec("[ab]{1,2}", 1..4).prop_map(|segs| format!("L{}/", segs.join("/")))
+}
+
+fn sigs() -> impl Strategy<Value = Vec<(String, Vec<String>)>> {
+    proptest::collection::vec(proptest::collection::vec(prefix(), 1..4), 0..8).prop_map(|v| {
+        v.into_iter()
+            .enumerate()
+            .map(|(i, p)| (format!("t{i}"), p))
+            .collect()
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+    #[test]
+    fn detect_equals_linear_reference(
+        sigs in sigs(),
+        names in proptest::collection::vec("L[ab/]{0,9};?", 0..12),
+    ) {
+        prop_assert_eq!(db_of(&sigs).detect(&names), linear_detect(&sigs, &names));
+    }
+}
+
+/// Run in CI with `cargo test --release -- --ignored`.
+#[test]
+#[ignore = "timing test: run in release"]
+fn detect_100_sigs_65535_names_under_50ms() {
+    let sigs: Vec<(String, Vec<String>)> = (0..100)
+        .map(|i| {
+            (
+                format!("t{i}"),
+                vec![
+                    format!("Lcom/vendor{i}/sdk/"),
+                    format!("Lio/vendor{i}/core/internal/"),
+                ],
+            )
+        })
+        .collect();
+    let db = db_of(&sigs);
+    // Near misses everywhere, one real hit at the end.
+    let mut names: Vec<String> = (0..65_534)
+        .map(|i| format!("Lcom/vendor{}/sdkx/Class{i};", i % 100))
+        .collect();
+    names.push("Lio/vendor42/core/internal/Hit;".into());
+    let start = std::time::Instant::now();
+    let found = db.detect(&names);
+    let took = start.elapsed();
+    assert_eq!(found, vec!["t42".to_string()]);
+    assert!(took < std::time::Duration::from_millis(50), "{took:?}");
+}

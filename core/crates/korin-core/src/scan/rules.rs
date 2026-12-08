@@ -191,14 +191,19 @@ fn is_native_lib(path: &str, name: &str) -> bool {
     )
 }
 
-fn is_classes_dex(path: &str, name: &str) -> bool {
-    let Some(rest) = path.strip_prefix(name).and_then(|r| r.strip_prefix("!/")) else {
-        return false;
-    };
-    if rest == "classes.dex" {
+pub(crate) fn is_classes_dex(path: &str, name: &str) -> bool {
+    path.strip_prefix(name)
+        .and_then(|r| r.strip_prefix("!/"))
+        .is_some_and(is_classes_dex_name)
+}
+
+/// `classes.dex` or `classes<digits>.dex`, at the top level of an APK.
+pub(crate) fn is_classes_dex_name(entry: &str) -> bool {
+    if entry == "classes.dex" {
         return true;
     }
-    rest.strip_prefix("classes")
+    entry
+        .strip_prefix("classes")
         .and_then(|r| r.strip_suffix(".dex"))
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
