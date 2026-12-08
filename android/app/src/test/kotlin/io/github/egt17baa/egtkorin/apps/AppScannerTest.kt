@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
@@ -792,6 +793,24 @@ class AppScannerTest {
         }
 
     @Test
+    fun cancellation_between_chunks_stops_before_the_next_call() =
+        runTest {
+            val paths = List(65) { "/data/app/big/split_$it.apk" }
+            apps.install(appFacts("big", paths = paths))
+            val s = scanner(this)
+            lateinit var job: Job
+            engine.onScan = { job.cancel() } // «Pausar» while the first call runs
+            job = launch { s.scanPackages(listOf("big")) }
+
+            job.join()
+
+            assertTrue(job.isCancelled)
+            assertEquals(1, engine.scans.size)
+            assertNull(results.rows["big"])
+            assertEquals(1, engine.closes)
+        }
+
+    @Test
     fun app_over_256_paths_is_package_unreadable() =
         runTest {
             apps.install(appFacts("huge", paths = List(257) { "/data/app/huge/split_$it.apk" }))
@@ -1219,6 +1238,82 @@ class AppScannerTest {
 
             assertEquals(AppVerdict.LOW, results.rows.getValue("a").verdict)
             assertEquals(AppVerdict.HIGH, alerts.last().previous?.verdict)
+        }
+
+    // ---- the downgrade hold on a rescan (director decisions 4, item B) ----
+
+    @Test
+    fun rescan_holds_a_downgrade_caused_by_an_unknown_fact() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            val high = results.rows.getValue("a")
+            assertEquals(AppVerdict.HIGH, high.verdict)
+            val updated = listOf("/data/app/a-2/base.apk")
+            apps.install(appFacts("a", version = 2, paths = updated, accessibility = null))
+            now += 1_000
+
+            assertEquals(1, s.scanPackages(listOf("a")))
+
+            val r = results.rows.getValue("a")
+            assertEquals(2L, r.versionCode)
+            assertEquals(updated.joinToString("\n"), r.pathsKey)
+            assertEquals(listOf(hashOf(updated.single())), r.files.map { it.sha256 })
+            assertEquals(now, r.scannedAtMs)
+            assertEquals(ScanStatus.COMPLETE, r.status)
+            assertEquals(high.verdict to high.reasons, r.verdict to r.reasons)
+        }
+
+    @Test
+    fun rescan_applies_a_downgrade_with_known_facts() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            apps.install(appFacts("a", version = 2, accessibility = false))
+
+            assertEquals(1, s.scanPackages(listOf("a")))
+
+            val r = results.rows.getValue("a")
+            assertEquals(AppVerdict.LOW to LOW_REASONS, r.verdict to r.reasons)
+        }
+
+    @Test
+    fun rescan_to_known_malware_is_never_held() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            val updated = listOf("/data/app/a-2/base.apk")
+            engine.malware += hashOf(updated.single())
+            apps.install(appFacts("a", version = 2, paths = updated, accessibility = null))
+
+            s.scanPackages(listOf("a"))
+            assertEquals(AppVerdict.KNOWN_MALWARE, results.rows.getValue("a").verdict)
+
+            // Nor is a stored KNOWN_MALWARE kept when an update leaves the list, unknown facts or not.
+            apps.install(appFacts("a", version = 3, accessibility = null))
+            s.scanPackages(listOf("a"))
+            assertEquals(AppVerdict.LOW, results.rows.getValue("a").verdict)
+        }
+
+    @Test
+    fun forced_rescan_holds_a_downgrade_caused_by_an_unknown_fact() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            val high = results.rows.getValue("a")
+            apps.install(appFacts("a", accessibility = null))
+            now += 1_000
+
+            assertEquals(1, s.scanPackages(listOf("a"), force = true))
+
+            assertEquals(2, engine.scans.size)
+            val r = results.rows.getValue("a")
+            assertEquals(now, r.scannedAtMs)
+            assertEquals(high.verdict to high.reasons, r.verdict to r.reasons)
         }
 
     @Test

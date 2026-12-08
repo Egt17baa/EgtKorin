@@ -751,8 +751,14 @@ cubren las pruebas JVM de `FilterRunner`.
   - **Más de 64 rutas**: llamadas de hasta 64 en orden, uniendo archivos (concatenados), rastreadores y avisos (sin
     repetir). Cada llamada se captura por separado: si una falla, se guardan los archivos de las anteriores con el
     fallo, así un hash conocido ya encontrado sigue dando «Malware conocido» (PARTIAL); sin coincidencia, FAILED con
-    el motivo de esa llamada. La cancelación se propaga. Más de 256 ⇒ FAILED / `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda
-    decide cuántos splits tiene; marcarla ilegible sería una forma de saltarse el hash).
+    el motivo de esa llamada. La cancelación se propaga y se comprueba antes de cada llamada después de la primera: una
+    app cancelada no guarda fila, y «Pausar» espera como mucho una llamada (90 s más un archivo), no todas. Más de
+    256 ⇒ FAILED / `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda decide cuántos splits
+    tiene; marcarla ilegible sería una forma de saltarse el hash). **Los límites del motor son
+    por llamada** (decisión del director): una app de 65 a 256 rutas puede usar hasta 4 × 90 s y 4 × 512 MiB de DEX
+    leídos (en memoria, un solo DEX de 64 MiB a la vez). No hay presupuesto por app: el motor hashea todos los
+    archivos de una llamada antes de buscar rastreadores, y un presupuesto común dejaría sin hash los archivos de
+    las llamadas siguientes.
   - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
     acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre
     los datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis
@@ -760,7 +766,12 @@ cubren las pruebas JVM de `FilterRunner`.
     `scannedAtMs`. **Nunca baja el nivel por no saber**: si el veredicto nuevo es menor y algún hecho `*_ACTIVE`, o
     uno en el que se apoyan los motivos guardados (superposición, oculta, origen), es desconocido ahora (lectura
     fallida, que el puntuador trata como ausente), la fila guardada se queda y no se avisa. Subir de nivel, o bajar
-    con todos los hechos conocidos, sí se aplica. Una fila PARTIAL sigue PARTIAL. `reconcile()` termina con `rescore()` (salvo las apps que acaba de analizar) y anota
+    con todos los hechos conocidos, sí se aplica. Una fila PARTIAL sigue PARTIAL. **La misma retención vale al
+    reanalizar** (una app actualizada o un análisis forzado): si la fila guardada es válida, con análisis completo y
+    nivel alto o medio, y el análisis nuevo (no FAILED, completo) daría medio o bajo, más bajo, con un hecho
+    desconocido detrás, se guardan los archivos, versión, rutas, rastreadores, estado y hora nuevos pero con el
+    veredicto y los motivos guardados (y un `safeLog`). «Malware conocido», a un lado o al otro, no se retiene nunca.
+    La retención acaba en la primera repuntuación con todos los hechos conocidos. `reconcile()` termina con `rescore()` (salvo las apps que acaba de analizar) y anota
     `lastFullReconcileMs`.
   - **Avisos**: tras cada escritura, `AppAlertSink.onResult(anterior, actual, confianza)`; hay confianza solo con fila
     de confianza y la misma firma conocida. Un sumidero que lanza se registra y la cola sigue (hasta la tarea 12 es

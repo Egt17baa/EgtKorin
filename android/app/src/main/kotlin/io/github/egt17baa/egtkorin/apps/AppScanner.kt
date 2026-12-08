@@ -493,11 +493,19 @@ class AppScanner(
                 ?.firstOrNull { it.issue != null }
                 ?.issue
                 ?.let(::failureOf)
-        val (status, verdict) = Verdicts.decide(scan, risk, failure, full)
+        val (status, decided) = Verdicts.decide(scan, risk, failure, full)
         if (status == ScanStatus.FAILED && keepsValid(stored, summary)) {
             safeLog("app scan: scan failed, valid result kept")
             return null
         }
+        val reasons =
+            risk
+                ?.takeIf { status != ScanStatus.FAILED }
+                ?.reasons
+                .orEmpty()
+                .map { it.name }
+        val held = stored?.takeIf { full && status != ScanStatus.FAILED && holdsDowngrade(it, decided, facts) }
+        held?.let { safeLog("app scan: lower risk from unknown facts on a rescan, stored verdict kept") }
         val row =
             AppScanResultEntity(
                 packageName = summary.packageName,
@@ -514,13 +522,8 @@ class AppScanner(
                 fullAnalysis = full,
                 status = status,
                 failure = failure ?: if (status == ScanStatus.FAILED) failedWithoutCause(scan) else null,
-                verdict = verdict,
-                reasons =
-                    risk
-                        ?.takeIf { status != ScanStatus.FAILED }
-                        ?.reasons
-                        .orEmpty()
-                        .map { it.name },
+                verdict = held?.verdict ?: decided,
+                reasons = held?.reasons ?: reasons,
                 trackers = scan?.trackers.orEmpty(),
                 trackerIssues = scan?.trackerIssues.orEmpty(),
                 signingDigest = facts.signingDigest,
@@ -529,6 +532,23 @@ class AppScanner(
             )
         return write(stored, row)
     }
+
+    /**
+     * A rescan (an updated app or a forced one) of a valid, fully analysed HIGH or MEDIUM row would lower it while a
+     * fact is unknown ([unknownBehind]): the new files and version are stored with the stored verdict and reasons,
+     * which the first re-score with every fact known may then lower. KNOWN_MALWARE is never held, on either side.
+     */
+    private fun holdsDowngrade(
+        stored: AppScanResultEntity,
+        decided: AppVerdict,
+        facts: AppFacts,
+    ): Boolean =
+        stored.fullAnalysis &&
+            stored.status != ScanStatus.FAILED &&
+            stored.verdict in HELD_VERDICTS &&
+            decided in LOWER_VERDICTS &&
+            rank(decided) < rank(stored.verdict) &&
+            unknownBehind(stored, facts)
 
     /** `decide` said FAILED without a failure: say why all the same (Task 9 carry (a)). */
     private fun failedWithoutCause(scan: NativeScan?): ScanFailure =
@@ -542,10 +562,11 @@ class AppScanner(
      * More than 64 paths: calls of at most 64, in order; files concatenated, trackers and their issues united. Each
      * call is caught on its own: when one throws (or the session cannot open) the scan stops there, and the files of
      * the earlier calls are kept with the error, so a known hash already found still decides (KNOWN_MALWARE, PARTIAL).
-     * The kept files are a prefix of the paths, in order. Null scan: not even the first call returned.
+     * The kept files are a prefix of the paths, in order. Null scan: not even the first call returned. Cancellation is
+     * checked before every call after the first; a cancelled app stores no row.
      */
     @Suppress("TooGenericExceptionCaught") // Engine failures become the row's failure; cancellation is rethrown.
-    private fun scanInChunks(
+    private suspend fun scanInChunks(
         batch: Batch,
         paths: List<String>,
         full: Boolean,
@@ -553,6 +574,8 @@ class AppScanner(
         val parts = mutableListOf<NativeScan>()
         var error: Throwable? = null
         for (chunk in paths.chunked(MAX_PATHS_PER_CALL)) {
+            // «Pausar» waits for at most one call (90 s plus one file), not for every call of a large app.
+            if (parts.isNotEmpty()) currentCoroutineContext().ensureActive()
             try {
                 parts += batch.session().scan(chunk, full)
             } catch (e: CancellationException) {
@@ -794,6 +817,10 @@ class AppScanner(
         const val ISSUE_UNREADABLE = "unreadable"
         const val SHA256_BYTES = 32
         const val HEX_RADIX = 16
+
+        /** A rescan holds a downgrade only from these stored verdicts, and only to [LOWER_VERDICTS]. */
+        val HELD_VERDICTS = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM)
+        val LOWER_VERDICTS = setOf(AppVerdict.MEDIUM, AppVerdict.LOW)
 
         /** Failures that say nothing about the app: retried on every pass. */
         val TRANSIENT_FAILURES = setOf(ScanFailure.ENGINE_UNAVAILABLE, ScanFailure.NO_HASH_LIST)
