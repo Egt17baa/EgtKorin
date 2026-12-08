@@ -287,4 +287,6 @@ class SoakHost(
     override fun shutdown() {
         shutdowns.incrementAndGet()
     }
+
+    override fun vpnNetworkReady(): Boolean = true // no VPN network here: the fake tunnel is the whole route
 }

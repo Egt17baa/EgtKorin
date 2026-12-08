@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** The [FilterState.Error.reason] when the native engine cannot be loaded (nothing can filter on this device). */
 const val ENGINE_UNAVAILABLE_REASON = "engine unavailable"
 
+/** The [FilterState.Error.reason] when Android refused to start the VPN service. */
+const val START_REFUSED_REASON = "service not started"
+
 /** What the DNS filter is doing right now (spec Plan 4 §6.3, §6.4). */
 sealed interface FilterState {
     data object Off : FilterState
@@ -86,6 +89,33 @@ class FilterStatus {
 
     /** No instance owns the status and it reads Off: nothing runs and nothing failed. */
     fun isIdle(): Boolean = synchronized(lock) { owner == null && state.value == FilterState.Off }
+
+    /**
+     * The teardown may start a new instance: none owns the status, and it reads Off, or Error when the user
+     * asked for a start after that error ([afterError]; final review I2).
+     */
+    fun canRelaunch(afterError: Boolean): Boolean =
+        synchronized(lock) {
+            val state = state.value
+            owner == null && (state == FilterState.Off || afterError && state is FilterState.Error)
+        }
+
+    /**
+     * Android refused to start the service: report it, unless an instance owns the status (it knows better).
+     * False if nothing was written (final review M6).
+     */
+    fun reportStartFailure(): Boolean =
+        synchronized(lock) {
+            if (owner != null) return false
+            state.value = FilterState.Error(START_REFUSED_REASON)
+            true
+        }
+
+    /** The user turned the filter off after an error that no running instance reports: show Off. */
+    fun clearError() =
+        synchronized(lock) {
+            if (owner == null && state.value is FilterState.Error) state.value = FilterState.Off
+        }
 }
 
 /** Logs a warning; never throws (`android.util.Log` is a throwing stub in plain JVM unit tests). */

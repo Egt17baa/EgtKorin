@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.Upstream
@@ -9,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class FilterRunnerTest {
     private val clock = TestClock()
@@ -22,9 +24,14 @@ class FilterRunnerTest {
         repeat(times) {
             native.status.keys.forEach { native.status[it] = 2 }
             runner.tick() // stops the failed thread; restarts it (or gives up)
+            clock.now += RestartPolicy.MAX_DELAY_MS
             runner.tick() // a pending restart happens here
         }
     }
+
+    /** Every native handle handed out (filters and pass-throughs) was stopped again. */
+    private fun assertEveryHandleStopped() =
+        assertEquals((native.starts.size + native.passthroughs.size).toLong(), native.stops.size.toLong())
 
     @Test
     fun `starts_with_a_duplicate_descriptor - the tunnel stays open and the state is Active`() {
@@ -41,9 +48,10 @@ class FilterRunnerTest {
 
         failThread(1)
 
-        assertEquals(listOf(1L), native.stops)
-        assertEquals(listOf(100, 101), native.starts.map { it.first })
-        assertEquals(2L, runner.filterHandle)
+        assertEquals(listOf(1L, 2L), native.stops) // the failed filter, then the bridge that covered the wait
+        assertEquals(listOf(101), native.passthroughs.map { it.first })
+        assertEquals(listOf(100, 102), native.starts.map { it.first })
+        assertEquals(3L, runner.filterHandle)
         assertTrue(status.state.value is FilterState.Active)
     }
 
@@ -54,9 +62,8 @@ class FilterRunnerTest {
 
         failThread(4)
 
-        assertEquals(1, native.passthroughs.size)
-        val (fd, upstream) = native.passthroughs.single()
-        assertEquals(104, fd)
+        val (fd, upstream) = native.passthroughs.last() // the fallback, after the bridges between restarts
+        assertEquals(host.nextFd - 1, fd)
         assertTrue(upstream.startsWith("[\"1.1.1.1:53\""))
         assertEquals(FilterState.Fallback, status.state.value)
         assertEquals(1, host.fallbacks)
@@ -74,13 +81,13 @@ class FilterRunnerTest {
 
         failThread(4)
 
-        assertTrue(native.passthroughs.isEmpty())
+        assertEquals(0, host.fallbacks) // the short bridges between restarts are not the fallback
         assertEquals(1, host.closes)
         assertFalse(host.tunnelOpen)
         assertTrue(status.state.value is FilterState.Error)
         assertEquals(1, host.errors)
         assertEquals(1, host.shutdowns)
-        assertEquals(native.starts.size.toLong(), native.stops.size.toLong()) // every handle was stopped
+        assertEveryHandleStopped()
     }
 
     @Test
@@ -88,7 +95,10 @@ class FilterRunnerTest {
         native.failStart = true
         runner.apply(inputs())
 
-        repeat(5) { runner.tick() }
+        repeat(5) {
+            clock.now += RestartPolicy.MAX_DELAY_MS
+            runner.tick()
+        }
 
         assertEquals(4, native.starts.size)
         assertTrue(status.state.value is FilterState.Error)
@@ -182,7 +192,9 @@ class FilterRunnerTest {
         runner.tick()
         runner.tick()
 
-        assertEquals(listOf(1L), native.stops)
+        assertEquals(1L, native.stops.first())
+        clock.now += RestartPolicy.MAX_DELAY_MS
+        runner.tick()
         assertEquals(2, native.starts.size)
     }
 
@@ -304,6 +316,7 @@ class FilterRunnerTest {
         runner.tick()
 
         assertEquals(FilterState.Starting, status.state.value)
+        clock.now += 1_000
         runner.tick()
         assertEquals(FilterState.Active(emptySet()), status.state.value)
     }
@@ -358,5 +371,170 @@ class FilterRunnerTest {
         assertTrue(native.starts.isEmpty())
         assertTrue(status.state.value is FilterState.Error)
         assertEquals(1, host.shutdowns)
+    }
+
+    // Final review I3: one bad list never stops the whole filter, and restarts are spaced out.
+
+    @Test
+    fun `a_list_that_does_not_load_degrades_to_partial - the other lists filter, its category is missing`() {
+        native.badLists = setOf("phishing")
+
+        runner.apply(inputs())
+
+        assertEquals(FilterState.Active(setOf(FilterCategory.PHISHING)), status.state.value)
+        assertEquals(2, native.starts.size) // the full start failed, the one without phishing ran
+        assertFalse("\"kind\":\"phishing\"" in native.starts.last().second)
+        assertEquals(0, host.errors)
+    }
+
+    @Test
+    fun `a_reload_with_a_list_that_does_not_load_keeps_the_rest - Partial at once, no endless retries`() {
+        runner.apply(inputs())
+        native.badLists = setOf("malware")
+        val next = testLists("ads", "trackers", "phishing", "malware").copy(generatedAtUnix = 1_796_000_001L)
+
+        runner.apply(inputs(lists = next, allowed = listOf("example.org")))
+        clock.now += 60_000
+        runner.tick()
+
+        assertEquals(FilterState.Active(setOf(FilterCategory.MALWARE)), status.state.value)
+        assertEquals(1, native.updates.size)
+        assertFalse("\"kind\":\"malware\"" in native.updates.single().second)
+        assertEquals(1, native.starts.size)
+    }
+
+    @Test
+    fun `no_lists_at_all - the filter runs without lists and every category is missing`() {
+        runner.apply(inputs())
+
+        runner.apply(inputs(lists = null)) // the lists of a revoked key were dropped, nothing replaced them
+
+        assertEquals(FilterState.Active(FilterCategory.entries.toSet()), status.state.value)
+        assertEquals(
+            "[]",
+            native.updates
+                .single()
+                .second
+                .substringAfter("\"lists\":")
+                .substringBefore(",\"allow\""),
+        )
+    }
+
+    @Test
+    fun `restarts_are_spaced - 1 s, 10 s, 60 s, with DNS bridged meanwhile, then the runner gives up`() {
+        runner.apply(inputs())
+        native.status[1L] = 2
+
+        runner.tick() // failure 1
+        assertEquals(FilterState.Starting, status.state.value)
+        assertEquals(1, native.passthroughs.size) // DNS keeps working, unfiltered, until the restart
+        clock.now += 999
+        runner.tick()
+        assertEquals(1, native.starts.size)
+        clock.now += 1
+        runner.tick()
+        assertEquals(2, native.starts.size)
+        assertTrue(status.state.value is FilterState.Active)
+
+        native.status[runner.filterHandle] = 2
+        runner.tick() // failure 2
+        clock.now += 9_999
+        runner.tick()
+        assertEquals(2, native.starts.size)
+        clock.now += 1
+        runner.tick()
+        assertEquals(3, native.starts.size)
+
+        native.status[runner.filterHandle] = 2
+        runner.tick() // failure 3
+        clock.now += 59_999
+        runner.tick()
+        assertEquals(3, native.starts.size)
+        clock.now += 1
+        runner.tick()
+        assertEquals(4, native.starts.size)
+
+        native.status[runner.filterHandle] = 2
+        runner.tick() // failure 4 within 10 minutes: give up
+        assertTrue(status.state.value is FilterState.Error)
+        assertEveryHandleStopped()
+    }
+
+    @Test
+    fun `restart_rereads_the_lists - a newer generation is used even if no switch was reported`() {
+        val newer = ActiveLists(1_796_100_000L, mapOf("ads" to File("/data/lists/gen-1/ads-0123456789abcdef.kfl")))
+        val reread = FilterRunner(native, host, status, clock) { newer }.also { it.claim() }
+        reread.apply(inputs())
+        native.status[1L] = 2
+
+        reread.tick()
+        clock.now += 1_000
+        reread.tick()
+
+        assertTrue("gen-1/ads" in native.starts.last().second)
+        assertEquals(FilterState.Active(FilterCategory.entries.toSet() - FilterCategory.ADS), status.state.value)
+    }
+
+    @Test
+    fun `fallback_follows_resolver_changes - Operador on a new network restarts the pass-through there`() {
+        host.lockdown = true
+        val operator = Settings(filterEnabled = true, upstream = Upstream.OPERATOR)
+        runner.apply(inputs(settings = operator, network = DefaultNetwork(listOf("192.0.2.53:53"))))
+        failThread(4)
+        assertEquals(FilterState.Fallback, status.state.value)
+        val before = native.passthroughs.size
+
+        runner.apply(inputs(settings = operator, network = DefaultNetwork(listOf("198.51.100.1:53"))))
+
+        assertEquals(before + 1, native.passthroughs.size)
+        assertEquals("[\"198.51.100.1:53\"]", native.passthroughs.last().second)
+        assertEquals(FilterState.Fallback, status.state.value)
+        assertEquals(1, host.fallbacks) // one alert, not one per network change
+        runner.apply(inputs(settings = operator, network = DefaultNetwork(listOf("198.51.100.1:53"))))
+        assertEquals(before + 1, native.passthroughs.size) // same resolvers: nothing restarted
+    }
+
+    // Final review M3: Active only once Android routes the other apps' DNS through the tunnel.
+
+    @Test
+    fun `active_waits_for_the_vpn_network - Starting until Android reports it`() {
+        host.vpnReady = false
+        runner.apply(inputs())
+        assertEquals(FilterState.Starting, status.state.value)
+        assertEquals(1, native.starts.size) // the engine already runs: queries are filtered as they arrive
+
+        clock.now += 500
+        host.vpnReady = true
+        runner.onVpnNetwork()
+
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+    }
+
+    @Test
+    fun `active_waits_at_most_2_s - then it is published anyway`() {
+        host.vpnReady = false
+        runner.apply(inputs())
+
+        clock.now += 1_999
+        runner.tick()
+        assertEquals(FilterState.Starting, status.state.value)
+        clock.now += 1
+        runner.tick()
+
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+    }
+
+    @Test
+    fun `a_reload_while_waiting - the newest state is the one published`() {
+        host.vpnReady = false
+        runner.apply(inputs())
+        val adsOff = Settings(filterEnabled = true, categories = FilterCategory.entries.toSet() - FilterCategory.ADS)
+
+        runner.apply(inputs(settings = adsOff))
+        assertEquals(FilterState.Starting, status.state.value)
+        host.vpnReady = true
+        runner.tick()
+
+        assertEquals(FilterState.Active(setOf(FilterCategory.ADS)), status.state.value)
     }
 }

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
+import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,9 +18,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
+import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** What [FilterRunner] needs from the VPN service ([EgtKorinVpnService]). */
+@Suppress("TooManyFunctions") // one small callback per thing the runner needs from the service
 interface FilterHost {
     /**
      * Opens the tunnel if it is not open yet and returns a detached duplicate of its descriptor
@@ -48,6 +54,12 @@ interface FilterHost {
 
     /** The runner gave up and closed the tunnel: stop the service. */
     fun shutdown()
+
+    /**
+     * Android reports this app's VPN network (TRANSPORT_VPN): the tunnel now carries the other apps' DNS.
+     * Until then the filter is not shown as Active (final review M3).
+     */
+    fun vpnNetworkReady(): Boolean
 }
 
 /**
@@ -63,6 +75,8 @@ class FilterRunner(
     private val host: FilterHost,
     private val status: FilterStatus,
     private val clock: () -> Long,
+    /** Reads the active lists again before a restart (null: keep the ones from the inputs). */
+    private val currentLists: () -> ActiveLists? = { null },
 ) {
     private val policy = RestartPolicy(clock)
     private val fallbackPolicy = RestartPolicy(clock)
@@ -78,6 +92,14 @@ class FilterRunner(
     private var expiredPause = 0L
     private var reloadRetryAt = 0L // 0: no failed reload waiting
     private var reloadBackoffMs = RELOAD_FIRST_RETRY_MS
+    private var restartAt = 0L // when a pending restart is due
+    private var bridge = 0L // unfiltered pass-through while a restart waits; 0: none
+    private var passthroughUpstream: String? = null
+    private var waiting: FilterState? = null // Active (or Paused) held back until the VPN network is up
+    private var waitingSince = 0L
+
+    /** List files the engine could not load: left out (their category is reported missing) until they change. */
+    private val unusable = mutableSetOf<File>()
 
     /** The running filter's handle (not the pass-through's), for the event pump; 0 if none. */
     val filterHandle: Long get() = if (passthrough) 0L else handle
@@ -111,7 +133,7 @@ class FilterRunner(
             operatorStandIn = inputs.usesOperatorStandIn,
         )
         when {
-            passthrough -> Unit // the fallback has no engine to reload
+            passthrough -> followResolvers(inputs) // the fallback has no engine to reload
             handle == 0L -> if (!retryPending) startFilter()
             else -> reload(inputs)
         }
@@ -124,15 +146,18 @@ class FilterRunner(
         when {
             failed && passthrough -> restartPassthrough()
             failed -> onFilterFailure()
-            retryPending -> {
-                retryPending = false
-                startFilter()
-            }
+            retryPending -> if (clock() >= restartAt) restartNow() else checkBridge()
             else -> {
+                publishWaiting()
                 retryReload()
                 endExpiredPause()
             }
         }
+    }
+
+    /** Android reported this app's VPN network: publish the state that waited for it. */
+    fun onVpnNetwork() {
+        if (!finished) publishWaiting()
     }
 
     /** Stops everything and closes the tunnel. Idempotent. */
@@ -150,33 +175,121 @@ class FilterRunner(
         status.release(this)
     }
 
+    /** A restart is due: read the lists again (a switch may have been missed), drop the bridge, start. */
+    private fun restartNow() {
+        retryPending = false
+        val lists = survive("lists re-read") { currentLists() }
+        if (lists != null) desired = desired?.copy(lists = lists)
+        unusable.clear() // a list that failed to load gets another chance with a fresh start
+        stopBridge()
+        startFilter()
+    }
+
+    /**
+     * Starts the filter with every list; if that fails and some lists do not load, starts again without
+     * them (final review I3: one bad list costs its category, shown as missing, not the whole filter).
+     */
     private fun startFilter() {
-        val inputs = desired ?: return
+        val wanted = desired ?: return
         status.publish(this, FilterState.Starting)
-        val json = EngineConfig.json(inputs, clock())
-        val fd = host.openTunFd() ?: return closeWithError("vpn unavailable")
-        when (val started = startOn(fd, "start") { native.nativeFilterStart(fd, json) }) {
-            null -> closeWithError(ENGINE_UNAVAILABLE)
+        var inputs = usable(wanted)
+        var started = startEngine(inputs)
+        if (started == NOT_STARTED && excludeBadLists(inputs)) {
+            inputs = usable(wanted)
+            started = startEngine(inputs)
+        }
+        when (started) {
+            null -> Unit // closed with an error
             NOT_STARTED -> onFilterFailure()
             else -> {
                 handle = started
-                markApplied(inputs, json)
+                markApplied(inputs, EngineConfig.json(inputs, clock()))
             }
         }
     }
 
-    private fun reload(inputs: FilterInputs) {
+    /** One native start: the handle, [NOT_STARTED], or null once the runner closed with an error. */
+    private fun startEngine(inputs: FilterInputs): Long? {
         val json = EngineConfig.json(inputs, clock())
+        val fd = host.openTunFd()
+        if (fd == null) {
+            closeWithError("vpn unavailable")
+            return null
+        }
+        val started = startOn(fd, "start") { native.nativeFilterStart(fd, json) }
+        if (started == null) closeWithError(ENGINE_UNAVAILABLE)
+        return started
+    }
+
+    private fun reload(wanted: FilterInputs) {
+        var inputs = usable(wanted)
+        var json = EngineConfig.json(inputs, clock())
         if (json == appliedJson) return markApplied(inputs, json)
+        var reloaded = update(json)
+        if (!reloaded && excludeBadLists(inputs)) {
+            inputs = usable(wanted)
+            json = EngineConfig.json(inputs, clock())
+            reloaded = json == appliedJson || update(json)
+        }
         // On failure the engine keeps its previous lists and configuration: the filter goes on as before,
         // and the tick tries again later.
-        if (guard("reload") { native.nativeFilterUpdate(handle, json) } != null) {
+        if (reloaded) {
             markApplied(inputs, json)
         } else {
             reloadRetryAt = clock() + reloadBackoffMs
             reloadBackoffMs = minOf(reloadBackoffMs * 2, RELOAD_MAX_RETRY_MS)
         }
     }
+
+    private fun update(json: String): Boolean = guard("reload") { native.nativeFilterUpdate(handle, json) } != null
+
+    /** [inputs] without the lists in [unusable] (forgetting the ones that are no longer in the inputs). */
+    private fun usable(inputs: FilterInputs): FilterInputs {
+        val lists = inputs.lists
+        unusable.retainAll(
+            lists
+                ?.files
+                ?.values
+                .orEmpty()
+                .toSet(),
+        )
+        return if (lists == null || unusable.isEmpty()) {
+            inputs
+        } else {
+            inputs.copy(lists = lists.copy(files = lists.files.filterValues { it !in unusable }))
+        }
+    }
+
+    /** Asks the engine to load each filter list of [inputs] alone; true if some did not load (now [unusable]). */
+    private fun excludeBadLists(inputs: FilterInputs): Boolean {
+        val files = inputs.lists?.files.orEmpty()
+        val bad =
+            FilterCategory.entries.mapNotNull { c ->
+                val kind = EngineConfig.kindOf(c)
+                files[kind]?.takeIf { file -> !loads(kind, file) }
+            }
+        bad.forEach { safeLog("list ${it.name} does not load: filtering without it") }
+        return unusable.addAll(bad)
+    }
+
+    /** False only if the engine refuses the list ([KorinException]); any other failure says nothing about it. */
+    @Suppress("TooGenericExceptionCaught")
+    private fun loads(
+        kind: String,
+        file: File,
+    ): Boolean =
+        try {
+            native.nativeValidateListFile(kind, file.absolutePath)
+            true
+        } catch (_: KorinException) {
+            false
+        } catch (e: RuntimeException) {
+            safeLog("list check failed: ${e.message}")
+            true
+        } catch (e: LinkageError) {
+            safeLog("list check failed: ${e.message}")
+            true
+        }
 
     private fun retryReload() {
         val due = reloadRetryAt != 0L && clock() >= reloadRetryAt
@@ -195,12 +308,35 @@ class FilterRunner(
         val until = inputs.settings.pausedUntilMs
         val paused = inputs.isPaused(clock())
         val state = if (paused) FilterState.Paused(until) else FilterState.Active(EngineConfig.missing(inputs))
-        status.publish(this, state)
+        publishWhenRouted(state)
         val wantAlarm = if (paused && until != Settings.PAUSED_UNTIL_REENABLED) until else 0L
         if (wantAlarm != resumeAt) {
             resumeAt = wantAlarm
             if (wantAlarm == 0L) host.cancelResume() else host.scheduleResume(wantAlarm)
         }
+    }
+
+    /**
+     * Publishes [state] once Android routes the other apps' DNS into the tunnel ([FilterHost.vpnNetworkReady]),
+     * at most [VPN_WAIT_MS] after the first attempt: "protected" is never shown before it is true (M3).
+     */
+    private fun publishWhenRouted(state: FilterState) {
+        if (waiting == null && host.vpnNetworkReady()) return run { status.publish(this, state) }
+        if (waiting == null) {
+            waitingSince = clock()
+            status.publish(this, FilterState.Starting)
+        }
+        waiting = state
+        publishWaiting()
+    }
+
+    private fun publishWaiting() {
+        val state = waiting ?: return
+        val routed = host.vpnNetworkReady()
+        if (!routed && clock() - waitingSince < VPN_WAIT_MS) return
+        if (!routed) safeLog("no VPN network reported within $VPN_WAIT_MS ms: showing ${state::class.simpleName}")
+        waiting = null
+        status.publish(this, state)
     }
 
     private fun endExpiredPause() {
@@ -221,10 +357,42 @@ class FilterRunner(
         when (policy.onFailure()) {
             RestartPolicy.Decision.RESTART -> {
                 retryPending = true
+                restartAt = clock() + policy.nextDelayMs()
                 status.publish(this, FilterState.Starting) // nothing filters until the restart
+                startBridge()
             }
             RestartPolicy.Decision.GIVE_UP -> giveUp()
         }
+    }
+
+    /**
+     * While a restart waits, DNS goes on unfiltered through a pass-through on the tunnel, so the phone is
+     * never left without DNS (the state stays Starting: nothing is filtered). Best effort.
+     */
+    private fun startBridge() {
+        val upstream = desired?.let(EngineConfig::upstreamJson) ?: return
+        val fd = host.openTunFd() ?: return
+        val started = startOn(fd, "bridge") { native.nativePassthroughStart(fd, upstream) }
+        bridge = started?.takeIf { it != NOT_STARTED } ?: 0L
+    }
+
+    /** A bridge that failed is stopped, not restarted: the restart itself is due soon. */
+    private fun checkBridge() {
+        val b = bridge
+        if (b != 0L && guard("bridge status") { native.nativeFilterStatus(b) } != STATUS_RUNNING) stopBridge()
+    }
+
+    private fun stopBridge() {
+        val b = bridge
+        bridge = 0L
+        if (b != 0L) guard("bridge stop") { native.nativeFilterStop(b) }
+    }
+
+    /** The fallback forwards to the resolvers of the current inputs: «Operador» follows network changes (M4). */
+    private fun followResolvers(inputs: FilterInputs) {
+        if (EngineConfig.upstreamJson(inputs) == passthroughUpstream) return
+        stopNative()
+        if (!startPassthrough() && !finished) closeWithError("fallback failed")
     }
 
     private fun giveUp() {
@@ -255,6 +423,7 @@ class FilterRunner(
         if (started == null || started == NOT_STARTED) return false
         handle = started
         passthrough = true
+        passthroughUpstream = upstream
         status.publish(this, FilterState.Fallback)
         host.cancelResume()
         resumeAt = 0L
@@ -270,10 +439,13 @@ class FilterRunner(
     private fun stopNative() {
         val h = handle
         handle = 0L
+        waiting = null
         passthrough = false
+        passthroughUpstream = null
         appliedJson = null
         reloadRetryAt = 0L
         if (h != 0L) guard("stop") { native.nativeFilterStop(h) }
+        stopBridge()
     }
 
     /**
@@ -321,6 +493,7 @@ class FilterRunner(
         const val ENGINE_UNAVAILABLE = ENGINE_UNAVAILABLE_REASON
         const val RELOAD_FIRST_RETRY_MS = 1_000L
         const val RELOAD_MAX_RETRY_MS = 60_000L
+        const val VPN_WAIT_MS = 2_000L
     }
 }
 
@@ -351,23 +524,33 @@ fun filterInputs(
  * The end of one VPN service instance: [EgtKorinVpnService.onRevoke] and `onDestroy` each queue one step
  * on the service's serial dispatcher. A revoke (another VPN took over, the user disconnected it) leaves
  * the filter off: its settings write can suspend and let the destroy step run first, so the destroy step
- * must never restart the service after a revoke.
+ * must never restart the service after a revoke. [restart] asks Android to start the service again and
+ * says whether it accepted.
  */
 class FilterTeardown(
     private val runner: FilterRunner,
     private val settings: SettingsRepository,
     private val status: FilterStatus,
-    private val restart: () -> Unit,
+    private val restart: () -> Boolean,
 ) {
     private val revoked = AtomicBoolean(false)
-    private val systemStart = AtomicBoolean(false)
+    private val startAfterError = AtomicBoolean(false)
+    private val enabling = ConcurrentLinkedQueue<Job>()
 
     /**
-     * «VPN siempre activa» started the service while this instance was shutting down
-     * ([ServiceStarts.Start.STOP_AFTER_TEARDOWN]): [destroyed] turns the filter setting on before it
-     * decides, so the relaunch follows the system's request.
+     * A start request reached this instance after its first one (`onStartCommand`, main thread). [enable]
+     * is the system's own write of the filter setting («VPN siempre activa»), queued when the request
+     * arrived, so a later off from the user is written after it and wins (final review I1); [destroyed]
+     * waits for it before it reads the setting. A start from the user while the status shows an error is
+     * a request to try again: [destroyed] relaunches even after that error (final review I2).
      */
-    fun systemStartedWhileShuttingDown() = systemStart.set(true)
+    fun startArrived(
+        fromSystem: Boolean,
+        enable: Job?,
+    ) {
+        if (enable != null) enabling.add(enable)
+        if (!fromSystem && status.state.value is FilterState.Error) startAfterError.set(true)
+    }
 
     /** Called in `onRevoke` itself, before any step is queued. */
     fun markRevoked() = revoked.set(true)
@@ -382,21 +565,18 @@ class FilterTeardown(
     /**
      * `onDestroy`: stops the runner. A start that raced with a stop (the user turned the filter off and
      * on within a moment) can reach this instance after it began shutting down ([ServiceStarts]): restart
-     * the service if the filter is still wanted (the settings hold the user's last request) and no other
-     * instance runs it. Not after an error (the user turns it on again) and never after a revoke.
+     * the service if the filter is still wanted (the settings hold the last request, user's or system's)
+     * and no other instance runs it. After an error only if the user asked for a start since; never after
+     * a revoke. A relaunch Android refuses is reported as an error (final review M6).
      */
     @Suppress("TooGenericExceptionCaught") // a settings error must not escape the teardown
     suspend fun destroyed() {
         runner.stop()
         if (revoked.get()) return
-        if (systemStart.getAndSet(false)) {
-            try {
-                settings.update { it.copy(filterEnabled = true) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                safeLog("cannot enable the filter at teardown", e)
-            }
+        var write = enabling.poll()
+        while (write != null) {
+            write.join()
+            write = enabling.poll()
         }
         val wanted =
             try {
@@ -407,7 +587,8 @@ class FilterTeardown(
                 safeLog("settings unreadable at teardown", e)
                 false
             }
-        if (wanted && !revoked.get() && status.isIdle()) restart()
+        val relaunch = wanted && !revoked.get() && status.canRelaunch(startAfterError.get())
+        if (relaunch && !restart()) status.reportStartFailure()
     }
 }
 

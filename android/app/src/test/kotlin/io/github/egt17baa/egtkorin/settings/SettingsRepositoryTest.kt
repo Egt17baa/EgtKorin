@@ -132,6 +132,17 @@ class SettingsRepositoryTest {
         }
 
     @Test
+    fun `stored never emits the defaults for a read error - the running filter is not turned off`() =
+        runTest {
+            val store = FlakyStore(failures = 2, then = preferencesOf(SettingsKeys.FILTER_ENABLED to true))
+
+            val first = DataStoreSettingsRepository(store).stored.first()
+
+            assertEquals(Settings(filterEnabled = true), first)
+            assertEquals(3, store.reads)
+        }
+
+    @Test
     fun `any other exception is not swallowed`() =
         runTest {
             val store = FlakyStore(failures = 1, then = emptyPreferences(), error = { IllegalStateException("boom") })

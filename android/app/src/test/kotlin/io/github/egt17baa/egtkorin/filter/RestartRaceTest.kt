@@ -19,7 +19,8 @@ import org.junit.Test
  * Quick toggles against Android's lifecycle for a VpnService, reduced to what the restart race depends
  * on: a service is destroyed only once it is neither started nor bound, and the VPN binding ends some time
  * after the tunnel closes. Each instance wires [ServiceStarts], [FilterRunner] and [FilterTeardown] the way
- * `EgtKorinVpnService` does. Whatever the interleaving, on must end Active and off must end Off.
+ * `EgtKorinVpnService` does, and every settings write goes through one [SerialCommands] queue as in
+ * `FilterController`. Whatever the interleaving, the last request wins: on ends Active, off ends Off.
  */
 class RestartRaceTest {
     private val clock = TestClock()
@@ -30,9 +31,25 @@ class RestartRaceTest {
     private inner class Android(
         val scope: CoroutineScope,
     ) {
+        /**
+         * FilterController's queue: the user's and the system's requests, in the order they were made. On the
+         * test's thread but not its child, so the test does not wait for the endless queue loop to end.
+         */
+        val commands = SerialCommands(CoroutineScope(scope.coroutineContext.minusKey(Job) + Job()))
+
         var instance: Instance? = null
         var created = 0
         var started = false
+
+        /** Android refuses to start the service (say, a background start it does not allow). */
+        var refuseStarts = false
+
+        /** What the teardown's relaunch does: a start request, refused or not. */
+        fun relaunch(): Boolean {
+            if (refuseStarts) return false
+            startService()
+            return true
+        }
 
         fun startService(fromSystem: Boolean = false) {
             val i = instance ?: Instance(this).also { instance = it }.also { created++ }
@@ -71,25 +88,27 @@ class RestartRaceTest {
 
                 override fun shutdown() = this@Instance.shutdown()
             }
-        private val runner = FilterRunner(native, host, status, clock)
-        private val end = FilterTeardown(runner, settings, status) { android.startService() }
+        val runner = FilterRunner(native, host, status, clock)
+        private val end = FilterTeardown(runner, settings, status) { android.relaunch() }
         private var job: Job? = null
 
         fun onStartCommand(fromSystem: Boolean) {
+            val enable =
+                if (fromSystem) android.commands.submit { settings.update { it.copy(filterEnabled = true) } } else null
             when (starts.onStart(fromSystem)) {
                 ServiceStarts.Start.RUN -> {
                     runner.claim()
                     job =
                         android.scope.launch {
-                            if (fromSystem) settings.update { it.copy(filterEnabled = true) }
+                            enable?.join()
                             runner.follow(settings.state.map { inputs(settings = it) })
                             shutdown()
                         }
                 }
-                ServiceStarts.Start.ENABLE -> android.scope.launch { settings.update { it.copy(filterEnabled = true) } }
-                ServiceStarts.Start.NONE -> Unit
+                ServiceStarts.Start.ENABLE -> Unit
+                ServiceStarts.Start.NONE -> end.startArrived(fromSystem, enable)
                 ServiceStarts.Start.STOP_AFTER_TEARDOWN -> {
-                    if (fromSystem) end.systemStartedWhileShuttingDown()
+                    end.startArrived(fromSystem, enable)
                     android.stopSelf()
                 }
             }
@@ -105,14 +124,16 @@ class RestartRaceTest {
         }
     }
 
-    /** What FilterController does: the setting first, then the start request. */
+    /** What FilterController does: the setting first, then the start request, queued after earlier requests. */
     private fun Android.userOn() {
-        settings.state.value = settings.state.value.copy(filterEnabled = true)
-        startService()
+        commands.submit {
+            settings.update { it.copy(filterEnabled = true) }
+            startService()
+        }
     }
 
-    private fun userOff() {
-        settings.state.value = settings.state.value.copy(filterEnabled = false)
+    private fun Android.userOff() {
+        commands.submit { settings.update { it.copy(filterEnabled = false) } }
     }
 
     private suspend fun settle() = repeat(SETTLE_STEPS) { yield() }
@@ -139,7 +160,7 @@ class RestartRaceTest {
             settle()
             android.assertActive(instances = 1)
 
-            userOff()
+            android.userOff()
             settle() // follow closed the tunnel and stopped the service; the binding is still there
             assertEquals(FilterState.Off, status.state.value)
             android.userOn() // reaches the same instance, which is shutting down
@@ -158,13 +179,13 @@ class RestartRaceTest {
             android.userOn()
             settle()
 
-            userOff()
+            android.userOff()
             android.userOn() // before follow sees the off
             settle()
             android.assertActive(instances = 1)
             assertEquals(1, native.starts.size)
 
-            userOff()
+            android.userOff()
             settle()
             android.unbind()
             settle()
@@ -179,7 +200,7 @@ class RestartRaceTest {
         runBlocking {
             val android = Android(this)
             android.userOn()
-            userOff() // before the new instance applied anything
+            android.userOff() // before the new instance applied anything
             settle()
 
             android.assertOff()
@@ -193,10 +214,10 @@ class RestartRaceTest {
             val android = Android(this)
             android.userOn()
             settle()
-            userOff()
+            android.userOff()
             settle()
             android.userOn() // reaches the dying instance
-            userOff() // and the user changes their mind again before the teardown
+            android.userOff() // and the user changes their mind again before the teardown
             settle()
             android.unbind()
             settle()
@@ -211,7 +232,7 @@ class RestartRaceTest {
             val android = Android(this)
             android.userOn()
             settle()
-            userOff()
+            android.userOff()
             settle()
             android.startService(fromSystem = true)
             settle()
@@ -220,6 +241,83 @@ class RestartRaceTest {
 
             android.assertActive(instances = 2)
             coroutineContext.cancelChildren()
+        }
+
+    // Final review I1: "VPN siempre activa" must not overwrite an off that came after it.
+    @Test
+    fun `always_on_start_then_user_off_during_shutdown - the later off wins`() =
+        runBlocking {
+            val android = Android(this)
+            android.userOn()
+            settle()
+            android.userOff()
+            settle()
+            android.startService(fromSystem = true) // reaches the dying instance
+            settle()
+            android.userOff() // the user's off comes after the system's start
+            settle()
+            android.unbind()
+            settle()
+
+            android.assertOff()
+            assertFalse(settings.state.value.filterEnabled)
+            assertEquals(1, android.created)
+        }
+
+    // Final review I2: an explicit start after an error is never dropped.
+    @Test
+    fun `user_start_after_error_during_shutdown - the filter starts again and ends Active`() =
+        runBlocking {
+            val android = Android(this)
+            android.userOn()
+            settle()
+            android.instance!!.runner.fail("filter failed") // the runner gave up: Error, the service stops
+            settle()
+            assertTrue(status.state.value is FilterState.Error)
+
+            android.userOn() // the user saw the error and turns the filter on again
+            settle()
+            android.unbind()
+            settle()
+
+            android.assertActive(instances = 2)
+            coroutineContext.cancelChildren()
+        }
+
+    @Test
+    fun `error_without_a_new_start - the teardown does not relaunch a failing filter`() =
+        runBlocking {
+            val android = Android(this)
+            android.userOn()
+            settle()
+            android.instance!!.runner.fail("filter failed")
+            settle()
+            android.unbind()
+            settle()
+
+            assertTrue(status.state.value is FilterState.Error)
+            assertNull(android.instance)
+            assertEquals(1, android.created)
+        }
+
+    // Final review M6: a relaunch Android refuses is reported, not left as Off with the setting on.
+    @Test
+    fun `refused_relaunch - reports an error instead of a silent Off`() =
+        runBlocking {
+            val android = Android(this)
+            android.userOn()
+            settle()
+            android.userOff()
+            settle()
+            android.userOn() // reaches the dying instance
+            settle()
+            android.refuseStarts = true
+            android.unbind()
+            settle()
+
+            assertEquals(FilterState.Error("service not started"), status.state.value)
+            assertTrue(settings.state.value.filterEnabled)
+            assertNull(android.instance)
         }
 
     private companion object {

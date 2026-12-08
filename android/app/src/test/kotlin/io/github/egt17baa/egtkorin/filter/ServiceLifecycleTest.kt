@@ -27,7 +27,11 @@ class ServiceLifecycleTest {
         runBlocking {
             val settings = GatedSettings()
             runner.apply(inputs())
-            val end = FilterTeardown(runner, settings, status) { restarts++ }
+            val end =
+                FilterTeardown(runner, settings, status) {
+                    restarts++
+                    true
+                }
 
             // onRevoke, then onDestroy: both queued on the same serial dispatcher.
             val revoke = launch { end.revoke() }
@@ -47,7 +51,10 @@ class ServiceLifecycleTest {
             val settings = FakeSettings()
             runner.apply(inputs())
 
-            FilterTeardown(runner, settings, status) { restarts++ }.destroyed()
+            FilterTeardown(runner, settings, status) {
+                restarts++
+                true
+            }.destroyed()
 
             assertEquals(1, restarts)
         }
@@ -60,11 +67,17 @@ class ServiceLifecycleTest {
             val newer = FilterRunner(native, FakeHost(), status, clock)
             newer.claim()
 
-            FilterTeardown(runner, settings, status) { restarts++ }.destroyed()
+            FilterTeardown(runner, settings, status) {
+                restarts++
+                true
+            }.destroyed()
             assertEquals(0, restarts) // the newer instance runs the filter
 
             newer.fail("filter failed")
-            FilterTeardown(newer, settings, status) { restarts++ }.destroyed()
+            FilterTeardown(newer, settings, status) {
+                restarts++
+                true
+            }.destroyed()
             assertEquals(0, restarts) // after an error the user turns it on again
         }
 

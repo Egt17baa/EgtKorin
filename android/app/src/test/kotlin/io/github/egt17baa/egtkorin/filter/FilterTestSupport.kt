@@ -38,6 +38,10 @@ internal class FakeFilterNative : KorinNativeApi {
     /** Every configuration the engine accepted (start or reload), in order. */
     val configs = mutableListOf<String>()
     var failStart = false
+
+    /** Kinds whose list file does not load: a start or reload naming it fails, and so does its validation. */
+    var badLists = emptySet<String>()
+    val validations = mutableListOf<String>()
     var failPassthrough = false
     var failUpdate = false
     var statusThrows = false
@@ -63,7 +67,14 @@ internal class FakeFilterNative : KorinNativeApi {
     override fun nativeValidateListFile(
         kind: String,
         path: String,
-    ): Unit = error("not used")
+    ) {
+        validations += kind
+        if (kind in badLists) throw KorinException("invalid list $kind")
+    }
+
+    private fun refuseBadLists(configJson: String) {
+        badLists.forEach { if ("\"kind\":\"$it\"" in configJson) throw KorinException("invalid list $it") }
+    }
 
     override fun nativeFilterStart(
         tunFd: Int,
@@ -72,6 +83,7 @@ internal class FakeFilterNative : KorinNativeApi {
         if (libraryMissing) throw UnsatisfiedLinkError("no libkorin_jni.so")
         starts += tunFd to configJson
         if (failStart) throw KorinException("invalid list ads")
+        refuseBadLists(configJson)
         configs += configJson
         return next++.also { status[it] = 0 }
     }
@@ -92,6 +104,7 @@ internal class FakeFilterNative : KorinNativeApi {
     ) {
         updateAttempts++
         if (failUpdate) throw KorinException("invalid list malware")
+        refuseBadLists(configJson)
         updates += handle to configJson
         configs += configJson
     }
@@ -174,6 +187,10 @@ internal class FakeHost : FilterHost {
     override fun shutdown() {
         shutdowns++
     }
+
+    var vpnReady = true
+
+    override fun vpnNetworkReady() = vpnReady
 }
 
 internal class FakeSettings(

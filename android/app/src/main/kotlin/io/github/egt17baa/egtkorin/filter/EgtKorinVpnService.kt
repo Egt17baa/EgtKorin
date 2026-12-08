@@ -24,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -59,6 +60,7 @@ class EgtKorinVpnService :
     private lateinit var end: FilterTeardown
     private lateinit var notifications: FilterNotifications
     private lateinit var monitor: PrivateDnsMonitor
+    private lateinit var vpnNetwork: VpnNetworkWatch
 
     @Volatile
     private var listsListener: OnListsChanged? = null
@@ -66,8 +68,12 @@ class EgtKorinVpnService :
     override fun onCreate() {
         super.onCreate()
         notifications = FilterNotifications(this)
-        monitor = PrivateDnsMonitor(getSystemService(ConnectivityManager::class.java))
-        runner = FilterRunner(graph.native, this, graph.filterStatus, System::currentTimeMillis)
+        val cm = getSystemService(ConnectivityManager::class.java)
+        monitor = PrivateDnsMonitor(cm)
+        vpnNetwork = VpnNetworkWatch(cm, Process.myUid()) { scope.launch { runner.onVpnNetwork() } }
+        // The lists are read again before every restart: a switch the listener missed is not lost (I3 b).
+        val lists = { graph.listsStore.active() }
+        runner = FilterRunner(graph.native, this, graph.filterStatus, System::currentTimeMillis, lists)
         end = FilterTeardown(runner, graph.settings, graph.filterStatus) { start(applicationContext) }
         contained("notification channels") { notifications.createChannels() }
     }
@@ -79,17 +85,20 @@ class EgtKorinVpnService :
     ): Int {
         enterForeground()
         val fromSystem = intent?.action == VpnService.SERVICE_INTERFACE // «VPN siempre activa» started us
+        // The system's "on" is written when its request arrives, in order with the user's own requests, so
+        // an off the user asks for afterwards always wins (final review I1).
+        val enable = if (fromSystem) contained("enable") { graph.filter.launch { it.enableBySystem() } } else null
         when (starts.onStart(fromSystem)) {
             ServiceStarts.Start.RUN -> {
                 runner.claim() // from now on an older instance's late teardown cannot overwrite the status
-                scope.launch { run(fromSystem) }
+                scope.launch { run(enable) }
             }
-            ServiceStarts.Start.ENABLE -> scope.launch { graph.settings.update { it.copy(filterEnabled = true) } }
-            ServiceStarts.Start.NONE -> Unit
+            ServiceStarts.Start.ENABLE -> Unit
+            ServiceStarts.Start.NONE -> end.startArrived(fromSystem, enable)
             ServiceStarts.Start.STOP_AFTER_TEARDOWN -> {
                 // A started service is never destroyed: stop again, so onDestroy runs once the VPN binding
                 // ends and the teardown relaunches the service if the filter is still wanted.
-                if (fromSystem) end.systemStartedWhileShuttingDown()
+                end.startArrived(fromSystem, enable)
                 stopSelf()
             }
         }
@@ -108,6 +117,7 @@ class EgtKorinVpnService :
         val ours = listsListener
         if (ours != null && graph.listsListener === ours) graph.listsListener = null
         monitor.stop()
+        vpnNetwork.stop()
         closeTunnel() // at once; the native thread is stopped (and waited for) off the main thread
         val e = end
         teardown.launch { e.destroyed() }
@@ -116,9 +126,9 @@ class EgtKorinVpnService :
 
     /** Sets the filter up and follows its inputs; a failure on the way ends in Error, never in Starting. */
     @Suppress("TooGenericExceptionCaught") // whatever breaks here, the tunnel must not stay up unserved
-    private suspend fun run(fromSystem: Boolean) {
+    private suspend fun run(enable: Job?) {
         try {
-            if (runner.ensureEngine()) runFilter(fromSystem)
+            if (runner.ensureEngine()) runFilter(enable)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -127,8 +137,8 @@ class EgtKorinVpnService :
         }
     }
 
-    private suspend fun runFilter(fromSystem: Boolean) {
-        if (fromSystem) contained("enable") { graph.settings.update { it.copy(filterEnabled = true) } }
+    private suspend fun runFilter(enable: Job?) {
+        enable?.join() // the system's "on" first, so the filter does not see the old "off" and stop at once
         contained("lists maintenance") { graph.startListsMaintenance() }
         val lists =
             watchLists(graph.listsStore) { listener ->
@@ -136,10 +146,15 @@ class EgtKorinVpnService :
                 graph.listsListener = listener
             }
         monitor.start()
-        if (!scope.isActive) monitor.stop() // onDestroy ran meanwhile: do not leave the callback registered
+        vpnNetwork.start()
+        if (!scope.isActive) { // onDestroy ran meanwhile: do not leave the callbacks registered
+            monitor.stop()
+            vpnNetwork.stop()
+        }
         scope.launch { showStatus() }
         scope.launch { pumpEvents() }
-        val inputs = filterInputs(graph.settings.settings, allowedDomains(), lists, monitor.network, neverBlock())
+        // stored: a passing read error never looks like "off" to the running filter (final review M5).
+        val inputs = filterInputs(graph.settings.stored, allowedDomains(), lists, monitor.network, neverBlock())
         runner.follow(inputs) // the user turned the filter off: the tunnel is closed and the state is Off
         shutdown()
     }
@@ -240,6 +255,8 @@ class EgtKorinVpnService :
     override fun closeFd(fd: Int) {
         contained("closing a descriptor") { ParcelFileDescriptor.adoptFd(fd).close() }
     }
+
+    override fun vpnNetworkReady(): Boolean = vpnNetwork.ready
 
     override fun isLockdown(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isLockdownEnabled
 

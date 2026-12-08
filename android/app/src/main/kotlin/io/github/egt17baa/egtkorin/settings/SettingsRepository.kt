@@ -22,6 +22,13 @@ interface SettingsRepository {
     /** Current settings; emits again on every change. */
     val settings: Flow<Settings>
 
+    /**
+     * Like [settings], but a read error is never turned into the defaults: it is retried quietly and only
+     * what is stored is emitted. For the running filter, where a default "off" would stop it (final review
+     * M5); screens use [settings], which fails safe.
+     */
+    val stored: Flow<Settings> get() = settings
+
     /** Atomically replaces the settings with [transform] applied to the current ones. */
     suspend fun update(transform: (Settings) -> Settings)
 }
@@ -55,6 +62,12 @@ class DataStoreSettingsRepository(
                     false
                 }
             }.map { read(it) }
+            .distinctUntilChanged()
+
+    override val stored: Flow<Settings> =
+        store.data
+            .retryQuietly(::retryDelayMs)
+            .map { read(it) }
             .distinctUntilChanged()
 
     override suspend fun update(transform: (Settings) -> Settings) {

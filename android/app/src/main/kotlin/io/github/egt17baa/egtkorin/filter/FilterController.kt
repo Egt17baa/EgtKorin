@@ -18,7 +18,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -34,6 +33,9 @@ class FilterCommands(
     suspend fun enable() = settings.update { it.copy(filterEnabled = true, pausedUntilMs = 0) }
 
     suspend fun disable() = settings.update { it.copy(filterEnabled = false, pausedUntilMs = 0) }
+
+    /** «VPN siempre activa» started the service: the filter is on (a pause the user chose stays). */
+    suspend fun enableBySystem() = settings.update { it.copy(filterEnabled = true) }
 
     suspend fun pause(untilMs: Long) = settings.update { it.copy(pausedUntilMs = untilMs.coerceAtLeast(0)) }
 
@@ -110,6 +112,9 @@ class FilterController(
     private val failures = CoroutineExceptionHandler { _, e -> safeLog("filter command failed", e) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + failures)
 
+    /** Every command, from the screens, the notifications and the service, in the order it was asked for. */
+    private val serial = SerialCommands(scope)
+
     internal val commands: FilterCommands by lazy {
         FilterCommands(graph.settings, graph.db.allowedDomains(), System::currentTimeMillis)
     }
@@ -125,8 +130,7 @@ class FilterController(
     override fun start() {
         launch { commands ->
             commands.enable()
-            val started = EgtKorinVpnService.start(app)
-            if (!started) graph.filterStatus.state.value = FilterState.Error("service not started")
+            if (!EgtKorinVpnService.start(app)) graph.filterStatus.reportStartFailure()
         }
     }
 
@@ -134,8 +138,7 @@ class FilterController(
     override fun stop() {
         launch { commands ->
             commands.disable()
-            // No service left to report Off after an error: clear the error here.
-            if (graph.filterStatus.state.value is FilterState.Error) graph.filterStatus.state.value = FilterState.Off
+            graph.filterStatus.clearError() // no service left to report Off after an error
         }
     }
 
@@ -162,9 +165,10 @@ class FilterController(
     override suspend fun allow(domain: String): AllowResult = withContext(Dispatchers.IO) { commands.allow(domain) }
 
     /**
-     * Runs [block] with the commands in the background; failures are logged, never thrown. The commands
-     * come as a parameter, not a receiver, so a call inside [block] can never resolve to this class's
-     * methods of the same name (which would launch again, without end).
+     * Runs [block] with the commands in the background, after every command asked for before it
+     * ([SerialCommands]); failures are logged, never thrown. The returned job completes when [block] has
+     * run. The commands come as a parameter, not a receiver, so a call inside [block] can never resolve to
+     * this class's methods of the same name (which would launch again, without end).
      */
-    internal fun launch(block: suspend (FilterCommands) -> Unit): Job = scope.launch { block(commands) }
+    internal fun launch(block: suspend (FilterCommands) -> Unit): Job = serial.submit { block(commands) }
 }
