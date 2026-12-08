@@ -33,9 +33,42 @@ fn detects_appsflyer() {
 }
 
 #[test]
-fn facebook_via_appevents() {
+fn facebook_app_events_is_not_audience_network() {
+    // App Events ships in facebook-core, which Login and Share also pull in.
     let n = s(&["Lcom/facebook/appevents/AppEventsLogger;"]);
+    assert_eq!(db().detect(&n), vec!["facebook-app-events".to_string()]);
+    let n = s(&["Lcom/facebook/ads/AdView;"]);
     assert_eq!(db().detect(&n), vec!["facebook".to_string()]);
+    assert!(
+        db().detect(&s(&["Lcom/facebook/login/LoginManager;"]))
+            .is_empty()
+    );
+}
+
+#[test]
+fn advertising_id_client_is_not_admob() {
+    // play-services-ads-identifier, which attribution SDKs ask for, is not AdMob.
+    let n = s(&["Lcom/google/android/gms/ads/identifier/AdvertisingIdClient;"]);
+    assert!(db().detect(&n).is_empty());
+    let n = s(&["Lcom/google/android/gms/ads/initialization/InitializationStatus;"]);
+    assert_eq!(db().detect(&n), vec!["admob".to_string()]);
+}
+
+#[test]
+fn vungle_current_and_legacy_packages() {
+    for n in ["Lcom/vungle/ads/VungleAds;", "Lcom/vungle/warren/Vungle;"] {
+        assert_eq!(db().detect(&s(&[n])), vec!["vungle".to_string()], "{n}");
+    }
+}
+
+#[test]
+fn mixed_observability_suites_are_not_listed() {
+    // Opinion condition 7: doubtful category, so omitted.
+    let n = s(&[
+        "Lcom/datadog/android/Datadog;",
+        "Lcom/newrelic/agent/android/NewRelic;",
+    ]);
+    assert!(db().detect(&n).is_empty());
 }
 
 #[test]
@@ -92,7 +125,7 @@ fn bundled_db_has_60_to_100_signatures() {
         assert!(ids.contains(id), "original id {id} missing");
     }
     let all = [
-        "Lcom/google/android/gms/ads/X;",
+        "Lcom/google/android/gms/ads/initialization/X;",
         "Lcom/google/firebase/analytics/X;",
         "Lcom/facebook/ads/X;",
         "Lcom/appsflyer/X;",

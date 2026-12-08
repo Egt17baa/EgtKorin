@@ -832,7 +832,7 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
   **favorable con condiciones**. Los prefijos son datos técnicos públicos que el proyecto redacta
   desde la documentación de cada fabricante; la lista es una base propia.
 - **Procedencia:** `docs/legal/firmas-de-rastreadores.md`, con la página del fabricante y la fecha
-  de consulta de **cada** `id` (61 firmas a 2026-12-08), el aviso sobre marcas, el canal de
+  de consulta de **cada** `id` (63 firmas a 2026-12-08, tras la revisión del mismo día), el aviso sobre marcas, el canal de
   rectificación y los SDK omitidos. `scripts/test_data_files.py` comprueba que no falte ningún `id`.
 - **Condiciones:** (a) prohibido consultar o extraer εxodus Privacy (ficha `exodus-privacy`) o
   cualquier otra base o lista de rastreadores de terceros; (b) solo el identificador, sin texto ni

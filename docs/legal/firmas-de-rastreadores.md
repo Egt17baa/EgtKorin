@@ -31,6 +31,15 @@
    mediación), `analytics` (analítica de uso y de sesiones), `marketing` (atribución, mensajería y
    *engagement*) o `crash` (informes de errores y monitorización de fallos).
 5. **Solo el identificador.** No se copia texto, código de ejemplo, logotipos ni capturas.
+6. **Comprobación negativa (solo `admob`).** Para confirmar que ningún prefijo de `admob` cubre
+   bibliotecas de Google que no son de anuncios, se listaron los nombres de paquete (sin
+   descompilar) de los artefactos publicados por Google en su repositorio Maven
+   (`dl.google.com/dl/android/maven2`): `play-services-ads-identifier` 18.3.0 solo contiene
+   `com/google/android/gms/ads/identifier` y `com/google/android/gms/internal/ads_identifier`, y
+   `play-services-basement`, `play-services-base`, `play-services-appset` y los
+   `play-services-measurement*` de Firebase Analytics no contienen ninguna clase bajo
+   `com/google/android/gms/ads/`. Esta comprobación no aporta prefijos: solo descarta falsos
+   positivos.
 
 ## 2. Aviso sobre marcas
 
@@ -45,14 +54,26 @@ siguiente versión.
 
 ## 3. Firmas
 
-Fecha de todas las consultas: 2026-12-08. Las 11 primeras son las firmas originales (Plan 1); se
-mantienen sus `id` y prefijos y se documenta ahora su procedencia.
+Fecha de todas las consultas: 2026-12-08. Las 11 primeras son las firmas originales (Plan 1) y
+conservan su `id`. Tras la revisión del 2026-12-08 cambian dos de ellas:
+
+- `admob` ya no usa `Lcom/google/android/gms/ads/`, que también cubre
+  `com.google.android.gms.ads.identifier` (`AdvertisingIdClient`, de la biblioteca
+  `play-services-ads-identifier` que piden los SDK de atribución). Ahora lista los subpaquetes
+  públicos del SDK de anuncios de Google que enumera su referencia de API (`package-summary` de
+  `com.google.android.gms.ads`), entre los que no está `identifier`.
+- `facebook` pasa a ser solo Meta Audience Network (`Lcom/facebook/ads/`). App Events
+  (`Lcom/facebook/appevents/`) va en su propia firma, `facebook-app-events`, porque está en
+  `facebook-core`, que también traen el inicio de sesión y «Compartir» de Facebook. Su categoría es
+  `marketing`: Meta la describe para «targeting, measurement and optimization» de anuncios y la
+  registra automáticamente («App installs, launches, and in-app purchases are automatically logged
+  with the Facebook SDK»).
 
 | Firma (`id`) | Nombre | Categoría | Prefijos | Página del fabricante | Fecha |
 |---|---|---|---|---|---|
-| `admob` | Google AdMob | ads | `Lcom/google/android/gms/ads/` | <https://developers.google.com/admob/android/quick-start>, <https://developers.google.com/android/reference/com/google/android/gms/ads/MobileAds> | 2026-12-08 |
+| `admob` | Google AdMob | ads | `Lcom/google/android/gms/ads/admanager/`, `Lcom/google/android/gms/ads/appopen/`, `Lcom/google/android/gms/ads/formats/`, `Lcom/google/android/gms/ads/h5/`, `Lcom/google/android/gms/ads/initialization/`, `Lcom/google/android/gms/ads/interstitial/`, `Lcom/google/android/gms/ads/mediation/`, `Lcom/google/android/gms/ads/nativead/`, `Lcom/google/android/gms/ads/preload/`, `Lcom/google/android/gms/ads/query/`, `Lcom/google/android/gms/ads/rewarded/`, `Lcom/google/android/gms/ads/rewardedinterstitial/` | <https://developers.google.com/android/reference/com/google/android/gms/ads/package-summary>, <https://developers.google.com/admob/android/quick-start> | 2026-12-08 |
 | `firebase-analytics` | Firebase Analytics | analytics | `Lcom/google/firebase/analytics/` | <https://firebase.google.com/docs/reference/android/com/google/firebase/analytics/FirebaseAnalytics> | 2026-12-08 |
-| `facebook` | Facebook SDK / Audience Network | ads | `Lcom/facebook/ads/`, `Lcom/facebook/appevents/` | <https://developers.facebook.com/docs/audience-network/guides/ad-formats/banner/android>, <https://developers.facebook.com/docs/reference/androidsdk/current/facebook/com/facebook/appevents/appeventslogger.html/> | 2026-12-08 |
+| `facebook` | Meta Audience Network | ads | `Lcom/facebook/ads/` | <https://developers.facebook.com/docs/audience-network/guides/ad-formats/banner/android> | 2026-12-08 |
 | `appsflyer` | AppsFlyer | marketing | `Lcom/appsflyer/` | <https://dev.appsflyer.com/hc/docs/integrate-android-sdk> | 2026-12-08 |
 | `adjust` | Adjust | marketing | `Lcom/adjust/sdk/` | <https://dev.adjust.com/en/sdk/android> | 2026-12-08 |
 | `unity-ads` | Unity Ads | ads | `Lcom/unity3d/ads/` | <https://docs.unity.com/ads/en-us/manual/InitializingTheAndroidSDK> | 2026-12-08 |
@@ -61,6 +82,7 @@ mantienen sus `id` y prefijos y se documenta ahora su procedencia.
 | `onesignal` | OneSignal | marketing | `Lcom/onesignal/` | <https://documentation.onesignal.com/docs/android-sdk-setup> | 2026-12-08 |
 | `sentry` | Sentry | crash | `Lio/sentry/` | <https://docs.sentry.io/platforms/android/> | 2026-12-08 |
 | `mixpanel` | Mixpanel | analytics | `Lcom/mixpanel/` | <https://docs.mixpanel.com/docs/tracking-methods/sdks/android> | 2026-12-08 |
+| `facebook-app-events` | Facebook SDK (App Events) | marketing | `Lcom/facebook/appevents/` | <https://developers.facebook.com/docs/app-events/getting-started-app-events-android>, <https://developers.facebook.com/docs/reference/androidsdk/current/facebook/com/facebook/appevents/appeventslogger.html/> | 2026-12-08 |
 | `unity-levelplay` | Unity LevelPlay (ironSource) | ads | `Lcom/ironsource/mediationsdk/`, `Lcom/ironsource/sdk/`, `Lcom/unity3d/mediation/`, `Lcom/unity3d/ironsourceads/` | <https://docs.unity.com/en-us/grow/levelplay/sdk/android/sdk-integration> | 2026-12-08 |
 | `chartboost` | Chartboost | ads | `Lcom/chartboost/sdk/` | <https://docs.chartboost.com/en/monetization/integrate/android/get-started/> | 2026-12-08 |
 | `inmobi` | InMobi | ads | `Lcom/inmobi/ads/` | <https://support.inmobi.com/monetize/tools/banner-ads-for-android> | 2026-12-08 |
@@ -70,7 +92,7 @@ mantienen sus `id` y prefijos y se documenta ahora su procedencia.
 | `digital-turbine` | Digital Turbine DT Exchange / FairBid | ads | `Lcom/fyber/` | <https://docs.digitalturbine.com/dt-exchange/sdk-configuration/integrating-the-android-sdk>, <https://docs.digitalturbine.com/dt-fairbid/fairbid-sdk/initializing-the-sdk> | 2026-12-08 |
 | `criteo` | Criteo | ads | `Lcom/criteo/publisher/` | <https://publisherdocs.criteotilt.com/app/android/standalone/> | 2026-12-08 |
 | `tapjoy` | Tapjoy Offerwall | ads | `Lcom/tapjoy/` | <https://docs.unity.com/en-us/grow/offerwall/android/introduction/manual-integration> | 2026-12-08 |
-| `vungle` | Liftoff Monetize (Vungle) | ads | `Lcom/vungle/warren/` | <https://raw.githubusercontent.com/Vungle/Android-SDK/master/app/src/main/java/com/publisher/sample/MainActivity.java> | 2026-12-08 |
+| `vungle` | Liftoff Monetize (Vungle) | ads | `Lcom/vungle/ads/`, `Lcom/vungle/warren/` | <https://github.com/Vungle/VungleAds-SDK/blob/master/Samples/android/Java/app-v7-java/src/main/java/com/vungle/samples/samplejava/ui/fragment/BannerFragment.java>, <https://raw.githubusercontent.com/Vungle/Android-SDK/master/app/src/main/java/com/publisher/sample/MainActivity.java> | 2026-12-08 |
 | `appodeal` | Appodeal | ads | `Lcom/appodeal/ads/` | <https://docs.appodeal.com/android/ad-types/banner> | 2026-12-08 |
 | `yandex-ads` | Yandex Mobile Ads | ads | `Lcom/yandex/mobile/ads/` | <https://ads.yandex.com/helpcenter/en/dev/android/adaptive-sticky-banner> | 2026-12-08 |
 | `prebid-mobile` | Prebid Mobile | ads | `Lorg/prebid/mobile/` | <https://docs.prebid.org/prebid-mobile/pbm-api/android/code-integration-android.html> | 2026-12-08 |
@@ -89,14 +111,13 @@ mantienen sus `id` y prefijos y se documenta ahora su procedencia.
 | `rudderstack` | RudderStack | analytics | `Lcom/rudderstack/android/sdk/` | <https://www.rudderstack.com/docs/sources/event-streams/sdks/rudderstack-android-sdk/> | 2026-12-08 |
 | `snowplow` | Snowplow | analytics | `Lcom/snowplowanalytics/snowplow/` | <https://docs.snowplow.io/docs/sources/mobile-trackers/installation-and-set-up/> | 2026-12-08 |
 | `fullstory` | Fullstory | analytics | `Lcom/fullstory/` | <https://developer.fullstory.com/mobile/android/> | 2026-12-08 |
+| `countly` | Countly | analytics | `Lly/count/android/sdk/` | <https://github.com/Countly/countly-sdk-android/blob/master/app/src/main/java/ly/count/android/demo/App.java> | 2026-12-08 |
 | `firebase-crashlytics` | Firebase Crashlytics | crash | `Lcom/google/firebase/crashlytics/` | <https://firebase.google.com/docs/crashlytics/android/get-started>, <https://firebase.google.com/docs/reference/android/com/google/firebase/crashlytics/FirebaseCrashlytics> | 2026-12-08 |
 | `bugsnag` | Bugsnag | crash | `Lcom/bugsnag/android/` | <https://docs.bugsnag.com/platforms/android/customizing-error-reports/> | 2026-12-08 |
 | `rollbar` | Rollbar | crash | `Lcom/rollbar/` | <https://docs.rollbar.com/docs/android> | 2026-12-08 |
 | `raygun` | Raygun | crash | `Lcom/raygun/raygun4android/` | <https://raygun.com/documentation/language-guides/android/crash-reporting/installation/> | 2026-12-08 |
 | `appcenter-crashes` | Microsoft App Center Crashes | crash | `Lcom/microsoft/appcenter/crashes/` | <https://learn.microsoft.com/en-us/appcenter/sdk/getting-started/android> | 2026-12-08 |
 | `bugsee` | Bugsee | crash | `Lcom/bugsee/library/` | <https://docs.bugsee.com/sdk/android/installation/> | 2026-12-08 |
-| `new-relic` | New Relic Mobile | crash | `Lcom/newrelic/agent/android/` | <https://docs.newrelic.com/docs/mobile-monitoring/new-relic-mobile-android/install-configure/install-android-apps-gradle-android-studio/>, <https://docs.newrelic.com/docs/mobile-monitoring/new-relic-mobile-android/install-configure/android-agent-crash-reporting/> | 2026-12-08 |
-| `datadog` | Datadog Mobile | crash | `Lcom/datadog/android/` | <https://docs.datadoghq.com/real_user_monitoring/application_monitoring/android/mobile_vitals/>, <https://docs.datadoghq.com/error_tracking/frontend/mobile/android/> | 2026-12-08 |
 | `adobe-experience-platform` | Adobe Experience Platform Mobile SDK | marketing | `Lcom/adobe/marketing/mobile/` | <https://developer.adobe.com/client-sdks/home/getting-started/get-the-sdk/> | 2026-12-08 |
 | `braze` | Braze | marketing | `Lcom/braze/` | <https://www.braze.com/docs/developer_guide/sdk_integration/?sdktab=android> | 2026-12-08 |
 | `clevertap` | CleverTap | marketing | `Lcom/clevertap/android/sdk/` | <https://developer.clevertap.com/docs/android-quickstart-guide> | 2026-12-08 |
@@ -111,6 +132,8 @@ mantienen sus `id` y prefijos y se documenta ahora su procedencia.
 | `klaviyo` | Klaviyo | marketing | `Lcom/klaviyo/` | <https://raw.githubusercontent.com/klaviyo/klaviyo-android-sdk/master/README.md> | 2026-12-08 |
 | `salesforce-marketing-cloud` | Salesforce Marketing Cloud MobilePush | marketing | `Lcom/salesforce/marketingcloud/` | <https://salesforce-marketingcloud.github.io/MarketingCloudSDK-Android/javadocs/MarketingCloudSdk/7.4/com.salesforce.marketingcloud/index.html> | 2026-12-08 |
 | `bloomreach` | Bloomreach Engagement (Exponea) | marketing | `Lcom/exponea/sdk/` | <https://documentation.bloomreach.com/engagement/docs/android-sdk-setup> | 2026-12-08 |
+| `airship` | Airship | marketing | `Lcom/urbanairship/` | <https://docs.airship.com/developer/sdk-integration/android/in-app-experiences/embedded-content> | 2026-12-08 |
+| `iterable` | Iterable | marketing | `Lcom/iterable/iterableapi/` | <https://github.com/Iterable/iterable-android-sdk/blob/master/app/src/main/java/com/iterable/androidsdk/MainActivity.java> | 2026-12-08 |
 
 ## 4. SDK estudiados y omitidos
 
@@ -121,10 +144,10 @@ paquete de clase en una página pública legible sin cuenta, o cuando la categor
 | SDK | Motivo |
 |---|---|
 | Mintegral, BIGO Ads, Moloco, Smaato, Verve (PubNative), Ogury, Taboola, Teads/Outbrain, PubMatic, Equativ, myTarget, TikTok Business SDK | La página del fabricante no se pudo leer (403, 404, error de conexión o contenido solo con JavaScript) o no mostró ningún nombre de paquete de clase. |
-| Start.io, Singular, Iterable, Countly, Pendo | Centro de ayuda del fabricante inaccesible (HTTP 403). |
+| Start.io, Singular, Pendo | Centro de ayuda del fabricante inaccesible (HTTP 403). |
 | Huawei Ads Kit y Huawei Analytics Kit | La documentación devolvió 503 o solo el índice de navegación. |
 | Amazon Publisher Services | Programa con acceso por solicitud; el SDK antiguo de Amazon Mobile Ads se retiró en 2021. |
-| AppMetrica, Smartlook, Airship, Embrace, Batch, Insider, Swrve, Luciq (Instabug) | La documentación solo muestra coordenadas de Gradle, claves de `meta-data` o código sin `import`; no el paquete de las clases. |
+| AppMetrica, Smartlook, Embrace, Batch, Insider, Swrve, Luciq (Instabug) | La documentación solo muestra coordenadas de Gradle, claves de `meta-data` o código sin `import`; no el paquete de las clases. |
 | Dynatrace, AppDynamics | Página no disponible (404 o error de conexión). |
-| Liftoff Monetize, paquete `com.vungle.ads` | El centro de ayuda (HTTP 403) es la única fuente del paquete actual. Solo se incluye `Lcom/vungle/warren/`, el que muestra la muestra oficial de Vungle. |
+| Datadog, New Relic | Suites de observabilidad mixtas (monitorización de usuarios, rendimiento, registros, trazas y errores): la categoría es dudosa y se omiten (condición 7; revisión del 2026-12-08). |
 | Google Analytics para Android (v4, `com.google.android.gms.analytics`) | SDK retirado; la página ya no muestra el paquete. |
