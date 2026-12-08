@@ -325,15 +325,34 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   sin VPN» (`isLockdownEnabled`, Android 10+) arranca el paso directo de reserva (`nativePassthroughStart` sobre
   un `dup` nuevo, estado `Fallback`, aviso «La protección está detenida por un error; tienes internet sin
   filtrar»); sin él cierra el túnel (estado `Error`, aviso «La protección se ha detenido por un error») y para
-  el servicio. Mientras se espera el reinicio el estado es `Starting` y un paso directo puente
-  (`nativePassthroughStart`) mantiene la resolución de nombres, sin filtrar, para que el dispositivo no se quede
-  sin DNS durante la espera; se para antes de arrancar el motor otra vez. Cada reinicio vuelve a leer las listas
-  instaladas (`ListsStore.active()`). Una lista que el motor no acepta (`nativeValidateListFile`) se deja fuera
+  el servicio. Mientras se espera el reinicio, un paso directo puente (`nativePassthroughStart`) mantiene la
+  resolución de nombres sin filtrar (política más abajo); el estado es `Retrying` («Sin filtrar, reintentando…»
+  en el escudo y en la notificación, nunca «Estás protegido») mientras el puente responde, y `Starting` si no
+  pudo arrancar o se paró (entonces nada responde). El puente sigue los resolvedores como el paso directo de
+  reserva (un cambio de red con «Operador» lo reinicia con los nuevos, re-revisión N3) y se para antes de
+  arrancar el motor otra vez. Cada reinicio vuelve a leer las listas instaladas (`ListsStore.active()`); si no
+  hay ninguna instalada (almacén reiniciado o puntero ilegible), conserva las que usaba el filtro solo si siguen
+  verificando con las claves actuales (`ActiveLists.stillVerifies`: manifiesto firmado de su generación, misma
+  fecha, mismos ficheros, cada uno íntegro), si no arranca sin ellas (se ve «Parcial»), y en ambos casos pide la
+  instantánea de la APK (`AppGraph.reinstallBundledLists`, que después entrega al filtro lo que haya instalado;
+  re-revisión N6): nunca se quedan listas de una clave retirada. Una lista que el motor no acepta (`nativeValidateListFile`) se deja fuera
   y el filtro arranca o recarga con las demás: estado `Active` con esa lista en `missing`, en vez de caer en
   `Error` por una sola lista. Una recarga que falla
   (`nativeFilterUpdate` lanza) deja el filtro con el motor anterior: ni se para ni se cierra el túnel, y el tic
   la reintenta con espera creciente (1 s, 2 s, 4 s... hasta 60 s) hasta que el motor la acepta. Una
   configuración idéntica a la aplicada no se recarga.
+- **Política ante fallos del motor (decisión del usuario, 2026-12-08): disponibilidad antes que filtrado,
+  acotada y a la vista.** Mientras un reinicio espera (1 s, 10 s y 60 s, como mucho 3 en 10 min, ≈ 71 s en el
+  peor caso por incidente), el DNS sigue funcionando **sin filtrar** por el puente, con el estado `Retrying`
+  visible. Cortar el DNS de todo el móvil hasta 60 s por espera no protegería nada (el motor está roto en ese
+  rato) y empujaría a desactivar la app. Tras el 4.º fallo el final ya era abierto por diseño: `Fallback`
+  (también sin filtrar, con aviso) con «Bloquear conexiones sin VPN», o `Error` y túnel cerrado sin él. Un
+  «modo estricto» opcional que falle cerrado en esas esperas, para quien usa «Bloquear conexiones sin VPN»,
+  queda para el Plan 6.
+- **Arranque sin entradas** (re-revisión N7): si tras reclamar el estado no llegan las entradas del filtro en
+  30 s (los ajustes no se pueden leer: `stored` reintenta sin emitir valores por defecto), el arranque termina
+  en `Error("settings unreadable")`, con el túnel cerrado, el aviso de error y el servicio parado, en vez de
+  quedarse en `Starting` para siempre.
 - **Entradas del motor** (`EngineConfig`): ajustes (categorías, pausa, resolvedor), excepciones de Room ∪
   `never-block.txt` (copiado de `data/never-block.txt` a los assets por la tarea `copyNeverBlock`; como mucho
   64 KiB, comprobado por una prueba; `allow` lleva como mucho 10 000 nombres y 768 KiB, para que la configuración

@@ -6,8 +6,10 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -327,5 +329,18 @@ class ListsRecoveryTest {
         runBlocking { updaterWith(FakeEngine(signer, both), both).runOnce() }
 
         assertNull(store.installedGeneratedAtUnix())
+    }
+
+    // Re-review N6: lists the filter used are kept on a restart only while they still verify.
+
+    @Test
+    fun lists_still_verify_until_a_list_or_the_key_changes() {
+        installFirst()
+        val active = checkNotNull(store.active())
+
+        assertTrue(active.stillVerifies(engine, ListsKeys.PUBLIC_KEYS_HEX))
+        assertFalse("a revoked key", active.stillVerifies(FakeEngine(TestSigner(), newKeys), newKeys))
+        active.files.getValue("ads").writeText("KFL2 tampered")
+        assertFalse("a list that no longer matches", active.stillVerifies(engine, ListsKeys.PUBLIC_KEYS_HEX))
     }
 }

@@ -191,6 +191,12 @@ internal class FakeHost : FilterHost {
     var vpnReady = true
 
     override fun vpnNetworkReady() = vpnReady
+
+    var listsRequests = 0
+
+    override fun reinstallLists() {
+        listsRequests++
+    }
 }
 
 internal class FakeSettings(

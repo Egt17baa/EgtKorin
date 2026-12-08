@@ -289,4 +289,6 @@ class SoakHost(
     }
 
     override fun vpnNetworkReady(): Boolean = true // no VPN network here: the fake tunnel is the whole route
+
+    override fun reinstallLists() = Unit // the soak's lists are fixed
 }

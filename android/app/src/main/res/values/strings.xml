@@ -43,6 +43,7 @@
     <string name="filter_active_partial">DNS filter on; some categories are off or not available yet</string>
     <string name="filter_paused_until">Filter paused until %1$s</string>
     <string name="filter_paused_indefinitely">Filter paused until you resume it</string>
+    <string name="filter_retrying">Unfiltered, retrying…</string>
     <string name="filter_fallback">Protection is stopped because of an error; you have unfiltered internet</string>
     <string name="filter_error">Protection has stopped because of an error</string>
     <string name="filter_private_dns">Private DNS is on: the filter is not applied</string>
@@ -66,6 +67,7 @@
     <string name="shield_private_dns">Private DNS is on</string>
     <string name="shield_detail_private_dns">Android sends DNS to another server and the filter cannot see it. Set private DNS to Off or Automatic in the network settings.</string>
     <string name="shield_paused">Protection paused</string>
+    <string name="shield_detail_retrying">The DNS filter failed and restarts in a moment. Meanwhile your internet works, without filtering.</string>
     <string name="shield_detail_retry">Turn protection off and on again to retry.</string>
     <string name="engine_not_available">The protection engine is not available on this device</string>
     <string name="operator_fallback">Your carrier offers no usable DNS; using Quad9</string>

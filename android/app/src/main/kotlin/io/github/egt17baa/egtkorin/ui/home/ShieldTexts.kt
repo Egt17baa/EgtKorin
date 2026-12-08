@@ -22,6 +22,7 @@ internal fun shieldTitle(shield: Shield): Int =
         is Shield.Partial -> R.string.shield_partial
         Shield.PrivateDns -> R.string.shield_private_dns
         is Shield.Paused -> R.string.shield_paused
+        Shield.Retrying -> R.string.filter_retrying
         Shield.Fallback -> R.string.filter_fallback
         is Shield.Error -> R.string.filter_error
     }
@@ -51,6 +52,7 @@ private fun simpleDetail(shield: Shield): Int =
         Shield.Starting -> R.string.shield_detail_starting
         Shield.Protected -> R.string.shield_detail_protected
         Shield.PrivateDns -> R.string.shield_detail_private_dns
+        Shield.Retrying -> R.string.shield_detail_retrying
         else -> R.string.shield_detail_retry // Fallback; the other shields have their own details
     }
 

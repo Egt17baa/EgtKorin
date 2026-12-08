@@ -107,6 +107,17 @@ class AppGraph(
         )
 
     /**
+     * The filter restarted and found no installed lists (re-review N6): install the bundled snapshot if the
+     * store allows it, then hand the filter whatever is installed now, also when nothing changed.
+     */
+    fun reinstallBundledLists() {
+        background.launch {
+            listsUpdater.installBundled()
+            listsListener?.onListsChanged(listsStore.active())
+        }
+    }
+
+    /**
      * Once per process, in the background: installs the bundled snapshot if it is newer than the stored
      * lists, purges the block log past its 7 days, and keeps the periodic update scheduled with the network
      * setting the user chose (the default, unmetered only, if the settings cannot be read).

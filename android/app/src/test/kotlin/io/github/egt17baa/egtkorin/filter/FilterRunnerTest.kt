@@ -309,13 +309,13 @@ class FilterRunnerTest {
     }
 
     @Test
-    fun `failed_thread_shows_starting - nothing filters until the restart`() {
+    fun `failed_thread_shows_retrying - nothing filters until the restart (re-review N5)`() {
         runner.apply(inputs())
         native.status[1L] = 2
 
         runner.tick()
 
-        assertEquals(FilterState.Starting, status.state.value)
+        assertEquals(FilterState.Retrying, status.state.value)
         clock.now += 1_000
         runner.tick()
         assertEquals(FilterState.Active(emptySet()), status.state.value)
@@ -426,7 +426,7 @@ class FilterRunnerTest {
         native.status[1L] = 2
 
         runner.tick() // failure 1
-        assertEquals(FilterState.Starting, status.state.value)
+        assertEquals(FilterState.Retrying, status.state.value)
         assertEquals(1, native.passthroughs.size) // DNS keeps working, unfiltered, until the restart
         clock.now += 999
         runner.tick()
@@ -463,7 +463,7 @@ class FilterRunnerTest {
     @Test
     fun `restart_rereads_the_lists - a newer generation is used even if no switch was reported`() {
         val newer = ActiveLists(1_796_100_000L, mapOf("ads" to File("/data/lists/gen-1/ads-0123456789abcdef.kfl")))
-        val reread = FilterRunner(native, host, status, clock) { newer }.also { it.claim() }
+        val reread = FilterRunner(native, host, status, clock, currentLists = { newer }).also { it.claim() }
         reread.apply(inputs())
         native.status[1L] = 2
 

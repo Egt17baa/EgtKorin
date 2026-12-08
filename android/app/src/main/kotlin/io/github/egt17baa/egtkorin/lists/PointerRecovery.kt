@@ -76,6 +76,37 @@ internal fun ListsStore.recoverPointer(
     }
 }
 
+/**
+ * Whether these lists are still one whole generation that verifies with [publicKeys] (re-review N6): their
+ * directory's signed manifest verifies, has their `generated_at`, names exactly these files, and each still
+ * matches it. False on any read error or without the engine. Reads every list: off the main thread.
+ */
+fun ActiveLists.stillVerifies(
+    native: KorinNativeApi,
+    publicKeys: List<String>,
+): Boolean {
+    val dir =
+        files.values
+            .map { it.parentFile }
+            .distinct()
+            .singleOrNull()
+    val checked =
+        try {
+            val usable = dir?.takeIf { native.isEngineAvailable() }
+            usable?.let { checkedGeneration(native, publicKeys, it, ::readFileBounded) }
+        } catch (_: IOException) {
+            null
+        }
+    val names =
+        checked
+            ?.manifest
+            ?.lists
+            ?.map { it.file }
+            ?.toSet()
+    val sameGeneration = checked?.manifest?.generatedAtUnix == generatedAtUnix
+    return checked?.intact == true && sameGeneration && names == files.values.map { it.name }.toSet()
+}
+
 /** A generation whose signed manifest verifies; [intact]: every list it names verifies too. */
 private class CheckedGeneration(
     val dir: File,

@@ -77,6 +77,9 @@ sealed interface Shield {
         val untilMs: Long,
     ) : Shield
 
+    /** The filter failed and restarts soon; meanwhile DNS works unfiltered (re-review N5). */
+    data object Retrying : Shield
+
     /** Pass-through after repeated failures under "Block connections without VPN": unfiltered internet. */
     data object Fallback : Shield
 
@@ -123,6 +126,7 @@ data class HomeState(
         when (f) {
             FilterState.Off -> Shield.Off
             FilterState.Starting -> Shield.Starting
+            FilterState.Retrying -> Shield.Retrying
             is FilterState.Paused -> Shield.Paused(f.untilMs)
             FilterState.Fallback -> Shield.Fallback
             is FilterState.Error -> Shield.Error(f.reason == ENGINE_UNAVAILABLE_REASON)

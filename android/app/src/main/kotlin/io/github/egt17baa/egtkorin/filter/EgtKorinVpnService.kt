@@ -18,8 +18,11 @@ import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.ListsKeys
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import io.github.egt17baa.egtkorin.lists.readBounded
+import io.github.egt17baa.egtkorin.lists.stillVerifies
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -73,7 +76,9 @@ class EgtKorinVpnService :
         vpnNetwork = VpnNetworkWatch(cm, Process.myUid()) { scope.launch { runner.onVpnNetwork() } }
         // The lists are read again before every restart: a switch the listener missed is not lost (I3 b).
         val lists = { graph.listsStore.active() }
-        runner = FilterRunner(graph.native, this, graph.filterStatus, System::currentTimeMillis, lists)
+        // Lists the filter used are kept on a restart that finds none installed only if they still verify (N6).
+        val trusted = { used: ActiveLists -> used.stillVerifies(graph.native, ListsKeys.PUBLIC_KEYS_HEX) }
+        runner = FilterRunner(graph.native, this, graph.filterStatus, System::currentTimeMillis, lists, trusted)
         end = FilterTeardown(runner, graph.settings, graph.filterStatus) { start(applicationContext) }
         contained("notification channels") { notifications.createChannels() }
     }
@@ -241,6 +246,10 @@ class EgtKorinVpnService :
             PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
         )
         return builder.establish()
+    }
+
+    override fun reinstallLists() {
+        graph.reinstallBundledLists()
     }
 
     override fun closeTunnel() {

@@ -118,4 +118,13 @@ class HomeStateTest {
         assertFalse(base.copy(listsInstalledAtUnix = (now - 6 * DAY_MS) / 1000).listsStale)
         assertFalse(base.copy(listsInstalledAtUnix = null).listsStale)
     }
+
+    @Test
+    fun `a restart wait is Retrying - unfiltered, never protected, no module active`() {
+        val home = state(FilterState.Retrying)
+
+        assertEquals(Shield.Retrying, home.shield)
+        assertNotEquals(Shield.Protected, home.shield)
+        assertTrue(home.modules.none { it.status == ModuleStatus.Active })
+    }
 }

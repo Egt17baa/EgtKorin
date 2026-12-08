@@ -43,6 +43,7 @@
     <string name="filter_active_partial">Filtro DNS activo; algunas categorías están desactivadas o aún no están disponibles</string>
     <string name="filter_paused_until">Filtro en pausa hasta las %1$s</string>
     <string name="filter_paused_indefinitely">Filtro en pausa hasta que lo reanudes</string>
+    <string name="filter_retrying">Sin filtrar, reintentando…</string>
     <string name="filter_fallback">La protección está detenida por un error; tienes internet sin filtrar</string>
     <string name="filter_error">La protección se ha detenido por un error</string>
     <string name="filter_private_dns">El DNS privado está activado: el filtro no se aplica</string>
@@ -66,6 +67,7 @@
     <string name="shield_private_dns">El DNS privado está activado</string>
     <string name="shield_detail_private_dns">Android envía el DNS a otro servidor y el filtro no lo ve. Pon el DNS privado en «Desactivado» o «Automático» en los ajustes de red.</string>
     <string name="shield_paused">Protección en pausa</string>
+    <string name="shield_detail_retrying">El filtro DNS ha fallado y se reinicia en un momento. Mientras tanto, internet funciona sin filtrar.</string>
     <string name="shield_detail_retry">Desactiva y vuelve a activar la protección para intentarlo de nuevo.</string>
     <string name="engine_not_available">El motor de protección no está disponible en este dispositivo</string>
     <string name="operator_fallback">Tu operador no ofrece DNS utilizable; usando Quad9</string>

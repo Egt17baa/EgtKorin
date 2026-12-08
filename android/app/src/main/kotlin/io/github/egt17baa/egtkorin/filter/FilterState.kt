@@ -11,6 +11,12 @@ const val ENGINE_UNAVAILABLE_REASON = "engine unavailable"
 /** The [FilterState.Error.reason] when Android refused to start the VPN service. */
 const val START_REFUSED_REASON = "service not started"
 
+/**
+ * The [FilterState.Error.reason] when the filter's inputs (the settings, above all) never arrived after a
+ * start (re-review N7): the service gives up instead of showing Starting for ever.
+ */
+const val INPUTS_UNAVAILABLE_REASON = "settings unreadable"
+
 /** What the DNS filter is doing right now (spec Plan 4 §6.3, §6.4). */
 sealed interface FilterState {
     data object Off : FilterState
@@ -26,6 +32,12 @@ sealed interface FilterState {
     data class Paused(
         val untilMs: Long,
     ) : FilterState
+
+    /**
+     * The filter failed and waits for its restart; meanwhile DNS goes on, unfiltered, through a pass-through
+     * (policy of 2026-12-08: fail open, bounded, with a notice; re-review N5). Never "protected".
+     */
+    data object Retrying : FilterState
 
     /** The filter failed repeatedly under "Block connections without VPN": unfiltered pass-through. */
     data object Fallback : FilterState

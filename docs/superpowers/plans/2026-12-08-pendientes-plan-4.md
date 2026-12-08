@@ -99,3 +99,18 @@ Aplazados, con su motivo y destino:
 - **Registro (7)** — ensayo de `release.yml` con push a una rama antes de la primera etiqueta `v*` (los pasos nuevos
   solo se ejercitan en una ejecución real del flujo). Motivo: exige crear una rama y ejecutar el flujo de publicación,
   fuera de esta ronda. Plan 6, antes de la primera `v*`.
+
+## Ronda de seguimiento (`final-rereview.md`, 2026-12-08)
+
+Corregidos: N1, N2, N3, N5, N6, N7, y los dos fallos de CI de 45215a2 (cola serie con el ámbito cancelado antes de
+arrancar; «Operador» en Android 17, pendiente de confirmar en la siguiente ejecución de CI). Aplazados:
+
+- **N4** — en un dispositivo que nunca informa de la red VPN, cada recarga (categoría, cambio de red, listas) vuelve a
+  mostrar `Starting` unos 2 s y vuelve a publicar la notificación (`FilterRunner.markApplied` → `publishWhenRouted`).
+  Motivo: solo cosmético y solo en dispositivos sin la devolución de llamada; el arreglo (esperar solo en la primera
+  publicación tras un arranque o reinicio) toca la máquina de estados de M3. Plan 5.
+- **Modo estricto (opcional)** — fallar cerrado (sin DNS) durante las esperas de reinicio en vez del puente sin
+  filtrar, como opción para quien usa «Bloquear conexiones sin VPN». Motivo: la política por defecto decidida por el
+  usuario el 2026-12-08 es disponibilidad acotada y visible (`docs/android.md`, «Política ante fallos del motor»);
+  el modo estricto necesita ajuste, texto e interfaz. Plan 6.
+

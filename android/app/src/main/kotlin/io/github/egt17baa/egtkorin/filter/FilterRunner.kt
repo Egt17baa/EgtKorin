@@ -60,6 +60,12 @@ interface FilterHost {
      * Until then the filter is not shown as Active (final review M3).
      */
     fun vpnNetworkReady(): Boolean
+
+    /**
+     * A restart found no installed lists: ask for the bundled snapshot to be installed (it reaches the
+     * filter through the lists listener, re-review N6). Only posts work.
+     */
+    fun reinstallLists()
 }
 
 /**
@@ -75,8 +81,10 @@ class FilterRunner(
     private val host: FilterHost,
     private val status: FilterStatus,
     private val clock: () -> Long,
-    /** Reads the active lists again before a restart (null: keep the ones from the inputs). */
-    private val currentLists: () -> ActiveLists? = { null },
+    /** Reads the active lists again before a restart; null: no re-read, the inputs' lists are kept. */
+    private val currentLists: (() -> ActiveLists?)? = null,
+    /** Whether lists the filter used still verify with the app's keys (their generation is unchanged). */
+    private val stillTrusted: (ActiveLists) -> Boolean = { false },
 ) {
     private val policy = RestartPolicy(clock)
     private val fallbackPolicy = RestartPolicy(clock)
@@ -94,6 +102,8 @@ class FilterRunner(
     private var reloadBackoffMs = RELOAD_FIRST_RETRY_MS
     private var restartAt = 0L // when a pending restart is due
     private var bridge = 0L // unfiltered pass-through while a restart waits; 0: none
+    private var bridgeUpstream: String? = null
+    private var claimedAt = 0L
     private var passthroughUpstream: String? = null
     private var waiting: FilterState? = null // Active (or Paused) held back until the VPN network is up
     private var waitingSince = 0L
@@ -105,7 +115,10 @@ class FilterRunner(
     val filterHandle: Long get() = if (passthrough) 0L else handle
 
     /** This runner (its service instance) becomes the status's only writer, in [FilterState.Starting]. */
-    fun claim() = status.claim(this, FilterState.Starting)
+    fun claim() {
+        claimedAt = clock()
+        status.claim(this, FilterState.Starting)
+    }
 
     /**
      * Loads the native library if needed (the filter must not depend on another component having loaded
@@ -134,7 +147,7 @@ class FilterRunner(
         )
         when {
             passthrough -> followResolvers(inputs) // the fallback has no engine to reload
-            handle == 0L -> if (!retryPending) startFilter()
+            handle == 0L -> if (retryPending) followBridge(inputs) else startFilter()
             else -> reload(inputs)
         }
     }
@@ -142,6 +155,7 @@ class FilterRunner(
     /** Called about once a second: restarts a failed thread, retries a failed reload, ends an expired pause. */
     fun tick() {
         if (finished) return
+        if (desired == null) return awaitInputs()
         val failed = handle != 0L && guard("status") { native.nativeFilterStatus(handle) } != STATUS_RUNNING
         when {
             failed && passthrough -> restartPassthrough()
@@ -175,14 +189,33 @@ class FilterRunner(
         status.release(this)
     }
 
+    /**
+     * The inputs (the settings, above all) never arrived: after [INPUTS_WAIT_MS] the start ends in a visible
+     * error instead of showing Starting for ever (re-review N7).
+     */
+    private fun awaitInputs() {
+        if (clock() - claimedAt >= INPUTS_WAIT_MS) closeWithError(INPUTS_UNAVAILABLE_REASON)
+    }
+
     /** A restart is due: read the lists again (a switch may have been missed), drop the bridge, start. */
     private fun restartNow() {
         retryPending = false
-        val lists = survive("lists re-read") { currentLists() }
-        if (lists != null) desired = desired?.copy(lists = lists)
+        currentLists?.let { reread -> desired = desired?.copy(lists = listsForRestart(reread)) }
         unusable.clear() // a list that failed to load gets another chance with a fresh start
         stopBridge()
         startFilter()
+    }
+
+    /**
+     * The lists for a restart (re-review N6): the installed ones; if none are installed (the store was reset
+     * or its pointer cannot be read), the ones the filter used, but only while they still verify, else none;
+     * and in that case the bundled snapshot is asked for. Lists of a revoked key are never kept.
+     */
+    private fun listsForRestart(reread: () -> ActiveLists?): ActiveLists? {
+        val installed = survive("lists re-read") { reread() }
+        if (installed != null) return installed
+        host.reinstallLists()
+        return desired?.lists?.takeIf { survive("lists check") { stillTrusted(it) } == true }
     }
 
     /**
@@ -358,8 +391,7 @@ class FilterRunner(
             RestartPolicy.Decision.RESTART -> {
                 retryPending = true
                 restartAt = clock() + policy.nextDelayMs()
-                status.publish(this, FilterState.Starting) // nothing filters until the restart
-                startBridge()
+                startBridge() // Retrying while it answers, Starting if it cannot
             }
             RestartPolicy.Decision.GIVE_UP -> giveUp()
         }
@@ -367,24 +399,43 @@ class FilterRunner(
 
     /**
      * While a restart waits, DNS goes on unfiltered through a pass-through on the tunnel, so the phone is
-     * never left without DNS (the state stays Starting: nothing is filtered). Best effort.
+     * never left without DNS (the state is Retrying: nothing is filtered, and it says so). Best effort.
      */
     private fun startBridge() {
-        val upstream = desired?.let(EngineConfig::upstreamJson) ?: return
-        val fd = host.openTunFd() ?: return
-        val started = startOn(fd, "bridge") { native.nativePassthroughStart(fd, upstream) }
+        val upstream = desired?.let(EngineConfig::upstreamJson)
+        val fd = if (upstream != null) host.openTunFd() else null
+        val started = if (fd != null && upstream != null) startBridgeOn(fd, upstream) else null
         bridge = started?.takeIf { it != NOT_STARTED } ?: 0L
+        bridgeUpstream = upstream.takeIf { bridge != 0L }
+        // Unfiltered but answering: shown as such, never as a plain start (re-review N5).
+        status.publish(this, if (bridge != 0L) FilterState.Retrying else FilterState.Starting)
     }
 
-    /** A bridge that failed is stopped, not restarted: the restart itself is due soon. */
+    private fun startBridgeOn(
+        fd: Int,
+        upstream: String,
+    ): Long? = startOn(fd, "bridge") { native.nativePassthroughStart(fd, upstream) }
+
+    /** A bridge that failed is stopped, not restarted: the restart itself is due soon. Nothing answers then. */
     private fun checkBridge() {
         val b = bridge
-        if (b != 0L && guard("bridge status") { native.nativeFilterStatus(b) } != STATUS_RUNNING) stopBridge()
+        if (b != 0L && guard("bridge status") { native.nativeFilterStatus(b) } != STATUS_RUNNING) {
+            stopBridge()
+            status.publish(this, FilterState.Starting)
+        }
+    }
+
+    /** While a restart waits, the bridge forwards to the current inputs' resolvers, like the fallback (N3). */
+    private fun followBridge(inputs: FilterInputs) {
+        if (bridge == 0L || EngineConfig.upstreamJson(inputs) == bridgeUpstream) return
+        stopBridge()
+        startBridge()
     }
 
     private fun stopBridge() {
         val b = bridge
         bridge = 0L
+        bridgeUpstream = null
         if (b != 0L) guard("bridge stop") { native.nativeFilterStop(b) }
     }
 
@@ -494,6 +545,7 @@ class FilterRunner(
         const val RELOAD_FIRST_RETRY_MS = 1_000L
         const val RELOAD_MAX_RETRY_MS = 60_000L
         const val VPN_WAIT_MS = 2_000L
+        const val INPUTS_WAIT_MS = 30_000L
     }
 }
 
