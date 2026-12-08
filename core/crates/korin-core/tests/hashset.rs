@@ -42,6 +42,15 @@ fn empty_input_hash() {
 }
 
 #[test]
+fn nist_abc_vector() {
+    // NIST FIPS 180 test vector: the three bytes "abc" (one block).
+    assert_eq!(
+        hex::encode(sha256_reader(&b"abc"[..]).unwrap()),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
+#[test]
 fn nist_million_a_vector_with_small_chunks() {
     // NIST FIPS 180 test vector: one million repetitions of 'a'.
     struct Chunked {

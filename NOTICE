@@ -38,7 +38,8 @@ Third-party notices
 - block-buffer, cpufeatures (MIT OR Apache-2.0), transitive - https://github.com/RustCrypto/utils
 - crypto-common, digest (MIT OR Apache-2.0), transitive - https://github.com/RustCrypto/traits
 - ct-codecs (MIT), transitive - https://github.com/jedisct1/rust-ct-codecs
-- generic-array (MIT), transitive - https://github.com/fizyk20/generic-array
+- hybrid-array (MIT OR Apache-2.0), transitive - https://github.com/RustCrypto/hybrid-array
+- const-oid (Apache-2.0 OR MIT), transitive - https://github.com/RustCrypto/formats
 - typenum (MIT OR Apache-2.0), transitive - https://github.com/paholg/typenum
 - equivalent (Apache-2.0 OR MIT), transitive - https://github.com/indexmap-rs/equivalent
 - hashbrown (MIT OR Apache-2.0), transitive - https://github.com/rust-lang/hashbrown
