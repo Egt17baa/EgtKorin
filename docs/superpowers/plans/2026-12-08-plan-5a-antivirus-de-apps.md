@@ -13,7 +13,7 @@ registro de contextos de análisis, como el del filtro. Kotlin (paquete nuevo `a
 Android, puntúa con una función pura, guarda en Room y avisa; lo orquesta una cola en serie movida por un
 receptor dinámico (con la VPN activa), WorkManager y la apertura de la app.
 
-**Tecnología:** Rust 1.97 (`korin-core`, `korin-jni`, `core/fuzz`), Kotlin 2.5 + Compose, AGP 9.5,
+**Tecnología:** Rust 1.100.1 (`korin-core`, `korin-jni`, `core/fuzz`), Kotlin 2.5 + Compose, AGP 9.5,
 Room 2.8.5, DataStore 1.3.0, WorkManager 2.12.0, GitHub Actions. **Sin dependencias nuevas.**
 
 **Spec:** `docs/superpowers/specs/2026-12-08-plan-5a-antivirus-de-apps-design.md` (aprobada 2026-12-08,
@@ -57,7 +57,7 @@ también la sección de la spec que cita.
   -D warnings && cargo test --all-features`, y `cargo deny check` (también con `--manifest-path
   core/fuzz/Cargo.toml`). La feature `jvm-test` es solo del host.
 - **Verificación Kotlin:** sin Gradle local (Maven Central responde 429). En local, lo que no dependa de
-  Android: `kotlinc` + JUnit contra `android.jar`, ktlint 1.5.0 y detekt 1.23.8. En CI: `./gradlew
+  Android: `kotlinc` + JUnit contra `android.jar`, ktlint 1.8.0 y detekt 1.23.8. En CI: `./gradlew
   :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck
   :app:licensee`, Robolectric y los emuladores (26, 37.0, 37.2-16k). El informe separa lo verificado en
   local de lo que queda para CI.
