@@ -113,17 +113,22 @@ class ListsUpdater(
     private val switches = MutableStateFlow(0L)
 
     /**
-     * Counts the switches to a new generation in this process (the bundled snapshot or a download), so the
-     * screens re-read the installed lists' date: [lastResult] alone misses the bundled install at first start.
+     * Counts the changes of the active lists in this process (the bundled snapshot, a download, a recovered
+     * pointer or a reset), so the screens re-read the installed lists' date: [lastResult] alone misses the
+     * bundled install at first start.
      */
     val installs: StateFlow<Long> = switches.asStateFlow()
+
+    /** Set once an unreadable pointer was rebuilt or reset in this process (guarded by [mutex]). */
+    private var pointerRecovered = false
 
     /** Installs the bundled snapshot if it is newer than the active generation; null without [bundled]. */
     suspend fun installBundled(): BundledInstall? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
+                val before = store.active()
                 val outcome = if (revalidated()) bundled?.installInto(store) else null
-                if (outcome is BundledInstall.Installed) notifyChanged()
+                notifyIfChanged(before)
                 outcome
             }
         }
@@ -132,26 +137,52 @@ class ListsUpdater(
     suspend fun runOnce(): UpdateResult =
         withContext(Dispatchers.IO) {
             mutex.withLock {
+                val before = store.active()
                 val ready = revalidated()
-                val bundledInstalled = ready && bundled?.installInto(store) is BundledInstall.Installed
+                if (ready) bundled?.installInto(store)
                 val result = if (ready) attempt() else UpdateResult.Failed(UpdateFailure.STORAGE)
                 last.value = clock() to result
-                if (bundledInstalled || result is UpdateResult.Updated) notifyChanged()
+                notifyIfChanged(before)
                 result
             }
         }
 
     /**
-     * Drops lists installed with a key that is no longer trusted (CRY-007); false if the pointer cannot be
-     * read, in which case nothing is touched and the run is a storage failure (CRY-008).
+     * Drops lists installed with a key that is no longer trusted (CRY-007); false if the pointer or the
+     * generation cannot be read, in which case nothing is touched and the run is a storage failure (CRY-008,
+     * M1). An unreadable pointer is rebuilt once per process ([recoverPointer], final review I7).
      */
     private fun revalidated(): Boolean =
         try {
             store.revalidate(native, publicKeys)
             true
         } catch (_: IOException) {
-            false
+            recoverOnce()
         }
+
+    private fun recoverOnce(): Boolean {
+        val outcome =
+            when {
+                pointerRecovered || !store.pointerUnreadable() -> PointerRecovery.Inconclusive
+                else ->
+                    try {
+                        store.recoverPointer(native, publicKeys)
+                    } catch (_: IOException) {
+                        PointerRecovery.Inconclusive
+                    }
+            }
+        if (outcome != PointerRecovery.Inconclusive) {
+            pointerRecovered = true
+            safeLog("lists pointer was unreadable: $outcome")
+        }
+        return outcome != PointerRecovery.Inconclusive &&
+            try {
+                store.revalidate(native, publicKeys)
+                true
+            } catch (_: IOException) {
+                false
+            }
+    }
 
     // Deliberately broad: whatever goes wrong, the previous generation stays active and the run ends
     // with a result, so the worker and the settings screen always learn what happened.
@@ -168,10 +199,15 @@ class ListsUpdater(
             UpdateResult.Failed(UpdateFailure.STORAGE)
         }
 
-    /** Tells [onListsChanged]; its own failure must not undo or hide a committed switch. */
-    private fun notifyChanged() {
+    /**
+     * Tells [onListsChanged] if the active lists are not [before] any more: a new generation, a recovered
+     * pointer, or none left after a reset (final review I3 a: the filter must drop revoked lists even when
+     * nothing replaces them). Its own failure must not undo or hide a committed switch.
+     */
+    private fun notifyIfChanged(before: ActiveLists?) {
+        val active = store.active()
+        if (active == before) return
         switches.value += 1
-        val active = store.active() ?: return
         try {
             onListsChanged.onListsChanged(active)
         } catch (_: Exception) {

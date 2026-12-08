@@ -17,9 +17,12 @@ data class ActiveLists(
     val files: Map<String, File>,
 )
 
-/** Called after a new generation of lists has been installed (Task 9 reloads the filter). */
+/**
+ * Called after the active lists changed: a new generation was installed, or none is left (the lists of a
+ * revoked key were dropped and nothing could replace them: [active] is then null). The filter reloads.
+ */
 fun interface OnListsChanged {
-    fun onListsChanged(active: ActiveLists)
+    fun onListsChanged(active: ActiveLists?)
 }
 
 /**
@@ -79,6 +82,26 @@ interface ListsStore {
      * was revoked (CRY-007).
      */
     fun reset()
+
+    /** A pointer exists but cannot be read or decoded (CRY-008); false if it reads or there is none. */
+    fun pointerUnreadable(): Boolean
+
+    /** Every committed generation directory (`gen-*`) on disk, whatever the pointer says. */
+    fun generations(): List<File>
+
+    /**
+     * Rewrites the pointer (temporary file, fsync, atomic rename) to name [generation], one of
+     * [generations], with its [generatedAtUnix], its list file names [lists] and [verifiedWithKeys].
+     * Replaces whatever is in the pointer's place, an unreadable file or even a directory. Only for the
+     * recovery of an unreadable pointer, after the generation verified ([recoverPointer]). Throws
+     * [IOException].
+     */
+    fun repoint(
+        generation: File,
+        generatedAtUnix: Long,
+        lists: List<String>,
+        verifiedWithKeys: String,
+    )
 }
 
 /** The list file names the store accepts, as `korin manifest check` enforces before signing. */
@@ -139,6 +162,32 @@ class FileListsStore(
         root.listFiles()?.forEach {
             if (it.name.startsWith(GEN_PREFIX) || it.name.startsWith(STAGE_PREFIX)) it.deleteRecursively()
         }
+    }
+
+    override fun pointerUnreadable(): Boolean = readPointer() == PointerRead.Unreadable
+
+    override fun generations(): List<File> =
+        root
+            .listFiles()
+            .orEmpty()
+            .filter { it.isDirectory && Pointer.isGeneration(it.name) }
+            .sortedBy { it.name }
+
+    @Synchronized
+    override fun repoint(
+        generation: File,
+        generatedAtUnix: Long,
+        lists: List<String>,
+        verifiedWithKeys: String,
+    ) {
+        val ours = generation.parentFile?.canonicalFile == root.canonicalFile && Pointer.isGeneration(generation.name)
+        if (!ours) fail("not a generation of this store")
+        val pointer = Pointer(generation.name, generatedAtUnix, lists.sorted(), verifiedWithKeys)
+        val encoded = pointer.encode()
+        if (Pointer.decode(encoded) != pointer || lists.any { !File(generation, it).isFile }) fail("invalid generation")
+        val old = File(root, POINTER)
+        if (old.isDirectory && !old.deleteRecursively()) fail("cannot remove the unreadable pointer")
+        writePointer(pointer)
     }
 
     /** The pointer, or null if there is none; throws [IOException] if it exists but is unreadable or corrupt. */
@@ -257,6 +306,8 @@ class FileListsStore(
 
         companion object {
             private val GENERATION = Regex("^$GEN_PREFIX[0-9a-f]{${TOKEN_BYTES * 2}}$")
+
+            fun isGeneration(name: String): Boolean = GENERATION.matches(name)
 
             private val KEY_SET = Regex("^[0-9a-f]{64}$")
 

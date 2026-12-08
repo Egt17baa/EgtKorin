@@ -95,6 +95,17 @@ class ServiceLifecycleTest {
                 override fun markVerified(keys: String): Unit = error("not used")
 
                 override fun reset(): Unit = error("not used")
+
+                override fun pointerUnreadable(): Boolean = false
+
+                override fun generations(): List<File> = emptyList()
+
+                override fun repoint(
+                    generation: File,
+                    generatedAtUnix: Long,
+                    lists: List<String>,
+                    verifiedWithKeys: String,
+                ): Unit = error("not used")
             }
 
         val lists = watchLists(store) { listener = it }
@@ -102,6 +113,8 @@ class ServiceLifecycleTest {
         assertEquals(gen2, lists.value)
         listener?.onListsChanged(gen1)
         assertEquals(gen1, lists.value)
+        listener?.onListsChanged(null) // the lists were dropped and nothing replaced them
+        assertNull(lists.value)
     }
 
     @Test

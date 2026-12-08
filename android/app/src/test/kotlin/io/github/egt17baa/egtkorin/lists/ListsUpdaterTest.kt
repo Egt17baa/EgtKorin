@@ -34,7 +34,7 @@ class ListsUpdaterTest {
     private val now = Instant.parse("2026-12-06T12:00:00Z").toEpochMilli()
     private lateinit var root: File
     private lateinit var store: FileListsStore
-    private val changes = mutableListOf<ActiveLists>()
+    private val changes = mutableListOf<ActiveLists?>()
 
     private val ads1 = testList("ads", "ads one")
     private val malware1 = testList("malware", "malware one")
@@ -625,28 +625,6 @@ class ListsUpdaterTest {
         val before = engine.verifications.get()
         assertEquals(UpdateResult.UpToDate, runBlocking { updater().runOnce() })
         assertEquals(before + 1, engine.verifications.get()) // only the freshly downloaded manifest
-    }
-
-    // CRY-008: an unreadable pointer is not an empty store.
-
-    @Test
-    fun unreadable_pointer_is_a_storage_failure_and_the_active_generation_survives() {
-        val first = installFirst()
-        val generation = checkNotNull(first.files.getValue("ads").parentFile)
-        val pointer = File(root, "active")
-        val good = pointer.readText()
-        pointer.delete()
-        pointer.mkdir()
-        publish(TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two")), signer))
-
-        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { updater().runOnce() })
-
-        assertTrue(generation.isDirectory)
-        assertTrue(first.files.getValue("ads").isFile)
-        pointer.delete()
-        pointer.writeText(good)
-        assertActiveIs(release1) // nothing was lost, and the floor is back
-        assertEquals(release1.generatedAtUnix, store.installedGeneratedAtUnix())
     }
 
     // CRY-015: a permanent failure is not retried like a flaky network.

@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.lists
+
+import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+import java.time.Instant
+
+/** What the updater does when the store on disk is damaged or its lists change without a new download. */
+class ListsRecoveryTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val signer = TestSigner()
+    private val engine = FakeEngine(signer)
+    private val server = FakeReleaseServer()
+    private val now = Instant.parse("2026-12-06T12:00:00Z").toEpochMilli()
+    private lateinit var root: File
+    private lateinit var store: FileListsStore
+    private val changes = mutableListOf<ActiveLists?>()
+
+    private val malware1 = testList("malware", "malware one")
+    private val release1 = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "ads one"), malware1), signer)
+    private val oldKeys = listOf("1a".repeat(32))
+    private val newKeys = listOf("2b".repeat(32))
+
+    @Before
+    fun setUp() {
+        root = tmp.newFolder("lists")
+        store = FileListsStore(root)
+    }
+
+    @After
+    fun tearDown() = server.close()
+
+    private fun updater() = updaterWith(engine, ListsKeys.PUBLIC_KEYS_HEX)
+
+    private fun updaterWith(
+        withEngine: KorinNativeApi,
+        keys: List<String>,
+    ) = ListsUpdater(
+        store,
+        server.downloader(),
+        withEngine,
+        { now },
+        publicKeys = keys,
+        onListsChanged = { changes += it },
+    )
+
+    private fun publish(release: TestRelease) {
+        server.files = release.files()
+    }
+
+    private fun installFirst() {
+        publish(release1)
+        assertEquals(UpdateResult.Updated(release1.generatedAtUnix), runBlocking { updater().runOnce() })
+        server.requests.clear()
+        changes.clear()
+    }
+
+    private fun assertActiveIs(release: TestRelease) {
+        val active = checkNotNull(store.active())
+        assertEquals(release.generatedAtUnix, active.generatedAtUnix)
+        assertEquals(release.lists.map { it.kind }.toSet(), active.files.keys)
+        for (list in release.lists) assertArrayEquals(list.bytes, active.files.getValue(list.kind).readBytes())
+    }
+
+    private fun generations() = root.listFiles().orEmpty().count { it.name.startsWith("gen-") }
+
+    // CRY-008: an unreadable pointer is not an empty store; once per process it is rebuilt from the
+    // generations that still verify with the current keys (final review I7).
+
+    private val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)
+
+    /** Two generations on disk (release1, then the active release2), and the published release is release2. */
+    private fun twoGenerations() {
+        installFirst()
+        publish(release2)
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertEquals(2, generations())
+        server.requests.clear()
+        changes.clear()
+    }
+
+    private fun corruptPointer(how: String) {
+        val pointer = File(root, "active")
+        when (how) {
+            "truncated" -> pointer.writeText(pointer.readText().take(20))
+            "garbage" -> pointer.writeBytes(ByteArray(300) { (it * 7).toByte() })
+            "directory" -> {
+                pointer.delete()
+                File(pointer, "x").mkdirs()
+            }
+        }
+        assertNull(store.active())
+        assertThrows(IOException::class.java) { store.installedGeneratedAtUnix() }
+    }
+
+    @Test
+    fun truncated_pointer_is_rebuilt_from_the_newest_generation_that_verifies() {
+        twoGenerations()
+        corruptPointer("truncated")
+
+        assertEquals(UpdateResult.UpToDate, runBlocking { updater().runOnce() })
+
+        assertActiveIs(release2)
+        assertEquals(release2.generatedAtUnix, store.installedGeneratedAtUnix())
+        assertEquals(ListsKeys.fingerprint(ListsKeys.PUBLIC_KEYS_HEX), store.verifiedWithKeys())
+        assertEquals(listOf(store.active()), changes) // the filter learns the lists are back
+    }
+
+    @Test
+    fun garbage_pointer_is_rebuilt_and_the_floor_still_refuses_an_older_manifest() {
+        twoGenerations()
+        corruptPointer("garbage")
+        publish(release1) // a rollback attempt right after the recovery
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.ROLLBACK), runBlocking { updater().runOnce() })
+
+        assertActiveIs(release2)
+        assertEquals(release2.generatedAtUnix, store.installedGeneratedAtUnix())
+    }
+
+    @Test
+    fun a_directory_in_place_of_the_pointer_is_replaced() {
+        twoGenerations()
+        corruptPointer("directory")
+
+        assertEquals(UpdateResult.UpToDate, runBlocking { updater().runOnce() })
+
+        assertActiveIs(release2)
+    }
+
+    @Test
+    fun a_generation_whose_list_was_tampered_with_is_skipped() {
+        twoGenerations()
+        val newest = checkNotNull(store.active()).files.getValue("ads")
+        newest.writeText("KFL2 tampered")
+        corruptPointer("garbage")
+        server.files = emptyMap()
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.NETWORK), runBlocking { updater().runOnce() })
+
+        assertActiveIs(release1) // the newest generation that still verifies, list by list
+        assertEquals(release1.generatedAtUnix, store.installedGeneratedAtUnix())
+    }
+
+    @Test
+    fun no_generation_verifies_so_the_store_is_reset_and_reinstalled() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() } // signed with a revoked key
+        corruptPointer("garbage")
+        val newSigner = TestSigner()
+        val genuine = TestRelease("2026-12-04T00:00:00Z", listOf(testList("ads", "genuine")), newSigner)
+        publish(genuine) // older than the dropped lists: allowed, their floor went with them
+
+        val result = runBlocking { updaterWith(FakeEngine(newSigner, newKeys), newKeys).runOnce() }
+
+        assertEquals(UpdateResult.Updated(genuine.generatedAtUnix), result)
+        assertActiveIs(genuine)
+    }
+
+    @Test
+    fun the_recovery_runs_once_per_process() {
+        twoGenerations()
+        val u = updater()
+        corruptPointer("garbage")
+        assertEquals(UpdateResult.UpToDate, runBlocking { u.runOnce() })
+        corruptPointer("garbage")
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { u.runOnce() })
+
+        assertNull(store.active()) // left alone: the next process tries again
+        assertEquals(2, generations())
+    }
+
+    @Test
+    fun without_the_engine_nothing_is_recovered_or_deleted() {
+        twoGenerations()
+        corruptPointer("garbage")
+        val noEngine =
+            object : KorinNativeApi by engine {
+                override fun isEngineAvailable() = false
+            }
+        val u = ListsUpdater(store, server.downloader(), noEngine, { now })
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { u.runOnce() })
+
+        assertEquals(2, generations())
+        assertNull(store.active())
+    }
+
+    @Test
+    fun install_bundled_recovers_the_pointer_too() {
+        twoGenerations()
+        corruptPointer("truncated")
+
+        runBlocking { updater().installBundled() }
+
+        assertActiveIs(release2)
+        assertEquals(listOf(store.active()), changes)
+    }
+
+    // Final review I3 (a): the filter hears of every change of the active lists, also when none is left.
+
+    @Test
+    fun a_reset_with_nothing_to_install_tells_the_filter_there_are_no_lists() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        changes.clear()
+        server.files = emptyMap()
+
+        runBlocking { updaterWith(FakeEngine(TestSigner(), newKeys), newKeys).runOnce() }
+
+        assertNull(store.active())
+        assertEquals(listOf<ActiveLists?>(null), changes)
+    }
+
+    // Final review M1: only a signature that no longer verifies means "revoked".
+
+    @Test
+    fun a_read_error_while_revalidating_keeps_the_lists_and_is_a_storage_failure() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        val both = oldKeys + newKeys
+
+        assertThrows(IOException::class.java) {
+            store.revalidate(FakeEngine(signer, both), both) { _, _ -> throw IOException("EIO") }
+        }
+
+        assertActiveIs(release1)
+        assertEquals(release1.generatedAtUnix, store.installedGeneratedAtUnix())
+        assertEquals(ListsKeys.fingerprint(oldKeys), store.verifiedWithKeys()) // nothing rewritten either
+    }
+
+    @Test
+    fun a_generation_without_a_readable_manifest_file_is_dropped_like_a_revoked_one() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        val generation = checkNotNull(store.active()).files.getValue("ads").parentFile
+        val manifest = File(generation, "manifest.json")
+        manifest.delete()
+        manifest.mkdir() // not a file at all: it can never be verified again, so it is not trusted
+        server.files = emptyMap()
+        val both = oldKeys + newKeys
+
+        runBlocking { updaterWith(FakeEngine(signer, both), both).runOnce() }
+
+        assertNull(store.installedGeneratedAtUnix())
+    }
+}
