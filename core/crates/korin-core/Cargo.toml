@@ -20,10 +20,11 @@ serde_json = "1.0.154"
 # against the new release's source.
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-# Safe syscall wrappers for the DNS filter loop (`tunnel`): poll(2), eventfd(2), FIONBIO.
+# Safe syscall wrappers for the DNS filter loop (`tunnel`): poll(2), eventfd(2), FIONBIO; and
+# `fs` for the app scanner (`scan::app`): open(2) with O_NONBLOCK so a FIFO cannot block it.
 # Licence "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT" (used under MIT or Apache-2.0).
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["std", "event"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "fs"] }
 
 [features]
 # Test-only knobs of the DNS filter loop (`tunnel::Tuning`, `spawn_*_tuned`): shorter timeouts and
@@ -35,4 +36,4 @@ test-tuning = []
 proptest = "1"
 korin-core = { path = ".", features = ["test-tuning"] }
 # `net` for SOCK_SEQPACKET socketpairs in the tunnel tests (std has no stable constructor).
-rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "net"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "fs", "net"] }

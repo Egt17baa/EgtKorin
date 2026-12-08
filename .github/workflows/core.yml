@@ -49,6 +49,10 @@ jobs:
         run: cd core && cargo clippy --locked --all-targets -- -D warnings
       - name: test
         run: cd core && cargo test --locked
+      # Wall-clock guard of TrackerDb::detect (sorted prefix table): ignored in debug builds,
+      # meaningful only optimised.
+      - name: tracker detection timing (release)
+        run: cd core && cargo test --locked --release -p korin-core --test trackers -- --ignored --exact detect_100_sigs_65535_names_under_50ms
       # The heap counter (a cargo feature, a global allocator that counts every
       # allocation) is for the debug APK's own library only. Rust cannot tell a release build
       # from the debug APK's (both are `--release`), so this checks the build definitions: the

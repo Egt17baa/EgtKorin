@@ -47,8 +47,23 @@ fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
     zip_with(files, CompressionMethod::Deflated)
 }
 
-/// A fresh directory for one test.
-fn dir() -> PathBuf {
+/// A fresh directory for one test, removed when dropped.
+struct TmpDir(PathBuf);
+
+impl std::ops::Deref for TmpDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TmpDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn dir() -> TmpDir {
     static N: AtomicU32 = AtomicU32::new(0);
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "app-scan-{}-{}",
@@ -56,7 +71,7 @@ fn dir() -> PathBuf {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&d).unwrap();
-    d
+    TmpDir(d)
 }
 
 fn write(d: &Path, name: &str, bytes: &[u8]) -> PathBuf {
@@ -411,4 +426,99 @@ fn hostile_bytes_never_panic() {
         std::fs::write(&p, &apk[..i]).unwrap();
         let _ = scan(&[&p], None, &AppLimits::default());
     }
+}
+
+/// A valid ZIP64 archive behind `prefix` junk bytes whose locator gives the
+/// end record's offset relative to the archive, not to the file: the record
+/// is not where the locator points, so a reader must search for it. zip
+/// 9.9.0 does (and finds it), but that search is unbounded in time and
+/// memory on hostile input, so the scanner refuses such files.
+fn misplaced_zip64_locator(prefix: usize) -> Vec<u8> {
+    let z = zip_with(
+        &[("classes.dex", &build_dex(&[FAKE]))],
+        CompressionMethod::Stored,
+    );
+    let eocd = z.len() - 22;
+    assert_eq!(&z[eocd..eocd + 4], b"PK\x05\x06");
+    let u16_at = |at: usize| u64::from(u16::from_le_bytes([z[at], z[at + 1]]));
+    let u32_at = |at: usize| u64::from(u32::from_le_bytes(z[at..at + 4].try_into().unwrap()));
+    let (total, cd_size, cd_off) = (u16_at(eocd + 10), u32_at(eocd + 12), u32_at(eocd + 16));
+    let mut f = vec![0u8; prefix];
+    f.extend_from_slice(&z[..eocd]);
+    let record = (cd_off + cd_size) as usize; // relative to the archive
+    f.extend_from_slice(b"PK\x06\x06");
+    f.extend_from_slice(&44u64.to_le_bytes()); // record size
+    f.extend_from_slice(&45u16.to_le_bytes()); // made by
+    f.extend_from_slice(&45u16.to_le_bytes()); // needed
+    f.extend_from_slice(&0u32.to_le_bytes()); // disk
+    f.extend_from_slice(&0u32.to_le_bytes()); // disk with the directory
+    f.extend_from_slice(&total.to_le_bytes());
+    f.extend_from_slice(&total.to_le_bytes());
+    f.extend_from_slice(&cd_size.to_le_bytes());
+    f.extend_from_slice(&cd_off.to_le_bytes());
+    f.extend_from_slice(b"PK\x06\x07");
+    f.extend_from_slice(&0u32.to_le_bytes());
+    f.extend_from_slice(&(record as u64).to_le_bytes()); // off by `prefix`
+    f.extend_from_slice(&1u32.to_le_bytes());
+    f.extend_from_slice(b"PK\x05\x06");
+    f.extend_from_slice(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
+    f.extend_from_slice(&[0xFF; 8]); // directory size and offset
+    f.extend_from_slice(&[0, 0]); // comment length
+    f
+}
+
+#[test]
+fn misplaced_zip64_locator_is_refused_before_parsing() {
+    let d = dir();
+    let bytes = misplaced_zip64_locator(100);
+    // Sanity: the ZIP reader accepts it after its search.
+    let mut a = zip::ZipArchive::new(Cursor::new(&bytes)).expect("zip finds the record");
+    assert_eq!(a.len(), 1);
+    assert!(a.by_name("classes.dex").is_ok());
+    let p = write(&d, "base.apk", &bytes);
+    let r = scan(&[&p], None, &AppLimits::default());
+    assert_eq!(r.files[0].sha256, Some(sha(&bytes)));
+    assert_eq!(r.tracker_issues, vec![ScanIssue::NotZip]);
+    assert!(r.trackers.is_empty());
+}
+
+/// A file whose metadata length is within the cap but that yields more
+/// bytes when read (`/proc` files report a length of 0).
+#[cfg(target_os = "linux")]
+#[test]
+fn file_growing_past_max_is_too_large() {
+    let p = Path::new("/proc/self/status");
+    assert_eq!(std::fs::metadata(p).unwrap().len(), 0);
+    let limits = AppLimits {
+        max_file_bytes: 16,
+        ..AppLimits::default()
+    };
+    let r = scan_app_files(&[p], None, &trackers(), &limits, false);
+    assert_eq!(r.files[0].sha256, None);
+    assert_eq!(r.files[0].issue, Some(ScanIssue::TooLarge));
+}
+
+/// A FIFO is refused without blocking on its open (nobody writes to it).
+#[cfg(unix)]
+#[test]
+fn fifo_is_unreadable_without_blocking() {
+    let d = dir();
+    let fifo = d.join("pipe.apk");
+    let ok = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = fifo.clone();
+    std::thread::spawn(move || {
+        let r = scan(&[&path], None, &AppLimits::default());
+        let _ = tx.send(r);
+    });
+    let r = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the scan blocked on the FIFO");
+    assert_eq!(r.files[0].issue, Some(ScanIssue::Unreadable));
+    assert_eq!(r.tracker_issues, vec![ScanIssue::Unreadable]);
 }

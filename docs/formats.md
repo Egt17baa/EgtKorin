@@ -399,7 +399,8 @@ Dos fases, en este orden, para que la de rastreadores nunca cueste el hash de un
    `trackers` y `tracker_issues` salen vacíos). Para cada archivo con hash:
    - antes de que el lector de ZIP lea nada, se acota el número de registros del directorio central
      con el registro de fin de directorio (la misma comprobación que el recorrido de ZIP hace con los
-     archivos anidados, ahora sobre `Read + Seek`); más de `max_entries` da `zip_limit`;
+     archivos anidados, ahora sobre `Read + Seek`); más de `max_entries` da `zip_limit`, y un
+     localizador ZIP64 que no apunta a su registro da `not_zip` (ver más abajo);
    - un archivo que el lector no acepta da `not_zip`; un nombre de entrada repetido, `ambiguous` (el
      lector se queda con una copia y Android puede usar otra), y no se lee ningún DEX de ese archivo;
    - solo se descomprimen las entradas `classes.dex` y `classes<N>.dex` **de primer nivel**, una a
@@ -411,8 +412,8 @@ Dos fases, en este orden, para que la de rastreadores nunca cueste el hash de un
      `dex_too_large` también si se agotó `max_total_dex_bytes`, que termina la fase para toda la app;
    - un DEX que no se puede leer o que no es un DEX válido da `dex_invalid`, y se sigue con los
      demás;
-   - el plazo, que se comprueba antes de cada archivo y de cada entrada, da `time_limit` y termina
-     la fase;
+   - el plazo, que se comprueba antes de cada archivo y de cada entrada DEX, da `time_limit` y
+     termina la fase;
    - un archivo sin hash de la fase 1 no se analiza y su motivo pasa también a `tracker_issues`.
    - Un split sin DEX no es ningún problema.
 
@@ -439,10 +440,21 @@ juegos pesan varios GiB y solo se hashean (en streaming), el directorio central 
 puede tener decenas de miles de entradas, solo se descomprimen DEX (no hay anidamiento) y hay un
 plazo por app. Cambiar `scan::Limits` no cambia el análisis de apps.
 
-El propio lector de ZIP, si un localizador ZIP64 no apunta a su registro, recorre el archivo entero
-buscando uno; la cota previa hace ese mismo recorrido (en trozos de 64 KiB, con el plazo comprobado
-entre trozos), pero el del lector no tiene plazo. Un archivo que no es un fichero regular se rechaza
-antes de abrirlo, aunque sigue habiendo una carrera entre esa comprobación y la apertura.
+**ZIP64 con el localizador desplazado.** Si el localizador ZIP64 no apunta a su registro, el lector
+de ZIP (zip 9.9.0) recorre el archivo entero buscando uno: guarda la posición de cada firma
+`PK\x06\x06` que encuentra y hace dos `seek` por cada una, sin plazo y sin tope de memoria (medido:
+unos 40 MB y 0,4 s por MiB de firmas). Un APK bien formado nunca lo necesita, porque Android lee el
+registro donde dice el localizador. Por eso la comprobación previa **rechaza ese archivo con
+`not_zip` antes de que el lector lo abra**, sin recorrerlo. (El recorrido de ZIP anidados de
+`korin scan`, en memoria y acotado por el tamaño de la entrada, sí hace esa búsqueda, acotada, para
+contar las entradas.)
+
+**Un solo `open` por archivo.** Cada ruta se abre una vez, en la fase 1. En Linux y Android la
+apertura es no bloqueante (`O_NONBLOCK`, con rustix), así que una FIFO no detiene el análisis; el
+descriptor solo se acepta si `fstat` dice que es un fichero regular, y después se le quita
+`O_NONBLOCK`. La fase 2 lee el ZIP con el mismo descriptor, así que el hash y los rastreadores
+describen el mismo archivo; si su tamaño cambió entre las dos fases, la fase 2 da `unreadable`. En
+otros sistemas (la CLI fuera de Linux) la apertura es la normal, que una FIFO puede bloquear.
 
 ## Salida de `korin scan`
 

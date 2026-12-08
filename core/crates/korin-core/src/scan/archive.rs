@@ -7,8 +7,7 @@
 //! before it is allowed to widen the ratio cap.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{Cursor, Read, Seek, SeekFrom};
-use std::time::Instant;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 use crate::hashset::{Sha256, sha256_reader};
 
@@ -232,13 +231,19 @@ fn eocd64_parse(rec: &[u8], at: u64, locator: u64) -> Option<Eocd64> {
     (single_disk && room <= at).then_some(r)
 }
 
-/// Why [`declared_entry_bound`] gave up.
+/// What [`declared_entry_bound`] does when zip 9.9 would have to search the
+/// whole archive for a ZIP64 end record (a locator that does not point at
+/// its record).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BoundError {
-    /// The source could not be read or sought.
-    Io,
-    /// The deadline passed during the scan.
-    TimeLimit,
+pub(crate) enum Zip64Search {
+    /// Make the same search, bounded, and count what it finds. For archives
+    /// already in memory, whose size is bounded by the caller.
+    Scan,
+    /// Give up at once: the crate's own search keeps every signature it
+    /// finds and seeks twice per signature, so on hostile input it is
+    /// unbounded in time and memory (about 40 MB and 0.4 s per MiB of
+    /// signatures, measured). A well-formed archive never needs it.
+    Refuse,
 }
 
 /// Chunk size of the full pass over the source.
@@ -248,32 +253,22 @@ const SCAN_CHUNK: usize = 64 * 1024;
 struct Src<'a, R: ?Sized> {
     r: &'a mut R,
     len: u64,
-    deadline: Option<Instant>,
 }
 
 impl<R: Read + Seek + ?Sized> Src<'_, R> {
-    fn fill(&mut self, at: u64, buf: &mut [u8]) -> Result<(), BoundError> {
-        self.r
-            .seek(SeekFrom::Start(at))
-            .map_err(|_| BoundError::Io)?;
-        self.r.read_exact(buf).map_err(|_| BoundError::Io)
+    fn fill(&mut self, at: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.r.seek(SeekFrom::Start(at))?;
+        self.r.read_exact(buf)
     }
 
     /// The `N` bytes at `at`, or `None` when they are not all in the source.
-    fn array<const N: usize>(&mut self, at: u64) -> Result<Option<[u8; N]>, BoundError> {
+    fn array<const N: usize>(&mut self, at: u64) -> io::Result<Option<[u8; N]>> {
         if at.checked_add(N as u64).is_none_or(|end| end > self.len) {
             return Ok(None);
         }
         let mut b = [0u8; N];
         self.fill(at, &mut b)?;
         Ok(Some(b))
-    }
-
-    fn check_deadline(&self) -> Result<(), BoundError> {
-        match self.deadline {
-            Some(d) if Instant::now() >= d => Err(BoundError::TimeLimit),
-            _ => Ok(()),
-        }
     }
 }
 
@@ -285,12 +280,11 @@ impl<R: Read + Seek + ?Sized> Src<'_, R> {
 fn eocd64_counts_by_locator<R: Read + Seek + ?Sized>(
     src: &mut Src<'_, R>,
     locators: &HashSet<u64>,
-) -> Result<HashMap<u64, u64>, BoundError> {
+) -> io::Result<HashMap<u64, u64>> {
     let mut counts = HashMap::new();
     let mut buf = vec![0u8; SCAN_CHUNK + EOCD64_FIXED_LEN - 1];
     let mut pos = 0u64;
     while pos < src.len {
-        src.check_deadline()?;
         let n = usize::try_from((src.len - pos).min(buf.len() as u64)).unwrap_or(buf.len());
         let chunk = &mut buf[..n];
         src.fill(pos, chunk)?;
@@ -320,9 +314,12 @@ fn eocd64_counts_by_locator<R: Read + Seek + ?Sized>(
 
 /// Upper bound on the central-directory records zip 9.9 parses for `bytes`
 /// (a nested archive in memory). `u64::MAX` if the bound cannot be computed,
-/// which cannot happen for an in-memory source without a deadline.
+/// which cannot happen for an in-memory source.
 fn nested_entry_bound(bytes: &[u8]) -> u64 {
-    declared_entry_bound(&mut Cursor::new(bytes), None).unwrap_or(u64::MAX)
+    match declared_entry_bound(&mut Cursor::new(bytes), Zip64Search::Scan) {
+        Ok(Some(n)) => n,
+        _ => u64::MAX,
+    }
 }
 
 /// Upper bound on the central-directory records zip 9.9 parses for the
@@ -336,21 +333,22 @@ fn nested_entry_bound(bytes: &[u8]) -> u64 {
 /// candidates, including fake ones in stored data, are not consulted. Records
 /// it might use and then fall back from all count. Each count is clamped by
 /// the bytes that could hold its records (at least 46 each). Reads the end
-/// window (about 66 KiB) and a few fixed-size records; only a ZIP64 locator
-/// whose record is not where it points costs one streaming pass over the
-/// source (as it does in the crate), checked against `deadline` between
-/// 64 KiB chunks. Returns 0 when there is no candidate (the crate then fails
-/// on its own).
+/// window (about 66 KiB) and a few fixed-size records. A ZIP64 locator whose
+/// record is not where it points would make the crate search the whole
+/// source: with [`Zip64Search::Refuse`] this returns `Ok(None)` at once;
+/// with [`Zip64Search::Scan`] it makes one streaming pass in 64 KiB chunks
+/// with bounded memory. Returns `Ok(Some(0))` when there is no candidate
+/// (the crate then fails on its own).
 pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
     r: &mut R,
-    deadline: Option<Instant>,
-) -> Result<u64, BoundError> {
-    let len = r.seek(SeekFrom::End(0)).map_err(|_| BoundError::Io)?;
-    let mut src = Src { r, len, deadline };
+    search: Zip64Search,
+) -> io::Result<Option<u64>> {
+    let len = r.seek(SeekFrom::End(0))?;
+    let mut src = Src { r, len };
     let start = len.saturating_sub(EOCD_WINDOW as u64);
     // A candidate's locator lies up to 20 bytes before the window.
     let base = start.saturating_sub(EOCD64_LOCATOR_LEN as u64);
-    let tail_len = usize::try_from(len - base).map_err(|_| BoundError::Io)?;
+    let tail_len = usize::try_from(len - base).map_err(|_| io::ErrorKind::InvalidInput)?;
     let mut tail = vec![0u8; tail_len];
     src.fill(base, &mut tail)?;
     // Offset in `tail` of an absolute position at or after `base`.
@@ -402,11 +400,14 @@ pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
             if let Some(r) = guess {
                 max = max.max(r.total);
                 if r.cd_offset.checked_add(r.cd_size) == Some(eocd64_offset) {
-                    return Ok(max);
+                    return Ok(Some(max));
                 }
                 continue;
             }
             // Otherwise any acceptable record ending at the locator.
+            if search == Zip64Search::Refuse {
+                return Ok(None);
+            }
             let counts = match &by_locator {
                 Some(c) => c,
                 None => {
@@ -433,7 +434,7 @@ pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
             if cd_offset > at {
                 continue;
             }
-            return Ok(max);
+            return Ok(Some(max));
         }
         if cd_offset >= at {
             continue;
@@ -446,10 +447,10 @@ pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
         if let Some(s) = abutting
             && src.array::<4>(s)?.as_ref().map(<[u8; 4]>::as_slice) == Some(CDFH_MAGIC)
         {
-            return Ok(max);
+            return Ok(Some(max));
         }
     }
-    Ok(max)
+    Ok(Some(max))
 }
 
 fn walk_level(
@@ -729,5 +730,29 @@ mod tests {
         // per locator (about `pairs` x len).
         assert!(probes >= len, "the buffer pass is counted: {probes}");
         assert!(probes <= 2 * len, "{probes} probes for {len} bytes");
+    }
+
+    /// Fix round 1: with `Zip64Search::Refuse` the same archive is refused
+    /// as soon as the search would be needed, without any pass over it.
+    #[test]
+    fn refused_zip64_search_skips_the_pass() {
+        let mut inner = ZIP_MAGIC.to_vec();
+        while inner.len() < 1024 * 1024 {
+            inner.extend_from_slice(EOCD64_MAGIC);
+        }
+        inner.extend_from_slice(EOCD64_LOCATOR_MAGIC);
+        inner.extend_from_slice(&0u32.to_le_bytes());
+        inner.extend_from_slice(&0u64.to_le_bytes());
+        inner.extend_from_slice(&1u32.to_le_bytes());
+        inner.extend_from_slice(EOCD_MAGIC);
+        inner.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0xFF, 0xFF]);
+        inner.extend_from_slice(&[0; 10]);
+        reset_probes();
+        let r = declared_entry_bound(&mut Cursor::new(&inner), Zip64Search::Refuse).unwrap();
+        assert_eq!(r, None);
+        let probes = probes();
+        assert!(probes < 100 * 1024, "{probes} probes: no full pass");
+        let r = declared_entry_bound(&mut Cursor::new(&inner), Zip64Search::Scan).unwrap();
+        assert_eq!(r, Some(0));
     }
 }
