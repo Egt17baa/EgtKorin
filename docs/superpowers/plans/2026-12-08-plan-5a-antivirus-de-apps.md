@@ -75,8 +75,9 @@ también la sección de la spec que cita.
 ## Puntos de revisión (entradas que la spec no nombra pero morderán al usuario)
 
 1. **Juegos con splits de varios GB:** se hashea todo en streaming con memoria constante y la fase de DEX
-   respeta sus topes; el APK nunca se carga entero, ni en Java ni en Rust. → Tarea 1,
-   `large_file_hashed_with_constant_memory` y `dex_over_cap_is_partial_not_clean`.
+   respeta sus topes; el APK nunca se carga entero, ni en Java ni en Rust. → Tarea 2,
+   `large_file_hashed_with_constant_memory` (asignador contador de `korin-jni`), y Tarea 1,
+   `dex_over_cap_is_partial_not_clean`.
 2. **App actualizada o desinstalada a mitad de análisis** (el archivo desaparece entre `PackageManager` y
    la llamada nativa): no queda un «No se pudo analizar» de una app que ya no existe ni se cierra nada.
    → Tarea 10, `package_removed_during_scan_is_dropped`.
@@ -86,7 +87,7 @@ también la sección de la spec que cita.
    análisis sigue sin notificación de progreso y se vuelve a encolar si no acaba. → Tarea 11,
    `foreground_refused_scan_continues_and_requeues`.
 5. **La misma app reaparece con otra firma** (reempaquetada) tras «Confío en esta app»: la confianza se
-   pierde y vuelve el aviso de riesgo alto. → Tarea 12, `trust_lost_when_signer_changes`.
+   pierde y vuelve el aviso de riesgo alto. → Tarea 10, `trust_lost_when_signer_changes`.
 
 ---
 
@@ -97,11 +98,13 @@ también la sección de la spec que cita.
 
 **Ficheros:**
 - Crear: `core/crates/korin-core/src/scan/app.rs`. Test: `core/crates/korin-core/tests/app_scan.rs`
-  (APK fabricados en la prueba con el crate `zip`, ya dependencia), `…/tests/trackers.rs`.
+  (APK fabricados en la prueba con el crate `zip`, ya dependencia; sin asignador contador: `unsafe` está
+  prohibido en `korin-core`), `…/tests/trackers.rs` (ya existe: se modifica).
 - Modificar: `…/scan/mod.rs` (reexportar); `…/scan/archive.rs` (la comprobación del registro de fin de
   directorio y del número de entradas declarado pasa a `pub(crate)` sobre `Read + Seek`);
   `…/scan/rules.rs` (`is_classes_dex` → `pub(crate)`); `…/scan/trackers.rs` (tabla de prefijos ordenada
-  con búsqueda binaria, mismo resultado); `docs/formats.md`.
+  con búsqueda binaria, mismo resultado); `docs/formats.md` (incluye la divergencia de `AppLimits` con
+  `scan::Limits`, ver más abajo).
 
 **Interfaces (Produces):**
 ```rust
@@ -115,26 +118,32 @@ impl ScanIssue { pub fn code(self) -> &'static str } // "unreadable", "too_large
 pub struct FileResult { pub sha256: Option<Sha256>, pub size: u64, pub known: bool, pub issue: Option<ScanIssue> }
 pub struct AppScan { pub files: Vec<FileResult> /* orden de `paths` */, pub trackers: Vec<String> /* ordenados, únicos */,
                      pub tracker_issues: Vec<ScanIssue> /* vacía ⇒ rastreadores completos */ }
-pub fn scan_app_files(paths: &[&Path], hashes: Option<&HashSet256>, trackers: &TrackerDb, limits: &AppLimits) -> AppScan;
+pub fn scan_app_files(paths: &[&Path], hashes: Option<&HashSet256>, trackers: &TrackerDb, limits: &AppLimits,
+                      detect_trackers: bool) -> AppScan; // false = solo hashes: no se abre el ZIP ni se lee ningún DEX
 ```
+`AppLimits` **no** reutiliza `scan::Limits` (la spec §7 dice que salen de sus constantes): solo `max_ratio`
+sale de `Limits::default()`; el resto (4 GiB por archivo, 64 MiB y 512 MiB de DEX, 65 535 entradas, 90 s)
+son propios del análisis de apps, y `docs/formats.md` documenta la divergencia con `Limits`.
 Comportamiento fijado. (1) Por archivo, SHA-256 en streaming (trozos de 64 KiB, plazo comprobado entre
 trozos): más de `max_file_bytes` ⇒ `TooLarge`; error de E/S ⇒ `Unreadable`; plazo ⇒ `TimeLimit`; los
-tres sin hash. `known = hashes.contains(sha)`; sin `hashes`, `false`. (2) El mismo archivo como ZIP
+tres sin hash. `known = hashes.contains(sha)`; sin `hashes`, `false`. (2) Con `detect_trackers == true`, el mismo archivo como ZIP
 **desde disco** (`zip::ZipArchive` sobre `BufReader<File>`) solo tras la comprobación previa del fin de
 directorio y de las entradas declaradas; solo se descomprimen los `classes*.dex` de primer nivel, con
 `take(max_dex_bytes + 1)` y ratio frente al tamaño comprimido declarado (que debe caber en el archivo);
 nombres repetidos ⇒ `Ambiguous`. Un split sin DEX no es un problema. Un DEX a la vez en memoria
 (`dex_type_names` ⇒ `TrackerDb::detect`). Un fallo de esta fase va a `tracker_issues` y nunca borra el
-hash. Sin pánico con ninguna entrada.
+hash. Con `detect_trackers == false` (apps del sistema sin análisis completo) esta fase no
+se ejecuta: `trackers` y `tracker_issues` salen vacíos y el DEX no se lee. Sin pánico con ninguna entrada.
 
 - [ ] **Paso 1: Pruebas que fallan** (`tests/app_scan.rs`): `base_and_split_hashes_in_path_order`,
   `known_hash_in_split_marks_only_that_file`, `no_hash_set_never_marks_known`,
   `trackers_found_in_all_dex_of_base_and_splits` (prefijo `Lio/github/egt17baa/fake/`),
   `split_without_dex_is_not_an_issue`, `missing_file_is_unreadable_without_hash`,
   `file_over_max_is_too_large_without_hash` (tope de 1 KiB en la prueba),
-  `large_file_hashed_with_constant_memory` (archivo disperso de 300 MiB; pico del asignador contador de
-  `tests/support` < 8 MiB), `dex_over_cap_is_partial_not_clean` (hash presente, `tracker_issues ==
-  [DexTooLarge]`), `zip_bomb_dex_hits_ratio`, `declared_entries_over_cap_is_zip_limit_before_parsing`,
+  `dex_over_cap_is_partial_not_clean` (hash presente, `tracker_issues ==
+  [DexTooLarge]`), `invalid_dex_is_partial_keeps_hash` (DEX corrupto ⇒ `tracker_issues == [DexInvalid]`,
+  hash presente), `hash_only_mode_does_not_read_dex` (con `detect_trackers == false` y un DEX corrupto o
+  sobredimensionado: hash presente, `trackers` y `tracker_issues` vacíos), `zip_bomb_dex_hits_ratio`, `declared_entries_over_cap_is_zip_limit_before_parsing`,
   `duplicate_dex_name_is_ambiguous`, `not_a_zip_keeps_hash`, `deadline_stops_with_time_limit`.
 - [ ] **Paso 2: Rendimiento** (`tests/trackers.rs`): `detect_equals_linear_reference` (proptest frente al
   algoritmo actual) y `detect_100_sigs_65535_names_under_50ms` (`#[ignore]`; en CI con `--release -- --ignored`).
@@ -150,7 +159,7 @@ hash. Sin pánico con ninguna entrada.
 APK pasa por Java); pendientes M7 de la revisión final (`nativeCheckListFile` por ruta) y M10
 (`is_instance_of`). Skills: Doctor Rust (`unsafe-ffi`, `rust-movil`).
 
-**Ficheros:** `core/crates/korin-jni/src/{lib.rs,api.rs}`, `…/tests/{api.rs,props.rs,jvm.rs}` +
+**Ficheros:** `core/crates/korin-jni/src/{lib.rs,api.rs}`, `…/tests/{api.rs,props.rs,jvm.rs,alloc_caps.rs}` +
 `tests/java`, `core/fuzz/Cargo.toml`, `core/fuzz/fuzz_targets/jni_scan_app.rs` (nuevo),
 `.github/workflows/core.yml` (lista de `fuzz-smoke`), `android/…/core/KorinNative.kt`,
 `…/core/KorinNativeApi.kt`, los dobles que implementan la interfaz (`test/…/core/NoFilterNative.kt`,
@@ -160,12 +169,12 @@ APK pasa por Java); pendientes M7 de la revisión final (`nativeCheckListFile` p
 **Interfaces (Produces, `KorinNativeApi`):**
 ```kotlin
 fun nativeScanOpen(trackersJson: String, hashesPath: String?): Long        // id > 0; valida trackers.json, carga KHS1 (≤ 64 MiB)
-fun nativeScanApp(scan: Long, paths: Array<String>): String               // JSON de abajo
+fun nativeScanApp(scan: Long, paths: Array<String>, fullAnalysis: Boolean): String // JSON de abajo; false = solo hashes
 fun nativeMatchHashes(scan: Long, hashes: Array<ByteArray>): BooleanArray // mismo orden
 fun nativeScanClose(scan: Long)                                           // idempotente para un id conocido
 fun nativeCheckListFileAt(sha256Hex: String, size: Long, path: String)    // como nativeCheckListFile, en streaming desde la ruta
 ```
-Firmas JNI: `(Ljava/lang/String;Ljava/lang/String;)J`, `(J[Ljava/lang/String;)Ljava/lang/String;`,
+Firmas JNI: `(Ljava/lang/String;Ljava/lang/String;)J`, `(J[Ljava/lang/String;Z)Ljava/lang/String;`,
 `(J[[B)[Z`, `(J)V`, `(Ljava/lang/String;JLjava/lang/String;)V`. Salida de `nativeScanApp`:
 `{"hashes":true,"files":[{"sha256":"<64 hex>"|null,"size":n,"known":false,"issue":null|"<code>"}],"trackers":["id"],"tracker_issues":["<code>"]}`.
 Errores fijos: `need 1 to 64 paths`, `path must be absolute`, `path too long`, `unknown scan handle`,
@@ -174,8 +183,13 @@ Errores fijos: `need 1 to 64 paths`, `path must be absolute`, `path too long`, `
 El registro guarda `Arc` del contexto y lo usa **fuera** del cerrojo. Cada elemento de `paths` pasa
 `is_instance_of(java/lang/String)` antes de `read_string` (M10).
 
+`fullAnalysis == false` llega a `scan_app_files` como `detect_trackers = false`.
+
 - [ ] **Paso 1: Pruebas que fallan:** `scan_open_rejects_bad_license`,
-  `scan_open_without_hashes_reports_hashes_false`, `scan_app_json_shape`, `scan_app_rejects_65_paths`,
+  `scan_open_without_hashes_reports_hashes_false`, `scan_app_json_shape`, `scan_app_hash_only_skips_trackers` (`fullAnalysis=false` con un DEX fabricado con rastreador:
+  `trackers` vacío), `large_file_hashed_with_constant_memory` (en `tests/alloc_caps.rs`, con el asignador
+  contador ya existente de `korin-jni`: archivo disperso de 300 MiB por `api::scan_app`, pico < 8 MiB),
+  `scan_app_rejects_65_paths`,
   `scan_app_rejects_relative_path`, `scan_app_unknown_handle_throws`, `scan_close_twice_is_ok`,
   `fifth_context_is_refused`, `match_hashes_order_and_values`, `match_hashes_rejects_31_byte_hash`,
   `match_hashes_without_list_throws`, `check_list_file_at_matches_check_list_file` (mismos casos y
@@ -185,7 +199,7 @@ El registro guarda `Arc` del contexto y lo usa **fuera** del cerrojo. Cada eleme
   puntos de entrada; actualizar `KorinNative.kt`, `KorinNativeApi.kt` (KDoc: fuera del hilo principal),
   los dobles y `docs/formats.md`.
 - [ ] **Paso 3: Propiedades y fuzzing:** `paths` y `trackersJson` arbitrarios sin pánico (`props.rs`);
-  objetivo `jni_scan_app` (bytes a un temporal, `api::scan_app` con un `trackers.json` mínimo y un KHS1
+  objetivo `jni_scan_app` (bytes a un temporal, `api::scan_app` con `fullAnalysis` alternado y un `trackers.json` mínimo y un KHS1
   de un hash) en `core/fuzz/Cargo.toml` y en `fuzz-smoke`.
 - [ ] **Paso 4: Verificar** puertas Rust + `cargo test -p korin-jni --features jvm-test`; Kotlin local.
 - [ ] **Paso 5: Commit** `feat(jni): app scan contexts, hash re-matching and path-based list checks`.
@@ -198,8 +212,8 @@ El registro guarda `Arc` del contexto y lo usa **fuera** del cerrojo. Cada eleme
 
 **Ficheros:** `android/app/build.gradle.kts` (tarea `CopyTrackers` como `CopyNeverBlock`, registrada en
 `onVariants`); crear `…/egtkorin/apps/TrackerSignatures.kt`; `scripts/test_data_files.py`;
-`.github/workflows/android.yml` (job `build`); `docs/android.md` (§ nueva «Antivirus de apps (Plan 5a)»).
-Test: `test/…/apps/TrackerSignaturesTest.kt`.
+`.github/workflows/android.yml` (job `build`); `docs/android.md` (§ nueva «Antivirus de apps (Plan 5a)»);
+`AppGraph.kt` (`trackerSignatures`, ver la interfaz). Test: `test/…/apps/TrackerSignaturesTest.kt`.
 
 **Interfaces (Produces):**
 ```kotlin
@@ -238,7 +252,9 @@ fabricante del SDK usada); modificar `data/trackers.json`, `docs/legal/fuentes-d
   bases de terceros (Exodus Privacy: ODbL y derecho *sui generis* sobre bases de datos); nombres
   comerciales solo para identificar. Sin dictamen favorable no hay Paso 3, y **el controlador no fusiona
   la tarea** sin ese dictamen en el repositorio.
-- [ ] **Paso 2: Pruebas que fallan:** `bundled_db_has_60_to_100_signatures`,
+- [ ] **Paso 2: Pruebas que fallan:** `bundled_db_has_60_to_100_signatures` (**sustituye** a
+  `bundled_db_has_eleven_sdks` de `tests/trackers.rs`, que se borra; la nueva conserva la comprobación de
+  que siguen presentes los 11 `id` originales),
   `no_prefix_is_shorter_than_two_segments`, `no_prefix_covers_platform_namespaces` (`Landroid/`,
   `Landroidx/`, `Ljava/`, `Lkotlin/`, `Lcom/google/android/gms/common/`),
   `no_prefix_shadows_another_trackers_prefix`, `every_id_has_provenance` (Python).
@@ -306,7 +322,8 @@ interface ScanCursorStore { val cursor: Flow<ScanCursor>; suspend fun update(tra
 
 **Spec:** §6, §2.2, §4 («Afirmar tu móvil no está rooteado»). Skills: `seguridad-criptografia-movil`.
 
-**Ficheros:** crear `apps/RootSignals.kt`; test `test/…/apps/RootSignalsTest.kt`.
+**Ficheros:** crear `apps/RootSignals.kt`; modificar `docs/android.md` (procedencia de los cuatro
+paquetes de `ROOT_MANAGERS`); test `test/…/apps/RootSignalsTest.kt`.
 
 **Interfaces (Produces):**
 ```kotlin
@@ -375,12 +392,15 @@ Fuentes fijadas: `getPackageInfo(GET_PERMISSIONS | GET_SERVICES | GET_RECEIVERS)
 `enabled_notification_listeners` (lo que lee `NotificationManagerCompat`); superposición con
 `AppOpsManager.unsafeCheckOpNoThrow`/`checkOpNoThrow(OPSTR_SYSTEM_ALERT_WINDOW)`, que **para otra app
 suele lanzar `SecurityException`** ⇒ `null`; instalador con
-`getInstallSourceInfo(pkg).installingPackageName` (API 30+) o `getInstallerPackageName`; oculta = sin
+`getInstallSourceInfo(pkg).installingPackageName` (API 30+) o `getInstallerPackageName`; **una app del
+sistema tiene siempre `origin = KNOWN_STORE`** (es del fabricante: «fuera de tienda» no se le puntúa,
+así no se inflan las apps de fábrica con root o con «analizar apps del sistema»); oculta = sin
 actividad `MAIN`/`LAUNCHER` y no del sistema; sistema = `FLAG_SYSTEM` o `FLAG_UPDATED_SYSTEM_APP`.
 `SigningDigest`: SHA-256 hex del certificado más antiguo de `signingInfo.signingCertificateHistory`
 (API 28+, sobrevive a la rotación de clave); con varios firmantes, de los digests de `apkContentsSigners`
 ordenados y unidos; antes de API 28, `GET_SIGNATURES`. Cada lectura va contenida: un fallo deja ese
-hecho en `null`; `NameNotFoundException` ⇒ `facts` devuelve `null`.
+hecho en `null`; `NameNotFoundException` ⇒ `facts` devuelve `null`; cualquier otra excepción al leer el paquete se
+propaga (la cola la guarda como `PACKAGE_UNREADABLE`, Tarea 10).
 
 **Instaladores conocidos** (decisión del usuario, spec §10):
 
@@ -391,12 +411,16 @@ hecho en `null`; `NameNotFoundException` ⇒ `facts` devuelve `null`.
 | Neo Store | `com.machiav3lli.fdroid` | `f-droid.org/packages/com.machiav3lli.fdroid` ✔ |
 | Droid-ify | `com.looker.droidify` | `f-droid.org/packages/com.looker.droidify` ✔ |
 | Amazon Appstore | `com.amazon.venezia` | guía oficial de IAP de Amazon (`<queries>` del Appstore) ✔ |
-| Samsung Galaxy Store | `com.sec.android.app.samsungapps` | **a verificar en la tarea** (solo fuentes secundarias) |
-| Huawei AppGallery | `com.huawei.appmarket` | **a verificar en la tarea** (solo fuentes comunitarias) |
-| Xiaomi GetApps | `com.xiaomi.mipicks` y/o `com.xiaomi.market` | **a verificar en la tarea** (cuál figura como instalador) |
+| Samsung Galaxy Store | `com.sec.android.app.samsungapps` | fuentes secundarias coincidentes; **se incluye**; la tarea intenta la fuente primaria |
+| Huawei AppGallery | `com.huawei.appmarket` | fuentes secundarias coincidentes; **se incluye**; la tarea intenta la fuente primaria |
+| Xiaomi GetApps | `com.xiaomi.mipicks` **y** `com.xiaomi.market` (ambos) | fuentes secundarias coincidentes; **se incluyen**; la tarea intenta la fuente primaria |
 
-Un nombre que no se pueda verificar con documentación del fabricante se pregunta al usuario y **no** se
-añade sin su respuesta. `org.fdroid.basic` (F-Droid Basic) y `org.fdroid.fdroid.privileged` (extensión privilegiada) son
+Samsung, Huawei y Xiaomi (los dos nombres) **se incluyen** desde fuentes secundarias coincidentes (decisión
+del controlador: un nombre equivocado es una cadena que no coincide con nada, y omitir uno marcaría como
+«fuera de tienda» las apps reales de esa tienda). La tarea **intenta** verificar cada uno con la
+documentación del propio fabricante y anota en `docs/android.md` (§ «Permisos» o la sección del
+antivirus) la procedencia de cada paquete (fuente primaria o secundaria); no se pregunta al usuario por
+ellos. `org.fdroid.basic` (F-Droid Basic) y `org.fdroid.fdroid.privileged` (extensión privilegiada) son
 variantes oficiales de F-Droid: **se incluyen** como «F-Droid» (decisión del controlador, 2026-12-08,
 comunicada al usuario), verificadas en f-droid.org en la tarea. Instalador `null`,
 `com.google.android.packageinstaller`, navegadores, gestores de archivos y `adb` ⇒ origen desconocido.
@@ -407,7 +431,8 @@ comunicada al usuario), verificadas en f-droid.org en la tarea. Instalador `null
   `overlay_security_exception_is_unknown`, `notification_listeners_unreadable_is_unknown`,
   `known_store_installers_are_known_origin`, `null_and_package_installer_are_unknown_origin`,
   `hidden_from_launcher_only_for_non_system`, `signing_digest_survives_key_rotation`,
-  `removed_package_facts_is_null`, `changed_since_null_means_full_reconcile`.
+  `removed_package_facts_is_null`, `changed_since_null_means_full_reconcile`,
+  `system_app_origin_is_known_store` (R8), `known_store_includes_samsung_huawei_and_both_xiaomi_names`.
 - [ ] **Paso 2: Implementar** y fijar `QUERY_ALL_PACKAGES` en el manifiesto y en `expected-permissions.txt`.
 - [ ] **Paso 3: Verificar** en CI (Robolectric y el paso «pinned permissions» del job `build`).
 - [ ] **Paso 4: Commit** `feat(app): read installed apps' permissions, capabilities and install source`.
@@ -466,9 +491,14 @@ alto», «Riesgo medio», «Riesgo bajo».
   `launcher_seeing_all_apps_is_low`, `banking_app_from_play_is_low`, `fdroid_client_sideloaded_is_low`,
   `company_mdm_from_play_is_medium`, `textbook_banking_trojan_is_high` (sin tienda, oculta, accesibilidad,
   superposición, SMS, notificaciones, instala apps), `stalkerware_admin_hidden_is_high`,
-  `sideloaded_without_permissions_is_low`. Ningún perfil legítimo sale `HIGH`.
+  `sideloaded_without_permissions_is_low`, y dos de app de fábrica (`origin = KNOWN_STORE`, `system = true`,
+  también con `RootSignals` o «analizar apps del sistema» activos): `factory_admin_app_under_root_is_not_high`
+  (administradora de dispositivo activa) y `factory_accessibility_app_is_not_high` (accesibilidad activa).
+  Ningún perfil legítimo sale `HIGH`.
 - [ ] **Paso 2: Textos:** `strings_never_say_virus_or_malicious` (ningún `apps_*` de `values/` ni
-  `values-es/` contiene `virus`, `malicio`, `limpi`, `clean`, `segur`, `safe`) y
+  `values-es/` contiene, **como palabra completa**, `virus`, `malicios[ao]s?`, `malicious`, `limpi[ao]s?`,
+  `clean`, `segur[ao]s?` o `safe`; «Seguridad» y «Antivirus» están permitidas, así que «ajustes de
+  seguridad» y «Antivirus de apps» no la rompen) y
   `every_apps_string_has_both_languages`.
 - [ ] **Paso 3: Implementar.**  **Paso 4: Verificar** en local (kotlinc + JUnit; XML con el parser del JDK).
 - [ ] **Paso 5: Commit** `feat(app): explained risk scoring with calibration profiles`.
@@ -479,26 +509,33 @@ alto», «Riesgo medio», «Riesgo bajo».
 
 **Spec:** §2.1, §4 («Dar por limpia…»), §11 bis («Malware conocido» en base o split).
 
-**Ficheros:** crear `apps/{ScanEngine,Verdicts}.kt`; test `test/…/apps/{ScanEngineTest,VerdictsTest}.kt`.
+**Ficheros:** crear `apps/{ScanEngine,Verdicts}.kt`. Consume T3 (`TrackerSignatures`), T5 (`ScanStatus`,
+`AppVerdict`, `ScanFailure`) y T8 (`Risk`). Test `test/…/apps/{ScanEngineTest,VerdictsTest}.kt`.
 
 **Interfaces (Produces):**
 ```kotlin
 data class FileScan(val sha256: String?, val size: Long, val known: Boolean, val issue: String?)
 data class NativeScan(val hashesLoaded: Boolean, val files: List<FileScan>, val trackers: List<String>, val trackerIssues: List<String>)
-interface ScanSession : AutoCloseable { fun scan(paths: List<String>): NativeScan; fun match(hashes: List<ByteArray>): BooleanArray }
+interface ScanSession : AutoCloseable { fun scan(paths: List<String>, fullAnalysis: Boolean): NativeScan; fun match(hashes: List<ByteArray>): BooleanArray }
 fun interface ScanEngine { fun open(): ScanSession } // KorinException / IOException
 class NativeScanEngine(native: KorinNativeApi, trackers: TrackerSignatures, hashesFile: () -> File?) : ScanEngine // hashesFile: ActiveLists.files["hashes"]
 object Verdicts { fun decide(scan: NativeScan?, risk: Risk?, failure: ScanFailure?, fullAnalysis: Boolean): Pair<ScanStatus, AppVerdict> }
-fun failureOf(issue: String): ScanFailure // unreadable → FILE_UNREADABLE, too_large → FILE_TOO_LARGE, time_limit → TIME_LIMIT
+fun failureOf(issue: String): ScanFailure // unreadable → FILE_UNREADABLE, too_large → FILE_TOO_LARGE, time_limit → TIME_LIMIT,
+                                          // cualquier otro código (not_zip, zip_limit, ambiguous, dex_*, ratio, desconocido) → ENGINE_ERROR
 ```
+`scan(paths, fullAnalysis)` pasa `fullAnalysis` a `nativeScanApp`.
 `decide`, por orden: algún `known` ⇒ `KNOWN_MALWARE` (aunque otro archivo fallara); `failure`, `scan ==
 null`, `!hashesLoaded` o algún `sha256 == null` ⇒ `(FAILED, UNSCANNED)`; `!fullAnalysis` ⇒ `NOT_RATED`;
-si no, el nivel de `risk`. Estado `PARTIAL` si `trackerIssues` no está vacía, si no `COMPLETE`.
+si no, el nivel de `risk`. Estado `PARTIAL` si `trackerIssues` no está vacía **o**, con `KNOWN_MALWARE`, falta el hash de algún
+archivo o algún archivo trae `issue` (nunca se declara completo un análisis con fallos), si no `COMPLETE`.
 `KorinException` ⇒ `ENGINE_ERROR`; motor no cargado ⇒ `ENGINE_UNAVAILABLE`; sin fichero `hashes` ⇒
 `NO_HASH_LIST`. `NativeScan` se parsea con `MiniJson`, estricto.
 
 - [ ] **Paso 1: Pruebas que fallan:** `known_in_split_wins_over_failed_base`, `missing_hash_is_failed_never_low`,
-  `no_hash_list_is_failed`, `tracker_issue_is_partial_not_complete`, `system_app_without_full_analysis_is_not_rated`,
+  `no_hash_list_is_failed`, `tracker_issue_is_partial_not_complete`, `known_with_failed_sibling_is_partial` (KNOWN_MALWARE más otro
+  archivo sin hash o con `issue` ⇒ `(PARTIAL, KNOWN_MALWARE)`), `known_with_tracker_issue_is_partial`,
+  `unknown_issue_code_maps_to_engine_error`, `full_analysis_flag_reaches_native`,
+  `system_app_without_full_analysis_is_not_rated`,
   `engine_exception_is_failed`, `native_json_parsed_strictly` (campo desconocido o tipo erróneo ⇒
   `ENGINE_ERROR`), `session_closed_on_exception`.
 - [ ] **Paso 2: Implementar.**  **Paso 3: Verificar** en local (JUnit con dobles; `KorinNativeHostTest`
@@ -512,7 +549,8 @@ si no, el nivel de `risk`. Estado `PARTIAL` si `trackerIssues` no está vacía, 
 **Spec:** §7 «AppScanner» (cola única, en serie, cancelable; hechos → nativo → puntuación → Room → aviso;
 salta lo que no cambió), §2.2, §2.4 (lista `hashes` nueva), §11 bis.
 
-**Ficheros:** crear `apps/{AppScanner,ScanProgress,PackageEvent}.kt`; modificar `AppGraph.kt`; test
+**Ficheros:** crear `apps/{AppScanner,ScanProgress,PackageEvent}.kt` (`PackageEvent.kt` incluye
+`collectPackageEvents`); modificar `AppGraph.kt`; test
 `test/…/apps/AppScannerTest.kt`.
 
 **Interfaces:**
@@ -530,26 +568,44 @@ class AppScanner(apps: InstalledApps, engine: ScanEngine, results: AppScanDao, t
     suspend fun reconcile(): Int      // instaladas vs Room: nuevas o cambiadas, desinstaladas fuera, hashes viejos re-comparados
     suspend fun rematchHashes(): Int  // filas con hashesListAtUnix viejo; sin releer APK; devuelve las que pasan a KNOWN_MALWARE
 }
-// AppGraph: + packageEvents: SharedFlow<PackageEvent>, + emitPackageEvent(e), + appScanner, + trackerSignatures
+suspend fun collectPackageEvents(events: Flow<PackageEvent>, scanner: AppScanner) // cada evento ⇒ scanner.scanPackages(listOf(nombre)); excepciones contenidas con safeLog
+// AppGraph: + packageEvents: SharedFlow<PackageEvent>, + emitPackageEvent(e), + appScanner, + trackerSignatures;
+//   en su ámbito de fondo lanza collectPackageEvents(packageEvents, appScanner).
+// Hasta la Tarea 12, AppGraph pasa a AppScanner un AppAlertSink que no hace nada (`{ _, _, _ -> }`).
 ```
 Reglas: un `Mutex` hace la cola en serie; `ensureActive()` entre apps; todo en `Dispatchers.IO`; una
 sesión nativa por lote (`use {}`). Sin cambios = mismos `versionCode`, `lastUpdateTime`, `pathsKey` y
-`hashesListAtUnix`, y estado distinto de `FAILED` (los fallos se reintentan). Análisis completo = no es
+`hashesListAtUnix`, estado distinto de `FAILED` (los fallos se reintentan) **y `fullAnalysis` guardado ==
+el requerido ahora** (si cambia el ajuste de apps del sistema o aparece una señal de root, se reanaliza).
+Análisis completo = no es
 del sistema, o `scanSystemApps`, o `RootSignals` con alguna señal (una comprobación por lote). `facts ==
-null` ⇒ se borra la fila, no se guarda fallo. Con `appScanEnabled == false` todo devuelve 0 sin tocar
-nada. `rematchHashes` usa `ScanSession.match` con los `sha256` guardados; nunca baja un `KNOWN_MALWARE`.
-Tras cada `upsert`, `alerts.onResult` con `trusted = (TrustedAppEntity.signingDigest ==
-current.signingDigest)`. El `onListsChanged` del actualizador llama también a `rematchHashes()` en el
+null` ⇒ se borra la fila, no se guarda fallo; `facts()` que lanza (que no sea `NameNotFound`) o
+`apkPaths` vacío ⇒ se guarda `FAILED`/`UNSCANNED` con `PACKAGE_UNREADABLE`. `session.scan(paths,
+fullAnalysis)` recibe el `fullAnalysis` calculado. Con `appScanEnabled == false` todo devuelve 0 sin tocar
+nada. `rematchHashes` usa `ScanSession.match` con los `sha256` guardados y **recalcula `known` por archivo**
+(puede subir y bajar); las filas que **dejan** de ser `KNOWN_MALWARE` (hash retirado de la lista) se
+reanalizan desde los APK en la misma pasada, porque su veredicto anterior no se puede reconstruir sin
+leerlos. Tras cada `upsert`, `alerts.onResult` con `trusted = (trusted row != null && current.signingDigest
+!= null && trusted.signingDigest == current.signingDigest)`: sin fila de confianza, o con firma
+desconocida, no hay confianza. El colector de `AppGraph.packageEvents` (`collectPackageEvents`)
+convierte `Changed` y `Removed` en `scanPackages(listOf(nombre))` (una app ya desinstalada se borra por
+`facts == null`). El `onListsChanged` del actualizador llama también a `rematchHashes()` en el
 ámbito de fondo de `AppGraph`, contenido; si el proceso muere antes, `reconcile` lo recupera por
 `hashesListAtUnix`.
 
 - [ ] **Paso 1: Pruebas que fallan** (dobles en memoria): `skips_unchanged_app`, `failed_app_is_retried`,
   `changed_version_is_rescanned`, `package_removed_during_scan_is_dropped`,
-  `system_app_only_hash_checked_by_default`, `system_app_fully_scanned_when_setting_on`,
+  `system_app_only_hash_checked_by_default` (el doble recibe `scan(paths, fullAnalysis = false)`),
+  `fullanalysis_change_is_rescanned` (estado guardado con `fullAnalysis=false` y ahora requerido `true`),
+  `facts_exception_saves_package_unreadable`, `empty_apk_paths_saves_package_unreadable`,
+  `package_event_triggers_scan` (`collectPackageEvents` con un `Changed` llama a `scanPackages`),
+  `trust_lost_when_signer_changes` (misma app con otra firma ⇒ `trusted == false`),
+  `missing_trust_row_is_untrusted`, `null_signing_digest_is_untrusted`, `system_app_fully_scanned_when_setting_on`,
   `system_app_fully_scanned_when_root_suspected`, `self_package_never_scanned`,
   `serial_queue_never_runs_two_batches_at_once`, `cancellation_between_apps_keeps_saved_results`,
   `reconcile_deletes_uninstalled_and_scans_new`, `rematch_marks_known_without_rereading_apks` (0
-  llamadas a `scan`), `rematch_never_downgrades_known_malware`, `disabled_module_does_nothing`,
+  llamadas a `scan`), `rematch_recomputes_known_per_file`,
+  `rematch_delisted_app_is_rescanned_from_apks`, `disabled_module_does_nothing`,
   `alert_sink_gets_previous_and_trust`, `engine_unavailable_saves_failed`.
 - [ ] **Paso 2: Implementar** y conectar en `AppGraph`.  **Paso 3: Verificar** en local (JUnit + corrutinas de prueba).
 - [ ] **Paso 4: Commit** `feat(app): serial, cancellable app scan queue with hash re-matching`.
@@ -562,16 +618,17 @@ current.signingDigest)`. El `onListsChanged` del actualizador llama también a `
 reconciliación completa, una al día y en cada apertura, trabajo largo en primer plano que se reanuda,
 «Pausar»/«Reanudar»); pendiente M11 (caché de etiquetas de `EventPump`).
 
-**Ficheros:** crear `apps/{PackageChangeReceiver,AppScanWorker,AppScanScheduler}.kt`; modificar
+**Ficheros:** crear `apps/{PackageChangeReceiver,AppScanWorker,AppScanScheduler,ScanModeRunner}.kt`; modificar
 `filter/EgtKorinVpnService.kt` (registra el receptor en `onCreate`, lo quita en `onDestroy`; cada
-`PackageEvent` vacía las etiquetas de `EventPump`), `filter/EventPump.kt` (`forgetLabels()`),
-`MainActivity.kt` (`onResume` ⇒ `reconcileSoon`), `AppGraph.kt` (`enable`/`disable` según
-`appScanEnabled`), `AndroidManifest.xml` (`androidx.work.impl.foreground.SystemForegroundService` con
+`PackageEvent` vacía las etiquetas de `EventPump`), `filter/EventPump.kt` (`forgetLabels()` como **miembro** de `EventPump`: `labels` es privado),
+`MainActivity.kt` (`onResume` ⇒ `reconcileSoon`), `AppGraph.kt` (un observador de
+`Settings.appScanEnabled`, al estilo de `UpdateScheduler`, llama a `AppScanScheduler.enable`/`disable`; es
+el único que lo hace), `AndroidManifest.xml` (`androidx.work.impl.foreground.SystemForegroundService` con
 `tools:node="merge"`, `foregroundServiceType="specialUse"` y `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` «On-device
 scan of installed apps against a known-malware hash list»; `FOREGROUND_SERVICE_SPECIAL_USE` ya está),
 `docs/android.md` (porqué de `specialUse`: `dataSync` tiene cuota diaria desde Android 15 y no describe
 un análisis local; `specialUse` ya se declara y no tiene requisitos previos). Test:
-`test/…/apps/{PackageChangeReceiverTest,AppScanWorkerTest}.kt`, `test/…/filter/EventPumpTest.kt`.
+`test/…/apps/{PackageChangeReceiverTest,AppScanWorkerTest,ScanModeRunnerTest}.kt`, `test/…/filter/EventPumpTest.kt`.
 
 **Interfaces (Produces):**
 ```kotlin
@@ -586,8 +643,14 @@ object AppScanScheduler {
     fun pause(context: Context)         // cancela "apps-full"; «Reanudar» = scanNow
     fun reconcileSoon(context: Context) // "apps-reconcile" RECONCILE, KEEP
 }
-fun EventPump.forgetLabels()
+class ScanModeRunner(scanner: AppScanner, cursor: ScanCursorStore, apps: InstalledApps, clock: () -> Long) {
+    suspend fun run(mode: ScanMode): Boolean } // la lógica de modos, sin WorkManager; `AppScanWorker` solo la invoca
+// EventPump: + fun forgetLabels()  (miembro, no extensión)
 ```
+Sin dependencia nueva (`androidx.work:work-testing` **no** está permitida): la lógica de `CHANGES`,
+`RECONCILE` y `FULL` vive en `ScanModeRunner` y se prueba con dobles; el worker se prueba con
+`WorkManager.initialize` bajo Robolectric con una `Configuration` de ejecutor síncrono. Si eso no
+resultara posible, la tarea lo informa y el controlador pregunta al usuario; no se añade la dependencia.
 Reglas: registro con `RECEIVER_NOT_EXPORTED` (API 33+); `onReceive` solo llama a
 `graph.emitPackageEvent` e ignora `PACKAGE_ADDED` con `EXTRA_REPLACING` (llega también `REPLACED`).
 `CHANGES`: `changedSince(sequence)`; `null`, o `bootCount` distinto del guardado ⇒ `reconcile()`; además
@@ -597,13 +660,15 @@ FOREGROUND_SERVICE_TYPE_SPECIAL_USE))` (tipo en API 34+); si Android lo niega
 guarda `initialScanDoneMs`; si se corta devuelve `Result.retry()` y la siguiente vuelta salta lo hecho.
 Progreso con `setProgress` y `appScanner.progress`; canal «Análisis de apps», importancia baja.
 
-- [ ] **Paso 1: Pruebas que fallan** (Robolectric + `WorkManagerTestInitHelper`):
+- [ ] **Paso 1: Pruebas que fallan** (Robolectric con `WorkManager.initialize` y ejecutor síncrono; los
+  modos, en `ScanModeRunnerTest` con dobles):
   `receiver_maps_actions_to_events`, `added_with_replacing_is_ignored`, `receiver_exception_is_contained`,
   `changes_mode_scans_changed_packages_and_stores_sequence`, `null_changes_triggers_full_reconcile`,
   `reboot_triggers_full_reconcile`, `daily_reconcile_when_older_than_24h`,
   `full_scan_resumes_skipping_unchanged`, `foreground_refused_scan_continues_and_requeues`,
   `full_scan_sets_initial_done`, `pause_cancels_full_work_and_resume_requeues`,
-  `disable_cancels_all_work`, `label_cache_cleared_on_package_change` (M11).
+  `disable_cancels_all_work`, `app_scan_setting_drives_scheduler` (el observador de `AppGraph` llama a
+  `enable`/`disable` al cambiar `appScanEnabled`), `label_cache_cleared_on_package_change` (M11).
 - [ ] **Paso 2: Implementar.**  **Paso 3: Verificar** en CI; en local, la lógica de modos con dobles.
 - [ ] **Paso 4: Commit** `feat(app): package receiver, periodic and long-running app scan work`.
 
@@ -614,9 +679,9 @@ Progreso con `setProgress` y `appScanner.progress`; canal «Análisis de apps»,
 **Spec:** §2.3, §7 «Notificaciones», §11 bis («Desinstalar», administrador o accesibilidad activos,
 «Confío» por paquete y firma). Skills: también `seguridad-criptografia-movil`.
 
-**Ficheros:** crear `apps/{AppAlerts,AlertPolicy,AppIntents}.kt`; modificar `MainActivity.kt` (acciones
-`ACTION_APP_DETAILS` y `ACTION_APP_UNINSTALL` con el extra del paquete), `AppGraph.kt` (el
-`AppAlertSink` real), `AndroidManifest.xml` (`REQUEST_DELETE_PACKAGES`), `android/expected-permissions.txt`,
+**Ficheros:** crear `apps/{AppAlerts,AlertPolicy,AppIntents}.kt`; modificar `MainActivity.kt` (solo
+declara las acciones `ACTION_APP_DETAILS` y `ACTION_APP_UNINSTALL` con el extra del paquete; **no navega**:
+la ficha la abre la Tarea 13), `AppGraph.kt` (sustituye el `AppAlertSink` vacío de la Tarea 10 por el real), `AndroidManifest.xml` (`REQUEST_DELETE_PACKAGES`), `android/expected-permissions.txt`,
 `docs/android.md`, textos es/en. Test: `test/…/apps/{AlertPolicyTest,AppAlertsTest,AppIntentsTest}.kt`.
 
 **Interfaces (Produces):**
@@ -624,14 +689,14 @@ Progreso con `setProgress` y `appScanner.progress`; canal «Análisis de apps»,
 enum class AlertKind { KNOWN_MALWARE, HIGH_RISK }
 object AlertPolicy { fun decide(previous: AppScanResultEntity?, current: AppScanResultEntity, trusted: Boolean): AlertKind? }
 class AppAlerts(context: Context) : AppAlertSink { fun createChannel(); fun cancel(packageName: String)
-    companion object { const val CHANNEL = "app_alerts"; const val ID_BASE = 0x200000; fun idFor(packageName: String): Int } }
-    // ID_BASE + (hashCode and 0xFFFF): por encima de los avisos del filtro (≤ 0x111000)
+    companion object { const val CHANNEL = "app_alerts"; const val ID_BASE = 0x200000 } }
+    // notify(tag = packageName, id = ID_BASE); cancel(tag, ID_BASE). Sin hash: ID_BASE está por encima de los avisos del filtro (≤ 0x111000)
 object AppIntents {
     fun uninstall(packageName: String): Intent      // ACTION_DELETE, package:<pkg>
     fun appSettings(packageName: String): Intent    // ACTION_APPLICATION_DETAILS_SETTINGS
     fun accessibilitySettings(): Intent             // Settings.ACTION_ACCESSIBILITY_SETTINGS
     fun deviceAdminSettings(): Intent               // Settings.ACTION_SECURITY_SETTINGS (no hay acción pública de la lista)
-    fun openDetails(context: Context, packageName: String): PendingIntent       // MainActivity; inmutable; requestCode = idFor
+    fun openDetails(context: Context, packageName: String): PendingIntent       // MainActivity; inmutable; distinto por paquete vía `data = package:<pkg>` (Intent.filterEquals); requestCode = 0
     fun uninstallFromAlert(context: Context, packageName: String): PendingIntent
 }
 ```
@@ -641,14 +706,18 @@ coincidentes), **sin** mirar la confianza; `HIGH_RISK` al pasar a `HIGH` desde o
 `IMPORTANCE_HIGH`. Títulos «Malware conocido: <app>» (texto fijo de las restricciones) y «Riesgo alto:
 <app>» (los dos primeros motivos). Acciones «Desinstalar» (solo malware conocido) y «Ver detalles».
 Versión pública sin nombre de app («Aviso de EgtKorin sobre una app»). «Desinstalar» abre `MainActivity`:
-si la app es administradora activa, abre la ficha (que lo explica); si no, lanza `AppIntents.uninstall`
-y abre la ficha. Nada se desinstala sin el diálogo del sistema.
+si la app es administradora activa, emite el intent de la ficha (que lo explica); si no, lanza
+`AppIntents.uninstall` y emite el intent de la ficha. Esta tarea **solo emite** el intent con la acción y
+el extra del paquete; la Tarea 13 los recibe y navega a `Route.AppDetail`. Nada se desinstala sin el
+diálogo del sistema. Orden de ejecución: la Tarea 11 antes que la 12 (comparten `MainActivity.kt`,
+`AppGraph.kt` y textos).
 
 - [ ] **Paso 1: Pruebas que fallan:** `malware_alerts_on_transition_only`, `malware_ignores_trust`,
   `new_known_file_alerts_again`, `high_alerts_on_transition_only`, `trusted_high_is_silent`,
-  `trust_lost_when_signer_changes`, `medium_low_unscanned_and_trackers_never_alert`,
-  `alert_ids_avoid_filter_range`, `uninstall_intent_targets_package`,
-  `admin_active_uninstall_opens_details_instead`, `pending_intents_are_immutable_and_distinct_per_package`,
+  (`trust_lost_when_signer_changes` está en la Tarea 10: el cálculo de `trusted` es suyo),
+  `medium_low_unscanned_and_trackers_never_alert`,
+  `alert_id_avoids_filter_range_and_tag_is_package`, `uninstall_intent_targets_package`,
+  `admin_active_uninstall_emits_details_intent_instead`, `pending_intents_are_immutable_and_distinct_per_package`,
   `public_version_hides_app_name`, `missing_notification_permission_is_contained`.
 - [ ] **Paso 2: Implementar** y fijar `REQUEST_DELETE_PACKAGES` (manifiesto, `expected-permissions.txt`, porqué).
 - [ ] **Paso 3: Verificar** en CI.
@@ -662,8 +731,8 @@ y abre la ficha. Nada se desinstala sin el diálogo del sistema.
 
 **Ficheros:** crear `ui/apps/{AppsModuleCard,AppListScreen,AppListViewModel,AppDetailScreen,
 AppDetailViewModel,AppScanSettingsScreen,AppScanSettingsViewModel,AppTexts}.kt`; modificar
-`ui/Navigation.kt`, `ui/home/{HomeScreen,HomeState,HomeViewModel,ShieldCard,ShieldTexts,ModuleGrid}.kt`,
-`MainActivity.kt` (`ScreenModels`, ficha desde el aviso), textos es/en. Test: `test/…/ui/apps/*Test.kt`,
+`ui/Navigation.kt`, `ui/AppContent.kt` (`when (Route)` exhaustivo y `ModuleKind`), `ui/home/{HomeScreen,HomeState,HomeViewModel,ShieldCard,ShieldTexts,ModuleGrid}.kt`,
+`MainActivity.kt` (`ScreenModels`; recibe las acciones `ACTION_APP_DETAILS`/`ACTION_APP_UNINSTALL` que emite la Tarea 12 y navega a `Route.AppDetail` con el paquete), textos es/en. Test: `test/…/ui/apps/*Test.kt`,
 `test/…/ui/NavigationTest.kt`, `test/…/ui/home/HomeStateTest.kt`.
 
 **Interfaces (Produces):**
@@ -681,8 +750,8 @@ fun sortRows(rows: List<AppRow>): List<AppRow> // KNOWN_MALWARE, HIGH, UNSCANNED
 Reglas: «Estás protegido» = criterio del Plan 4 **y** escáner activo (`enabled && initialDone`); si no,
 «Protección parcial» con «Antivirus de apps desactivado». `knownMalware > 0` ⇒ `Threat` («Atención: hay
 apps con malware conocido»), por encima de todo salvo `Checking` y `Unknown`. **Tarjetas (usuario,
-2026-12-08):** la tarjeta «Antivirus» pasa a ser **el antivirus de apps**: su interruptor llama a
-`AppScanScheduler.enable/disable` y su línea muestra el escáner («N apps analizadas», «Analizando X de Y»,
+2026-12-08):** la tarjeta «Antivirus» pasa a ser **el antivirus de apps**: su interruptor **solo escribe** `Settings.appScanEnabled` (el observador de `AppGraph`, Tarea 11, activa o
+desactiva `AppScanScheduler`) y su línea muestra el escáner («N apps analizadas», «Analizando X de Y»,
 «Desactivado»). El bloqueo de webs de malware deja esa tarjeta y pasa a una **tarjeta nueva «Webs de
 malware»** (`ModuleKind.MalwareSites`, interruptor de `FilterCategory.MALWARE`), junto a Antiphishing,
 Anuncios y Rastreadores; los ajustes guardados de la categoría no cambian (sin migración). Pestaña Apps (sustituye «Próximamente»): estado, progreso con «Pausar» /
@@ -694,17 +763,17 @@ de malware conocido», «No se pudo analizar: <motivo>», «Análisis incompleto
 rastreadores con nombre; versión y fecha; acciones «Desinstalar», «Abrir ajustes de la app», «Confío en
 esta app» / «Ya no confío» (oculta para malware conocido; guarda `signingDigest`); administradora activa
 ⇒ explicación y botón a los ajustes de seguridad; accesibilidad activa ⇒ botón a sus ajustes. Ajustes del
-módulo: «Antivirus de apps» (⇒ `AppScanScheduler.enable/disable`), «Analizar también las apps del
+módulo: «Antivirus de apps» (⇒ solo `Settings.appScanEnabled`), «Analizar también las apps del
 sistema», «Analizar ahora».
 
 - [ ] **Paso 1: Pruebas que fallan** (Compose + Robolectric): `backstack_roundtrips_app_detail_argument`,
   `decode_drops_detail_with_invalid_package`, `rows_sorted_by_gravity_with_system_last`,
-  `shield_protected_requires_app_scanner`, `antivirus_card_toggles_app_scanner`,
+  `shield_protected_requires_app_scanner`, `antivirus_card_writes_app_scan_setting`,
   `malware_sites_card_toggles_malware_category`, `shield_threat_when_known_malware`,
   `failed_app_never_shown_as_low`, `partial_app_says_incomplete`, `root_banner_only_with_signals`,
   `trust_button_hidden_for_known_malware`, `trust_stores_signing_digest`,
   `admin_active_detail_explains_and_links_security_settings`, `scan_now_enqueues_full_work`,
-  `pause_and_resume_buttons`, `toggle_module_enables_scheduler`, `system_apps_setting_persists`,
+  `pause_and_resume_buttons`, `toggle_module_writes_setting_only` (el ViewModel no llama al planificador), `alert_intent_opens_app_detail`, `system_apps_setting_persists`,
   `notifications_missing_shows_hint`, `home_scan_button_enabled_when_module_on`, y accesibilidad
   (`contentDescription`, objetivos ≥ 48 dp, contraste con `Contrast.kt`).
 - [ ] **Paso 2: Implementar.**  **Paso 3: Verificar** en CI; en local `HomeState`, `BackStack`, `sortRows`.
@@ -738,12 +807,16 @@ impl FilterHandle { pub fn update(&self, engine: DnsEngine, cfg: FilterConfig) -
   `pending.len()`.
 - M5: ante FORMERR o NOTIMP a una consulta a la que el filtro añadió OPT, un único reintento sin OPT;
   si el OPT era del cliente, se pasa la respuesta tal cual.
-- M7: sin cambio de comportamiento; prueba que fija REFUSED y documentación (y que no se miran los CNAME).
+- M7: sin cambio de comportamiento; **prueba de caracterización** (pasa desde el principio) que fija
+  REFUSED, y que `_` **se acepta explícitamente** en una etiqueta (p. ej. `_dmarc`); documentación (y que
+  no se miran los CNAME).
 - M10: documentar que `UPSTREAM_SOCKET_QUERIES` cuenta solo envíos correctos y que la caducidad se evalúa
-  en `forward`; reutilizar los `Vec` del bucle caliente.
+  en `forward` (comprobación de documentación: `grep -q` de ambas frases en `docs/formats.md`, no una
+  prueba que falla); reutilizar los `Vec` del bucle caliente.
 
 - [ ] **Paso 1: Pruebas que fallan:** `retired_slots_are_capped`, `formerr_to_added_opt_retries_without_opt`,
-  `formerr_to_client_opt_is_passed_through`, `non_ldh_names_are_refused` (`*`, `!`, UTF-8 sin punycode),
+  `formerr_to_client_opt_is_passed_through`, `non_ldh_names_are_refused` (caracterización: `*`, `!`, UTF-8 sin punycode; no falla antes) y
+  `underscore_label_is_accepted` (caracterización),
   `replaced_engine_is_not_dropped_on_filter_thread`, `filter_update_drops_previous_outside_registry_lock`
   (un `Drop` de prueba comprueba que el cerrojo está libre), propiedad `forwarder_invariants_hold`.
 - [ ] **Paso 2: Implementar;** `forwarder_ops` en `core/fuzz` y en `fuzz-smoke`.
@@ -832,8 +905,9 @@ Como la Tarea 12 del Plan 4: auditorías de solo lectura en paralelo, informes e
 Después de la Tarea 17: revisión final de la rama, una ola de correcciones, re-revisión,
 `superpowers:finishing-a-development-branch` y **preguntar al usuario** si quiere PR.
 
-**Orden:** 1 → 2 → 3 → 9; 4 (puerta legal) en paralelo tras 3; 5–8 en paralelo tras 2; 10 tras 5–9; 11
-y 12 tras 10; 13 tras 11 y 12; 14 y 15 en cualquier momento tras 2; 16 tras 13; 17 al final.
+**Orden (en serie, un implementador a la vez):** 1 → 2 → 3; después 5, 6, 7 (en serie); 8 tras 7; 9 tras
+3, 5 y 8; 10 tras 5–9; 4 (puerta legal) tras 3, en cualquier hueco; 11 tras 10; 12 tras 11; 13 tras 11
+y 12; 14 y 15 en cualquier momento tras 2; 16 tras 13; 17 al final.
 
 ## Autorrevisión
 

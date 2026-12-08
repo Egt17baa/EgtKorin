@@ -321,6 +321,10 @@ Se heredan de la spec v1 §5 y del Plan 4:
 - Avisos al momento con notificación para malware conocido y riesgo alto.
 - Enfoque A.
 - Los pendientes del motor del Plan 4 van en el 5a.
+- **Tarjetas del inicio:** la tarjeta «Antivirus» pasa a ser el escáner de apps (su interruptor y su
+  estado); el bloqueo de webs de malware por DNS se mueve a una tarjeta nueva «Webs de malware». «Estás
+  protegido» exige el escáner de apps activo, y con malware conocido presente el escudo pasa al estado
+  Threat.
 - **Origen conocido**:
   - Google Play;
   - F-Droid y sus clientes (Neo Store, Droid-ify);
