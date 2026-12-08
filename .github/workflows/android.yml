@@ -264,6 +264,14 @@ jobs:
             fi
             echo "ok $apk: $(echo $abis)"
           done
+      # data/trackers.json ships as the asset trackers.json: the release APK must carry it byte for byte.
+      - name: trackers.json asset is data/trackers.json (release APK)
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -p "$apk" assets/trackers.json | cmp - data/trackers.json \
+            || { echo "::error::$apk: assets/trackers.json differs from data/trackers.json"; exit 1; }
+          echo "ok assets/trackers.json"
       # Re-resolves every configuration the CI uses and rewrites the pinned
       # sha256s from the cached bytes, which gradle-deps downloaded from Maven
       # Central/Google with verification on: any change means the committed

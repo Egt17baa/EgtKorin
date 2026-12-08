@@ -635,6 +635,18 @@ bloquea, que la descarga de listas sigue funcionando (la app está excluida de s
 falla repetidamente, pasa a «Fallback» con aviso en vez de dejar el móvil sin red. La lógica de fallback la
 cubren las pruebas JVM de `FilterRunner`.
 
+### Antivirus de apps (Plan 5a)
+
+- **Firmas de rastreadores**: `data/trackers.json` viaja en la APK como el asset `trackers.json`, copiado byte a byte
+  por la tarea `copyTrackers` (registrada en `onVariants`, como `copyNeverBlock`). `TrackerSignatures` lo lee una sola
+  vez (`AppGraph.trackerSignatures`) con `readBounded`, como mucho 1 MiB; si falta o sobra, `IOException`. Su método
+  `names()` da el nombre por id para la ficha de la app.
+- **Validación**: la hace el motor, no Kotlin: `nativeScanOpen` comprueba formato y licencia (`docs/formats.md`) al abrir
+  un contexto de análisis. Un `trackers.json` inválido es un error del motor y la app muestra «No se pudo analizar».
+- **Comprobaciones**: `scripts/test_data_files.py` (`test_trackers_json_license_and_ids`: `format` 1, `Apache-2.0`,
+  ids únicos `[a-z0-9-]`, prefijos `L…/`) y, en el job `build` del CI, un `unzip -p` de la APK de release comparado con
+  `cmp` contra `data/trackers.json`.
+
 ## Publicar
 
 La firma y la publicación de la APK las hace [`.github/workflows/release.yml`](../.github/workflows/release.yml);
@@ -739,7 +751,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   la compilación del APK de pruebas instrumentadas; la alineación de 16 KB de ambos APK (`zipalign -c -P 16 -v 4`
   y, en cada `.so`, `llvm-readelf -lW` con todos los segmentos `LOAD` alineados a 0x4000 o más, y que las ABI
   empaquetadas sean exactamente `arm64-v8a`, `armeabi-v7a` y `x86_64`, cada una con `libkorin_jni.so`); los
-  permisos y el manifiesto de la APK de release («Permisos»); la reproducibilidad de `verification-metadata.xml`, y la subida del APK de
+  permisos y el manifiesto de la APK de release («Permisos»); que `assets/trackers.json` de esa APK sea idéntico a
+  `data/trackers.json` («Antivirus de apps (Plan 5a)»); la reproducibilidad de `verification-metadata.xml`, y la subida del APK de
   depuración como artefacto (7 días).
 - **reproducible**: descarga y verifica una vez la instantánea de listas, copia el árbol con `git archive` a dos
   directorios limpios con rutas de distinta longitud y compila `assembleRelease` en cada uno con

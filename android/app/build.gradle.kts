@@ -424,10 +424,37 @@ val copyNeverBlock =
         outputDir.set(layout.buildDirectory.dir("generated/assets/neverBlock"))
     }
 
+// The project's tracker signatures (data/trackers.json) ship as the asset `trackers.json`, byte for byte: the app reads
+// it with TrackerSignatures and the engine validates it when a scan context is opened (Plan 5a).
+abstract class CopyTrackers : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val source: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.listFiles()?.forEach { it.deleteRecursively() }
+        source.get().asFile.copyTo(out.resolve("trackers.json"))
+    }
+}
+
+val copyTrackers =
+    tasks.register<CopyTrackers>("copyTrackers") {
+        group = "build"
+        description = "Copies data/trackers.json into the app assets."
+        source.set(rootDir.resolve("../data/trackers.json").canonicalFile)
+        outputDir.set(layout.buildDirectory.dir("generated/assets/trackers"))
+    }
+
 extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { variant ->
     // Generated source directories make every merge*Assets / merge*Resources / lint task depend on them.
     variant.sources.assets?.addGeneratedSourceDirectory(fetchListsSnapshot, FetchListsSnapshot::outputDir)
     variant.sources.assets?.addGeneratedSourceDirectory(copyNeverBlock, CopyNeverBlock::outputDir)
+    variant.sources.assets?.addGeneratedSourceDirectory(copyTrackers, CopyTrackers::outputDir)
 }
 
 // --- Static analysis and licences ----------------------------------------------------------------

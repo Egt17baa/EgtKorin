@@ -7,6 +7,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import io.github.egt17baa.egtkorin.apps.TrackerSignatures
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
@@ -69,6 +70,9 @@ class AppGraph(
 
     /** The snapshot bundled in the APK (verified on the home screen; the first generation of [listsStore]). */
     val bundledLists: BundledLists by lazy { BundledLists(AndroidAssetSource(appContext.assets), native) }
+
+    /** The project's tracker signatures, the APK asset `trackers.json` (read once, at most 1 MiB). */
+    val trackerSignatures: TrackerSignatures by lazy { TrackerSignatures { appContext.assets.open(TRACKERS_ASSET) } }
 
     /** Generations of verified lists, in no-backup storage (spec §6.2, CRY-003). */
     val listsStore: ListsStore by lazy { FileListsStore(File(appContext.noBackupFilesDir, LISTS_DIR)) }
@@ -139,6 +143,7 @@ class AppGraph(
     private companion object {
         const val SETTINGS_FILE = "settings"
         const val LISTS_DIR = "lists"
+        const val TRACKERS_ASSET = "trackers.json"
         const val TAG = "EgtKorin"
     }
 }

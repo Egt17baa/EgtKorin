@@ -192,6 +192,25 @@ class DomainFiles(unittest.TestCase):
         for n, line in domains(path):
             self.assertRegex(line, r"^[0-9a-f]{64}$", f"hashes-allow.txt:{n}")
 
+    def test_trackers_json_license_and_ids(self):
+        # Same rules the engine applies when it opens a scan context (docs/formats.md).
+        doc = json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(doc), {"format", "license", "trackers"})
+        self.assertEqual(doc["format"], 1)
+        self.assertEqual(doc["license"], "Apache-2.0")
+        self.assertTrue(doc["trackers"])
+        ids = set()
+        for t in doc["trackers"]:
+            self.assertRegex(t["id"], r"^[a-z0-9-]+$")
+            self.assertNotIn(t["id"], ids, f"{t['id']} duplicate")
+            ids.add(t["id"])
+            self.assertTrue(t["name"].strip(), t["id"])
+            self.assertTrue(t["prefixes"], t["id"])
+            for prefix in t["prefixes"]:
+                self.assertRegex(prefix, r"^L[^;]+/$", f"{t['id']}: {prefix}")
+        # The APK asset is read with a 1 MiB cap (TrackerSignatures).
+        self.assertLessEqual((ROOT / "data" / "trackers.json").stat().st_size, 1 << 20)
+
     def test_own_lists_have_license_header(self):
         for name in ("ads.txt", "trackers.txt"):
             head = (ROOT / "data" / "lists" / name).read_text(encoding="utf-8")[:600]
