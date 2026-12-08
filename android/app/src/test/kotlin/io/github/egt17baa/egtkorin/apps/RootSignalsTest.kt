@@ -117,7 +117,7 @@ class RootSignalsTest {
     fun interrupted_wait_is_null_and_keeps_the_flag() {
         Thread.currentThread().interrupt()
         try {
-            assertNull(readSystemProperty("x", { false }, echo("1")))
+            assertNull(readSystemProperty("x", { false }, { ProcessBuilder("/bin/sleep", "30").start() }))
             assertTrue(Thread.currentThread().isInterrupted)
         } finally {
             Thread.interrupted()
