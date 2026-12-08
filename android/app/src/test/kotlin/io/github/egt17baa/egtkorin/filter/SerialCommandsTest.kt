@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.settings.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +62,32 @@ class SerialCommandsTest {
 
             assertTrue(failed.isCompleted)
             assertTrue(ran)
+        }
+
+    @Test
+    fun `a command that throws an Error does not stop the queue`() =
+        runTest {
+            val queue = SerialCommands(backgroundScope)
+            var ran = false
+
+            val failed = queue.submit { throw AssertionError("a bug in one command") }
+            queue.submit { ran = true }.join()
+
+            assertTrue(failed.isCompleted)
+            assertTrue("the next command ran", ran)
+        }
+
+    @Test
+    fun `a stray CancellationException from a command does not stop the queue`() =
+        runTest {
+            val queue = SerialCommands(backgroundScope)
+            var ran = false
+
+            // e.g. a withTimeout of its own that leaked, or a cancelled child job's exception rethrown
+            queue.submit { throw CancellationException("not the queue's") }
+            queue.submit { ran = true }.join()
+
+            assertTrue("the next command ran", ran)
         }
 
     @Test

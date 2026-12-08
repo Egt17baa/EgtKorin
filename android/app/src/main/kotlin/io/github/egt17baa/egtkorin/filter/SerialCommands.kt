@@ -6,6 +6,8 @@ import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -13,7 +15,7 @@ import kotlinx.coroutines.launch
  * [submit] was called (final review I1). The filter's on and off are settings writes followed by a start
  * request; with one queue for the screens, the notification actions and «VPN siempre activa», the writes
  * land in the order the requests were made, so the last request always wins. A command that throws is
- * logged and the queue goes on.
+ * logged and the queue goes on, whatever it throws.
  */
 class SerialCommands(
     scope: CoroutineScope,
@@ -49,13 +51,17 @@ class SerialCommands(
         return done
     }
 
+    /**
+     * Runs [command], containing anything it throws (re-review N1): an `Error` or a stray
+     * [CancellationException] from one command must not end the single consumer, or every later on/off
+     * would be dropped until the process dies. Only the queue's own cancellation goes through.
+     */
     @Suppress("TooGenericExceptionCaught") // one failed command must not stop the ones after it
     private suspend fun run(command: suspend () -> Unit) {
         try {
             command()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            currentCoroutineContext().ensureActive() // the queue's scope ended: stop here
             safeLog("filter command failed", e)
         }
     }
