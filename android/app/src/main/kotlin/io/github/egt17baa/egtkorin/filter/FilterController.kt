@@ -21,6 +21,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /**
+ * The longest a filter command may run (director decision 3): one settings or database write and at most two
+ * binder calls, normally tens of milliseconds. Half the shortest broadcast limit (10 s), so a receiver
+ * waiting for one abandoned command still finishes in time.
+ */
+internal const val FILTER_COMMAND_LIMIT_MS = 5_000L
+
+/**
  * The filter's commands: they only change the settings and the exceptions. The running VPN service
  * follows both and reloads the engine in place ([FilterRunner.follow]), so every change applies without
  * cutting the tunnel. [clock] is in milliseconds.
@@ -113,7 +120,7 @@ class FilterController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + failures)
 
     /** Every command, from the screens, the notifications and the service, in the order it was asked for. */
-    private val serial = SerialCommands(scope)
+    private val serial = SerialCommands(scope, FILTER_COMMAND_LIMIT_MS)
 
     internal val commands: FilterCommands by lazy {
         FilterCommands(graph.settings, graph.db.allowedDomains(), System::currentTimeMillis)
@@ -126,12 +133,17 @@ class FilterController(
     /** The system's VPN consent screen to show first, or null if the app may already open the tunnel. */
     fun prepareIntent(): Intent? = VpnService.prepare(app)
 
-    /** Turns the filter on (and clears any pause), then starts the VPN service. */
+    /**
+     * Turns the filter on (and clears any pause), then starts the VPN service. A start the queue did not
+     * carry out (abandoned at the limit, or dropped) shows the existing error, and the user can tap again.
+     */
     override fun start() {
-        launch { commands ->
-            commands.enable()
-            if (!EgtKorinVpnService.start(app)) graph.filterStatus.reportStartFailure()
-        }
+        val job =
+            launch { commands ->
+                commands.enable()
+                if (!EgtKorinVpnService.start(app)) graph.filterStatus.reportStartFailure()
+            }
+        reportWhenDropped(job) { graph.filterStatus.reportStartFailure() }
     }
 
     /** Turns the filter off; the running service sees it and closes the tunnel. */
@@ -166,9 +178,10 @@ class FilterController(
 
     /**
      * Runs [block] with the commands in the background, after every command asked for before it
-     * ([SerialCommands]); failures are logged, never thrown. The returned job completes when [block] has
-     * run. The commands come as a parameter, not a receiver, so a call inside [block] can never resolve to
-     * this class's methods of the same name (which would launch again, without end).
+     * ([SerialCommands]); failures are logged, never thrown. The returned job always completes: normally
+     * when [block] ran to its end, cancelled when it did not (see [SerialCommands.submit] for the rules a
+     * block follows). The commands come as a parameter, not a receiver, so a call inside [block] can never
+     * resolve to this class's methods of the same name (which would launch again, without end).
      */
     internal fun launch(block: suspend (FilterCommands) -> Unit): Job = serial.submit { block(commands) }
 }

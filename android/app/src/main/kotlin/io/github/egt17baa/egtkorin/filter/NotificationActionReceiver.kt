@@ -27,23 +27,24 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val app = context.applicationContext as? EgtKorinApplication ?: return
         val mayAllow = AllowActionPolicy.permitted(Build.VERSION.SDK_INT, isLocked(context))
         val pending = goAsync()
-        try {
-            app.graph.filter.launch { commands ->
-                try {
-                    val dismiss = handleAction(action, duration, domain, commands, mayAllow)
-                    if (dismiss) FilterNotifications(app).cancel(notificationId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    safeLog("notification action $action failed", e)
-                } finally {
-                    pending.finish()
+        val job =
+            try {
+                app.graph.filter.launch { commands ->
+                    try {
+                        val dismiss = handleAction(action, duration, domain, commands, mayAllow)
+                        if (dismiss) FilterNotifications(app).cancel(notificationId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        safeLog("notification action $action failed", e)
+                    }
                 }
+            } catch (e: RuntimeException) {
+                safeLog("notification action $action not started", e)
+                null
             }
-        } catch (e: RuntimeException) {
-            safeLog("notification action $action not started", e)
-            pending.finish()
-        }
+        // From the job, not the command body: an abandoned command would finish it twice, a dropped one never.
+        if (job != null) finishWhenEnded(job) { pending.finish() } else pending.finish()
     }
 
     private fun isLocked(context: Context): Boolean {

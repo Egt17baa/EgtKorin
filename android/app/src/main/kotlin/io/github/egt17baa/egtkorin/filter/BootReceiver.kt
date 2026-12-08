@@ -24,26 +24,27 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val app = context.applicationContext as? EgtKorinApplication ?: return
         val pending = goAsync()
-        try {
-            app.graph.filter.launch {
-                try {
-                    val repository = app.graph.settings
-                    val settings = repository.settings.first()
-                    if (shouldStartOnBoot(settings, vpnPrepared = VpnService.prepare(app) == null)) {
-                        EgtKorinVpnService.start(app)
+        val job =
+            try {
+                app.graph.filter.launch {
+                    try {
+                        val repository = app.graph.settings
+                        val settings = repository.settings.first()
+                        if (shouldStartOnBoot(settings, vpnPrepared = VpnService.prepare(app) == null)) {
+                            EgtKorinVpnService.start(app)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        safeLog("filter restart after boot failed", e)
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    safeLog("filter restart after boot failed", e)
-                } finally {
-                    pending.finish()
                 }
+            } catch (e: RuntimeException) {
+                safeLog("filter restart after boot not started", e)
+                null
             }
-        } catch (e: RuntimeException) {
-            safeLog("filter restart after boot not started", e)
-            pending.finish()
-        }
+        // From the job, not the command body: an abandoned command would finish it twice, a dropped one never.
+        if (job != null) finishWhenEnded(job) { pending.finish() } else pending.finish()
     }
 }
 

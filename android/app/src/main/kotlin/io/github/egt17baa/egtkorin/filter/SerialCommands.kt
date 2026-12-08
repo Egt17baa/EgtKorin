@@ -9,6 +9,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Runs suspending commands one at a time, each to its end before the next one starts, in the order
@@ -16,24 +17,39 @@ import kotlinx.coroutines.launch
  * request; with one queue for the screens, the notification actions and «VPN siempre activa», the writes
  * land in the order the requests were made, so the last request always wins. A command that throws is
  * logged and the queue goes on, whatever it throws.
+ *
+ * Nothing may hang (director decision 3): a command that has not ended [limitMs] after it started is
+ * cancelled and abandoned, and the next one starts. Each command runs in a coroutine of its own in the
+ * queue's scope, not inside the consumer, so the queue moves on even when the command sits in a call that
+ * ignores cancellation (a binder call, blocking I/O); that call keeps its thread until it returns, and
+ * whatever the command does after it is dropped at its next suspension point.
  */
 class SerialCommands(
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
+    private val limitMs: Long = FILTER_COMMAND_LIMIT_MS,
 ) {
     // A command the channel hands to the consumer is out of the channel before the consumer runs; if the
     // scope ends in between, the consumer resumes cancelled and the command is dropped, so the drain below
-    // never sees it. The channel reports every such command here, and its job completes all the same.
+    // never sees it. The channel reports every such command here. The other completers: the consumer for the
+    // command it took, the drain below for commands still buffered at close, and [submit] for a refused send.
     private val queue =
-        Channel<Pair<suspend () -> Unit, CompletableJob>>(Channel.UNLIMITED) { (_, done) -> done.complete() }
+        Channel<Pair<suspend () -> Unit, CompletableJob>>(Channel.UNLIMITED) { (_, done) -> done.end(false) }
 
     init {
         val consumer =
             scope.launch {
                 for ((command, done) in queue) {
+                    var worker: Job? = null
                     try {
-                        run(command)
+                        // A command already in the channel is taken without suspending, so without a
+                        // cancellation check: once the scope ended, it must not start.
+                        currentCoroutineContext().ensureActive()
+                        worker = scope.launch { runContained(command) }
+                        awaitWithinLimit(worker)
                     } finally {
-                        done.complete()
+                        // From the command's own end, not from how the wait ended: a command that finished
+                        // just as the scope ended still ran to its end.
+                        done.end(ranToEnd = worker != null && worker.isCompleted && !worker.isCancelled)
                     }
                 }
             }
@@ -45,34 +61,69 @@ class SerialCommands(
             queue.close()
             var left = queue.tryReceive().getOrNull()
             while (left != null) {
-                left.second.complete()
+                left.second.end(false)
                 left = queue.tryReceive().getOrNull()
             }
         }
     }
 
-    /** Queues [command]; the returned job completes once it has run (or failed, or can never run). */
+    /**
+     * Queues [command] and returns a job that always completes, so `join()` always returns:
+     * - normally once the command ran to its end, also when it threw (that is logged);
+     * - cancelled ([Job.isCancelled]) when it did not: refused by a queue whose scope ended, dropped when the
+     *   scope ended before it ran, interrupted by the scope ending while it ran, or abandoned at the limit.
+     *
+     * Rules for commands. A command does its settings write first and its platform calls after: an abandoned
+     * command is then either still in its write (a later write waits behind it inside the store) or past it,
+     * so the last request still wins. Never wait, inside a command, for a job of the same queue: it cannot
+     * run before the waiting command ends, so the waiting command is abandoned at the limit. A completion
+     * handler on the returned job runs on whichever thread ends the job (or at once in the caller, if it has
+     * already ended); what it throws while the queue ends the job is logged and goes no further.
+     */
     fun submit(command: suspend () -> Unit): Job {
         val done = Job()
-        if (queue.trySend(command to done).isFailure) done.complete()
+        if (queue.trySend(command to done).isFailure) done.end(false)
         return done
     }
 
     /**
+     * Waits for the command's [worker], at most [limitMs] from its start. A command still running then is
+     * cancelled and not waited for (abandoned); so is one still running when the queue's scope ends.
+     */
+    private suspend fun awaitWithinLimit(worker: Job) {
+        try {
+            val ended = withTimeoutOrNull(limitMs) { worker.join() } != null
+            if (!ended && !worker.isCompleted) safeLog("filter command abandoned after $limitMs ms")
+        } finally {
+            if (!worker.isCompleted) worker.cancel()
+        }
+    }
+
+    /**
      * Runs [command], containing anything it throws (re-review N1): an `Error` or a stray
-     * [CancellationException] from one command must not end the single consumer, or every later on/off
-     * would be dropped until the process dies. Only the queue's own cancellation goes through.
+     * [CancellationException] from one command must not end the queue, or every later on/off would be
+     * dropped until the process dies; nor may it fail the scope. Only its own cancellation goes through.
      */
     @Suppress("TooGenericExceptionCaught") // one failed command must not stop the ones after it
-    private suspend fun run(command: suspend () -> Unit) {
-        // A command already in the channel is taken without suspending, so without a cancellation check:
-        // once the scope ended, it must not start.
-        currentCoroutineContext().ensureActive()
+    private suspend fun runContained(command: suspend () -> Unit) {
         try {
             command()
         } catch (e: Throwable) {
-            currentCoroutineContext().ensureActive() // the queue's scope ended: stop here
+            currentCoroutineContext().ensureActive() // abandoned, or the queue's scope ended: stop here
             safeLog("filter command failed", e)
         }
+    }
+}
+
+/**
+ * Completes this job (normally if its command [ranToEnd], cancelled if not), containing whatever a caller's
+ * completion handler throws (review M1): a handler must never end the consumer or stop the drain.
+ */
+@Suppress("TooGenericExceptionCaught") // a caller's handler may throw anything
+private fun CompletableJob.end(ranToEnd: Boolean) {
+    try {
+        if (ranToEnd) complete() else cancel()
+    } catch (e: Throwable) {
+        safeLog("filter command completion handler failed", e)
     }
 }
