@@ -211,8 +211,26 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   vuelve a verificar el manifiesto guardado con las claves actuales antes de cualquier descarga o instalación
   de la instantánea (`revalidate`): si verifica, reescribe el puntero; si no, `reset()` borra generaciones y suelo
   y se instala la instantánea de la APK (el suelo anti-retroceso es del conjunto de claves; `docs/claves.md` §1.9).
-  Un puntero que existe pero no se puede leer o está corrupto **no** es «nada instalado»: no se borra ninguna
-  generación, no se baja el suelo y la actualización falla como `STORAGE`.
+  Un puntero que existe pero no se puede leer o está corrupto **no** es «nada instalado» (revisión final I7,
+  `recoverPointer`): se vuelve a verificar desde cero cada `gen-*` con las claves actuales (manifiesto, firma y
+  nombre, tamaño y SHA-256 firmados de cada lista) y el puntero se reescribe, de forma atómica, a la más reciente
+  que verifica, con su `generated_at` como suelo; si ninguna verifica, `reset()` y se instala la instantánea de
+  la APK; si una no se puede leer y ninguna verifica, no se toca nada y la actualización falla como `STORAGE`.
+  Se intenta una vez por proceso. Al volver a verificar tras un cambio de claves, solo un fallo de verificación
+  (`KorinException`, manifiesto o firma ausentes o de tamaño raro) cuenta como clave retirada; un error de lectura
+  deja las listas y el suelo como están y da `STORAGE` (M1). Si una ejecución deja sin generación activa, se avisa
+  al filtro con `onListsChanged(null)` para que deje de usar las listas borradas (I3).
+- Autoridades de certificación vetadas (revisión final I4, `DistrustedCas`, `PlatformChainCheck`): tras la
+  validación TLS normal, la cadena que Android validó (`X509TrustManagerExtensions.checkServerTrusted`) más la que
+  envió el servidor se rechaza si algún certificado lleva una de las 113 claves públicas (SHA-256 del SPKI) de
+  eMudhra/emSign registradas en CCADB (16 raíces, las 8 claves comprometidas y 89 intermedias más) o una
+  organización (`O=`) de eMudhra. La descarga falla como `UNTRUSTED_CERTIFICATE`, sin reintento y con texto
+  propio en Ajustes, y las listas instaladas se conservan. Fuentes (leídas el 2026-12-08): los informes CSV de
+  CCADB `AllCertificateRecordsCSVFormatv4` y `AllCertificatePEMsCSVFormat` (ccadb.my.salesforce-sites.com), de
+  los que se calculan las huellas, y el aviso de oss-security del 2026-10-20
+  (openwall.com/lists/oss-security/2026/10/20/1), con el que coinciden las 8 claves comprometidas. Ningún
+  certificado de otra organización en CCADB comparte una de esas claves (solo firmas cruzadas de Sectigo sobre
+  certificados de eMudhra). Las cadenas de GitHub (USERTrust/Sectigo/DigiCert) no se ven afectadas.
 - Redirección rechazada (CRY-015): una redirección fuera de la lista cerrada de hosts es `REDIRECT_REFUSED`
   (con texto propio en Ajustes y el host rechazado en el registro), no `NETWORK`: no se reintenta con retroceso
   (`UpdateFailure.transient` solo es cierto para `NETWORK` y `STORAGE`).
@@ -267,9 +285,16 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   ajuste encendido). Por eso ese arranque llama otra vez a `stopSelf()`: `onDestroy` llega al soltarse el
   enlace y la parada final relanza el servicio si el ajuste sigue encendido (el ajuste se escribe antes de
   cada arranque y de cada parada, así que gana la última petición: encender acaba en `Active`, apagar en
-  `Off`). Si el arranque es de «VPN siempre activa», la parada final enciende antes el ajuste. Lo prueban
+  `Off`). Las órdenes de encender y apagar (pantallas, notificación y «VPN siempre activa») pasan por una sola
+  cola (`SerialCommands`): cada una termina antes de que empiece la siguiente, así que las escrituras del ajuste
+  quedan en el orden en que se pidieron (revisión final I1). Un arranque de «VPN siempre activa» encola el
+  encendido del ajuste en cuanto llega, y el arranque y la parada final esperan a esa orden: un «apagar» del
+  usuario posterior gana. Tras un `Error`, un arranque nuevo del usuario vuelve a intentarlo aunque llegue
+  durante la parada (revisión final I2); si Android rechaza el relanzamiento (app en segundo plano), el
+  estado queda en `Error("service not started")` en vez de en `Off` con el ajuste encendido (M6). Lo prueban
   `RestartRaceTest` (JVM, con el ciclo de vida de Android simulado: apagar y encender durante la parada,
-  encender-apagar-encender, apagar durante el arranque, encender y apagar durante la parada, siempre activa) y
+  encender-apagar-encender, apagar durante el arranque, encender y apagar durante la parada, siempre activa y
+  apagado después, arranque tras un error, relanzamiento rechazado), `SerialCommandsTest` y
   `FilterEndToEndTest.quick_off_on_ends_active` en el emulador.
 - **Biblioteca nativa**: lo primero de cada arranque es `isEngineAvailable()` (carga `libkorin_jni.so` si hace
   falta; el filtro no depende de que otro componente la haya cargado). Si no se puede cargar, o un arranque
@@ -282,12 +307,17 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   no llega hasta que el túnel está cerrado (si el cierre esperase a `onDestroy`, el túnel no se cerraría nunca).
   `onDestroy` (revocación, sistema) también lo cierra al momento; la parada del hilo Rust (que espera a que
   termine) va al despachador serie, fuera del hilo principal.
-- **Fallos** (`FilterRunner`, `RestartPolicy`): estado `2` del hilo (o un fallo al arrancar) se relanza en el
-  siguiente tic (≈ 1 s) hasta 3 veces en 10 min; el 4.º fallo en esa ventana abandona: con «Bloquear conexiones
+- **Fallos** (`FilterRunner`, `RestartPolicy`): estado `2` del hilo (o un fallo al arrancar) se relanza tras
+  1 s, 10 s y 60 s, hasta 3 veces en 10 min (revisión final I3); el 4.º fallo en esa ventana abandona: con «Bloquear conexiones
   sin VPN» (`isLockdownEnabled`, Android 10+) arranca el paso directo de reserva (`nativePassthroughStart` sobre
   un `dup` nuevo, estado `Fallback`, aviso «La protección está detenida por un error; tienes internet sin
   filtrar»); sin él cierra el túnel (estado `Error`, aviso «La protección se ha detenido por un error») y para
-  el servicio. Mientras se espera el reinicio el estado es `Starting` (no se filtra nada). Una recarga que falla
+  el servicio. Mientras se espera el reinicio el estado es `Starting` y un paso directo puente
+  (`nativePassthroughStart`) mantiene la resolución de nombres, sin filtrar, para que el dispositivo no se quede
+  sin DNS durante la espera; se para antes de arrancar el motor otra vez. Cada reinicio vuelve a leer las listas
+  instaladas (`ListsStore.active()`). Una lista que el motor no acepta (`nativeValidateListFile`) se deja fuera
+  y el filtro arranca o recarga con las demás: estado `Active` con esa lista en `missing`, en vez de caer en
+  `Error` por una sola lista. Una recarga que falla
   (`nativeFilterUpdate` lanza) deja el filtro con el motor anterior: ni se para ni se cierra el túnel, y el tic
   la reintenta con espera creciente (1 s, 2 s, 4 s... hasta 60 s) hasta que el motor la acepta. Una
   configuración idéntica a la aplicada no se recarga.
@@ -301,7 +331,11 @@ comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
   de bucle local ni de enlace local), actualizados en cada cambio de red; mientras la red no tiene ninguno (por
   ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, en silencio (la interfaz de la tarea 10 debe
   mostrarlo). Perder la red por defecto conserva los valores anteriores: sin red no sale ninguna consulta, y la
-  red siguiente los sustituye con una sola recarga.
+  red siguiente los sustituye con una sola recarga. El paso directo de reserva (`Fallback`) y el puente de
+  espera también siguen los resolvedores: si cambian (por ejemplo, de Wi-Fi a datos con «Operador»), se
+  reinician con los nuevos (revisión final M4). Los ajustes que lee el servicio salen de
+  `SettingsRepository.stored`: un error pasajero de lectura de DataStore se reintenta sin emitir los valores por
+  defecto, así que no apaga un filtro encendido (M5; la interfaz sigue usando `settings`, que sí los emite).
 - **Pausa**: `paused: true` sin cerrar el túnel; alarma inexacta (`setAndAllowWhileIdle`, sin permiso de alarmas
   exactas) a `NotificationActionReceiver`, y el tic de 1 s reanuda en cuanto vence si el móvil está despierto.
 - **DNS privado estricto** (`PrivateDnsMonitor`, Android 9+): `isPrivateDnsActive` con nombre de servidor en la
@@ -475,9 +509,10 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   filtro se resuelve un nombre de calentamiento hasta que ping recibe el sumidero y su evento aparece: justo
   después de levantarse la VPN, Android puede mandar una consulta aún por la red anterior (visto en la API 37:
   dirección real con la red VPN ya listada). Es una ventana de la puesta en marcha de Android, no del filtro:
-  el estado pasa a `Active` cuando `establish()` devuelve el túnel y el motor arranca, y Android aplica la VPN
-  a las demás apps un instante después; lo que se consulte en ese instante no se filtra (y su respuesta queda
-  en la caché de la red anterior). Los eventos se cuentan desde que se encendió el filtro, no desde cada
+  Android aplica la VPN a las demás apps un instante después de que `establish()` devuelva el túnel; lo que se
+  consulte en ese instante no se filtra (y su respuesta queda en la caché de la red anterior). Por eso el estado
+  no pasa a `Active` hasta que `VpnNetworkWatch` ve la red `TRANSPORT_VPN` de la app (revisión final M3), con
+  un tope de 2 s; si se agota, se publica igual y el registro dice «no VPN network reported within 2000 ms». Los eventos se cuentan desde que se encendió el filtro, no desde cada
   consulta: Android guarda en caché las respuestas por red y para todas las apps, así que si otra app (Google
   Play services pide `pagead2.googlesyndication.com` por su cuenta) resolvió el nombre en esa red VPN un
   momento antes, la consulta de la prueba sale de la caché y el único evento es el de esa app; en ambos casos
