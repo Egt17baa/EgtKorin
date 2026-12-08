@@ -14,7 +14,7 @@ env:
   # Maven. Read by the Gradle build JVM; never set in gradle.properties. Only
   # gradle-deps downloads (on a cache miss); every other job runs --offline.
   GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500
-  RUST_VERSION: "1.97"
+  RUST_VERSION: "1.100.1"
 jobs:
   # The one job that downloads Gradle dependencies, and the only writer of the
   # Gradle home cache (~/.gradle/caches and ~/.gradle/wrapper). The key hashes

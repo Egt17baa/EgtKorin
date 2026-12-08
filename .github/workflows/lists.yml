@@ -68,7 +68,7 @@ jobs:
         run: python3 -m unittest scripts/test_data_files.py
       # Plain rustup (preinstalled on ubuntu-latest): no third-party action.
       - name: rust toolchain
-        run: rustup toolchain install 1.97 --profile minimal --no-self-update && rustup default 1.97
+        run: rustup toolchain install 1.100.1 --profile minimal --no-self-update && rustup default 1.100.1
       - name: build korin
         run: cd core && cargo build --locked --release -p korin-cli
       # Decide what this run may do. The production key is used only on main,
@@ -328,7 +328,7 @@ jobs:
           git log --oneline -1
       # Plain rustup (preinstalled on ubuntu-latest): no third-party action.
       - name: rust toolchain
-        run: rustup toolchain install 1.97 --profile minimal --no-self-update && rustup default 1.97
+        run: rustup toolchain install 1.100.1 --profile minimal --no-self-update && rustup default 1.100.1
       - name: build korin
         run: cd core && cargo build --locked --release -p korin-cli
       - name: download manifest
@@ -427,7 +427,7 @@ jobs:
           git log --oneline -1
       # Plain rustup (preinstalled on ubuntu-latest): no third-party action.
       - name: rust toolchain
-        run: rustup toolchain install 1.97 --profile minimal --no-self-update && rustup default 1.97
+        run: rustup toolchain install 1.100.1 --profile minimal --no-self-update && rustup default 1.100.1
       - name: build korin
         run: cd core && cargo build --locked --release -p korin-cli
       - name: download unsigned lists

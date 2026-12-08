@@ -41,7 +41,7 @@ jobs:
           git log --oneline -1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
         with:
-          toolchain: "1.97"
+          toolchain: "1.100.1"
           components: rustfmt, clippy
       - name: fmt
         run: cd core && cargo fmt --check
@@ -109,8 +109,8 @@ jobs:
       # it in KORIN_BIN instead of letting the test compile it implicitly.
       - name: build korin
         run: |
-          rustup toolchain install 1.97 --profile minimal --no-self-update
-          cd core && cargo +1.97 build --locked -p korin-cli
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          cd core && cargo +1.100.1 build --locked -p korin-cli
       - name: unit tests
         env:
           KORIN_BIN: ${{ github.workspace }}/core/target/debug/korin
@@ -136,7 +136,7 @@ jobs:
           toolchain: ${{ env.NIGHTLY }}
       - name: install cargo-fuzz
         run: cargo "+$NIGHTLY" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
-      # core/rust-toolchain.toml pins 1.97 for everything under core/, which
+      # core/rust-toolchain.toml pins 1.100.1 for everything under core/, which
       # would override the nightly default inside core/fuzz; cargo-fuzz needs
       # nightly (-Zsanitizer), so every cargo call there names it explicitly.
       - name: check fuzz lockfile

@@ -8,7 +8,7 @@ exclude = ["fuzz"]
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-rust-version = "1.97"
+rust-version = "1.100"
 
 [profile.release]
 # Pinned on purpose. The Android app calls this library over JNI, and every

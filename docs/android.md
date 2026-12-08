@@ -56,11 +56,11 @@ estáticas del NDK que enlaza el compilador). Quien no acepte esas condiciones n
 
 ### Rust para Android
 
-Toolchain del workspace: 1.97 (`core/rust-toolchain.toml`).
+Toolchain del workspace: 1.100.1 (`core/rust-toolchain.toml`).
 
 ```sh
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android --toolchain 1.97
-cargo +1.97 install cargo-ndk --version 4.1.2 --locked   # versión = cargoNdk en sdk-versions.properties
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android --toolchain 1.100.1
+cargo +1.100.1 install cargo-ndk --version 4.1.2 --locked   # versión = cargoNdk en sdk-versions.properties
 ```
 
 `cargo-ndk` es una herramienta de compilación (no se enlaza ni se distribuye), por lo que no entra en
@@ -828,7 +828,7 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
 - **gradle dependency cache** (`gradle-deps`, no es un check obligatorio): ver la sección siguiente.
 - **build**: checkout SHA-256 manual, validación del wrapper, JDK 21 (Temurin), restauración de la caché de
   dependencias de Gradle, `scripts/android-sdk.sh` con caché por el hash de `sdk-versions.properties` (y del
-  script), Rust 1.97 con `rustup` más los tres targets y `cargo-ndk` fijado; `cargo test --locked -p korin-jni
+  script), Rust 1.100.1 con `rustup` más los tres targets y `cargo-ndk` fijado; `cargo test --locked -p korin-jni
   --features jvm-test` con `KORIN_REQUIRE_JVM=1` (sin JVM falla, no se omite); la compilación completa
   (`assembleDebug`, `assembleRelease` sin firmar con R8, pruebas JVM, `lintDebug`, detekt, ktlint, licensee);
   la compilación del APK de pruebas instrumentadas; la alineación de 16 KB de ambos APK (`zipalign -c -P 16 -v 4`

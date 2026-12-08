@@ -18,7 +18,7 @@ permissions:
 env:
   # Retries with backoff for transient 429/5xx (same as android.yml).
   GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500
-  RUST_VERSION: "1.97"
+  RUST_VERSION: "1.100.1"
 jobs:
   regenerate:
     runs-on: ubuntu-latest

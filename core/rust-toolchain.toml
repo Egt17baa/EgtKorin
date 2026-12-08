@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
 [toolchain]
-channel = "1.97"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
