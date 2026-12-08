@@ -140,6 +140,23 @@ jobs:
           fi
           cd android && ./gradlew --no-daemon :app:assembleRelease "${version[@]}"
           sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
+      # CRY-012: the engine in the release APK is the plain cargo-ndk build, never the heap-stats variant (a
+      # counting global allocator for the debug APK, built into another directory of the same Gradle run), and
+      # no test-only cargo feature reaches the engine. Sections (code and constants), not whole files: the
+      # packager strips symbols.
+      - name: engine variant and test-only features (release APK)
+        run: |
+          set -euo pipefail
+          objcopy="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy"
+          python3 scripts/check_apk_engine.py --objcopy "$objcopy" \
+            --apk android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            --plain android/app/build/generated/jniLibs --heap android/app/build/generated/jniLibsHeapStats
+          tree="$(cd core && cargo "+$RUST_VERSION" tree --locked -p korin-jni --target aarch64-linux-android \
+            -e normal,build,features)"
+          if grep -E 'feature "(test-tuning|heap-stats|jvm-test)"' <<<"$tree"; then
+            echo "::error::a test-only cargo feature is enabled for the engine of the release build"
+            exit 1
+          fi
       - name: upload unsigned APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -238,8 +255,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # 16 KB alignment and ABIs of the SIGNED APK, with the full pinned SDK and NDK, in a job that
-  # holds no secret. publish needs it.
+  # 16 KB alignment, ABIs, pinned permissions and manifest, and the unchanged engine of the SIGNED APK,
+  # with the full pinned SDK and NDK, in a job that holds no secret. publish needs it.
   verify-signed:
     needs: [build, sign]
     if: needs.build.outputs.mode == 'release'
@@ -279,6 +296,25 @@ jobs:
           set -euo pipefail
           (cd "$RUNNER_TEMP/signed" && sha256sum -c ./*.sha256)
           scripts/check_apk_native.sh "$RUNNER_TEMP"/signed/*.apk
+      - name: download unsigned APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-release-unsigned
+          path: ${{ runner.temp }}/unsigned
+      # The same manifest gate as android.yml, now on the APK that is published (CRY-012): pinned
+      # permissions, allowBackup=false, nothing exported beyond the reviewed components.
+      - name: pinned permissions and manifest (signed APK)
+        run: |
+          set -euo pipefail
+          aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
+          python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt \
+            --package io.github.egt17baa.egtkorin "$RUNNER_TEMP"/signed/*.apk
+      # Signing and alignment must not change the engine that "engine variant" checked in the build job.
+      - name: engine unchanged by signing (signed APK)
+        run: |
+          set -euo pipefail
+          python3 scripts/check_apk_engine.py --apk "$RUNNER_TEMP"/signed/*.apk \
+            --same-libs-as "$RUNNER_TEMP"/unsigned/app-release-unsigned.apk
 
   # Dry run of `sign`: same toolchain and steps with a keystore created here and thrown away.
   # References no secret. The gate must accept the throwaway fingerprint and reject the release one
@@ -401,6 +437,25 @@ jobs:
           set -euo pipefail
           (cd "$RUNNER_TEMP/signed" && sha256sum -c ./*.sha256)
           scripts/check_apk_native.sh "$RUNNER_TEMP"/signed/*.apk
+      - name: download unsigned APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-release-unsigned
+          path: ${{ runner.temp }}/unsigned
+      # The same manifest gate as android.yml, now on the APK that is published (CRY-012): pinned
+      # permissions, allowBackup=false, nothing exported beyond the reviewed components.
+      - name: pinned permissions and manifest (signed APK)
+        run: |
+          set -euo pipefail
+          aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
+          python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt \
+            --package io.github.egt17baa.egtkorin "$RUNNER_TEMP"/signed/*.apk
+      # Signing and alignment must not change the engine that "engine variant" checked in the build job.
+      - name: engine unchanged by signing (signed APK)
+        run: |
+          set -euo pipefail
+          python3 scripts/check_apk_engine.py --apk "$RUNNER_TEMP"/signed/*.apk \
+            --same-libs-as "$RUNNER_TEMP"/unsigned/app-release-unsigned.apk
       - name: summary
         if: always()
         env:
