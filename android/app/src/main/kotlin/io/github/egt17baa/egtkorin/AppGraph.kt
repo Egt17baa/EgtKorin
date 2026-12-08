@@ -233,7 +233,8 @@ class AppGraph(
 
     /**
      * «Reanudar» and «Analizar ahora» (the Apps tab, Task 13): the only entry point. The pause is cleared, then a
-     * `FULL` run starts (a running one is kept). False = not started (shown).
+     * fresh `FULL` run starts, replacing a running one, which goes on from the saved rows (a kept run may be one that
+     * is ending, and the first pass would have no owner). False = not started (shown).
      */
     suspend fun resumeAppScan(): Boolean {
         val start: suspend () -> Unit = { AppScanScheduler.startFull(appContext) }

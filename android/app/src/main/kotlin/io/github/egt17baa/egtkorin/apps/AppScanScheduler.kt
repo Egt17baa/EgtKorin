@@ -6,19 +6,16 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /** Where the first full scan stands, read from the scan cursor ([firstScanOf]). */
@@ -78,13 +75,13 @@ object AppScanScheduler {
     }
 
     /**
-     * The user's `FULL` run («Reanudar», «Analizar ahora»; through [resumeAppScan] only): a RUNNING one is kept, any
-     * other (one waiting for its retry, too) is replaced, so it starts now. The state is read off the main thread.
+     * The user's `FULL` run («Reanudar», «Analizar ahora»; through [resumeAppScan] only): it always starts fresh
+     * ([ExistingWorkPolicy.REPLACE]); a run waiting for its retry or running a pass is replaced, and the new one goes
+     * on from the saved rows. A kept run may be one that is ending without the pass (cancelled, or skipping on a
+     * pause), and the first pass would have no owner. A [cancelFull] called before this lands first: WorkManager runs
+     * both on its one serial task executor, in call order.
      */
     suspend fun startFull(context: Context) {
-        val work = WorkManager.getInstance(context)
-        val runs = withContext(Dispatchers.IO) { work.getWorkInfosForUniqueWorkFlow(FULL_WORK).first() }
-        if (runs.any { it.state == WorkInfo.State.RUNNING }) return
         enqueue(context, FULL_WORK, ScanMode.FULL, ExistingWorkPolicy.REPLACE)
     }
 
@@ -173,8 +170,9 @@ suspend fun pauseAppScan(
 
 /**
  * «Reanudar» and «Analizar ahora» (through `AppGraph.resumeAppScan()` only): the pause is cleared, **then** the `FULL`
- * run is started ([startFull]). A pause that cannot be cleared starts nothing (the run would skip itself). False = not
- * started (logged).
+ * run is started ([startFull]): always a fresh one, replacing a running pass, which goes on from the saved rows (a
+ * kept run may be one that is ending, and the first pass would have no owner). A pause that cannot be cleared starts
+ * nothing (the run would skip itself). False = not started (logged).
  */
 @Suppress("TooGenericExceptionCaught") // A resume that fails is reported to the caller, never a crash.
 suspend fun resumeAppScan(

@@ -852,13 +852,17 @@ cubren las pruebas JVM de `FilterRunner`.
     reanuda la pasada solo. Termina con «Reanudar» o «Analizar ahora» (se borra el campo **y después** se encola
     `FULL`; si no se puede borrar, no se encola y el resultado es `false`) o apagando el módulo. Un `FULL` que
     encuentra la pausa no hace nada y termina bien (respaldo contra cualquier encolado que se cruce con la pausa).
-    «Reanudar» sustituye (`REPLACE`) un `FULL` que no está corriendo, por ejemplo uno que espera su reintento (con
-    `KEEP` podría no hacer nada durante horas); uno que está corriendo se queda. **Las apps nuevas se siguen
+    «Reanudar» y «Analizar ahora» **siempre** sustituyen (`REPLACE`) el `FULL`: uno que espera su reintento (con
+    `KEEP` podría no hacer nada durante horas) y también uno que está corriendo. Un estado leído de la base de datos
+    no distingue una vuelta que hace la pasada de una que va a terminar sin hacerla (cancelada y aún sin parar, o
+    saltándose por la pausa); conservarla podía dejar la primera pasada sin dueño. WorkManager ejecuta la cancelación
+    de «Pausar» y el encolado de «Reanudar» en su único ejecutor serie, en el orden de llamada, así que la
+    cancelación llega siempre antes. Una pasada sustituida sigue desde lo que guardó (una app sin cambios se salta);
+    solo el contador vuelve a empezar. **Las apps nuevas se siguen
     analizando**: con el módulo encendido cada `PackageEvent` va a `scanPackages(listOf(nombre))`, en la ventana,
     con la pausa y después; la pausa para la pasada pendiente, nunca el aviso de una instalación. Límites: mientras
     corre la pasada `FULL`, el evento espera a la cola hasta que acaba; sin filtro no hay receptor y la app la
     encuentra el periódico (como mucho 15 min) o abrir la app.
-
   - **Primer plano**: solo `FULL`, con `setForeground` (notificación 3, canal «Análisis de apps» de importancia baja,
     sin nombres de apps). El servicio es el `SystemForegroundService` de WorkManager, fusionado en el manifiesto con
     `foregroundServiceType="specialUse"` y `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` «On-device scan of installed apps
@@ -869,7 +873,9 @@ cubren las pruebas JVM de `FilterRunner`.
     salta lo hecho. El progreso de la cola se publica con `setProgress` (`done`, `total`) y, en primer plano, en la
     notificación: se vuelve a llamar a `setForeground` (mismo id y tipo) con «Revisando las apps instaladas: N de M» y
     una barra (`setProgress`), o la barra indeterminada y «Revisando las apps instaladas…» si no hay total; categoría
-    de progreso y `setOnlyAlertOnce`. Como mucho una actualización por segundo, y gana el último valor. **Nunca el
+    de progreso y `setOnlyAlertOnce`. Como mucho una actualización por segundo, y gana el último valor. Una
+    actualización ya empezada termina aunque la vuelta acabe mientras tanto (`NonCancellable`, y `doWork` la espera
+    antes de devolver su resultado, como pide WorkManager); la espera entre actualizaciones sí se cancela. **Nunca el
     nombre ni la etiqueta de una app** (`ScanProgress.current` no se usa): la pantalla de bloqueo puede mostrarla
     entera. Si el primer `setForeground` se negó, no se intenta ninguna actualización; si una actualización falla, una
     línea de registro y ninguna más en esa vuelta; el análisis sigue en los dos casos. Sin botón de acción: «Pausar»

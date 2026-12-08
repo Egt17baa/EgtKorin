@@ -26,6 +26,9 @@ private class QueueDouble(
 ) : AppScanQueue {
     /** Off: every call returns 0 and records nothing, like the real queue with the module off. */
     var moduleOn = true
+
+    /** Runs inside [reconcile], before it records: a write by someone else during the pass. */
+    var duringReconcile: () -> Unit = {}
     var failure: Exception? = null
     val scanned = mutableListOf<Pair<List<String>, Boolean>>()
     val rescored = mutableListOf<Set<String>?>()
@@ -44,6 +47,7 @@ private class QueueDouble(
         calls += "reconcile"
         failure?.let { throw it }
         if (!moduleOn) return 0
+        duringReconcile()
         // What AppScanner.recordReconcile does; not through update(), so the cursor double sees only the runner's.
         cursor.state.value = cursor.state.value.copy(lastFullReconcileMs = clock())
         return 1
@@ -572,6 +576,21 @@ class ScanModeRunnerTest {
             apps.changed = { ChangedPackages(if ("reconcile" in calls) 120 else 110, emptyList()) }
             assertTrue(runner.run(ScanMode.FULL))
             assertEquals(ScanCursor(110, 6, first, now), cursor.state.value)
+        }
+
+    @Test
+    fun full_run_clears_a_pause_written_during_the_pass() =
+        runTest {
+            // «Pausar» after FULL passed its check, its cancel not landed yet: the pass finishes, so it is done.
+            queue.duringReconcile = { cursor.state.value = cursor.state.value.copy(firstScanPausedMs = now - 1) }
+
+            assertTrue(runner.run(ScanMode.FULL))
+
+            assertNull("paused implies not done", cursor.state.value.firstScanPausedMs)
+            assertEquals(now, cursor.state.value.initialScanDoneMs)
+            assertEquals("one write", 1, cursor.writes.size)
+            val (before, _) = cursor.writes.single()
+            assertEquals(now - 1, before.firstScanPausedMs)
         }
 
     @Test

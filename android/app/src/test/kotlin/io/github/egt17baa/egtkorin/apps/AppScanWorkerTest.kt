@@ -74,6 +74,10 @@ private object Doubles {
     /** The run then waits (at most [WAIT_MS]) until this many foreground calls were made. */
     @Volatile var awaitForegroundCalls = 0
 
+    /** When set, the first notification update (the second foreground call) waits for it; see [events]. */
+    @Volatile var holdUpdate: CompletableDeferred<Unit>? = null
+    val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
     const val STEP_MS = 20L
     const val WAIT_MS = 5_000L
 
@@ -90,6 +94,9 @@ private object Doubles {
         gate = null
         steps = emptyList()
         awaitForegroundCalls = 0
+        holdUpdate?.complete(Unit)
+        holdUpdate = null
+        events.clear()
     }
 
     fun run(): AppScanRun =
@@ -107,12 +114,27 @@ private object Doubles {
                     delay(STEP_MS)
                 }
                 withTimeoutOrNull(WAIT_MS) { while (foregroundCalls.get() < awaitForegroundCalls) delay(1) }
+                if (holdUpdate != null) {
+                    withTimeoutOrNull(WAIT_MS) { while ("update-started" !in events) delay(1) }
+                    events += "run-returned"
+                }
                 finished
             },
             progress = progress,
             foreground = { info ->
                 val call = foregroundCalls.incrementAndGet()
                 foregroundError?.let { if (call >= failFrom) throw it }
+                val hold = holdUpdate
+                if (call == 2 && hold != null) {
+                    events += "update-started"
+                    try {
+                        hold.await()
+                    } catch (e: CancellationException) {
+                        events += "update-cancelled"
+                        throw e
+                    }
+                    events += "update-done"
+                }
                 foregrounds += info
             },
             notificationIntervalMs = 0,
@@ -282,7 +304,7 @@ class AppScanWorkerTest {
     }
 
     @Test
-    fun resume_keeps_a_running_full_run() {
+    fun resume_replaces_a_running_full_run() {
         Doubles.gate = CompletableDeferred()
         startFull()
         val running =
@@ -290,15 +312,44 @@ class AppScanWorkerTest {
                 it.state == WorkInfo.State.RUNNING && ScanMode.FULL in Doubles.modes
             }
 
-        startFull() // «Analizar ahora» while it runs
+        startFull() // «Analizar ahora» while it runs: a fresh run, the saved rows stay
 
-        assertEquals(running.id, latest(AppScanScheduler.FULL_WORK)?.id)
-        assertEquals(WorkInfo.State.RUNNING, latest(AppScanScheduler.FULL_WORK)?.state)
+        awaitCondition { ScanMode.FULL in Doubles.cancelled }
+        val held = work.getWorkInfoById(running.id).get()
+        assertTrue("$held", held == null || held.state == WorkInfo.State.CANCELLED)
+        val replacement = latest(AppScanScheduler.FULL_WORK)
+        assertTrue(replacement != null && replacement.id != running.id)
         releaseGate()
         val info = awaitWork(AppScanScheduler.FULL_WORK, ::finished)
-        assertEquals(running.id, info.id)
+        assertEquals(replacement?.id, info.id)
         assertEquals(WorkInfo.State.SUCCEEDED, info.state)
-        assertEquals(listOf(ScanMode.FULL), Doubles.modes)
+    }
+
+    @Test
+    fun resume_right_after_pause_starts_a_new_full_run() {
+        val cursor = MemoryCursor()
+        Doubles.gate = CompletableDeferred()
+        startFull()
+        val first =
+            awaitWork(AppScanScheduler.FULL_WORK) {
+                it.state == WorkInfo.State.RUNNING && ScanMode.FULL in Doubles.modes
+            }
+
+        // «Pausar» and at once «Reanudar», nothing awaited between them, through the real scheduler.
+        val answers =
+            runBlocking {
+                val paused = pauseAppScan(cursor, { 7L }) { AppScanScheduler.cancelFull(context) }
+                Doubles.gate = null // the new run does not wait; the held one stays held until it is cancelled
+                val resumed = resumeAppScan(cursor) { AppScanScheduler.startFull(context) }
+                paused to resumed
+            }
+
+        assertEquals(true to true, answers)
+        assertNull(cursor.state.value.firstScanPausedMs)
+        val info = awaitWork(AppScanScheduler.FULL_WORK) { it.id != first.id && it.state.isFinished }
+        assertEquals(WorkInfo.State.SUCCEEDED, info.state)
+        assertEquals(2, Doubles.modes.count { it == ScanMode.FULL })
+        awaitCondition { ScanMode.FULL in Doubles.cancelled }
     }
 
     @Test
@@ -373,6 +424,22 @@ class AppScanWorkerTest {
 
         assertEquals("the foreground, then one failed update", 2, Doubles.foregroundCalls.get())
         assertEquals(listOf(ScanMode.FULL), Doubles.modes)
+    }
+
+    @Test
+    fun notification_update_in_flight_finishes_before_the_work_ends() {
+        val hold = CompletableDeferred<Unit>()
+        Doubles.holdUpdate = hold
+        startFull()
+
+        awaitCondition { "run-returned" in Doubles.events }
+        Thread.sleep(HOLD_MS) // the scan is over; the work waits for the update in flight
+        val waiting = latest(AppScanScheduler.FULL_WORK)
+        assertEquals(WorkInfo.State.RUNNING, waiting?.state)
+        hold.complete(Unit)
+
+        assertEquals(WorkInfo.State.SUCCEEDED, awaitWork(AppScanScheduler.FULL_WORK, ::finished).state)
+        assertEquals(listOf("update-started", "run-returned", "update-done"), Doubles.events.toList())
     }
 
     @Test
@@ -542,5 +609,6 @@ class AppScanWorkerTest {
     private companion object {
         const val WAIT_MS = 10_000L
         const val POLL_MS = 10L
+        const val HOLD_MS = 300L
     }
 }

@@ -18,6 +18,8 @@ import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.safeLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * What one worker run uses: the modes' logic, the queue's progress and the way into the foreground (also the way the
@@ -72,7 +75,9 @@ class AppScanWorker internal constructor(
                         run.run(mode)
                     } finally {
                         reporting.cancel()
-                        notifying?.cancel()
+                        // An update in flight finishes before the work ends (WorkManager wants setForeground done
+                        // first); the join runs even while doWork is cancelled, whose cancellation is rethrown after.
+                        withContext(NonCancellable) { notifying?.cancelAndJoin() }
                     }
                 }
             if (done) Result.success() else Result.retry()
@@ -112,7 +117,9 @@ class AppScanWorker internal constructor(
         progress: ScanProgress,
     ): Boolean =
         try {
-            run.foreground(this, foregroundInfo(applicationContext, progress))
+            // Not cancellable once started: only the wait between updates is.
+            val info = foregroundInfo(applicationContext, progress)
+            withContext(NonCancellable) { run.foreground(this@AppScanWorker, info) }
             true
         } catch (e: CancellationException) {
             throw e
