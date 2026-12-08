@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RootSignalsTest {
+    private fun signals(
+        files: Set<String> = emptySet(),
+        installed: Set<String> = emptySet(),
+        tags: String? = "release-keys",
+        props: Map<String, String?> = emptyMap(),
+    ) = RootSignals(
+        fileExists = { it in files },
+        isInstalled = { it in installed },
+        buildTags = { tags },
+        systemProperty = { props[it] },
+    )
+
+    @Test
+    fun no_signals_is_empty_set() {
+        assertTrue(signals(props = mapOf("ro.debuggable" to "0", "ro.secure" to "1")).check().isEmpty())
+    }
+
+    @Test
+    fun su_in_any_path_is_signal() {
+        for (path in SU_PATHS) {
+            assertEquals(setOf(RootSignal.SU_BINARY), signals(files = setOf(path)).check())
+        }
+    }
+
+    @Test
+    fun root_manager_installed_is_signal() {
+        for (pkg in ROOT_MANAGERS) {
+            assertEquals(setOf(RootSignal.ROOT_MANAGER), signals(installed = setOf(pkg)).check())
+        }
+    }
+
+    @Test
+    fun test_keys_tag_is_signal() {
+        assertEquals(setOf(RootSignal.TEST_KEYS), signals(tags = "release-keys,test-keys").check())
+        assertTrue(signals(tags = "release-keys").check().isEmpty())
+        assertTrue(signals(tags = null).check().isEmpty())
+    }
+
+    @Test
+    fun debuggable_or_insecure_is_signal() {
+        assertEquals(setOf(RootSignal.DEBUGGABLE_BUILD), signals(props = mapOf("ro.debuggable" to "1")).check())
+        assertEquals(setOf(RootSignal.DEBUGGABLE_BUILD), signals(props = mapOf("ro.secure" to "0")).check())
+    }
+
+    @Test
+    fun unreadable_property_is_not_a_signal() {
+        assertTrue(signals(props = mapOf("ro.debuggable" to null, "ro.secure" to null)).check().isEmpty())
+        assertTrue(signals(props = mapOf("ro.debuggable" to "", "ro.secure" to "garbage")).check().isEmpty())
+    }
+
+    private fun fail(): Nothing = throw java.io.IOException("probe failed")
+
+    @Test
+    fun throwing_probe_is_contained_and_ignored() {
+        val result =
+            RootSignals(
+                fileExists = { fail() },
+                isInstalled = { fail() },
+                buildTags = { fail() },
+                systemProperty = { fail() },
+            ).check()
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun failing_probe_does_not_hide_the_others() {
+        val perPath =
+            RootSignals(
+                fileExists = { if (it == SU_PATHS.first()) fail() else true },
+                isInstalled = { false },
+                buildTags = { null },
+                systemProperty = { if (it == "ro.debuggable") fail() else "0" },
+            ).check()
+        assertEquals(setOf(RootSignal.SU_BINARY, RootSignal.DEBUGGABLE_BUILD), perPath)
+        val partial =
+            RootSignals(
+                fileExists = { fail() },
+                isInstalled = { true },
+                buildTags = { "test-keys" },
+                systemProperty = { fail() },
+            ).check()
+        assertEquals(setOf(RootSignal.ROOT_MANAGER, RootSignal.TEST_KEYS), partial)
+    }
+}

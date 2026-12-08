@@ -646,6 +646,23 @@ cubren las pruebas JVM de `FilterRunner`.
 - **Comprobaciones**: `scripts/test_data_files.py` (`test_trackers_json_license_and_ids`: `format` 1, `Apache-2.0`,
   ids únicos `[a-z0-9-]`, prefijos `L…/`) y, en el job `build` del CI, un `unzip -p` de la APK de release comparado con
   `cmp` contra `data/trackers.json`.
+- **Señales de root (`RootSignals`)**: heurística de sospecha, nunca una afirmación. Mira rutas de `su`
+  (`SU_PATHS`, solo `File.exists`; `su` no se ejecuta jamás), gestores de root instalados (`ROOT_MANAGERS`),
+  `test-keys` en `Build.TAGS` y `ro.debuggable == 1` o `ro.secure == 0` leídos con `/system/bin/getprop` (tope de 1 s
+  y 128 bytes, nunca en el hilo principal). Cada sonda va contenida: si falla, esa señal se descarta y las demás
+  siguen. Conjunto vacío = no se dice nada; la app no afirma «no está rooteado». Las imágenes `userdebug` de los
+  emuladores de CI dan `DEBUGGABLE_BUILD` (`ro.debuggable=1`), así que ninguna prueba E2E debe esperar un conjunto
+  vacío en ellas. El `<queries>` del manifiesto declara los cuatro paquetes: sin él, Android 11+ oculta los
+  paquetes ajenos a `getPackageInfo`.
+- **Procedencia de `ROOT_MANAGERS`** (comprobada el 2026-12-08 en el código del proyecto oficial):
+
+  | Paquete | Estado | Fuente |
+  |---|---|---|
+  | `com.topjohnwu.magisk` | confirmado | `APP_PACKAGE_NAME` en `app/core/build.gradle.kts` de `topjohnwu/Magisk` |
+  | `me.weishu.kernelsu` | confirmado | `defaultManagerPackageName` en `manager/app/build.gradle.kts` de `tiann/KernelSU` (las compilaciones de PR usan `.pr`) |
+  | `me.bmax.apatch` | confirmado | `namespace` en `app/build.gradle.kts` de `bmax121/APatch`, sin `applicationId` propio (AGP usa el `namespace`) |
+  | `eu.chainfire.supersu` | **sin verificar** | nombre conocido de la ficha de Google Play; la ficha ya no responde (404) y el repositorio de Chainfire no tiene manifiesto. Un nombre erróneo es inocuo: no coincide con nada |
+
 
 ## Publicar
 

@@ -16,6 +16,14 @@
     <!-- Turn the filter back on after a reboot if it was on. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Package visibility (Android 11+) for the root-manager hints of the installed-app scan. -->
+    <queries>
+        <package android:name="com.topjohnwu.magisk" />
+        <package android:name="me.weishu.kernelsu" />
+        <package android:name="me.bmax.apatch" />
+        <package android:name="eu.chainfire.supersu" />
+    </queries>
+
     <application
         android:name=".EgtKorinApplication"
         android:allowBackup="false"
