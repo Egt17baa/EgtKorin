@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.lists
 
+import android.net.http.X509TrustManagerExtensions
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -8,6 +9,13 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URL
+import java.net.URLConnection
+import java.security.KeyStore
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 
 /** The body is longer than allowed: the download is aborted without reading the rest. */
 class TooLargeException(
@@ -19,6 +27,52 @@ class ForeignRedirectException(
     message: String,
     cause: Throwable? = null,
 ) : IOException(message, cause)
+
+/** The server's certificate chain includes a CA the app does not trust ([DistrustedCas]), or fails validation. */
+class UntrustedCertificateException(
+    message: String,
+    cause: Throwable? = null,
+) : IOException(message, cause)
+
+/**
+ * Checks the certificates of an open connection before anything is read from it ([PlatformChainCheck] in
+ * production). Throws [UntrustedCertificateException] to refuse the server.
+ */
+fun interface ChainCheck {
+    fun check(
+        connection: URLConnection,
+        host: String,
+    )
+}
+
+/**
+ * The chain Android itself validated for [host] (`X509TrustManagerExtensions.checkServerTrusted`, the
+ * platform trust store and its own distrust rules), plus the certificates the server sent, must not contain
+ * any CA in [DistrustedCas] (final review I4). Plain HTTP (only the tests' local server) has no chain.
+ */
+object PlatformChainCheck : ChainCheck {
+    private val extensions: X509TrustManagerExtensions by lazy {
+        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        factory.init(null as KeyStore?)
+        X509TrustManagerExtensions(factory.trustManagers.filterIsInstance<X509TrustManager>().first())
+    }
+
+    override fun check(
+        connection: URLConnection,
+        host: String,
+    ) {
+        if (connection !is HttpsURLConnection) return
+        val sent = connection.serverCertificates.filterIsInstance<X509Certificate>()
+        val validated =
+            try {
+                // "GENERIC": the key exchange is not checked here (TLS 1.3 has none in the cipher suite).
+                extensions.checkServerTrusted(sent.toTypedArray(), "GENERIC", host)
+            } catch (e: CertificateException) {
+                throw UntrustedCertificateException("certificate chain of $host not trusted", e)
+            }
+        DistrustedCas.refusal(validated + sent)?.let { throw UntrustedCertificateException("$host: $it") }
+    }
+}
 
 /** Downloads files of the `lists-current` release. */
 fun interface ListsDownloader {
@@ -64,11 +118,13 @@ internal class UrlPolicy(
  * [ListsDownloader] over the platform HTTP client (no new dependency, spec §6.2): HTTPS only, the fixed
  * release URL, redirects followed by hand and only to the hosts of [UrlPolicy.RELEASE], no caches,
  * no compression, 15 s to connect, 60 s per read and [deadlineMs] (5 min) for the whole file, redirects
- * included, so a server that drips bytes slowly cannot hold the update run forever.
+ * included, so a server that drips bytes slowly cannot hold the update run forever. Every server, redirects
+ * included, must pass [chainCheck] before its answer is read: no eMudhra/emSign CA ([DistrustedCas]).
  */
 class HttpsListsDownloader internal constructor(
     private val policy: UrlPolicy,
     private val deadlineMs: Long = FILE_DEADLINE_MS,
+    private val chainCheck: ChainCheck = PlatformChainCheck,
 ) : ListsDownloader {
     constructor() : this(UrlPolicy.RELEASE)
 
@@ -98,6 +154,8 @@ class HttpsListsDownloader internal constructor(
         val name = deadline.name
         val connection = open(url, deadline)
         try {
+            connection.connect() // the TLS handshake: the chain is known before a byte of the answer is read
+            chainCheck.check(connection, url.host)
             val code = connection.responseCode
             if (code in REDIRECTS) return redirectTarget(url, connection.getHeaderField("Location"))
             if (code != HttpURLConnection.HTTP_OK) fail("HTTP $code for $name")

@@ -627,6 +627,23 @@ class ListsUpdaterTest {
         assertEquals(before + 1, engine.verifications.get()) // only the freshly downloaded manifest
     }
 
+    // Final review I4: a server with an eMudhra/emSign certificate is refused before anything is read.
+
+    @Test
+    fun untrusted_certificate_keeps_previous_and_reads_nothing() {
+        installFirst()
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two")), signer))
+        val refusing = ChainCheck { _, host -> throw UntrustedCertificateException("$host: distrusted key") }
+        val policy = UrlPolicy(server.base, setOf("127.0.0.1"), scheme = "http", ports = setOf(server.port))
+
+        val result = runBlocking { updater(downloader = HttpsListsDownloader(policy, chainCheck = refusing)).runOnce() }
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.UNTRUSTED_CERTIFICATE), result)
+        assertTrue(server.requests.isEmpty()) // not even the request was sent
+        assertFalse(UpdateFailure.UNTRUSTED_CERTIFICATE.transient)
+        assertActiveIs(release1)
+    }
+
     // CRY-015: a permanent failure is not retried like a flaky network.
 
     @Test

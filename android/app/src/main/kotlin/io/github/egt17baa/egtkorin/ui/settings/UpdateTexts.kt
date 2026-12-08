@@ -11,6 +11,7 @@ fun updateFailureText(f: UpdateFailure): Int =
     when (f) {
         UpdateFailure.NETWORK -> R.string.update_failed_network
         UpdateFailure.REDIRECT_REFUSED -> R.string.update_failed_redirect
+        UpdateFailure.UNTRUSTED_CERTIFICATE -> R.string.update_failed_certificate
         UpdateFailure.BAD_SIGNATURE -> R.string.update_failed_signature
         UpdateFailure.ROLLBACK -> R.string.update_failed_rollback
         UpdateFailure.CLOCK_SKEW -> R.string.update_failed_clock

@@ -121,6 +121,7 @@
     <string name="update_up_to_date">The lists were already up to date</string>
     <string name="update_updated">Lists updated</string>
     <string name="update_failed_network">Could not download (no connection or server error)</string>
+    <string name="update_failed_certificate">The download server presented a certificate the app does not trust (eMudhra/emSign certificates are always refused); the previous lists are kept</string>
     <string name="update_failed_redirect">The download was redirected to a server the app does not trust; the previous lists are kept. A new version of the app may be needed</string>
     <string name="update_failed_signature">The lists’ signature is not valid; the previous lists are kept</string>
     <string name="update_failed_rollback">The published lists are older than the installed ones; the current lists are kept</string>

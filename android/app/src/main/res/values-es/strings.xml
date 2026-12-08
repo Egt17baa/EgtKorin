@@ -121,6 +121,7 @@
     <string name="update_up_to_date">Las listas ya estaban al día</string>
     <string name="update_updated">Listas actualizadas</string>
     <string name="update_failed_network">No se pudo descargar (sin conexión o error del servidor)</string>
+    <string name="update_failed_certificate">El servidor de descarga presentó un certificado en el que la app no confía (los certificados de eMudhra/emSign se rechazan siempre); se conservan las listas anteriores</string>
     <string name="update_failed_redirect">La descarga se redirigió a un servidor en el que la app no confía; se conservan las listas anteriores. Puede hacer falta una versión nueva de la app</string>
     <string name="update_failed_signature">La firma de las listas no es válida; se conservan las anteriores</string>
     <string name="update_failed_rollback">Las listas publicadas son más antiguas que las instaladas; se conservan las actuales</string>

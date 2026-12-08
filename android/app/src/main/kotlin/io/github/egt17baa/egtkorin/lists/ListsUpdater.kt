@@ -48,6 +48,12 @@ enum class UpdateFailure(
      */
     REDIRECT_REFUSED,
 
+    /**
+     * The server's certificate chain contains an eMudhra/emSign CA, which the app never trusts, or does not
+     * validate (final review I4). Not retried soon: it is the network path, not a hiccup.
+     */
+    UNTRUSTED_CERTIFICATE,
+
     /** The manifest signature does not verify with any of the app's keys. */
     BAD_SIGNATURE,
 
@@ -339,6 +345,9 @@ private inline fun <T> network(block: () -> T): T =
         abort(UpdateFailure.TOO_LARGE)
     } catch (_: StorageException) {
         abort(UpdateFailure.STORAGE)
+    } catch (e: UntrustedCertificateException) {
+        safeLog("lists download: ${e.message}") // host and certificate names only
+        abort(UpdateFailure.UNTRUSTED_CERTIFICATE)
     } catch (e: ForeignRedirectException) {
         // Only a host name (never a user's domain) is logged: the closed list may need an update.
         safeLog("lists download: ${e.message}")
