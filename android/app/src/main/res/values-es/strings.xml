@@ -158,4 +158,13 @@
     <string name="apps_scan_channel">Análisis de apps</string>
     <string name="apps_scan_running">Revisando las apps instaladas…</string>
     <string name="apps_scan_progress">Revisando las apps instaladas: %1$d de %2$d</string>
+    <!-- Avisos de apps (Plan 5a, tarea 12). Solo una coincidencia de hash dice «malware», con la frase fija; nunca una familia. -->
+    <string name="apps_alert_channel">Avisos de apps</string>
+    <string name="apps_alert_malware_title">Malware conocido: %1$s</string>
+    <string name="apps_known_malware_match">Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes: ESET y Cisco Talos)</string>
+    <string name="apps_alert_high_title">Riesgo alto: %1$s</string>
+    <string name="apps_alert_high_summary">%1$d apps con riesgo alto</string>
+    <string name="apps_alert_public">Aviso de EgtKorin sobre una app</string>
+    <string name="apps_alert_uninstall">Desinstalar</string>
+    <string name="apps_alert_details">Ver detalles</string>
 </resources>

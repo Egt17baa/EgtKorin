@@ -41,6 +41,7 @@ class ManifestTest {
                 "android.permission.POST_NOTIFICATIONS",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
                 "android.permission.QUERY_ALL_PACKAGES", // Plan 5a: the installed-app scan
+                "android.permission.REQUEST_DELETE_PACKAGES", // Plan 5a: the system uninstall dialog
             ),
             permissions,
         )

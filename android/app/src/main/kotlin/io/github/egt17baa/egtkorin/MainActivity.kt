@@ -13,6 +13,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
+import io.github.egt17baa.egtkorin.apps.AlertRequestHandler
+import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.lists.UpdateResult
@@ -31,10 +34,13 @@ import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 /**
  * The only activity: the four screens, plus the permissions behind the protection switch ([PermissionGate]): VPN
- * consent through `VpnService.prepare`, and POST_NOTIFICATIONS on Android 13+ when protection is turned on.
+ * consent through `VpnService.prepare`, and POST_NOTIFICATIONS on Android 13+ when protection is turned on. It also
+ * receives the app alerts' requests ([AppIntents.requestOf], Task 12) and hands them to [AlertRequestHandler]; it
+ * does not navigate (the Apps tab collects `AppGraph.appDetailRequests`, Task 13).
  */
 class MainActivity :
     ComponentActivity(),
@@ -72,6 +78,14 @@ class MainActivity :
     }
 
     private val switchMemory by viewModels<SwitchMemory>()
+    private val alertRequests by lazy {
+        AlertRequestHandler(
+            row = { graph.db.appScans().get(it) },
+            activeAdmins = { graph.installedApps.capabilities().deviceAdmins },
+            startUninstall = ::startActivity,
+            showDetails = graph.appDetailRequests::request,
+        )
+    }
     private lateinit var protection: ProtectionSwitch
     private val vpnConsent =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -94,6 +108,19 @@ class MainActivity :
         enableEdgeToEdge()
         val models = ScreenModels({ home }, { log }, { allowList }, { settings })
         setContent { AppContent(models, protection, ::openNotificationSettings) }
+        // A recreated activity already handled its intent.
+        if (savedInstanceState == null) handleAlert(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAlert(intent)
+    }
+
+    /** An app alert's request, if [intent] is a well-formed one (anyone can send this exported activity intents). */
+    private fun handleAlert(intent: Intent?) {
+        AppIntents.requestOf(intent)?.let { request -> lifecycleScope.launch { alertRequests.handle(request) } }
     }
 
     override fun onResume() {

@@ -152,7 +152,8 @@ class AppScanWorker internal constructor(
             val graph = (context.applicationContext as EgtKorinApplication).graph
             val runner =
                 ScanModeRunner(graph.appScanner, graph.scanCursor, graph.installedApps, System::currentTimeMillis)
-            return AppScanRun(runner::run, graph.appScanner.progress)
+            // One run is one alert batch: in a run that finds several high-risk apps only the first one sounds.
+            return AppScanRun({ mode -> graph.appAlerts.batch { runner.run(mode) } }, graph.appScanner.progress)
         }
 
         /**

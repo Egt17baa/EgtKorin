@@ -73,4 +73,32 @@ class AppStringsTest {
 
         expected.forEach { assertTrue("missing $it", it in english) }
     }
+
+    @Test
+    fun alert_texts_say_malware_only_for_the_hash_match() {
+        for (dir in languages) {
+            val alerts = appsStrings(dir).filterKeys { it.startsWith("apps_alert_") }
+            assertTrue("$dir: no apps_alert_* strings", alerts.size >= ALERT_STRINGS)
+            val saying = alerts.filterValues { it.contains("malware", ignoreCase = true) }.keys
+            assertEquals(dir, setOf("apps_alert_malware_title"), saying)
+        }
+    }
+
+    @Test
+    fun known_malware_match_is_the_fixed_sentence() {
+        assertEquals(
+            "One of its files matches a sample in the known-malware list (sources: ESET and Cisco Talos)",
+            appsStrings("values")["apps_known_malware_match"],
+        )
+        assertEquals(
+            "Uno de sus archivos coincide con una muestra de la lista de malware conocido " +
+                "(fuentes: ESET y Cisco Talos)",
+            appsStrings("values-es")["apps_known_malware_match"],
+        )
+    }
+
+    private companion object {
+        /** channel, two titles, summary, public version, two actions. */
+        const val ALERT_STRINGS = 7
+    }
 }

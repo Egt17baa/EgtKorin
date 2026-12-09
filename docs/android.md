@@ -540,6 +540,7 @@ revise y se añada aquí con su motivo.
 | `RECEIVE_BOOT_COMPLETED` | app y WorkManager | Reactivar el filtro tras reiniciar; WorkManager reprograma su trabajo periódico. |
 | `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización. |
 | `QUERY_ALL_PACKAGES` | app | Antivirus de apps (Plan 5a): en Android 11+ es la única forma de ver todas las apps instaladas para analizarlas (y los gestores de root de `RootSignals`). La APK se publica solo en GitHub, no en Google Play, cuya política restringe este permiso. La lista de apps, sus hashes y los resultados **no salen del móvil** (spec Plan 5a §3); la política de privacidad lo dirá (Plan 6). |
+| `REQUEST_DELETE_PACKAGES` | app | «Desinstalar» en un aviso de malware conocido (Plan 5a, tarea 12): con targetSdk ≥ 28, `ACTION_DELETE` no abre nada sin él. Solo permite abrir el diálogo de desinstalación del sistema; nada se desinstala sin que el usuario lo confirme ahí. |
 | `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
 
 El mismo script exige `android:allowBackup="false"` y que ningún componente (actividad, servicio, receptor,
@@ -862,8 +863,9 @@ cubren las pruebas JVM de `FilterRunner`.
     La retención acaba en la primera repuntuación con todos los hechos conocidos. `reconcile()` termina con `rescore()` (salvo las apps que acaba de analizar) y anota
     `lastFullReconcileMs`.
   - **Avisos**: tras cada escritura, `AppAlertSink.onResult(anterior, actual, confianza)`; hay confianza solo con fila
-    de confianza y la misma firma conocida. Un sumidero que lanza se registra y la cola sigue (hasta la tarea 12 es
-    un sumidero vacío).
+    de confianza y la misma firma conocida. Tras cada borrado (`delete`, en trozos de 900), `onRemoved(nombre)` por
+    cada nombre. Un sumidero que lanza se registra y la cola sigue. El sumidero es `AppGraph.appAlerts` (ver
+    «Avisos de apps (tarea 12)»).
   - **Eventos de paquete**: `AppGraph.packageEvents` (búfer de 64, se descarta el más viejo; `emitPackageEvent` usa
     `tryEmit` y nunca suspende). `collectPackageEvents` convierte cada evento en `scanPackages(listOf(nombre))`
     (una app desinstalada se borra porque ya no tiene hechos) y contiene sus excepciones. Un evento perdido lo
@@ -977,6 +979,68 @@ cubren las pruebas JVM de `FilterRunner`.
     servicio tiene además su propio colector, que solo vacía la caché de etiquetas de `EventPump`
     (`forgetLabels()`, en el mismo hilo que el bombeo): una app instalada, actualizada o quitada puede cambiar la
     etiqueta de un UID.
+- **Avisos de apps (tarea 12)** (`AlertPolicy`, `AppAlerts`, `AppIntents`): canal `app_alerts` («Avisos de apps»,
+  importancia alta, `lockscreenVisibility = VISIBILITY_PRIVATE`), creado en `startListsMaintenance` (contenido) y, si
+  aún no existe en el proceso, antes del primer aviso (un trabajo en segundo plano puede avisar sin que se haya
+  abierto la app tras actualizarla). Una notificación por app: etiqueta = paquete, id `0x200000` (`ID_BASE`, por
+  encima de los avisos del filtro, ≤ `0x111000`; sin hash del paquete).
+  - **Cuándo (solo al cambiar)**. `AlertPolicy.standing`: veredicto `KNOWN_MALWARE` ⇒ malware conocido (sin mirar la
+    confianza: la confianza oculta puntuaciones, nunca una muestra conocida); `HIGH` y sin confianza ⇒ riesgo alto;
+    lo demás (MEDIUM, LOW, NOT_RATED, UNSCANNED, rastreadores) nunca avisa. Solo deciden el veredicto y la confianza.
+    `AlertPolicy.decide` devuelve ese aviso solo si: malware conocido y la fila anterior no lo era, o aparece un
+    `sha256` con `known` que la anterior no tenía (un conjunto que solo encoge no avisa); riesgo alto y la anterior
+    no era `HIGH`, o las dos firmas son conocidas y distintas (una app reempaquetada avisa otra vez). Cualquier otra
+    escritura (veredicto igual, bajada retenida, una nueva coincidencia de hashes que solo mueve `hashesListAtUnix`)
+    no avisa ni toca el `NotificationManager`: 300 filas sin cambios son 300 llamadas puras. Un aviso descartado por
+    el usuario no se vuelve a publicar mientras la fila siga igual.
+  - **Retirada**. Si la fila anterior era `KNOWN_MALWARE` o `HIGH` y la actual ya no merece aviso (baja de nivel,
+    pasa a confiable, falla el análisis) se cancela. `onRemoved` (app desinstalada) cancela también: un botón de
+    acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la primera se canceló entre
+    medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa.
+  - **Agrupación y sonido**. El malware conocido no se agrupa ni se silencia nunca: cada uno suena. El riesgo alto va
+    en el grupo `app_alerts_high`; dentro de un lote (`AppAlerts.batch`, una ejecución de `AppScanWorker` en
+    cualquier modo, porque `RECONCILE` al reactivar el módulo puede encontrar varios) solo suena el primero y los
+    demás se muestran a la vez, en silencio (`GROUP_ALERT_SUMMARY`). Los eventos de paquete van fuera de lote:
+    cada uno suena, también con el primer análisis en pausa. El lote es un contador y una marca atómicos; la marca
+    se reinicia al pasar de 0 a 1 y el contador baja en `finally` (excepción o cancelación incluidas). Desde dos
+    avisos de riesgo alto activos hay un resumen (id `0x200001`, sin etiqueta): solo el número
+    («%d apps con riesgo alto»), `GROUP_ALERT_CHILDREN` y `setOnlyAlertOnce` (nunca suena), sin acciones, sin nombre
+    de app; abre la app. Tras cada aviso y cada cancelación se cuentan los hijos activos
+    (`activeNotifications`, id `ID_BASE` y grupo `app_alerts_high`); el paquete recién publicado o cancelado se
+    cuenta por lo que se acaba de hacer, no por la lista (que puede no reflejarlo aún). Menos de dos ⇒ se cancela.
+    Si la lista no se puede leer, se registra y no cambia nada. Coste aceptado: en una ejecución con varios riesgos
+    altos solo suena uno.
+  - **Textos**. Malware conocido: «Malware conocido: <app>» y la frase fija «Uno de sus archivos coincide con una
+    muestra de la lista de malware conocido (fuentes: ESET y Cisco Talos)», sin nada más (nunca familia, archivo ni
+    hash). Riesgo alto: «Riesgo alto: <app>» y los textos de los dos primeros motivos guardados que sigan existiendo,
+    uno por línea (sin ninguno, «Riesgo alto»); nunca la palabra «malware». La etiqueta la elige el autor de la app:
+    sin caracteres de control ni de formato (también los de dirección bidi), en una línea, como mucho 40 caracteres
+    (con «…») y, si queda vacía, el nombre del paquete (`AlertPolicy.label`).
+  - **Pantalla de bloqueo** (CRY-009). Todo aviso, también el resumen, es `VISIBILITY_PRIVATE` con una versión
+    pública «EgtKorin» / «Aviso de EgtKorin sobre una app», sin etiqueta, paquete, motivo ni acciones.
+  - **Acciones**. «Ver detalles» (también al tocar el aviso) en los dos tipos; «Desinstalar» solo en malware
+    conocido. Las dos piden el móvil desbloqueado (`setAuthenticationRequired`, Android 12+); `setAutoCancel`.
+  - **Intents** (`AppIntents`). Los dos `PendingIntent` van a `MainActivity` (explícito), con la acción
+    `io.github.egt17baa.egtkorin.apps.DETAILS` o `.UNINSTALL`, `data = package:<paquete>` (los hace distintos por
+    paquete, `Intent.filterEquals`) y el extra `io.github.egt17baa.egtkorin.apps.PACKAGE` (el contrato con la tarea
+    13); `NEW_TASK | CLEAR_TOP | SINGLE_TOP` (la actividad abierta recibe `onNewIntent`, sin segunda copia), código 0,
+    `FLAG_IMMUTABLE | FLAG_UPDATE_CURRENT`. `MainActivity` está exportada, así que cualquier app puede enviarle esas
+    acciones: `AppIntents.requestOf` solo acepta una de las dos acciones con un nombre de paquete válido
+    (`isPackageName`, ≤ 255) en el extra y `data` exactamente `package:<ese nombre>`, y nunca una relanzada desde
+    recientes (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`: reabrir desde recientes no vuelve a lanzar el diálogo).
+    `MainActivity` trata su intent en `onCreate` (solo sin estado guardado) y en `onNewIntent`, y no navega: pasa la
+    petición a `AlertRequestHandler`. «Ver detalles» ⇒ `AppGraph.appDetailRequests.request(paquete)` (la tarea 13
+    lo recoge, navega a la ficha y llama a `consume`). «Desinstalar» ⇒ lee la fila y los administradores activos en
+    E/S (una lectura que falla cuenta como desconocida) y `UninstallFlow.decide`: sin fila o con un veredicto que no
+    es `KNOWN_MALWARE` ⇒ solo la ficha (una petición falsificada no abre el diálogo: solo una ficha); administradora
+    activa ⇒ solo la ficha (que lo explica, tarea 13); si no (también con la lista de administradores desconocida, que
+    Android rechaza por sí mismo) ⇒ el diálogo del sistema (`ACTION_DELETE`, `package:<paquete>`) y después la ficha.
+    Si el diálogo no arranca (`ActivityNotFoundException`, `SecurityException`) se registra y la ficha se muestra
+    igual. Nada se desinstala sin el diálogo del sistema.
+  - **Permiso de notificaciones** (Android 13+). Esta tarea no lo pide (no tiene pantalla; lo pedirá la tarjeta del
+    Antivirus, tarea 13). Sin él Android descarta el aviso en silencio y un `SecurityException` se contiene.
+    `AppAlerts.canPost()` dice si un aviso se vería ahora. Coste aceptado: un aviso que no se pudo mostrar no se
+    publica después.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin instalador,
   `com.google.android.packageinstaller` (APK abierto a mano), navegadores, gestores de archivos y `adb` ⇒ desconocido.

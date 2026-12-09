@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.service.notification.StatusBarNotification
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.data.ScannedFile
+import io.github.egt17baa.egtkorin.filter.FilterNotifications
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** Task 12: the app alerts on the real notification objects (Robolectric, API 35, English texts). */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@Suppress("LargeClass") // One test per rule of rulings C, D and F, with their doubles.
+class AppAlertsTest {
+    private val context: Context = RuntimeEnvironment.getApplication()
+    private val manager = context.getSystemService(NotificationManager::class.java)
+    private val real = AppAlerts.managerPort(context)
+
+    /** Every notification call the alerts make, in order ("notify tag id", "cancel tag id", "active"). */
+    private val calls = mutableListOf<String>()
+    private var failure: RuntimeException? = null
+    private val port =
+        object : AlertPort {
+            override fun notify(
+                tag: String?,
+                id: Int,
+                notification: Notification,
+            ) {
+                calls += "notify $tag $id"
+                failure?.let { throw it }
+                real.notify(tag, id, notification)
+            }
+
+            override fun cancel(
+                tag: String?,
+                id: Int,
+            ) {
+                calls += "cancel $tag $id"
+                failure?.let { throw it }
+                real.cancel(tag, id)
+            }
+
+            override fun active(): List<StatusBarNotification> {
+                calls += "active"
+                failure?.let { throw it }
+                return real.active()
+            }
+        }
+    private val alerts = AppAlerts(context, port)
+
+    @Before
+    fun channel() = alerts.createChannel()
+
+    private fun file(
+        name: String,
+        known: Boolean,
+    ) = ScannedFile(name, name.padEnd(64, '0').take(64), known, null)
+
+    private fun row(
+        name: String,
+        verdict: AppVerdict,
+        label: String = "Label $name",
+        reasons: List<String> = listOf("SMS", "OVERLAY", "CONTACTS"),
+        known: Boolean = verdict == AppVerdict.KNOWN_MALWARE,
+    ) = AppScanResultEntity(
+        packageName = name,
+        label = label,
+        versionName = "1",
+        versionCode = 1,
+        lastUpdateTime = 1,
+        pathsKey = "/data/app/$name/base.apk",
+        files = listOf(file("a", known)),
+        system = false,
+        fullAnalysis = true,
+        status = ScanStatus.COMPLETE,
+        failure = null,
+        verdict = verdict,
+        reasons = reasons,
+        trackers = emptyList(),
+        trackerIssues = emptyList(),
+        signingDigest = "sig-1",
+        hashesListAtUnix = 100,
+        scannedAtMs = 1,
+    )
+
+    private fun malware(name: String) = row(name, AppVerdict.KNOWN_MALWARE)
+
+    private fun high(name: String) = row(name, AppVerdict.HIGH)
+
+    private fun postMalware(name: String) = alerts.onResult(null, malware(name), false)
+
+    private fun postHigh(name: String) = alerts.onResult(null, high(name), false)
+
+    private fun alertOf(name: String): Notification? = shadowOf(manager).getNotification(name, AppAlerts.ID_BASE)
+
+    private fun titleOf(name: String): String =
+        alertOf(name)!!
+            .extras
+            .getCharSequence(Notification.EXTRA_TITLE)
+            .toString()
+
+    private fun summary(): Notification? = shadowOf(manager).getNotification(null, AppAlerts.SUMMARY_ID)
+
+    private fun Notification.texts(): String =
+        listOfNotNull(
+            extras.getCharSequence(Notification.EXTRA_TITLE),
+            extras.getCharSequence(Notification.EXTRA_TEXT),
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
+            extras.getCharSequence(Notification.EXTRA_SUB_TEXT),
+            tickerText,
+        ).joinToString("\n")
+
+    private fun Notification.actionTitles(): List<String> = actions.orEmpty().map { it.title.toString() }
+
+    private fun Notification.isSummary(): Boolean = flags and Notification.FLAG_GROUP_SUMMARY != 0
+
+    // ---- ids, channel, permission ----
+
+    @Test
+    fun alert_id_avoids_filter_range_and_tag_is_package() {
+        // The filter's danger ids: a random start below DANGER_ID_BASE + 2^16, then at most 2^20 more.
+        val filterMax = FilterNotifications.DANGER_ID_BASE + (1 shl 16) + (1 shl 20)
+        assertEquals(0x200000, AppAlerts.ID_BASE)
+        assertTrue(AppAlerts.ID_BASE > filterMax)
+        assertEquals(AppAlerts.ID_BASE + 1, AppAlerts.SUMMARY_ID)
+
+        postMalware("com.a")
+
+        assertEquals(listOf("notify com.a ${AppAlerts.ID_BASE}"), calls.filter { it.startsWith("notify") })
+        assertNotNull(alertOf("com.a"))
+        assertEquals("app_alerts", alertOf("com.a")!!.channelId)
+    }
+
+    @Test
+    fun channel_is_high_and_private_on_the_lock_screen() {
+        val channel = manager.getNotificationChannel(AppAlerts.CHANNEL)
+
+        assertEquals("app_alerts", AppAlerts.CHANNEL)
+        assertEquals("App alerts", channel.name.toString())
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
+        assertEquals(Notification.VISIBILITY_PRIVATE, channel.lockscreenVisibility)
+    }
+
+    @Test
+    fun post_creates_the_channel_if_missing() {
+        manager.deleteNotificationChannel(AppAlerts.CHANNEL)
+        val fresh = AppAlerts(context, port)
+
+        fresh.onResult(null, malware("com.a"), false)
+
+        assertNotNull(manager.getNotificationChannel(AppAlerts.CHANNEL))
+        assertNotNull(alertOf("com.a"))
+    }
+
+    @Test
+    fun missing_notification_permission_is_contained() =
+        runTest {
+            failure = SecurityException("POST_NOTIFICATIONS not granted")
+
+            alerts.batch {
+                postMalware("com.a")
+                postHigh("com.b")
+                alerts.onResult(high("com.b"), row("com.b", AppVerdict.LOW), false)
+                alerts.cancel("com.a")
+                alerts.onRemoved("com.b")
+            }
+
+            assertTrue(calls.isNotEmpty())
+            assertNull(alertOf("com.a"))
+            shadowOf(manager).setNotificationsEnabled(false)
+            assertFalse(alerts.canPost())
+            shadowOf(manager).setNotificationsEnabled(true)
+            assertTrue(alerts.canPost())
+        }
+
+    // ---- alert on a change only (ruling D) ----
+
+    @Test
+    fun unchanged_write_makes_no_notification_call() {
+        val rewrites =
+            listOf(
+                malware("com.a") to malware("com.a").copy(scannedAtMs = 9),
+                high("com.b") to high("com.b").copy(hashesListAtUnix = 200),
+                row("com.c", AppVerdict.LOW) to row("com.c", AppVerdict.LOW),
+                null to row("com.d", AppVerdict.MEDIUM),
+                row("com.e", AppVerdict.MEDIUM) to row("com.e", AppVerdict.UNSCANNED),
+            )
+        for ((previous, current) in rewrites) {
+            alerts.onResult(previous, current, false)
+        }
+        // A trusted app that was never high: nothing either.
+        alerts.onResult(row("com.f", AppVerdict.MEDIUM), high("com.f"), true)
+
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun alert_is_cancelled_when_the_verdict_leaves() {
+        postHigh("com.a")
+        alerts.onResult(high("com.a"), row("com.a", AppVerdict.MEDIUM), false)
+        assertNull(alertOf("com.a"))
+
+        postHigh("com.b")
+        alerts.onResult(high("com.b"), high("com.b"), true)
+        assertNull(alertOf("com.b"))
+
+        postMalware("com.c")
+        alerts.onResult(malware("com.c"), row("com.c", AppVerdict.UNSCANNED), false)
+        assertNull(alertOf("com.c"))
+    }
+
+    @Test
+    fun removed_package_cancels_its_alert() {
+        postMalware("com.a")
+        postHigh("com.b")
+
+        alerts.onRemoved("com.a")
+        alerts.onRemoved("com.b")
+
+        assertNull(alertOf("com.a"))
+        assertNull(alertOf("com.b"))
+    }
+
+    @Test
+    fun dismissed_alert_is_not_reposted() {
+        postHigh("com.a")
+        manager.cancel("com.a", AppAlerts.ID_BASE) // the user swipes it away
+        calls.clear()
+
+        alerts.onResult(high("com.a"), high("com.a").copy(scannedAtMs = 5), false)
+
+        assertNull(alertOf("com.a"))
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    // ---- grouping and sound (ruling C) ----
+
+    @Test
+    fun malware_alert_is_never_grouped_or_muted() =
+        runTest {
+            alerts.batch {
+                postHigh("com.h")
+                postMalware("com.a")
+                postMalware("com.b")
+            }
+
+            for (name in listOf("com.a", "com.b")) {
+                val n = alertOf(name)!!
+                assertNull(n.group)
+                assertEquals(Notification.GROUP_ALERT_ALL, n.groupAlertBehavior)
+            }
+        }
+
+    @Test
+    fun first_high_in_a_batch_sounds_and_later_ones_are_muted() =
+        runTest {
+            alerts.batch {
+                postHigh("com.a")
+                postHigh("com.b")
+                postHigh("com.c")
+            }
+
+            val (a, b, c) = listOf("com.a", "com.b", "com.c").map { alertOf(it)!! }
+            listOf(a, b, c).forEach { assertEquals(AppAlerts.GROUP_HIGH, it.group) }
+            assertEquals(Notification.GROUP_ALERT_ALL, a.groupAlertBehavior)
+            assertEquals(Notification.GROUP_ALERT_SUMMARY, b.groupAlertBehavior)
+            assertEquals(Notification.GROUP_ALERT_SUMMARY, c.groupAlertBehavior)
+        }
+
+    @Test
+    fun high_outside_a_batch_always_sounds() {
+        postHigh("com.a")
+        postHigh("com.b")
+
+        assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.a")!!.groupAlertBehavior)
+        assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.b")!!.groupAlertBehavior)
+    }
+
+    @Test
+    fun new_batch_sounds_again() =
+        runTest {
+            alerts.batch {
+                postHigh("com.a")
+                // A nested batch is the same run.
+                alerts.batch { postHigh("com.b") }
+            }
+            alerts.batch { postHigh("com.c") }
+
+            assertEquals(Notification.GROUP_ALERT_SUMMARY, alertOf("com.b")!!.groupAlertBehavior)
+            assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.c")!!.groupAlertBehavior)
+        }
+
+    @Test
+    fun batch_ends_when_the_block_throws_or_is_cancelled() =
+        runTest {
+            val thrown =
+                runCatching {
+                    alerts.batch {
+                        postHigh("com.a")
+                        error("scan failed")
+                    }
+                }
+            assertTrue(thrown.isFailure)
+            postHigh("com.b")
+            assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.b")!!.groupAlertBehavior)
+
+            val job =
+                launch {
+                    alerts.batch {
+                        postHigh("com.c")
+                        awaitCancellation()
+                    }
+                }
+            runCurrent()
+            job.cancel()
+            job.join()
+            postHigh("com.d")
+            assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.d")!!.groupAlertBehavior)
+        }
+
+    // ---- the summary ----
+
+    @Test
+    fun summary_appears_at_two_and_goes_below_two() {
+        postHigh("com.a")
+        assertNull(summary())
+        postMalware("com.m") // never counts
+        assertNull(summary())
+
+        postHigh("com.b")
+        assertEquals("2 apps with high risk", summary()!!.texts())
+
+        postHigh("com.c")
+        assertEquals("3 apps with high risk", summary()!!.texts())
+
+        alerts.cancel("com.a")
+        assertEquals("2 apps with high risk", summary()!!.texts())
+        alerts.onRemoved("com.b")
+        assertNull(summary())
+    }
+
+    @Test
+    fun summary_never_sounds_and_names_no_app() {
+        postHigh("com.a")
+        postHigh("com.b")
+
+        val s = summary()!!
+        assertTrue(s.isSummary())
+        assertEquals(AppAlerts.GROUP_HIGH, s.group)
+        assertEquals(Notification.GROUP_ALERT_CHILDREN, s.groupAlertBehavior)
+        assertTrue(s.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertTrue(s.actions.isNullOrEmpty())
+        assertEquals(Notification.VISIBILITY_PRIVATE, s.visibility)
+        val shown = s.texts() + "\n" + s.publicVersion!!.texts()
+        listOf("com.a", "com.b", "Label").forEach { assertFalse(it, shown.contains(it)) }
+        assertNotNull(s.contentIntent)
+    }
+
+    // ---- texts and actions (rulings E6 and F) ----
+
+    @Test
+    fun uninstall_action_only_on_known_malware() {
+        postMalware("com.a")
+        postHigh("com.b")
+
+        val m = alertOf("com.a")!!
+        val h = alertOf("com.b")!!
+        assertEquals(listOf("Uninstall", "View details"), m.actionTitles())
+        assertEquals(listOf("View details"), h.actionTitles())
+        (m.actions.toList() + h.actions.toList()).forEach { assertTrue(it.isAuthenticationRequired) }
+        assertTrue(m.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        assertTrue(h.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        assertNotNull(m.contentIntent)
+        assertNotNull(h.contentIntent)
+    }
+
+    @Test
+    fun malware_body_is_the_fixed_sentence() {
+        postMalware("com.a")
+
+        val n = alertOf("com.a")!!
+        assertEquals("Known malware: Label com.a", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        val sentence = "One of its files matches a sample in the known-malware list (sources: ESET and Cisco Talos)"
+        assertEquals(sentence, n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(sentence, n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    @Test
+    fun high_body_is_the_first_two_reasons_and_never_says_malware() {
+        val reasons = listOf("SMS", "GONE", "OVERLAY", "CONTACTS")
+        alerts.onResult(null, row("com.a", AppVerdict.HIGH, reasons = reasons), false)
+        alerts.onResult(null, row("com.b", AppVerdict.HIGH, reasons = emptyList()), false)
+
+        val a = alertOf("com.a")!!
+        assertEquals("High risk: Label com.a", a.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        val body = "Can read, receive or send SMS messages\nCan appear on top of other apps"
+        assertEquals(body, a.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+        assertEquals("High risk", alertOf("com.b")!!.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+        for (n in listOf(a, alertOf("com.b")!!)) {
+            assertFalse(n.texts().contains("malware", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun every_reason_has_its_alert_text() {
+        for (reason in RiskReason.entries) {
+            val id = reasonText(reason)
+            assertNotNull("$reason", id)
+            assertEquals("apps_reason_${reason.name.lowercase()}", context.resources.getResourceEntryName(id!!))
+        }
+    }
+
+    @Test
+    fun label_is_one_clean_line() {
+        alerts.onResult(null, row("com.a", AppVerdict.HIGH, label = "Evil‮\nBank⁦"), false)
+        alerts.onResult(null, row("com.b", AppVerdict.KNOWN_MALWARE, label = " ‏ "), false)
+        alerts.onResult(null, row("com.c", AppVerdict.HIGH, label = "z".repeat(80)), false)
+
+        assertEquals("High risk: Evil Bank", titleOf("com.a"))
+        assertEquals("Known malware: com.b", titleOf("com.b"))
+        val long = titleOf("com.c")
+        assertEquals("High risk: " + "z".repeat(39) + "…", long)
+    }
+
+    @Test
+    fun public_version_hides_label_package_reasons_and_actions() {
+        postMalware("com.a")
+        postHigh("com.b")
+        postHigh("com.c")
+
+        for (n in listOf(alertOf("com.a")!!, alertOf("com.b")!!, summary()!!)) {
+            assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
+            val public = n.publicVersion!!
+            assertEquals("EgtKorin", public.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            val text = public.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            assertEquals("EgtKorin alert about an app", text)
+            assertTrue(public.actions.isNullOrEmpty())
+            val shown = public.texts()
+            listOf("Label", "com.", "SMS", "top of other apps", "malware", "High risk").forEach {
+                assertFalse("$it in $shown", shown.contains(it, ignoreCase = true))
+            }
+        }
+    }
+}

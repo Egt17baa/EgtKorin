@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.service.notification.StatusBarNotification
+import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.filter.safeLog
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+/** The notification calls of [AppAlerts], a seam for the tests; the real one is [AppAlerts.managerPort]. */
+internal interface AlertPort {
+    fun notify(
+        tag: String?,
+        id: Int,
+        notification: Notification,
+    )
+
+    fun cancel(
+        tag: String?,
+        id: Int,
+    )
+
+    fun active(): List<StatusBarNotification>
+}
+
+/**
+ * The app alerts (spec Plan 5a §2.3 and §7 «Notificaciones», Task 12): channel «Avisos de apps» ([CHANNEL],
+ * high importance), one notification per app (tag = package, id [ID_BASE]), posted only when [AlertPolicy.decide]
+ * says what the app merits changed, and cancelled when it no longer merits one or the app is gone.
+ *
+ * - Known malware: never grouped, never muted, actions «Desinstalar» and «Ver detalles».
+ * - High risk: group [GROUP_HIGH]; inside one [batch] (one background run) only the first one sounds; from two
+ *   active ones a silent count-only summary ([SUMMARY_ID]) is shown. Action «Ver detalles».
+ * - Lock screen (CRY-009): private, with a public version that says only «EgtKorin» and [R.string.apps_alert_public].
+ * - Without POST_NOTIFICATIONS (Android 13+) Android drops the notification; it is not posted later. Every call is
+ *   contained: a failure is logged and the scan goes on.
+ */
+@Suppress("TooManyFunctions") // Small builders, one per notification part.
+class AppAlerts internal constructor(
+    context: Context,
+    private val port: AlertPort,
+) : AppAlertSink {
+    constructor(context: Context) : this(context, managerPort(context))
+
+    private val ctx = context.applicationContext
+    private val depth = AtomicInteger(0)
+    private val highSounded = AtomicBoolean(false)
+    private val channelReady = AtomicBoolean(false)
+
+    /** Creates (or renames) the channel; Android keeps the user's own changes to it. */
+    fun createChannel() {
+        val name = ctx.getString(R.string.apps_alert_channel)
+        val channel = NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_HIGH)
+        channel.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        ctx.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        channelReady.set(true)
+    }
+
+    /** Whether an alert would be shown now: notifications allowed and the channel not turned off (Task 13's hint). */
+    @Suppress("TooGenericExceptionCaught") // A notification state that cannot be read is "cannot post".
+    fun canPost(): Boolean =
+        try {
+            val manager = ctx.getSystemService(NotificationManager::class.java)
+            manager != null &&
+                manager.areNotificationsEnabled() &&
+                manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        } catch (e: RuntimeException) {
+            safeLog("app alert: notification state unreadable", e)
+            false
+        }
+
+    /**
+     * Runs [block] as one background run: inside it only the first high-risk alert sounds. Nested runs count as one;
+     * the run ends when the outermost [block] returns, throws or is cancelled.
+     */
+    suspend fun <T> batch(block: suspend () -> T): T {
+        if (depth.getAndIncrement() == 0) highSounded.set(false)
+        try {
+            return block()
+        } finally {
+            depth.decrementAndGet()
+        }
+    }
+
+    /** Cancels [packageName]'s alert (and the summary when fewer than two high-risk alerts are left). */
+    fun cancel(packageName: String) {
+        contained("cancel") {
+            port.cancel(packageName, ID_BASE)
+            updateSummary(packageName, nowHigh = false)
+        }
+    }
+
+    override fun onResult(
+        previous: AppScanResultEntity?,
+        current: AppScanResultEntity,
+        trusted: Boolean,
+    ) {
+        contained("post") {
+            val kind = AlertPolicy.decide(previous, current, trusted)
+            if (kind != null) {
+                post(current, kind)
+            } else if (previous?.verdict.alerts() && AlertPolicy.standing(current, trusted) == null) {
+                cancel(current.packageName)
+            }
+            // Otherwise nothing changed: no notification call at all (a re-match of 300 rows is 300 pure calls).
+        }
+    }
+
+    override fun onRemoved(packageName: String) = cancel(packageName)
+
+    private fun StatusBarNotification.isHighRisk(): Boolean = notification.group == GROUP_HIGH
+
+    private fun AppVerdict?.alerts(): Boolean = this == AppVerdict.KNOWN_MALWARE || this == AppVerdict.HIGH
+
+    private fun post(
+        row: AppScanResultEntity,
+        kind: AlertKind,
+    ) {
+        if (!channelReady.get()) contained("channel") { createChannel() }
+        val name = row.packageName
+        val label = AlertPolicy.label(row.label, name)
+        val details = AppIntents.openDetails(ctx, name)
+        val builder = base(details).setAutoCancel(true)
+        when (kind) {
+            AlertKind.KNOWN_MALWARE -> {
+                builder
+                    .setContentTitle(ctx.getString(R.string.apps_alert_malware_title, label))
+                    .body(ctx.getString(R.string.apps_known_malware_match))
+                    .addAction(action(R.string.apps_alert_uninstall, AppIntents.uninstallFromAlert(ctx, name)))
+            }
+
+            AlertKind.HIGH_RISK -> {
+                builder
+                    .setContentTitle(ctx.getString(R.string.apps_alert_high_title, label))
+                    .body(highBody(row))
+                    .setGroup(GROUP_HIGH)
+                // Inside a run only the first one sounds; the others are shown at once, silent.
+                if (depth.get() > 0 && !highSounded.compareAndSet(false, true)) {
+                    builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+                }
+            }
+        }
+        builder.addAction(action(R.string.apps_alert_details, details))
+        port.notify(name, ID_BASE, builder.build())
+        updateSummary(name, nowHigh = kind == AlertKind.HIGH_RISK)
+    }
+
+    /** The first two stored reasons, one per line; with none, «Riesgo alto». Never the word «malware». */
+    private fun highBody(row: AppScanResultEntity): String =
+        AlertPolicy
+            .highReasons(row.reasons)
+            .mapNotNull(::reasonText)
+            .joinToString("\n") { ctx.getString(it) }
+            .ifEmpty { ctx.getString(R.string.apps_risk_high) }
+
+    /**
+     * Posts or updates the count-only summary from two active high-risk alerts, and cancels it below two. [changed]
+     * was just posted or cancelled: it is counted from [nowHigh], not from the list, which may not show it yet. A
+     * list that cannot be read changes nothing (the exception reaches [contained], which logs it).
+     */
+    private fun updateSummary(
+        changed: String,
+        nowHigh: Boolean,
+    ) {
+        // A list that cannot be read throws before the summary is touched; the caller logs it.
+        val others = port.active().count { it.id == ID_BASE && it.tag != changed && it.isHighRisk() }
+        val count = others + if (nowHigh) 1 else 0
+        if (count >= 2) port.notify(null, SUMMARY_ID, summary(count)) else port.cancel(null, SUMMARY_ID)
+    }
+
+    private fun summary(count: Int): Notification =
+        base(openApp())
+            .setContentTitle(ctx.getString(R.string.apps_alert_high_summary, count))
+            .setGroup(GROUP_HIGH)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .setOnlyAlertOnce(true)
+            .build()
+
+    /** What every alert has: channel, icon, tap, private on the lock screen with the generic public version. */
+    private fun base(tap: PendingIntent): Notification.Builder =
+        Notification
+            .Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(tap)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion())
+
+    /** The lock screen's version: the app name and a generic line; no label, package, reason or action. */
+    private fun publicVersion(): Notification =
+        Notification
+            .Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(ctx.getString(R.string.app_name))
+            .setContentText(ctx.getString(R.string.apps_alert_public))
+            .build()
+
+    private fun Notification.Builder.body(text: String): Notification.Builder =
+        setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+
+    /** Both actions need the phone unlocked on Android 12+ (CRY-009). */
+    private fun action(
+        title: Int,
+        intent: PendingIntent,
+    ): Notification.Action {
+        val icon = Icon.createWithResource(ctx, R.drawable.ic_notification)
+        val builder = Notification.Action.Builder(icon, ctx.getString(title), intent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAuthenticationRequired(true)
+        return builder.build()
+    }
+
+    /** The summary's tap: the app, with no action (Task 13 may open the app list). */
+    private fun openApp(): PendingIntent =
+        PendingIntent.getActivity(
+            ctx,
+            0,
+            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+    @Suppress("TooGenericExceptionCaught") // Contained: an alert must never stop the scan (SecurityException included).
+    private inline fun contained(
+        what: String,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+        } catch (e: Exception) {
+            safeLog("app alert: $what failed", e)
+        }
+    }
+
+    companion object {
+        const val CHANNEL = "app_alerts"
+
+        /** Above every id of the filter's alerts (at most 0x111000), so no hash of the package is needed. */
+        const val ID_BASE = 0x200000
+        const val SUMMARY_ID = ID_BASE + 1
+        const val GROUP_HIGH = "app_alerts_high"
+
+        /** The [AlertPort] over the system's [NotificationManager]. */
+        internal fun managerPort(context: Context): AlertPort {
+            val manager = context.applicationContext.getSystemService(NotificationManager::class.java)
+            return object : AlertPort {
+                override fun notify(
+                    tag: String?,
+                    id: Int,
+                    notification: Notification,
+                ) {
+                    manager?.notify(tag, id, notification)
+                }
+
+                override fun cancel(
+                    tag: String?,
+                    id: Int,
+                ) {
+                    manager?.cancel(tag, id)
+                }
+
+                override fun active(): List<StatusBarNotification> = manager?.activeNotifications.orEmpty().toList()
+            }
+        }
+    }
+}
+
+/** The text of [reason], `apps_reason_<name in lower case>`; null for a reason added without one (it is skipped). */
+internal fun reasonText(reason: RiskReason): Int? = REASON_TEXTS[reason]
+
+private val REASON_TEXTS: Map<RiskReason, Int> =
+    mapOf(
+        RiskReason.ACCESSIBILITY_ACTIVE to R.string.apps_reason_accessibility_active,
+        RiskReason.DEVICE_ADMIN_ACTIVE to R.string.apps_reason_device_admin_active,
+        RiskReason.NOTIFICATION_ACCESS_ACTIVE to R.string.apps_reason_notification_access_active,
+        RiskReason.OVERLAY to R.string.apps_reason_overlay,
+        RiskReason.SMS to R.string.apps_reason_sms,
+        RiskReason.INSTALLS_APPS to R.string.apps_reason_installs_apps,
+        RiskReason.HIDDEN_FROM_LAUNCHER to R.string.apps_reason_hidden_from_launcher,
+        RiskReason.UNKNOWN_SOURCE to R.string.apps_reason_unknown_source,
+        RiskReason.CALLS to R.string.apps_reason_calls,
+        RiskReason.CONTACTS to R.string.apps_reason_contacts,
+        RiskReason.BACKGROUND_LOCATION to R.string.apps_reason_background_location,
+        RiskReason.CAMERA_OR_MIC to R.string.apps_reason_camera_or_mic,
+        RiskReason.PHONE_STATE to R.string.apps_reason_phone_state,
+        RiskReason.SEES_ALL_APPS to R.string.apps_reason_sees_all_apps,
+        RiskReason.ACCESSIBILITY_DECLARED to R.string.apps_reason_accessibility_declared,
+        RiskReason.DEVICE_ADMIN_DECLARED to R.string.apps_reason_device_admin_declared,
+        RiskReason.NOTIFICATION_ACCESS_DECLARED to R.string.apps_reason_notification_access_declared,
+    )

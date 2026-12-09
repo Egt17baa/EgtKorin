@@ -283,6 +283,7 @@ class AppScannerTest {
             systemProperty = { null },
         )
     private val alerts = mutableListOf<Alert>()
+    private val removed = mutableListOf<String>()
     private var alertError: RuntimeException? = null
     private var now = 50 * DAY_MS
 
@@ -299,10 +300,22 @@ class AppScannerTest {
                 events += "hashesAt"
                 hashesAt
             },
-            alerts = { previous, current, isTrusted ->
-                alertError?.let { throw it }
-                alerts += Alert(previous, current, isTrusted)
-            },
+            alerts =
+                object : AppAlertSink {
+                    override fun onResult(
+                        previous: AppScanResultEntity?,
+                        current: AppScanResultEntity,
+                        trusted: Boolean,
+                    ) {
+                        alertError?.let { throw it }
+                        alerts += Alert(previous, current, trusted)
+                    }
+
+                    override fun onRemoved(packageName: String) {
+                        alertError?.let { throw it }
+                        removed += packageName
+                    }
+                },
             clock = { now },
             selfPackage = SELF,
             dispatcher = scope?.let { UnconfinedTestDispatcher(it.testScheduler) } ?: Dispatchers.IO,
@@ -881,6 +894,35 @@ class AppScannerTest {
 
             assertNotNull(results.rows["a"])
             assertNotNull(results.rows["b"])
+        }
+
+    @Test
+    fun deleted_row_tells_the_alert_sink() =
+        runTest {
+            // An uninstall found by a pass.
+            apps.install(appFacts("kept"))
+            store(row("kept"))
+            store(row("gone", verdict = AppVerdict.KNOWN_MALWARE))
+            val s = scanner(this)
+            s.reconcile()
+            assertEquals(listOf("gone"), removed)
+
+            // A `Removed` event.
+            store(row("later", verdict = AppVerdict.HIGH))
+            val flow = MutableSharedFlow<PackageEvent>(extraBufferCapacity = 4)
+            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }, s) }
+            runCurrent()
+            flow.emit(PackageEvent.Removed("later"))
+            flow.emit(PackageEvent.Changed("stop"))
+            collector.join()
+            assertEquals(listOf("gone", "later"), removed)
+            assertNull(results.rows["later"])
+
+            // A sink that throws is contained: every name is still deleted and the call returns.
+            repeat(3) { store(row("x$it")) }
+            alertError = IllegalStateException("notification refused")
+            assertEquals(0, s.reconcile())
+            assertEquals(setOf("kept"), results.rows.keys)
         }
 
     // ---- queue, cancellation and the module switch ----

@@ -34,6 +34,9 @@ fun interface AppAlertSink {
         current: AppScanResultEntity,
         trusted: Boolean,
     )
+
+    /** Told after [packageName]'s row was deleted (the app is gone). Called on the scanner's thread. */
+    fun onRemoved(packageName: String) {}
 }
 
 /**
@@ -790,9 +793,24 @@ class AppScanner(
         return null
     }
 
-    /** Deletes in statements of at most 900 names (SQLite's 999 bound variables before 3.32, API 26–29). */
+    /**
+     * Deletes in statements of at most 900 names (SQLite's 999 bound variables before 3.32, API 26–29), then tells the
+     * alert sink about each name of the statement; a failing sink is logged and the queue goes on.
+     */
+    @Suppress("TooGenericExceptionCaught") // As in write: the alert sink must never stop the queue.
     private suspend fun delete(names: List<String>) {
-        names.chunked(MAX_DELETE_NAMES).forEach { results.delete(it) }
+        names.chunked(MAX_DELETE_NAMES).forEach { chunk ->
+            results.delete(chunk)
+            chunk.forEach { name ->
+                try {
+                    alerts.onRemoved(name)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    safeLog("app scan: alert removal failed", e)
+                }
+            }
+        }
     }
 
     @Suppress("TooGenericExceptionCaught") // A cursor that cannot be written only makes the next reconcile sooner.

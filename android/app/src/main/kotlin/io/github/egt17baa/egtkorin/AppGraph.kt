@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import io.github.egt17baa.egtkorin.apps.AndroidInstalledApps
+import io.github.egt17baa.egtkorin.apps.AppAlerts
+import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.apps.AppScanner
 import io.github.egt17baa.egtkorin.apps.DataStoreScanCursorStore
@@ -148,7 +150,16 @@ class AppGraph(
     /** What Android says about the installed apps: one instance, for the app scan queue and its background runs. */
     val installedApps: InstalledApps by lazy { AndroidInstalledApps(appContext) }
 
-    /** The process's only app scan queue (Plan 5a). Alerts are a no-op until Task 12. */
+    /**
+     * The app alerts (Plan 5a task 12): told by [appScanner] after every write and delete; each background run of the
+     * scan is one [AppAlerts.batch].
+     */
+    val appAlerts: AppAlerts by lazy { AppAlerts(appContext) }
+
+    /** The app whose details an alert asked for (`MainActivity` sets it; the Apps tab, Task 13, navigates). */
+    val appDetailRequests = AppDetailRequests()
+
+    /** The process's only app scan queue (Plan 5a); its results reach [appAlerts]. */
     val appScanner: AppScanner by lazy {
         AppScanner(
             apps = installedApps,
@@ -159,7 +170,7 @@ class AppGraph(
             cursor = scanCursor,
             root = androidRootSignals(appContext),
             hashesListAt = { listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix },
-            alerts = { _, _, _ -> },
+            alerts = appAlerts,
             clock = System::currentTimeMillis,
             selfPackage = appContext.packageName,
         )
@@ -195,11 +206,13 @@ class AppGraph(
      * lists, purges the block log past its 7 days, and keeps the periodic update scheduled with the network
      * setting the user chose (the default, unmetered only, if the settings cannot be read). It also starts
      * handing [packageEvents] to the app scanner, and keeps the app scan work in step with
-     * `Settings.appScanEnabled` (the only caller of [AppScanScheduler.enable] and [AppScanScheduler.disable]).
+     * `Settings.appScanEnabled` (the only caller of [AppScanScheduler.enable] and [AppScanScheduler.disable]), and
+     * creates the «Avisos de apps» channel.
      */
     fun startListsMaintenance() {
         if (!started.compareAndSet(false, true)) return
         background.launch { listsUpdater.installBundled() }
+        background.launch { createAppAlertsChannel() }
         // The block log's 7 days hold even if the filter is never turned on again (CRY-010).
         background.launch { db.blockEvents().purgeExpired(System.currentTimeMillis()) }
         background.launch {
@@ -239,6 +252,16 @@ class AppGraph(
     suspend fun resumeAppScan(): Boolean {
         val start: suspend () -> Unit = { AppScanScheduler.startFull(appContext) }
         return clearPauseAndStart(scanCursor, start)
+    }
+
+    /** The «Avisos de apps» channel; a failure is logged (the first alert tries again). */
+    @Suppress("TooGenericExceptionCaught") // Contained: a channel that cannot be created must not stop the startup.
+    private fun createAppAlertsChannel() {
+        try {
+            appAlerts.createChannel()
+        } catch (e: Exception) {
+            safeLog("app alerts: channel not created", e)
+        }
     }
 
     /** A new list generation: match the stored app hashes again in the background (reconcile catches a missed one). */
