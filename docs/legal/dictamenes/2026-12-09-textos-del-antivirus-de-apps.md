@@ -345,3 +345,175 @@ Este dictamen es una opinión profesional para el proyecto, con los límites que
 el asesoramiento firmado por un abogado colegiado. No se ha comprobado nada en un dispositivo ni en
 un emulador: el aspecto real de los avisos (longitud del título, recortes) queda para las pruebas
 manuales de `docs/android.md`. Las citas de normas de la UE no se han podido releer hoy (§3).
+
+## Anexo — textos definitivos (2026-12-09)
+
+- **Código revisado:** `244f97b` (HEAD de `claude/android-antimalware-app-mzchz4`). Los archivos se han
+  leído con `git show 244f97b:<ruta>`. No se ha ejecutado nada en un dispositivo ni se ha consultado
+  ninguna fuente externa: este anexo no la necesita, porque las citas del BOE ya se verificaron en el §3.
+- **Alcance:**
+  1. los textos definitivos de `values-es/strings.xml` y `values/strings.xml` frente a I1, I2 y
+     M1 a M6;
+  2. el texto del director que sustituye a M9 (`director-decisions-8.md`, «17c-C — Texts», C1);
+  3. la línea del paquete;
+  4. una declaración para los usuarios sobre el residuo de la regla del instalador (§1 del «17b
+     ruling»);
+  5. el canal de rectificación y la fe de erratas (`1b91f83`), y `docs/legal/fuentes-de-datos.md`.
+
+### A.1 Conclusión
+
+**Favorable.** Los textos de la app coinciden letra por letra con los recomendados, en los dos
+idiomas. El texto del director para M9 es mejor que el que propuse, porque el mío habría dicho
+algo falso con la regla nueva del instalador. La línea del paquete está donde se pidió y no pasa
+por el limpiador de etiquetas. El canal de rectificación y la fe de erratas están bien.
+
+No hay ningún hallazgo Crítico ni Importante. Hay **dos Menores** en `fuentes-de-datos.md` (A.6), que
+no afectan a la app, y una **observación** sin gravedad sobre la redacción interna del director
+(A.5).
+
+### A.2 Textos definitivos frente al dictamen
+
+En los dos archivos, cada texto está en la misma línea.
+
+| Hallazgo | Nombre (línea) | es (definitivo) | en (definitivo) | Resultado |
+|---|---|---|---|---|
+| I1 | `apps_alert_malware_title` (160) | Coincidencia con malware conocido: %1$s | Known-malware match: %1$s | Conforme |
+| I1 | `apps_count_known_malware` (182) | Coincidencias con malware conocido: %1$d | Known-malware matches: %1$d | Conforme |
+| I1 | `apps_verdict_known_malware` (202) | Coincide con malware conocido | Matches known malware | Conforme |
+| M1 | `apps_shield_threat` (190) | Atención: hay apps que coinciden con la lista de malware conocido | Attention: some apps match the known-malware list | Conforme |
+| M2 | `apps_known_malware_match` (161) | Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET y Cisco Talos) | One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos) | Conforme |
+| M3 | `apps_detail_risk_note` (230, nuevo) | El nivel de riesgo es una estimación de EgtKorin según los permisos, el estado y el origen de la app. No indica que la app haga un mal uso de ellos. | The risk level is EgtKorin's estimate from the app's permissions, settings and origin. It does not mean that the app misuses them. | Conforme |
+| M4 | `apps_reason_accessibility_declared` (151) | Incluye un servicio de accesibilidad (leer la pantalla y pulsar por ti); EgtKorin no lo ve activo ahora | Includes an accessibility service (reading the screen and tapping for you); EgtKorin does not see it switched on now | Conforme |
+| M4 | `apps_reason_device_admin_declared` (152) | Puede hacerse administradora del dispositivo; EgtKorin no la ve activa ahora | Can be made a device admin app; EgtKorin does not see it active now | Conforme |
+| M4 | `apps_reason_notification_access_declared` (153) | Incluye un acceso a tus notificaciones; EgtKorin no lo ve activo ahora | Includes access to your notifications; EgtKorin does not see it switched on now | Conforme |
+| M5 | `apps_reason_device_admin_active` (138) | Es administradora del dispositivo: según lo que declare, puede bloquear el móvil o borrar sus datos, y hay que retirarla antes de desinstalarla | Is a device admin app: depending on what it declares, it can lock the phone or erase its data, and its admin rights must be removed before it can be uninstalled | Conforme |
+| M6 | `apps_trusted_note` (237) | Confías en esta app: no recibirás avisos de riesgo sobre ella. Si coincide con malware conocido, EgtKorin lo seguirá indicando. | You trust this app: you will get no risk alerts about it. If it matches known malware, EgtKorin will still show it. | Conforme |
+
+**Uso del texto M3.** La nota solo aparece cuando el veredicto es un nivel
+(`AppDetailScreen.kt:107-110`: `gravity(...) in LEVELS`). No aparece con una coincidencia ni con
+«no se pudo analizar», que es lo que se pidió.
+
+**Resto del archivo.** Fuera de los nombres permitidos, ningún `apps_*` usa la palabra «malware»
+como calificación. Las demás apariciones de «malware» en `strings.xml` (l. 13, 53, 80 y 91) son del
+filtro DNS (Plan 4) y quedan fuera de este alcance.
+
+Todo lo anterior se ha comprobado leyendo los archivos.
+
+### A.3 El texto que sustituye a M9
+
+- **Texto:** `apps_reason_unknown_source` (l. 144):
+  - es: «EgtKorin no ha podido comprobar que la instalara una tienda que reconoce»;
+  - en: «EgtKorin could not confirm that a store it recognises installed it».
+- **Valoración: conforme, y mejor que mi texto.** Con la regla del instalador de 17c-B, una app que
+  F-Droid instaló de verdad puede salir como «origen desconocido» (por ejemplo, en API 26–29 o con
+  un cliente sin certificado fijado). Mi texto, «Se instaló fuera de las tiendas que EgtKorin
+  reconoce», habría afirmado un hecho falso sobre esa app. El del director solo dice lo que
+  EgtKorin no ha podido comprobar, y eso es cierto en todos los casos. No califica ni a la app, ni
+  a su desarrollador, ni a ninguna tienda.
+- **Cómo se estableció:** leído (`strings.xml:144`, y la regla de `director-decisions-8.md`, «17b
+  ruling», §1).
+
+### A.4 La línea del paquete
+
+- **Texto:** `apps_detail_package` (l. 232): «Paquete: %1$s» / «Package: %1$s». Es el texto que
+  recomendé en I2.
+- **En el aviso:** `AppAlerts.kt:142` y `:167-171` (`malwareBody`). Es la segunda línea del cuerpo
+  del aviso de coincidencia, justo después de `apps_known_malware_match`. Así se pidió.
+- **En la ficha:** `AppDetailScreen.kt:137-138`. Es una línea de `AboutCard` con `row.packageName`,
+  que llega «as the system gives it» y no pasa por `AlertPolicy.label`. Es lo correcto: el
+  identificador debe ser el del sistema, no un texto recortado.
+- **Valoración: conforme.** Con esto I2 queda resuelto en lo que pidió el dictamen. Las etiquetas
+  con caracteres de relleno invisibles o con letras parecidas pasan al Plan 5b (decisión del
+  director). Eso es seguridad y no cambia la valoración jurídica: el nombre del paquete ya
+  distingue la app analizada de la auténtica.
+- **Pendiente:** queda para la lista manual el aspecto en un dispositivo, es decir, el título más
+  largo y la línea visible al desplegar el aviso. **No comprobado aquí.**
+- **Cómo se estableció:** leído.
+
+### A.5 Declaración para los usuarios: límites del origen de las apps
+
+Este texto puede ir en `README.md` o en una página de ayuda enlazada desde él. Recoge el coste
+aceptado en el §1 del «17b ruling» y la descripción de `docs/android.md:1316-1331` sin prometer
+más de lo que se hace:
+
+> **Origen de las apps: qué comprueba EgtKorin y qué no.** Cuando puede, EgtKorin comprueba qué
+> tienda instaló cada app. Esa comprobación tiene límites:
+>
+> - **En Android 8, 9 y 10**, el sistema no guarda quién pidió de verdad la instalación. Por eso,
+>   una app instalada por otra app a la que ya diste permiso para instalar apps puede figurar como
+>   instalada por Google Play si Google Play está en el móvil. En esas versiones, el origen que
+>   muestra EgtKorin no es una garantía.
+> - **Algunas apps legítimas aparecen con el motivo «EgtKorin no ha podido comprobar que la
+>   instalara una tienda que reconoce».** Les pasa a las apps instaladas desde F-Droid en Android
+>   8 a 10, desde los clientes de F-Droid cuyo certificado EgtKorin no comprueba (como Neo Store,
+>   Droid-ify o F-Droid Basic), desde Amazon fuera de los dispositivos Fire, desde Google Play en
+>   un sistema donde Play no viene de fábrica, y desde una tienda que instale a través del diálogo
+>   de instalación del sistema. Ese motivo **no significa** que la app sea peligrosa ni que la
+>   tienda no sea de fiar. Solo significa que EgtKorin no ha podido confirmarlo.
+> - **El origen, por sí solo, no cambia el nivel de riesgo.** Solo cuenta junto con otras
+>   señales, como la accesibilidad activa. La coincidencia con malware conocido **no depende** del
+>   origen.
+
+**Observación, sin gravedad.** El §1 del «17b ruling» dice «Android 8 and 9 (API 26–29)», pero
+API 26–29 corresponde a Android 8, 8.1, 9 y 10. `docs/android.md:1320` dice «Android 8 a 10», que es
+lo correcto, y la declaración de arriba sigue ese documento. El texto del director es interno y
+no se publica, así que no hace falta corregirlo para esto. Se señala para que nadie copie la cifra
+equivocada.
+
+La declaración no hace ninguna promesa nueva. Afirma solo lo que dicen la regla y
+`docs/android.md`. La frase «Ese motivo no significa…» protege frente a la queja de una tienda o
+de un desarrollador.
+
+### A.6 Documentos legales cambiados después del dictamen
+
+**Canal de rectificación** (`docs/legal/fuentes-de-datos.md:461-473`; `README.md:8-9`): **conforme.**
+- Reproduce literalmente el texto de I3, indica el repositorio de *issues* y el mecanismo técnico
+  (`data/hashes-allow.txt`), y el `README.md` enlaza el apartado.
+- Lo que pide al reclamante (paquete, versión y SHA-256) aparece ahora en la ficha: el paquete
+  (A.4), la versión y el SHA-256 de cada archivo que coincide (`apps_detail_known_file`).
+- **No comprobado:** que el ancla `#4-riesgos-residuales-y-gestión-de-reclamaciones` resuelva en
+  GitHub. El encabezado de la l. 419 la genera, pero no se ha abierto en el navegador.
+
+**Fe de erratas** (`docs/legal/dictamenes/2026-12-08-firmas-de-rastreadores.md`, sección «Fe de
+erratas (2026-12-09)»): **conforme.**
+- Está fechada, dice quién la motiva y cita la literalidad del art. 37.1.c) y 37.2 LM y del art.
+  133.2 TRLPI tal como se verificó en el BOE (§3).
+- Mantiene «no verificadas» las citas de la UE y no reescribe el análisis.
+
+**Registro de ESET** (`fuentes-de-datos.md:590-592`): **conforme** en lo que cambió. Ya habla de
+«coincidencia» y de las «fuentes de la lista». Lo mismo vale para la condición (b) de `talos-iocs`
+(l. 802-804).
+
+**Menor A-M1. La introducción de la §6 aún dice «malware»** (`fuentes-de-datos.md:527-528`).
+- **Qué dice hoy:** «solo una coincidencia exacta con una base de malware se presenta como
+  «malware»».
+- **Por qué cambiarlo:** ya no describe lo que hace la app (I1), y contradice el registro de ESET de
+  la misma sección. Ningún tercero podría basar una reclamación en él, porque es un documento
+  interno de criterio. Pero un documento legal del proyecto no debe describir la conducta que el
+  dictamen retiró.
+- **Debe cambiarse.** Texto recomendado:
+  > Criterios adicionales, por el §4 del diseño (solo una coincidencia exacta de SHA-256 con una
+  > lista de malware conocido se muestra, y como «coincidencia con malware conocido», nunca como
+  > una afirmación de que la app es malware): …
+- **Cómo se estableció:** leído.
+
+**Menor A-M2. El registro de ESET describe una mitigación que la app no tiene**
+(`fuentes-de-datos.md:592-593`).
+- **Qué dice hoy:** la mitigación (b) dice «el usuario puede marcar el fichero o la app como
+  permitidos».
+- **Qué hace la app:** con una coincidencia no se ofrece «Confío en esta app» (`canTrust` exige
+  `rated`, `AppDetailViewModel.kt:97`), y una confianza ya guardada se ignora
+  (`docs/android.md:1269-1270`, y el diseño, §11 bis: «Malware conocido nunca respeta la
+  confianza»). En el Plan 5a tampoco existe ningún permiso por archivo.
+- **Por qué cambiarlo:** si llegara una reclamación, el proyecto alegaría una mitigación que no
+  existe. Eso debilita la defensa de diligencia.
+- **Texto recomendado para (b):**
+  > (b) el desarrollador afectado puede pedir la rectificación por el cauce del §4.7 («App marcada
+  > por error»); confirmado el error, el hash se añade a `data/hashes-allow.txt`;
+- **Cómo se estableció:** leído (código y documentos en `244f97b`).
+
+### A.7 Límites
+
+Este anexo completa el dictamen y tiene sus mismos límites. Es una opinión profesional para el
+proyecto y no sustituye el asesoramiento firmado por un abogado colegiado. No se ha comprobado
+nada en un dispositivo.
