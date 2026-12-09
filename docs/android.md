@@ -230,6 +230,13 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
   dígito (`v4`, `4.1.0`, `v4.1.0-beta`) y, si no, `unversioned`. `# v4` ya no se compara como 4.0.0: el commit puede
   ser cualquier versión posterior.
 - **Límite conocido:** la versión se toma del comentario; nada comprueba que el commit fijado sea esa etiqueta.
+- **Lo que ningún control de avisos cubre** (DEP-5a-03): (a) las copias sombreadas o empaquetadas dentro de otros
+  jars (`kotlin-compiler-embeddable`, lint, bundletool), que OSV atribuye a la coordenada original y no a la
+  librería que las lleva; (b) la distribución de Gradle (9.9.3; OSV no tiene nada para `org.gradle:gradle*`), los zips
+  del SDK y del NDK, el JDK de `setup-java` (Temurin 21, sin fijar a una versión exacta) y el toolchain de Rust (solo
+  `cargo deny check advisories` mira los crates, no el compilador). Consultar las raíces KMP no lo resuelve. Un
+  control para (a) sería OWASP Dependency-Check, que es una dependencia de compilación nueva y necesita la
+  aprobación del usuario.
 - Tres notas que nunca hacen fallar la ejecución: `cargo update --dry-run` en `core` y en `core/fuzz`
   (actualizaciones semver pendientes) y la versión de Rust fijada frente a la del canal estable.
 
@@ -257,8 +264,15 @@ como en el flujo); la versión es la exacta (para una acción, `X.Y.Z` o el text
 `unversioned` incluido); la excepción vale hasta el día de caducidad incluido. Caducidad corta (unos tres meses) y
 motivo concreto.
 
-Hoy solo hay tres excepciones: los avisos BAJOS de logback-core 1.3.16 (GHSA-qqpg-mvqg-649v, GHSA-p47f-322f-whfh y
-GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x que usa ktlint.
+Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
+
+- Los avisos BAJOS de logback-core 1.3.16 (GHSA-qqpg-mvqg-649v, GHSA-p47f-322f-whfh y GHSA-jhq6-gfmj-v8fx): no hay
+  corrección en la rama 1.3.x que usa ktlint (la última es la 1.3.16; las correcciones empiezan en 1.5.25). El riesgo
+  es bajo: es solo de compilación, dentro del proceso de ktlint, sin entrada serializada que no sea de confianza, y
+  no entra en la APK. No se probó forzar logback 1.5.x en la configuración de ktlint (hace falta Gradle).
+- GHSA-r937-wjx7-w2jp en `org.jetbrains.kotlin:kotlin-gradle-plugin` 2.2.10: de esa versión solo está fijado el
+  `.module`, perdió la resolución de conflictos frente a la 2.5.0 y no se ejecuta; el script la consulta igualmente
+  (ver arriba).
 
 **Revisiones pendientes (disparadores).**
 
@@ -860,6 +874,28 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   el correcto justo después de cada cambio. Lo que hay hoy es `FilterEndToEndTest` y la prueba de estrés, en verde
   en las tres imágenes.
 
+*Origen, avisos y memoria (cierre del Plan 5a; con un móvil real):*
+
+- **Origen de cada tienda de la tabla de «Tiendas conocidas»:** con cada una (Play, F-Droid y sus clientes, Amazon,
+  Samsung, Huawei y Xiaomi), instalar una app desde ella y abrir su ficha → el origen se lee como conocido (no sale
+  «EgtKorin no ha podido comprobar que la instalara una tienda que reconoce»). Anotar qué tiendas instalan mediante
+  el diálogo del instalador del sistema (las que lo hagan pueden salir como desconocidas en API 30+).
+- **Móvil actualizado de Android 10 a 11 o posterior:** con apps instaladas antes de la actualización → anotar si su
+  origen sale como desconocido hasta que se actualizan.
+- **CRY-017, intents implícitos del sistema** (`ACTION_DELETE` y los ajustes que lanza la ficha): con una segunda
+  app de prueba que declare el mismo filtro de intent, tocar «Desinstalar» y cada acceso a ajustes de la ficha →
+  anotar si el sistema muestra un selector o abre la app de prueba en vez de la pantalla del sistema.
+- **CRY-020, toque sobre «Confío en esta app»:** con una app de prueba (con superposición concedida) que envíe la
+  acción `DETAILS` con su propio paquete y pinte una superposición parcial sobre el veredicto → anotar si el toque
+  llega a «Confío» y si el toque trae `FLAG_WINDOW_IS_PARTIALLY_OBSCURED`.
+- **Aviso de coincidencia con malware conocido**, plegado y desplegado, en español e inglés y en una pantalla
+  estrecha → el título no se corta antes del nombre de la app y la línea «Paquete: …» se ve al desplegar.
+- **Ajustes de notificaciones de la VPN:** con la app abierta, tocar la entrada de ajustes de notificaciones de la
+  notificación del sistema de la VPN → se abre una sola actividad de ajustes.
+- **Móvil con poca memoria y una APK grande** (Rust I1 y M3): analizar una app con una APK muy grande, y otra con un
+  directorio central muy grande, en un móvil de poca RAM → la app termina con «No se pudo analizar» o «Análisis
+  incompleto» y no se cierra ni se pierde el veredicto por hash.
+
 ### Antivirus de apps (Plan 5a)
 
 - **Firmas de rastreadores**: `data/trackers.json` viaja en la APK como el asset `trackers.json`, copiado byte a byte
@@ -1163,10 +1199,12 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     `app_alerts_high`); el paquete recién publicado o cancelado se cuenta por lo que se acaba de hacer, no por la
     lista (que puede no reflejarlo aún). Menos de dos ⇒ se cancela. Si la lista no se puede leer, se registra y no
     cambia nada. Coste aceptado: en una ejecución con varios riesgos altos solo suena uno.
-  - **Textos**. Malware conocido: «Coincidencia con malware conocido: <app>» y la frase fija «Uno de sus archivos coincide con una
-    muestra de la lista de malware conocido (fuentes de la lista: ESET y Cisco Talos)» y, en una segunda línea, «Paquete: <nombre>» tal como lo da el sistema
-    (nunca por `AlertPolicy.label`), sin nada más (nunca familia, archivo ni hash). Riesgo alto: «Riesgo alto: <app>» y los textos de los dos primeros motivos guardados que sigan existiendo,
-    uno por línea (sin ninguno, «Riesgo alto»); nunca la palabra «malware». La etiqueta la elige el autor de la app:
+  - **Textos**. Coincidencia con malware conocido: título «Coincidencia con malware conocido: <app>» y la frase fija
+    «Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET y Cisco
+    Talos)» y, en una segunda línea, «Paquete: <nombre>» tal como lo da el sistema (nunca por `AlertPolicy.label`), sin
+    nada más (nunca familia, archivo ni hash). Riesgo alto: «Riesgo alto: <app>» y los textos de los dos primeros
+    motivos guardados que sigan existiendo, uno por línea (sin ninguno, «Riesgo alto»); nunca la palabra «malware».
+    La etiqueta la elige el autor de la app:
     sin caracteres de control ni de formato (también los de dirección bidi), en una línea, como mucho 40 caracteres
     (con «…») y, si queda vacía, el nombre del paquete (`AlertPolicy.label`).
   - **Pantalla de bloqueo** (CRY-009). Todo aviso, también el resumen, es `VISIBILITY_PRIVATE` con una versión
@@ -1247,8 +1285,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     que no indican qué datos se envían ni cambian el riesgo.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada, y desde CRY-016 un nombre solo cuenta si el instalador es app del sistema o está fijado, así que
-  un nombre falso o suplantado no gana nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin instalador,
-  `com.google.android.packageinstaller` (APK abierto a mano), navegadores, gestores de archivos y `adb` ⇒ desconocido.
+  un nombre falso o suplantado no gana nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin
+  instalador, `com.google.android.packageinstaller` (APK abierto a mano), navegadores, gestores de archivos y `adb` ⇒
+  desconocido.
 
   | Tienda | Paquete | Estado | Fuente |
   |---|---|---|---|
@@ -1270,8 +1309,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   |---|---|---|---|
   | `org.fdroid.fdroid` | `43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab` | <https://f-droid.org/en/docs/Release_Channels_and_Signing_Keys/>, «F-Droid client app for Android», «APK signing certificate fingerprint» (el certificado PEM publicado en la misma página da ese SHA-256) | 2026-12-09 |
 
-  `org.fdroid.basic` no se fija: esa página no lo nombra y `f-droid.org/packages/org.fdroid.basic` no publica huella.
-  Neo Store, Droid-ify, Amazon y las tiendas de fabricante tampoco: no hay huella en su sitio propio.
+  `org.fdroid.basic` no se fija: esa página no lo nombra. Para Neo Store, Droid-ify, Amazon y las tiendas de
+  fabricante **no se buscó ninguna huella en el Plan 5a**: no sabemos si la publican. Solo se comprobaron las tiendas
+  que figuran arriba con su URL y su fecha; buscar el resto con fuente primaria está en
+  `docs/superpowers/plans/2026-12-09-pendientes-plan-5a.md`.
 - **Lo que cierra la regla de origen y lo que no** (CRY-016):
   - Cerrado: un dropper que lleva el nombre de una tienda (en toda API para las tiendas que son apps del sistema; en
     API 30+ para F-Droid fijado); el `EXTRA_INSTALLER_PACKAGE_NAME` copiado a través del instalador del sistema y
@@ -1283,7 +1324,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Coste en falsos «desconocido»:** F-Droid y sus clientes en API 26–29 siempre; los clientes sin pin (Neo Store,
     Droid-ify, F-Droid Basic), Amazon fuera de los Fire y Play en una ROM donde no es app del sistema, siempre;
     cualquier tienda que instale mediante el diálogo del instalador del sistema en API 30+ (qué tiendas lo hacen **no se
-    sabe**: hace falta un dispositivo con cada una). El origen solo no cambia ningún veredicto; con accesibilidad
+    sabe**: hace falta un dispositivo con cada una). Tras pasar de Android 10 a 11 o posterior, puede que las apps
+    instaladas antes figuren como de origen desconocido hasta que se actualicen (**no comprobado**: hace falta un
+    móvil que se haya actualizado así). El origen solo no cambia ningún veredicto; con accesibilidad
     activa da MEDIO, y con accesibilidad y SMS o un administrador de dispositivo, ALTO. El analizador se equivoca hacia
     el aviso, a propósito.
 - **Puntuación de riesgo (`RiskScorer`)** (spec Plan 5a §5): función pura sobre `AppFacts`; no ve los rastreadores
