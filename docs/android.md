@@ -884,7 +884,10 @@ cubren las pruebas JVM de `FilterRunner`.
     aceptado: tras una subida con un motivo perdido, ese motivo ya no está guardado, y una bajada posterior desde el
     nivel nuevo no lo ve (guardarlo junto a su gemelo `*_DECLARED` mostraría dos textos contradictorios); el
     resultado es un nivel de menos hasta que la lectura se recupera. `reconcile()` termina con `rescore()` (salvo las
-    apps que acaba de analizar) y anota `lastFullReconcileMs`.
+    apps que acaba de analizar) y anota `lastFullReconcileMs`. Hay una sola cuenta de progreso por `reconcile()`: tras
+    la pasada se publica N de N (N = apps de la pasada) y la repuntuación final no publica progreso por fila, así que
+    la cuenta nunca retrocede; la cancelación se sigue comprobando antes de cada fila. `rescore(names)` llamado por sí
+    solo informa fila a fila, como siempre.
   - **Avisos**: tras cada escritura, `AppAlertSink.onResult(anterior, actual, confianza)`; hay confianza solo con fila
     de confianza y la misma firma conocida. Tras cada borrado (`delete`, en trozos de 900), `onRemoved(nombre)` por
     cada nombre. Un sumidero que lanza se registra y la cola sigue. El sumidero es `AppGraph.appAlerts` (ver

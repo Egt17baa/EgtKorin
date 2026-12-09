@@ -98,17 +98,20 @@ class AppScanner(
         }
 
     /** Every installed app; rows of apps no longer installed are deleted. [force] re-reads unchanged apps too. */
-    suspend fun scanAll(force: Boolean = false): Int = serial { current -> Batch(current, force).use { pass(it) } }
+    suspend fun scanAll(force: Boolean = false): Int = serial { Batch(it, force).use { batch -> pass(batch).written } }
 
     /**
      * Installed apps against Room: new or changed apps are scanned, uninstalled ones deleted, rows of an older hash
      * list re-matched, and then every other row re-scored from the facts ([rescore]). Records the time of the reconcile
-     * in the scan cursor.
+     * in the scan cursor. One progress count: the pass's N apps, then N of N while the closing re-score runs (it
+     * reports no row of its own, so the count never goes back); cancellation is still checked before every row.
      */
     override suspend fun reconcile(): Int =
         serial { current ->
             Batch(current, force = false).use { batch ->
-                val written = pass(batch) + rescoreRows(batch, results.all())
+                val pass = pass(batch)
+                progressState.value = ScanProgress(running = true, done = pass.apps, total = pass.apps, current = null)
+                val written = pass.written + rescoreRows(batch, results.all(), progress = false)
                 recordReconcile()
                 written
             }
@@ -252,8 +255,14 @@ class AppScanner(
 
     // ---- passes ----
 
+    /** A pass over [apps] installed apps, of which [written] rows were written. */
+    private class Pass(
+        val apps: Int,
+        val written: Int,
+    )
+
     /** Every installed app but this one; rows of apps no longer installed are deleted first. */
-    private suspend fun pass(batch: Batch): Int {
+    private suspend fun pass(batch: Batch): Pass {
         val installed = apps.summaries().filter { it.packageName != selfPackage }
         val stored = results.all().associateBy { it.packageName }
         val names = installed.mapTo(HashSet()) { it.packageName }
@@ -263,7 +272,7 @@ class AppScanner(
             step(i, installed.size, summary.packageName)
             if (process(batch, summary.packageName, summary, stored[summary.packageName]) != null) written++
         }
-        return written
+        return Pass(installed.size, written)
     }
 
     /**
@@ -500,13 +509,15 @@ class AppScanner(
 
     // ---- re-scoring from the facts ----
 
+    /** [rows] re-scored; [progress] false publishes no count of its own (cancellation is still checked per row). */
     private suspend fun rescoreRows(
         batch: Batch,
         rows: List<AppScanResultEntity>,
+        progress: Boolean = true,
     ): Int {
         var changed = 0
         rows.forEachIndexed { i, row ->
-            step(i, rows.size, row.packageName)
+            if (progress) step(i, rows.size, row.packageName) else currentCoroutineContext().ensureActive()
             if (rescoreRow(batch, row)) changed++
         }
         return changed

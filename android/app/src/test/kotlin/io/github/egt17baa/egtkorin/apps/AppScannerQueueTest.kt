@@ -12,6 +12,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -148,5 +150,50 @@ class AppScannerQueueTest : AppScannerFixture() {
 
             assertEquals(listOf(ScanProgress(true, 0, 2, "a"), ScanProgress(true, 1, 2, "b")), seen)
             assertEquals(ScanProgress(false, 0, 0, null), s.progress.value)
+        }
+
+    @Test
+    fun reconcile_progress_never_goes_back() =
+        runTest {
+            // a, b and c are unchanged (re-scored only); d is new (scanned in the pass).
+            listOf("a", "b", "c").forEach {
+                store(row(it))
+                apps.install(appFacts(it))
+            }
+            apps.install(appFacts("d"))
+            val s = scanner(this)
+            val seen = mutableListOf<ScanProgress>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { s.progress.collect { seen += it } }
+            apps.beforeFacts = { seen += s.progress.value }
+            runCurrent()
+
+            s.reconcile()
+
+            assertEquals("the re-score read every unchanged row", listOf("d", "a", "b", "c"), apps.factsCalls)
+            val running = seen.filter { it.running }
+            assertTrue(running.isNotEmpty())
+            assertEquals(setOf(4), running.map { it.total }.toSet())
+            assertEquals(running.map { it.done }.sorted(), running.map { it.done })
+            assertEquals(ScanProgress(true, 4, 4, null), running.last())
+            assertEquals(ScanProgress.IDLE, s.progress.value)
+        }
+
+    @Test
+    fun reconcile_rescore_phase_is_still_cancellable() =
+        runTest {
+            listOf("a", "b", "c").forEach {
+                store(row(it))
+                apps.install(appFacts(it, accessibility = true))
+            }
+            val s = scanner(this)
+            val job = launch { s.reconcile() }
+            apps.beforeFacts = { if (it == "b") job.cancel() } // «Pausar» during the re-score
+            job.join()
+
+            assertTrue(job.isCancelled)
+            assertEquals("c is never read: cancellation is checked before every row", listOf("a", "b"), apps.factsCalls)
+            assertEquals(row("c"), results.rows["c"])
+            assertNull("a cut reconcile records nothing", cursor.state.value.lastFullReconcileMs)
+            assertFalse(s.progress.value.running)
         }
 }
