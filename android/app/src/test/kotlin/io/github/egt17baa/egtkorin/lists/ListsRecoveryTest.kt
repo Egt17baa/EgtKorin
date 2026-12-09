@@ -381,4 +381,22 @@ class ListsRecoveryTest {
         assertNull(store.active())
         assertEquals(2, generations())
     }
+
+    @Test
+    fun recovery_read_error_partway_stays_inconclusive() {
+        twoGenerations()
+        val newest = checkNotNull(store.active()).files.getValue("ads")
+        corruptPointer("garbage")
+        engine.failsPartway = { it == newest }
+
+        val outcome = store.recoverPointer(engine, ListsKeys.PUBLIC_KEYS_HEX)
+
+        assertEquals("a list whose read failed is not a broken one", PointerRecovery.Inconclusive, outcome)
+        assertNull("nothing reinstalled", store.active())
+        assertEquals("nothing deleted", 2, generations())
+        assertThrows("the floor untouched: the pointer is still unreadable", IOException::class.java) {
+            store.installedGeneratedAtUnix()
+        }
+        assertTrue(newest.isFile)
+    }
 }

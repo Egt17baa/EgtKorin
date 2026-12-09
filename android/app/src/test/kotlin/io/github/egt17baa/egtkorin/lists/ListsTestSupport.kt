@@ -100,6 +100,10 @@ internal class FakeEngine(
     @Volatile
     var unreadable: (File) -> Boolean = { false }
 
+    /** Files whose read fails after the open: [nativeCheckListFileAt] answers the engine's `read error: …`. */
+    @Volatile
+    var failsPartway: (File) -> Boolean = { false }
+
     override fun isEngineAvailable() = true
 
     override fun nativeVerifyManifest(
@@ -139,6 +143,7 @@ internal class FakeEngine(
             } catch (e: IOException) {
                 refuse("cannot read list \"$path\": ${e.message}")
             }
+        if (failsPartway(file)) refuse("read error: Input/output error (os error 5)")
         checkBytes(sha256Hex, size, bytes)
     }
 

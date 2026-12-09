@@ -303,9 +303,10 @@ GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x qu
   (`CLOCK_SKEW`). Firma que no verifica: `BAD_SIGNATURE`; firma válida sobre un JSON que no se puede leer
   (`invalid manifest JSON`): `BAD_FILE`. Cada lista con nombre `<kind>-<16 hex del sha256>.<kfl|khs>`, tamaño y SHA-256
   comprobados por ruta (`nativeCheckListFileAt`: el motor lee el fichero a trozos y nunca pasa por el montón de
-  Java; un fichero que no puede abrir, `cannot read list …`, es `STORAGE` y no `BAD_FILE`) y carga de prueba en
-  el motor (`nativeValidateListFile`) en el directorio de preparación. Una lista activa con el mismo nombre y
-  hash se enlaza (o copia) sin descargarla; si no se puede leer, se descarga de nuevo. Un error inesperado
+  Java; un fichero que no puede abrir, `cannot read list …`, o cuya lectura falla a medias, `read error: …`, es
+  `STORAGE` y no `BAD_FILE`) y carga de prueba en el motor (`nativeValidateListFile`) en el directorio de
+  preparación. Una lista activa con el mismo nombre y hash se enlaza (o copia) sin descargarla; si no se puede
+  leer, se descarga de nuevo. Un error inesperado
   termina la ejecución con `STORAGE` (la cancelación se propaga) y el aviso de cambio (`OnListsChanged`) no
   puede deshacer ni ocultar una actualización ya hecha.
 - Generaciones (`FileListsStore`, en `noBackupFilesDir/lists`): `stage-*` (preparación), `gen-*` (generaciones

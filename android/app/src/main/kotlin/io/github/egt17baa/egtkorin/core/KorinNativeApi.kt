@@ -33,6 +33,12 @@ interface KorinNativeApi {
      * Same check as [nativeCheckListFile] (same order and messages), but the file is read by the
      * engine from the absolute [path] in 64 KiB chunks, never loaded into the Java heap. At most
      * 64 MiB; the path must name a regular file. Reads the file: call it off the main thread.
+     *
+     * Two message prefixes mean the file could not be read, not that it is wrong, and
+     * `lists.checkListAt` depends on them to report a storage failure instead of a bad file:
+     * `cannot read list …` (it cannot be opened, or is not a regular file) and `read error: …` (a
+     * read failed after the open). Every other message (size or hash mismatch, bad arguments)
+     * means the file does not match.
      */
     fun nativeCheckListFileAt(
         sha256Hex: String,

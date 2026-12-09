@@ -177,10 +177,11 @@ private fun KorinNativeApi.checks(
 
 /**
  * Checks [file] against the signed size and SHA-256 of [list] by its path: the engine reads it in chunks, never
- * through the Java heap (final review M7). An engine that cannot open or read the file answers `cannot read list …`
- * ([KorinNativeApi.nativeCheckListFileAt]): that is a storage error, rethrown as an [IOException] as a failed read
- * was before. Any other [KorinException] is a file that does not match, as before. The engine's message names the
- * path: it is not logged and not kept as a cause.
+ * through the Java heap (final review M7). An engine that cannot open the file answers `cannot read list …`, and
+ * one whose read fails after the open answers `read error: …` ([KorinNativeApi.nativeCheckListFileAt]): both are
+ * storage errors, rethrown as an [IOException] as a failed read was before (15c review I1). Any other
+ * [KorinException] is a file that does not match, as before. The engine's message may name the path: it is not
+ * logged and not kept as a cause.
  */
 internal fun KorinNativeApi.checkListAt(
     list: SignedList,
@@ -189,12 +190,14 @@ internal fun KorinNativeApi.checkListAt(
     try {
         nativeCheckListFileAt(list.sha256, list.size, file.absolutePath)
     } catch (e: KorinException) {
-        if (e.message.orEmpty().startsWith(CANNOT_READ_LIST)) throw IOException("list file cannot be read")
+        val message = e.message.orEmpty()
+        if (STORAGE_ERRORS.any(message::startsWith)) throw IOException("list file cannot be read")
         throw e
     }
 }
 
-private const val CANNOT_READ_LIST = "cannot read list"
+/** The engine's messages for a list it could not read (`check_list_path`), as opposed to one that does not match. */
+private val STORAGE_ERRORS = listOf("cannot read list", "read error")
 
 private const val MAX_MANIFEST_BYTES = 1 shl 20
 private const val SIGNATURE_BYTES = 64

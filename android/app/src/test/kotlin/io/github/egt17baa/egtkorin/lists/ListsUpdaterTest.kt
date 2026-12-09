@@ -383,12 +383,43 @@ class ListsUpdaterTest {
         installFirst()
         val ads2 = testList("ads", "ads two")
         publish(TestRelease("2026-12-06T00:00:00Z", listOf(ads2, malware1), signer))
-        engine.unreadable = { it.name == ads2.file && it.parentFile.name.startsWith("stage-") }
+        engine.unreadable = { it.name == ads2.file && it.parentFile?.name?.startsWith("stage-") == true }
 
         assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { updater().runOnce() })
 
         assertActiveIs(release1)
         assertTrue(stagesLeft().isEmpty())
+    }
+
+    // 15c review I1: a read that fails after the open is a storage failure too, never a bad file.
+
+    @Test
+    fun read_error_partway_through_a_staged_list_is_a_storage_failure() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(ads2, malware1), signer))
+        engine.failsPartway = { it.name == ads2.file && it.parentFile?.name?.startsWith("stage-") == true }
+
+        val result = runBlocking { updater().runOnce() }
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), result)
+        assertTrue("worth another attempt soon", (result as UpdateResult.Failed).reason.transient)
+        assertActiveIs(release1)
+        assertTrue(stagesLeft().isEmpty())
+    }
+
+    @Test
+    fun read_error_partway_through_an_active_file_downloads_it_again() {
+        val first = installFirst()
+        val active = first.files.getValue("malware")
+        engine.failsPartway = { it == active }
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)
+        publish(release2)
+
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+
+        assertTrue(server.requested(malware1.file))
+        assertActiveIs(release2)
     }
 
     @Test
