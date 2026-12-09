@@ -524,8 +524,9 @@ Phishing.Database sigue rechazada.
 
 Segunda búsqueda (2026-12-04) de listas de hashes de ficheros de malware con licencia MIT,
 Apache-2.0, CC0 o dominio público, o claramente equivalente (señalada para decisión del usuario,
-como CERT Polska). Criterios adicionales, por el §4 del diseño (solo una coincidencia exacta con
-una base de malware se presenta como «malware»): (a) la fuente debe afirmar que los hashes son
+como CERT Polska). Criterios adicionales, por el §4 del diseño (solo una coincidencia exacta de
+SHA-256 con una lista de malware conocido se muestra, y como «coincidencia con malware conocido», nunca como
+una afirmación de que la app es malware): (a) la fuente debe afirmar que los hashes son
 de **muestras maliciosas**, no de cualquier fichero analizado; (b) SHA-256; (c) actualización
 viva; (d) descarga automatizable sin clave.
 
@@ -590,7 +591,8 @@ viva; (d) descarga automatizable sin clave.
   presenta, y como una coincidencia con la lista de malware conocido, no como una afirmación sobre la app ni sobre
   el hash: la app nombra las fuentes de la lista («fuentes de la lista: ESET y Cisco Talos»), no la de cada hash,
   porque KHS1 no guarda la procedencia (dictamen de 2026-12-09, I1 y M2); (b) el
-  usuario puede marcar el fichero o la app como permitidos; (c) los falsos positivos se
+  desarrollador afectado puede pedir la rectificación por el cauce del §4.7 («App marcada
+  por error»); confirmado el error, el hash se añade a `data/hashes-allow.txt`; (c) los falsos positivos se
   comunican a ESET por su canal (*issues* de GitHub) y, mientras, el proyecto puede excluir el
   hash en su compilación; (d) revisión semestral de la licencia y del README.
 - **Entrada exacta para `data/sources.json`:**

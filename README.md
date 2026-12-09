@@ -13,3 +13,23 @@ Huella SHA-256 del certificado de la APK (CN=Egt17baa):
 
 Clave pública de las listas (`data/keys/lists.pub`):
 `a169380bc7bfcda3daca1d500740a70704141784c143222a83afd759193b2080`
+
+## Límites conocidos del antivirus de apps
+
+**Origen de las apps: qué comprueba EgtKorin y qué no.** Cuando puede, EgtKorin comprueba qué
+tienda instaló cada app. Esa comprobación tiene límites:
+
+- **En Android 8, 9 y 10**, el sistema no guarda quién pidió de verdad la instalación. Por eso,
+  una app instalada por otra app a la que ya diste permiso para instalar apps puede figurar como
+  instalada por Google Play si Google Play está en el móvil. En esas versiones, el origen que
+  muestra EgtKorin no es una garantía.
+- **Algunas apps legítimas aparecen con el motivo «EgtKorin no ha podido comprobar que la
+  instalara una tienda que reconoce».** Les pasa a las apps instaladas desde F-Droid en Android
+  8 a 10, desde los clientes de F-Droid cuyo certificado EgtKorin no comprueba (como Neo Store,
+  Droid-ify o F-Droid Basic), desde Amazon fuera de los dispositivos Fire, desde Google Play en
+  un sistema donde Play no viene de fábrica, y desde una tienda que instale a través del diálogo
+  de instalación del sistema. Ese motivo **no significa** que la app sea peligrosa ni que la
+  tienda no sea de fiar. Solo significa que EgtKorin no ha podido confirmarlo.
+- **El origen, por sí solo, no cambia el nivel de riesgo.** Solo cuenta junto con otras
+  señales, como la accesibilidad activa. La coincidencia con malware conocido **no depende** del
+  origen.

@@ -40,8 +40,8 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
 - **Columnas enum de Room**: una fila con un valor desconocido lanza una excepción al leerla (revisión de la Tarea 10,
   punto 3). Informe: `director-decisions-6.md`. Coste abierto: bajo, porque solo esta app escribe esas celdas y
   Android no permite bajar de versión; un arreglo correcto necesita tres conversores y una regla del escáner.
-- **Filas de 15e**, si la lista de «Comprobaciones manuales pendientes» muestra alguna. Informe: `director-
-  decisions-6.md` (15e). Coste abierto: el de cada fila que la lista manual muestre.
+- **Filas de 15e**, si la lista de «Comprobaciones manuales pendientes» muestra alguna. Informe:
+  `director-decisions-6.md` (15e). Coste abierto: el de cada fila que la lista manual muestre.
 - **Redacción de `docs/formats.md`, «Tope de la búsqueda del directorio»:** dice que el peor archivo que se deja abrir
   tarda «unos 0,1 s»; con rangos que no se solapan se midieron 152–197 ms. Informe: `task-17cA-rereview.md`. Coste
   abierto: una cifra imprecisa en la documentación; el comportamiento es correcto.
