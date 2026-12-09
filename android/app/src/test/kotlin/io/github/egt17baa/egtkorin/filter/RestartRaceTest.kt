@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -193,6 +194,13 @@ class RestartRaceTest {
             starts.shutdown()?.let { android.stopSelf(it) }
         }
 
+        /** As `EgtKorinVpnService.onRevoke`: no restart after it, the revoke step queued, then the stop. */
+        fun onRevoke() {
+            end.markRevoked()
+            android.scope.launch { end.revoke() }
+            shutdown()
+        }
+
         fun onDestroy() {
             job?.cancel()
             android.scope.launch { end.destroyed() }
@@ -262,6 +270,9 @@ class RestartRaceTest {
 
             android.beforeStop = {
                 // FilterController.start(): the setting, then startForegroundService(); not delivered yet.
+                // The setting is written here directly, not through the queue as FilterController does: the
+                // write must land inside the stop, between the Off and Android's stop, where no queued command
+                // can be placed; the queue is idle then, so it lands in the order a queued write would.
                 settings.state.value = settings.state.value.copy(filterEnabled = true)
                 android.requestStart()
             }
@@ -276,6 +287,60 @@ class RestartRaceTest {
 
             android.assertActive(instances = 2)
             coroutineContext.cancelChildren()
+        }
+
+    // S2 review M4: the same window on the two other ways the service stops, an error and a revoke.
+
+    /** The user's start (the setting, then `startForegroundService()`) lands in the next stop, undelivered. */
+    private fun Android.userStartInTheNextStop() {
+        beforeStop = {
+            settings.state.value = settings.state.value.copy(filterEnabled = true) // directly, as above
+            requestStart()
+        }
+    }
+
+    @Test
+    fun `start_accepted_before_the_stop_after_an_error - the user's start relaunches the filter, Active`() =
+        runBlocking {
+            val android = Android(this)
+            android.userOn()
+            settle()
+            android.assertActive(instances = 1)
+
+            android.userStartInTheNextStop()
+            android.instance!!.runner.fail("filter failed") // closeWithError, then shutdown()
+            settle()
+            assertTrue(status.state.value is FilterState.Error)
+            android.unbind()
+            settle()
+            assertNull(android.crash)
+            android.deliverStarts() // a start after the error: the teardown may relaunch (final review I2)
+            settle()
+
+            android.assertActive(instances = 2)
+            coroutineContext.cancelChildren()
+        }
+
+    @Test
+    fun `start_accepted_before_the_stop_after_a_revoke - Off, and nothing relaunches the filter`() =
+        runBlocking {
+            val android = Android(this)
+            android.userOn()
+            settle()
+            android.assertActive(instances = 1)
+
+            android.userStartInTheNextStop()
+            android.instance!!.onRevoke()
+            settle()
+            android.unbind()
+            settle()
+            assertNull(android.crash)
+            android.deliverStarts()
+            settle()
+
+            android.assertOff()
+            assertFalse(settings.state.value.filterEnabled)
+            assertEquals(1, android.created)
         }
 
     @Test
@@ -343,7 +408,9 @@ class RestartRaceTest {
             android.userOff() // the new instance opens the tunnel before the off lands
             settle()
             assertEquals(FilterState.Off, status.state.value)
-            assertFalse(android.instance!!.fake.tunnelOpen)
+            val instance = android.instance
+            assertNotNull("the instance waits for its binding", instance)
+            assertFalse(instance!!.fake.tunnelOpen)
             android.unbind()
             settle()
 

@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -253,7 +254,7 @@ class SerialCommandsTest {
         val stuck =
             q.queue.submit {
                 q.blockIgnoringCancellation()
-                log += "late" // never reached: the command was abandoned
+                log += "late" // not reached here: the stuck call fails late
             }
         val later = q.queue.submit { log += "later" }
         q.advance(LIMIT_MS)
@@ -269,6 +270,39 @@ class SerialCommandsTest {
         q.runCurrent()
         assertFalse(after.isCancelled)
         assertEquals(listOf("later", "after"), log)
+    }
+
+    @Test
+    fun `an_abandoned_command_released_normally_runs_its_tail - after the later command, both jobs unchanged`() {
+        val q = VirtualQueue()
+        val log = mutableListOf<String>()
+        val stuck =
+            q.queue.submit {
+                q.blockIgnoringCancellation()
+                log += "late" // nothing suspends between the stuck call and this line: it runs
+            }
+        val later = q.queue.submit { log += "later" }
+        q.advance(LIMIT_MS)
+        assertEquals(listOf("later"), log)
+        assertTrue(stuck.isCancelled)
+
+        q.release()
+        q.dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("the settings write of a late command lands after the later one", listOf("later", "late"), log)
+        assertTrue("still abandoned", stuck.isCancelled)
+        assertTrue(later.isCompleted)
+        assertFalse("still ran to its end", later.isCancelled)
+        assertTrue("nothing escaped into the scope", q.scope.isActive)
+    }
+
+    @Test
+    fun `a_non_positive_limit_is_refused - it would drop every command silently`() {
+        val scope = CoroutineScope(Job() + StandardTestDispatcher())
+
+        assertThrows(IllegalArgumentException::class.java) { SerialCommands(scope, 0) }
+        assertThrows(IllegalArgumentException::class.java) { SerialCommands(scope, -1) }
+        scope.cancel()
     }
 
     @Test

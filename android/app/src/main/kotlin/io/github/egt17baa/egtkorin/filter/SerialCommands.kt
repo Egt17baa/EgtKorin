@@ -23,7 +23,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * cancelled and abandoned, and the next one starts. Each command runs in a coroutine of its own in the
  * queue's scope, not inside the consumer, so the queue moves on even when the command sits in a call that
  * ignores cancellation (a binder call, blocking I/O); that call keeps its thread until it returns, and
- * whatever the command does after it is dropped at its next suspension point.
+ * whatever the command does after it is dropped at its next suspension point. Against such a blocking call
+ * the limit holds only if the scope's dispatcher has more than one thread: on a single thread the blocked
+ * call also holds the consumer's timer, and the queue waits for it (production uses `Dispatchers.IO`).
+ * [limitMs] must be positive: a zero or negative limit would abandon every command at once.
  */
 class SerialCommands(
     private val scope: CoroutineScope,
@@ -37,6 +40,7 @@ class SerialCommands(
         Channel<Pair<suspend () -> Unit, CompletableJob>>(Channel.UNLIMITED) { (_, done) -> done.end(false) }
 
     init {
+        require(limitMs > 0) { "command limit must be positive: $limitMs ms" }
         val consumer =
             scope.launch {
                 for ((command, done) in queue) {
@@ -79,7 +83,9 @@ class SerialCommands(
      * so the last request still wins. Never wait, inside a command, for a job of the same queue: it cannot
      * run before the waiting command ends, so the waiting command is abandoned at the limit. A completion
      * handler on the returned job runs on whichever thread ends the job (or at once in the caller, if it has
-     * already ended); what it throws while the queue ends the job is logged and goes no further.
+     * already ended); what it throws while the queue ends the job is logged and goes no further. Use plain
+     * `invokeOnCompletion` handlers only, and never make the returned job the parent of another job: a
+     * handler that runs while the job is cancelling and throws would leave it cancelling, never completed.
      */
     fun submit(command: suspend () -> Unit): Job {
         val done = Job()
@@ -88,8 +94,10 @@ class SerialCommands(
     }
 
     /**
-     * Waits for the command's [worker], at most [limitMs] from its start. A command still running then is
-     * cancelled and not waited for (abandoned); so is one still running when the queue's scope ends.
+     * Waits for the command's [worker], at most [limitMs] from the moment the consumer launched it, so the
+     * wait for a thread of the dispatcher counts too (time spent behind earlier commands does not). A command
+     * still running then is cancelled and not waited for (abandoned); so is one still running when the
+     * queue's scope ends.
      */
     private suspend fun awaitWithinLimit(worker: Job) {
         try {

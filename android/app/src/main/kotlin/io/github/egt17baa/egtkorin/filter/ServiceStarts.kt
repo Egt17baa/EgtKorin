@@ -47,6 +47,9 @@ class ServiceStarts {
         fromSystem: Boolean,
         startId: Int,
     ): Start {
+        // The id is written before shuttingDown is read, and shutdown() sets shuttingDown before it reads the
+        // id: either this start sees the shutdown, or the shutdown stops with this id. Reversing either order
+        // loses a stop silently (S2 M1): a start taken as NONE and a stale id that Android refuses.
         lastStartId.set(startId)
         return when {
             !started -> Start.RUN.also { started = true }
@@ -60,5 +63,7 @@ class ServiceStarts {
      * The start id to stop with (`stopSelf(startId)`), only the first time; null afterwards (already
      * stopping). Any thread. Android ignores the stop if it accepted a newer start meanwhile.
      */
-    fun shutdown(): Int? = if (shuttingDown.compareAndSet(false, true)) lastStartId.get() else null
+    fun shutdown(): Int? =
+        // The CAS comes before the id is read; see onStart for why the order matters (S2 M1).
+        if (shuttingDown.compareAndSet(false, true)) lastStartId.get() else null
 }
