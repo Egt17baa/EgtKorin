@@ -754,21 +754,29 @@ class AppScanner(
     // ---- Room and the alert sink ----
 
     /** Writes [row] (one statement) and tells the alert sink; a failing sink is logged and the queue goes on. */
-    @Suppress("TooGenericExceptionCaught")
     private suspend fun write(
         previous: AppScanResultEntity?,
         row: AppScanResultEntity,
     ): AppScanResultEntity {
         results.upsert(row)
         val isTrusted = isTrusted(row)
+        tellAlerts("app scan: alert failed") { alerts.onResult(previous, row, isTrusted) }
+        return row
+    }
+
+    /** The only call into the alert sink: cancellation passes, any other failure is logged and the queue goes on. */
+    @Suppress("TooGenericExceptionCaught") // The alert sink must never stop the queue.
+    private inline fun tellAlerts(
+        what: String,
+        tell: () -> Unit,
+    ) {
         try {
-            alerts.onResult(previous, row, isTrusted)
+            tell()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            safeLog("app scan: alert failed", e)
+            safeLog(what, e)
         }
-        return row
     }
 
     /** Trusted only with a trust row and the same known signer; a trust row that cannot be read is no trust. */
@@ -797,19 +805,10 @@ class AppScanner(
      * Deletes in statements of at most 900 names (SQLite's 999 bound variables before 3.32, API 26–29), then tells the
      * alert sink about each name of the statement; a failing sink is logged and the queue goes on.
      */
-    @Suppress("TooGenericExceptionCaught") // As in write: the alert sink must never stop the queue.
     private suspend fun delete(names: List<String>) {
         names.chunked(MAX_DELETE_NAMES).forEach { chunk ->
             results.delete(chunk)
-            chunk.forEach { name ->
-                try {
-                    alerts.onRemoved(name)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    safeLog("app scan: alert removal failed", e)
-                }
-            }
+            chunk.forEach { name -> tellAlerts("app scan: alert removal failed") { alerts.onRemoved(name) } }
         }
     }
 

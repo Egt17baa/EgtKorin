@@ -15,8 +15,9 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.filter.safeLog
+import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 /** The notification calls of [AppAlerts], a seam for the tests; the real one is [AppAlerts.managerPort]. */
 internal interface AlertPort {
@@ -54,8 +55,12 @@ class AppAlerts internal constructor(
     constructor(context: Context) : this(context, managerPort(context))
 
     private val ctx = context.applicationContext
-    private val depth = AtomicInteger(0)
-    private val highSounded = AtomicBoolean(false)
+
+    /**
+     * «A high-risk alert already sounded in this run», on the thread of the run that [batch] started (null: no run).
+     * It travels as a thread-context element of that run's coroutine, so it is set only while that coroutine runs.
+     */
+    private val runSounded = ThreadLocal<AtomicBoolean?>()
     private val channelReady = AtomicBoolean(false)
 
     /** Creates (or renames) the channel; Android keeps the user's own changes to it. */
@@ -81,16 +86,16 @@ class AppAlerts internal constructor(
         }
 
     /**
-     * Runs [block] as one background run: inside it only the first high-risk alert sounds. Nested runs count as one;
-     * the run ends when the outermost [block] returns, throws or is cancelled.
+     * Runs [block] as one background run (one `AppScanWorker` run, any mode): inside it only the first high-risk alert
+     * sounds, the others are shown silent. A run is the coroutine that called [batch] and what it calls: a write made
+     * by another coroutine meanwhile (a package event, from `AppGraph.background`) is outside the run and sounds.
+     * Nested calls are one run. The run ends when the outermost [block] returns, throws or is cancelled. The run's
+     * flag is carried on the thread, as a thread-context element of its coroutine, because the sink ([onResult]) is
+     * not suspending: it is called inline by the scanner, under `withContext` and its `Mutex`, on that coroutine.
      */
     suspend fun <T> batch(block: suspend () -> T): T {
-        if (depth.getAndIncrement() == 0) highSounded.set(false)
-        try {
-            return block()
-        } finally {
-            depth.decrementAndGet()
-        }
+        if (runSounded.get() != null) return block()
+        return withContext(runSounded.asContextElement(AtomicBoolean(false))) { block() }
     }
 
     /** Cancels [packageName]'s alert (and the summary when fewer than two high-risk alerts are left). */
@@ -146,7 +151,8 @@ class AppAlerts internal constructor(
                     .body(highBody(row))
                     .setGroup(GROUP_HIGH)
                 // Inside a run only the first one sounds; the others are shown at once, silent.
-                if (depth.get() > 0 && !highSounded.compareAndSet(false, true)) {
+                val sounded = runSounded.get()
+                if (sounded != null && !sounded.compareAndSet(false, true)) {
                     builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
                 }
             }

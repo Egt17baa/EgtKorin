@@ -27,6 +27,7 @@ uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
 uses-permission: name='android.permission.POST_NOTIFICATIONS'
 uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
 uses-permission: name='android.permission.QUERY_ALL_PACKAGES'
+uses-permission: name='android.permission.REQUEST_DELETE_PACKAGES'
 uses-permission: name='android.permission.WAKE_LOCK'
 uses-permission: name='io.github.egt17baa.egtkorin.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
 """

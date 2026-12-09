@@ -1000,9 +1000,13 @@ cubren las pruebas JVM de `FilterRunner`.
   - **Agrupación y sonido**. El malware conocido no se agrupa ni se silencia nunca: cada uno suena. El riesgo alto va
     en el grupo `app_alerts_high`; dentro de un lote (`AppAlerts.batch`, una ejecución de `AppScanWorker` en
     cualquier modo, porque `RECONCILE` al reactivar el módulo puede encontrar varios) solo suena el primero y los
-    demás se muestran a la vez, en silencio (`GROUP_ALERT_SUMMARY`). Los eventos de paquete van fuera de lote:
-    cada uno suena, también con el primer análisis en pausa. El lote es un contador y una marca atómicos; la marca
-    se reinicia al pasar de 0 a 1 y el contador baja en `finally` (excepción o cancelación incluidas). Desde dos
+    demás se muestran a la vez, en silencio (`GROUP_ALERT_SUMMARY`). El lote es la propia ejecución del trabajo y
+    viaja con su corrutina: la marca «ya sonó uno» es un elemento de contexto de hilo
+    (`ThreadLocal.asContextElement`) de esa corrutina, porque el sumidero no suspende y la cola lo llama en línea,
+    bajo `withContext` y su `Mutex`. Una app instalada o cambiada mientras corre una ejecución se analiza fuera del
+    lote (el colector de eventos de paquete es otra corrutina, en `AppGraph.background`) y su aviso suena, también
+    con el primer análisis en pausa. Las llamadas anidadas son una sola ejecución, y esta termina al volver, con una
+    excepción o con la cancelación. Desde dos
     avisos de riesgo alto activos hay un resumen (id `0x200001`, sin etiqueta): solo el número
     («%d apps con riesgo alto»), `GROUP_ALERT_CHILDREN` y `setOnlyAlertOnce` (nunca suena), sin acciones, sin nombre
     de app; abre la app. Tras cada aviso y cada cancelación se cuentan los hijos activos

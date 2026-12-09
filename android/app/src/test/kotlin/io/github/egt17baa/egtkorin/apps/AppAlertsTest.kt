@@ -10,11 +10,15 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.filter.FilterNotifications
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -27,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.Executors
 
 /** Task 12: the app alerts on the real notification objects (Robolectric, API 35, English texts). */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -338,6 +343,75 @@ class AppAlertsTest {
             job.join()
             postHigh("com.d")
             assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.d")!!.groupAlertBehavior)
+        }
+
+    @Test
+    fun write_from_outside_a_running_batch_sounds() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val run =
+                launch {
+                    alerts.batch {
+                        postHigh("com.a")
+                        gate.await()
+                        postHigh("com.c")
+                    }
+                }
+            runCurrent()
+            // A package event: another coroutine, while the run waits.
+            postHigh("com.b")
+            gate.complete(Unit)
+            run.join()
+
+            assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.a")!!.groupAlertBehavior)
+            assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.b")!!.groupAlertBehavior)
+            assertEquals(Notification.GROUP_ALERT_SUMMARY, alertOf("com.c")!!.groupAlertBehavior)
+        }
+
+    @Test
+    fun batch_follows_its_run_onto_another_dispatcher() =
+        runTest {
+            val other = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+            try {
+                alerts.batch {
+                    withContext(other) {
+                        postHigh("com.a")
+                        postHigh("com.b")
+                    }
+                }
+                // The same thread, after the run: the flag did not stay on it.
+                withContext(other) { postHigh("com.c") }
+            } finally {
+                other.close()
+            }
+
+            assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.a")!!.groupAlertBehavior)
+            assertEquals(Notification.GROUP_ALERT_SUMMARY, alertOf("com.b")!!.groupAlertBehavior)
+            assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.c")!!.groupAlertBehavior)
+        }
+
+    @Test
+    fun two_batches_at_once_each_sound_once() =
+        runTest {
+            val gates = listOf(CompletableDeferred<Unit>(), CompletableDeferred<Unit>())
+            val runs =
+                listOf("com.a", "com.b").mapIndexed { i, name ->
+                    launch {
+                        alerts.batch {
+                            postHigh("${name}1")
+                            gates[i].await()
+                            postHigh("${name}2")
+                        }
+                    }
+                }
+            runCurrent() // both runs are open and each has posted its first alert
+            gates.forEach { it.complete(Unit) }
+            runs.joinAll()
+
+            for (name in listOf("com.a", "com.b")) {
+                assertEquals(name, Notification.GROUP_ALERT_ALL, alertOf("${name}1")!!.groupAlertBehavior)
+                assertEquals(name, Notification.GROUP_ALERT_SUMMARY, alertOf("${name}2")!!.groupAlertBehavior)
+            }
         }
 
     // ---- the summary ----
