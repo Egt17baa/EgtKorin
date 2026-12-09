@@ -7,17 +7,22 @@ Gradle: every component of android/gradle/verification-metadata.xml that has a `
 version (OSV `querybatch`, ecosystem Maven). OSV decides whether that version is affected; this script never
 compares Maven version ranges itself (OSV gives, e.g., Guava's fix as `33.7.2-android` while we use `-jre`).
 
-Actions: every `uses: owner/repo[/path]@<sha> # vX.Y.Z` line of .github/workflows is checked in the
+Actions: every SHA-pinned `uses: owner/repo[/path]@<sha>` line of .github/workflows is checked in the
 "GitHub Actions" ecosystem. OSV does not evaluate versions for that ecosystem (a version query returns
-nothing even inside an affected range), so the package is queried without a version and each advisory's
-ranges are compared here, with plain numeric X.Y.Z versions only; anything else counts as affected.
+nothing even inside an affected range), so the package is queried without a version (as written and in
+lower case) and each advisory's ranges are compared here. Only a pin comment that starts with `vX.Y.Z`
+(three numeric parts) is compared, and only against numeric ranges or a `versions` list; whatever cannot
+be decided counts as affected. Any other pin is "not comparable": every advisory OSV has for its package
+counts, under the version text `v4`, `4.1.0`, `v4.1.0-beta`... (the comment's first word) or `unversioned`.
+The pin comment is trusted: nothing checks that the SHA is that tag.
 
 android/advisory-exceptions.txt lists accepted advisories, one per line:
     ID  MODULE  VERSION  EXPIRY(YYYY-MM-DD)  REASON...
 ID may be the OSV id (GHSA-...) or one of its aliases (CVE-...). An exception is valid through its expiry day.
 
 Exit status: 0 clean; 1 an advisory with no valid exception, an expired exception or an exception that
-matches nothing; 2 a network or parse failure (a check that could not run must not look green).
+matches nothing; 2 a network or parse failure, or an OSV answer with an unexpected structure (a check
+that could not run must not look green).
 Standard library only.
 """
 import argparse
@@ -42,7 +47,10 @@ BATCH = 1000  # OSV's limit of queries per querybatch call
 
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*([^\s#]+)\s*(?:#\s*(.*?))?\s*$")
 PINNED = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)((?:/[A-Za-z0-9_.-]+)*)@([0-9a-f]{40})$")
-VERSION_COMMENT = re.compile(r"^v(\d+(?:\.\d+){0,2})(?:\s|$)")
+COMPARABLE_COMMENT = re.compile(r"^v(\d+\.\d+\.\d+)(?:\s|$)")
+VERSION_WORD = re.compile(r"^v?\d")
+UNVERSIONED = "unversioned"
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 NUMERIC = re.compile(r"^v?(\d+(?:\.\d+)*)$")
 EXPIRY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -76,10 +84,13 @@ def gradle_components(path):
 
 
 def workflow_actions(paths):
-    """Returns (actions, unversioned). actions: sorted unique (action, version); action is
-    owner/repo[/path]. unversioned: `file:line action` of SHA-pinned lines with no `# vX.Y.Z` comment.
+    """Returns (actions, notices). actions: sorted unique (action, version text, comparable); action is
+    owner/repo[/path]. Every SHA-pinned line is an action to check. Only a comment that starts with
+    `vX.Y.Z` (three numeric parts) gives a comparable version; for any other line the version text is the
+    first word of the comment if it starts with a digit or `v` and a digit, else `unversioned`, and any
+    advisory for the package counts. notices: one `file:line action (version)` per such line.
     A `uses:` that is not pinned to a full commit SHA is a parse failure."""
-    actions, unversioned = set(), []
+    actions, notices = set(), []
     for path in paths:
         try:
             lines = Path(path).read_text(encoding="utf-8").splitlines()
@@ -96,12 +107,15 @@ def workflow_actions(paths):
             if not p:
                 raise CheckError("%s:%d: `uses: %s` is not pinned to a full commit SHA" % (path, n, ref))
             action = p.group(1) + p.group(2)
-            v = VERSION_COMMENT.match(comment)
+            v = COMPARABLE_COMMENT.match(comment)
             if v:
-                actions.add((action, v.group(1)))
-            else:
-                unversioned.append("%s:%d %s" % (Path(path).name, n, action))
-    return sorted(actions), unversioned
+                actions.add((action, v.group(1), True))
+                continue
+            words = comment.split()
+            text = words[0] if words and VERSION_WORD.match(words[0]) else UNVERSIONED
+            actions.add((action, text, False))
+            notices.append("%s:%d %s (%s)" % (Path(path).name, n, action, text))
+    return sorted(actions), notices
 
 
 class Exception_:
@@ -204,10 +218,10 @@ class Osv:
 class Finding:
     def __init__(self, module, version, vuln, ecosystem, note=""):
         self.module, self.version, self.ecosystem, self.note = module, version, ecosystem, note
-        self.id = vuln["id"]
+        self.id = str(vuln["id"])
         self.aliases = [a for a in vuln.get("aliases") or [] if isinstance(a, str)]
-        self.severity = severity(vuln)
-        self.fixed = fixed_versions(vuln, ecosystem, module)
+        self.severity = str(severity(vuln))
+        self.fixed = [str(f) for f in fixed_versions(vuln, ecosystem, module)]
         self.exception = None
 
     def ids(self):
@@ -230,29 +244,36 @@ def severity(vuln):
     return "unknown"
 
 
-def _affected_entries(vuln, ecosystem, name):
+def _affected_entries(vuln, ecosystem, names):
+    """Entries of `affected` for one of `names`; for GitHub Actions the names match in any letter case."""
+    fold = (lambda x: x.lower() if isinstance(x, str) else x) if ecosystem == ACTIONS else (lambda x: x)
+    wanted = {fold(n) for n in names}
     for a in vuln.get("affected") or []:
         pkg = a.get("package") or {}
-        if pkg.get("ecosystem") == ecosystem and pkg.get("name") == name:
+        if pkg.get("ecosystem") == ecosystem and fold(pkg.get("name")) in wanted:
             yield a
 
 
 def fixed_versions(vuln, ecosystem, name):
     names = action_names(name) if ecosystem == ACTIONS else [name]
     out = []
-    for n in names:
-        for a in _affected_entries(vuln, ecosystem, n):
-            for r in a.get("ranges") or []:
-                for e in r.get("events") or []:
-                    if e.get("fixed") and e["fixed"] not in out:
-                        out.append(e["fixed"])
+    for a in _affected_entries(vuln, ecosystem, names):
+        for r in a.get("ranges") or []:
+            for e in r.get("events") or []:
+                if e.get("fixed") and e["fixed"] not in out:
+                    out.append(e["fixed"])
     return out
 
 
 def action_names(action):
-    """OSV package names an action may be filed under: owner/repo, and the full path for a sub-action."""
+    """OSV package names an action is queried under: owner/repo and, for a sub-action, the full path,
+    each as written and, if different, in lower case."""
     owner_repo = "/".join(action.split("/")[:2])
-    return [owner_repo] if owner_repo == action else [owner_repo, action]
+    out = []
+    for n in (owner_repo, action, owner_repo.lower(), action.lower()):
+        if n not in out:
+            out.append(n)
+    return out
 
 
 def _num(v):
@@ -265,74 +286,104 @@ def _num(v):
     return tuple(t)
 
 
-def action_affected(vuln, name, version):
-    """(affected, note) for an action version against the advisory's entries for `name`. Numeric
-    X.Y.Z comparison only; a range that cannot be compared counts as affected."""
+def _event(e):
+    """(kind, version tuple) of a range event, or None if it cannot be compared."""
+    if not isinstance(e, dict) or len(e) != 1:
+        return None
+    (kind, value), = e.items()
+    if kind not in ("introduced", "fixed", "last_affected", "limit"):
+        return None
+    n = (0,) if (kind == "introduced" and value == "0") else _num(value if isinstance(value, str) else None)
+    return None if n is None else (n, kind)
+
+
+def _entry_affected(a, mine):
+    """(affected, note) for one `affected` entry; anything this cannot decide counts as affected."""
+    versions = a.get("versions") or []
+    if any(_num(v if isinstance(v, str) else None) == mine for v in versions):
+        return True, ""
+    ranges = [r for r in a.get("ranges") or []
+              if r.get("type") in ("ECOSYSTEM", "SEMVER") and (r.get("events") or [])]
+    if not ranges:
+        if versions:
+            return False, ""
+        return True, "no comparable range or versions list"
+    hit = False
+    for r in ranges:
+        events = r.get("events")
+        parsed = [_event(e) for e in events]
+        if any(p is None for p in parsed):
+            return True, "range not comparable: %s" % json.dumps(events)
+        # OSV evaluation: events in version order; introduced opens, fixed/last_affected close.
+        parsed.sort(key=lambda p: (p[0], p[1] != "introduced"))
+        inside = False
+        for n, kind in parsed:
+            if kind == "introduced":
+                if n <= mine:
+                    inside = True
+            elif kind == "fixed":
+                if n <= mine:
+                    inside = False
+            elif kind == "last_affected":
+                if n < mine:
+                    inside = False
+        if inside:
+            hit = True
+    return hit, ""
+
+
+def action_affected(vuln, action, version):
+    """(affected, note) for an action at `version` ("X.Y.Z", or None when not comparable) against an
+    advisory OSV returned for its package. Only a numeric range or a `versions` list can answer "not
+    affected"; whatever cannot be decided counts as affected."""
+    if version is None:
+        return True, "version not comparable"
     mine = _num(version)
     if mine is None:
         return True, "version not comparable: %s" % version
-    hit = False
-    for a in _affected_entries(vuln, ACTIONS, name):
-        if any(_num(v) == mine for v in a.get("versions") or []):
-            return True, ""
-        for r in a.get("ranges") or []:
-            if r.get("type") not in ("ECOSYSTEM", "SEMVER"):
-                continue
-            events = r.get("events") or []
-            parsed = []
-            for e in events:
-                kind, value = next(iter(e.items()), (None, None)) if isinstance(e, dict) else (None, None)
-                n = (0,) if (kind == "introduced" and value == "0") else _num(value)
-                if kind not in ("introduced", "fixed", "last_affected", "limit") or n is None:
-                    return True, "range not comparable: %s" % json.dumps(events)
-                parsed.append((n, kind))
-            # OSV evaluation: events in version order; introduced opens, fixed/last_affected close.
-            parsed.sort(key=lambda p: (p[0], p[1] != "introduced"))
-            inside = False
-            for n, kind in parsed:
-                if kind == "introduced":
-                    if n <= mine:
-                        inside = True
-                elif kind == "fixed":
-                    if n <= mine:
-                        inside = False
-                elif kind == "last_affected":
-                    if n < mine:
-                        inside = False
-            if inside:
-                hit = True
-    return hit, ""
+    entries = list(_affected_entries(vuln, ACTIONS, action_names(action)))
+    if not entries:
+        return True, "no affected entry for the package"
+    for a in entries:
+        affected, note = _entry_affected(a, mine)
+        if affected:
+            return True, note
+    return False, ""
 
 
 def collect(osv, components, actions):
     """Findings for the Gradle components and the actions (one per module, version and advisory)."""
     findings = []
     maven_q = [{"package": {"ecosystem": MAVEN, "name": m}, "version": v} for m, v in components]
-    action_pkgs = sorted({n for a, _ in actions for n in action_names(a)})
+    action_pkgs = sorted({n for a, _, _ in actions for n in action_names(a)})
     action_q = [{"package": {"ecosystem": ACTIONS, "name": n}} for n in action_pkgs]
     ids = osv.querybatch(maven_q + action_q)
     for (module, version), vids in zip(components, ids[:len(maven_q)]):
         for vid in vids:
             vuln = osv.vuln(vid)
             if vuln.get("withdrawn"):
-                print("note: %s for %s %s is withdrawn; ignored" % (vid, module, version))
+                emit("note: %s for %s %s is withdrawn; ignored" % (vid, module, version))
                 continue
             findings.append(Finding(module, version, vuln, MAVEN))
     by_pkg = dict(zip(action_pkgs, ids[len(maven_q):]))
-    for action, version in actions:
-        seen = set()
+    for action, version, comparable in actions:
+        vids = []
         for name in action_names(action):
-            for vid in by_pkg.get(name, []):
-                if vid in seen:
-                    continue
-                vuln = osv.vuln(vid)
-                if vuln.get("withdrawn"):
-                    continue
-                affected, note = action_affected(vuln, name, version)
-                if affected:
-                    seen.add(vid)
-                    findings.append(Finding(action, version, vuln, ACTIONS, note))
+            vids += [v for v in by_pkg.get(name, []) if v not in vids]
+        for vid in vids:
+            vuln = osv.vuln(vid)
+            if vuln.get("withdrawn"):
+                continue
+            affected, note = action_affected(vuln, action, version if comparable else None)
+            if affected:
+                findings.append(Finding(action, version, vuln, ACTIONS, note))
     return findings
+
+
+def emit(line):
+    """The only output: control characters (below U+0020, and U+007F) become spaces, so text from OSV
+    cannot start a line or a workflow command of its own."""
+    print(CONTROL.sub(" ", line))
 
 
 # ------------------------------------------------------------------------------------------------ main
@@ -368,7 +419,7 @@ def main(argv=None, transport=http_transport):
     gh = os.environ.get("GITHUB_ACTIONS") == "true"
 
     def err(msg):
-        print(("::error::" if gh else "ERROR: ") + msg)
+        emit(("::error::" if gh else "ERROR: ") + msg)
 
     try:
         today = (datetime.date.fromisoformat(args.today) if args.today
@@ -377,28 +428,29 @@ def main(argv=None, transport=http_transport):
         wf = sorted(p for p in Path(args.workflows).glob("*.y*ml") if p.suffix in (".yml", ".yaml"))
         if not wf:
             raise CheckError("%s: no workflow files" % args.workflows)
-        actions, unversioned = workflow_actions(wf)
+        actions, notices = workflow_actions(wf)
         excs = exceptions(args.exceptions)
-        print("Gradle modules with a .jar or .aar: %d (ecosystem %s, exact version)" % (len(components), MAVEN))
-        print("Workflow actions with a version comment: %d (ecosystem %s)" % (len(actions), ACTIONS))
-        for u in unversioned:
-            print(("::notice::" if gh else "note: ") + "not queried (no `# vX.Y.Z` comment): " + u)
+        emit("Gradle modules with a .jar or .aar: %d (ecosystem %s, exact version)" % (len(components), MAVEN))
+        emit("Workflow actions checked: %d (ecosystem %s)" % (len(actions), ACTIONS))
+        for u in notices:
+            emit(("::notice::" if gh else "note: ") + "version not comparable (no `# vX.Y.Z` comment), "
+                 "any advisory for the package counts: " + u)
         findings = collect(Osv(transport), components, actions)
-    except (CheckError, ValueError) as e:
-        err("the advisory check could not run: %s" % e)
+    except (CheckError, ValueError, AttributeError, TypeError, KeyError, IndexError) as e:
+        err("the advisory check could not run: %s: %s" % (type(e).__name__, e))
         return 2
 
     problems = evaluate(findings, excs, today)
-    print("Advisories found: %d" % len(findings))
+    emit("Advisories found: %d" % len(findings))
     for f in findings:
         if f.exception is not None:
             e = f.exception
-            print("  excepted until %s (line %d, %s): %s" % (e.expiry.isoformat(), e.line, e.reason, f.describe()))
+            emit("  excepted until %s (line %d, %s): %s" % (e.expiry.isoformat(), e.line, e.reason, f.describe()))
         else:
-            print("  NOT EXCEPTED: " + f.describe())
+            emit("  NOT EXCEPTED: " + f.describe())
     for p in problems:
         err(p)
-    print("result: %s" % ("FAIL (%d problems)" % len(problems) if problems else "ok"))
+    emit("result: %s" % ("FAIL (%d problems)" % len(problems) if problems else "ok"))
     return 1 if problems else 0
 
 

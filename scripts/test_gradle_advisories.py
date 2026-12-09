@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -98,9 +99,11 @@ VULNS = {
 
 
 class FakeOsv:
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, queries=None, vulns=None):
         self.queries = []
         self.fail = fail
+        self.answers = {**QUERIES, **(queries or {})}
+        self.vulns = {**VULNS, **(vulns or {})}
 
     def __call__(self, method, url, body=None):
         if self.fail:
@@ -108,15 +111,15 @@ class FakeOsv:
                                 % (method, url))
         if method == "GET":
             vid = url.rsplit("/", 1)[1]
-            if vid not in VULNS:
+            if vid not in self.vulns:
                 raise ga.CheckError("HTTP 404")
-            return json.loads(json.dumps(VULNS[vid]))
+            return json.loads(json.dumps(self.vulns[vid]))
         assert method == "POST" and url.endswith("/querybatch"), url
         results = []
         for q in body["queries"]:
             self.queries.append(q)
             key = (q["package"]["ecosystem"], q["package"]["name"], q.get("version"))
-            ids = QUERIES.get(key, [])
+            ids = self.answers.get(key, [])
             if key[1] == "ch.qos.logback:logback-core":
                 ids = ids[1:] if q.get("page_token") == "p2" else ids[:1]
                 res = {"vulns": [{"id": i, "modified": "2026-09-10T03:50:50Z"} for i in ids]}
@@ -183,8 +186,11 @@ class Run(unittest.TestCase):
     def test_actions_queried_by_package(self):
         rc, out, fake = self.run_check()
         names = {q["package"]["name"] for q in fake.queries if q["package"]["ecosystem"] == "GitHub Actions"}
-        self.assertEqual(names, {"actions/download-artifact", "gradle/actions", "gradle/actions/wrapper-validation"})
-        self.assertIn("not queried (no `# vX.Y.Z` comment): a.yml:8 dtolnay/rust-toolchain", out)
+        # Fix round 1: the pin without a version comment is queried too (by package, not comparable).
+        self.assertEqual(names, {"actions/download-artifact", "gradle/actions", "gradle/actions/wrapper-validation",
+                                 "dtolnay/rust-toolchain"})
+        self.assertIn("any advisory for the package counts: a.yml:8 dtolnay/rust-toolchain (unversioned)", out)
+        self.assertIn("Workflow actions checked: 3", out)
         self.assertNotIn("GHSA-cxww-7g56-2vh6", out)  # v8.0.2 is past the fix
 
     def test_vulnerable_action_version_fails(self):
@@ -251,6 +257,96 @@ class Run(unittest.TestCase):
         rc, out, _ = self.run_check(fake=lambda m, u, b=None: {"results": []})
         self.assertEqual(rc, 2, out)
 
+    # ---- fix round 1 -------------------------------------------------------------------------------
+
+    PIN = "      - uses: o/act@8da46b539cd8fe6ab27ca75128919a18d757604c %s\n"
+    # An advisory whose range (fixed in 1.0.0) does not cover any of the pins below if they were compared.
+    OLD = {"id": "GHSA-old0-0000-0000", "aliases": ["CVE-2020-0001"], "database_specific": {"severity": "HIGH"},
+           "affected": [{"package": {"name": "o/act", "ecosystem": "GitHub Actions"},
+                         "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.0.0"}]}]}]}
+
+    def pin_fake(self, advisory=True):
+        q = {("GitHub Actions", "o/act", None): ["GHSA-old0-0000-0000"]} if advisory else {}
+        return FakeOsv(queries=q, vulns={"GHSA-old0-0000-0000": self.OLD})
+
+    def test_not_comparable_pins_are_checked(self):
+        for comment, text in [("# v4", "v4"), ("# 4.1.0", "4.1.0"), ("# v4.1.0-beta", "v4.1.0-beta"),
+                              ("# pinned by hand", "unversioned"), ("", "unversioned")]:
+            with self.subTest(comment=comment):
+                self.write("wf/a.yml", WORKFLOW + self.PIN % comment)
+                rc, out, fake = self.run_check(fake=self.pin_fake(advisory=False))
+                self.assertEqual(rc, 0, out)
+                self.assertIn({"package": {"ecosystem": "GitHub Actions", "name": "o/act"}}, fake.queries)
+                self.assertIn("o/act (%s)" % text, out)
+                rc, out, _ = self.run_check(fake=self.pin_fake())
+                self.assertEqual(rc, 1, out)
+                self.assertIn("advisory without exception: o/act %s  GHSA-old0-0000-0000" % text, out)
+
+    def test_exception_with_version_text(self):
+        for comment, text in [("# v4", "v4"), ("", "unversioned")]:
+            with self.subTest(comment=comment):
+                self.write("wf/a.yml", WORKFLOW + self.PIN % comment)
+                self.write("exceptions.txt", EXCEPTIONS + "GHSA-old0-0000-0000 o/act %s 2027-03-08 test\n" % text)
+                rc, out, _ = self.run_check(fake=self.pin_fake())
+                self.assertEqual(rc, 0, out)
+                rc, out, _ = self.run_check(fake=self.pin_fake(advisory=False))
+                self.assertEqual(rc, 1, out)
+                self.assertIn("matches nothing: GHSA-old0-0000-0000 o/act %s" % text, out)
+
+    def test_mixed_case_package_also_queried_in_lower_case(self):
+        self.write("wf/a.yml", WORKFLOW + "      - uses: Org/Act@8da46b539cd8fe6ab27ca75128919a18d757604c # v1.2.0\n")
+        vuln = {"id": "GHSA-case-0000-0000", "database_specific": {"severity": "LOW"},
+                "affected": [{"package": {"name": "ORG/act", "ecosystem": "GitHub Actions"},
+                              "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "1.0.0"},
+                                                                          {"fixed": "1.3.0"}]}]}]}
+        fake = FakeOsv(queries={("GitHub Actions", "Org/Act", None): ["GHSA-case-0000-0000"],
+                                ("GitHub Actions", "org/act", None): ["GHSA-case-0000-0000"]},
+                       vulns={"GHSA-case-0000-0000": vuln})
+        rc, out, fake = self.run_check(fake=fake)
+        names = {q["package"]["name"] for q in fake.queries}
+        self.assertTrue({"Org/Act", "org/act"} <= names)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(out.count("advisory without exception: Org/Act 1.2.0  GHSA-case-0000-0000"), 1)
+        self.assertIn("Advisories found: 4", out)
+
+    def test_unexpected_osv_structure_exits_2(self):
+        good = VULNS["GHSA-qqpg-mvqg-649v"]
+        bad = {
+            "affected not a dict": dict(good, affected=["x"]),
+            "package not a dict": dict(good, affected=[{"package": "x", "ranges": []}]),
+            "ranges entry not a dict": dict(good, affected=[dict(LOGBACK, ranges=["x"])]),
+        }
+        for label, vuln in bad.items():
+            with self.subTest(label):
+                rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-qqpg-mvqg-649v": vuln}))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("the advisory check could not run: AttributeError", out)
+                self.assertNotIn("Traceback", out)
+
+    def test_control_characters_from_osv_are_neutralised(self):
+        vuln = dict(VULNS["GHSA-qqpg-mvqg-649v"], aliases=["CVE-2026-1225\n::error::x", "\r::warning::y"])
+        vuln["affected"] = [dict(LOGBACK, ranges=[{"type": "ECOSYSTEM", "events": [
+            {"introduced": "0"}, {"fixed": "1.5.25\n::error::x\r"}]}])]
+        self.write("exceptions.txt", "\n".join(EXCEPTIONS.splitlines()[:3]) + "\n")
+        for gh in ("", "true"):
+            with self.subTest(GITHUB_ACTIONS=gh):
+                old = os.environ.get("GITHUB_ACTIONS")
+                os.environ["GITHUB_ACTIONS"] = gh
+                try:
+                    rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-qqpg-mvqg-649v": vuln}))
+                finally:
+                    if old is None:
+                        del os.environ["GITHUB_ACTIONS"]
+                    else:
+                        os.environ["GITHUB_ACTIONS"] = old
+                self.assertEqual(rc, 1, out)
+                self.assertNotIn("\r", out)
+                for line in out.splitlines():
+                    if line.startswith("::"):
+                        self.assertTrue(gh and line.startswith(("::error::advisory without exception: ",
+                                                                "::notice::version not comparable")), line)
+                self.assertIn("CVE-2026-1225 ::error::x", out)
+
 
 class ActionRanges(unittest.TestCase):
     def vuln(self, *events, versions=()):
@@ -276,6 +372,33 @@ class ActionRanges(unittest.TestCase):
 
     def test_explicit_versions_list(self):
         self.assertTrue(ga.action_affected(self.vuln(versions=["v1.2.3"]), "o/r", "1.2.3")[0])
+
+    def test_git_only_entry_is_affected(self):
+        v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"},
+                                      "ranges": [{"type": "GIT", "repo": "https://github.com/o/r",
+                                                  "events": [{"introduced": "0"}, {"fixed": "abc"}]}]}]}
+        self.assertTrue(ga.action_affected(v, "o/r", "9.9.9")[0])
+
+    def test_entry_without_ranges_or_versions_is_affected(self):
+        v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"}}]}
+        self.assertTrue(ga.action_affected(v, "o/r", "9.9.9")[0])
+
+    def test_no_entry_for_the_name_is_affected(self):
+        v = {"id": "X", "affected": [{"package": {"name": "other/r", "ecosystem": "GitHub Actions"},
+                                      "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"},
+                                                                                  {"fixed": "1.0.0"}]}]}]}
+        self.assertTrue(ga.action_affected(v, "o/r", "9.9.9")[0])
+
+    def test_name_differing_in_case_is_matched(self):
+        v = self.vuln({"introduced": "4.0.0"}, {"fixed": "4.1.3"})
+        v["affected"][0]["package"]["name"] = "O/Rr"
+        self.assertTrue(ga.action_affected(v, "o/rR", "4.1.0")[0])
+        self.assertFalse(ga.action_affected(v, "o/rR", "4.1.3")[0])
+
+    def test_event_with_two_keys_is_not_comparable(self):
+        affected, note = ga.action_affected(self.vuln({"introduced": "0", "fixed": "1.0.0"}), "o/r", "6.0.0")
+        self.assertTrue(affected)
+        self.assertIn("not comparable", note)
 
     def test_non_numeric_range_counts_as_affected(self):
         affected, note = ga.action_affected(self.vuln({"introduced": "0"}, {"fixed": "5.0.0-rc1"}), "o/r", "6.0.0")

@@ -211,10 +211,20 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
 - **Módulos de Gradle:** cada componente de `android/gradle/verification-metadata.xml` con un artefacto `.jar` o
   `.aar` (una versión con solo `.pom`/`.module` perdió la resolución de conflictos y no se ejecuta). Se pregunta por
   la versión exacta (ecosistema Maven); el script nunca compara rangos de versiones de Maven.
-- **Acciones de los flujos:** cada línea `uses: owner/repo@<sha> # vX.Y.Z`, en el ecosistema «GitHub Actions». OSV
-  no evalúa versiones en ese ecosistema, así que se pide el paquete sin versión y el script compara los rangos de
-  cada aviso con números X.Y.Z; un rango que no sea numérico cuenta como afectado. Una acción sin comentario de
-  versión (`dtolnay/rust-toolchain`, fijada a la cabeza de su rama `stable`) no se consulta y sale como aviso.
+- **Acciones de los flujos:** **todas** las líneas `uses: owner/repo@<sha>` fijadas a un commit, en el ecosistema
+  «GitHub Actions». OSV no evalúa versiones en ese ecosistema, así que se pide el paquete sin versión (tal como está
+  escrito y, si difiere, en minúsculas; los nombres se comparan sin distinguir mayúsculas) y el script compara los
+  rangos de cada aviso. Solo se compara un comentario que empiece por `vX.Y.Z` (tres partes numéricas), y solo
+  contra rangos numéricos o una lista `versions`. **Lo que el script no puede decidir cuenta como afectado**: un
+  rango no numérico, una entrada sin rangos comparables ni lista de versiones (por ejemplo, solo rangos `GIT`) o un
+  aviso sin entrada para ese paquete.
+- **Versión no comparable:** una acción cuyo comentario no empieza por `vX.Y.Z` (`# v4`, `# 4.1.0`,
+  `# v4.1.0-beta`, o sin versión, como `dtolnay/rust-toolchain`, fijada a la cabeza de su rama `stable`) se consulta
+  igualmente, pero **cualquier aviso de OSV para ese paquete cuenta**; sale una nota por línea. Su texto de versión
+  (el que se escribe en una excepción) es la primera palabra del comentario si empieza por un dígito o por `v` y un
+  dígito (`v4`, `4.1.0`, `v4.1.0-beta`) y, si no, `unversioned`. `# v4` ya no se compara como 4.0.0: el commit puede
+  ser cualquier versión posterior.
+- **Límite conocido:** la versión se toma del comentario; nada comprueba que el commit fijado sea esa etiqueta.
 - Tres notas que nunca hacen fallar la ejecución: `cargo update --dry-run` en `core` y en `core/fuzz`
   (actualizaciones semver pendientes) y la versión de Rust fijada frente a la del canal estable.
 
@@ -231,14 +241,16 @@ imprime cada aviso con módulo, versión, identificadores GHSA y CVE, gravedad y
   una excepción si no hay corrección utilizable.
 - `exception line N expired`: la excepción caducó; se revisa de nuevo y se renueva con nueva fecha o se quita.
 - `exception line N matches nothing`: el aviso ya no aparece (módulo actualizado o aviso retirado); se borra la línea.
-- `the advisory check could not run` (código 2): fallo de red o de lectura. Se relanza; si persiste, se corrige la
-  causa. Un check que no puede ejecutarse nunca sale en verde.
+- `the advisory check could not run` (código 2): fallo de red o de lectura, o una respuesta de OSV con una
+  estructura inesperada (la línea nombra el tipo de excepción). Se relanza; si persiste, se corrige la causa. Un
+  check que no puede ejecutarse nunca sale en verde.
 
-**Cómo añadir una excepción.** Una línea en `android/advisory-exceptions.txt`:
-`ID MÓDULO VERSIÓN CADUCIDAD MOTIVO`, por ejemplo
-`GHSA-qqpg-mvqg-649v ch.qos.logback:logback-core 1.3.16 2027-03-08 no fix in the 1.3.x line ktlint uses`. El ID es el
-de OSV (GHSA-…) o un alias (CVE-…); el módulo es `grupo:nombre` (o `owner/repo` para una acción); la versión es la
-exacta; la excepción vale hasta el día de caducidad incluido. Caducidad corta (unos tres meses) y motivo concreto.
+**Cómo añadir una excepción.** Una línea en `android/advisory-exceptions.txt`: `ID MÓDULO VERSIÓN CADUCIDAD MOTIVO`,
+por ejemplo `GHSA-qqpg-mvqg-649v ch.qos.logback:logback-core 1.3.16 2027-03-08 no fix in the 1.3.x line ktlint uses`.
+El ID es el de OSV (GHSA-…) o un alias (CVE-…); el módulo es `grupo:nombre` (o `owner/repo[/ruta]` para una acción,
+como en el flujo); la versión es la exacta (para una acción, `X.Y.Z` o el texto de versión no comparable,
+`unversioned` incluido); la excepción vale hasta el día de caducidad incluido. Caducidad corta (unos tres meses) y
+motivo concreto.
 
 Hoy solo hay tres excepciones: los avisos BAJOS de logback-core 1.3.16 (GHSA-qqpg-mvqg-649v, GHSA-p47f-322f-whfh y
 GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x que usa ktlint.
