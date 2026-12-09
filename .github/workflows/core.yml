@@ -115,7 +115,10 @@ jobs:
           toolchain: "1.100.1"
           components: rustfmt, clippy
       - name: machine
-        run: uname -m && rustc -vV && grep -m1 '^Features' /proc/cpuinfo || true
+        run: |
+          uname -m
+          rustc -vV
+          grep -m1 '^Features' /proc/cpuinfo || true
       - name: test (SHA-2 backend selected at run time)
         run: |
           cd core
