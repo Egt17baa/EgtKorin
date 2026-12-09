@@ -220,8 +220,9 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
   escrito y, si difiere, en minúsculas; los nombres se comparan sin distinguir mayúsculas) y el script compara los
   rangos de cada aviso. Solo se compara un comentario que empiece por `vX.Y.Z` (tres partes numéricas), y solo
   contra rangos numéricos o una lista `versions`. **Lo que el script no puede decidir cuenta como afectado**: un
-  rango no numérico, una entrada sin rangos comparables ni lista de versiones (por ejemplo, solo rangos `GIT`) o un
-  aviso sin entrada para ese paquete.
+  rango no numérico, una entrada con algún rango que no se puede comparar (por ejemplo, `GIT`, aunque traiga también una lista
+  `versions` sin nuestra versión), una entrada sin rangos ni lista de versiones o un aviso sin entrada para ese
+  paquete.
 - **Versión no comparable:** una acción cuyo comentario no empieza por `vX.Y.Z` (`# v4`, `# 4.1.0`,
   `# v4.1.0-beta`, o sin versión, como `dtolnay/rust-toolchain`, fijada a la cabeza de su rama `stable`) se consulta
   igualmente, pero **cualquier aviso de OSV para ese paquete cuenta**; sale una nota por línea. Su texto de versión

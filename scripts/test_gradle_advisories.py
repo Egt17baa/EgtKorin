@@ -428,6 +428,27 @@ class ActionRanges(unittest.TestCase):
                                                   "events": [{"introduced": "0"}, {"fixed": "abc"}]}]}]}
         self.assertTrue(ga.action_affected(v, "o/r", "9.9.9")[0])
 
+    def test_git_range_with_a_versions_list_is_affected(self):
+        # DEP-5a-02, the audit's probe: GIT range (introduced 0) plus versions that lack ours (pin v1.2.3).
+        v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"},
+                                      "versions": ["v1.0.0"],
+                                      "ranges": [{"type": "GIT", "repo": "https://github.com/o/r",
+                                                  "events": [{"introduced": "0"}]}]}]}
+        affected, note = ga.action_affected(v, "o/r", "1.2.3")
+        self.assertTrue(affected)
+        self.assertIn("range not comparable", note)
+
+    def test_git_range_next_to_a_comparable_one_that_excludes_us_is_affected(self):
+        v = self.vuln({"introduced": "1.0.0"}, {"fixed": "1.1.0"})
+        v["affected"][0]["ranges"].append({"type": "GIT", "repo": "https://github.com/o/r",
+                                           "events": [{"introduced": "0"}]})
+        self.assertTrue(ga.action_affected(v, "o/r", "1.2.3")[0])
+
+    def test_versions_list_without_ours_and_no_ranges_is_not_affected(self):
+        v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"},
+                                      "versions": ["v1.0.0"]}]}
+        self.assertFalse(ga.action_affected(v, "o/r", "1.2.3")[0])
+
     def test_entry_without_ranges_or_versions_is_affected(self):
         v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"}}]}
         self.assertTrue(ga.action_affected(v, "o/r", "9.9.9")[0])

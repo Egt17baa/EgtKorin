@@ -306,8 +306,13 @@ def _entry_affected(a, mine):
     versions = a.get("versions") or []
     if any(_num(v if isinstance(v, str) else None) == mine for v in versions):
         return True, ""
-    ranges = [r for r in a.get("ranges") or []
-              if r.get("type") in ("ECOSYSTEM", "SEMVER") and (r.get("events") or [])]
+    all_ranges = [r for r in a.get("ranges") or [] if isinstance(r, dict)]
+    ranges = [r for r in all_ranges if r.get("type") in ("ECOSYSTEM", "SEMVER") and (r.get("events") or [])]
+    if len(ranges) != len(all_ranges):
+        # A GIT range (or any other kind, or one with no events) is the data that would cover a pin by SHA,
+        # and this script cannot compare it: a `versions` list that lacks ours does not make it unaffected.
+        return True, "range not comparable: %s" % json.dumps(
+            [r.get("type") for r in all_ranges if r not in ranges])
     if not ranges:
         if versions:
             return False, ""
