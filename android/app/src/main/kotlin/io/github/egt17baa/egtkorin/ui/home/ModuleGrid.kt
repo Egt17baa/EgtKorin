@@ -23,18 +23,23 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
-import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
+import io.github.egt17baa.egtkorin.ui.apps.appScanStateLine
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.glass
 
-/** Two-column grid of module cards (a plain Row/Column grid: only four items, and the page scrolls). */
+/**
+ * Two-column grid of module cards (a plain Row/Column grid: only five items, and the page scrolls). [apps] gives the
+ * Antivirus card its line (the app scanner's state).
+ */
 @Composable
 fun ModuleGrid(
     modules: List<ModuleCard>,
     modifier: Modifier = Modifier,
-    onToggle: (FilterCategory, Boolean) -> Unit = { _, _ -> },
+    apps: AppsModuleState = AppsModuleState(),
+    onToggle: (ModuleKind, Boolean) -> Unit = { _, _ -> },
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         modules.chunked(2).forEach { row ->
@@ -43,7 +48,7 @@ fun ModuleGrid(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 row.forEach { card ->
-                    ModuleTile(card, Modifier.weight(1f).fillMaxHeight()) { onToggle(card.kind.category, it) }
+                    ModuleTile(card, apps, Modifier.weight(1f).fillMaxHeight()) { onToggle(card.kind, it) }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
@@ -51,10 +56,14 @@ fun ModuleGrid(
     }
 }
 
-/** One module: the whole tile is its category's switch (one ≥ 48 dp target), announced as name and status. */
+/**
+ * One module: the whole tile is its switch (one ≥ 48 dp target), announced as name and status. The Antivirus card's
+ * status is the app scanner's state line.
+ */
 @Composable
 private fun ModuleTile(
     card: ModuleCard,
+    apps: AppsModuleState,
     modifier: Modifier = Modifier,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -62,7 +71,12 @@ private fun ModuleTile(
     val level = GlassLevel.Subtle
     val text = colors.onGlass(level)
     val name = stringResource(moduleName(card.kind))
-    val status = stringResource(moduleStatus(card.status))
+    val status =
+        if (card.kind == ModuleKind.Antivirus) {
+            appScanStateLine(apps)
+        } else {
+            stringResource(moduleStatus(card.status))
+        }
     val description = stringResource(R.string.module_description, name, status)
     Column(
         modifier
@@ -75,8 +89,7 @@ private fun ModuleTile(
     ) {
         Text(name, color = text, style = MaterialTheme.typography.titleMedium)
         if (card.kind == ModuleKind.Antivirus) {
-            val detail = stringResource(R.string.module_malware_sites)
-            Text(detail, color = text, style = MaterialTheme.typography.labelMedium)
+            Text(stringResource(R.string.apps_module_title), color = text, style = MaterialTheme.typography.labelMedium)
         }
         Text(status, color = text, style = MaterialTheme.typography.bodyMedium)
         Switch(checked = card.enabled, onCheckedChange = null)
@@ -93,6 +106,7 @@ private fun moduleStatus(status: ModuleStatus): Int =
 private fun moduleName(kind: ModuleKind): Int =
     when (kind) {
         ModuleKind.Antivirus -> R.string.module_antivirus
+        ModuleKind.MalwareSites -> R.string.module_malware_sites
         ModuleKind.Antiphishing -> R.string.module_antiphishing
         ModuleKind.Ads -> R.string.module_ads
         ModuleKind.Trackers -> R.string.module_trackers

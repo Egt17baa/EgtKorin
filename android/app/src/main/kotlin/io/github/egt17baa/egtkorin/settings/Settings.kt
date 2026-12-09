@@ -18,7 +18,10 @@ data class Settings(
     val updateOnlyUnmetered: Boolean = true,
     /** Scan the installed apps (off until the user turns it on). */
     val appScanEnabled: Boolean = false,
-    /** Also scan system apps, against the hash list only. */
+    /**
+     * Give system apps the full analysis (permissions, capabilities and trackers, as for the other apps). Off: they are
+     * only compared with the known-malware hash list (`NOT_RATED`), unless the batch suspects root.
+     */
     val scanSystemApps: Boolean = false,
 ) {
     companion object {

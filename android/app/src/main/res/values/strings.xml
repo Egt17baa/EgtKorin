@@ -16,7 +16,6 @@
     <string name="engine_version">Engine %1$s</string>
 
     <string name="scan_now">Scan now</string>
-    <string name="available_soon">Available soon</string>
 
     <string name="module_antivirus">Antivirus</string>
     <string name="module_antiphishing">Antiphishing</string>
@@ -30,8 +29,6 @@
     <string name="tab_network">Network</string>
     <string name="tab_apps">Apps</string>
     <string name="tab_advanced">Advanced</string>
-    <string name="coming_soon">Coming soon</string>
-    <string name="coming_soon_detail">This section will arrive in a later version.</string>
 
     <!-- DNS filter (Plan 4 task 9): VPN session, notifications and their actions. -->
     <string name="vpn_session">EgtKorin DNS filter</string>
@@ -167,4 +164,39 @@
     <string name="apps_alert_public">EgtKorin alert about an app</string>
     <string name="apps_alert_uninstall">Uninstall</string>
     <string name="apps_alert_details">View details</string>
+    <!-- App antivirus screens (Plan 5a, task 13). Only a hash match says «malware»; heuristics are «risk». -->
+    <string name="apps_module_title">App antivirus</string>
+    <string name="apps_state_off">App antivirus is off</string>
+    <string name="apps_state_running">Scanning %1$d of %2$d</string>
+    <string name="apps_state_running_no_count">Scanning…</string>
+    <string name="apps_state_paused">Paused</string>
+    <string name="apps_state_pending">Pending: the first scan will continue by itself</string>
+    <string name="apps_state_done">Apps scanned: %1$d</string>
+    <string name="apps_state_unreadable">The app antivirus state could not be read; trying again.</string>
+    <string name="apps_action_pause">Pause</string>
+    <string name="apps_action_resume">Resume</string>
+    <string name="apps_scan_needs_module">Turn on the app antivirus to scan</string>
+    <string name="apps_control_failed_switch">The app antivirus could not be switched. Try again.</string>
+    <string name="apps_control_failed_pause">The scan could not be paused. Try again.</string>
+    <string name="apps_control_failed_start">The scan could not be started. Try again.</string>
+    <string name="apps_count_known_malware">Known malware: %1$d</string>
+    <string name="apps_count_high">High risk: %1$d</string>
+    <string name="apps_count_failed">Could not be analysed: %1$d</string>
+    <string name="apps_open_list">App list</string>
+    <string name="apps_open_settings">App antivirus settings</string>
+    <string name="apps_settings_system">Also scan the system apps</string>
+    <string name="apps_settings_system_detail">When on, their permissions and code are checked too, as for the other apps.</string>
+    <string name="apps_settings_failed">The app antivirus settings could not be read or saved.</string>
+    <string name="apps_shield_threat">Attention: apps with known malware</string>
+    <string name="apps_shield_threat_detail">Apps that match the known-malware list: %1$d. Open them to see the details.</string>
+    <string name="apps_shield_apps_off">App antivirus is off</string>
+    <string name="apps_shield_first_scan_pending">The first app scan has not finished</string>
+    <string name="apps_shield_first_scan_paused">The first app scan is paused</string>
+    <string name="apps_shield_open_list">View the apps</string>
+    <string name="apps_root_suspected">Your phone appears to be rooted (%1$s)</string>
+    <string name="apps_root_signal_su_binary">an su file is present</string>
+    <string name="apps_root_signal_root_manager">a root manager app is installed</string>
+    <string name="apps_root_signal_test_keys">the system is signed with test keys</string>
+    <string name="apps_root_signal_debuggable_build">the system is a debug build</string>
+    <string name="apps_notifications_missing">Notifications are not allowed. EgtKorin cannot alert you at once; what it finds meanwhile is shown only here.</string>
 </resources>

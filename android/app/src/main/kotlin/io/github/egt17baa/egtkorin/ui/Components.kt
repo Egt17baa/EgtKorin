@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -109,6 +112,27 @@ fun NoticeCard(
     GlassCard(modifier) {
         val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
         Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** A glass row that opens another screen (one ≥ 56 dp target, announced as a button). */
+@Composable
+fun LinkCard(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .glass(GlassLevel.Medium)
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text("$label  ›", color = text, style = MaterialTheme.typography.titleMedium)
     }
 }
 

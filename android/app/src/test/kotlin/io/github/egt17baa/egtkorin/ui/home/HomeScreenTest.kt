@@ -1,20 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.ui.home
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.apps.RootSignal
+import io.github.egt17baa.egtkorin.apps.ScanProgress
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.Route
+import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
+import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
+import io.github.egt17baa.egtkorin.ui.apps.ScanAction
+import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -35,13 +46,26 @@ class HomeScreenTest {
         filter: FilterState = FilterState.Active(emptySet()),
         categories: Set<FilterCategory> = all,
         bypass: Boolean = false,
+        apps: AppsModuleState = PROTECTING,
     ) = HomeState(
         engine = EngineStatus.Ready("0.1.0"),
         checking = false,
         filter = filter,
         privateDnsBypass = bypass,
-        settings = Settings(filterEnabled = filter != FilterState.Off, categories = categories),
+        settings =
+            Settings(filterEnabled = filter != FilterState.Off, categories = categories, appScanEnabled = apps.enabled),
+        apps = apps,
     )
+
+    private fun showApps(
+        apps: AppsModuleState,
+        actions: HomeActions = HomeActions(),
+        busy: Boolean = false,
+        failed: ScanAction? = null,
+    ) {
+        show(state(apps = apps).copy(appScanBusy = busy, appScanFailed = failed), actions)
+        rule.onNodeWithText("Apps").performClick()
+    }
 
     private fun show(
         state: HomeState,
@@ -110,8 +134,8 @@ class HomeScreenTest {
 
     @Test
     fun `module_card_toggles_category - the tile is the switch`() {
-        var changed: Pair<FilterCategory, Boolean>? = null
-        show(state(), HomeActions(onCategory = { c, on -> changed = c to on }))
+        var changed: Pair<FilterCategory?, Boolean>? = null
+        show(state(), HomeActions(onModule = { k, on -> changed = k.category to on }))
         rule
             .onNode(hasContentDescription("Antiphishing: Activo"))
             .performScrollTo()
@@ -150,22 +174,238 @@ class HomeScreenTest {
     }
 
     @Test
-    fun `scan button is disabled and says it arrives soon`() {
-        show(state())
-        rule.onNodeWithText("Analizar ahora").performScrollTo().assertIsNotEnabled()
-        rule.onNodeWithText("Disponible pronto").assertExists()
+    fun home_scan_button_enabled_when_module_on() {
+        var scans = 0
+        show(state(), HomeActions(scan = ScanPanelActions(onScanNow = { scans++ })))
+        rule
+            .onNodeWithText("Analizar ahora")
+            .performScrollTo()
+            .assertIsEnabled()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, scans)
     }
 
     @Test
-    fun `network tab opens the log and the exceptions, apps is coming soon`() {
+    fun `scan button is disabled with the module off and says why`() {
+        show(state(apps = AppsModuleState()))
+        rule.onNodeWithText("Analizar ahora").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Activa el antivirus de apps para analizar").assertExists()
+    }
+
+    @Test
+    fun `network tab opens the log and the exceptions, apps shows the app antivirus`() {
         val opened = mutableListOf<Route>()
         show(state(), HomeActions(onOpen = { opened += it }))
         rule.onNodeWithText("Red").performClick()
         rule.onNodeWithText("Registro de bloqueos", substring = true).performClick()
         rule.onNodeWithText("Excepciones", substring = true).performClick()
         rule.onNodeWithText("Apps").performClick()
-        rule.onNodeWithText("Próximamente").assertExists()
-        assertEquals(listOf(Route.Log, Route.AllowList), opened)
+        rule.onNodeWithText("Antivirus de apps").assertExists()
+        rule.onNodeWithText("Lista de apps", substring = true).performScrollTo().performClick()
+        rule.onNodeWithText("Ajustes del antivirus de apps", substring = true).performScrollTo().performClick()
+        assertEquals(listOf(Route.Log, Route.AllowList, Route.Apps, Route.AppScanSettings), opened)
+    }
+
+    @Test
+    fun running_offers_pause_only() {
+        val running = PROTECTING.copy(fullRunning = true, progress = ScanProgress(true, 3, 10, "com.example.x"))
+        showApps(running)
+        rule.onNodeWithText("Analizando 3 de 10").assertExists()
+        rule.onNodeWithText("Pausar").assertExists()
+        rule.onNodeWithText("Analizar ahora").assertDoesNotExist()
+        rule.onNodeWithText("Reanudar").assertDoesNotExist()
+        rule.onNodeWithText("com.example.x", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun paused_offers_resume_only() {
+        showApps(PROTECTING.copy(initialDone = false, paused = true, fullRunning = true))
+        rule.onNodeWithText("En pausa").assertExists()
+        rule.onNodeWithText("Reanudar").assertExists()
+        rule.onNodeWithText("Pausar").assertDoesNotExist()
+        rule.onNodeWithText("Analizar ahora").assertDoesNotExist()
+    }
+
+    @Test
+    fun pending_says_so_and_offers_scan_now() {
+        showApps(PROTECTING.copy(initialDone = false))
+        rule.onNodeWithText("Pendiente: el primer análisis continuará solo").assertExists()
+        rule.onNodeWithText("Analizar ahora").assertIsEnabled()
+        rule.onNodeWithText("Pausar").assertDoesNotExist()
+    }
+
+    @Test
+    fun pause_and_resume_buttons() {
+        val calls = mutableListOf<String>()
+        val actions =
+            HomeActions(scan = ScanPanelActions(onScanNow = { calls += "resume" }, onPause = { calls += "pause" }))
+        showApps(PROTECTING.copy(fullRunning = true), actions)
+        rule.onNodeWithText("Pausar").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("pause"), calls)
+    }
+
+    @Test
+    fun `resume is the scan call`() {
+        val calls = mutableListOf<String>()
+        val actions =
+            HomeActions(scan = ScanPanelActions(onScanNow = { calls += "resume" }, onPause = { calls += "pause" }))
+        showApps(PROTECTING.copy(initialDone = false, paused = true), actions)
+        rule.onNodeWithText("Reanudar").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("resume"), calls)
+    }
+
+    @Test
+    fun `a busy control disables its button`() {
+        showApps(PROTECTING.copy(fullRunning = true), busy = true)
+        rule.onNodeWithText("Pausar").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a busy control disables its button - in every phase that has one`() {
+        val phases =
+            listOf(
+                PROTECTING to "Analizar ahora",
+                PROTECTING.copy(initialDone = false) to "Analizar ahora",
+                PROTECTING.copy(paused = true) to "Reanudar",
+                PROTECTING.copy(unreadable = true) to "Analizar ahora",
+            )
+        var apps by mutableStateOf(phases.first().first)
+        rule.setContent {
+            AuroraTheme { HomeScreen(state(apps = apps).copy(appScanBusy = true), actions = HomeActions()) }
+        }
+        rule.onNodeWithText("Apps").performClick()
+        for ((phase, label) in phases) {
+            apps = phase
+            rule.waitForIdle()
+            rule.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun `a failed control is shown until dismissed`() {
+        var dismissed = false
+        val actions = HomeActions(scan = ScanPanelActions(onDismiss = { dismissed = true }))
+        showApps(PROTECTING, actions, failed = ScanAction.START)
+        rule.onNodeWithText("No se pudo iniciar el análisis. Inténtalo de nuevo.").assertExists()
+        rule.onNodeWithText("Cerrar").performScrollTo().performClick()
+        assertEquals(true, dismissed)
+    }
+
+    @Test
+    fun threat_shield_keeps_the_protection_switch() {
+        val opened = mutableListOf<Route>()
+        var toggled: Boolean? = null
+        val actions = HomeActions(onToggle = { toggled = it }, onOpen = { opened += it })
+        show(state(apps = PROTECTING.copy(knownMalware = 2)), actions)
+        rule.onNodeWithText("Atención: hay apps con malware conocido").assertExists()
+        rule
+            .onNodeWithText("Apps que coinciden con la lista de malware conocido: 2. Ábrelas para ver los detalles.")
+            .assertExists()
+        rule.onNodeWithText("Estás protegido").assertDoesNotExist()
+        rule.onNodeWithText("Ver las apps").assertHeightIsAtLeast(48.dp).performClick()
+        rule
+            .onNodeWithText("Protección")
+            .performScrollTo()
+            .assertIsOn()
+            .performClick()
+        rule.onNodeWithText("Pausar 15 min").performScrollTo().assertExists()
+        assertEquals(listOf(Route.Apps), opened)
+        assertEquals(false, toggled)
+    }
+
+    @Test
+    fun `partial protection names the app scanner gap`() {
+        show(state(apps = PROTECTING.copy(initialDone = false, paused = true)))
+        rule.onNodeWithText("Protección parcial").assertExists()
+        rule.onNodeWithText("El primer análisis de apps está en pausa").assertExists()
+    }
+
+    @Test
+    fun notifications_missing_shows_hint() {
+        var opened = 0
+        val actions = HomeActions(onNotificationSettings = { opened++ })
+        // canPost() is false for a refused permission and for a switched-off «Avisos de apps» channel alike.
+        showApps(PROTECTING.copy(notificationsAllowed = false), actions)
+        rule.onNodeWithText(NOTIFICATIONS_HINT).performScrollTo().assertExists()
+        rule
+            .onNodeWithText("Permitir notificaciones")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun `no notification hint when alerts can be shown`() {
+        showApps(PROTECTING)
+        rule.onNodeWithText(NOTIFICATIONS_HINT).assertDoesNotExist()
+    }
+
+    @Test
+    fun `no notification hint with the module off`() {
+        showApps(AppsModuleState(notificationsAllowed = false))
+        rule.onNodeWithText(NOTIFICATIONS_HINT).assertDoesNotExist()
+    }
+
+    @Test
+    fun root_banner_only_with_signals() {
+        showApps(PROTECTING.copy(root = setOf(RootSignal.TEST_KEYS, RootSignal.SU_BINARY)))
+        rule
+            .onNodeWithText(
+                "Tu móvil parece estar rooteado (hay un archivo su, el sistema está firmado con claves de prueba)",
+            ).performScrollTo()
+            .assertExists()
+    }
+
+    @Test
+    fun `no root banner without signals`() {
+        showApps(PROTECTING)
+        rule.onNodeWithText("rooteado", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the apps tab counts what the scanner found`() {
+        showApps(PROTECTING.copy(scanned = 40, knownMalware = 1, high = 2, failed = 3))
+        rule.onNodeWithText("Apps analizadas: 40").assertExists()
+        rule.onNodeWithText("Malware conocido: 1").assertExists()
+        rule.onNodeWithText("Riesgo alto: 2").assertExists()
+        rule.onNodeWithText("No se pudieron analizar: 3").assertExists()
+    }
+
+    @Test
+    fun `an unreadable state claims no count and still offers scan now`() {
+        showApps(PROTECTING.copy(scanned = 40, knownMalware = 1, unreadable = true))
+        rule.onNodeWithText("No se pudo leer el estado del antivirus de apps; se vuelve a intentar.").assertExists()
+        rule.onNodeWithText("Apps analizadas: 40").assertDoesNotExist()
+        rule.onNodeWithText("Malware conocido: 1").assertDoesNotExist()
+        rule.onNodeWithText("Analizar ahora").assertIsEnabled()
+    }
+
+    @Test
+    fun antivirus_card_writes_app_scan_setting() {
+        var changed: Pair<ModuleKind, Boolean>? = null
+        show(state(), HomeActions(onModule = { k, on -> changed = k to on }))
+        rule
+            .onNode(hasContentDescription("Antivirus: Apps analizadas: 0"))
+            .performScrollTo()
+            .assertIsOn()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(ModuleKind.Antivirus to false, changed)
+    }
+
+    @Test
+    fun malware_sites_card_toggles_malware_category() {
+        var changed: Pair<ModuleKind, Boolean>? = null
+        show(state(), HomeActions(onModule = { k, on -> changed = k to on }))
+        rule
+            .onNode(hasContentDescription("Webs de malware: Activo"))
+            .performScrollTo()
+            .assertIsOn()
+            .performClick()
+        assertEquals(ModuleKind.MalwareSites to false, changed)
+        assertEquals(1, rule.onAllNodesWithText("Webs de malware").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -179,6 +419,10 @@ class HomeScreenTest {
             ).assertExists()
     }
 }
+
+private const val NOTIFICATIONS_HINT =
+    "Las notificaciones no están permitidas. EgtKorin no puede avisarte al momento; " +
+        "lo que encuentre mientras tanto se verá solo aquí."
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26])

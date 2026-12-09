@@ -47,6 +47,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -253,6 +254,9 @@ class AppGraph(
         val start: suspend () -> Unit = { AppScanScheduler.startFull(appContext) }
         return clearPauseAndStart(scanCursor, start)
     }
+
+    /** Whether the `FULL` run is RUNNING (the Apps tab: «Pausar» only then). */
+    val appScanFullRunning: Flow<Boolean> get() = AppScanScheduler.fullRunning(appContext)
 
     /** The «Avisos de apps» channel; a failure is logged (the first alert tries again). */
     @Suppress("TooGenericExceptionCaught") // Contained: a channel that cannot be created must not stop the startup.

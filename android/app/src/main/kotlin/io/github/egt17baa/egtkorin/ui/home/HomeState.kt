@@ -6,6 +6,8 @@ import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
+import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
+import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 
 sealed interface EngineStatus {
     data class Ready(
@@ -16,13 +18,14 @@ sealed interface EngineStatus {
 }
 
 /**
- * The home screen's module cards, each with the filter category its switch controls. The antivirus card switches
- * the malware-site category (the app scanner joins it in Plan 5).
+ * The home screen's module cards, each with the filter category its switch controls. The antivirus card is the app
+ * scanner (no category: its switch writes `Settings.appScanEnabled` only); malware sites are their own card.
  */
 enum class ModuleKind(
-    val category: FilterCategory,
+    val category: FilterCategory?,
 ) {
-    Antivirus(FilterCategory.MALWARE),
+    Antivirus(null),
+    MalwareSites(FilterCategory.MALWARE),
     Antiphishing(FilterCategory.PHISHING),
     Ads(FilterCategory.ADS),
     Trackers(FilterCategory.TRACKERS),
@@ -46,6 +49,9 @@ data class ModuleCard(
     val status: ModuleStatus,
 )
 
+/** Why the app scanner does not back «Estás protegido» yet. */
+enum class AppsGap { OFF, FIRST_SCAN_PENDING, FIRST_SCAN_PAUSED }
+
 /** What the shield says. Only [Protected] says «Estás protegido». */
 sealed interface Shield {
     /** The startup check is still running. */
@@ -61,13 +67,28 @@ sealed interface Shield {
 
     data object Starting : Shield
 
-    /** Filtering with phishing and malware on and no private DNS bypass (spec Plan 4 §4, §6.5). */
+    /**
+     * Filtering with phishing and malware on and no private DNS bypass (spec Plan 4 §4, §6.5), and the app scanner on
+     * with its first scan done ([AppsModuleState.protects]).
+     */
     data object Protected : Shield
 
-    /** Filtering, but phishing or malware is switched off ([disabled]) or has no list yet ([notReady]). */
+    /**
+     * The app scanner is on and [count] installed apps match the known-malware list: shown whatever the filter does,
+     * below only [Checking] and [Unknown].
+     */
+    data class Threat(
+        val count: Int,
+    ) : Shield
+
+    /**
+     * Filtering, but phishing or malware is switched off ([disabled]) or has no list yet ([notReady]), or the app
+     * scanner does not back the claim yet ([apps]).
+     */
     data class Partial(
         val disabled: Set<FilterCategory>,
         val notReady: Set<FilterCategory>,
+        val apps: AppsGap? = null,
     ) : Shield
 
     /** Strict private DNS: Android sends DNS elsewhere and the filter sees nothing. */
@@ -106,9 +127,15 @@ data class HomeState(
     val settingsFailed: Boolean = false,
     /** Following the filter state failed (logged). */
     val filterFailed: Boolean = false,
+    /** The app scanner (the Antivirus card, the Apps tab, the scan button). */
+    val apps: AppsModuleState = AppsModuleState(),
+    /** A scan control call is in flight: its buttons are disabled. */
+    val appScanBusy: Boolean = false,
+    /** The last scan control call failed (shown until dismissed). */
+    val appScanFailed: ScanAction? = null,
 ) {
     /** Part of the state is unknown: the shield and the modules then claim nothing (fail-safe). */
-    val failed: Boolean get() = settingsFailed || filterFailed
+    val failed: Boolean get() = settingsFailed || filterFailed || apps.unreadable
 
     val listsStale: Boolean get() = ListsAge.isStale(listsInstalledAtUnix, nowMs)
 
@@ -116,9 +143,17 @@ data class HomeState(
         get() =
             when {
                 checking -> Shield.Checking
+
                 failed -> Shield.Unknown
+
+                // The red shield needs the module on: with it off the queue deletes nothing, and the row of an app
+                // uninstalled since would keep it red for ever.
+                apps.enabled && apps.knownMalware > 0 -> Shield.Threat(apps.knownMalware)
+
                 filter is FilterState.Error -> Shield.Error(filter.reason == ENGINE_UNAVAILABLE_REASON)
+
                 engine !is EngineStatus.Ready -> Shield.Unavailable
+
                 else -> filterShield(filter)
             }
 
@@ -135,24 +170,43 @@ data class HomeState(
 
     private fun activeShield(missing: Set<FilterCategory>): Shield {
         val dangerous = missing intersect DANGEROUS
+        val gap = appsGap()
         return when {
             privateDnsBypass -> Shield.PrivateDns
-            dangerous.isEmpty() -> Shield.Protected
-            else -> Shield.Partial(dangerous - settings.categories, dangerous intersect settings.categories)
+            dangerous.isEmpty() && gap == null -> Shield.Protected
+            else -> Shield.Partial(dangerous - settings.categories, dangerous intersect settings.categories, gap)
         }
     }
+
+    /** Null when the app scanner backs «Estás protegido» ([AppsModuleState.protects]). */
+    private fun appsGap(): AppsGap? =
+        when {
+            apps.protects -> null
+            !apps.enabled -> AppsGap.OFF
+            apps.paused -> AppsGap.FIRST_SCAN_PAUSED
+            else -> AppsGap.FIRST_SCAN_PENDING
+        }
 
     val modules: List<ModuleCard>
         get() =
             ModuleKind.entries.map { kind ->
-                val enabled = kind.category in settings.categories
+                val category = kind.category ?: return@map antivirusCard()
+                val enabled = category in settings.categories
                 val active = filter as? FilterState.Active
                 val status =
                     when {
                         failed || active == null || !enabled -> ModuleStatus.NotActive
-                        kind.category in active.missing -> ModuleStatus.NotReady
+                        category in active.missing -> ModuleStatus.NotReady
                         else -> ModuleStatus.Active
                     }
                 ModuleCard(kind, enabled, status)
             }
+
+    /** The app scanner's card follows its own setting, not the filter. */
+    private fun antivirusCard(): ModuleCard =
+        ModuleCard(
+            ModuleKind.Antivirus,
+            apps.enabled,
+            if (!failed && apps.enabled) ModuleStatus.Active else ModuleStatus.NotActive,
+        )
 }

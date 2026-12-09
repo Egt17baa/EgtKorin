@@ -2,7 +2,6 @@
 package io.github.egt17baa.egtkorin.ui.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,9 +35,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
-import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.Route
+import io.github.egt17baa.egtkorin.ui.apps.AppScanPanel
+import io.github.egt17baa.egtkorin.ui.apps.AppsModuleCard
+import io.github.egt17baa.egtkorin.ui.apps.AppsTabActions
+import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
 import io.github.egt17baa.egtkorin.ui.listsDateText
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
@@ -56,10 +57,14 @@ private enum class Tab(
 }
 
 /** Everything the home screen can ask for. */
+@Suppress("LongParameterList") // One callback per thing the screen can ask for, each a no-op by default.
 class HomeActions(
     /** The protection switch (the activity asks for the VPN and notification permissions first). */
     val onToggle: (Boolean) -> Unit = {},
-    val onCategory: (FilterCategory, Boolean) -> Unit = { _, _ -> },
+    /** A module card's switch: a filter category, or the app scanner for [ModuleKind.Antivirus]. */
+    val onModule: (ModuleKind, Boolean) -> Unit = { _, _ -> },
+    /** «Analizar ahora», «Pausar», «Reanudar» and the failure message of the app scanner. */
+    val scan: ScanPanelActions = ScanPanelActions(),
     /** Pause for this many ms; negative: until resumed. */
     val onPause: (Long) -> Unit = {},
     val onResume: () -> Unit = {},
@@ -73,7 +78,10 @@ data class HomeNotice(
     val alertsHidden: Boolean = false,
 )
 
-/** Stateless home screen: header, shield and switch, lists, scan button, module grid and the glass bottom bar. */
+/**
+ * Stateless home screen: header, shield and switch, lists, the app scanner's state and button, module grid, and the
+ * glass bottom bar. The Apps tab is the app scanner ([AppsModuleCard]).
+ */
 @Composable
 fun HomeScreen(
     state: HomeState,
@@ -106,7 +114,17 @@ fun HomeScreen(
                 }
 
                 Tab.Apps -> {
-                    ComingSoon()
+                    AppsModuleCard(
+                        state.apps,
+                        state.appScanBusy,
+                        state.appScanFailed,
+                        AppsTabActions(
+                            scan = actions.scan,
+                            onOpenList = { actions.onOpen(Route.Apps) },
+                            onOpenSettings = { actions.onOpen(Route.AppScanSettings) },
+                            onNotificationSettings = actions.onNotificationSettings,
+                        ),
+                    )
                 }
 
                 Tab.Advanced -> {
@@ -142,8 +160,8 @@ private fun HomeContent(
 ) {
     ShieldCard(state, actions = actions, notice = notice)
     ListsAgeCard(state)
-    ScanButton()
-    ModuleGrid(state.modules, onToggle = actions.onCategory)
+    AppScanPanel(state.apps, state.appScanBusy, state.appScanFailed, actions.scan, level = GlassLevel.Subtle)
+    ModuleGrid(state.modules, apps = state.apps, onToggle = actions.onModule)
 }
 
 @Composable
@@ -157,80 +175,6 @@ private fun ListsAgeCard(state: HomeState) {
         if (state.listsStale) {
             Text(stringResource(R.string.lists_stale), color = text, style = MaterialTheme.typography.bodyMedium)
         }
-    }
-}
-
-@Composable
-private fun ScanButton() {
-    val colors = LocalAuroraColors.current
-    Column(
-        Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        // Disabled until Plan 5 brings the scanner; the explanation sits beside it so it is read as one unit.
-        Button(
-            onClick = {},
-            enabled = false,
-            modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
-            colors =
-                ButtonDefaults.buttonColors(
-                    disabledContainerColor = colors.seed.copy(alpha = 0.25f),
-                    disabledContentColor = colors.onBase,
-                ),
-        ) {
-            Text(stringResource(R.string.scan_now), style = MaterialTheme.typography.labelLarge)
-        }
-        Text(
-            stringResource(R.string.available_soon),
-            color = colors.onBase,
-            style = MaterialTheme.typography.labelMedium,
-        )
-    }
-}
-
-/** A glass row that opens another screen. */
-@Composable
-private fun LinkCard(
-    label: String,
-    onClick: () -> Unit,
-) {
-    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .glass(GlassLevel.Medium)
-            .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 56.dp)
-            .padding(16.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text("$label  ›", color = text, style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-@Composable
-private fun ComingSoon() {
-    val colors = LocalAuroraColors.current
-    val level = GlassLevel.Medium
-    val text = colors.onGlass(level)
-    Column(
-        Modifier.fillMaxWidth().glass(level).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            stringResource(R.string.coming_soon),
-            color = text,
-            style = MaterialTheme.typography.headlineMedium,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            stringResource(R.string.coming_soon_detail),
-            color = text,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-        )
     }
 }
 

@@ -8,6 +8,10 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.DAY_MS
 import io.github.egt17baa.egtkorin.ui.FakeFilterControls
 import io.github.egt17baa.egtkorin.ui.RecordingLog
+import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
+import io.github.egt17baa.egtkorin.ui.apps.AppScanPhase
+import io.github.egt17baa.egtkorin.ui.apps.FakeAppsSources
+import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +33,37 @@ class HomeViewModelTest {
     private val listsChanged = MutableStateFlow<Any?>(null)
     private var installedAt: Long? = (now - DAY_MS) / 1000
     private val log = RecordingLog()
+    private val apps = FakeAppsSources()
+    private val written = mutableListOf<String>()
+    private var writeFails = false
+    private var resumeAnswer = true
+
+    private fun sources(
+        settingsFlow: Flow<Settings> = settings,
+        installed: () -> Long? = { installedAt },
+    ) = HomeSources(
+        controls,
+        settingsFlow,
+        listsChanged,
+        installed,
+        { now },
+        appScan =
+            AppScanAccess(
+                sources = apps.sources(),
+                setEnabled = { on ->
+                    check(!writeFails) { "datastore" }
+                    written += "setting:$on"
+                },
+                pause = {
+                    written += "pause"
+                    true
+                },
+                resume = {
+                    written += "resume"
+                    resumeAnswer
+                },
+            ),
+    )
 
     private fun TestScope.viewModel(
         loader: NativeLoader = NativeLoader {},
@@ -36,7 +71,7 @@ class HomeViewModelTest {
         version: () -> String = { "0.1.0" },
     ) = HomeViewModel(
         loader = loader,
-        sources = HomeSources(controls, settingsFlow, listsChanged, { installedAt }, { now }),
+        sources = sources(settingsFlow),
         dispatcher = StandardTestDispatcher(testScheduler),
         engineVersion = version,
         log = log,
@@ -196,7 +231,7 @@ class HomeViewModelTest {
             val vm =
                 HomeViewModel(
                     loader = NativeLoader {},
-                    sources = HomeSources(controls, settings, listsChanged, { error("disk") }, { now }),
+                    sources = sources(installed = { error("disk") }),
                     dispatcher = StandardTestDispatcher(testScheduler),
                     engineVersion = { "1" },
                     log = log,
@@ -205,6 +240,92 @@ class HomeViewModelTest {
 
             assertEquals(null, vm.state.value.listsInstalledAtUnix)
             assertTrue(log.entries.isNotEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun antivirus_card_writes_app_scan_setting() =
+        runTest {
+            val vm = viewModel()
+            vm.setModule(ModuleKind.Antivirus, true) {}
+            testScheduler.advanceUntilIdle()
+            vm.setModule(ModuleKind.Antivirus, false) {}
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("setting:true", "setting:false"), written)
+            assertTrue("the card never switches a filter category", controls.calls.isEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun malware_sites_card_toggles_malware_category() =
+        runTest {
+            val vm = viewModel()
+            vm.setModule(ModuleKind.MalwareSites, false) { error("never asked") }
+            vm.setModule(ModuleKind.Antiphishing, true) {}
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("category:MALWARE:false", "category:PHISHING:true"), controls.calls)
+            assertTrue(written.isEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun antivirus_card_on_asks_for_notifications_after_writing() =
+        runTest {
+            val vm = viewModel()
+            vm.setModule(ModuleKind.Antivirus, true) { written += "ask" }
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("setting:true", "ask"), written)
+
+            vm.setModule(ModuleKind.Antivirus, false) { written += "ask" }
+            testScheduler.advanceUntilIdle()
+            assertEquals("switching off never asks", listOf("setting:true", "ask", "setting:false"), written)
+
+            writeFails = true
+            vm.setModule(ModuleKind.Antivirus, true) { written += "ask" }
+            testScheduler.advanceUntilIdle()
+            assertEquals("a write that failed asks nothing", 3, written.size)
+            assertEquals(ScanAction.SWITCH, vm.state.value.appScanFailed)
+            vm.close()
+        }
+
+    @Test
+    fun the_app_scanner_state_and_its_controls_reach_the_home_state() =
+        runTest {
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertEquals(AppScanPhase.DONE, vm.state.value.apps.phase)
+
+            apps.fullRunning.value = true
+            resumeAnswer = false
+            vm.scanNow()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AppScanPhase.RUNNING, vm.state.value.apps.phase)
+            assertEquals(listOf("resume"), written)
+            assertEquals(ScanAction.START, vm.state.value.appScanFailed)
+            vm.dismissScanMessage()
+            vm.pauseScan()
+            testScheduler.advanceUntilIdle()
+            assertEquals(null, vm.state.value.appScanFailed)
+            assertEquals(listOf("resume", "pause"), written)
+            assertFalse(vm.state.value.appScanBusy)
+            vm.close()
+        }
+
+    @Test
+    fun refresh_reads_can_post_again() =
+        runTest {
+            apps.canPost = false
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.apps.notificationsAllowed)
+
+            apps.canPost = true
+            vm.refresh()
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.state.value.apps.notificationsAllowed)
             vm.close()
         }
 }

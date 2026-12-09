@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.apps
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.ui.GlassCard
+import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
+import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+
+/** The app scanner's settings (spec Plan 5a §6): the module switch, system apps, and «Analizar ahora». */
+@Composable
+fun AppScanSettingsScreen(
+    state: AppScanSettingsState,
+    modifier: Modifier = Modifier,
+    actions: AppScanSettingsActions = AppScanSettingsActions(),
+) {
+    SubScreen(stringResource(R.string.apps_open_settings), actions.onBack, modifier) {
+        if (state.settingsFailed) item { NoticeCard(stringResource(R.string.apps_settings_failed)) }
+        item {
+            GlassCard {
+                SwitchRow(
+                    stringResource(R.string.apps_module_title),
+                    state.apps.enabled,
+                    enabled = !state.busy,
+                    onChange = actions.onEnabled,
+                )
+                SwitchRow(
+                    stringResource(R.string.apps_settings_system),
+                    state.scanSystemApps,
+                    enabled = true,
+                    onChange = actions.onScanSystemApps,
+                    detail = stringResource(R.string.apps_settings_system_detail),
+                )
+            }
+        }
+        item { GlassCard { AppScanPanel(state.apps, state.busy, state.failed, actions.scan) } }
+    }
+}
+
+/** A labelled switch: the whole row (≥ 48 dp) is the target. */
+@Composable
+private fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+    detail: String? = null,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = MIN_TOUCH)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = text, style = MaterialTheme.typography.bodyLarge)
+            detail?.let { Text(it, color = text, style = MaterialTheme.typography.bodySmall) }
+        }
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}

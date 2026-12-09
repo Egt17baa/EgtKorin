@@ -16,7 +16,6 @@
     <string name="engine_version">Motor %1$s</string>
 
     <string name="scan_now">Analizar ahora</string>
-    <string name="available_soon">Disponible pronto</string>
 
     <string name="module_antivirus">Antivirus</string>
     <string name="module_antiphishing">Antiphishing</string>
@@ -30,8 +29,6 @@
     <string name="tab_network">Red</string>
     <string name="tab_apps">Apps</string>
     <string name="tab_advanced">Avanzado</string>
-    <string name="coming_soon">Próximamente</string>
-    <string name="coming_soon_detail">Esta sección llegará en una versión posterior.</string>
 
     <!-- Filtro DNS (Plan 4, tarea 9): sesión VPN, notificaciones y sus acciones. -->
     <string name="vpn_session">Filtro DNS de EgtKorin</string>
@@ -167,4 +164,39 @@
     <string name="apps_alert_public">Aviso de EgtKorin sobre una app</string>
     <string name="apps_alert_uninstall">Desinstalar</string>
     <string name="apps_alert_details">Ver detalles</string>
+    <!-- Pantallas del antivirus de apps (Plan 5a, tarea 13). Solo una coincidencia de hash dice «malware»; lo heurístico es «riesgo». -->
+    <string name="apps_module_title">Antivirus de apps</string>
+    <string name="apps_state_off">Antivirus de apps desactivado</string>
+    <string name="apps_state_running">Analizando %1$d de %2$d</string>
+    <string name="apps_state_running_no_count">Analizando…</string>
+    <string name="apps_state_paused">En pausa</string>
+    <string name="apps_state_pending">Pendiente: el primer análisis continuará solo</string>
+    <string name="apps_state_done">Apps analizadas: %1$d</string>
+    <string name="apps_state_unreadable">No se pudo leer el estado del antivirus de apps; se vuelve a intentar.</string>
+    <string name="apps_action_pause">Pausar</string>
+    <string name="apps_action_resume">Reanudar</string>
+    <string name="apps_scan_needs_module">Activa el antivirus de apps para analizar</string>
+    <string name="apps_control_failed_switch">No se pudo cambiar el antivirus de apps. Inténtalo de nuevo.</string>
+    <string name="apps_control_failed_pause">No se pudo pausar el análisis. Inténtalo de nuevo.</string>
+    <string name="apps_control_failed_start">No se pudo iniciar el análisis. Inténtalo de nuevo.</string>
+    <string name="apps_count_known_malware">Malware conocido: %1$d</string>
+    <string name="apps_count_high">Riesgo alto: %1$d</string>
+    <string name="apps_count_failed">No se pudieron analizar: %1$d</string>
+    <string name="apps_open_list">Lista de apps</string>
+    <string name="apps_open_settings">Ajustes del antivirus de apps</string>
+    <string name="apps_settings_system">Analizar también las apps del sistema</string>
+    <string name="apps_settings_system_detail">Si está activado, también se revisan sus permisos y su código, como en las demás apps.</string>
+    <string name="apps_settings_failed">No se pudieron leer o guardar los ajustes del antivirus de apps.</string>
+    <string name="apps_shield_threat">Atención: hay apps con malware conocido</string>
+    <string name="apps_shield_threat_detail">Apps que coinciden con la lista de malware conocido: %1$d. Ábrelas para ver los detalles.</string>
+    <string name="apps_shield_apps_off">Antivirus de apps desactivado</string>
+    <string name="apps_shield_first_scan_pending">El primer análisis de apps no ha terminado</string>
+    <string name="apps_shield_first_scan_paused">El primer análisis de apps está en pausa</string>
+    <string name="apps_shield_open_list">Ver las apps</string>
+    <string name="apps_root_suspected">Tu móvil parece estar rooteado (%1$s)</string>
+    <string name="apps_root_signal_su_binary">hay un archivo su</string>
+    <string name="apps_root_signal_root_manager">hay una app de gestión de root instalada</string>
+    <string name="apps_root_signal_test_keys">el sistema está firmado con claves de prueba</string>
+    <string name="apps_root_signal_debuggable_build">el sistema es una compilación de depuración</string>
+    <string name="apps_notifications_missing">Las notificaciones no están permitidas. EgtKorin no puede avisarte al momento; lo que encuentre mientras tanto se verá solo aquí.</string>
 </resources>

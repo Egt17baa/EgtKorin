@@ -22,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -476,6 +477,32 @@ class AppScanWorkerTest {
         for (name in names) {
             assertEquals(name, WorkInfo.State.CANCELLED, awaitWork(name, ::finished).state)
         }
+    }
+
+    @Test
+    fun full_running_follows_the_full_work() {
+        val running = AppScanScheduler.fullRunning(context)
+
+        fun awaitRunning(expected: Boolean) =
+            assertTrue(runBlocking { withTimeoutOrNull(WAIT_MS) { running.first { it == expected } } } != null)
+
+        assertFalse("nothing enqueued", runBlocking { running.first() })
+
+        Doubles.finished = false // cut short: enqueued again, waiting for its retry
+        startFull()
+        awaitWork(AppScanScheduler.FULL_WORK, ::retried)
+        awaitRunning(false)
+        assertFalse("ENQUEUED for a retry is not running", runBlocking { running.first() })
+
+        Doubles.finished = true
+        Doubles.gate = CompletableDeferred()
+        startFull()
+        awaitWork(AppScanScheduler.FULL_WORK) { it.state == WorkInfo.State.RUNNING && Doubles.modes.size == 2 }
+        awaitRunning(true)
+
+        releaseGate()
+        assertEquals(WorkInfo.State.SUCCEEDED, awaitWork(AppScanScheduler.FULL_WORK, ::finished).state)
+        awaitRunning(false)
     }
 
     @Test

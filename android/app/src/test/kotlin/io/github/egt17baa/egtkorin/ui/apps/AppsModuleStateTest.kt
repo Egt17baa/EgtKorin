@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.apps
+
+import io.github.egt17baa.egtkorin.apps.RootSignal
+import io.github.egt17baa.egtkorin.apps.ScanCursor
+import io.github.egt17baa.egtkorin.apps.ScanProgress
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppsModuleStateTest {
+    private val fake = FakeAppsSources()
+    private val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val log = RecordingLog()
+
+    /** Collects [appsModule] in the background; the latest state is in the returned list's last element. */
+    private fun TestScope.follow(sources: AppsSources = fake.sources()): MutableList<AppsModuleState> {
+        val seen = mutableListOf<AppsModuleState>()
+        backgroundScope.launch { appsModule(sources, refresh, log).collect { seen += it } }
+        runCurrent()
+        return seen
+    }
+
+    @Test
+    fun phase_follows_cursor_setting_and_full_work() =
+        runTest {
+            val seen = follow()
+
+            fun phase() = seen.last().phase
+
+            assertEquals(AppScanPhase.DONE, phase())
+
+            fake.progress.value = ScanProgress(running = true, done = 1, total = 3, current = "x")
+            runCurrent()
+            assertEquals("a queue call is not the FULL run", AppScanPhase.DONE, phase())
+
+            fake.fullRunning.value = true
+            runCurrent()
+            assertEquals(AppScanPhase.RUNNING, phase())
+
+            fake.cursor.value = ScanCursor(firstScanPausedMs = 5)
+            runCurrent()
+            assertEquals("the pause is written: a run still listed is ending", AppScanPhase.PAUSED, phase())
+
+            fake.fullRunning.value = false
+            fake.cursor.value = ScanCursor()
+            runCurrent()
+            assertEquals(AppScanPhase.PENDING, phase())
+
+            fake.settings.value = Settings(appScanEnabled = false)
+            fake.fullRunning.value = true
+            runCurrent()
+            assertEquals(AppScanPhase.OFF, phase())
+            assertEquals(ScanProgress(running = true, done = 1, total = 3, current = "x"), seen.last().progress)
+        }
+
+    @Test
+    fun protects_only_when_on_first_scan_done_and_readable() {
+        assertTrue(PROTECTING.protects)
+        assertFalse(PROTECTING.copy(enabled = false).protects)
+        assertFalse(PROTECTING.copy(initialDone = false).protects)
+        assertFalse(PROTECTING.copy(unreadable = true).protects)
+        assertFalse("the default is the fail-safe state", AppsModuleState().protects)
+    }
+
+    @Test
+    fun cursor_read_failure_is_contained_and_never_protected() =
+        runTest {
+            var reads = 0
+            val flaky: Flow<ScanCursor> =
+                flow {
+                    reads++
+                    if (reads == 1) throw IOException("datastore")
+                    emit(ScanCursor(initialScanDoneMs = 1))
+                }
+            val seen = follow(fake.sources(cursorFlow = flaky))
+
+            val failing = seen.last()
+            assertTrue(failing.unreadable)
+            assertFalse(failing.protects)
+            assertFalse("never read as first scan done", failing.initialDone)
+            assertTrue(log.entries.any { it.second is IOException })
+
+            advanceTimeBy(1_001)
+            runCurrent()
+
+            assertEquals(2, reads)
+            assertFalse(seen.last().unreadable)
+            assertTrue(seen.last().protects)
+        }
+
+    @Test
+    fun rows_and_trust_failures_are_contained_too() =
+        runTest {
+            var reads = 0
+            val sources =
+                fake.sources().let {
+                    AppsSources(
+                        settings = it.settings,
+                        cursor = it.cursor,
+                        rows =
+                            flow {
+                                reads++
+                                check(reads > 1) { "room" }
+                                emit(emptyList())
+                            },
+                        trust = it.trust,
+                        progress = it.progress,
+                        fullRunning = it.fullRunning,
+                        root = it.root,
+                        canPost = it.canPost,
+                    )
+                }
+            val seen = follow(sources)
+            assertTrue(seen.last().unreadable)
+
+            advanceTimeBy(1_001)
+            runCurrent()
+            assertFalse(seen.last().unreadable)
+        }
+
+    @Test
+    fun full_running_and_root_failures_read_as_false_and_empty() =
+        runTest {
+            val seen =
+                follow(
+                    fake.sources(
+                        fullRunningFlow = flow { throw IllegalStateException("work") },
+                        rootFlow = flow { throw IllegalStateException("root") },
+                    ),
+                )
+
+            val state = seen.last()
+            assertFalse(state.fullRunning)
+            assertEquals(emptySet<RootSignal>(), state.root)
+            assertFalse(state.unreadable)
+            assertEquals(2, log.entries.size)
+        }
+
+    @Test
+    fun trusted_high_app_is_not_counted() =
+        runTest {
+            fake.rows.value = listOf(scanRow("com.a", AppVerdict.HIGH), scanRow("com.b", AppVerdict.HIGH))
+            fake.trust.value = listOf(trustOf("com.a"), trustOf("com.b", digest = "other"))
+            val seen = follow()
+
+            assertEquals("a trust row with another signer is no trust", 1, seen.last().high)
+            assertEquals(2, seen.last().scanned)
+        }
+
+    @Test
+    fun known_malware_counts_even_if_trusted() =
+        runTest {
+            fake.rows.value = listOf(scanRow("com.a", AppVerdict.KNOWN_MALWARE), scanRow("com.b", AppVerdict.MEDIUM))
+            fake.trust.value = listOf(trustOf("com.a"))
+            val seen = follow()
+
+            assertEquals(1, seen.last().knownMalware)
+            assertEquals(0, seen.last().high)
+        }
+
+    @Test
+    fun failed_rows_are_counted_apart() =
+        runTest {
+            fake.rows.value =
+                listOf(
+                    scanRow("com.a", AppVerdict.UNSCANNED, ScanStatus.FAILED),
+                    scanRow("com.b", AppVerdict.LOW),
+                    scanRow("com.c", AppVerdict.NOT_RATED, system = true),
+                )
+            val seen = follow()
+
+            assertEquals(1, seen.last().failed)
+            assertEquals(2, seen.last().scanned)
+        }
+
+    @Test
+    fun can_post_is_read_at_start_and_on_refresh() =
+        runTest {
+            fake.canPost = false
+            val seen = follow()
+            assertFalse(seen.last().notificationsAllowed)
+
+            fake.canPost = true
+            refresh.tryEmit(Unit)
+            runCurrent()
+            assertTrue(seen.last().notificationsAllowed)
+            assertEquals(2, fake.canPostCalls)
+        }
+
+    @Test
+    fun is_trusted_needs_the_same_known_signer() {
+        val row = scanRow("com.a")
+        assertTrue(isTrusted(row, trustOf("com.a")))
+        assertFalse(isTrusted(row, null))
+        assertFalse(isTrusted(row, trustOf("com.a", digest = "other")))
+        assertFalse(isTrusted(row.copy(signingDigest = null), trustOf("com.a")))
+    }
+}

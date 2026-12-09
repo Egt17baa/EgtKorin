@@ -23,6 +23,9 @@ import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.ui.AppContent
 import io.github.egt17baa.egtkorin.ui.ScreenModels
 import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
+import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
+import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
+import io.github.egt17baa.egtkorin.ui.apps.AppsSources
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
@@ -40,7 +43,7 @@ import kotlinx.coroutines.launch
  * The only activity: the four screens, plus the permissions behind the protection switch ([PermissionGate]): VPN
  * consent through `VpnService.prepare`, and POST_NOTIFICATIONS on Android 13+ when protection is turned on. It also
  * receives the app alerts' requests ([AppIntents.requestOf], Task 12) and hands them to [AlertRequestHandler]; it
- * does not navigate (the Apps tab collects `AppGraph.appDetailRequests`, Task 13).
+ * does not navigate (`AppContent` collects `AppGraph.appDetailRequests`, Task 13).
  */
 class MainActivity :
     ComponentActivity(),
@@ -55,8 +58,18 @@ class MainActivity :
                 listsChanged = combine(graph.listsUpdater.lastResult, graph.listsUpdater.installs) { r, n -> r to n },
                 listsInstalledAtUnix = graph.listsStore::installedGeneratedAtUnix,
                 clock = System::currentTimeMillis,
+                appScan =
+                    AppScanAccess(
+                        sources = appsSources(),
+                        setEnabled = ::writeAppScanEnabled,
+                        pause = graph::pauseAppScan,
+                        resume = graph::resumeAppScan,
+                    ),
             )
         }
+    }
+    private val appScanSettings by viewModels<AppScanSettingsViewModel> {
+        AppScanSettingsViewModel.factory({ graph.settings }, ::appsSources, graph::pauseAppScan, graph::resumeAppScan)
     }
     private val log by viewModels<LogViewModel> {
         LogViewModel.factory(
@@ -92,7 +105,11 @@ class MainActivity :
             protection.onVpnResult(it.resultCode == RESULT_OK)
         }
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { protection.onNotificationsResult(it) }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            protection.onNotificationsResult(it)
+            // The Apps tab's hint follows the answer (it reads AppAlerts.canPost again).
+            home.refresh()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,8 +123,8 @@ class MainActivity :
                 memory = switchMemory,
             )
         enableEdgeToEdge()
-        val models = ScreenModels({ home }, { log }, { allowList }, { settings })
-        setContent { AppContent(models, protection, ::openNotificationSettings) }
+        val models = ScreenModels({ home }, { log }, { allowList }, { settings }, { appScanSettings })
+        setContent { AppContent(models, protection, ::openNotificationSettings, graph.appDetailRequests) }
         // A recreated activity already handled its intent.
         if (savedInstanceState == null) handleAlert(intent)
     }
@@ -150,6 +167,24 @@ class MainActivity :
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    /** The app scanner's state for the screens (decisions C3); nothing here is read on the main thread. */
+    private fun appsSources() =
+        AppsSources(
+            settings = graph.settings.settings,
+            cursor = graph.scanCursor.cursor,
+            rows = graph.db.appScans().observeAll(),
+            trust = graph.db.trustedApps().observeAll(),
+            progress = graph.appScanner.progress,
+            fullRunning = graph.appScanFullRunning,
+            root = graph.appScanner.rootSignals,
+            canPost = graph.appAlerts::canPost,
+        )
+
+    /** The Antivirus card's switch: `Settings.appScanEnabled` and nothing else (the `AppGraph` observer follows it). */
+    private suspend fun writeAppScanEnabled(on: Boolean) {
+        graph.settings.update { it.copy(appScanEnabled = on) }
     }
 
     private fun openNotificationSettings() {

@@ -12,6 +12,9 @@ import io.github.egt17baa.egtkorin.filter.FilterControls
 import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
+import io.github.egt17baa.egtkorin.ui.apps.AppScanControls
+import io.github.egt17baa.egtkorin.ui.apps.appsModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -41,6 +44,8 @@ class HomeSources(
     /** [io.github.egt17baa.egtkorin.lists.ListsStore.installedGeneratedAtUnix]: a small file read. */
     val listsInstalledAtUnix: () -> Long?,
     val clock: () -> Long,
+    /** The app scanner: its state ([appsModule]) and its controls. */
+    val appScan: AppScanAccess,
 )
 
 /**
@@ -48,6 +53,7 @@ class HomeSources(
  * DataStore) runs on [dispatcher], never on the main thread; tests inject a deterministic one. Every collector
  * contains its failures: they are logged ([log], `Log.w` in the app) and shown, never thrown.
  */
+@Suppress("TooManyFunctions") // One small entry per control of the screen.
 class HomeViewModel(
     private val loader: NativeLoader,
     private val sources: HomeSources,
@@ -64,6 +70,8 @@ class HomeViewModel(
     private val mutableState = MutableStateFlow(HomeState())
     private val refreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val state: StateFlow<HomeState> = mutableState.asStateFlow()
+    private val controls =
+        AppScanControls(scope, sources.appScan.setEnabled, sources.appScan.pause, sources.appScan.resume, log)
 
     init {
         scope.launch { checkEngine() }
@@ -83,6 +91,13 @@ class HomeViewModel(
                 mutableState.update { it.copy(listsInstalledAtUnix = installed, nowMs = sources.clock()) }
             }
         }
+        // The app scanner: never throws (appsModule contains its failures); canPost is read again on every refresh.
+        scope.launch {
+            appsModule(sources.appScan.sources, refreshes, log)
+                .collect { a -> mutableState.update { it.copy(apps = a) } }
+        }
+        scope.launch { controls.busy.collect { b -> mutableState.update { it.copy(appScanBusy = b) } } }
+        scope.launch { controls.failed.collect { f -> mutableState.update { it.copy(appScanFailed = f) } } }
     }
 
     fun start() = sources.filter.start()
@@ -102,7 +117,32 @@ class HomeViewModel(
         enabled: Boolean,
     ) = sources.filter.setCategory(c, enabled)
 
-    /** Reads the lists' date again (call when the screen becomes visible). */
+    /**
+     * A module card's switch. A filter category goes to the filter; the Antivirus card writes `Settings.appScanEnabled`
+     * only and, when switched on, calls [askNotifications] once the write succeeded (on this view model's dispatcher).
+     */
+    fun setModule(
+        kind: ModuleKind,
+        on: Boolean,
+        askNotifications: () -> Unit,
+    ) {
+        val category = kind.category
+        if (category != null) {
+            setCategory(category, on)
+        } else {
+            controls.setEnabled(on) { if (on) askNotifications() }
+        }
+    }
+
+    /** «Analizar ahora» and «Reanudar». */
+    fun scanNow() = controls.scanNow()
+
+    /** «Pausar». */
+    fun pauseScan() = controls.pause()
+
+    fun dismissScanMessage() = controls.dismiss()
+
+    /** Reads the lists' date and whether alerts can be shown again (call when the screen becomes visible). */
     fun refresh() {
         refreshes.tryEmit(Unit)
     }
@@ -186,7 +226,7 @@ private const val RETRY_MAX_MS = 60_000L
 private const val RETRY_MAX_SHIFT = 6L
 
 /** Retries for ever after [onFailure], waiting 1 s, 2 s, 4 s... up to 60 s; cancellation is never retried. */
-private fun <T> Flow<T>.retryWithBackoff(onFailure: (Throwable) -> Unit): Flow<T> =
+internal fun <T> Flow<T>.retryWithBackoff(onFailure: (Throwable) -> Unit): Flow<T> =
     retryWhen { e, attempt ->
         if (e is CancellationException) throw e
         onFailure(e)

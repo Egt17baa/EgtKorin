@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.apps
+
+import io.github.egt17baa.egtkorin.apps.AlertKind
+import io.github.egt17baa.egtkorin.apps.AlertPolicy
+import io.github.egt17baa.egtkorin.apps.RootSignal
+import io.github.egt17baa.egtkorin.apps.ScanCursor
+import io.github.egt17baa.egtkorin.apps.ScanProgress
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.home.retryWithBackoff
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Where the app scanner stands, as the Apps tab, the home button and the module settings show it (decisions D1). */
+enum class AppScanPhase { OFF, PAUSED, RUNNING, PENDING, DONE }
+
+/** The app scanner as the UI sees it. The default is the fail-safe one: off, nothing claimed. */
+data class AppsModuleState(
+    val enabled: Boolean = false,
+    val initialDone: Boolean = false,
+    /** The user paused the first scan (the scan cursor's `firstScanPausedMs`). */
+    val paused: Boolean = false,
+    /** The `FULL` work is RUNNING (not merely enqueued for a retry). */
+    val fullRunning: Boolean = false,
+    val progress: ScanProgress = ScanProgress.IDLE,
+    /** Rows not FAILED. */
+    val scanned: Int = 0,
+    val knownMalware: Int = 0,
+    /** High-risk rows the user does not trust. */
+    val high: Int = 0,
+    val failed: Int = 0,
+    val root: Set<RootSignal> = emptySet(),
+    /** An alert would be shown now (`AppAlerts.canPost`: the permission and the «Avisos de apps» channel). */
+    val notificationsAllowed: Boolean = true,
+    /** The cursor, the rows or the trust list could not be read (logged, retried): nothing is claimed. */
+    val unreadable: Boolean = false,
+) {
+    /** With the pause written, a run still listed as running is ending: [AppScanPhase.PAUSED] comes first. */
+    val phase: AppScanPhase
+        get() =
+            when {
+                !enabled -> AppScanPhase.OFF
+                paused -> AppScanPhase.PAUSED
+                fullRunning -> AppScanPhase.RUNNING
+                !initialDone -> AppScanPhase.PENDING
+                else -> AppScanPhase.DONE
+            }
+
+    /** The app scanner backs «Estás protegido»: on, its first scan done, and its state readable. */
+    val protects: Boolean get() = enabled && initialDone && !unreadable
+}
+
+/** Where [appsModule] reads from (the app graph's flows; tests pass their own). */
+@Suppress("LongParameterList") // The eight sources of decisions C3, by name.
+class AppsSources(
+    val settings: Flow<Settings>,
+    /** The scan cursor: may throw an `IOException`. */
+    val cursor: Flow<ScanCursor>,
+    val rows: Flow<List<AppScanResultEntity>>,
+    val trust: Flow<List<TrustedAppEntity>>,
+    val progress: Flow<ScanProgress>,
+    val fullRunning: Flow<Boolean>,
+    val root: Flow<Set<RootSignal>>,
+    /** `AppAlerts.canPost`: a binder call, never on the main thread. */
+    val canPost: () -> Boolean,
+)
+
+/**
+ * The app scanner's state, and the only UI reader of the scan cursor. Never throws. A failure of the settings, the
+ * cursor, the rows or the trust list (not a cancellation) is logged, marks the state [AppsModuleState.unreadable] and
+ * is retried with the 1 s → 60 s backoff; the next good read clears it. A failure of the `FULL` work or of the root
+ * signals is logged and read as false and empty. [AppsSources.canPost] is read at start and on every [refresh], in the
+ * collector's context.
+ */
+fun appsModule(
+    sources: AppsSources,
+    refresh: Flow<Unit>,
+    log: (String, Throwable?) -> Unit,
+): Flow<AppsModuleState> =
+    channelFlow {
+        val state = MutableStateFlow(AppsModuleState())
+        launch {
+            combine(sources.settings, sources.cursor, sources.rows, sources.trust, ::stored)
+                .retryWithBackoff { e ->
+                    log("apps module: state unreadable", e)
+                    state.update { it.copy(unreadable = true) }
+                }.collect { read -> state.update(read) }
+        }
+        launch {
+            sources.fullRunning
+                .catch { e ->
+                    log("apps module: FULL work state unreadable", e)
+                    emit(false)
+                }.collect { running -> state.update { it.copy(fullRunning = running) } }
+        }
+        launch {
+            sources.root
+                .catch { e ->
+                    log("apps module: root signals unreadable", e)
+                    emit(emptySet())
+                }.collect { signals -> state.update { it.copy(root = signals) } }
+        }
+        launch {
+            sources.progress
+                .catch { emit(ScanProgress.IDLE) }
+                .collect { p -> state.update { it.copy(progress = p) } }
+        }
+        launch {
+            refresh.onStart { emit(Unit) }.collect {
+                val allowed = readCanPost(sources.canPost, log)
+                state.update { it.copy(notificationsAllowed = allowed) }
+            }
+        }
+        state.collect { send(it) }
+    }
+
+/** Pre-flight ruling 6, for the screens: a trust row, a known signer, and the same one. */
+fun isTrusted(
+    row: AppScanResultEntity,
+    trust: TrustedAppEntity?,
+): Boolean = trust != null && row.signingDigest != null && trust.signingDigest == row.signingDigest
+
+/** What one good read of the four stored sources sets on the state. */
+private fun stored(
+    settings: Settings,
+    cursor: ScanCursor,
+    rows: List<AppScanResultEntity>,
+    trust: List<TrustedAppEntity>,
+): (AppsModuleState) -> AppsModuleState {
+    val trustBy = trust.associateBy { it.packageName }
+    val standing = rows.map { AlertPolicy.standing(it, isTrusted(it, trustBy[it.packageName])) }
+    val failed = rows.count { it.status == ScanStatus.FAILED }
+    return {
+        it.copy(
+            enabled = settings.appScanEnabled,
+            initialDone = cursor.initialScanDoneMs != null,
+            paused = cursor.firstScanPausedMs != null,
+            scanned = rows.size - failed,
+            knownMalware = standing.count { s -> s == AlertKind.KNOWN_MALWARE },
+            high = standing.count { s -> s == AlertKind.HIGH_RISK },
+            failed = failed,
+            unreadable = false,
+        )
+    }
+}
+
+/** False when the notification state cannot be read: the hint then shows, which only invites a check. */
+@Suppress("TooGenericExceptionCaught") // A binder call: whatever it throws is logged, never a crash.
+private fun readCanPost(
+    canPost: () -> Boolean,
+    log: (String, Throwable?) -> Unit,
+): Boolean =
+    try {
+        canPost()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log("apps module: notification state unreadable", e)
+        false
+    }

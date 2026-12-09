@@ -97,8 +97,53 @@ class AppStringsTest {
         )
     }
 
+    @Test
+    fun ui_texts_say_malware_only_where_allowed() {
+        for (dir in languages) {
+            val ui = appsStrings(dir).filterKeys { !it.startsWith("apps_alert_") }
+            val saying = ui.filterValues { it.contains("malware", ignoreCase = true) }.keys
+            assertEquals(dir, MAY_SAY_MALWARE, saying)
+        }
+    }
+
+    @Test
+    fun no_text_says_the_phone_is_not_rooted() {
+        val denial =
+            Regex(
+                """\b(no est[aá] rootead[oa]|sin root|not rooted|isn't rooted|is not rooted|no root)\b""",
+                RegexOption.IGNORE_CASE,
+            )
+        for (dir in languages) {
+            for ((name, text) in appsStrings(dir)) {
+                assertTrue("$dir/$name: $text", denial.find(text) == null)
+            }
+        }
+    }
+
+    @Test
+    fun tracker_texts_are_neutral() {
+        val loaded = Regex("""(esp[ií]a|spy|spies|spying|ilegal|illegal)""", RegexOption.IGNORE_CASE)
+        for (dir in languages) {
+            for ((name, text) in appsStrings(dir)) {
+                assertTrue("$dir/$name: $text", loaded.find(text) == null)
+            }
+        }
+    }
+
     private companion object {
         /** channel, two titles, summary, public version, two actions. */
         const val ALERT_STRINGS = 7
+
+        /**
+         * Outside `apps_alert_*`, the only texts that may say «malware»: the exact hash match and what is built on it
+         * (the verdict, its fixed sentence, the count and the shield), and «only compared with the known-malware list».
+         */
+        val MAY_SAY_MALWARE =
+            setOf(
+                "apps_known_malware_match",
+                "apps_shield_threat",
+                "apps_shield_threat_detail",
+                "apps_count_known_malware",
+            )
     }
 }

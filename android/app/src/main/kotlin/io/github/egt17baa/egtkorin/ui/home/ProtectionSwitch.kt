@@ -39,7 +39,8 @@ class SwitchMemory : ViewModel() {
 
 /**
  * Turning protection on: VPN consent first (without it nothing can filter), then start, then, on Android 13+ and
- * only now (in context, never at launch), the notification permission. A refused notification permission never
+ * only now (in context, never at launch), the notification permission ([askNotificationsIfNeeded], also used when the
+ * app scanner is switched on). A refused notification permission never
  * blocks the filter: the screen only shows a hint that danger alerts are hidden ([notificationsMissing]).
  * Whatever the gate throws is logged and contained.
  */
@@ -89,10 +90,19 @@ class ProtectionSwitch(
         mutableMissing.value = needsNotificationPermission()
     }
 
-    private fun proceed() {
-        start()
+    /**
+     * Asks for POST_NOTIFICATIONS on Android 13+ if it is missing and was not refused in this process. Called after
+     * protection starts and after the app scanner is switched on (the setting already written), never at launch. A
+     * refusal never blocks either; a gate that throws is logged.
+     */
+    fun askNotificationsIfNeeded() {
         if (memory.notificationsRefused || !needsNotificationPermission()) return
         contained("notification permission", Unit) { gate.requestNotifications() }
+    }
+
+    private fun proceed() {
+        start()
+        askNotificationsIfNeeded()
     }
 
     private fun onVpnDenied() {

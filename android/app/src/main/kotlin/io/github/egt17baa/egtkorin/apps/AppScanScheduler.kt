@@ -6,6 +6,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.filter.safeLog
@@ -89,6 +90,17 @@ object AppScanScheduler {
     fun cancelFull(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(FULL_WORK)
     }
+
+    /**
+     * Whether a `FULL` run is RUNNING now, for the Apps tab («Pausar» only while it is). A run ENQUEUED for its retry
+     * is not running.
+     */
+    fun fullRunning(context: Context): Flow<Boolean> =
+        WorkManager
+            .getInstance(context)
+            .getWorkInfosForUniqueWorkFlow(FULL_WORK)
+            .map { infos -> infos.any { it.state == WorkInfo.State.RUNNING } }
+            .distinctUntilChanged()
 
     /** A `RECONCILE` run soon (on app open); one already pending or running is kept. */
     fun reconcileSoon(context: Context) {

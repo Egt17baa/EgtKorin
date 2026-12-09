@@ -19,6 +19,7 @@ internal fun shieldTitle(shield: Shield): Int =
         Shield.Off -> R.string.shield_off
         Shield.Starting -> R.string.shield_starting
         Shield.Protected -> R.string.shield_protected
+        is Shield.Threat -> R.string.apps_shield_threat
         is Shield.Partial -> R.string.shield_partial
         Shield.PrivateDns -> R.string.shield_private_dns
         is Shield.Paused -> R.string.shield_paused
@@ -34,6 +35,10 @@ internal fun shieldDetails(state: HomeState): List<String> {
         when (val shield = state.shield) {
             is Shield.Partial -> {
                 partialDetails(shield)
+            }
+
+            is Shield.Threat -> {
+                listOf(stringResource(R.string.apps_shield_threat_detail, shield.count))
             }
 
             is Shield.Paused -> {
@@ -71,7 +76,15 @@ private fun partialDetails(shield: Shield.Partial): List<String> =
     listOfNotNull(
         shield.disabled.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.shield_detail_disabled, names(it)) },
         shield.notReady.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.shield_detail_not_ready, names(it)) },
+        shield.apps?.let { stringResource(appsGapText(it)) },
     )
+
+private fun appsGapText(gap: AppsGap): Int =
+    when (gap) {
+        AppsGap.OFF -> R.string.apps_shield_apps_off
+        AppsGap.FIRST_SCAN_PENDING -> R.string.apps_shield_first_scan_pending
+        AppsGap.FIRST_SCAN_PAUSED -> R.string.apps_shield_first_scan_paused
+    }
 
 @Composable
 private fun names(categories: Set<FilterCategory>): String =

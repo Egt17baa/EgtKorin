@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.apps
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "es")
+class AppScanSettingsScreenTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    @Test
+    fun `the three settings, each a 48 dp target`() {
+        val calls = mutableListOf<String>()
+        val actions =
+            AppScanSettingsActions(
+                onEnabled = { calls += "enabled:$it" },
+                onScanSystemApps = { calls += "system:$it" },
+                scan = ScanPanelActions(onScanNow = { calls += "scan" }),
+            )
+        val state = AppScanSettingsState(apps = PROTECTING)
+        rule.setContent { AuroraTheme { AppScanSettingsScreen(state, actions = actions) } }
+
+        rule
+            .onNodeWithText("Antivirus de apps")
+            .assertIsOn()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        rule
+            .onNodeWithText("Analizar también las apps del sistema", substring = true)
+            .assertIsOff()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        rule
+            .onNodeWithText("Analizar ahora")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertEquals(listOf("enabled:false", "system:true", "scan"), calls)
+    }
+
+    @Test
+    fun `a failed settings read is said`() {
+        rule.setContent { AuroraTheme { AppScanSettingsScreen(AppScanSettingsState(settingsFailed = true)) } }
+        rule.onNodeWithText("No se pudieron leer o guardar los ajustes del antivirus de apps.").assertExists()
+    }
+}

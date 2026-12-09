@@ -23,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.Route
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.glass
@@ -61,6 +63,16 @@ fun ShieldCard(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ShieldSummary(state)
+        if (state.shield is Shield.Threat) {
+            // The protection switch and the pause controls below still follow the filter (decisions D3).
+            OutlinedButton(
+                onClick = { actions.onOpen(Route.Apps) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+            ) {
+                val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+                Text(stringResource(R.string.apps_shield_open_list), color = text)
+            }
+        }
         ProtectionToggle(state.settings.filterEnabled, enabled = !state.checking, onToggle = actions.onToggle)
         PauseControls(state.filter, actions)
         ShieldHints(notice, actions.onNotificationSettings)
@@ -219,6 +231,10 @@ private fun ShieldGlyph(shield: Shield) {
             }
         drawPath(path, tone.copy(alpha = 0.18f))
         drawPath(path, tone, style = Stroke(width = 3.dp.toPx()))
+        if (shield is Shield.Threat) {
+            drawLine(tone, Offset(w * 0.5f, h * 0.30f), Offset(w * 0.5f, h * 0.60f), strokeWidth = 5.dp.toPx())
+            drawCircle(tone, radius = 3.dp.toPx(), center = Offset(w * 0.5f, h * 0.72f))
+        }
         if (shield == Shield.Protected) {
             val tick =
                 Path().apply {

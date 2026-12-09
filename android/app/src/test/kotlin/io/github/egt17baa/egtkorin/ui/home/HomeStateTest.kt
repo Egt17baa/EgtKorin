@@ -10,6 +10,8 @@ import io.github.egt17baa.egtkorin.settings.FilterCategory.PHISHING
 import io.github.egt17baa.egtkorin.settings.FilterCategory.TRACKERS
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.DAY_MS
+import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
+import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -23,13 +25,17 @@ class HomeStateTest {
         filter: FilterState,
         bypass: Boolean = false,
         categories: Set<FilterCategory> = all,
+        apps: AppsModuleState = PROTECTING,
     ) = HomeState(
         engine = EngineStatus.Ready("1"),
         checking = false,
         filter = filter,
         privateDnsBypass = bypass,
-        settings = Settings(filterEnabled = true, categories = categories),
+        settings = Settings(filterEnabled = true, categories = categories, appScanEnabled = apps.enabled),
+        apps = apps,
     )
+
+    private val filtering = FilterState.Active(emptySet())
 
     @Test
     fun `shield_protected_only_when_dangerous_categories_on - ads and trackers do not matter`() {
@@ -57,6 +63,8 @@ class HomeStateTest {
         val s = state(FilterState.Active(setOf(PHISHING)), categories = all - PHISHING)
 
         assertEquals(Shield.Partial(disabled = setOf(PHISHING), notReady = emptySet()), s.shield)
+        val alsoOff = state(FilterState.Active(setOf(PHISHING)), categories = all - PHISHING, apps = AppsModuleState())
+        assertEquals(Shield.Partial(setOf(PHISHING), emptySet(), AppsGap.OFF), alsoOff.shield)
     }
 
     @Test
@@ -106,7 +114,8 @@ class HomeStateTest {
         assertEquals(ModuleStatus.NotReady, byCategory.getValue(MALWARE).status)
         assertTrue(byCategory.getValue(MALWARE).enabled)
         assertEquals(ModuleStatus.Active, byCategory.getValue(PHISHING).status)
-        assertTrue(state(FilterState.Off).modules.all { it.status == ModuleStatus.NotActive && it.enabled })
+        val filterModules = state(FilterState.Off).modules.filter { it.kind.category != null }
+        assertTrue(filterModules.all { it.status == ModuleStatus.NotActive && it.enabled })
     }
 
     @Test
@@ -125,6 +134,77 @@ class HomeStateTest {
 
         assertEquals(Shield.Retrying, home.shield)
         assertNotEquals(Shield.Protected, home.shield)
-        assertTrue(home.modules.none { it.status == ModuleStatus.Active })
+        assertTrue(home.modules.filter { it.kind.category != null }.none { it.status == ModuleStatus.Active })
+    }
+
+    @Test
+    fun shield_protected_requires_app_scanner() {
+        assertEquals(Shield.Protected, state(filtering).shield)
+
+        val gaps =
+            mapOf(
+                AppsModuleState() to AppsGap.OFF,
+                PROTECTING.copy(initialDone = false) to AppsGap.FIRST_SCAN_PENDING,
+                PROTECTING.copy(initialDone = false, paused = true) to AppsGap.FIRST_SCAN_PAUSED,
+            )
+        for ((apps, gap) in gaps) {
+            val expected = Shield.Partial(emptySet(), emptySet(), gap)
+            assertEquals(apps.toString(), expected, state(filtering, apps = apps).shield)
+        }
+        val both = state(FilterState.Active(setOf(MALWARE)), apps = AppsModuleState())
+        assertEquals(Shield.Partial(emptySet(), setOf(MALWARE), AppsGap.OFF), both.shield)
+    }
+
+    @Test
+    fun shield_threat_when_known_malware() {
+        val found = PROTECTING.copy(knownMalware = 2)
+        val whateverTheFilterDoes =
+            listOf(
+                state(filtering, apps = found),
+                state(FilterState.Off, apps = found),
+                state(FilterState.Error("x"), apps = found),
+                state(FilterState.Paused(42), apps = found),
+                state(filtering, bypass = true, apps = found),
+                state(FilterState.Active(setOf(PHISHING)), categories = all - PHISHING, apps = found),
+                state(filtering, apps = found.copy(initialDone = false)),
+                state(filtering, apps = found).copy(engine = EngineStatus.Unavailable),
+            )
+        whateverTheFilterDoes.forEach { assertEquals(it.toString(), Shield.Threat(2), it.shield) }
+
+        assertEquals(Shield.Checking, state(filtering, apps = found).copy(checking = true).shield)
+        assertEquals(Shield.Unknown, state(filtering, apps = found).copy(filterFailed = true).shield)
+    }
+
+    @Test
+    fun no_threat_with_the_module_off() {
+        val off = AppsModuleState(enabled = false, initialDone = true, knownMalware = 1)
+
+        assertEquals(Shield.Partial(emptySet(), emptySet(), AppsGap.OFF), state(filtering, apps = off).shield)
+        assertEquals(Shield.Off, state(FilterState.Off, apps = off).shield)
+    }
+
+    @Test
+    fun unreadable_apps_state_is_unknown_never_protected() {
+        val unreadable = PROTECTING.copy(unreadable = true)
+
+        assertEquals(Shield.Unknown, state(filtering, apps = unreadable).shield)
+        assertEquals(Shield.Unknown, state(filtering, apps = unreadable.copy(knownMalware = 1)).shield)
+        assertTrue(state(filtering, apps = unreadable).failed)
+    }
+
+    @Test
+    fun antivirus_card_follows_the_app_scanner_and_malware_sites_the_filter() {
+        val s = state(FilterState.Active(setOf(MALWARE)), apps = AppsModuleState())
+        val byKind = s.modules.associateBy { it.kind }
+
+        assertEquals(null, ModuleKind.Antivirus.category)
+        assertEquals(MALWARE, ModuleKind.MalwareSites.category)
+        assertFalse(byKind.getValue(ModuleKind.Antivirus).enabled)
+        assertEquals(ModuleStatus.NotActive, byKind.getValue(ModuleKind.Antivirus).status)
+        assertEquals(ModuleStatus.NotReady, byKind.getValue(ModuleKind.MalwareSites).status)
+
+        val on = state(FilterState.Off).modules.first { it.kind == ModuleKind.Antivirus }
+        assertTrue(on.enabled)
+        assertEquals(ModuleStatus.Active, on.status)
     }
 }

@@ -154,4 +154,43 @@ class ProtectionSwitchTest {
         assertEquals(SwitchNotice.VPN_DENIED, s.notice.value)
         assertTrue(calls.isEmpty())
     }
+
+    @Test
+    fun ask_notifications_only_on_api_33_when_missing_and_not_refused() {
+        val modern = FakeGate()
+        val s = switch(modern, sdk = 33)
+        s.askNotificationsIfNeeded()
+        assertEquals(listOf("notifications"), modern.requests)
+        assertTrue("asking starts nothing", calls.isEmpty())
+
+        s.onNotificationsResult(granted = false)
+        s.askNotificationsIfNeeded()
+        s.toggle(true)
+        assertEquals("never again after a refusal", listOf("notifications"), modern.requests)
+
+        val legacy = FakeGate()
+        switch(legacy, sdk = 32).askNotificationsIfNeeded()
+        assertTrue(legacy.requests.isEmpty())
+
+        val granted = FakeGate(notificationsGranted = true)
+        switch(granted, sdk = 34).askNotificationsIfNeeded()
+        assertTrue(granted.requests.isEmpty())
+
+        val broken =
+            object : PermissionGate {
+                override fun requestVpnIfNeeded() = true
+
+                override fun notificationsGranted() = false
+
+                override fun requestNotifications() = error("no activity")
+            }
+        switch(broken, sdk = 34).askNotificationsIfNeeded() // contained
+    }
+
+    @Test
+    fun refresh_never_asks() {
+        val gate = FakeGate()
+        switch(gate, sdk = 34).refresh()
+        assertTrue("never asked at launch", gate.requests.isEmpty())
+    }
 }

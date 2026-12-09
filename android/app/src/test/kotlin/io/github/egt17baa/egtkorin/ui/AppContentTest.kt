@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui
+
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import io.github.egt17baa.egtkorin.apps.AppDetailRequests
+import io.github.egt17baa.egtkorin.core.NativeLoader
+import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
+import io.github.egt17baa.egtkorin.ui.apps.FakeAppsSources
+import io.github.egt17baa.egtkorin.ui.home.HomeSources
+import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
+import io.github.egt17baa.egtkorin.ui.home.PermissionGate
+import io.github.egt17baa.egtkorin.ui.home.ProtectionSwitch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
+import org.junit.After
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** No `MainActivity` and no `AppGraph` (decisions D5): the real navigation over view models on fakes. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "es")
+class AppContentTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val requests = AppDetailRequests()
+    private val home =
+        HomeViewModel(
+            NativeLoader {},
+            HomeSources(
+                FakeFilterControls(),
+                MemorySettings().settings,
+                flowOf(null),
+                { null },
+                { 0L },
+                appScan = AppScanAccess(FakeAppsSources().sources(), {}, { true }, { true }),
+            ),
+            dispatcher = Dispatchers.Unconfined,
+            engineVersion = { "1" },
+        )
+    private val gate =
+        object : PermissionGate {
+            override fun requestVpnIfNeeded() = true
+
+            override fun notificationsGranted() = true
+
+            override fun requestNotifications() = Unit
+        }
+
+    private fun show() {
+        val models =
+            ScreenModels(
+                home = { home },
+                log = { error("not shown") },
+                allowList = { error("not shown") },
+                settings = { error("not shown") },
+                appScanSettings = { error("not shown") },
+            )
+        rule.setContent { AppContent(models, ProtectionSwitch(34, gate, {}, {}), {}, requests) }
+        rule.waitForIdle()
+    }
+
+    @After
+    fun tearDown() = home.close()
+
+    @Test
+    fun alert_intent_opens_app_detail() {
+        show()
+        rule.onNodeWithText("Inicio").assertExists()
+
+        requests.request("com.example.found")
+        rule.waitForIdle()
+
+        rule.onNodeWithText("com.example.found", substring = true).assertExists()
+        assertNull("the request is consumed", requests.pending.value)
+    }
+
+    @Test
+    fun `a request made before the UI exists is still shown`() {
+        requests.request("com.example.early")
+        show()
+
+        rule.onNodeWithText("com.example.early", substring = true).assertExists()
+        assertNull(requests.pending.value)
+    }
+
+    @Test
+    fun invalid_request_is_consumed_without_navigating() {
+        show()
+
+        requests.request("not a package")
+        rule.waitForIdle()
+
+        assertNull(requests.pending.value)
+        rule.onNodeWithText("Inicio").assertExists()
+        rule.onNodeWithText("not a package", substring = true).assertDoesNotExist()
+    }
+}
