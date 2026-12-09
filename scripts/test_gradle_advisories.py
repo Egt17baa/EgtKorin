@@ -344,6 +344,15 @@ class Run(unittest.TestCase):
         self.assertEqual(out.count("advisory without exception: Org/Act 1.2.0  GHSA-case-0000-0000"), 1)
         self.assertIn("Advisories found: 5", out)
 
+    def test_malformed_action_entry_from_osv_exits_2_with_the_id(self):
+        bad = {"id": "GHSA-cxww-7g56-2vh6", "database_specific": {"severity": "HIGH"},
+               "affected": [{"package": {"name": "actions/download-artifact", "ecosystem": "GitHub Actions"},
+                             "versions": ["v1.0.0"], "ranges": ["x"]}]}
+        rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": bad}))
+        self.assertEqual(rc, 2, out)
+        self.assertIn("could not run", out)
+        self.assertIn("GHSA-cxww-7g56-2vh6", out)
+
     def test_unexpected_osv_structure_exits_2(self):
         good = VULNS["GHSA-qqpg-mvqg-649v"]
         bad = {
@@ -448,6 +457,26 @@ class ActionRanges(unittest.TestCase):
         v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"},
                                       "versions": ["v1.0.0"]}]}
         self.assertFalse(ga.action_affected(v, "o/r", "1.2.3")[0])
+
+    def entry(self, **kw):
+        return {"id": "GHSA-bad", "affected": [dict({"package": {"name": "o/r", "ecosystem": "GitHub Actions"},
+                                                     "versions": ["v1.0.0"]}, **kw)]}
+
+    def test_malformed_entries_cannot_be_read_so_the_check_fails(self):
+        # Never "not affected": each shape lacks our version in `versions` and used to be dropped silently.
+        for name, kw in {
+            "range entry not an object": ({"ranges": ["x"]}, "a range is not an object"),
+            "ranges is an object": ({"ranges": {"type": "GIT"}}, "ranges is not a list"),
+            "ranges is a string": ({"ranges": "GIT"}, "ranges is not a list"),
+            "events not a list": ({"ranges": [{"type": "ECOSYSTEM", "events": {"introduced": "0"}}]},
+                                  "events is not a list"),
+            "versions not a list": ({"versions": "v1.0.0"}, "versions is not a list"),
+        }.items():
+            with self.subTest(name):
+                with self.assertRaises(ga.CheckError) as cm:
+                    ga.action_affected(self.entry(**kw[0]), "o/r", "1.2.3")
+                self.assertIn("GHSA-bad", str(cm.exception))
+                self.assertIn(kw[1], str(cm.exception))
 
     def test_entry_without_ranges_or_versions_is_affected(self):
         v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"}}]}

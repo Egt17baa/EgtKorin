@@ -301,6 +301,23 @@ def _event(e):
     return None if n is None else (n, kind)
 
 
+def _check_entry_shape(vid, a):
+    """An `affected` entry whose `versions`, `ranges` or a range's `events` have the wrong type is data this
+    script cannot read: the check could not run (exit 2), it is never "not affected"."""
+    def bad(what):
+        raise CheckError("advisory %s: malformed affected entry (%s)" % (vid, what))
+    if not isinstance(a.get("versions") or [], list):
+        bad("versions is not a list")
+    ranges = a.get("ranges") or []
+    if not isinstance(ranges, list):
+        bad("ranges is not a list")
+    for r in ranges:
+        if not isinstance(r, dict):
+            bad("a range is not an object")
+        if not isinstance(r.get("events") or [], list):
+            bad("events is not a list")
+
+
 def _entry_affected(a, mine):
     """(affected, note) for one `affected` entry; anything this cannot decide counts as affected."""
     versions = a.get("versions") or []
@@ -356,6 +373,7 @@ def action_affected(vuln, action, version):
     if not entries:
         return True, "no affected entry for the package"
     for a in entries:
+        _check_entry_shape(vuln.get("id"), a)
         affected, note = _entry_affected(a, mine)
         if affected:
             return True, note
