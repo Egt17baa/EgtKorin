@@ -11,12 +11,18 @@
 //!   port) every [`UPSTREAM_SOCKET_QUERIES`] queries or [`UPSTREAM_SOCKET_LIFETIME`]; queries get
 //!   a fresh, unpredictable DNS ID upstream (restored before answering the client). A query
 //!   without EDNS0 is sent with an OPT record (payload 1232) that is removed from the answer (see
-//!   `edns.rs`). At most [`MAX_PENDING`] queries wait
+//!   `edns.rs`); if the resolver answers FORMERR or NOTIMP to it, the query is resent once
+//!   without the OPT (same socket, same ID, same deadline). At most [`MAX_PENDING`] queries wait
 //!   for an answer; a new one evicts the oldest (SERVFAIL). After [`UPSTREAM_TIMEOUT`] the client
 //!   gets SERVFAIL. A socket error (for example an ICMP port unreachable) fails that socket's
-//!   pending queries with SERVFAIL and the socket is recreated on the next query.
+//!   pending queries with SERVFAIL and the socket is recreated on the next query. A replaced
+//!   socket stays open for its in-flight queries, at most [`MAX_RETIRED_SLOTS`] of them: beyond
+//!   that the oldest is closed and its queries get SERVFAIL.
 //! - **Hot reload:** [`FilterHandle::update`] hands a new engine and configuration to the thread,
 //!   which swaps them in before the next packet. Queries already at the resolver are unaffected.
+//!   The thread never frees a replaced engine: it comes back as [`Retired`] from a later
+//!   [`FilterHandle::update`] or [`FilterHandle::take_retired`], for the caller to drop outside
+//!   any lock.
 //! - **Events:** only [`Decision::Blocked`](crate::dns::Decision::Blocked) produces a
 //!   [`BlockEvent`], kept in a queue of [`EVENT_CAPACITY`] (oldest dropped and counted). The thread
 //!   never calls into the app: the app polls [`FilterHandle::drain_events`].
@@ -47,7 +53,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 pub use config::{
     EVENT_CAPACITY, EnabledCategories, FilterConfig, ListFile, MAX_LIST_BYTES, MAX_PENDING,
-    MAX_TOTAL_LIST_BYTES, MAX_UPSTREAMS, TunnelError, UPSTREAM_SOCKET_LIFETIME,
+    MAX_RETIRED_SLOTS, MAX_TOTAL_LIST_BYTES, MAX_UPSTREAMS, TunnelError, UPSTREAM_SOCKET_LIFETIME,
     UPSTREAM_SOCKET_QUERIES, UPSTREAM_TIMEOUT, load_engine,
 };
 // Test-only limits: compiled into the public API only with the `test-tuning` feature, which only
@@ -63,7 +69,7 @@ pub use events::BlockEvent;
 ))]
 pub use loop_::spawn_filter_tuned;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub use loop_::{FilterHandle, spawn_filter};
+pub use loop_::{FilterHandle, Retired, spawn_filter};
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use passthrough::spawn_passthrough;
 #[cfg(all(
@@ -71,6 +77,11 @@ pub use passthrough::spawn_passthrough;
     any(target_os = "linux", target_os = "android")
 ))]
 pub use passthrough::spawn_passthrough_tuned;
+#[cfg(all(
+    feature = "test-tuning",
+    any(target_os = "linux", target_os = "android")
+))]
+pub use upstream::forwarder_ops;
 
 use crate::dns::{
     Category, DnsEngine, DnsQuery, IpAddrPair, Outcome, ReplyCtx, parse_query, servfail_ctx,

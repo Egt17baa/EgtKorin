@@ -633,7 +633,8 @@ mod registry {
 
     use korin_core::dns::Category;
     use korin_core::tunnel::{
-        EVENT_CAPACITY, FilterHandle, FilterStatus, load_engine, spawn_filter, spawn_passthrough,
+        EVENT_CAPACITY, FilterHandle, FilterStatus, Retired, load_engine, spawn_filter,
+        spawn_passthrough,
     };
     use serde::Serialize;
 
@@ -667,6 +668,33 @@ mod registry {
     /// ignored.
     fn registry() -> MutexGuard<'static, Registry> {
         REGISTRY.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Frees engines a filter replaced (up to 128 MiB of lists each). Called only after the
+    /// registry guard is gone, so freeing them never holds up the other filter calls.
+    fn release(retired: Retired) {
+        #[cfg(test)]
+        observe_release(&retired);
+        drop(retired);
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        /// Per `release` on this thread: how many engines it frees and whether the registry
+        /// lock was free at that moment.
+        static RELEASES: std::cell::RefCell<Vec<(usize, bool)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    #[cfg(test)]
+    fn observe_release(retired: &Retired) {
+        let free = REGISTRY.try_lock().is_ok();
+        RELEASES.with(|r| r.borrow_mut().push((retired.len(), free)));
+    }
+
+    #[cfg(test)]
+    fn take_releases() -> Vec<(usize, bool)> {
+        RELEASES.with(|r| std::mem::take(&mut *r.borrow_mut()))
     }
 
     impl Registry {
@@ -746,15 +774,24 @@ mod registry {
     /// pass-through` (it has no engine: the update would be ignored), any error of
     /// [`parse_filter_config`], a list that cannot be loaded, or the
     /// rejection of the update by the filter.
+    ///
+    /// Engines the filter has replaced since the last update or poll are
+    /// freed here, after the registry lock is released. On an error from the
+    /// filter (`the filter is not running`, or a configuration it rejects) the
+    /// new engine is freed inside the call, under the lock.
     pub fn filter_update(id: i64, config_json: &str) -> Result<(), String> {
         check_live_filter(&registry(), id)?;
         let spec = parse_filter_config(config_json)?;
         let engine =
             load_engine(&spec.lists, spec.allow, &spec.config).map_err(|e| e.to_string())?;
-        let reg = registry();
-        check_live_filter(&reg, id)?
-            .update(engine, spec.config)
-            .map_err(|e| e.to_string())
+        let retired = {
+            let reg = registry();
+            check_live_filter(&reg, id)?
+                .update(engine, spec.config)
+                .map_err(|e| e.to_string())?
+        };
+        release(retired);
+        Ok(())
     }
 
     #[derive(Serialize)]
@@ -786,21 +823,26 @@ mod registry {
     /// `{"dropped":n,"events":[{"t":ms,"domain":"…","category":"ads","src":"ip:port","dst":"ip:port"}]}`.
     /// A stopped filter has no events.
     ///
+    /// Also frees, after the registry lock is released, the engines the
+    /// filter has replaced since the last update or poll (the app polls about
+    /// once a second, so a replaced engine does not stay allocated long).
+    ///
     /// # Errors
     ///
     /// `unknown filter handle`, `max must not be negative`.
     pub fn filter_poll_events(id: i64, max: i32) -> Result<String, String> {
         let max = usize::try_from(max).map_err(|_| "max must not be negative".to_owned())?;
-        let (events, dropped) = {
+        let ((events, dropped), retired) = {
             let reg = registry();
             if !reg.is_known(id) {
                 return Err(UNKNOWN.into());
             }
             match reg.live.get(&id) {
-                Some((_, h)) => h.drain_events(max.min(EVENT_CAPACITY)),
-                None => (Vec::new(), 0),
+                Some((_, h)) => (h.drain_events(max.min(EVENT_CAPACITY)), h.take_retired()),
+                None => ((Vec::new(), 0), Retired::default()),
             }
         };
+        release(retired);
         let out = EventsJson {
             dropped,
             events: events
@@ -857,6 +899,58 @@ mod registry {
             h.stop();
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::os::fd::OwnedFd;
+        use std::time::{Duration, Instant};
+
+        use super::*;
+
+        fn config_json() -> String {
+            serde_json::json!({
+                "upstream": ["192.0.2.53:53"],
+                "block_mode": "zero",
+                "categories": {"ads": true, "trackers": true, "phishing": true, "malware": true},
+                "paused": false,
+                "lists": [],
+                "allow": [],
+            })
+            .to_string()
+        }
+
+        /// The only test of this binary that touches the filter registry: another test running in
+        /// parallel could hold `REGISTRY` and make the observer's `try_lock` fail.
+        #[test]
+        fn filter_update_drops_previous_outside_registry_lock() {
+            let (tun, _peer) = std::os::unix::net::UnixDatagram::pair().expect("socketpair");
+            let id = filter_start(OwnedFd::from(tun), &config_json()).expect("start");
+            take_releases();
+            filter_update(id, &config_json()).expect("update");
+            let after_update = take_releases();
+            assert_eq!(after_update.len(), 1, "one release per update");
+            // Until the loop applies the update, polls release nothing; then the replaced engine.
+            let start = Instant::now();
+            let mut polls = 0;
+            let mut freed = 0;
+            while freed == 0 && start.elapsed() < Duration::from_secs(5) {
+                filter_poll_events(id, 10).expect("poll");
+                polls += 1;
+                let r = take_releases();
+                assert_eq!(r.len(), 1, "one release per poll");
+                freed += r.iter().map(|&(n, _)| n).sum::<usize>();
+                assert!(r.iter().all(|&(_, free)| free), "released outside the lock");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(polls >= 1);
+            assert_eq!(freed, 1, "the replaced engine reaches `release`");
+            assert!(
+                after_update.iter().all(|&(_, free)| free),
+                "update: outside the lock"
+            );
+            filter_stop(id).expect("stop");
+        }
     }
 }
 

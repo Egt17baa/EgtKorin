@@ -651,6 +651,45 @@ pánico, el hilo termina con estado `2` (nunca se pierde en silencio).
 descriptor). Solo espera la llamada que de verdad lo para: una segunda llamada concurrente con el
 mismo id vuelve enseguida, quizá antes de que el hilo haya terminado y el descriptor esté cerrado.
 
+**Nombres aceptados.** Con el filtro activo, el nombre de la pregunta se pasa a minúsculas y solo
+se aceptan los bytes `[a-z0-9-_.]`: el guion bajo vale en cualquier etiqueta (`_dmarc.example.com`,
+`_sip._udp.example.com`), y cualquier otro byte (`*`, `!`, espacios, UTF-8 sin pasar a punycode)
+hace que la consulta se responda con REFUSED, repitiendo la pregunta. En pausa y en el paso directo
+de reserva no hay motor que decida: esa consulta se descarta sin respuesta. El filtro solo mira el
+nombre de la pregunta; nunca lee los CNAME (ni ningún otro registro) de la respuesta del resolvedor.
+
+**Sockets hacia el resolvedor.** Cada resolvedor tiene un socket UDP conectado, que se sustituye
+por uno nuevo (otro puerto de origen) tras 100 consultas o 5 minutos. El contador de 100
+solo cuenta los envíos correctos: un envío que falla (búfer lleno, o un error que tumba el socket)
+no suma. La edad, en cambio, no tiene temporizador propio:
+la caducidad se evalúa al reenviar una consulta, así que un socket inactivo no rota hasta la
+siguiente consulta. El socket sustituido (o el de un resolvedor que sale de la configuración)
+queda «retirado», abierto solo hasta que acaben sus consultas en curso. Como mucho se mantienen 16
+sockets retirados: si hace falta retirar otro, antes se cierra el retirado más antiguo y sus
+consultas pendientes reciben SERVFAIL en el acto (solo pasa con un resolvedor que deja de
+contestar y muchísimas consultas locales). Así un filtro abre como mucho 20 sockets hacia los
+resolvedores (4 activos y 16 retirados). Un error de envío grave en un socket (no el de búfer
+lleno) sigue fallando con SERVFAIL todas las consultas en curso de ese socket, que se vuelve a
+crear en la siguiente consulta.
+
+**Resolvedores sin EDNS0.** A una consulta sin registro OPT el filtro le añade uno (1232 bytes)
+antes de reenviarla. Si el resolvedor contesta FORMERR o NOTIMP (basta la cabecera, porque los
+servidores antiguos responden FORMERR sin sección de pregunta), la consulta se reenvía una sola
+vez sin el OPT, por el mismo socket y con el mismo identificador, sin ampliar el tiempo de espera
+del cliente; la respuesta a ese reenvío (incluido un segundo FORMERR) es la que recibe el
+cliente. Si el OPT era del propio cliente, el FORMERR o NOTIMP se le pasa tal cual. Si el
+reenvío no se puede enviar, el cliente recibe la respuesta original por el camino normal. Con
+dos o más resolvedores, el reintento en el siguiente resolvedor (si llega) ya va sin el OPT.
+
+**Motores sustituidos.** El hilo del filtro nunca libera un motor sustituido (puede ocupar hasta
+128 MiB de listas) ni la configuración que lo acompaña: los guarda y los libera, siempre fuera del
+cerrojo del registro, quien llama a `nativeFilterUpdate` (los que se hayan sustituido hasta ese
+momento) o el siguiente `nativeFilterPollEvents` (que Kotlin llama más o menos cada segundo). Así,
+un motor sustituido se libera hasta un segundo más tarde que antes, pero nunca en el hilo del
+filtro ni con el registro bloqueado. Excepción: si `nativeFilterUpdate` falla porque el filtro ya
+no está en marcha o rechaza la configuración, el motor nuevo se libera dentro de la llamada, con el
+cerrojo tomado (camino de error). El motor en uso cuando el hilo termina lo libera ese hilo.
+
 `nativeFilterPollEvents(handle, max)` toma hasta `max` eventos (como mucho 1024, la capacidad de la
 cola; `max` negativo: `max must not be negative`), los más antiguos primero:
 

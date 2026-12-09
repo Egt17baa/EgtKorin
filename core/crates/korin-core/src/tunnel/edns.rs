@@ -55,6 +55,39 @@ pub(crate) fn with_opt(dns: &[u8], question_end: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The exact inverse of [`with_opt`]: `payload` without the OPT record the filter added, with
+/// ARCOUNT 0. `None` unless ANCOUNT and NSCOUNT are 0, ARCOUNT is 1 and the payload ends with
+/// exactly that record (so a client's own OPT, or any other additional record, is never touched).
+pub(crate) fn without_opt(payload: &[u8]) -> Option<Vec<u8>> {
+    let end = payload.len().checked_sub(OPT_RR.len())?;
+    if end < DNS_HEADER
+        || payload.get(6..DNS_HEADER)? != [0, 0, 0, 0, 0, 1]
+        || payload.get(end..)? != OPT_RR
+    {
+        return None;
+    }
+    let mut out = payload.get(..end)?.to_vec();
+    out.get_mut(10..12)?.copy_from_slice(&[0, 0]);
+    Some(out)
+}
+
+/// RCODE FORMERR: the resolver did not understand the query (an old one, about the OPT record).
+const RCODE_FORMERR: u8 = 1;
+/// RCODE NOTIMP: the resolver does not implement what was asked (some answer this to EDNS0).
+const RCODE_NOTIMP: u8 = 4;
+
+/// Whether `reply` is a response (QR set) with RCODE FORMERR or NOTIMP, the two answers of a
+/// resolver that rejects EDNS0 (RFC 6891 §7). Only the header is read: old servers answer
+/// FORMERR without a question section.
+pub(crate) fn rejects_edns(reply: &[u8]) -> bool {
+    let Some(&[_, _, flags_hi, flags_lo]) = reply.first_chunk::<4>() else {
+        return false;
+    };
+    reply.len() >= DNS_HEADER
+        && flags_hi & 0x80 != 0
+        && matches!(flags_lo & 0x0f, RCODE_FORMERR | RCODE_NOTIMP)
+}
+
 /// Offset just after the (possibly compressed) name at `pos`. Pointers are not followed: a name
 /// ends at its first pointer.
 fn skip_name(m: &[u8], mut pos: usize) -> Option<usize> {
@@ -244,5 +277,81 @@ mod tests {
         assert_eq!(skip_name(&m, 0), None);
         assert_eq!(skip_name(&[0xC0], 0), None, "truncated pointer");
         assert_eq!(skip_name(&[0xC0, 0x0C], 0), Some(2));
+    }
+
+    #[test]
+    fn without_opt_inverts_with_opt() {
+        let mut q = msg(0, 0, 0);
+        q[2] = 1;
+        let end = q.len();
+        let with = with_opt(&q, end).unwrap();
+        assert_eq!(without_opt(&with), Some(q.clone()));
+        // The trailing junk `with_opt` drops is not restored: the inverse is of its output.
+        let mut junk = q.clone();
+        junk.extend_from_slice(b"xx");
+        assert_eq!(without_opt(&with_opt(&junk, end).unwrap()), Some(q));
+    }
+
+    #[test]
+    fn without_opt_rejects_foreign_payloads() {
+        let mut q = msg(0, 0, 0);
+        q[2] = 1;
+        let end = q.len();
+        let ours = with_opt(&q, end).unwrap();
+        // The client's own OPT, with an option (RDLENGTH 4).
+        let mut client = msg(0, 0, 1);
+        client.extend_from_slice(&[0, 0, 41, 0x10, 0, 0, 0, 0x80, 0, 0, 4, 0, 10, 0, 0]);
+        // The client's OPT without options but another payload size / DO bit.
+        let mut client_plain = msg(0, 0, 1);
+        client_plain.extend_from_slice(&[0, 0, 41, 0x10, 0, 0, 0, 0x80, 0, 0, 0]);
+        // ARCOUNT 2: another record before ours.
+        let mut two = ours.clone();
+        two[11] = 2;
+        // Bytes after the OPT.
+        let mut extra = ours.clone();
+        extra.push(0);
+        // ANCOUNT or NSCOUNT set.
+        let mut an = ours.clone();
+        an[7] = 1;
+        let mut ns = ours.clone();
+        ns[9] = 1;
+        let cases: [&[u8]; 9] = [
+            &client,
+            &client_plain,
+            &two,
+            &extra,
+            &an,
+            &ns,
+            &ours[..11],
+            &OPT_RR,
+            &[],
+        ];
+        for (i, c) in cases.iter().enumerate() {
+            assert_eq!(without_opt(c), None, "case {i}");
+        }
+        // Header only plus our OPT (no question): still the exact inverse.
+        let mut bare = vec![0u8; 12];
+        bare[11] = 1;
+        bare.extend_from_slice(&OPT_RR);
+        assert_eq!(without_opt(&bare), Some(vec![0u8; 12]));
+    }
+
+    #[test]
+    fn edns_rejection_is_read_from_the_header() {
+        let mut r = vec![0x12, 0x34, 0x80, 0x01, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(rejects_edns(&r), "FORMERR, header only");
+        r[3] = 0x04;
+        assert!(rejects_edns(&r), "NOTIMP");
+        r[3] = 0x84; // RA + NOTIMP
+        assert!(rejects_edns(&r));
+        for rcode in [0u8, 2, 3, 5, 9, 15] {
+            r[3] = rcode;
+            assert!(!rejects_edns(&r), "RCODE {rcode}");
+        }
+        r[3] = 1;
+        r[2] = 0x00;
+        assert!(!rejects_edns(&r), "QR clear: not a reply");
+        r[2] = 0x80;
+        assert!(!rejects_edns(&r[..11]), "shorter than a header");
     }
 }

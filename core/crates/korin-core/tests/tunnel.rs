@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use korin_core::dns::{BlockMode, Category, Decision, DnsEngine, Outcome};
 use korin_core::tunnel::{
-    BlockEvent, EVENT_CAPACITY, FilterHandle, FilterStatus, ListFile, MAX_LIST_BYTES, MAX_PENDING,
-    Tuning, TunnelError, UPSTREAM_SOCKET_QUERIES, UPSTREAM_TIMEOUT, load_engine, spawn_filter,
-    spawn_filter_tuned, spawn_passthrough, spawn_passthrough_tuned,
+    Action, BlockEvent, EVENT_CAPACITY, FilterHandle, FilterStatus, ListFile, MAX_LIST_BYTES,
+    MAX_PENDING, Tuning, TunnelError, UPSTREAM_SOCKET_QUERIES, UPSTREAM_TIMEOUT, classify,
+    load_engine, spawn_filter, spawn_filter_tuned, spawn_passthrough, spawn_passthrough_tuned,
 };
 
 #[path = "support/tunnel.rs"]
@@ -291,8 +291,10 @@ fn paused_forwards_everything_without_events() {
     // Resuming is a config update: blocking applies again.
     let mut cfg = config(fake.addr);
     cfg.paused = false;
-    h.update(engine(&["ads.example.com"], &[], &[]), cfg)
-        .expect("valid update");
+    drop(
+        h.update(engine(&["ads.example.com"], &[], &[]), cfg)
+            .expect("valid update"),
+    );
     peer.send(&query_v4("ads.example.com", TYPE_A, 13, CLIENT_PORT))
         .unwrap();
     let r = recv_reply(&peer, PROMPT);
@@ -309,8 +311,10 @@ fn update_swaps_lists_without_dropping_inflight() {
     assert!(wait_until(PROMPT, || fake.count.load(Ordering::Acquire) == 1));
 
     // Hot reload while the first query is still at the resolver.
-    h.update(engine(&["new.example.com"], &[], &[]), config(fake.addr))
-        .expect("valid update");
+    drop(
+        h.update(engine(&["new.example.com"], &[], &[]), config(fake.addr))
+            .expect("valid update"),
+    );
     let sent = Instant::now();
     peer.send(&query_v4("new.example.com", TYPE_A, 22, CLIENT_PORT))
         .unwrap();
@@ -754,8 +758,10 @@ fn update_changes_upstream_with_queries_in_flight() {
     peer.send(&query_v4("old.example.net", TYPE_A, 71, CLIENT_PORT))
         .unwrap();
     assert!(wait_until(PROMPT, || slow.count.load(Ordering::Acquire) == 1));
-    h.update(engine(&[], &[], &[]), config(fast.addr))
-        .expect("valid update");
+    drop(
+        h.update(engine(&[], &[], &[]), config(fast.addr))
+            .expect("valid update"),
+    );
     peer.send(&query_v4("new.example.net", TYPE_A, 72, CLIENT_PORT))
         .unwrap();
     let first = recv_reply(&peer, PROMPT);
@@ -886,5 +892,285 @@ fn all_resolvers_silent_gives_servfail_within_the_timeout() {
     assert_eq!(a.count.load(Ordering::Acquire), 1);
     assert_eq!(b.count.load(Ordering::Acquire), 1);
     assert_eq!(h.status(), FilterStatus::Running);
+    h.stop();
+}
+
+// --- Names outside [a-z0-9-_.] (audit M7: characterisation, no behaviour change) ---------------
+
+/// The question section (name, QTYPE, QCLASS) of a DNS message built by `dns_payload`.
+fn question(dns: &[u8]) -> &[u8] {
+    &dns[12..question_end(dns)]
+}
+
+#[test]
+fn non_ldh_names_are_refused() {
+    let e = engine(&["ads.example.com"], &[], &[]);
+    for name in ["*.example.com", "bad!.example.com", "ñandú.example.com"] {
+        let q = query_v4(name, TYPE_A, 0x0505, CLIENT_PORT);
+        match classify(Some(&e), &all_categories(), &q) {
+            Action::Reply { packet, blocked } => {
+                assert!(blocked.is_none(), "{name}: not a block");
+                let r = Reply::parse(&packet);
+                assert_eq!((r.id(), r.rcode()), (0x0505, 5), "{name}: REFUSED");
+                assert_eq!(
+                    question(&r.dns),
+                    question(&q[28..]),
+                    "{name}: question echoed"
+                );
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn underscore_label_is_accepted() {
+    let q = query_v4("_dmarc.example.com", TYPE_A, 7, CLIENT_PORT);
+    let open = engine(&[], &[], &[]);
+    match classify(Some(&open), &all_categories(), &q) {
+        Action::Forward(fq) => assert_eq!(fq.name(), "_dmarc.example.com"),
+        other => panic!("forwarded expected: {other:?}"),
+    }
+    let listed = engine(&["_dmarc.example.com"], &[], &[]);
+    match classify(Some(&listed), &all_categories(), &q) {
+        Action::Reply {
+            blocked: Some(b), ..
+        } => assert_eq!(
+            (b.domain.as_str(), b.category),
+            ("_dmarc.example.com", Category::Ads)
+        ),
+        other => panic!("blocked expected: {other:?}"),
+    }
+}
+
+#[test]
+fn rejected_name_is_dropped_while_paused() {
+    // Paused filter and pass-through both decide without an engine: a name the engine would
+    // answer REFUSED is dropped (no reply, nothing forwarded).
+    for name in ["*.example.com", "ñandú.example.com"] {
+        let q = query_v4(name, TYPE_A, 9, CLIENT_PORT);
+        assert!(
+            matches!(classify(None, &all_categories(), &q), Action::Drop),
+            "{name}"
+        );
+    }
+}
+
+// --- Resolvers that reject EDNS0 (audit M5) ---------------------------------------------------
+
+/// Whether `q` carries an additional record (ARCOUNT 1): the filter's OPT or the client's.
+fn has_opt(q: &[u8]) -> bool {
+    q[10..12] == [0, 1]
+}
+
+/// Header-only error reply (QR, RD, RA, `rcode`, all counts 0), as old servers send FORMERR.
+fn bare_error(q: &[u8], rcode: u8) -> Vec<u8> {
+    let mut r = q[..2].to_vec();
+    r.extend_from_slice(&[0x81, 0x80 | rcode, 0, 0, 0, 0, 0, 0, 0, 0]);
+    r
+}
+
+/// Error reply echoing the question and the query's additional records.
+fn echo_error(q: &[u8], rcode: u8) -> Vec<u8> {
+    let qend = question_end(q);
+    let mut r = q[..2].to_vec();
+    r.extend_from_slice(&[0x81, 0x80 | rcode, 0, 1, 0, 0, 0, 0]);
+    r.extend_from_slice(&q[10..12]);
+    r.extend_from_slice(&q[12..]);
+    debug_assert!(r.len() == q.len() && qend <= q.len());
+    r
+}
+
+fn formerr_to_opt(q: &[u8]) -> Vec<u8> {
+    if has_opt(q) {
+        bare_error(q, 1)
+    } else {
+        fake_reply(q)
+    }
+}
+
+fn notimp_to_opt(q: &[u8]) -> Vec<u8> {
+    if has_opt(q) {
+        bare_error(q, 4)
+    } else {
+        fake_reply(q)
+    }
+}
+
+/// FORMERR to everything, with the question echoed and an OPT record always attached (a broken
+/// resolver): what reaches the client shows whether the reply was passed as is.
+fn formerr_always_with_opt(q: &[u8]) -> Vec<u8> {
+    let qend = question_end(q);
+    let mut r = q[..2].to_vec();
+    r.extend_from_slice(&[0x81, 0x81, 0, 1, 0, 0, 0, 0, 0, 1]);
+    r.extend_from_slice(&q[12..qend]);
+    r.extend_from_slice(&FILTER_OPT);
+    r
+}
+
+fn formerr_echo(q: &[u8]) -> Vec<u8> {
+    echo_error(q, 1)
+}
+
+fn servfail_echo(q: &[u8]) -> Vec<u8> {
+    echo_error(q, 2)
+}
+
+fn nxdomain_echo(q: &[u8]) -> Vec<u8> {
+    echo_error(q, 3)
+}
+
+fn refused_echo(q: &[u8]) -> Vec<u8> {
+    echo_error(q, 5)
+}
+
+#[test]
+fn formerr_to_added_opt_retries_without_opt() {
+    let modes: [(ReplyFn, &str); 2] = [(formerr_to_opt, "FORMERR"), (notimp_to_opt, "NOTIMP")];
+    for (i, (f, what)) in modes.into_iter().enumerate() {
+        let fake = FakeDns::start(FakeMode::With(f));
+        let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+        let id = 0x0900 + i as u16;
+        let client_dns = dns_payload("old.example.net", TYPE_A, id);
+        peer.send(&ipv4_dns(&client_dns, CLIENT_PORT)).unwrap();
+        let r = recv_reply(&peer, PROMPT);
+        assert_forwarded_answer(&r, id);
+        assert_eq!(r.dns, fake_reply(&client_dns), "{what}: no OPT, ARCOUNT 0");
+        let seen = fake.seen.lock().unwrap().clone();
+        let peers = fake.peers.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "{what}: the query and one retry");
+        assert!(has_opt(&seen[0]), "{what}: first with the filter's OPT");
+        assert_eq!(seen[1][..2], seen[0][..2], "{what}: same upstream ID");
+        assert_eq!(peers[1], peers[0], "{what}: same socket");
+        assert_eq!(
+            seen[1][2..],
+            client_dns[2..],
+            "{what}: the retry is the client's question, ARCOUNT 0"
+        );
+        h.stop();
+    }
+}
+
+#[test]
+fn formerr_twice_reaches_the_client_once() {
+    let fake = FakeDns::start(FakeMode::With(formerr_always_with_opt));
+    let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+    let client_dns = dns_payload("old.example.net", TYPE_A, 0x0a0a);
+    peer.send(&ipv4_dns(&client_dns, CLIENT_PORT)).unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    assert_eq!((r.id(), r.rcode()), (0x0a0a, 1));
+    // The second reply answers a query without the filter's OPT: it is passed as is (its OPT
+    // too), not stripped.
+    assert_eq!(r.dns, formerr_always_with_opt(&client_dns));
+    assert!(
+        recv(&peer, Duration::from_millis(300)).is_none(),
+        "one reply"
+    );
+    assert_eq!(fake.count.load(Ordering::Acquire), 2, "exactly two queries");
+    h.stop();
+}
+
+#[test]
+fn formerr_to_client_opt_is_passed_through() {
+    // The client's own OPT, and one identical to the filter's: neither is the filter's to
+    // remove. Two resolvers, so the query is kept for a failover.
+    let mut own_filter_opt = dns_payload("old.example.net", TYPE_A, 0x0b0b);
+    own_filter_opt[11] = 1;
+    own_filter_opt.extend_from_slice(&FILTER_OPT);
+    let cases = [
+        dns_payload_with_opt("old.example.net", TYPE_A, 0x0b0a),
+        own_filter_opt,
+    ];
+    for client_dns in cases {
+        let a = FakeDns::start(FakeMode::With(formerr_echo));
+        let b = FakeDns::start(FakeMode::Silent);
+        let (h, peer) = start(engine(&[], &[], &[]), config2(a.addr, b.addr));
+        peer.send(&ipv4_dns(&client_dns, CLIENT_PORT)).unwrap();
+        let r = recv_reply(&peer, PROMPT);
+        assert_eq!(r.id(), u16::from_be_bytes([client_dns[0], client_dns[1]]));
+        assert_eq!(r.rcode(), 1, "FORMERR passed to the client");
+        assert_eq!(r.dns, echo_error(&client_dns, 1), "as is");
+        assert_eq!(a.count.load(Ordering::Acquire), 1, "no retry");
+        assert_eq!(b.count.load(Ordering::Acquire), 0);
+        h.stop();
+    }
+}
+
+#[test]
+fn other_rcodes_do_not_retry() {
+    let modes: [(ReplyFn, u8); 3] = [(servfail_echo, 2), (nxdomain_echo, 3), (refused_echo, 5)];
+    for (f, rcode) in modes {
+        let fake = FakeDns::start(FakeMode::With(f));
+        let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+        peer.send(&query_v4("old.example.net", TYPE_A, 0x0c00, CLIENT_PORT))
+            .unwrap();
+        let r = recv_reply(&peer, PROMPT);
+        assert_eq!((r.id(), r.rcode()), (0x0c00, rcode));
+        assert!(recv(&peer, Duration::from_millis(200)).is_none());
+        assert_eq!(
+            fake.count.load(Ordering::Acquire),
+            1,
+            "RCODE {rcode}: no retry"
+        );
+        h.stop();
+    }
+}
+
+// --- Replaced engines leave the filter thread (final review M8, audit M10) ---------------------
+
+#[test]
+fn replaced_engine_is_not_dropped_on_filter_thread() {
+    let fake = FakeDns::start(FakeMode::Answer);
+    let (h, peer) = start(engine(&[], &[], &[]), config(fake.addr));
+    let back = h
+        .update(engine(&["new.example.com"], &[], &[]), config(fake.addr))
+        .expect("valid update");
+    assert!(back.is_empty(), "nothing replaced yet");
+    // Once a query shows the new engine, the old one waits for the caller in `retired`.
+    peer.send(&query_v4("new.example.com", TYPE_A, 0x0d01, CLIENT_PORT))
+        .unwrap();
+    let r = recv_reply(&peer, PROMPT);
+    assert_eq!((r.id(), r.tail(4)), (0x0d01, &[0u8, 0, 0, 0][..]));
+    assert_eq!(h.take_retired().len(), 1, "the replaced engine comes back");
+    assert_eq!(h.take_retired().len(), 0, "taken, not copied");
+    h.stop();
+
+    // A pass-through handle gives back the update it ignores.
+    let (tun, peer) = tun_pair();
+    let h = spawn_passthrough_tuned(tun, vec![fake.addr], tuning()).expect("spawn passthrough");
+    let back = h
+        .update(engine(&[], &[], &[]), config(fake.addr))
+        .expect("valid update");
+    assert!(back.is_empty());
+    peer.send(&query_v4("a.example.net", TYPE_A, 0x0d02, CLIENT_PORT))
+        .unwrap();
+    assert_forwarded_answer(&recv_reply(&peer, PROMPT), 0x0d02);
+    assert_eq!(h.take_retired().len(), 1, "the ignored update comes back");
+    assert_eq!(h.take_retired().len(), 0);
+    h.stop();
+}
+
+#[test]
+fn second_update_returns_the_first_engine() {
+    let fake = FakeDns::start(FakeMode::Answer);
+    let (h, peer) = start(engine(&["one.example.com"], &[], &[]), config(fake.addr));
+    let first = h
+        .update(engine(&["two.example.com"], &[], &[]), config(fake.addr))
+        .expect("valid update");
+    assert!(first.is_empty());
+    peer.send(&query_v4("two.example.com", TYPE_A, 0x0e01, CLIENT_PORT))
+        .unwrap();
+    assert_eq!(recv_reply(&peer, PROMPT).tail(4), &[0, 0, 0, 0]);
+    // The engine the filter started with was replaced by the first update: the second update
+    // returns it.
+    let second = h
+        .update(engine(&["three.example.com"], &[], &[]), config(fake.addr))
+        .expect("valid update");
+    assert_eq!(second.len(), 1);
+    drop(second);
+    peer.send(&query_v4("three.example.com", TYPE_A, 0x0e02, CLIENT_PORT))
+        .unwrap();
+    assert_eq!(recv_reply(&peer, PROMPT).tail(4), &[0, 0, 0, 0]);
+    assert_eq!(h.take_retired().len(), 1, "the first update's engine");
     h.stop();
 }

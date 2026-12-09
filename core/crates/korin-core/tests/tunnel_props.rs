@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Property: whatever bytes are written into the tun, the filter thread keeps running and sends
-//! at most one reply per packet.
+//! Properties: whatever bytes are written into the tun, the filter thread keeps running and sends
+//! at most one reply per packet; and the upstream forwarder keeps its invariants under any
+//! sequence of operations (`forwarder_ops`).
 #![cfg(any(target_os = "linux", target_os = "android"))]
 
 use std::time::Duration;
 
-use korin_core::tunnel::{FilterStatus, Tuning, spawn_filter_tuned};
+use korin_core::tunnel::{FilterStatus, Tuning, forwarder_ops, spawn_filter_tuned};
 use proptest::prelude::*;
 
 #[path = "support/tunnel.rs"]
@@ -102,5 +103,17 @@ proptest! {
         prop_assert!(replies <= packets.len(), "{replies} replies to {} packets", packets.len());
         prop_assert_eq!(h.status(), FilterStatus::Running);
         h.stop();
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// `forwarder_ops` asserts the forwarder's invariants after every operation (see its docs):
+    /// pending table bound, `order` and in-flight bookkeeping, slot states, the retired-socket
+    /// cap and conservation of queries.
+    #[test]
+    fn forwarder_invariants_hold(ops in prop::collection::vec(any::<u8>(), 0..512)) {
+        forwarder_ops(&ops);
     }
 }

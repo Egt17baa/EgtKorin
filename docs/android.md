@@ -392,6 +392,12 @@ GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x qu
   la llamada se rechaza y, tras `startForegroundService`, Android cierra la app. `specialUse` no tiene requisito en
   tiempo de ejecución, y `BOOT_COMPLETED`/`MY_PACKAGE_REPLACED` pueden iniciarlo. La notificación de primer plano se
   publica lo primero en `onStartCommand`, antes de cualquier trabajo lento.
+- **Motor en Rust** (Plan 5a, tarea 14; sin cambios en Kotlin ni en las firmas JNI): como mucho 16 sockets
+  retirados hacia los resolvedores (20 en total; al llegar al tope, el retirado más antiguo se cierra y sus
+  consultas reciben SERVFAIL), un reintento sin EDNS0 cuando el resolvedor contesta FORMERR o NOTIMP al OPT que
+  añadió el filtro, y los motores sustituidos se liberan en `nativeFilterUpdate` o en el siguiente
+  `nativeFilterPollEvents`, fuera del hilo del filtro y del cerrojo del registro. Detalle en `docs/formats.md`,
+  «Filtro DNS».
 - **Hilos**: los métodos del ciclo de vida solo encolan trabajo. Toda llamada JNI, Room y DataStore del servicio
   va por un único despachador serie (`Dispatchers.IO.limitedParallelism(1)`), así que el hilo principal nunca se
   bloquea y `FilterRunner` nunca se usa desde dos hilos. Cada callback (red, receptores, acciones, alarma,

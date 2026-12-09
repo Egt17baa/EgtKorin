@@ -11,7 +11,11 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-korin-core = { path = "../crates/korin-core" }
+# `test-tuning` for every target: it only adds public test items (`Tuning`, `spawn_*_tuned`,
+# `forwarder_ops`, the last for the `forwarder_ops` target); the production entry points the other
+# targets call keep `Tuning::default()` and port 53. This crate is its own workspace, so the
+# release guard on `cargo tree -p korin-jni` (release.yml) is not affected.
+korin-core = { path = "../crates/korin-core", features = ["test-tuning"] }
 korin-jni = { path = "../crates/korin-jni" }
 hex = "0.4"
 serde_json = "1.0.157"
@@ -112,6 +116,13 @@ bench = false
 [[bin]]
 name = "jni_scan_app"
 path = "fuzz_targets/jni_scan_app.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "forwarder_ops"
+path = "fuzz_targets/forwarder_ops.rs"
 test = false
 doc = false
 bench = false

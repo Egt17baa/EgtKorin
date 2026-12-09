@@ -24,11 +24,19 @@ pub const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(3);
 /// is answered SERVFAIL.
 pub const MAX_PENDING: usize = 512;
 /// Queries sent on one upstream socket before it is replaced by a fresh one (new random source
-/// port), so an off-path spoofer must guess more than the 16-bit DNS ID.
+/// port), so an off-path spoofer must guess more than the 16-bit DNS ID. Only sends that
+/// succeed count; a send that fails (buffer full, or an error that fails the socket) does not.
 pub const UPSTREAM_SOCKET_QUERIES: u32 = 100;
 /// Longest life of one upstream socket before it is replaced (whichever comes first with
 /// [`UPSTREAM_SOCKET_QUERIES`]). The old socket stays open until its in-flight queries end.
+/// The age is checked only when a query is forwarded, so an idle socket does not rotate: the
+/// next query after a quiet spell rotates it first.
 pub const UPSTREAM_SOCKET_LIFETIME: Duration = Duration::from_mins(5);
+/// Most retired upstream sockets (replaced by a rotation or a resolver change, still open for
+/// their in-flight queries) one filter keeps. When one more would be retired, the oldest retired
+/// socket is closed first and its queries get SERVFAIL at once. With [`MAX_UPSTREAMS`] active
+/// sockets, a filter holds at most 20 upstream sockets.
+pub const MAX_RETIRED_SLOTS: usize = 16;
 /// Most block events kept until [`FilterHandle::drain_events`](super::FilterHandle::drain_events);
 /// beyond this the oldest are dropped and counted.
 pub const EVENT_CAPACITY: usize = 1024;

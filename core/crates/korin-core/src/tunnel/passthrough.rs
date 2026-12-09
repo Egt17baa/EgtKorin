@@ -36,7 +36,15 @@ impl Handler for Passthrough {
         }
     }
 
-    fn apply(&mut self, _update: (DnsEngine, FilterConfig), _fwd: &mut Forwarder) {}
+    /// Ignored, and handed back so the caller frees it (never dropped on the loop thread).
+    fn apply(
+        &mut self,
+        update: (DnsEngine, FilterConfig),
+        _fwd: &mut Forwarder,
+        _out: &mut Vec<Vec<u8>>,
+    ) -> Option<(DnsEngine, FilterConfig)> {
+        Some(update)
+    }
 }
 
 /// Starts the pass-through thread on `tun` (ownership passes to the thread). `upstream` follows

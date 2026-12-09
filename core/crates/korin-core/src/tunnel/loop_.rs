@@ -10,11 +10,19 @@
 //! - `Forwarder` keeps its invariants under unwinding (see `upstream.rs`): an interrupted update
 //!   leaves at worst a stale `order` pair or an in-flight counter off by one, never an entry
 //!   that can neither be answered nor expire.
-//! - The handler's state (`DnsEngine`, `FilterConfig`) is only replaced wholesale by assignment,
+//! - The handler's state (`DnsEngine`, `FilterConfig`) is only replaced wholesale (`mem::replace`),
 //!   never left half-written; the engine is read-only while deciding.
-//! - The event queue and the update mailbox are `Mutex`es: a panic while one is held poisons it,
-//!   and every lock site recovers the guard with `PoisonError::into_inner`, which is fine because
-//!   each critical section is a single `push`/`take`/`drain` that leaves the data consistent.
+//! - The event queue, the update mailbox and the `retired` list are `Mutex`es: a panic while one
+//!   is held poisons it, and every lock site recovers the guard with `PoisonError::into_inner`,
+//!   which is fine because each critical section is a single `push`/`replace`/`take`/`drain` that
+//!   leaves the data consistent. Nothing is dropped while one of them is held.
+//! - A replaced engine and configuration are never dropped on this thread: `apply` returns them
+//!   and they are pushed to `Shared::retired`, from where [`FilterHandle::update`] and
+//!   [`FilterHandle::take_retired`] hand them to the caller, who frees them outside any lock (the
+//!   JNI registry's included). A panic in `apply` pushes nothing: the update being applied is
+//!   lost in the unwind (dropped on this thread, which then ends with `Failed`), and what
+//!   `retired` already held stays there until it is taken or the handle is dropped. The engine in
+//!   use when the loop ends is dropped by the ending thread; no packet waits behind it then.
 //! - The outbox `out` holds complete packets only; it is flushed after every unit.
 //!
 //! After a timeout sweep or a socket read panicked, the loop runs a recovery step (drop the
@@ -58,6 +66,28 @@ const FAILED: u8 = 2;
 
 type Update = (DnsEngine, FilterConfig);
 
+/// Engines and configurations replaced in the filter, handed back by [`FilterHandle::update`]
+/// and [`FilterHandle::take_retired`] so the caller frees them, off the filter thread and outside
+/// any lock it holds (an engine can be up to 128 MiB of lists).
+#[must_use = "drop it outside any lock: this frees the replaced engines"]
+#[derive(Debug, Default)]
+pub struct Retired(Vec<Update>);
+
+impl Retired {
+    /// Number of replaced engines held.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// State shared between the filter thread and its [`FilterHandle`].
 pub(crate) struct Shared {
     status: AtomicU8,
@@ -65,6 +95,9 @@ pub(crate) struct Shared {
     /// Set (Release) after `update` holds a new value; the loop swaps it back (Acquire).
     update_ready: AtomicBool,
     update: Mutex<Option<Update>>,
+    /// Engines and configurations the loop replaced (or ignored), waiting for the caller to
+    /// take them: the loop never drops one itself.
+    retired: Mutex<Vec<Update>>,
     pub(crate) events: Mutex<EventQueue>,
     /// `eventfd` the loop polls; written to wake it for a stop or an update.
     wake: OwnedFd,
@@ -76,6 +109,10 @@ impl Shared {
     fn wake(&self) {
         // A full counter (EAGAIN) still leaves the eventfd readable: the wake-up is not lost.
         let _ = rustix::io::write(&self.wake, &1u64.to_ne_bytes());
+    }
+
+    fn take_retired(&self) -> Vec<Update> {
+        std::mem::take(&mut *self.retired.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(crate) fn push_event(&self, e: BlockEvent) {
@@ -90,7 +127,15 @@ impl Shared {
 /// the filter and the pass-through fallback.
 pub(crate) trait Handler: Send + 'static {
     fn on_packet(&mut self, packet: &[u8], fwd: &mut Forwarder, out: &mut Vec<Vec<u8>>);
-    fn apply(&mut self, update: Update, fwd: &mut Forwarder);
+    /// Applies `update` and returns what it replaced (or `update` itself if it is ignored), for
+    /// the caller to free. Replies due to the change (queries failed by a resolver change) are
+    /// pushed to `out`.
+    fn apply(
+        &mut self,
+        update: Update,
+        fwd: &mut Forwarder,
+        out: &mut Vec<Vec<u8>>,
+    ) -> Option<Update>;
 }
 
 /// Handle to a running filter (or pass-through) thread. Dropping it stops the thread, like
@@ -119,17 +164,22 @@ impl FilterHandle {
     /// An update the loop picks up and then fails to apply (a panic) ends the loop with
     /// [`FilterStatus::Failed`], so it is never lost silently.
     ///
+    /// Returns, for the caller to drop outside any lock, the engines replaced so far: those the
+    /// loop has swapped out since the last [`FilterHandle::take_retired`] (the one this update
+    /// replaces only comes back later, once the loop applies it) and an earlier update the loop
+    /// had not picked up yet, which this one supersedes.
+    ///
     /// # Errors
     /// [`TunnelError::InvalidConfig`] if `cfg` fails [`FilterConfig::validate`]; nothing is
     /// published and the filter keeps its current engine and configuration.
     /// [`TunnelError::NotRunning`] if the loop has ended (stopped or failed): nothing would
-    /// apply the update.
-    pub fn update(&self, engine: DnsEngine, cfg: FilterConfig) -> Result<(), TunnelError> {
+    /// apply the update. In both cases `engine` is dropped inside this call.
+    pub fn update(&self, engine: DnsEngine, cfg: FilterConfig) -> Result<Retired, TunnelError> {
         validate_upstream(&cfg.upstream, self.shared.any_port)?;
         if self.shared.status.load(Ordering::Acquire) != RUNNING {
             return Err(TunnelError::NotRunning);
         }
-        let previous = self
+        let superseded = self
             .shared
             .update
             .lock()
@@ -137,9 +187,15 @@ impl FilterHandle {
             .replace((engine, cfg));
         self.shared.update_ready.store(true, Ordering::Release);
         self.shared.wake();
-        // An update the loop had not picked up yet is superseded; free it here, not under lock.
-        drop(previous);
-        Ok(())
+        let mut retired = self.shared.take_retired();
+        retired.extend(superseded);
+        Ok(Retired(retired))
+    }
+
+    /// Takes the engines and configurations the loop has replaced (or, on a pass-through
+    /// handle, ignored) since the last call, for the caller to drop outside any lock.
+    pub fn take_retired(&self) -> Retired {
+        Retired(self.shared.take_retired())
     }
 
     /// Takes up to `max` block events, oldest first, and the number of events dropped because
@@ -232,6 +288,7 @@ pub(crate) fn spawn<H: Handler>(
         stop: AtomicBool::new(false),
         update_ready: AtomicBool::new(false),
         update: Mutex::new(None),
+        retired: Mutex::new(Vec::new()),
         events: Mutex::new(EventQueue::new(tuning.event_capacity)),
         wake,
         any_port: tuning.any_upstream_port,
@@ -300,12 +357,14 @@ fn flush(tun: &OwnedFd, out: &mut Vec<Vec<u8>>) {
     }
 }
 
-/// Applies a published update. A panic while applying may leave the engine and the forwarder
-/// half-changed, so it ends the loop (`Failed`) instead of running on with a mix of old and new.
+/// Applies a published update and hands what it replaced to `Shared::retired` (never dropped
+/// here). A panic while applying may leave the engine and the forwarder half-changed, so it ends
+/// the loop (`Failed`) instead of running on with a mix of old and new.
 fn apply_update<H: Handler>(
     shared: &Shared,
     handler: &mut H,
     fwd: &mut Forwarder,
+    out: &mut Vec<Vec<u8>>,
 ) -> io::Result<()> {
     if !shared.update_ready.swap(false, Ordering::AcqRel) {
         return Ok(());
@@ -315,10 +374,19 @@ fn apply_update<H: Handler>(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take();
-    if let Some(update) = update
-        && !guard(|| handler.apply(update, fwd))
-    {
+    let Some(update) = update else {
+        return Ok(());
+    };
+    let mut replaced = None;
+    if !guard(|| replaced = handler.apply(update, fwd, out)) {
         return Err(io::Error::other("applying a filter update panicked"));
+    }
+    if let Some(r) = replaced {
+        shared
+            .retired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(r);
     }
     Ok(())
 }
@@ -332,6 +400,8 @@ fn run<H: Handler>(
     let mut buf = vec![0u8; MAX_PACKET];
     let mut out: Vec<Vec<u8>> = Vec::new();
     let mut ready: Vec<(usize, PollFlags)> = Vec::new();
+    // Slot index of each polled upstream socket, reused across turns.
+    let mut slots: Vec<usize> = Vec::new();
     let hard = PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL;
     loop {
         if shared.stop.load(Ordering::Acquire) {
@@ -354,10 +424,12 @@ fn run<H: Handler>(
         let timeout = Timespec::try_from(wait).ok();
 
         let (wake_ev, tun_ev) = {
+            // Built per turn: `PollFd` borrows the forwarder's sockets, which the rest of the
+            // turn mutates, so this vector cannot outlive the block in safe Rust.
             let mut fds = Vec::with_capacity(2 + 4);
             fds.push(PollFd::new(&shared.wake, PollFlags::IN));
             fds.push(PollFd::new(&tun, PollFlags::IN));
-            let mut slots = Vec::with_capacity(4);
+            slots.clear();
             for (slot, fd) in fwd.sockets() {
                 slots.push(slot);
                 fds.push(PollFd::from_borrowed_fd(fd, PollFlags::IN));
@@ -393,7 +465,8 @@ fn run<H: Handler>(
         if shared.stop.load(Ordering::Acquire) {
             return Ok(());
         }
-        apply_update(shared, &mut handler, &mut fwd)?;
+        apply_update(shared, &mut handler, &mut fwd, &mut out)?;
+        flush(&tun, &mut out);
 
         // Drained: nothing left to read, so an error or hang-up flag is final (with data still
         // queued it is read first; with `IN` but nothing readable it would otherwise spin).
@@ -401,7 +474,8 @@ fn run<H: Handler>(
         if !drained {
             for _ in 0..TUN_BATCH {
                 // Per packet, so a packet written after `update` returns sees the new lists.
-                apply_update(shared, &mut handler, &mut fwd)?;
+                apply_update(shared, &mut handler, &mut fwd, &mut out)?;
+                flush(&tun, &mut out);
                 match rustix::io::read(&tun, &mut buf) {
                     // Zero bytes: an empty datagram, or end of file on a stream-like descriptor. Either
                     // way stop reading this turn; a hang-up flag then ends the loop below.
@@ -468,13 +542,20 @@ impl Handler for FilterLoop {
         }
     }
 
-    /// `cfg` was validated by [`FilterHandle::update`] before it was published.
-    fn apply(&mut self, (engine, cfg): Update, fwd: &mut Forwarder) {
+    /// `cfg` was validated by [`FilterHandle::update`] before it was published. The replaced
+    /// engine and configuration are returned, not dropped here.
+    fn apply(
+        &mut self,
+        (engine, cfg): Update,
+        fwd: &mut Forwarder,
+        out: &mut Vec<Vec<u8>>,
+    ) -> Option<Update> {
         if cfg.upstream != self.cfg.upstream {
-            fwd.set_upstreams(&cfg.upstream);
+            fwd.set_upstreams(&cfg.upstream, Instant::now(), out);
         }
-        self.engine = engine;
-        self.cfg = cfg;
+        let engine = std::mem::replace(&mut self.engine, engine);
+        let cfg = std::mem::replace(&mut self.cfg, cfg);
+        Some((engine, cfg))
     }
 }
 
@@ -498,7 +579,7 @@ mod tests {
     struct PanicOnApply;
     impl Handler for PanicOnApply {
         fn on_packet(&mut self, _: &[u8], _: &mut Forwarder, _: &mut Vec<Vec<u8>>) {}
-        fn apply(&mut self, _: Update, _: &mut Forwarder) {
+        fn apply(&mut self, _: Update, _: &mut Forwarder, _: &mut Vec<Vec<u8>>) -> Option<Update> {
             panic!("apply");
         }
     }
@@ -571,5 +652,69 @@ mod tests {
             }
         }
         assert!(!guard(|| std::panic::panic_any(Bomb)));
+    }
+
+    /// Blocks in `apply` until told to go on; says when it got there.
+    struct BlockingApply {
+        entered: std::sync::mpsc::Sender<()>,
+        go: std::sync::mpsc::Receiver<()>,
+    }
+    impl Handler for BlockingApply {
+        fn on_packet(&mut self, _: &[u8], _: &mut Forwarder, _: &mut Vec<Vec<u8>>) {}
+        fn apply(
+            &mut self,
+            update: Update,
+            _: &mut Forwarder,
+            _: &mut Vec<Vec<u8>>,
+        ) -> Option<Update> {
+            let _ = self.entered.send(());
+            let _ = self.go.recv();
+            Some(update)
+        }
+    }
+
+    #[test]
+    fn a_superseded_update_comes_back_in_retired() {
+        let (tun, _peer) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let (go, go_rx) = std::sync::mpsc::channel();
+        let h = spawn(
+            OwnedFd::from(tun),
+            &cfg().upstream,
+            Tuning::default(),
+            |_| BlockingApply {
+                entered: entered_tx,
+                go: go_rx,
+            },
+        )
+        .unwrap();
+        // Declared after `h`, so it is dropped first even when an assertion fails: the blocked
+        // `apply` then returns and dropping `h` can join the thread.
+        let go = go;
+        let engine = || DnsEngine::new(crate::dns::BlockMode::NullIp);
+        // The first update is picked up and the loop blocks applying it.
+        assert!(h.update(engine(), cfg()).unwrap().is_empty());
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The second waits in the mailbox; the third supersedes it and hands it back.
+        assert!(h.update(engine(), cfg()).unwrap().is_empty());
+        let back = h.update(engine(), cfg()).unwrap();
+        assert_eq!(
+            back.len(),
+            1,
+            "the superseded update is returned, not dropped"
+        );
+        drop(back);
+        // Let the loop apply the first and the third: each comes back through `retired`.
+        go.send(()).unwrap();
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        go.send(()).unwrap();
+        let start = Instant::now();
+        let mut got = 0;
+        while got < 2 && start.elapsed() < Duration::from_secs(5) {
+            got += h.take_retired().len();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(got, 2);
+        assert_eq!(h.status(), FilterStatus::Running);
     }
 }
