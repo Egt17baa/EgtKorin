@@ -347,6 +347,20 @@ class Run(unittest.TestCase):
                                                                 "::notice::version not comparable")), line)
                 self.assertIn("CVE-2026-1225 ::error::x", out)
 
+    def test_lone_surrogate_from_osv_does_not_crash(self):
+        vuln = dict(VULNS["GHSA-qqpg-mvqg-649v"], aliases=["CVE-2026-1225\udc80x"])
+        self.write("exceptions.txt", "\n".join(EXCEPTIONS.splitlines()[:3]) + "\n")
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="utf-8", errors="strict", write_through=True)
+        with contextlib.redirect_stdout(out):
+            rc = ga.main(["--metadata", str(self.dir / "metadata.xml"), "--exceptions",
+                          str(self.dir / "exceptions.txt"), "--workflows", str(self.dir / "wf"),
+                          "--today", "2026-12-09"], transport=FakeOsv(vulns={"GHSA-qqpg-mvqg-649v": vuln}))
+        text = raw.getvalue().decode("utf-8")
+        self.assertEqual(rc, 1, text)
+        self.assertIn("CVE-2026-1225\\udc80x", text)
+        self.assertNotIn("Traceback", text)
+
 
 class ActionRanges(unittest.TestCase):
     def vuln(self, *events, versions=()):
@@ -394,6 +408,17 @@ class ActionRanges(unittest.TestCase):
         v["affected"][0]["package"]["name"] = "O/Rr"
         self.assertTrue(ga.action_affected(v, "o/rR", "4.1.0")[0])
         self.assertFalse(ga.action_affected(v, "o/rR", "4.1.3")[0])
+
+    def test_range_without_introduced_is_affected(self):
+        affected, note = ga.action_affected(self.vuln({"fixed": "4.1.3"}, {"last_affected": "5.0.0"}),
+                                            "o/r", "8.0.2")
+        self.assertTrue(affected)
+        self.assertIn("range has no introduced event", note)
+
+    def test_range_with_only_fixed_is_affected(self):
+        affected, note = ga.action_affected(self.vuln({"fixed": "4.1.3"}), "o/r", "4.1.3")
+        self.assertTrue(affected)
+        self.assertIn("range has no introduced event", note)
 
     def test_event_with_two_keys_is_not_comparable(self):
         affected, note = ga.action_affected(self.vuln({"introduced": "0", "fixed": "1.0.0"}), "o/r", "6.0.0")

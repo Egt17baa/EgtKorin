@@ -314,6 +314,8 @@ def _entry_affected(a, mine):
         parsed = [_event(e) for e in events]
         if any(p is None for p in parsed):
             return True, "range not comparable: %s" % json.dumps(events)
+        if not any(kind == "introduced" for _, kind in parsed):
+            return True, "range has no introduced event: %s" % json.dumps(events)
         # OSV evaluation: events in version order; introduced opens, fixed/last_affected close.
         parsed.sort(key=lambda p: (p[0], p[1] != "introduced"))
         inside = False
@@ -382,8 +384,12 @@ def collect(osv, components, actions):
 
 def emit(line):
     """The only output: control characters (below U+0020, and U+007F) become spaces, so text from OSV
-    cannot start a line or a workflow command of its own."""
-    print(CONTROL.sub(" ", line))
+    cannot start a line or a workflow command of its own. Whatever the output encoding cannot carry (a
+    lone surrogate from OSV, a character outside a legacy code page) is written as a backslash escape,
+    so this never raises for a str."""
+    line = CONTROL.sub(" ", line)
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(line.encode(enc, "backslashreplace").decode(enc))
 
 
 # ------------------------------------------------------------------------------------------------ main
