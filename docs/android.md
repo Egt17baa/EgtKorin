@@ -957,7 +957,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     cada fila (si la lista cambia a mitad, el sello queda viejo y solo cuesta otra comparación). Una fila sin
     cambios cuyo sello no es el actual se **vuelve a comparar** con sus hashes guardados (`match`), sin releer los
     APK, en `scanPackages`, `scanAll`, `reconcile` y `rematchHashes`; solo `force` relee una app sin cambios. `known`
-    se recalcula por archivo; una fila que deja de ser «Malware conocido» se reanaliza desde los APK en la misma
+    se recalcula por archivo; una fila que deja de ser «Coincide con malware conocido» se reanaliza desde los APK en la misma
     pasada. Sin lista, `rematchHashes` devuelve 0. El actualizador de listas lo llama tras cada generación nueva.
   - **Reintentos**: una fila FAILED sin cambios se reintenta con `force`, si el fallo fue `ENGINE_UNAVAILABLE` o
     `NO_HASH_LIST`, o 24 h después de `scannedAtMs`; los fallos duraderos (archivo enorme, límite de tiempo…) no
@@ -970,7 +970,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     excepción o del primer archivo con `issue`, nunca de los avisos de la fase de rastreadores.
   - **Más de 64 rutas**: llamadas de hasta 64 en orden, uniendo archivos (concatenados), rastreadores y avisos (sin
     repetir). Cada llamada se captura por separado: si una falla, se guardan los archivos de las anteriores con el
-    fallo, así un hash conocido ya encontrado sigue dando «Malware conocido» (PARTIAL); sin coincidencia, FAILED con
+    fallo, así un hash conocido ya encontrado sigue dando «Coincide con malware conocido» (PARTIAL); sin coincidencia, FAILED con
     el motivo de esa llamada. La cancelación se propaga y se comprueba antes de cada llamada después de la primera: una
     app cancelada no guarda fila, y «Pausar» espera como mucho una llamada (90 s más un archivo), no todas. Más de
     256 ⇒ FAILED / `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda decide cuántos splits
@@ -982,7 +982,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
     acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre
     los datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis
-    completo que no son FAILED ni «Malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; no toca
+    completo que no son FAILED ni «Coincide con malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; no toca
     `scannedAtMs`. **Nunca baja ni reescribe el nivel por no saber**: un motivo guardado se apoya en un hecho
     (`ACCESSIBILITY_ACTIVE` en la accesibilidad activa, `DEVICE_ADMIN_ACTIVE` en el administrador activo,
     `NOTIFICATION_ACCESS_ACTIVE` en el acceso a notificaciones, `OVERLAY` en la superposición de AppOps,
@@ -995,7 +995,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     al reanalizar** (una app actualizada o un análisis forzado): si la fila guardada es válida y con análisis
     completo, y el análisis nuevo (no FAILED, completo) la retendría, se guardan los archivos, versión, rutas,
     rastreadores, estado y hora nuevos pero con el veredicto y los motivos guardados (y un `safeLog`). Solo entran
-    los niveles alto, medio y bajo: «Malware conocido», a un lado o al otro, no se retiene nunca, ni «Sin analizar» o
+    los niveles alto, medio y bajo: «Coincide con malware conocido», a un lado o al otro, no se retiene nunca, ni «Sin analizar» o
     «Sin valorar». La retención acaba en la primera repuntuación en que el hecho vuelve a leerse. Queda un resto
     aceptado: tras una subida con un motivo perdido, ese motivo ya no está guardado, y una bajada posterior desde el
     nivel nuevo no lo ve (guardarlo junto a su gemelo `*_DECLARED` mostraría dos textos contradictorios); el
@@ -1158,8 +1158,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     `app_alerts_high`); el paquete recién publicado o cancelado se cuenta por lo que se acaba de hacer, no por la
     lista (que puede no reflejarlo aún). Menos de dos ⇒ se cancela. Si la lista no se puede leer, se registra y no
     cambia nada. Coste aceptado: en una ejecución con varios riesgos altos solo suena uno.
-  - **Textos**. Malware conocido: «Malware conocido: <app>» y la frase fija «Uno de sus archivos coincide con una
-    muestra de la lista de malware conocido (fuentes: ESET y Cisco Talos)», sin nada más (nunca familia, archivo ni
+  - **Textos**. Malware conocido: «Coincidencia con malware conocido: <app>» y la frase fija «Uno de sus archivos coincide con una
+    muestra de la lista de malware conocido (fuentes de la lista: ESET y Cisco Talos)», sin nada más (nunca familia, archivo ni
     hash). Riesgo alto: «Riesgo alto: <app>» y los textos de los dos primeros motivos guardados que sigan existiendo,
     uno por línea (sin ninguno, «Riesgo alto»); nunca la palabra «malware». La etiqueta la elige el autor de la app:
     sin caracteres de control ni de formato (también los de dirección bidi), en una línea, como mucho 40 caracteres
@@ -1204,7 +1204,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     como «no en marcha» y «sin señales» y se reintenta con la misma espera; no marca el estado como ilegible. El aviso
     de root solo se muestra con el módulo activo.
   - **Escudo** (orden fijo): comprobando ⇒ «Comprobando»; estado ilegible (también el del antivirus de apps) ⇒
-    desconocido; módulo activo con apps de malware conocido ⇒ «Atención: hay apps con malware conocido» (el
+    desconocido; módulo activo con apps de malware conocido ⇒ «Atención: hay apps que coinciden con la lista de malware conocido» (el
     interruptor de protección y la pausa siguen funcionando, y hay un botón a la lista); después, como en el Plan 4,
     pero «Estás protegido» exige además el antivirus de apps activo, con el primer análisis hecho y su estado
     legible; si no, «Protección parcial» dice qué falta (desactivado, primer análisis pendiente o en pausa). Con el
@@ -1236,7 +1236,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     sin analizar (y no se pudo analizar), medio, bajo, solo comparada; luego la etiqueta. Con el módulo desactivado
     se muestran las filas guardadas bajo «Antivirus de apps desactivado: estos resultados pueden estar anticuados».
     La etiqueta de una app siempre pasa por `AlertPolicy.label`. El origen solo aparece como el motivo
-    «Se instaló fuera de una tienda conocida»; los rastreadores, como «SDK de <nombre> (<categoría>)» con la nota de
+    «EgtKorin no ha podido comprobar que la instalara una tienda que reconoce»; los rastreadores, como «SDK de <nombre> (<categoría>)» con la nota de
     que no indican qué datos se envían ni cambian el riesgo.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada, y desde CRY-016 un nombre solo cuenta si el instalador es app del sistema o está fijado, así que

@@ -298,7 +298,7 @@ class HomeScreenTest {
         var toggled: Boolean? = null
         val actions = HomeActions(onToggle = { toggled = it }, onOpen = { opened += it })
         show(state(apps = PROTECTING.copy(knownMalware = 2)), actions)
-        rule.onNodeWithText("Atención: hay apps con malware conocido").assertExists()
+        rule.onNodeWithText("Atención: hay apps que coinciden con la lista de malware conocido").assertExists()
         rule
             .onNodeWithText("Apps que coinciden con la lista de malware conocido: 2. Ábrelas para ver los detalles.")
             .assertExists()
@@ -368,7 +368,7 @@ class HomeScreenTest {
     fun `the apps tab counts what the scanner found`() {
         showApps(PROTECTING.copy(scanned = 40, knownMalware = 1, high = 2, failed = 3))
         rule.onNodeWithText("Apps analizadas: 40").assertExists()
-        rule.onNodeWithText("Malware conocido: 1").assertExists()
+        rule.onNodeWithText("Coincidencias con malware conocido: 1").assertExists()
         rule.onNodeWithText("Riesgo alto: 2").assertExists()
         rule.onNodeWithText("No se pudieron analizar: 3").assertExists()
     }
@@ -378,7 +378,7 @@ class HomeScreenTest {
         showApps(PROTECTING.copy(scanned = 40, knownMalware = 1, unreadable = true))
         rule.onNodeWithText("No se pudo leer el estado del antivirus de apps; se vuelve a intentar.").assertExists()
         rule.onNodeWithText("Apps analizadas: 40").assertDoesNotExist()
-        rule.onNodeWithText("Malware conocido: 1").assertDoesNotExist()
+        rule.onNodeWithText("Coincidencias con malware conocido: 1").assertDoesNotExist()
         rule.onNodeWithText("Analizar ahora").assertIsEnabled()
     }
 

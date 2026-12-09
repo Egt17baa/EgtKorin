@@ -495,8 +495,8 @@ class AppAlertsTest {
         postMalware("com.a")
 
         val n = alertOf("com.a")!!
-        assertEquals("Known malware: Label com.a", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-        val sentence = "One of its files matches a sample in the known-malware list (sources: ESET and Cisco Talos)"
+        assertEquals("Known-malware match: Label com.a", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        val sentence = "One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos)"
         assertEquals(sentence, n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(sentence, n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
     }
@@ -533,7 +533,7 @@ class AppAlertsTest {
         alerts.onResult(null, row("com.c", AppVerdict.HIGH, label = "z".repeat(80)), false)
 
         assertEquals("High risk: Evil Bank", titleOf("com.a"))
-        assertEquals("Known malware: com.b", titleOf("com.b"))
+        assertEquals("Known-malware match: com.b", titleOf("com.b"))
         val long = titleOf("com.c")
         assertEquals("High risk: " + "z".repeat(39) + "…", long)
     }

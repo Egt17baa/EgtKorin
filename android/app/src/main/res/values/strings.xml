@@ -135,30 +135,30 @@
     <string name="apps_risk_medium">Medium risk</string>
     <string name="apps_risk_low">Low risk</string>
     <string name="apps_reason_accessibility_active">Can read what is on the screen and tap for you (accessibility)</string>
-    <string name="apps_reason_device_admin_active">Is a device admin app: it can lock or erase the phone, and its admin rights must be removed before it can be uninstalled</string>
+    <string name="apps_reason_device_admin_active">Is a device admin app: depending on what it declares, it can lock the phone or erase its data, and its admin rights must be removed before it can be uninstalled</string>
     <string name="apps_reason_notification_access_active">Can read your notifications, including the codes that arrive in them</string>
     <string name="apps_reason_overlay">Can appear on top of other apps</string>
     <string name="apps_reason_sms">Can read, receive or send SMS messages</string>
     <string name="apps_reason_installs_apps">Can ask to install other apps</string>
     <string name="apps_reason_hidden_from_launcher">Has no icon in the app list</string>
-    <string name="apps_reason_unknown_source">Was installed outside a known store</string>
+    <string name="apps_reason_unknown_source">EgtKorin could not confirm that a store it recognises installed it</string>
     <string name="apps_reason_calls">Can see or manage your calls</string>
     <string name="apps_reason_contacts">Can read your contacts</string>
     <string name="apps_reason_background_location">Can know where you are even when you are not using it</string>
     <string name="apps_reason_camera_or_mic">Can use the camera or the microphone</string>
     <string name="apps_reason_phone_state">Can read details of the phone and the line</string>
     <string name="apps_reason_sees_all_apps">Can see which apps you have installed</string>
-    <string name="apps_reason_accessibility_declared">Asks for accessibility (reading the screen and tapping for you), without having it on right now</string>
-    <string name="apps_reason_device_admin_declared">Asks to be a device admin app, without being one right now</string>
-    <string name="apps_reason_notification_access_declared">Asks for access to your notifications, without having it on right now</string>
+    <string name="apps_reason_accessibility_declared">Includes an accessibility service (reading the screen and tapping for you); EgtKorin does not see it switched on now</string>
+    <string name="apps_reason_device_admin_declared">Can be made a device admin app; EgtKorin does not see it active now</string>
+    <string name="apps_reason_notification_access_declared">Includes access to your notifications; EgtKorin does not see it switched on now</string>
     <!-- App scan in the background (Plan 5a task 11): the foreground notification of the first full scan. -->
     <string name="apps_scan_channel">App scan</string>
     <string name="apps_scan_running">Checking the installed apps…</string>
     <string name="apps_scan_progress">Checking the installed apps: %1$d of %2$d</string>
     <!-- App alerts (Plan 5a task 12). Only a hash match says «malware», with the fixed sentence; never a family. -->
     <string name="apps_alert_channel">App alerts</string>
-    <string name="apps_alert_malware_title">Known malware: %1$s</string>
-    <string name="apps_known_malware_match">One of its files matches a sample in the known-malware list (sources: ESET and Cisco Talos)</string>
+    <string name="apps_alert_malware_title">Known-malware match: %1$s</string>
+    <string name="apps_known_malware_match">One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos)</string>
     <string name="apps_alert_high_title">High risk: %1$s</string>
     <string name="apps_alert_high_summary">%1$d apps with high risk</string>
     <string name="apps_alert_public">EgtKorin alert about an app</string>
@@ -179,7 +179,7 @@
     <string name="apps_control_failed_switch">The app antivirus could not be switched. Try again.</string>
     <string name="apps_control_failed_pause">The scan could not be paused. Try again.</string>
     <string name="apps_control_failed_start">The scan could not be started. Try again.</string>
-    <string name="apps_count_known_malware">Known malware: %1$d</string>
+    <string name="apps_count_known_malware">Known-malware matches: %1$d</string>
     <string name="apps_count_high">High risk: %1$d</string>
     <string name="apps_count_failed">Could not be analysed: %1$d</string>
     <string name="apps_open_list">App list</string>
@@ -187,7 +187,7 @@
     <string name="apps_settings_system">Also scan the system apps</string>
     <string name="apps_settings_system_detail">When on, their permissions and code are checked too, as for the other apps.</string>
     <string name="apps_settings_failed">The app antivirus settings could not be read or saved.</string>
-    <string name="apps_shield_threat">Attention: apps with known malware</string>
+    <string name="apps_shield_threat">Attention: some apps match the known-malware list</string>
     <string name="apps_shield_threat_detail">Apps that match the known-malware list: %1$d. Open them to see the details.</string>
     <string name="apps_shield_apps_off">App antivirus is off</string>
     <string name="apps_shield_first_scan_pending">The first app scan has not finished</string>
@@ -199,7 +199,7 @@
     <string name="apps_root_signal_test_keys">the system is signed with test keys</string>
     <string name="apps_root_signal_debuggable_build">the system is a debug build</string>
     <string name="apps_notifications_missing">Notifications are not allowed. EgtKorin cannot alert you at once; what it finds meanwhile is shown only here.</string>
-    <string name="apps_verdict_known_malware">Known malware</string>
+    <string name="apps_verdict_known_malware">Matches known malware</string>
     <string name="apps_verdict_not_rated">Only compared with the known-malware list</string>
     <string name="apps_verdict_failed">Could not be analysed: %1$s</string>
     <string name="apps_status_partial">Incomplete analysis: %1$s</string>
@@ -232,7 +232,7 @@
     <string name="apps_detail_no_signer">The app\'s certificate could not be read, so it cannot be marked as trusted.</string>
     <string name="apps_detail_admin_active">This app is a device admin app. Android will not let you uninstall it until you remove that permission in the security settings.</string>
     <string name="apps_detail_accessibility_active">This app has an accessibility service switched on. You can switch it off in the accessibility settings.</string>
-    <string name="apps_trusted_note">You trust this app: you will get no risk alerts about it. If it matches known malware, you will still be alerted.</string>
+    <string name="apps_trusted_note">You trust this app: you will get no risk alerts about it. If it matches known malware, EgtKorin will still show it.</string>
     <string name="apps_trackers_title">Trackers</string>
     <string name="apps_tracker_line">%1$s SDK (%2$s)</string>
     <string name="apps_trackers_note">EgtKorin found the code of these SDKs inside the app. That does not show what data the app sends, or whether it sends any. They do not change the risk level.</string>

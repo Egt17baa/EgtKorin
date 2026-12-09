@@ -58,7 +58,7 @@ class AppListScreenTest {
 
         rule
             .onNodeWithContentDescription("Cartera", substring = true)
-            .assertContentDescriptionContains("Malware conocido", substring = true)
+            .assertContentDescriptionContains("Coincide con malware conocido", substring = true)
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         rule

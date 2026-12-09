@@ -88,14 +88,75 @@ class AppStringsTest {
     @Test
     fun known_malware_match_is_the_fixed_sentence() {
         assertEquals(
-            "One of its files matches a sample in the known-malware list (sources: ESET and Cisco Talos)",
+            "One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos)",
             appsStrings("values")["apps_known_malware_match"],
         )
         assertEquals(
             "Uno de sus archivos coincide con una muestra de la lista de malware conocido " +
-                "(fuentes: ESET y Cisco Talos)",
+                "(fuentes de la lista: ESET y Cisco Talos)",
             appsStrings("values-es")["apps_known_malware_match"],
         )
+    }
+
+    /** Legal opinion 2026-12-09 (I1, M1, M4, M5, M6) and the director's M9: what EgtKorin observed, never a verdict. */
+    @Test
+    fun verdict_and_reason_texts_are_worded_as_what_egtkorin_observed() {
+        val english = appsStrings("values")
+        val spanish = appsStrings("values-es")
+        val expected =
+            mapOf(
+                "apps_alert_malware_title" to
+                    ("Known-malware match: %1\$s" to "Coincidencia con malware conocido: %1\$s"),
+                "apps_verdict_known_malware" to ("Matches known malware" to "Coincide con malware conocido"),
+                "apps_count_known_malware" to
+                    ("Known-malware matches: %1\$d" to "Coincidencias con malware conocido: %1\$d"),
+                "apps_shield_threat" to
+                    (
+                        "Attention: some apps match the known-malware list" to
+                            "Atención: hay apps que coinciden con la lista de malware conocido"
+                    ),
+                "apps_reason_accessibility_declared" to
+                    (
+                        "Includes an accessibility service (reading the screen and tapping for you); " +
+                            "EgtKorin does not see it switched on now" to
+                            "Incluye un servicio de accesibilidad (leer la pantalla y pulsar por ti); " +
+                            "EgtKorin no lo ve activo ahora"
+                    ),
+                "apps_reason_device_admin_declared" to
+                    (
+                        "Can be made a device admin app; EgtKorin does not see it active now" to
+                            "Puede hacerse administradora del dispositivo; EgtKorin no la ve activa ahora"
+                    ),
+                "apps_reason_notification_access_declared" to
+                    (
+                        "Includes access to your notifications; EgtKorin does not see it switched on now" to
+                            "Incluye un acceso a tus notificaciones; EgtKorin no lo ve activo ahora"
+                    ),
+                "apps_reason_device_admin_active" to
+                    (
+                        "Is a device admin app: depending on what it declares, it can lock the phone or erase its " +
+                            "data, and its admin rights must be removed before it can be uninstalled" to
+                            "Es administradora del dispositivo: según lo que declare, puede bloquear el móvil o " +
+                            "borrar sus datos, y hay que retirarla antes de desinstalarla"
+                    ),
+                "apps_trusted_note" to
+                    (
+                        "You trust this app: you will get no risk alerts about it. If it matches known malware, " +
+                            "EgtKorin will still show it." to
+                            "Confías en esta app: no recibirás avisos de riesgo sobre ella. Si coincide con " +
+                            "malware conocido, EgtKorin lo seguirá indicando."
+                    ),
+                "apps_reason_unknown_source" to
+                    (
+                        "EgtKorin could not confirm that a store it recognises installed it" to
+                            "EgtKorin no ha podido comprobar que la instalara una tienda que reconoce"
+                    ),
+            )
+
+        for ((name, texts) in expected) {
+            assertEquals("values/$name", texts.first, english[name])
+            assertEquals("values-es/$name", texts.second, spanish[name])
+        }
     }
 
     @Test

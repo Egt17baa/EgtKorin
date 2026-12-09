@@ -96,7 +96,7 @@ class AppDetailScreenTest {
         show(scanRow(pkg, verdict = AppVerdict.MEDIUM, reasons = listOf(RiskReason.SMS.name)))
 
         text("Puede leer, recibir o enviar SMS")
-        absent("Se instaló fuera de una tienda conocida")
+        absent("EgtKorin no ha podido comprobar que la instalara una tienda que reconoce")
         listOf("origen", "tienda", "instalador", "Play Store").forEach { absent(it) }
     }
 
@@ -104,7 +104,7 @@ class AppDetailScreenTest {
     fun `no_origin_text_without_unknown_source_reason - with it, the reason is the only origin text`() {
         show(scanRow(pkg, verdict = AppVerdict.MEDIUM, reasons = listOf(RiskReason.UNKNOWN_SOURCE.name, "GONE_REASON")))
 
-        text("Se instaló fuera de una tienda conocida")
+        text("EgtKorin no ha podido comprobar que la instalara una tienda que reconoce")
         absent("GONE_REASON")
     }
 
@@ -117,10 +117,10 @@ class AppDetailScreenTest {
             )
         show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, files = files))
 
-        text("Malware conocido")
+        text("Coincide con malware conocido")
         text(
             "Uno de sus archivos coincide con una muestra de la lista de malware conocido " +
-                "(fuentes: ESET y Cisco Talos)",
+                "(fuentes de la lista: ESET y Cisco Talos)",
         )
         text("base.apk", substring = true)
         text("ab12cd34", substring = true)
@@ -333,7 +333,7 @@ class AppDetailScreenTest {
     fun `a state for another package is not shown`() {
         show(scanRow("com.example.other", verdict = AppVerdict.KNOWN_MALWARE), statePackage = "com.example.other")
 
-        absent("Malware conocido")
+        absent("Coincide con malware conocido")
         absent("Desinstalar")
     }
 
