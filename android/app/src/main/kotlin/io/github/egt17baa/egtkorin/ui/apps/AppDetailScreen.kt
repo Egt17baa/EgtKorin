@@ -104,6 +104,10 @@ private fun VerdictCard(
                     .mapNotNull { name -> RiskReason.entries.firstOrNull { it.name == name } }
                     .mapNotNull { reasonText(it) }
                     .forEach { Body(stringResource(it), GlassLevel.Medium) }
+                // Legal opinion M3: only a level (high, medium, low) needs saying what it is.
+                if (gravity(appRow(row, null)) in LEVELS) {
+                    Body(stringResource(R.string.apps_detail_risk_note), GlassLevel.Medium)
+                }
             }
         }
         if (row.status == ScanStatus.PARTIAL) {
@@ -221,3 +225,5 @@ private fun DetailButton(
         Text(label, color = color, style = MaterialTheme.typography.labelLarge)
     }
 }
+
+private val LEVELS = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW)

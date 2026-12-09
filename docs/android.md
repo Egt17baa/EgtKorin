@@ -1237,7 +1237,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     se muestran las filas guardadas bajo «Antivirus de apps desactivado: estos resultados pueden estar anticuados».
     La etiqueta de una app siempre pasa por `AlertPolicy.label`. El origen solo aparece como el motivo
     «EgtKorin no ha podido comprobar que la instalara una tienda que reconoce»; el nombre del paquete, en «Acerca de»
-    («Paquete: <nombre>», sin limpiar); los rastreadores, como «SDK de <nombre> (<categoría>)» con la nota de
+    («Paquete: <nombre>», sin limpiar); con un nivel (alto, medio o bajo), una nota fija que dice qué es el nivel («El nivel
+    de riesgo es una estimación de EgtKorin…», no con coincidencia ni sin analizar); los rastreadores, como «SDK de <nombre> (<categoría>)» con la nota de
     que no indican qué datos se envían ni cambian el riesgo.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada, y desde CRY-016 un nombre solo cuenta si el instalador es app del sistema o está fijado, así que

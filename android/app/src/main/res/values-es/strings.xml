@@ -227,6 +227,7 @@
     <string name="apps_detail_known_file">Archivo %1$s, SHA-256: %2$s</string>
     <string name="apps_detail_version">Versión %1$s (%2$d)</string>
     <string name="apps_detail_version_code">Código de versión %1$d</string>
+    <string name="apps_detail_risk_note">El nivel de riesgo es una estimación de EgtKorin según los permisos, el estado y el origen de la app. No indica que la app haga un mal uso de ellos.</string>
     <string name="apps_detail_scanned_at">Analizada el %1$s</string>
     <string name="apps_detail_package">Paquete: %1$s</string>
     <string name="apps_detail_signer_changed">Esta app está firmada ahora con otro certificado: la confianza que le diste ya no cuenta.</string>

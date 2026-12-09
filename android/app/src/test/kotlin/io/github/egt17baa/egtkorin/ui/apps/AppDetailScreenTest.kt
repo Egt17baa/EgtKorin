@@ -97,7 +97,11 @@ class AppDetailScreenTest {
 
         text("Puede leer, recibir o enviar SMS")
         absent("EgtKorin no ha podido comprobar que la instalara una tienda que reconoce")
-        listOf("origen", "tienda", "instalador", "Play Store").forEach { absent(it) }
+        listOf("tienda", "instalador", "Play Store").forEach { absent(it) }
+        // «origen» appears only in the fixed explanation of the risk level (legal opinion M3), never as an origin text.
+        val origin = rule.onAllNodesWithText("origen", substring = true, ignoreCase = true).fetchSemanticsNodes()
+        assertEquals("origen", 1, origin.size)
+        text(riskNote, substring = true)
     }
 
     @Test
@@ -126,6 +130,50 @@ class AppDetailScreenTest {
         text("ab12cd34", substring = true)
         absent("split_config.apk")
         absent("Riesgo")
+    }
+
+    private val riskNote = "El nivel de riesgo es una estimación de EgtKorin"
+
+    @Test
+    fun `the risk level is explained for HIGH`() {
+        show(scanRow(pkg, verdict = AppVerdict.HIGH))
+        text(riskNote, substring = true)
+    }
+
+    @Test
+    fun `the risk level is explained for MEDIUM`() {
+        show(scanRow(pkg, verdict = AppVerdict.MEDIUM))
+        text(riskNote, substring = true)
+    }
+
+    @Test
+    fun `the risk level is explained for LOW`() {
+        show(scanRow(pkg, verdict = AppVerdict.LOW))
+        text(riskNote, substring = true)
+    }
+
+    @Test
+    fun `the risk level note is absent for a known match`() {
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
+        absent(riskNote)
+    }
+
+    @Test
+    fun `the risk level note is absent for not analysed`() {
+        show(scanRow(pkg, verdict = AppVerdict.NOT_RATED))
+        absent(riskNote)
+    }
+
+    @Test
+    fun `the risk level note is absent for unscanned`() {
+        show(scanRow(pkg, verdict = AppVerdict.UNSCANNED))
+        absent(riskNote)
+    }
+
+    @Test
+    fun `the risk level note is absent for a failed analysis even with a level stored`() {
+        show(scanRow(pkg, verdict = AppVerdict.HIGH, status = ScanStatus.FAILED, failure = ScanFailure.ENGINE_ERROR))
+        absent(riskNote)
     }
 
     @Test

@@ -159,6 +159,22 @@ class AppStringsTest {
         }
     }
 
+    /** Legal opinion 2026-12-09 M3: what the level is, in both languages. */
+    @Test
+    fun risk_level_note_is_the_opinions_text() {
+        assertEquals(
+            "The risk level is EgtKorin's estimate from the app's permissions, settings and origin. " +
+                "It does not mean that the app misuses them.",
+            // The XML file escapes the apostrophe for aapt; the DOM keeps the backslash.
+            appsStrings("values")["apps_detail_risk_note"]?.replace("\\'", "'"),
+        )
+        assertEquals(
+            "El nivel de riesgo es una estimación de EgtKorin según los permisos, el estado y el origen de la app. " +
+                "No indica que la app haga un mal uso de ellos.",
+            appsStrings("values-es")["apps_detail_risk_note"],
+        )
+    }
+
     @Test
     fun ui_texts_say_malware_only_where_allowed() {
         for (dir in languages) {
