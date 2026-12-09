@@ -293,7 +293,7 @@ data class ScannedFile(val name: String /* "base.apk" o el split */, val sha256:
 interface AppScanDao { fun observeAll(): Flow<List<AppScanResultEntity>>; fun observe(packageName: String): Flow<AppScanResultEntity?>
     suspend fun get(packageName: String): AppScanResultEntity?; suspend fun all(): List<AppScanResultEntity>
     suspend fun upsert(r: AppScanResultEntity); suspend fun delete(packageNames: List<String>)
-    suspend fun staleHashes(currentAtUnix: Long): List<AppScanResultEntity> } // hashesListAtUnix null o menor
+    suspend fun staleHashes(currentAtUnix: Long): List<AppScanResultEntity> } // hashesListAtUnix null o menor; retirada en la Tarea 15: sin uso
 interface TrustedAppDao { fun observeAll(): Flow<List<TrustedAppEntity>>; suspend fun get(packageName: String): TrustedAppEntity?
     suspend fun trust(e: TrustedAppEntity); suspend fun untrust(packageName: String) }
 val MIGRATION_1_2: Migration

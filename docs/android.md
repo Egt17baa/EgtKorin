@@ -194,14 +194,14 @@ que el informe de dependencias muestra resueltos, nunca añaden uno nuevo:
 - `android/app/build.gradle.kts`, configuración `androidLintTool` (el classpath propio de la herramienta lint):
   BouncyCastle 1.86, Guava 33.7.2-jre, httpclient 4.5.14 y commons-lang3 3.18.0.
 
-BouncyCastle, Guava y httpclient van a la versión que pide AGP 9.6.0-alpha08; los demás, a la menor versión
-corregida. Los identificadores de los avisos (según OSV a 2026-12-08) están en cada `because(…)`. Las
-configuraciones de variante (`*CompileClasspath`, `*RuntimeClasspath`) no se tocan. Única excepción: en
-`android/app/build.gradle.kts` un bloque propio pone Guava 33.7.2-jre en el bucket `ksp`, el classpath del procesador
-de Room (`room-compiler` 2.8.5 trae Guava 33.2.1-jre; solo de compilación, no entra en la APK). Ese bloque se borra
-cuando `room-compiler` resuelva por sí solo Guava 33.7.2 o posterior (se comprueba en cada actualización de Room);
-no depende de AGP 9.6. **Al pasar a AGP 9.6.0 o posterior
-se borran los dos bloques de arriba (`buildscript` y `androidLintTool`)** y se regenera `verification-metadata.xml`.
+BouncyCastle, Guava y httpclient van a la versión que pide AGP 9.6.0-alpha08; jose4j, a 0.9.7 (la 0.9.6 corrige el
+aviso y la 0.9.7 es el único parche posterior); los demás, a la menor versión corregida. Los identificadores de los
+avisos (según OSV a 2026-12-08) están en cada `because(…)`. Las configuraciones de variante (`*CompileClasspath`,
+`*RuntimeClasspath`) no se tocan. Única excepción: en `android/app/build.gradle.kts` un bloque propio pone Guava
+33.7.2-jre en el bucket `ksp`, el classpath del procesador de Room (`room-compiler` 2.8.5 trae Guava 33.2.1-jre; solo
+de compilación, no entra en la APK). Ese bloque se borra cuando `room-compiler` resuelva por sí solo Guava 33.7.2 o
+posterior (se comprueba en cada actualización de Room); no depende de AGP 9.6. **Al pasar a AGP 9.6.0 o posterior se
+borran los dos bloques de arriba (`buildscript` y `androidLintTool`)** y se regenera `verification-metadata.xml`.
 
 ### Avisos de seguridad semanales (`dependencies.yml`)
 
@@ -366,12 +366,12 @@ GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x qu
   `full_backup_content.xml` excluyen todos los dominios; `DataExtractionRulesTest` falla si falta alguno.
 - Permisos que añade: `INTERNET` y `ACCESS_NETWORK_STATE`.
 - Guava (DEP-12-03, `com.google.guava:guava` 33.2.1-jre, GHSA-xxph-c9ww-hj94): solo está en el classpath del
-  procesador de KSP. Lo trae `androidx.room:room-compiler-processing` 2.8.5 (declarado en su `.module` de Google
-  Maven como `requires 33.2.1-jre`), que entra por `ksp(libs.androidx.room.compiler)`; ni `room-runtime` ni
+  procesador de KSP. Lo trae `androidx.room:room-compiler-processing` 2.8.5 (declarado en su `.module` de Google Maven
+  como `requires 33.2.1-jre`), que entra por `ksp(libs.androidx.room.compiler)`; ni `room-runtime` ni
   `room-runtime-android` 2.8.5 declaran dependencia alguna de `com.google.guava`. Las configuraciones `ksp*` no
-  extienden `releaseRuntimeClasspath`, y WorkManager solo arrastra `listenablefuture` (sin código). Desde la tarea D3c un
-  constraint sobre `ksp` la sube a 33.7.2-jre (ver arriba). La APK no lleva
-  Guava y el fallo (deserialización de `CompactHashMap`) exige datos no confiables que el procesador nunca lee.
+  extienden `releaseRuntimeClasspath`, y WorkManager solo arrastra `listenablefuture` (sin código). Un constraint
+  sobre `ksp` la sube a 33.7.2-jre (ver arriba). La APK no lleva Guava y el fallo (deserialización de
+  `CompactHashMap`) exige datos no confiables que el procesador nunca lee.
 
 ### Filtro DNS (Plan 4, tarea 9)
 
@@ -909,9 +909,10 @@ cubren las pruebas JVM de `FilterRunner`.
     cada nombre. Un sumidero que lanza se registra y la cola sigue. El sumidero es `AppGraph.appAlerts` (ver
     «Avisos de apps (tarea 12)»).
   - **Eventos de paquete**: `AppGraph.packageEvents` (búfer de 64, se descarta el más viejo; `emitPackageEvent` usa
-    `tryEmit` y nunca suspende). `collectPackageEvents` convierte cada evento en `scanPackages(listOf(nombre))`
-    (una app desinstalada se borra porque ya no tiene hechos) y contiene sus excepciones. Un evento perdido lo
-    recupera la siguiente vuelta `CHANGES` (tarea 11). Los borrados van en trozos de como mucho 900 nombres (`IN (…)` en API 26–29).
+    `tryEmit` y nunca suspende). `collectPackageEvents` convierte cada evento en `scanPackages(listOf(nombre))` (una
+    app desinstalada se borra porque ya no tiene hechos) y contiene sus excepciones. Un evento perdido lo recupera la
+    siguiente vuelta `CHANGES` (tarea 11). Los borrados van en trozos de como mucho 900 nombres (`IN (…)` en API
+    26–29).
 - **Trabajo en segundo plano (tarea 11)**: `AppScanWorker` (WorkManager) solo construye un `ScanModeRunner` con la
   cola (`AppScanQueue`, que implementa `AppScanner`), el cursor y `AppGraph.installedApps` (una sola instancia, la
   misma que usa la cola), y traduce su resultado: terminado ⇒ `success`, sin terminar ⇒ `retry`. La cancelación
@@ -1043,22 +1044,20 @@ cubren las pruebas JVM de `FilterRunner`.
     acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la primera se canceló entre
     medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa.
   - **Agrupación y sonido**. El malware conocido no se agrupa ni se silencia nunca: cada uno suena. El riesgo alto va
-    en el grupo `app_alerts_high`; dentro de un lote (`AppAlerts.batch`, una ejecución de `AppScanWorker` en
-    cualquier modo, porque `RECONCILE` al reactivar el módulo puede encontrar varios) solo suena el primero y los
-    demás se muestran a la vez, en silencio (`GROUP_ALERT_SUMMARY`). El lote es la propia ejecución del trabajo y
-    viaja con su corrutina: la marca «ya sonó uno» es un elemento de contexto de hilo
-    (`ThreadLocal.asContextElement`) de esa corrutina, porque el sumidero no suspende y la cola lo llama en línea,
-    bajo `withContext` y su `Mutex`. Una app instalada o cambiada mientras corre una ejecución se analiza fuera del
-    lote (el colector de eventos de paquete es otra corrutina, en `AppGraph.background`) y su aviso suena, también
-    con el primer análisis en pausa. Las llamadas anidadas son una sola ejecución, y esta termina al volver, con una
-    excepción o con la cancelación. Desde dos
-    avisos de riesgo alto activos hay un resumen (id `0x200001`, sin etiqueta): solo el número
-    («%d apps con riesgo alto»), `GROUP_ALERT_CHILDREN` y `setOnlyAlertOnce` (nunca suena), sin acciones, sin nombre
-    de app; abre la app. Tras cada aviso y cada cancelación se cuentan los hijos activos
-    (`activeNotifications`, id `ID_BASE` y grupo `app_alerts_high`); el paquete recién publicado o cancelado se
-    cuenta por lo que se acaba de hacer, no por la lista (que puede no reflejarlo aún). Menos de dos ⇒ se cancela.
-    Si la lista no se puede leer, se registra y no cambia nada. Coste aceptado: en una ejecución con varios riesgos
-    altos solo suena uno.
+    en el grupo `app_alerts_high`; dentro de un lote (`AppAlerts.batch`, una ejecución de `AppScanWorker` en cualquier
+    modo, porque `RECONCILE` al reactivar el módulo puede encontrar varios) solo suena el primero y los demás se
+    muestran a la vez, en silencio (`GROUP_ALERT_SUMMARY`). El lote es la propia ejecución del trabajo y viaja con su
+    corrutina: la marca «ya sonó uno» es un elemento de contexto de hilo (`ThreadLocal.asContextElement`) de esa
+    corrutina, porque el sumidero no suspende y la cola lo llama en línea, bajo `withContext` y su `Mutex`. Una app
+    instalada o cambiada mientras corre una ejecución se analiza fuera del lote (el colector de eventos de paquete es
+    otra corrutina, en `AppGraph.background`) y su aviso suena, también con el primer análisis en pausa. Las llamadas
+    anidadas son una sola ejecución, y esta termina al volver, con una excepción o con la cancelación. Desde dos
+    avisos de riesgo alto activos hay un resumen (id `0x200001`, sin etiqueta): solo el número («%d apps con riesgo
+    alto»), `GROUP_ALERT_CHILDREN` y `setOnlyAlertOnce` (nunca suena), sin acciones, sin nombre de app; abre la app.
+    Tras cada aviso y cada cancelación se cuentan los hijos activos (`activeNotifications`, id `ID_BASE` y grupo
+    `app_alerts_high`); el paquete recién publicado o cancelado se cuenta por lo que se acaba de hacer, no por la
+    lista (que puede no reflejarlo aún). Menos de dos ⇒ se cancela. Si la lista no se puede leer, se registra y no
+    cambia nada. Coste aceptado: en una ejecución con varios riesgos altos solo suena uno.
   - **Textos**. Malware conocido: «Malware conocido: <app>» y la frase fija «Uno de sus archivos coincide con una
     muestra de la lista de malware conocido (fuentes: ESET y Cisco Talos)», sin nada más (nunca familia, archivo ni
     hash). Riesgo alto: «Riesgo alto: <app>» y los textos de los dos primeros motivos guardados que sigan existiendo,
