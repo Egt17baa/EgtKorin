@@ -85,6 +85,8 @@ QUERIES = {
     ("GitHub Actions", "actions/download-artifact", None): ["GHSA-cxww-7g56-2vh6"],
 }
 
+ABSENT = object()
+
 LOGBACK = {"package": {"name": "ch.qos.logback:logback-core", "ecosystem": "Maven"}}
 
 
@@ -353,6 +355,88 @@ class Run(unittest.TestCase):
         self.assertIn("could not run", out)
         self.assertIn("GHSA-cxww-7g56-2vh6", out)
 
+    # D7: every OSV field the script reads, by path, with the type it must have. A wrong type exits 2 whatever
+    # the value (including the falsy ones that an `or []` used to turn into "nothing here").
+    FIELDS = [
+        (("withdrawn",), str), (("aliases",), list), (("aliases", 0), str),
+        (("database_specific",), dict), (("database_specific", "severity"), str),
+        (("severity",), list), (("severity", 0), dict), (("severity", 0, "score"), str),
+        (("affected",), list), (("affected", 0), dict),
+        (("affected", 0, "package"), dict), (("affected", 0, "package", "ecosystem"), str),
+        (("affected", 0, "package", "name"), str),
+        (("affected", 0, "versions"), list), (("affected", 0, "versions", 0), str),
+        (("affected", 0, "ranges"), list), (("affected", 0, "ranges", 0), dict),
+        (("affected", 0, "ranges", 0, "type"), str), (("affected", 0, "ranges", 0, "events"), list),
+        (("affected", 0, "ranges", 0, "events", 0), dict),
+        (("affected", 0, "ranges", 0, "events", 0, "introduced"), str),
+    ]
+    WRONG = [{}, [], "", "x", 0, 5, False]
+
+    def full_action_vuln(self):
+        return {"id": "GHSA-cxww-7g56-2vh6", "aliases": ["CVE-2026-0001"], "withdrawn": None,
+                "database_specific": {"severity": "HIGH"}, "severity": [{"type": "CVSS_V3", "score": "7.5"}],
+                "affected": [{"package": {"name": "actions/download-artifact", "ecosystem": "GitHub Actions"},
+                              "versions": ["v1.0.0"],
+                              "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "4.0.0"}]}]}]}
+
+    @staticmethod
+    def put(vuln, path, value):
+        node = vuln
+        for k in path[:-1]:
+            node = node[k]
+        if value is ABSENT:
+            del node[path[-1]]
+        else:
+            node[path[-1]] = value
+        return vuln
+
+    def test_every_wrong_typed_osv_field_exits_2_whatever_its_value(self):
+        for path, kind in self.FIELDS:
+            for value in self.WRONG:
+                # a bool is never a valid string, list or object here; `0` is not a valid string either
+                if isinstance(value, kind) and not (isinstance(value, bool)):
+                    continue
+                with self.subTest(path=path, value=value):
+                    vuln = self.put(self.full_action_vuln(), path, value)
+                    rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": vuln}))
+                    self.assertEqual(rc, 2, out)
+                    self.assertIn("the advisory check could not run: CheckError: advisory GHSA-cxww-7g56-2vh6",
+                                  out)
+
+    def test_absent_and_null_osv_fields_take_the_default(self):
+        # The only case that takes a default; absent and null behave the same and never exit 2.
+        for path, kind in self.FIELDS:
+            outs = []
+            for value in (ABSENT, None):
+                if isinstance(path[-1], int) or path[-1] == "introduced":
+                    continue  # a list element or an event's value is not an optional field
+                with self.subTest(path=path, value=value):
+                    vuln = self.put(self.full_action_vuln(), path, value)
+                    rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": vuln}))
+                    self.assertNotEqual(rc, 2, out)
+                    outs.append((rc, out))
+            if len(outs) == 2:
+                self.assertEqual(outs[0], outs[1], path)
+
+    def test_wrong_typed_querybatch_fields_exit_2(self):
+        class Fake(FakeOsv):
+            def __init__(self, patch):
+                super().__init__()
+                self.patch = patch
+
+            def __call__(self, method, url, body=None):
+                resp = super().__call__(method, url, body)
+                if method == "POST":
+                    for res in resp["results"]:
+                        res.update(self.patch)
+                return resp
+        for patch in ({"vulns": {}}, {"vulns": ""}, {"vulns": 0}, {"vulns": False}, {"vulns": "x"},
+                      {"next_page_token": 0}, {"next_page_token": {}}, {"next_page_token": False},
+                      {"next_page_token": 5}):
+            with self.subTest(patch):
+                rc, out, _ = self.run_check(fake=Fake(patch))
+                self.assertEqual(rc, 2, out)
+
     def test_unexpected_osv_structure_exits_2(self):
         good = VULNS["GHSA-qqpg-mvqg-649v"]
         bad = {
@@ -364,7 +448,7 @@ class Run(unittest.TestCase):
             with self.subTest(label):
                 rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-qqpg-mvqg-649v": vuln}))
                 self.assertEqual(rc, 2, out)
-                self.assertIn("the advisory check could not run: AttributeError", out)
+                self.assertIn("the advisory check could not run: CheckError: advisory GHSA-qqpg-mvqg-649v", out)
                 self.assertNotIn("Traceback", out)
 
     def test_control_characters_from_osv_are_neutralised(self):

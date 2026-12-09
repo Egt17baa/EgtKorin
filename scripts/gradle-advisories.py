@@ -63,6 +63,72 @@ class CheckError(Exception):
     """A network or parse failure: the check could not run."""
 
 
+def _opt(obj, key, default):
+    """obj[key] when present; `default` only when the key is absent or null. Never a truthiness test: a
+    value of the wrong type has already been rejected by check_vuln, whatever it is (`{}`, `""`, `0`...)."""
+    v = obj.get(key)
+    return default if v is None else v
+
+
+def _items(v):
+    """The elements of an already type-checked list field; absent or null has none."""
+    return () if v is None else v
+
+
+def check_vuln(vuln):
+    """Type-checks every OSV field this script reads from one advisory, before any default is applied.
+    Absent or null is the only case that takes a default; any other value of the wrong type, whatever it
+    is (including `{}`, `""`, `0` and `false`), is data this script cannot read: CheckError, exit 2, so
+    the check never answers "not affected" (or "no advisory") on data it did not understand.
+    Fields: id, aliases[], withdrawn, database_specific.severity, severity[].score, affected[] with
+    package.ecosystem, package.name, versions[], ranges[].type, ranges[].events[] and each event's value."""
+    vid = vuln.get("id") if isinstance(vuln, dict) else None
+
+    def bad(what):
+        raise CheckError("advisory %s: malformed field (%s)" % (vid, what))
+
+    def want(obj, key, kind, noun):
+        v = obj.get(key)
+        if v is not None and (not isinstance(v, kind) or isinstance(v, bool)):
+            bad("%s is not %s" % (key, noun))
+        return v
+
+    if not isinstance(vuln, dict):
+        raise CheckError("advisory is not an object")
+    want(vuln, "id", str, "a string")
+    want(vuln, "withdrawn", str, "a string")
+    for alias in _items(want(vuln, "aliases", list, "a list")):
+        if not isinstance(alias, str):
+            bad("an alias is not a string")
+    ds = want(vuln, "database_specific", dict, "an object")
+    if ds is not None:
+        want(ds, "severity", str, "a string")
+    for entry in _items(want(vuln, "severity", list, "a list")):
+        if not isinstance(entry, dict):
+            bad("a severity entry is not an object")
+        want(entry, "score", str, "a string")
+    for a in _items(want(vuln, "affected", list, "a list")):
+        if not isinstance(a, dict):
+            bad("an affected entry is not an object")
+        pkg = want(a, "package", dict, "an object")
+        if pkg is not None:
+            want(pkg, "ecosystem", str, "a string")
+            want(pkg, "name", str, "a string")
+        for v in _items(want(a, "versions", list, "a list")):
+            if not isinstance(v, str):
+                bad("a version is not a string")
+        for r in _items(want(a, "ranges", list, "a list")):
+            if not isinstance(r, dict):
+                bad("a range is not an object")
+            want(r, "type", str, "a string")
+            for e in _items(want(r, "events", list, "a list")):
+                if not isinstance(e, dict):
+                    bad("an event is not an object")
+                for value in e.values():
+                    if not isinstance(value, str):
+                        bad("an event value is not a string")
+
+
 # ---------------------------------------------------------------------------------------------- inputs
 
 def gradle_components(path):
@@ -196,13 +262,18 @@ class Osv:
             for (i, q), res in zip(chunk, results):
                 if not isinstance(res, dict):
                     raise CheckError("querybatch: unexpected result for %s" % json.dumps(q))
-                for v in res.get("vulns") or []:
-                    if not isinstance(v, dict) or not v.get("id"):
+                vulns = _opt(res, "vulns", [])
+                if not isinstance(vulns, list):
+                    raise CheckError("querybatch: vulns is not a list for %s" % json.dumps(q))
+                for v in vulns:
+                    if not isinstance(v, dict) or not isinstance(v.get("id"), str) or v["id"] == "":
                         raise CheckError("querybatch: vulnerability without id for %s" % json.dumps(q))
                     if v["id"] not in ids[i]:
                         ids[i].append(v["id"])
-                token = res.get("next_page_token")
-                if token:
+                token = _opt(res, "next_page_token", "")
+                if not isinstance(token, str):
+                    raise CheckError("querybatch: next_page_token is not a string for %s" % json.dumps(q))
+                if token != "":
                     nq = dict(q)
                     nq["page_token"] = token
                     pending.append((i, nq))
@@ -213,6 +284,7 @@ class Osv:
             d = self.transport("GET", OSV + "/vulns/" + urllib.parse.quote(vid, safe=""))
             if not isinstance(d, dict) or d.get("id") != vid:
                 raise CheckError("vulns/%s: unexpected answer" % vid)
+            check_vuln(d)
             self.details[vid] = d
         return self.details[vid]
 
@@ -223,7 +295,7 @@ class Finding:
     def __init__(self, module, version, vuln, ecosystem, note=""):
         self.module, self.version, self.ecosystem, self.note = module, version, ecosystem, note
         self.id = str(vuln["id"])
-        self.aliases = [a for a in vuln.get("aliases") or [] if isinstance(a, str)]
+        self.aliases = list(_opt(vuln, "aliases", []))
         self.severity = str(severity(vuln))
         self.fixed = [str(f) for f in fixed_versions(vuln, ecosystem, module)]
         self.exception = None
@@ -239,11 +311,11 @@ class Finding:
 
 
 def severity(vuln):
-    s = (vuln.get("database_specific") or {}).get("severity")
-    if isinstance(s, str) and s:
+    s = _opt(_opt(vuln, "database_specific", {}), "severity", "")
+    if s != "":
         return s
-    for entry in vuln.get("severity") or []:
-        if isinstance(entry, dict) and entry.get("score"):
+    for entry in _opt(vuln, "severity", []):
+        if _opt(entry, "score", "") != "":
             return str(entry["score"])
     return "unknown"
 
@@ -252,8 +324,8 @@ def _affected_entries(vuln, ecosystem, names):
     """Entries of `affected` for one of `names`; for GitHub Actions the names match in any letter case."""
     fold = (lambda x: x.lower() if isinstance(x, str) else x) if ecosystem == ACTIONS else (lambda x: x)
     wanted = {fold(n) for n in names}
-    for a in vuln.get("affected") or []:
-        pkg = a.get("package") or {}
+    for a in _opt(vuln, "affected", []):
+        pkg = _opt(a, "package", {})
         if pkg.get("ecosystem") == ecosystem and fold(pkg.get("name")) in wanted:
             yield a
 
@@ -262,9 +334,9 @@ def fixed_versions(vuln, ecosystem, name):
     names = action_names(name) if ecosystem == ACTIONS else [name]
     out = []
     for a in _affected_entries(vuln, ecosystem, names):
-        for r in a.get("ranges") or []:
-            for e in r.get("events") or []:
-                if e.get("fixed") and e["fixed"] not in out:
+        for r in _opt(a, "ranges", []):
+            for e in _opt(r, "events", []):
+                if _opt(e, "fixed", "") != "" and e["fixed"] not in out:
                     out.append(e["fixed"])
     return out
 
@@ -301,37 +373,21 @@ def _event(e):
     return None if n is None else (n, kind)
 
 
-def _check_entry_shape(vid, a):
-    """An `affected` entry whose `versions`, `ranges` or a range's `events` have the wrong type is data this
-    script cannot read: the check could not run (exit 2), it is never "not affected"."""
-    def bad(what):
-        raise CheckError("advisory %s: malformed affected entry (%s)" % (vid, what))
-    if not isinstance(a.get("versions") or [], list):
-        bad("versions is not a list")
-    ranges = a.get("ranges") or []
-    if not isinstance(ranges, list):
-        bad("ranges is not a list")
-    for r in ranges:
-        if not isinstance(r, dict):
-            bad("a range is not an object")
-        if not isinstance(r.get("events") or [], list):
-            bad("events is not a list")
-
-
 def _entry_affected(a, mine):
     """(affected, note) for one `affected` entry; anything this cannot decide counts as affected."""
-    versions = a.get("versions") or []
-    if any(_num(v if isinstance(v, str) else None) == mine for v in versions):
+    versions = _opt(a, "versions", [])
+    if any(_num(v) == mine for v in versions):
         return True, ""
-    all_ranges = [r for r in a.get("ranges") or [] if isinstance(r, dict)]
-    ranges = [r for r in all_ranges if r.get("type") in ("ECOSYSTEM", "SEMVER") and (r.get("events") or [])]
+    all_ranges = _opt(a, "ranges", [])
+    ranges = [r for r in all_ranges
+              if r.get("type") in ("ECOSYSTEM", "SEMVER") and len(_opt(r, "events", [])) > 0]
     if len(ranges) != len(all_ranges):
         # A GIT range (or any other kind, or one with no events) is the data that would cover a pin by SHA,
         # and this script cannot compare it: a `versions` list that lacks ours does not make it unaffected.
         return True, "range not comparable: %s" % json.dumps(
             [r.get("type") for r in all_ranges if r not in ranges])
-    if not ranges:
-        if versions:
+    if len(ranges) == 0:
+        if len(versions) > 0:
             return False, ""
         return True, "no comparable range or versions list"
     hit = False
@@ -369,11 +425,11 @@ def action_affected(vuln, action, version):
     mine = _num(version)
     if mine is None:
         return True, "version not comparable: %s" % version
+    check_vuln(vuln)
     entries = list(_affected_entries(vuln, ACTIONS, action_names(action)))
     if not entries:
         return True, "no affected entry for the package"
     for a in entries:
-        _check_entry_shape(vuln.get("id"), a)
         affected, note = _entry_affected(a, mine)
         if affected:
             return True, note
@@ -390,7 +446,7 @@ def collect(osv, components, actions):
     for (module, version), vids in zip(components, ids[:len(maven_q)]):
         for vid in vids:
             vuln = osv.vuln(vid)
-            if vuln.get("withdrawn"):
+            if vuln.get("withdrawn") is not None:
                 emit("note: %s for %s %s is withdrawn; ignored" % (vid, module, version))
                 continue
             findings.append(Finding(module, version, vuln, MAVEN))
@@ -401,7 +457,7 @@ def collect(osv, components, actions):
             vids += [v for v in by_pkg.get(name, []) if v not in vids]
         for vid in vids:
             vuln = osv.vuln(vid)
-            if vuln.get("withdrawn"):
+            if vuln.get("withdrawn") is not None:
                 continue
             affected, note = action_affected(vuln, action, version if comparable else None)
             if affected:
