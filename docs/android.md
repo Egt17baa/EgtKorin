@@ -946,9 +946,11 @@ cubren las pruebas JVM de `FilterRunner`.
     con el cursor ilegible) ⇒ el `FULL` con `KEEP`; `PAUSED` ⇒ ningún trabajo puntual. Al apagar el módulo,
     `disable` cancela los tres nombres y después se borra la pausa, así encenderlo de nuevo empieza la pasada.
     `reconcileSoon` (abrir la app) usa `KEEP`. Si el flujo de ajustes falla con algo que no es el `IOException` de
-    la lectura (que se reintenta), se registra y el observador **termina** hasta el siguiente arranque del proceso
-    (la tarea 15 decide un reintento): el trabajo guardado sigue corriendo y la cola devuelve 0 con el módulo
-    apagado.
+    la lectura (que ya se reintenta dentro), se registra y se vuelve a leer tras una espera (1 s, que se dobla hasta
+    60 s), para siempre (`retryWithBackoff`, en `settings/QuietRetry.kt`); la cancelación no se reintenta nunca. El
+    `distinctUntilChanged` va **después** del reintento: el mismo valor leído de nuevo no vuelve a llamar a `enable`
+    ni a `disable` (con la primera pasada hecha, `enable` sustituye el `RECONCILE`, y una vez por minuto sería un bucle
+    de trabajo cancelado), y un cambio hecho mientras esperaba sí se ve.
   - **Sin tope de reintentos ni restricciones**. El reintento es el de WorkManager por defecto (exponencial desde
     30 s, como mucho 5 h) y no hay tope: `FULL` es el dueño de la primera pasada, así que termina, se pausa o sigue
     encolado, nunca acaba en `Result.failure()` (un escáner que siempre falla queda en unas cinco vueltas al día).

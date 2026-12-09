@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.settings
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.retryWhen
@@ -15,5 +16,18 @@ internal fun <T> Flow<T>.retryQuietly(delayMs: (Long) -> Long): Flow<T> =
     retryWhen { cause, attempt ->
         if (cause !is IOException) return@retryWhen false
         delay(delayMs(attempt))
+        true
+    }
+
+private const val RETRY_FIRST_MS = 1_000L
+private const val RETRY_MAX_MS = 60_000L
+private const val RETRY_MAX_SHIFT = 6L
+
+/** Retries for ever after [onFailure], waiting 1 s, 2 s, 4 s... up to 60 s; cancellation is never retried. */
+internal fun <T> Flow<T>.retryWithBackoff(onFailure: (Throwable) -> Unit): Flow<T> =
+    retryWhen { e, attempt ->
+        if (e is CancellationException) throw e
+        onFailure(e)
+        delay(minOf(RETRY_MAX_MS, RETRY_FIRST_MS shl minOf(attempt, RETRY_MAX_SHIFT).toInt()))
         true
     }

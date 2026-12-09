@@ -13,7 +13,7 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
-import io.github.egt17baa.egtkorin.ui.home.retryWithBackoff
+import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope

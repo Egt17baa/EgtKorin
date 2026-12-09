@@ -11,9 +11,9 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -124,8 +124,10 @@ object AppScanScheduler {
  * Follows `Settings.appScanEnabled` (the stored value: a read error is retried, never taken as "off"): [enable] with
  * where the first scan stands ([firstScanOf]), or [disable] and then the pause cleared (switching the module on again
  * starts the first pass). Each call is contained. A failure of the settings flow other than the stored value's own
- * retried read is logged and **ends** the observer until the next process start (Task 15 decides a retry): persisted
- * work keeps running, and the queue returns 0 with the module off.
+ * retried read is logged and the flow is read again after a backoff (1 s doubling to 60 s), for ever; cancellation is
+ * never retried. The value read again after a retry goes through `distinctUntilChanged` with the earlier ones, so the
+ * same value calls neither [enable] nor [disable] again ([enable] with the first scan done replaces the `RECONCILE`
+ * run: once a minute would be a loop of cancelled work); a change made while it waited is seen.
  */
 @Suppress("TooGenericExceptionCaught") // A collector contains its exceptions (global constraints).
 suspend fun followAppScanSetting(
@@ -136,8 +138,8 @@ suspend fun followAppScanSetting(
 ) {
     settings
         .map { it.appScanEnabled }
+        .retryWithBackoff { safeLog("app scan: settings unreadable, read again after a backoff", it) }
         .distinctUntilChanged()
-        .catch { safeLog("app scan: settings unreadable, scheduling left as it is", it) }
         .collect { on ->
             try {
                 if (on) enable(firstScanOf(cursor)) else disable()

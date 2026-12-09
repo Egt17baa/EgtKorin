@@ -18,14 +18,17 @@ import androidx.work.WorkerParameters
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -611,6 +614,113 @@ class AppScanWorkerTest {
 
             assertEquals(listOf("enable", "disable"), calls)
         }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun observer_survives_a_failed_settings_read() =
+        runTest {
+            val settings = FailingSettings(failures = 2)
+            val calls = mutableListOf<String>()
+            backgroundScope.observe(settings.values, calls)
+            runCurrent()
+            assertEquals(1, settings.subscriptions)
+            advanceTimeBy(999)
+            assertEquals("waits 1 s before the first retry", 1, settings.subscriptions)
+            advanceTimeBy(2)
+            assertEquals(2, settings.subscriptions)
+            advanceTimeBy(1_998)
+            assertEquals("then 2 s", 2, settings.subscriptions)
+            advanceTimeBy(2)
+            assertEquals(3, settings.subscriptions)
+
+            assertEquals(listOf("enable(PENDING)"), calls)
+            settings.state.value = Settings(appScanEnabled = false)
+            runCurrent()
+            assertEquals(listOf("enable(PENDING)", "disable"), calls)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun observer_does_not_repeat_enable_for_the_same_value_after_a_retry() =
+        runTest {
+            val settings = FailingSettings(failures = 1, emitBeforeFailing = true)
+            val calls = mutableListOf<String>()
+            backgroundScope.observe(settings.values, calls)
+            runCurrent()
+            advanceTimeBy(1_001)
+
+            assertEquals(2, settings.subscriptions)
+            assertEquals("the same value read again calls nothing", listOf("enable(PENDING)"), calls)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun observer_sees_a_change_made_while_it_was_retrying() =
+        runTest {
+            val settings = FailingSettings(failures = 1, emitBeforeFailing = true)
+            val calls = mutableListOf<String>()
+            backgroundScope.observe(settings.values, calls)
+            runCurrent()
+            assertEquals(listOf("enable(PENDING)"), calls)
+            settings.state.value = Settings(appScanEnabled = false)
+            advanceTimeBy(1_001)
+
+            assertEquals(2, settings.subscriptions)
+            assertEquals(listOf("enable(PENDING)", "disable"), calls)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun observer_retry_stops_on_cancellation() =
+        runTest {
+            // A cancellation from the settings flow ends the observer: it is never retried.
+            val cancelling = FailingSettings(failures = 1, error = CancellationException("store scope cancelled"))
+            val calls = mutableListOf<String>()
+            val ended = backgroundScope.observe(cancelling.values, calls)
+            runCurrent()
+            advanceTimeBy(120_000)
+            assertEquals(1, cancelling.subscriptions)
+            assertTrue(ended.isCompleted)
+
+            // Cancelling the observer while it waits for a retry ends it there.
+            val failing = FailingSettings(failures = 1)
+            val observer = backgroundScope.observe(failing.values, calls)
+            runCurrent()
+            observer.cancel()
+            advanceTimeBy(120_000)
+            assertEquals(1, failing.subscriptions)
+            assertTrue(calls.isEmpty())
+        }
+
+    /** [followAppScanSetting] on [settings] with an empty cursor, each call of the scheduler recorded in [calls]. */
+    private fun CoroutineScope.observe(
+        settings: Flow<Settings>,
+        calls: MutableList<String>,
+    ) = launch { followAppScanSetting(settings, MemoryCursor(), { calls += "enable($it)" }, { calls += "disable" }) }
+
+    /**
+     * Settings whose first [failures] subscriptions throw [error] (after emitting the current value when
+     * [emitBeforeFailing]); later ones follow [state].
+     */
+    private class FailingSettings(
+        private var failures: Int,
+        private val emitBeforeFailing: Boolean = false,
+        private val error: Exception = IllegalStateException("settings flow failed"),
+    ) {
+        val state = MutableStateFlow(Settings(appScanEnabled = true))
+        var subscriptions = 0
+
+        val values: Flow<Settings> =
+            flow {
+                subscriptions++
+                if (failures > 0) {
+                    failures--
+                    if (emitBeforeFailing) emit(state.value)
+                    throw error
+                }
+                emitAll(state)
+            }
+    }
 
     private fun awaitCondition(condition: () -> Boolean) {
         val until = System.currentTimeMillis() + WAIT_MS

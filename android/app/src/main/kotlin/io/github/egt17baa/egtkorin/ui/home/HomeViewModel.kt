@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.filter.FilterControls
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanControls
 import io.github.egt17baa.egtkorin.ui.apps.appsModule
@@ -22,7 +23,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -219,17 +218,4 @@ private fun readInstalled(
     } catch (e: Exception) {
         log("lists date unreadable", e)
         null
-    }
-
-private const val RETRY_FIRST_MS = 1_000L
-private const val RETRY_MAX_MS = 60_000L
-private const val RETRY_MAX_SHIFT = 6L
-
-/** Retries for ever after [onFailure], waiting 1 s, 2 s, 4 s... up to 60 s; cancellation is never retried. */
-internal fun <T> Flow<T>.retryWithBackoff(onFailure: (Throwable) -> Unit): Flow<T> =
-    retryWhen { e, attempt ->
-        if (e is CancellationException) throw e
-        onFailure(e)
-        delay(minOf(RETRY_MAX_MS, RETRY_FIRST_MS shl minOf(attempt, RETRY_MAX_SHIFT).toInt()))
-        true
     }
