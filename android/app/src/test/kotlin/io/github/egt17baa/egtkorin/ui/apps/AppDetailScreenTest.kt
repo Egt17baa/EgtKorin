@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.apps
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
+import io.github.egt17baa.egtkorin.apps.RiskReason
+import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanFailure
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.data.ScannedFile
+import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Decisions D10 to D12 on the details screen (Robolectric; `launch` is a recording fake, nothing is started). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "es")
+class AppDetailScreenTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val pkg = "com.example.app"
+    private val launched = mutableListOf<Intent>()
+    private val calls = mutableListOf<String>()
+    private val none = ActiveCapabilities(emptySet(), emptySet(), emptySet())
+
+    @Suppress("LongParameterList") // A default for every part of the state.
+    private fun show(
+        row: AppScanResultEntity?,
+        trust: TrustedAppEntity? = null,
+        capabilities: ActiveCapabilities? = none,
+        trackers: Map<String, TrackerInfo>? = TRACKERS,
+        enabled: Boolean = true,
+        rescanning: Boolean = false,
+        statePackage: String = pkg,
+    ) {
+        val state =
+            AppDetailState(
+                packageName = statePackage,
+                loaded = true,
+                row = row,
+                trustRow = trust,
+                enabled = enabled,
+                capabilities = capabilities,
+                trackers = trackers,
+                rescanning = rescanning,
+            )
+        val actions =
+            AppDetailActions(
+                onTrust = { calls += "trust" },
+                onUntrust = { calls += "untrust" },
+                onRescan = { calls += "rescan" },
+                onBack = { calls += "back" },
+                launch = { launched += it },
+            )
+        rule.setContent { AuroraTheme { AppDetailScreen(state, pkg, actions) } }
+    }
+
+    private fun text(
+        value: String,
+        substring: Boolean = false,
+    ): SemanticsNodeInteraction = rule.onNodeWithText(value, substring = substring).performScrollTo()
+
+    private fun absent(
+        value: String,
+        substring: Boolean = true,
+    ) {
+        val found = rule.onAllNodesWithText(value, substring = substring, ignoreCase = true).fetchSemanticsNodes()
+        assertEquals(value, 0, found.size)
+    }
+
+    private fun button(value: String) = text(value).assertHeightIsAtLeast(48.dp)
+
+    @Test
+    fun no_origin_text_without_unknown_source_reason() {
+        show(scanRow(pkg, verdict = AppVerdict.MEDIUM, reasons = listOf(RiskReason.SMS.name)))
+
+        text("Puede leer, recibir o enviar SMS")
+        absent("Se instaló fuera de una tienda conocida")
+        listOf("origen", "tienda", "instalador", "Play Store").forEach { absent(it) }
+    }
+
+    @Test
+    fun `no_origin_text_without_unknown_source_reason - with it, the reason is the only origin text`() {
+        show(scanRow(pkg, verdict = AppVerdict.MEDIUM, reasons = listOf(RiskReason.UNKNOWN_SOURCE.name, "GONE_REASON")))
+
+        text("Se instaló fuera de una tienda conocida")
+        absent("GONE_REASON")
+    }
+
+    @Test
+    fun known_malware_shows_the_fixed_sentence_file_and_hash() {
+        val files =
+            listOf(
+                ScannedFile("base.apk", "ab12cd34", known = true, issue = null),
+                ScannedFile("split_config.apk", "9999", known = false, issue = null),
+            )
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, files = files))
+
+        text("Malware conocido")
+        text(
+            "Uno de sus archivos coincide con una muestra de la lista de malware conocido " +
+                "(fuentes: ESET y Cisco Talos)",
+        )
+        text("base.apk", substring = true)
+        text("ab12cd34", substring = true)
+        absent("split_config.apk")
+        absent("Riesgo")
+    }
+
+    @Test
+    fun failed_app_never_shown_as_low() {
+        show(
+            scanRow(
+                pkg,
+                verdict = AppVerdict.LOW,
+                status = ScanStatus.FAILED,
+                failure = ScanFailure.ENGINE_ERROR,
+                reasons = listOf(RiskReason.SMS.name),
+            ),
+        )
+
+        text("No se pudo analizar: el motor de análisis falló")
+        absent("Riesgo")
+        absent("Puede leer, recibir o enviar SMS")
+        absent("Confío en esta app")
+    }
+
+    @Test
+    fun partial_app_says_incomplete() {
+        show(scanRow(pkg, verdict = AppVerdict.MEDIUM, status = ScanStatus.PARTIAL, failure = ScanFailure.TIME_LIMIT))
+
+        text("Riesgo medio")
+        text("Análisis incompleto: el análisis tardó demasiado")
+    }
+
+    @Test
+    fun `partial_app_says_incomplete - without a failure, the trackers are the motive`() {
+        show(scanRow(pkg, verdict = AppVerdict.NOT_RATED, status = ScanStatus.PARTIAL))
+
+        text("Solo comparada con la lista de malware conocido")
+        text("Análisis incompleto: no se pudo revisar todo el código de la app en busca de rastreadores")
+    }
+
+    @Test
+    fun trust_button_hidden_for_known_malware() {
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE), trust = trustOf(pkg))
+
+        absent("Confío en esta app")
+        absent("Ya no confío")
+        absent("Confías en esta app")
+        absent("De confianza")
+    }
+
+    @Test
+    fun `trust and untrust buttons call the view model`() {
+        show(scanRow(pkg, verdict = AppVerdict.HIGH, signingDigest = "new"), trust = trustOf(pkg, "old"))
+
+        text("otro certificado", substring = true)
+        button("Confío en esta app").performClick()
+        button("Ya no confío").performClick()
+        assertEquals(listOf("trust", "untrust"), calls)
+    }
+
+    @Test
+    fun `a trusted app keeps its verdict and reasons, with the mark`() {
+        show(scanRow(pkg, verdict = AppVerdict.HIGH, reasons = listOf(RiskReason.SMS.name)), trust = trustOf(pkg))
+
+        text("Riesgo alto")
+        text("Puede leer, recibir o enviar SMS")
+        text("De confianza")
+        text("Confías en esta app", substring = true)
+        absent("Confío en esta app")
+    }
+
+    @Test
+    fun no_trust_without_a_signing_digest() {
+        show(scanRow(pkg, verdict = AppVerdict.HIGH, signingDigest = null))
+
+        absent("Confío en esta app")
+        text("certificado de la app", substring = true)
+    }
+
+    @Test
+    fun uninstall_only_launches_the_system_dialog() {
+        show(scanRow(pkg, verdict = AppVerdict.HIGH))
+
+        text("EgtKorin no desinstala nada por su cuenta: Android te pedirá que lo confirmes.")
+        button("Desinstalar").performClick()
+
+        assertEquals(1, launched.size)
+        assertEquals(Intent.ACTION_DELETE, launched.single().action)
+        assertEquals("package:$pkg", launched.single().dataString)
+        assertEquals("nothing else is called", emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `open app settings launches the app's system settings`() {
+        show(scanRow(pkg))
+
+        button("Abrir ajustes de la app").performClick()
+
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, launched.single().action)
+        assertEquals("package:$pkg", launched.single().dataString)
+    }
+
+    @Test
+    fun admin_active_detail_explains_and_links_security_settings() {
+        val admin = ActiveCapabilities(emptySet(), setOf(pkg), emptySet())
+        show(scanRow(pkg, verdict = AppVerdict.HIGH), capabilities = admin)
+
+        text("administradora del dispositivo", substring = true)
+        button("Abrir ajustes de seguridad").performClick()
+        assertEquals(Settings.ACTION_SECURITY_SETTINGS, launched.single().action)
+        button("Desinstalar")
+    }
+
+    @Test
+    fun accessibility_active_links_its_settings() {
+        val accessibility = ActiveCapabilities(setOf(pkg), emptySet(), emptySet())
+        show(scanRow(pkg, verdict = AppVerdict.HIGH), capabilities = accessibility)
+
+        text("servicio de accesibilidad", substring = true)
+        button("Abrir ajustes de accesibilidad").performClick()
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, launched.single().action)
+        absent("Abrir ajustes de seguridad")
+    }
+
+    @Test
+    fun unknown_capabilities_show_no_block() {
+        show(scanRow(pkg, verdict = AppVerdict.HIGH), capabilities = null)
+
+        absent("administradora")
+        absent("servicio de accesibilidad")
+        absent("Abrir ajustes de seguridad")
+        absent("Abrir ajustes de accesibilidad")
+        button("Desinstalar")
+    }
+
+    @Test
+    fun `rescan is offered on a failed or partial row with the module on`() {
+        show(scanRow(pkg, status = ScanStatus.FAILED, failure = ScanFailure.FILE_TOO_LARGE))
+
+        button("Volver a analizar").performClick()
+        assertEquals(listOf("rescan"), calls)
+    }
+
+    @Test
+    fun `while the rescan waits, the line says so and the button is disabled`() {
+        show(scanRow(pkg, status = ScanStatus.FAILED, failure = ScanFailure.FILE_TOO_LARGE), rescanning = true)
+
+        text("En cola o analizando…")
+        text("Volver a analizar").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `no rescan on a complete row or with the module off`() {
+        show(scanRow(pkg, status = ScanStatus.PARTIAL), enabled = false)
+
+        absent("Volver a analizar")
+    }
+
+    @Test
+    fun missing_row_says_not_installed_or_not_analysed() {
+        show(row = null)
+
+        text("Esta app ya no está instalada o aún no se ha analizado", substring = true)
+        button("Atrás").performClick()
+        assertEquals(listOf("back"), calls)
+        absent("Desinstalar")
+    }
+
+    @Test
+    fun tracker_line_names_sdk_and_category() {
+        val trackers = mapOf("admob" to TrackerInfo("Google AdMob", "ads"), "odd" to TrackerInfo("Odd Kit", "toys"))
+        show(scanRow(pkg, trackers = listOf("admob", "odd", "gone")), trackers = trackers)
+
+        text("SDK de Google AdMob (publicidad)")
+        text("Odd Kit")
+        text("gone")
+    }
+
+    @Test
+    fun `tracker_line_names_sdk_and_category - an unreadable document shows the ids`() {
+        show(scanRow(pkg, trackers = listOf("admob")), trackers = null)
+
+        text("admob")
+        absent("Google AdMob")
+    }
+
+    @Test
+    fun tracker_block_always_carries_the_note() {
+        show(scanRow(pkg, trackers = listOf("admob")))
+        text("EgtKorin ha encontrado el código de estos SDK dentro de la app.", substring = true)
+        text("No cambian el nivel de riesgo.", substring = true)
+    }
+
+    @Test
+    fun `no trackers, no block`() {
+        show(scanRow(pkg))
+        absent("EgtKorin ha encontrado el código de estos SDK")
+    }
+
+    @Test
+    fun `version and date of the analysis`() {
+        show(scanRow(pkg))
+
+        text("Versión 1.2 (12)")
+        text("Analizada el", substring = true)
+    }
+
+    @Test
+    fun `a state for another package is not shown`() {
+        show(scanRow("com.example.other", verdict = AppVerdict.KNOWN_MALWARE), statePackage = "com.example.other")
+
+        absent("Malware conocido")
+        absent("Desinstalar")
+    }
+
+    private companion object {
+        val TRACKERS = mapOf("admob" to TrackerInfo("Google AdMob", "ads"))
+    }
+}

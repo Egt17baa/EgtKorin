@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.apps
+
+import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
+import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanFailure
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+/** Decisions C6, D6, D9 and D10 on the details' view model (plain JVM, fakes only). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppDetailViewModelTest {
+    private val pkg = "com.example.app"
+    private val rows = MutableStateFlow<Map<String, AppScanResultEntity>>(emptyMap())
+    private val trust = MutableStateFlow<List<TrustedAppEntity>>(emptyList())
+    private val settings = MutableStateFlow(Settings(appScanEnabled = true))
+    private val calls = mutableListOf<String>()
+    private val log = RecordingLog()
+    private var capabilities: () -> ActiveCapabilities = { ActiveCapabilities(emptySet(), emptySet(), emptySet()) }
+    private var scanGate: CompletableDeferred<Unit>? = null
+    private var scanFails = false
+    private var trustFails = false
+
+    private fun TestScope.viewModel() =
+        AppDetailViewModel(
+            AppDetailSources(
+                row = { name -> rows.map { it[name] } },
+                trust = trust,
+                settings = settings,
+                capabilities = {
+                    calls += "capabilities"
+                    capabilities()
+                },
+                trackers = { mapOf("admob" to TrackerInfo("Google AdMob", "ads")) },
+                trustApp = { e ->
+                    check(!trustFails) { "database" }
+                    calls += "trust:${e.packageName}:${e.signingDigest}:${e.addedMs}"
+                    trust.value = trust.value + e
+                },
+                untrustApp = { name ->
+                    calls += "untrust:$name"
+                    trust.value = trust.value.filter { it.packageName != name }
+                },
+                cancelAlert = { name -> calls += "cancel:$name" },
+                scan = { names, force ->
+                    calls += "scan:${names.joinToString()}:$force"
+                    scanGate?.await()
+                    if (scanFails) throw IOException("engine")
+                    names.size
+                },
+                clock = { 77 },
+            ),
+            dispatcher = StandardTestDispatcher(testScheduler),
+            log = log,
+        )
+
+    private fun stored(row: AppScanResultEntity) {
+        rows.value = rows.value + (row.packageName to row)
+    }
+
+    @Test
+    fun `show_reads_the_row_trust_setting_capabilities_and_trackers`() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH, trackers = listOf("admob")))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.state.value
+            assertEquals(pkg, state.packageName)
+            assertTrue(state.loaded)
+            assertEquals(AppVerdict.HIGH, state.row?.verdict)
+            assertTrue(state.enabled)
+            assertEquals(ActiveCapabilities(emptySet(), emptySet(), emptySet()), state.capabilities)
+            assertEquals(TrackerInfo("Google AdMob", "ads"), state.trackers?.get("admob"))
+            assertEquals("read once, on show", listOf("capabilities"), calls)
+            vm.close()
+        }
+
+    @Test
+    fun trust_stores_signing_digest_then_cancels_alert() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH, signingDigest = "cafe"))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            calls.clear()
+
+            assertTrue(vm.state.value.canTrust)
+            vm.trust()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("trust:$pkg:cafe:77", "cancel:$pkg"), calls)
+            assertTrue(vm.state.value.trusted)
+            assertFalse(vm.state.value.canTrust)
+            assertTrue(vm.state.value.canUntrust)
+            vm.close()
+        }
+
+    @Test
+    fun `trust_stores_signing_digest_then_cancels_alert - a failed write cancels nothing and is shown`() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.MEDIUM))
+            trustFails = true
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            calls.clear()
+
+            vm.trust()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(emptyList<String>(), calls)
+            assertEquals(DetailMessage.TRUST_FAILED, vm.state.value.message)
+            vm.dismissMessage()
+            assertNull(vm.state.value.message)
+            vm.close()
+        }
+
+    @Test
+    fun no_trust_without_a_signing_digest() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH, signingDigest = null))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            calls.clear()
+
+            assertFalse(vm.state.value.canTrust)
+            assertTrue("one line says why", vm.state.value.noSigner)
+            vm.trust()
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<String>(), calls)
+            vm.close()
+        }
+
+    @Test
+    fun trust_button_hidden_for_known_malware() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
+            trust.value = listOf(trustOf(pkg))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            calls.clear()
+
+            val state = vm.state.value
+            assertFalse(state.canTrust)
+            assertFalse("not «Ya no confío» either", state.canUntrust)
+            assertFalse("a stored trust row is ignored", state.trusted)
+            assertFalse("and not mentioned", state.signerChanged)
+            vm.trust()
+            vm.untrust()
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<String>(), calls)
+            vm.close()
+        }
+
+    @Test
+    fun `trust is offered for high, medium and low only, never on a failed row`() =
+        runTest {
+            val vm = viewModel()
+            val offered =
+                listOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW, AppVerdict.NOT_RATED, AppVerdict.UNSCANNED)
+                    .associateWith { verdict ->
+                        stored(scanRow(pkg, verdict = verdict))
+                        vm.show(pkg)
+                        testScheduler.advanceUntilIdle()
+                        vm.state.value.canTrust
+                    }
+            assertEquals(
+                mapOf(
+                    AppVerdict.HIGH to true,
+                    AppVerdict.MEDIUM to true,
+                    AppVerdict.LOW to true,
+                    AppVerdict.NOT_RATED to false,
+                    AppVerdict.UNSCANNED to false,
+                ),
+                offered,
+            )
+            stored(scanRow(pkg, verdict = AppVerdict.LOW, status = ScanStatus.FAILED))
+            testScheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.canTrust)
+            vm.close()
+        }
+
+    @Test
+    fun untrust_posts_no_alert() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH))
+            trust.value = listOf(trustOf(pkg))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            calls.clear()
+
+            assertTrue(vm.state.value.trusted)
+            vm.untrust()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("only untrust: no cancel, no post", listOf("untrust:$pkg"), calls)
+            assertFalse(vm.state.value.trusted)
+            vm.close()
+        }
+
+    @Test
+    fun trust_lost_when_signer_changes_is_explained() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH, signingDigest = "new"))
+            trust.value = listOf(trustOf(pkg, digest = "old"))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.state.value
+            assertFalse(state.trusted)
+            assertTrue(state.signerChanged)
+            assertTrue("the stale row can be removed", state.canUntrust)
+            assertTrue("and the new signer trusted", state.canTrust)
+            vm.close()
+        }
+
+    @Test
+    fun rescan_is_forced_for_this_package_only_and_only_when_not_complete() =
+        runTest {
+            val vm = viewModel()
+            stored(scanRow(pkg, status = ScanStatus.COMPLETE))
+            stored(scanRow("com.example.other", status = ScanStatus.FAILED))
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            calls.clear()
+
+            assertFalse("not on a COMPLETE row", vm.state.value.canRescan)
+            vm.rescan()
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<String>(), calls)
+
+            stored(scanRow(pkg, status = ScanStatus.PARTIAL, failure = ScanFailure.TIME_LIMIT))
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.state.value.canRescan)
+            val gate = CompletableDeferred<Unit>()
+            scanGate = gate
+            vm.rescan()
+            testScheduler.runCurrent()
+            assertTrue("«En cola o analizando…»", vm.state.value.rescanning)
+            assertFalse("the button is disabled meanwhile", vm.state.value.canRescan)
+            vm.rescan()
+            testScheduler.runCurrent()
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals("one forced call, this package only", listOf("scan:$pkg:true"), calls)
+            assertFalse(vm.state.value.rescanning)
+
+            calls.clear()
+            settings.value = Settings(appScanEnabled = false)
+            stored(scanRow(pkg, status = ScanStatus.FAILED, failure = ScanFailure.ENGINE_ERROR))
+            testScheduler.advanceUntilIdle()
+            assertFalse("not with the module off", vm.state.value.canRescan)
+            vm.rescan()
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<String>(), calls)
+            vm.close()
+        }
+
+    @Test
+    fun `rescan_is_forced_for_this_package_only_and_only_when_not_complete - a throw is contained and shown`() =
+        runTest {
+            stored(scanRow(pkg, status = ScanStatus.FAILED, failure = ScanFailure.FILE_UNREADABLE))
+            scanFails = true
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            vm.rescan()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(DetailMessage.RESCAN_FAILED, vm.state.value.message)
+            assertFalse(vm.state.value.rescanning)
+            assertTrue("the button comes back", vm.state.value.canRescan)
+            assertEquals(1, log.entries.size)
+            vm.close()
+        }
+
+    @Test
+    fun refresh_rescans_unforced() =
+        runTest {
+            stored(scanRow(pkg))
+            val vm = viewModel()
+            vm.refresh()
+            testScheduler.advanceUntilIdle()
+            assertEquals("nothing shown yet: nothing to refresh", emptyList<String>(), calls)
+
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            calls.clear()
+            capabilities = { ActiveCapabilities(emptySet(), setOf(pkg), emptySet()) }
+            vm.refresh()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(2, calls.size)
+            assertTrue(calls.contains("scan:$pkg:false"))
+            assertTrue("capabilities read again", calls.contains("capabilities"))
+            assertEquals(
+                setOf(pkg),
+                vm.state.value.capabilities
+                    ?.deviceAdmins,
+            )
+
+            // The uninstall dialog removed the app: the scan deletes its row.
+            rows.value = emptyMap()
+            testScheduler.advanceUntilIdle()
+            assertNull(vm.state.value.row)
+            assertTrue(vm.state.value.loaded)
+            vm.close()
+        }
+
+    @Test
+    fun missing_row_says_not_installed_or_not_analysed() =
+        runTest {
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.state.value
+            assertTrue(state.loaded)
+            assertNull(state.row)
+            assertFalse(state.canTrust || state.canUntrust || state.canRescan)
+            vm.close()
+        }
+
+    @Test
+    fun unknown_capabilities_show_no_block() =
+        runTest {
+            stored(scanRow(pkg))
+            capabilities = { throw SecurityException("binder") }
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            assertNull("contained, no claim", vm.state.value.capabilities)
+            assertTrue(vm.state.value.loaded)
+            vm.close()
+        }
+
+    @Test
+    fun `an unreadable tracker document leaves the ids`() =
+        runTest {
+            stored(scanRow(pkg, trackers = listOf("admob")))
+            val vm =
+                AppDetailViewModel(
+                    AppDetailSources(
+                        row = { name -> rows.map { it[name] } },
+                        trust = trust,
+                        settings = settings,
+                        capabilities = { ActiveCapabilities(null, null, null) },
+                        trackers = { throw IOException("malformed") },
+                        trustApp = {},
+                        untrustApp = {},
+                        cancelAlert = {},
+                        scan = { _, _ -> 0 },
+                        clock = { 0 },
+                    ),
+                    dispatcher = StandardTestDispatcher(testScheduler),
+                    log = log,
+                )
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            assertNull(vm.state.value.trackers)
+            assertEquals(
+                listOf("admob"),
+                vm.state.value.row
+                    ?.trackers,
+            )
+            vm.close()
+        }
+
+    @Test
+    fun `showing another package replaces the state`() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH))
+            stored(scanRow("com.example.b", verdict = AppVerdict.LOW))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            vm.show("com.example.b")
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("com.example.b", vm.state.value.packageName)
+            assertEquals(
+                AppVerdict.LOW,
+                vm.state.value.row
+                    ?.verdict,
+            )
+            stored(scanRow(pkg, verdict = AppVerdict.MEDIUM))
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                "the old package's flow is gone",
+                AppVerdict.LOW,
+                vm.state.value.row
+                    ?.verdict,
+            )
+            vm.close()
+        }
+}

@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.apps
+
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+/** Decisions C5 and D13: the order, the two sections and the label (plain JVM). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppListTest {
+    private fun row(
+        name: String,
+        verdict: AppVerdict,
+        status: ScanStatus = ScanStatus.COMPLETE,
+        system: Boolean = false,
+        label: String = name,
+    ) = AppRow(name, label, verdict, status, trackers = 0, trusted = false, system = system)
+
+    @Test
+    fun rows_sorted_by_gravity_with_system_last() {
+        val rows =
+            listOf(
+                row("b.low", AppVerdict.LOW),
+                row("a.rated", AppVerdict.NOT_RATED),
+                row("c.medium", AppVerdict.MEDIUM),
+                row("d.unscanned", AppVerdict.UNSCANNED),
+                row("e.high", AppVerdict.HIGH),
+                row("f.known", AppVerdict.KNOWN_MALWARE),
+                row("a.low", AppVerdict.LOW),
+                row("s.system", AppVerdict.NOT_RATED, system = true),
+                row("r.system", AppVerdict.LOW, system = true),
+            )
+
+        assertEquals(
+            listOf("f.known", "e.high", "d.unscanned", "c.medium", "a.low", "b.low", "r.system", "a.rated", "s.system"),
+            sortRows(rows).map { it.packageName },
+        )
+        val sections = appSections(rows)
+        assertEquals(
+            listOf("f.known", "e.high", "d.unscanned", "c.medium", "a.low", "b.low", "a.rated"),
+            sections.main.map { it.packageName },
+        )
+        assertEquals("«Apps del sistema», last", listOf("r.system", "s.system"), sections.system.map { it.packageName })
+    }
+
+    @Test
+    fun system_app_with_known_malware_or_high_is_in_the_main_section() {
+        val rows =
+            listOf(
+                row("u.low", AppVerdict.LOW),
+                row("s.known", AppVerdict.KNOWN_MALWARE, system = true),
+                row("s.high", AppVerdict.HIGH, system = true),
+                row("s.medium", AppVerdict.MEDIUM, system = true),
+                row("s.failed", AppVerdict.HIGH, ScanStatus.FAILED, system = true),
+            )
+
+        val sections = appSections(rows)
+
+        assertEquals(listOf("s.known", "s.high", "u.low"), sections.main.map { it.packageName })
+        val system = sections.system.map { it.packageName }
+        assertEquals("a failed row is not shown as high", listOf("s.failed", "s.medium"), system)
+    }
+
+    @Test
+    fun failed_row_sorts_as_unscanned_whatever_its_verdict() {
+        val rows =
+            listOf(
+                row("a.failed.low", AppVerdict.LOW, ScanStatus.FAILED),
+                row("b.medium", AppVerdict.MEDIUM),
+                row("c.high", AppVerdict.HIGH),
+                row("d.failed.known", AppVerdict.KNOWN_MALWARE, ScanStatus.FAILED),
+                row("e.unscanned", AppVerdict.UNSCANNED),
+            )
+
+        assertEquals(
+            listOf("c.high", "a.failed.low", "d.failed.known", "e.unscanned", "b.medium"),
+            sortRows(rows).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun label_is_one_clean_line() {
+        val entity = scanRow("com.example.x", label = "Evil‮\nApp\tName that goes on and on and on for ever")
+
+        val row = appRow(entity, trust = null)
+
+        assertFalse(row.label.contains('\n'))
+        assertFalse(row.label.contains('‮'))
+        assertTrue(row.label.codePointCount(0, row.label.length) <= 40)
+        assertTrue(row.label.startsWith("EvilApp Name") || row.label.startsWith("Evil App Name"))
+        val blank = appRow(scanRow("com.example.y", label = " "), null)
+        assertEquals("a blank label is the package", "com.example.y", blank.label)
+    }
+
+    @Test
+    fun `app_row_marks_trust_and_counts_trackers`() {
+        val entity = scanRow("com.example.t", verdict = AppVerdict.HIGH, trackers = listOf("admob", "sentry"))
+
+        assertTrue(appRow(entity, trustOf("com.example.t")).trusted)
+        assertFalse("another signer", appRow(entity, trustOf("com.example.t", digest = "bb22")).trusted)
+        assertEquals(2, appRow(entity, null).trackers)
+        val known = scanRow("com.example.k", verdict = AppVerdict.KNOWN_MALWARE)
+        assertFalse("trust is ignored on a known match", appRow(known, trustOf("com.example.k")).trusted)
+    }
+
+    @Test
+    fun `list_view_model_follows_rows_trust_and_the_setting`() =
+        runTest {
+            val apps = FakeAppsSources(Settings(appScanEnabled = false))
+            apps.rows.value =
+                listOf(scanRow("com.example.a", verdict = AppVerdict.HIGH), scanRow("com.example.s", system = true))
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = AppListViewModel(apps.settings, apps.rows, apps.trust, dispatcher, RecordingLog())
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.state.value
+            assertTrue(state.loaded)
+            assertFalse("module off: the stale line", state.enabled)
+            assertEquals(listOf("com.example.a"), state.main.map { it.packageName })
+            assertEquals(listOf("com.example.s"), state.system.map { it.packageName })
+
+            apps.trust.value = listOf(trustOf("com.example.a"))
+            apps.settings.value = Settings(appScanEnabled = true)
+            testScheduler.advanceUntilIdle()
+            assertTrue(
+                vm.state.value.main
+                    .single()
+                    .trusted,
+            )
+            assertTrue(vm.state.value.enabled)
+            vm.close()
+        }
+
+    @Test
+    fun `list_view_model_contains_a_failed_read`() =
+        runTest {
+            val apps = FakeAppsSources()
+            val log = RecordingLog()
+            var reads = 0
+            val rows =
+                flow {
+                    reads++
+                    if (reads == 1) throw IOException("database")
+                    emit(listOf(scanRow("com.example.a")))
+                }
+            val vm = AppListViewModel(apps.settings, rows, apps.trust, StandardTestDispatcher(testScheduler), log)
+            testScheduler.runCurrent()
+
+            assertTrue(vm.state.value.unreadable)
+            assertEquals(1, log.entries.size)
+
+            testScheduler.advanceUntilIdle()
+            assertFalse("the next good read clears it", vm.state.value.unreadable)
+            assertEquals(
+                listOf("com.example.a"),
+                vm.state.value.main
+                    .map { it.packageName },
+            )
+            vm.close()
+        }
+}

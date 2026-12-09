@@ -5,6 +5,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.RootSignal
+import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanFailure
+import io.github.egt17baa.egtkorin.data.ScanStatus
 
 /** The app scanner's state line (decisions D1); while the state cannot be read, that and no count. */
 @Composable
@@ -65,3 +69,70 @@ fun rootBannerText(signals: Set<RootSignal>): String? {
     val clauses = RootSignal.entries.filter { it in signals }.map { stringResource(rootSignalText(it)) }
     return stringResource(R.string.apps_root_suspected, clauses.joinToString(", "))
 }
+
+/** `apps_failure_<name>`: why an analysis did not finish, as the end of «No se pudo analizar: …». */
+internal fun failureText(failure: ScanFailure): Int =
+    when (failure) {
+        ScanFailure.ENGINE_UNAVAILABLE -> R.string.apps_failure_engine_unavailable
+        ScanFailure.NO_HASH_LIST -> R.string.apps_failure_no_hash_list
+        ScanFailure.PACKAGE_UNREADABLE -> R.string.apps_failure_package_unreadable
+        ScanFailure.FILE_UNREADABLE -> R.string.apps_failure_file_unreadable
+        ScanFailure.FILE_TOO_LARGE -> R.string.apps_failure_file_too_large
+        ScanFailure.TIME_LIMIT -> R.string.apps_failure_time_limit
+        ScanFailure.ENGINE_ERROR -> R.string.apps_failure_engine_error
+    }
+
+/** `apps_tracker_category_<category>` of `trackers.json`; null for a category without a text (name alone). */
+internal fun trackerCategoryText(category: String): Int? =
+    when (category) {
+        "ads" -> R.string.apps_tracker_category_ads
+        "analytics" -> R.string.apps_tracker_category_analytics
+        "crash" -> R.string.apps_tracker_category_crash
+        "marketing" -> R.string.apps_tracker_category_marketing
+        else -> null
+    }
+
+/**
+ * One tracker (decisions D12): «SDK de <nombre> (<categoría>)»; an unknown category ⇒ the name alone; no document ⇒
+ * the id.
+ */
+@Composable
+fun trackerLine(
+    id: String,
+    info: TrackerInfo?,
+): String {
+    val category = info?.let { trackerCategoryText(it.category) }
+    return when {
+        info == null -> id
+        category == null -> info.name
+        else -> stringResource(R.string.apps_tracker_line, info.name, stringResource(category))
+    }
+}
+
+/** A row's title in the list and on the details (decisions D11): a failed analysis is never shown as rated. */
+internal fun verdictTitle(row: AppRow): Int =
+    when (gravity(row)) {
+        AppVerdict.KNOWN_MALWARE -> {
+            R.string.apps_verdict_known_malware
+        }
+
+        AppVerdict.HIGH -> {
+            R.string.apps_risk_high
+        }
+
+        AppVerdict.MEDIUM -> {
+            R.string.apps_risk_medium
+        }
+
+        AppVerdict.LOW -> {
+            R.string.apps_risk_low
+        }
+
+        AppVerdict.NOT_RATED -> {
+            R.string.apps_verdict_not_rated
+        }
+
+        AppVerdict.UNSCANNED -> {
+            if (row.status == ScanStatus.FAILED) R.string.apps_list_failed else R.string.apps_list_unscanned
+        }
+    }

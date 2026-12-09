@@ -4,8 +4,10 @@ package io.github.egt17baa.egtkorin.apps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 
@@ -61,5 +63,33 @@ class TrackerSignaturesTest {
         val signatures = TrackerSignatures { ByteArrayInputStream("""{"format":1}""".toByteArray()) }
 
         assertThrows(IOException::class.java) { signatures.names() }
+    }
+
+    @Test
+    fun `entries_maps_ids_to_name_and_category - for the details' tracker lines`() {
+        val entries = TrackerSignatures { ByteArrayInputStream(sample.toByteArray()) }.entries()
+
+        assertEquals(
+            mapOf("admob" to TrackerInfo("Google AdMob", "ads"), "sentry" to TrackerInfo("Sentry", "crash")),
+            entries,
+        )
+    }
+
+    @Test
+    fun `entries_maps_ids_to_name_and_category - a tracker without a category is refused`() {
+        val doc = """{"trackers":[{"id":"x","name":"X","prefixes":[]}]}"""
+
+        val signatures = TrackerSignatures { ByteArrayInputStream(doc.toByteArray()) }
+        assertThrows(IOException::class.java) { signatures.entries() }
+    }
+
+    @Test
+    fun `entries_maps_ids_to_name_and_category - the shipped document has a text for every category`() {
+        // Gradle runs unit tests in the module directory (android/app).
+        val shipped = File("../../data/trackers.json")
+        val entries = TrackerSignatures { shipped.inputStream() }.entries()
+
+        assertTrue(entries.isNotEmpty())
+        assertEquals(setOf("ads", "analytics", "crash", "marketing"), entries.values.map { it.category }.toSet())
     }
 }

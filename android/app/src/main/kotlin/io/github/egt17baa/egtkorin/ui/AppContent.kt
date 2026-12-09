@@ -1,19 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.ui
 
+import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.ui.allow.AllowListActions
 import io.github.egt17baa.egtkorin.ui.allow.AllowListScreen
 import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailActions
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailScreen
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
+import io.github.egt17baa.egtkorin.ui.apps.AppListActions
+import io.github.egt17baa.egtkorin.ui.apps.AppListScreen
+import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsActions
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
@@ -35,7 +45,8 @@ import kotlinx.coroutines.launch
 
 /**
  * The whole app UI: the Aurora theme around the screens and the navigation between them. [detailRequests] is the app
- * alerts' «Ver detalles» (decisions D7): each request opens that app's details and is consumed.
+ * alerts' «Ver detalles» (decisions D7): each request opens that app's details and is consumed. [launch] starts a
+ * system screen (uninstall, settings); it is contained by the caller.
  */
 @Composable
 fun AppContent(
@@ -43,6 +54,7 @@ fun AppContent(
     protection: ProtectionSwitch,
     openNotificationSettings: () -> Unit,
     detailRequests: AppDetailRequests,
+    launch: (Intent) -> Unit,
 ) {
     AuroraTheme {
         AppNavigation { screen, navigate, back ->
@@ -53,7 +65,8 @@ fun AppContent(
                 Route.AllowList -> AllowListRoute(models.allowList(), back)
                 Route.Settings -> SettingsRoute(models.settings(), back)
                 Route.AppScanSettings -> AppScanSettingsRoute(models.appScanSettings(), protection, back)
-                Route.Apps, Route.AppDetail -> PendingRoute(screen.arg, back)
+                Route.Apps -> AppListRoute(models.appList(), navigate, back)
+                Route.AppDetail -> screen.arg?.let { AppDetailRoute(models.appDetail(), it, launch, back) }
             }
         }
     }
@@ -140,13 +153,46 @@ private fun AppScanSettingsRoute(
     )
 }
 
-/** The app list and the details arrive in the next commit of Task 13; until then a titled screen with «Atrás». */
 @Composable
-private fun PendingRoute(
-    title: String?,
+private fun AppListRoute(
+    vm: AppListViewModel,
+    navigate: (Screen) -> Unit,
     back: () -> Unit,
 ) {
-    SubScreen(title ?: stringResource(R.string.apps_open_list), back) {}
+    val state by vm.state.collectAsStateWithLifecycle()
+    AppListScreen(state, AppListActions(onOpen = { navigate(Screen(Route.AppDetail, it)) }, onBack = back))
+}
+
+/**
+ * Decisions D6: the details follow [packageName]; when the screen comes back to the front (the uninstall dialog, the
+ * system settings) the view model scans the app again, unforced. The first resume is the arrival itself.
+ */
+@Composable
+private fun AppDetailRoute(
+    vm: AppDetailViewModel,
+    packageName: String,
+    launch: (Intent) -> Unit,
+    back: () -> Unit,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(vm, packageName) { vm.show(packageName) }
+    var resumed by remember(packageName) { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (resumed) vm.refresh()
+        resumed = true
+    }
+    AppDetailScreen(
+        state,
+        packageName,
+        AppDetailActions(
+            onTrust = vm::trust,
+            onUntrust = vm::untrust,
+            onRescan = vm::rescan,
+            onDismiss = vm::dismissMessage,
+            onBack = back,
+            launch = launch,
+        ),
+    )
 }
 
 @Composable

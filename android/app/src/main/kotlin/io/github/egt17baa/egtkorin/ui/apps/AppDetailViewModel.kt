@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.apps
+
+import android.content.Intent
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
+import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.home.retryWithBackoff
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Where the details read and write (decisions C6): lambdas and flows, no `AppGraph`, no `Context`. */
+@Suppress("LongParameterList") // The ten sources of decisions C6, by name.
+class AppDetailSources(
+    /** `db.appScans().observe(packageName)`. */
+    val row: (String) -> Flow<AppScanResultEntity?>,
+    /** `db.trustedApps().observeAll()`. */
+    val trust: Flow<List<TrustedAppEntity>>,
+    /** `settings.settings`. */
+    val settings: Flow<Settings>,
+    /** `installedApps.capabilities()`: binder calls, never on the main thread. */
+    val capabilities: () -> ActiveCapabilities,
+    /** `trackerSignatures.entries()`: may throw `IOException`. */
+    val trackers: () -> Map<String, TrackerInfo>,
+    /** `db.trustedApps().trust`. */
+    val trustApp: suspend (TrustedAppEntity) -> Unit,
+    /** `db.trustedApps().untrust`. */
+    val untrustApp: suspend (String) -> Unit,
+    /** `appAlerts.cancel`. */
+    val cancelAlert: (String) -> Unit,
+    /** `appScanner.scanPackages(names, force)`. */
+    val scan: suspend (Collection<String>, Boolean) -> Int,
+    val clock: () -> Long,
+)
+
+/** A failed action, shown until dismissed. */
+enum class DetailMessage { TRUST_FAILED, UNTRUST_FAILED, RESCAN_FAILED }
+
+/** What the details of [packageName] show; the screen ignores a state for another package than its own. */
+data class AppDetailState(
+    val packageName: String? = null,
+    /** The row has been read once (null [row] then means: not installed any more, or not analysed yet). */
+    val loaded: Boolean = false,
+    val row: AppScanResultEntity? = null,
+    val trustRow: TrustedAppEntity? = null,
+    /** `Settings.appScanEnabled`. */
+    val enabled: Boolean = false,
+    /** Null: unknown (unreadable), so neither the admin nor the accessibility block is shown. */
+    val capabilities: ActiveCapabilities? = null,
+    /** Null: the tracker document could not be read; the ids are shown. */
+    val trackers: Map<String, TrackerInfo>? = null,
+    /** «Volver a analizar» is queued or running. */
+    val rescanning: Boolean = false,
+    /** «Confío» or «Ya no confío» is being written. */
+    val busy: Boolean = false,
+    val message: DetailMessage? = null,
+    /** The row, the trust list or the settings could not be read (logged, retried). */
+    val unreadable: Boolean = false,
+) {
+    private val known: Boolean get() = row?.verdict == AppVerdict.KNOWN_MALWARE
+
+    /** A failed analysis is not rated, whatever verdict was stored before (decisions D11). */
+    private val rated: Boolean
+        get() = row != null && row.status != ScanStatus.FAILED && row.verdict in TRUSTABLE
+
+    /** Trust counts with the same known signer, and never on a known match (it is not even mentioned there). */
+    val trusted: Boolean get() = row != null && !known && isTrusted(row, trustRow)
+
+    /** A trust row for another certificate: no longer counts, and the screen says why. */
+    val signerChanged: Boolean
+        get() = row != null && !known && trustRow != null && row.signingDigest != null && !trusted
+
+    /** «Confío en esta app». */
+    val canTrust: Boolean get() = rated && row?.signingDigest != null && !trusted && !busy
+
+    /** No known signer: «Confío» is not offered, and one line says why. */
+    val noSigner: Boolean get() = rated && row?.signingDigest == null
+
+    /** «Ya no confío». */
+    val canUntrust: Boolean get() = row != null && !known && trustRow != null && !busy
+
+    /** «Volver a analizar»: module on, analysis not complete, not already waiting. */
+    val canRescan: Boolean
+        get() = enabled && !rescanning && row != null && row.status in RETRIABLE
+
+    /** The button is shown, disabled while [rescanning]. */
+    val offersRescan: Boolean get() = enabled && row != null && row.status in RETRIABLE
+
+    private companion object {
+        val TRUSTABLE = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW)
+        val RETRIABLE = setOf(ScanStatus.FAILED, ScanStatus.PARTIAL)
+    }
+}
+
+class AppDetailActions(
+    val onTrust: () -> Unit = {},
+    val onUntrust: () -> Unit = {},
+    val onRescan: () -> Unit = {},
+    val onDismiss: () -> Unit = {},
+    val onBack: () -> Unit = {},
+    /** `MainActivity`'s contained `startActivity`: the system's dialogs and settings decide, never this app. */
+    val launch: (Intent) -> Unit = {},
+)
+
+/**
+ * The details of one app (decisions C6, D6, D9, D10). Every read and write runs on [dispatcher]; every failure is
+ * logged and shown, never thrown. Nothing here deletes a row or posts an alert; the one forced scan is
+ * `scan(listOf(packageName), true)`.
+ */
+@Suppress("TooManyFunctions") // The six actions of decisions C6 and their contained helpers.
+class AppDetailViewModel(
+    private val sources: AppDetailSources,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val log: (String, Throwable?) -> Unit = ::safeLog,
+) : ViewModel() {
+    private val scope =
+        CoroutineScope(
+            SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("app details failed", e) },
+        )
+    private val mutableState = MutableStateFlow(AppDetailState())
+    val state: StateFlow<AppDetailState> = mutableState.asStateFlow()
+    private var reading: Job? = null
+
+    /** Shows [packageName]: its row, trust and the module setting, followed; capabilities and trackers read once. */
+    fun show(packageName: String) {
+        reading?.cancel()
+        mutableState.value = AppDetailState(packageName = packageName)
+        reading =
+            scope.launch {
+                launch { readExtras(packageName, trackers = true) }
+                combine(sources.row(packageName), sources.trust, sources.settings) { row, trust, settings ->
+                    Triple(row, trust.firstOrNull { it.packageName == packageName }, settings.appScanEnabled)
+                }.retryWithBackoff { e ->
+                    log("app details unreadable", e)
+                    update(packageName) { it.copy(loaded = true, unreadable = true) }
+                }.collect { (row, trust, enabled) ->
+                    update(packageName) {
+                        it.copy(loaded = true, row = row, trustRow = trust, enabled = enabled, unreadable = false)
+                    }
+                }
+            }
+    }
+
+    /** The screen is back in front (the uninstall dialog, the settings): an unforced scan, capabilities again. */
+    fun refresh() {
+        val name = mutableState.value.packageName ?: return
+        scope.launch {
+            readExtras(name, trackers = false)
+            contained("refresh scan") { sources.scan(listOf(name), false) }
+        }
+    }
+
+    /** «Confío en esta app»: the row's signer, then the alert cancelled. */
+    fun trust() {
+        val s = mutableState.value
+        val name = s.packageName ?: return
+        val digest = s.row?.signingDigest
+        if (!s.canTrust || digest == null) return
+        write(name, DetailMessage.TRUST_FAILED) {
+            sources.trustApp(TrustedAppEntity(name, digest, sources.clock()))
+            contained("cancel alert") { sources.cancelAlert(name) }
+        }
+    }
+
+    /** «Ya no confío»: the trust row only; no alert is posted (decisions D9). */
+    fun untrust() {
+        val s = mutableState.value
+        val name = s.packageName ?: return
+        if (!s.canUntrust) return
+        write(name, DetailMessage.UNTRUST_FAILED) { sources.untrustApp(name) }
+    }
+
+    /** «Volver a analizar»: forced, this package only, waiting behind the queue. */
+    fun rescan() {
+        val s = mutableState.value
+        val name = s.packageName ?: return
+        if (!s.canRescan) return
+        mutableState.update { it.copy(rescanning = true) }
+        scope.launch {
+            val ok = contained("rescan") { sources.scan(listOf(name), true) }
+            update(name) { it.copy(rescanning = false, message = if (ok) it.message else DetailMessage.RESCAN_FAILED) }
+        }
+    }
+
+    fun dismissMessage() {
+        mutableState.update { it.copy(message = null) }
+    }
+
+    fun close() = scope.cancel()
+
+    override fun onCleared() = close()
+
+    private fun write(
+        name: String,
+        failed: DetailMessage,
+        block: suspend () -> Unit,
+    ) {
+        mutableState.update { it.copy(busy = true) }
+        scope.launch {
+            val ok = contained(failed.name.lowercase()) { block() }
+            update(name) { it.copy(busy = false, message = if (ok) it.message else failed) }
+        }
+    }
+
+    private suspend fun readExtras(
+        name: String,
+        trackers: Boolean,
+    ) {
+        val capabilities = attempt("capabilities") { sources.capabilities() }
+        update(name) { it.copy(capabilities = capabilities) }
+        if (trackers) {
+            val entries = attempt("tracker document") { sources.trackers() }
+            update(name) { it.copy(trackers = entries) }
+        }
+    }
+
+    /** [change] applied only while [name] is still the package shown. */
+    private fun update(
+        name: String,
+        change: (AppDetailState) -> AppDetailState,
+    ) {
+        mutableState.update { if (it.packageName == name) change(it) else it }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Whatever a source throws is logged and shown, never a crash.
+    private suspend fun <T> attempt(
+        what: String,
+        block: suspend () -> T,
+    ): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("app details: $what failed", e)
+            null
+        }
+
+    private suspend fun contained(
+        what: String,
+        block: suspend () -> Unit,
+    ): Boolean = attempt(what) { block() } != null
+
+    companion object {
+        fun factory(sources: () -> AppDetailSources): ViewModelProvider.Factory {
+            val create = { AppDetailViewModel(sources()) }
+            return viewModelFactory { initializer { create() } }
+        }
+    }
+}

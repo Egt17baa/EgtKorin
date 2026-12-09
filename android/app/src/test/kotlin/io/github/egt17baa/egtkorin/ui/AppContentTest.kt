@@ -3,8 +3,12 @@ package io.github.egt17baa.egtkorin.ui
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.core.NativeLoader
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailSources
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.FakeAppsSources
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
@@ -43,6 +47,22 @@ class AppContentTest {
             dispatcher = Dispatchers.Unconfined,
             engineVersion = { "1" },
         )
+    private val detail =
+        AppDetailViewModel(
+            AppDetailSources(
+                row = { flowOf(null) },
+                trust = flowOf(emptyList()),
+                settings = flowOf(Settings(appScanEnabled = true)),
+                capabilities = { ActiveCapabilities(null, null, null) },
+                trackers = { emptyMap() },
+                trustApp = {},
+                untrustApp = {},
+                cancelAlert = {},
+                scan = { _, _ -> 0 },
+                clock = { 0 },
+            ),
+            dispatcher = Dispatchers.Unconfined,
+        )
     private val gate =
         object : PermissionGate {
             override fun requestVpnIfNeeded() = true
@@ -60,13 +80,18 @@ class AppContentTest {
                 allowList = { error("not shown") },
                 settings = { error("not shown") },
                 appScanSettings = { error("not shown") },
+                appList = { error("not shown") },
+                appDetail = { detail },
             )
-        rule.setContent { AppContent(models, ProtectionSwitch(34, gate, {}, {}), {}, requests) }
+        rule.setContent { AppContent(models, ProtectionSwitch(34, gate, {}, {}), {}, requests, launch = {}) }
         rule.waitForIdle()
     }
 
     @After
-    fun tearDown() = home.close()
+    fun tearDown() {
+        home.close()
+        detail.close()
+    }
 
     @Test
     fun alert_intent_opens_app_detail() {
@@ -77,6 +102,7 @@ class AppContentTest {
         rule.waitForIdle()
 
         rule.onNodeWithText("com.example.found", substring = true).assertExists()
+        rule.onNodeWithText("Esta app ya no está instalada o aún no se ha analizado.").assertExists()
         assertNull("the request is consumed", requests.pending.value)
     }
 

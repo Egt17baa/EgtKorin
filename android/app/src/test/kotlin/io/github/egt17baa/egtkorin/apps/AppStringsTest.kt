@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.apps
 
+import io.github.egt17baa.egtkorin.data.ScanFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -130,6 +131,25 @@ class AppStringsTest {
         }
     }
 
+    @Test
+    fun every_failure_root_signal_and_tracker_category_has_a_text() {
+        // Gradle runs unit tests in the module directory (android/app); the shipped document is the repository's.
+        val categories =
+            Regex(""""category"\s*:\s*"([a-z]+)"""")
+                .findAll(File("../../data/trackers.json").readText())
+                .map { it.groupValues[1] }
+                .toSet()
+        assertTrue("no categories read", categories.isNotEmpty())
+        val expected =
+            ScanFailure.entries.map { "apps_failure_${it.name.lowercase()}" } +
+                RootSignal.entries.map { "apps_root_signal_${it.name.lowercase()}" } +
+                categories.map { "apps_tracker_category_$it" }
+        for (dir in languages) {
+            val strings = appsStrings(dir)
+            expected.forEach { assertTrue("$dir: missing $it", it in strings) }
+        }
+    }
+
     private companion object {
         /** channel, two titles, summary, public version, two actions. */
         const val ALERT_STRINGS = 7
@@ -144,6 +164,10 @@ class AppStringsTest {
                 "apps_shield_threat",
                 "apps_shield_threat_detail",
                 "apps_count_known_malware",
+                "apps_verdict_known_malware",
+                "apps_verdict_not_rated",
+                // Binding text (decisions E): a trusted app is still alerted on an exact known-malware match.
+                "apps_trusted_note",
             )
     }
 }

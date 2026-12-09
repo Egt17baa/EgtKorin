@@ -968,7 +968,8 @@ cubren las pruebas JVM de `FilterRunner`.
     nombre ni la etiqueta de una app** (`ScanProgress.current` no se usa): la pantalla de bloqueo puede mostrarla
     entera. Si el primer `setForeground` se negó, no se intenta ninguna actualización; si una actualización falla, una
     línea de registro y ninguna más en esa vuelta; el análisis sigue en los dos casos. Sin botón de acción: «Pausar»
-    está en la app (una acción en la notificación necesita su propio receptor; se decide en la tarea 13).
+    está solo en la app (decidido en la tarea 13: una acción en la notificación necesitaría su propio receptor y un
+    `PendingIntent`, una superficie de seguridad propia, para ahorrar un toque; la notificación ya abre la app).
   - **Receptor de paquetes (`PackageChangeReceiver`)**: lo registra `EgtKorinVpnService` (tras
     `startListsMaintenance()`, que ya entrega `packageEvents` a la cola) con `RECEIVER_NOT_EXPORTED` en API 33+
     (`ContextCompat.registerReceiver`; son difusiones protegidas del sistema) y lo quita en `onDestroy`. `onReceive`
@@ -1041,10 +1042,55 @@ cubren las pruebas JVM de `FilterRunner`.
     Android rechaza por sí mismo) ⇒ el diálogo del sistema (`ACTION_DELETE`, `package:<paquete>`) y después la ficha.
     Si el diálogo no arranca (`ActivityNotFoundException`, `SecurityException`) se registra y la ficha se muestra
     igual. Nada se desinstala sin el diálogo del sistema.
-  - **Permiso de notificaciones** (Android 13+). Esta tarea no lo pide (no tiene pantalla; lo pedirá la tarjeta del
-    Antivirus, tarea 13). Sin él Android descarta el aviso en silencio y un `SecurityException` se contiene.
+  - **Permiso de notificaciones** (Android 13+). Esta tarea no lo pide (no tiene pantalla). Lo pide la tarea 13 al
+    activar el antivirus de apps (tarjeta Antivirus o ajustes del módulo), después de escribir el ajuste; nunca al
+    abrir la app ni otra vez tras una negativa en el mismo proceso. Concederlo después **no** publica los avisos
+    pendientes: el escudo y la pestaña Apps ya los muestran. Sin él Android descarta el aviso en silencio y un `SecurityException` se contiene.
     `AppAlerts.canPost()` dice si un aviso se vería ahora. Coste aceptado: un aviso que no se pudo mostrar no se
     publica después.
+- **Interfaz (tarea 13)** (`ui/apps/*`, `ui/home/*`). Reglas:
+  - **Estado y botones** (`appsModule`, `AppScanControls`): la fase sale del ajuste, del cursor y de si el trabajo
+    `FULL` está en marcha (`AppScanScheduler.fullRunning`: `RUNNING`, no `ENQUEUED`). Desactivado ⇒ «Analizar ahora»
+    deshabilitado con el motivo; analizando ⇒ solo «Pausar»; en pausa ⇒ solo «Reanudar»; pendiente o hecho ⇒
+    «Analizar ahora». «Reanudar» y «Analizar ahora» son la misma llamada (`AppGraph.resumeAppScan`, nunca forzada);
+    «Pausar» es `AppGraph.pauseAppScan`. Mientras una llamada está en curso todos los botones están deshabilitados; un
+    `false` o una excepción se muestra hasta cerrarlo. Ninguna pantalla llama al planificador ni a WorkManager: el
+    interruptor del módulo solo escribe `Settings.appScanEnabled` (lo sigue el observador de `AppGraph`). Un fallo al
+    leer el cursor, las filas o la lista de confianza se registra, se reintenta (1 s → 60 s) y deja el estado como
+    «no se pudo leer»: no se afirma nada.
+  - **Escudo** (orden fijo): comprobando ⇒ «Comprobando»; estado ilegible (también el del antivirus de apps) ⇒
+    desconocido; módulo activo con apps de malware conocido ⇒ «Atención: hay apps con malware conocido» (el
+    interruptor de protección y la pausa siguen funcionando, y hay un botón a la lista); después, como en el Plan 4,
+    pero «Estás protegido» exige además el antivirus de apps activo, con el primer análisis hecho y su estado
+    legible; si no, «Protección parcial» dice qué falta (desactivado, primer análisis pendiente o en pausa). Con el
+    módulo desactivado no hay escudo rojo: la cola no borra filas y la de una app ya desinstalada lo dejaría rojo
+    para siempre.
+  - **Ficha: volver a analizar** (`AppDetailViewModel`): solo con el módulo activo y una fila `FAILED` o `PARTIAL`,
+    `scanPackages(listOf(paquete), force = true)` (la única llamada forzada de la interfaz; nunca `scanAll(force)`).
+    Espera detrás de la cola («En cola o analizando…»), el botón queda deshabilitado y un fallo se muestra. Al volver
+    la ficha al frente (diálogo de desinstalar, ajustes), `scanPackages(listOf(paquete), force = false)`: la fila de
+    una app desinstalada desaparece y la ficha dice que ya no está instalada o aún no se ha analizado.
+  - **Permiso de notificaciones**: `ProtectionSwitch.askNotificationsIfNeeded()` al activar el módulo (tarjeta o
+    ajustes), después de escribir el ajuste; nunca al abrir la app ni tras una negativa. Una negativa no bloquea el
+    módulo. La pestaña Apps muestra un aviso con un botón a los ajustes de notificaciones mientras
+    `AppAlerts.canPost()` sea falso (permiso denegado o canal «Avisos de apps» apagado).
+  - **«Ya no confío»** solo borra la fila de confianza: no publica ningún aviso (el usuario está viendo la ficha con
+    su riesgo). La app vuelve a contar como riesgo alto y sus avisos futuros dejan de silenciarse.
+  - **Confianza, desinstalar, administradora, accesibilidad**: «Confío en esta app» solo con riesgo alto, medio o
+    bajo y certificado conocido: guarda `TrustedAppEntity(paquete, signingDigest, ahora)` y después cancela su aviso.
+    Sin certificado no se ofrece, y una línea dice por qué. Con malware conocido no hay ningún botón de confianza y
+    una fila de confianza guardada se ignora. Una fila de confianza con otro certificado no cuenta y la ficha lo
+    dice. Una app de confianza conserva su veredicto y motivos, con la marca. «Desinstalar» solo abre el diálogo del
+    sistema (`AppIntents.uninstall`); nada se borra desde la app. Administradora activa ⇒ explicación y botón a los
+    ajustes de seguridad; accesibilidad activa ⇒ botón a sus ajustes; capacidades desconocidas ⇒ ningún bloque.
+    `MainActivity` lanza esas pantallas conteniendo `ActivityNotFoundException` y `SecurityException`.
+  - **Lista**: dos apartados. El principal tiene las apps de usuario y las del sistema con malware conocido o
+    riesgo alto (marcadas «Sistema»); «Apps del sistema», al final, el resto. Orden: malware conocido, riesgo alto,
+    sin analizar (y no se pudo analizar), medio, bajo, solo comparada; luego la etiqueta. Con el módulo desactivado
+    se muestran las filas guardadas bajo «Antivirus de apps desactivado: estos resultados pueden estar anticuados».
+    La etiqueta de una app siempre pasa por `AlertPolicy.label`. El origen solo aparece como el motivo
+    «Se instaló fuera de una tienda conocida»; los rastreadores, como «SDK de <nombre> (<categoría>)» con la nota de
+    que no indican qué datos se envían ni cambian el riesgo.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin instalador,
   `com.google.android.packageinstaller` (APK abierto a mano), navegadores, gestores de archivos y `adb` ⇒ desconocido.

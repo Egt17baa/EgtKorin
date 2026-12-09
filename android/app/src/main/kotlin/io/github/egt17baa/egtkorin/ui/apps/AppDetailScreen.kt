@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.ui.apps
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.AlertPolicy
+import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.apps.RiskReason
+import io.github.egt17baa.egtkorin.apps.reasonText
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.ui.Formats
+import io.github.egt17baa.egtkorin.ui.GlassCard
+import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.MessageCard
+import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
+import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+
+/**
+ * The details of [packageName] (decisions D6, D10 to D12). A state for another package is not shown. Every action
+ * goes through [actions]; «Desinstalar» and the settings buttons only launch the system's own screens.
+ */
+@Composable
+fun AppDetailScreen(
+    state: AppDetailState,
+    packageName: String,
+    actions: AppDetailActions = AppDetailActions(),
+) {
+    val mine = state.packageName == packageName && state.loaded
+    val row = state.row.takeIf { mine }
+    val title = row?.let { AlertPolicy.label(it.label, it.packageName) } ?: packageName
+    SubScreen(title, actions.onBack) {
+        if (!mine) return@SubScreen
+        state.message?.let { m -> item { MessageCard(stringResource(messageText(m)), actions.onDismiss) } }
+        if (state.unreadable) item { NoticeCard(stringResource(R.string.apps_detail_unreadable)) }
+        if (row == null) {
+            if (!state.unreadable) item { Missing(actions.onBack) }
+            return@SubScreen
+        }
+        item { VerdictCard(state, row) }
+        item { AboutCard(row) }
+        if (row.trackers.isNotEmpty()) item { TrackersCard(row.trackers, state) }
+        item { ActionsCard(state, row, actions) }
+    }
+}
+
+private fun messageText(message: DetailMessage): Int =
+    when (message) {
+        DetailMessage.TRUST_FAILED -> R.string.apps_trust_failed
+        DetailMessage.UNTRUST_FAILED -> R.string.apps_untrust_failed
+        DetailMessage.RESCAN_FAILED -> R.string.apps_rescan_failed
+    }
+
+@Composable
+private fun Missing(onBack: () -> Unit) {
+    GlassCard {
+        Body(stringResource(R.string.apps_detail_missing))
+        DetailButton(stringResource(R.string.navigate_back), onClick = onBack)
+    }
+}
+
+/** Decisions D11: from the status first; a failed analysis never shows a level or reasons. */
+@Composable
+private fun VerdictCard(
+    state: AppDetailState,
+    row: AppScanResultEntity,
+) {
+    GlassCard(level = GlassLevel.Medium) {
+        when {
+            row.verdict == AppVerdict.KNOWN_MALWARE -> {
+                Heading(stringResource(R.string.apps_verdict_known_malware))
+                Body(stringResource(R.string.apps_known_malware_match), GlassLevel.Medium)
+                row.files.filter { it.known }.forEach { file ->
+                    val line = stringResource(R.string.apps_detail_known_file, file.name, file.sha256.orEmpty())
+                    Body(line, GlassLevel.Medium)
+                }
+            }
+
+            row.status == ScanStatus.FAILED -> {
+                val why = row.failure?.let { failureText(it) } ?: R.string.apps_failure_unknown
+                Heading(stringResource(R.string.apps_verdict_failed, stringResource(why)))
+            }
+
+            else -> {
+                Heading(stringResource(verdictTitle(appRow(row, null))))
+                row.reasons
+                    .mapNotNull { name -> RiskReason.entries.firstOrNull { it.name == name } }
+                    .mapNotNull { reasonText(it) }
+                    .forEach { Body(stringResource(it), GlassLevel.Medium) }
+            }
+        }
+        if (row.status == ScanStatus.PARTIAL) {
+            val motive = row.failure?.let { failureText(it) } ?: R.string.apps_partial_trackers
+            Body(stringResource(R.string.apps_status_partial, stringResource(motive)), GlassLevel.Medium)
+        }
+        if (state.trusted) {
+            Body(stringResource(R.string.apps_list_trusted), GlassLevel.Medium)
+            Body(stringResource(R.string.apps_trusted_note), GlassLevel.Medium)
+        }
+        if (state.signerChanged) Body(stringResource(R.string.apps_detail_signer_changed), GlassLevel.Medium)
+    }
+}
+
+@Composable
+private fun AboutCard(row: AppScanResultEntity) {
+    GlassCard {
+        val version = row.versionName?.let { AlertPolicy.label(it, row.versionCode.toString()) }
+        Body(
+            if (version != null) {
+                stringResource(R.string.apps_detail_version, version, row.versionCode)
+            } else {
+                stringResource(R.string.apps_detail_version_code, row.versionCode)
+            },
+        )
+        Body(stringResource(R.string.apps_detail_scanned_at, Formats.dateTime(row.scannedAtMs)))
+    }
+}
+
+/** Decisions D12: one line per SDK, always with the note; trackers never move the verdict. */
+@Composable
+private fun TrackersCard(
+    ids: List<String>,
+    state: AppDetailState,
+) {
+    GlassCard {
+        Heading(stringResource(R.string.apps_trackers_title), GlassLevel.Subtle)
+        ids.forEach { id -> Body(trackerLine(id, state.trackers?.get(id))) }
+        Body(stringResource(R.string.apps_trackers_note))
+    }
+}
+
+@Composable
+private fun ActionsCard(
+    state: AppDetailState,
+    row: AppScanResultEntity,
+    actions: AppDetailActions,
+) {
+    val name = row.packageName
+    GlassCard {
+        if (state.offersRescan) {
+            if (state.rescanning) {
+                Body(
+                    stringResource(R.string.apps_rescan_running),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            DetailButton(stringResource(R.string.apps_action_rescan), state.canRescan, actions.onRescan)
+        }
+        if (state.canTrust) DetailButton(stringResource(R.string.apps_action_trust), onClick = actions.onTrust)
+        if (state.noSigner) Body(stringResource(R.string.apps_detail_no_signer))
+        if (state.canUntrust) DetailButton(stringResource(R.string.apps_action_untrust), onClick = actions.onUntrust)
+        val capabilities = state.capabilities
+        if (capabilities?.deviceAdmins?.contains(name) == true) {
+            Body(stringResource(R.string.apps_detail_admin_active))
+            DetailButton(stringResource(R.string.apps_action_admin_settings)) {
+                actions.launch(AppIntents.deviceAdminSettings())
+            }
+        }
+        if (capabilities?.accessibility?.contains(name) == true) {
+            Body(stringResource(R.string.apps_detail_accessibility_active))
+            DetailButton(stringResource(R.string.apps_action_accessibility_settings)) {
+                actions.launch(AppIntents.accessibilitySettings())
+            }
+        }
+        DetailButton(stringResource(R.string.apps_action_uninstall)) { actions.launch(AppIntents.uninstall(name)) }
+        Body(stringResource(R.string.apps_uninstall_note))
+        DetailButton(stringResource(R.string.apps_action_app_settings)) { actions.launch(AppIntents.appSettings(name)) }
+    }
+}
+
+@Composable
+private fun Heading(
+    text: String,
+    level: GlassLevel = GlassLevel.Medium,
+) {
+    Text(
+        text,
+        color = LocalAuroraColors.current.onGlass(level),
+        style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+@Composable
+private fun Body(
+    text: String,
+    level: GlassLevel = GlassLevel.Subtle,
+    modifier: Modifier = Modifier,
+) {
+    val color = LocalAuroraColors.current.onGlass(level)
+    Text(text, color = color, style = MaterialTheme.typography.bodyMedium, modifier = modifier)
+}
+
+@Composable
+private fun DetailButton(
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
+        val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+        Text(label, color = color, style = MaterialTheme.typography.labelLarge)
+    }
+}

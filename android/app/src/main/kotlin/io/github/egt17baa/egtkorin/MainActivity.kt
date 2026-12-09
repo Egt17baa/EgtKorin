@@ -23,6 +23,9 @@ import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.ui.AppContent
 import io.github.egt17baa.egtkorin.ui.ScreenModels
 import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailSources
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
+import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppsSources
@@ -71,6 +74,14 @@ class MainActivity :
     private val appScanSettings by viewModels<AppScanSettingsViewModel> {
         AppScanSettingsViewModel.factory({ graph.settings }, ::appsSources, graph::pauseAppScan, graph::resumeAppScan)
     }
+    private val appList by viewModels<AppListViewModel> {
+        AppListViewModel.factory(
+            settings = { graph.settings.settings },
+            rows = { graph.db.appScans().observeAll() },
+            trust = { graph.db.trustedApps().observeAll() },
+        )
+    }
+    private val appDetail by viewModels<AppDetailViewModel> { AppDetailViewModel.factory { appDetailSources(graph) } }
     private val log by viewModels<LogViewModel> {
         LogViewModel.factory(
             events = { graph.db.blockEvents().recent(LogViewModel.MAX_ITEMS) },
@@ -123,8 +134,18 @@ class MainActivity :
                 memory = switchMemory,
             )
         enableEdgeToEdge()
-        val models = ScreenModels({ home }, { log }, { allowList }, { settings }, { appScanSettings })
-        setContent { AppContent(models, protection, ::openNotificationSettings, graph.appDetailRequests) }
+        val models =
+            ScreenModels(
+                home = { home },
+                log = { log },
+                allowList = { allowList },
+                settings = { settings },
+                appScanSettings = { appScanSettings },
+                appList = { appList },
+                appDetail = { appDetail },
+            )
+        val launch: (Intent) -> Unit = { launchContained(it) }
+        setContent { AppContent(models, protection, ::openNotificationSettings, graph.appDetailRequests, launch) }
         // A recreated activity already handled its intent.
         if (savedInstanceState == null) handleAlert(intent)
     }
@@ -194,6 +215,32 @@ class MainActivity :
         } catch (e: ActivityNotFoundException) {
             safeLog("no notification settings screen", e)
         }
+    }
+}
+
+/** The details' sources (decisions C6): the database, the scanner and the alerts, never read on the main thread. */
+private fun appDetailSources(graph: AppGraph) =
+    AppDetailSources(
+        row = { graph.db.appScans().observe(it) },
+        trust = graph.db.trustedApps().observeAll(),
+        settings = graph.settings.settings,
+        capabilities = graph.installedApps::capabilities,
+        trackers = graph.trackerSignatures::entries,
+        trustApp = graph.db.trustedApps()::trust,
+        untrustApp = graph.db.trustedApps()::untrust,
+        cancelAlert = graph.appAlerts::cancel,
+        scan = { names, force -> graph.appScanner.scanPackages(names, force) },
+        clock = System::currentTimeMillis,
+    )
+
+/** A system screen the details asked for; one that is missing or refused is logged and the screen stays. */
+private fun ComponentActivity.launchContained(intent: Intent) {
+    try {
+        startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        safeLog("no activity for ${intent.action}", e)
+    } catch (e: SecurityException) {
+        safeLog("activity refused: ${intent.action}", e)
     }
 }
 

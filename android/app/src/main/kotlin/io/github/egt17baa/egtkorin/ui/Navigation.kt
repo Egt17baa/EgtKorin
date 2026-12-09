@@ -9,6 +9,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
+import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.log.LogViewModel
@@ -90,10 +92,13 @@ fun AppNavigation(screen: @Composable (screen: Screen, navigate: (Screen) -> Uni
 }
 
 /** The screens' view models, created only when their screen is first shown. */
+@Suppress("LongParameterList") // One view model per screen, created on first use.
 class ScreenModels(
     val home: () -> HomeViewModel,
     val log: () -> LogViewModel,
     val allowList: () -> AllowListViewModel,
     val settings: () -> SettingsViewModel,
     val appScanSettings: () -> AppScanSettingsViewModel,
+    val appList: () -> AppListViewModel,
+    val appDetail: () -> AppDetailViewModel,
 )
