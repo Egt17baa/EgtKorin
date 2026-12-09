@@ -677,9 +677,13 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   Android aplica la VPN a las demás apps un instante después de que `establish()` devuelva el túnel; lo que se
   consulte en ese instante no se filtra (y su respuesta queda en la caché de la red anterior). Por eso el estado
   no pasa a `Active` hasta que `VpnNetworkWatch` ve la red `TRANSPORT_VPN` de la app (revisión final M3), con
-  un tope de 2 s; si se agota, se publica igual y el registro dice «no VPN network reported within 2000 ms». Los eventos se cuentan desde que se encendió el filtro, no desde cada
-  consulta: Android guarda en caché las respuestas por red y para todas las apps, así que si otra app (Google
-  Play services pide `pagead2.googlesyndication.com` por su cuenta) resolvió el nombre en esa red VPN un
+  un tope de 2 s; si se agota, se publica igual y el registro dice «no VPN network reported within 2000 ms».
+  Esa espera solo se arma en la primera publicación tras un arranque o un reinicio del filtro (N4): una recarga
+  (pausa, categorías, cambio de red) publica en el acto aunque Android no vuelva a avisar de la red VPN, salvo
+  si la espera del arranque sigue pendiente, y entonces solo cambia el estado que se publicará. Los eventos se
+  cuentan desde que se encendió el filtro, no desde cada consulta: Android guarda en caché las respuestas por
+  red y para todas las apps, así que si otra app (Google Play services pide `pagead2.googlesyndication.com`
+  por su cuenta) resolvió el nombre en esa red VPN un
   momento antes, la consulta de la prueba sale de la caché y el único evento es el de esa app; en ambos casos
   lo respondió el filtro en una red que es nueva para cada prueba; `example.com` recibe respuesta real o SERVFAIL controlado
   (sin red); al parar, el estado pasa a `Off`, no queda ninguna red con `TRANSPORT_VPN`

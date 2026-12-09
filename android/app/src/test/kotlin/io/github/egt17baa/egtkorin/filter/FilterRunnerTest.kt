@@ -537,4 +537,44 @@ class FilterRunnerTest {
 
         assertEquals(FilterState.Active(setOf(FilterCategory.ADS)), status.state.value)
     }
+
+    // N4: the route is waited for only on the first publication after a start or a restart.
+
+    @Test
+    fun `reload_without_vpn_callback_does_not_show_starting_again - pause, categories and network publish at once`() {
+        runner.apply(inputs())
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+        host.vpnReady = false // no VPN callback again: the network stays routed, Android just says nothing new
+        val until = clock.now + 15 * 60_000
+        val paused = Settings(filterEnabled = true, pausedUntilMs = until)
+        val adsOff = Settings(filterEnabled = true, categories = FilterCategory.entries.toSet() - FilterCategory.ADS)
+
+        runner.apply(inputs(settings = paused))
+        assertEquals("pause", FilterState.Paused(until), status.state.value)
+        runner.apply(inputs(settings = adsOff))
+        assertEquals("category change", FilterState.Active(setOf(FilterCategory.ADS)), status.state.value)
+        runner.apply(inputs(settings = adsOff, network = DefaultNetwork(listOf("198.51.100.1:53"))))
+        assertEquals("network change", FilterState.Active(setOf(FilterCategory.ADS)), status.state.value)
+
+        assertEquals(1, native.starts.size)
+        assertEquals(2, native.updates.size) // the network change gives the same configuration: no reload
+    }
+
+    @Test
+    fun `restart_waits_for_the_route_again - Starting after a restart until Android reports the VPN network`() {
+        runner.apply(inputs())
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+        host.vpnReady = false
+        native.status[1L] = 2
+
+        runner.tick() // the thread failed: Retrying, bridged
+        clock.now += 1_000
+        runner.tick() // the restart
+
+        assertEquals(2, native.starts.size)
+        assertEquals(FilterState.Starting, status.state.value)
+        host.vpnReady = true
+        runner.onVpnNetwork()
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+    }
 }

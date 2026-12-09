@@ -254,7 +254,7 @@ class FilterRunner(
 
             else -> {
                 handle = started
-                markApplied(inputs, EngineConfig.json(inputs, clock()))
+                markApplied(inputs, EngineConfig.json(inputs, clock()), afterStart = true)
             }
         }
     }
@@ -275,7 +275,7 @@ class FilterRunner(
     private fun reload(wanted: FilterInputs) {
         var inputs = usable(wanted)
         var json = EngineConfig.json(inputs, clock())
-        if (json == appliedJson) return markApplied(inputs, json)
+        if (json == appliedJson) return markApplied(inputs, json, afterStart = false)
         var reloaded = update(json)
         if (!reloaded && excludeBadLists(inputs)) {
             inputs = usable(wanted)
@@ -285,7 +285,7 @@ class FilterRunner(
         // On failure the engine keeps its previous lists and configuration: the filter goes on as before,
         // and the tick tries again later.
         if (reloaded) {
-            markApplied(inputs, json)
+            markApplied(inputs, json, afterStart = false)
         } else {
             reloadRetryAt = clock() + reloadBackoffMs
             reloadBackoffMs = minOf(reloadBackoffMs * 2, RELOAD_MAX_RETRY_MS)
@@ -351,6 +351,7 @@ class FilterRunner(
     private fun markApplied(
         inputs: FilterInputs,
         json: String,
+        afterStart: Boolean,
     ) {
         applied = inputs
         appliedJson = json
@@ -359,7 +360,7 @@ class FilterRunner(
         val until = inputs.settings.pausedUntilMs
         val paused = inputs.isPaused(clock())
         val state = if (paused) FilterState.Paused(until) else FilterState.Active(EngineConfig.missing(inputs))
-        publishWhenRouted(state)
+        publishWhenRouted(state, afterStart)
         val wantAlarm = if (paused && until != Settings.PAUSED_UNTIL_REENABLED) until else 0L
         if (wantAlarm != resumeAt) {
             resumeAt = wantAlarm
@@ -368,11 +369,18 @@ class FilterRunner(
     }
 
     /**
-     * Publishes [state] once Android routes the other apps' DNS into the tunnel ([FilterHost.vpnNetworkReady]),
-     * at most [VPN_WAIT_MS] after the first attempt: "protected" is never shown before it is true (M3).
+     * Publishes [state]. On the first publication after a start or a restart ([afterStart]) it waits until Android
+     * routes the other apps' DNS into the tunnel ([FilterHost.vpnNetworkReady]), at most [VPN_WAIT_MS] after the
+     * first attempt: "protected" is never shown before it is true (M3). A reload while that wait is pending replaces
+     * the state it will publish; a reload with no wait pending publishes at once, whatever [FilterHost.vpnNetworkReady]
+     * says: the route was already there, and Android need not report it again (N4).
      */
-    private fun publishWhenRouted(state: FilterState) {
-        if (waiting == null && host.vpnNetworkReady()) return run { status.publish(this, state) }
+    private fun publishWhenRouted(
+        state: FilterState,
+        afterStart: Boolean,
+    ) {
+        val wait = waiting != null || (afterStart && !host.vpnNetworkReady())
+        if (!wait) return run { status.publish(this, state) }
         if (waiting == null) {
             waitingSince = clock()
             status.publish(this, FilterState.Starting)
