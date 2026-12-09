@@ -149,3 +149,20 @@ fn cap_crossing_ops() -> Vec<u8> {
 fn forwarder_ops_fixed_input_reaches_the_retired_cap() {
     forwarder_ops(&cap_crossing_ops());
 }
+
+/// The committed fuzz seed (`core/fuzz/seeds/forwarder_ops/`, passed to `cargo fuzz run
+/// forwarder_ops` as a second corpus directory by `core.yml`) is exactly [`cap_crossing_ops`], so
+/// the fuzzer's mutations start from a state past the retired-socket cap (Task 17 A3, Rust M2).
+#[test]
+fn forwarder_ops_fuzz_seed_is_the_cap_crossing_input() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fuzz/seeds/forwarder_ops/cap_crossing_ops"
+    );
+    let seed = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert_eq!(
+        seed,
+        cap_crossing_ops(),
+        "{path} differs from cap_crossing_ops()"
+    );
+}
