@@ -275,6 +275,19 @@ fn list_reader_checks_hash_and_size() {
 }
 
 #[test]
+fn list_reader_read_failure_starts_with_read_error() {
+    // Kotlin's `checkListAt` tells a read failure by this prefix.
+    struct Boom;
+    impl std::io::Read for Boom {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("boom"))
+        }
+    }
+    let err = check_list_reader(SHA_ABC, 3, Boom).unwrap_err();
+    assert!(err.starts_with("read error"), "{err}");
+}
+
+#[test]
 fn verify_manifest_accepts_second_key() {
     let m = manifest_json();
     let (public, sig) = signed(&m);
