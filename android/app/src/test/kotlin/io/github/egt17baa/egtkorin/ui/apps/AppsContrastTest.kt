@@ -2,10 +2,12 @@
 package io.github.egt17baa.egtkorin.ui.apps
 
 import androidx.compose.ui.graphics.compositeOver
+import io.github.egt17baa.egtkorin.ui.buttonLabelColor
 import io.github.egt17baa.egtkorin.ui.theme.AuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.Backdrop
 import io.github.egt17baa.egtkorin.ui.theme.MIN_TEXT_CONTRAST
 import io.github.egt17baa.egtkorin.ui.theme.contrastRatio
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,6 +27,17 @@ class AppsContrastTest {
                     val ratio = contrastRatio(text, veil.compositeOver(ground))
                     assertTrue("$backdrop $level: $ratio", ratio >= MIN_TEXT_CONTRAST)
                 }
+            }
+        }
+    }
+
+    @Test
+    fun disabled_button_label_is_the_enabled_colour_at_material_disabled_alpha() {
+        for (backdrop in Backdrop.entries) {
+            for (level in APPS_GLASS_LEVELS) {
+                val text = AuroraColors(backdrop = backdrop).onGlass(level)
+                assertEquals("enabled: unchanged", text, buttonLabelColor(text, enabled = true))
+                assertEquals(text.copy(alpha = 0.38f), buttonLabelColor(text, enabled = false))
             }
         }
     }

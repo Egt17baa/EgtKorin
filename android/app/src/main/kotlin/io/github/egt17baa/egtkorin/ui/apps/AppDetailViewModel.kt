@@ -143,10 +143,20 @@ class AppDetailViewModel(
     val state: StateFlow<AppDetailState> = mutableState.asStateFlow()
     private var reading: Job? = null
 
-    /** Shows [packageName]: its row, trust and the module setting, followed; capabilities and trackers read once. */
+    /**
+     * Shows [packageName]: its row, trust and the module setting, followed; capabilities and trackers read once. The
+     * package already shown keeps its state (a rescan or a trust write in flight, a message) and only reads the
+     * capabilities again.
+     */
     fun show(packageName: String) {
+        if (packageName == mutableState.value.packageName && reading?.isActive == true) {
+            scope.launch { readExtras(packageName, trackers = false) }
+            return
+        }
         reading?.cancel()
-        mutableState.value = AppDetailState(packageName = packageName)
+        if (packageName != mutableState.value.packageName) {
+            mutableState.value = AppDetailState(packageName = packageName)
+        }
         reading =
             scope.launch {
                 launch { readExtras(packageName, trackers = true) }

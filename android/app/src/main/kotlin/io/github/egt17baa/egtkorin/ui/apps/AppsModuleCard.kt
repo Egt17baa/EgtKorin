@@ -25,6 +25,7 @@ import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.buttonLabelColor
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -111,7 +112,7 @@ private fun ScanButton(
         OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier) {
             Text(
                 stringResource(label),
-                color = colors.onGlass(GlassLevel.Medium),
+                color = buttonLabelColor(colors.onGlass(GlassLevel.Medium), enabled),
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -154,7 +155,8 @@ fun AppsModuleCard(
             AppScanPanel(apps, busy, failed, actions.scan, level = GlassLevel.Medium)
             if (apps.enabled && !apps.unreadable) Counts(apps)
         }
-        rootBannerText(apps.root)?.let { NoticeCard(it) }
+        // A root notice from a module the user switched off is a statement nobody checks any more.
+        if (apps.enabled) rootBannerText(apps.root)?.let { NoticeCard(it) }
         if (apps.enabled && !apps.notificationsAllowed) NotificationsHint(actions.onNotificationSettings)
         LinkCard(stringResource(R.string.apps_open_list), onClick = actions.onOpenList)
         LinkCard(stringResource(R.string.apps_open_settings), onClick = actions.onOpenSettings)

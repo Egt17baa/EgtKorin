@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.core.NativeLoader
@@ -18,6 +23,7 @@ import io.github.egt17baa.egtkorin.ui.home.ProtectionSwitch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -58,11 +64,16 @@ class AppContentTest {
                 trustApp = {},
                 untrustApp = {},
                 cancelAlert = {},
-                scan = { _, _ -> 0 },
+                scan = { names, force ->
+                    scans += names.toList() to force
+                    0
+                },
                 clock = { 0 },
             ),
             dispatcher = Dispatchers.Unconfined,
         )
+    private val scans = mutableListOf<Pair<List<String>, Boolean>>()
+    private val owner = TestLifecycleOwner()
     private val gate =
         object : PermissionGate {
             override fun requestVpnIfNeeded() = true
@@ -83,7 +94,11 @@ class AppContentTest {
                 appList = { error("not shown") },
                 appDetail = { detail },
             )
-        rule.setContent { AppContent(models, ProtectionSwitch(34, gate, {}, {}), {}, requests, launch = {}) }
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                AppContent(models, ProtectionSwitch(34, gate, {}, {}), {}, requests, launch = {})
+            }
+        }
         rule.waitForIdle()
     }
 
@@ -125,5 +140,28 @@ class AppContentTest {
         assertNull(requests.pending.value)
         rule.onNodeWithText("Inicio").assertExists()
         rule.onNodeWithText("not a package", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun details_replaced_by_a_request_still_refresh_on_the_next_resume() {
+        show()
+        requests.request("com.example.a")
+        rule.waitForIdle()
+        assertEquals("the arrival alone scans nothing", emptyList<Pair<List<String>, Boolean>>(), scans)
+
+        requests.request("com.example.b")
+        rule.waitForIdle()
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.STARTED }
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        rule.waitForIdle()
+
+        assertEquals("b, unforced, once; nothing for a", listOf(listOf("com.example.b") to false), scans)
+    }
+
+    /** A lifecycle the test moves by hand (the composition's `LocalLifecycleOwner`). */
+    private class TestLifecycleOwner : LifecycleOwner {
+        val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+
+        override val lifecycle: Lifecycle get() = registry
     }
 }

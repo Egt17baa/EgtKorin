@@ -79,7 +79,8 @@ class AppsSources(
  * The app scanner's state, and the only UI reader of the scan cursor. Never throws. A failure of the settings, the
  * cursor, the rows or the trust list (not a cancellation) is logged, marks the state [AppsModuleState.unreadable] and
  * is retried with the 1 s → 60 s backoff; the next good read clears it. A failure of the `FULL` work or of the root
- * signals is logged and read as false and empty. [AppsSources.canPost] is read at start and on every [refresh], in the
+ * signals is logged, read as false and empty, and retried with the same backoff (it never marks the state
+ * unreadable); the next good value is shown. [AppsSources.canPost] is read at start and on every [refresh], in the
  * collector's context.
  */
 fun appsModule(
@@ -98,16 +99,16 @@ fun appsModule(
         }
         launch {
             sources.fullRunning
-                .catch { e ->
+                .retryWithBackoff { e ->
                     log("apps module: FULL work state unreadable", e)
-                    emit(false)
+                    state.update { it.copy(fullRunning = false) }
                 }.collect { running -> state.update { it.copy(fullRunning = running) } }
         }
         launch {
             sources.root
-                .catch { e ->
+                .retryWithBackoff { e ->
                     log("apps module: root signals unreadable", e)
-                    emit(emptySet())
+                    state.update { it.copy(root = emptySet()) }
                 }.collect { signals -> state.update { it.copy(root = signals) } }
         }
         launch {

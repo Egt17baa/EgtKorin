@@ -39,6 +39,8 @@ fun ModuleGrid(
     modules: List<ModuleCard>,
     modifier: Modifier = Modifier,
     apps: AppsModuleState = AppsModuleState(),
+    /** A call of the app scanner's controls is in flight: the Antivirus tile takes no tap. */
+    appScanBusy: Boolean = false,
     onToggle: (ModuleKind, Boolean) -> Unit = { _, _ -> },
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -48,7 +50,8 @@ fun ModuleGrid(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 row.forEach { card ->
-                    ModuleTile(card, apps, Modifier.weight(1f).fillMaxHeight()) { onToggle(card.kind, it) }
+                    val enabled = card.kind != ModuleKind.Antivirus || !appScanBusy
+                    ModuleTile(card, apps, enabled, Modifier.weight(1f).fillMaxHeight()) { onToggle(card.kind, it) }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
@@ -64,6 +67,7 @@ fun ModuleGrid(
 private fun ModuleTile(
     card: ModuleCard,
     apps: AppsModuleState,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -81,7 +85,7 @@ private fun ModuleTile(
     Column(
         modifier
             .glass(level)
-            .toggleable(value = card.enabled, role = Role.Switch, onValueChange = onToggle)
+            .toggleable(value = card.enabled, enabled = enabled, role = Role.Switch, onValueChange = onToggle)
             .heightIn(min = MIN_TOUCH)
             .padding(16.dp)
             .semantics(mergeDescendants = true) { contentDescription = description },

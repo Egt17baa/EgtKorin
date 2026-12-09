@@ -165,7 +165,8 @@ private fun AppListRoute(
 
 /**
  * Decisions D6: the details follow [packageName]; when the screen comes back to the front (the uninstall dialog, the
- * system settings) the view model scans the app again, unforced. The first resume is the arrival itself.
+ * system settings) the view model scans the app again, unforced. The first resume of this screen is the arrival
+ * itself; a request that replaces the package shown is not one, so the next resume refreshes the new package.
  */
 @Composable
 private fun AppDetailRoute(
@@ -176,7 +177,7 @@ private fun AppDetailRoute(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(vm, packageName) { vm.show(packageName) }
-    var resumed by remember(packageName) { mutableStateOf(false) }
+    var resumed by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (resumed) vm.refresh()
         resumed = true

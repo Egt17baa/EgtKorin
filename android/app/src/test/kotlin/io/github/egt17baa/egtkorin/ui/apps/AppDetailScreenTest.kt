@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.ui.apps
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -23,6 +24,8 @@ import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -336,5 +339,26 @@ class AppDetailScreenTest {
 
     private companion object {
         val TRACKERS = mapOf("admob" to TrackerInfo("Google AdMob", "ads"))
+    }
+
+    @Test
+    fun known_malware_file_name_is_cleaned() {
+        val raw = "evil\u202E" + "\n" + "x".repeat(60) + ".apk"
+        val sha = "ab".repeat(32)
+        val files = listOf(ScannedFile(raw, sha, known = true, issue = null))
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, files = files))
+
+        val shown =
+            rule
+                .onNodeWithText(sha, substring = true)
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString("")
+        val name = shown.removePrefix("Archivo ").substringBefore(", SHA-256:")
+        assertFalse(shown, '\u202E' in shown)
+        assertFalse(shown, '\n' in shown)
+        assertTrue(name, name.codePointCount(0, name.length) <= 40)
+        assertTrue("the hash is shown whole", shown.endsWith(sha))
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -142,3 +143,12 @@ fun listsDateText(installedAtUnix: Long?): String =
     installedAtUnix
         ?.let { stringResource(R.string.lists_date, Formats.date(it)) }
         ?: stringResource(R.string.lists_not_installed)
+
+/** A button label's colour: [color] when enabled; dimmed to Material's disabled alpha (0.38) when not. */
+fun buttonLabelColor(
+    color: Color,
+    enabled: Boolean,
+): Color = if (enabled) color else color.copy(alpha = DISABLED_ALPHA)
+
+/** Material 3's opacity for disabled content. */
+private const val DISABLED_ALPHA = 0.38f

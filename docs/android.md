@@ -1057,7 +1057,9 @@ cubren las pruebas JVM de `FilterRunner`.
     `false` o una excepción se muestra hasta cerrarlo. Ninguna pantalla llama al planificador ni a WorkManager: el
     interruptor del módulo solo escribe `Settings.appScanEnabled` (lo sigue el observador de `AppGraph`). Un fallo al
     leer el cursor, las filas o la lista de confianza se registra, se reintenta (1 s → 60 s) y deja el estado como
-    «no se pudo leer»: no se afirma nada.
+    «no se pudo leer»: no se afirma nada. Un fallo al leer el trabajo `FULL` o las señales de root se registra, se lee
+    como «no en marcha» y «sin señales» y se reintenta con la misma espera; no marca el estado como ilegible. El aviso
+    de root solo se muestra con el módulo activo.
   - **Escudo** (orden fijo): comprobando ⇒ «Comprobando»; estado ilegible (también el del antivirus de apps) ⇒
     desconocido; módulo activo con apps de malware conocido ⇒ «Atención: hay apps con malware conocido» (el
     interruptor de protección y la pausa siguen funcionando, y hay un botón a la lista); después, como en el Plan 4,
@@ -1081,7 +1083,9 @@ cubren las pruebas JVM de `FilterRunner`.
     Sin certificado no se ofrece, y una línea dice por qué. Con malware conocido no hay ningún botón de confianza y
     una fila de confianza guardada se ignora. Una fila de confianza con otro certificado no cuenta y la ficha lo
     dice. Una app de confianza conserva su veredicto y motivos, con la marca. «Desinstalar» solo abre el diálogo del
-    sistema (`AppIntents.uninstall`); nada se borra desde la app. Administradora activa ⇒ explicación y botón a los
+    sistema (`AppIntents.uninstall`); nada se borra desde la app. Los nombres de los archivos que coinciden con
+    malware conocido se muestran limpios como la etiqueta de la app (`AlertPolicy.label`: una línea, 40 caracteres como
+    mucho); el SHA-256, entero. Administradora activa ⇒ explicación y botón a los
     ajustes de seguridad; accesibilidad activa ⇒ botón a sus ajustes; capacidades desconocidas ⇒ ningún bloque.
     `MainActivity` lanza esas pantallas conteniendo `ActivityNotFoundException` y `SecurityException`.
   - **Lista**: dos apartados. El principal tiene las apps de usuario y las del sistema con malware conocido o

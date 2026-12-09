@@ -418,6 +418,39 @@ class HomeScreenTest {
                 ),
             ).assertExists()
     }
+
+    @Test
+    fun no_root_banner_with_the_module_off() {
+        showApps(PROTECTING.copy(enabled = false, root = setOf(RootSignal.SU_BINARY, RootSignal.TEST_KEYS)))
+        rule.onNodeWithText("rooteado", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun antivirus_tile_is_disabled_while_a_scan_call_is_in_flight() {
+        val changed = mutableListOf<Pair<ModuleKind, Boolean>>()
+        var busy by mutableStateOf(true)
+        val actions = HomeActions(onModule = { k, on -> changed += k to on })
+        rule.setContent { AuroraTheme { HomeScreen(state().copy(appScanBusy = busy), actions = actions) } }
+
+        rule
+            .onNode(hasContentDescription("Antivirus: Apps analizadas: 0"))
+            .performScrollTo()
+            .assertIsNotEnabled()
+            .performClick()
+        assertEquals(emptyList<Pair<ModuleKind, Boolean>>(), changed)
+        for (other in listOf("Webs de malware", "Antiphishing", "Anuncios", "Rastreadores")) {
+            rule.onNode(hasContentDescription("$other: Activo")).performScrollTo().assertIsEnabled()
+        }
+
+        busy = false
+        rule.waitForIdle()
+        rule
+            .onNode(hasContentDescription("Antivirus: Apps analizadas: 0"))
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(listOf(ModuleKind.Antivirus to false), changed)
+    }
 }
 
 private const val NOTIFICATIONS_HINT =

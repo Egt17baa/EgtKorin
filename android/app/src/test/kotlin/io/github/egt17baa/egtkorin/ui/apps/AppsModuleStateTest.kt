@@ -9,6 +9,7 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
@@ -211,5 +212,69 @@ class AppsModuleStateTest {
         assertFalse(isTrusted(row, null))
         assertFalse(isTrusted(row, trustOf("com.a", digest = "other")))
         assertFalse(isTrusted(row.copy(signingDigest = null), trustOf("com.a")))
+    }
+
+    @Test
+    fun full_running_is_read_again_after_a_failure() =
+        runTest {
+            var reads = 0
+            val running =
+                flow {
+                    reads++
+                    if (reads == 1) {
+                        emit(true)
+                        delay(FAIL_AFTER)
+                        error("work")
+                    }
+                    emit(true)
+                }
+            val seen = follow(fake.sources(fullRunningFlow = running))
+            assertEquals(AppScanPhase.RUNNING, seen.last().phase)
+
+            advanceTimeBy(FAIL_AFTER + 1)
+            runCurrent()
+            assertFalse("a failure reads as not running", seen.last().fullRunning)
+            assertFalse("and never as unreadable", seen.last().unreadable)
+
+            advanceTimeBy(RETRY_FIRST)
+            runCurrent()
+            assertEquals(AppScanPhase.RUNNING, seen.last().phase)
+            assertFalse(seen.last().unreadable)
+        }
+
+    @Test
+    fun root_signals_are_read_again_after_a_failure() =
+        runTest {
+            var reads = 0
+            val root =
+                flow {
+                    reads++
+                    if (reads == 1) {
+                        emit(setOf(RootSignal.TEST_KEYS))
+                        delay(FAIL_AFTER)
+                        error("root")
+                    }
+                    emit(setOf(RootSignal.SU_BINARY))
+                }
+            val seen = follow(fake.sources(rootFlow = root))
+            assertEquals(setOf(RootSignal.TEST_KEYS), seen.last().root)
+
+            advanceTimeBy(FAIL_AFTER + 1)
+            runCurrent()
+            assertEquals("a failure reads as no signal", emptySet<RootSignal>(), seen.last().root)
+            assertFalse("and never as unreadable", seen.last().unreadable)
+
+            advanceTimeBy(RETRY_FIRST)
+            runCurrent()
+            assertEquals(setOf(RootSignal.SU_BINARY), seen.last().root)
+            assertFalse(seen.last().unreadable)
+        }
+
+    private companion object {
+        /** Just past the first wait of the 1 s → 60 s backoff. */
+        const val RETRY_FIRST = 1_001L
+
+        /** When the doubles of the retry tests fail: after the stored sources were read. */
+        const val FAIL_AFTER = 10L
     }
 }

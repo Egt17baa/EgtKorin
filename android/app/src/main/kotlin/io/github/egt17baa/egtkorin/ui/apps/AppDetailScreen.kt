@@ -27,6 +27,7 @@ import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.buttonLabelColor
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -85,7 +86,9 @@ private fun VerdictCard(
                 Heading(stringResource(R.string.apps_verdict_known_malware))
                 Body(stringResource(R.string.apps_known_malware_match), GlassLevel.Medium)
                 row.files.filter { it.known }.forEach { file ->
-                    val line = stringResource(R.string.apps_detail_known_file, file.name, file.sha256.orEmpty())
+                    // The file name comes from the app's author: cleaned like the label (one line, 40 code points).
+                    val name = AlertPolicy.label(file.name, "apk")
+                    val line = stringResource(R.string.apps_detail_known_file, name, file.sha256.orEmpty())
                     Body(line, GlassLevel.Medium)
                 }
             }
@@ -212,7 +215,7 @@ private fun DetailButton(
     onClick: () -> Unit,
 ) {
     OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
-        val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+        val color = buttonLabelColor(LocalAuroraColors.current.onGlass(GlassLevel.Subtle), enabled)
         Text(label, color = color, style = MaterialTheme.typography.labelLarge)
     }
 }

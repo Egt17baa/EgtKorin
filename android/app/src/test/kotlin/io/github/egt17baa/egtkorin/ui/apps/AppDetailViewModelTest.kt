@@ -35,6 +35,7 @@ class AppDetailViewModelTest {
     private val log = RecordingLog()
     private var capabilities: () -> ActiveCapabilities = { ActiveCapabilities(emptySet(), emptySet(), emptySet()) }
     private var scanGate: CompletableDeferred<Unit>? = null
+    private var trustGate: CompletableDeferred<Unit>? = null
     private var scanFails = false
     private var trustFails = false
 
@@ -50,6 +51,7 @@ class AppDetailViewModelTest {
                 },
                 trackers = { mapOf("admob" to TrackerInfo("Google AdMob", "ads")) },
                 trustApp = { e ->
+                    trustGate?.await()
                     check(!trustFails) { "database" }
                     calls += "trust:${e.packageName}:${e.signingDigest}:${e.addedMs}"
                     trust.value = trust.value + e
@@ -417,6 +419,89 @@ class AppDetailViewModelTest {
                 vm.state.value.row
                     ?.verdict,
             )
+            vm.close()
+        }
+
+    @Test
+    fun show_for_the_package_shown_keeps_a_rescan_in_flight() =
+        runTest {
+            stored(scanRow(pkg, status = ScanStatus.FAILED, failure = ScanFailure.ENGINE_ERROR))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            val gate = CompletableDeferred<Unit>()
+            scanGate = gate
+            vm.rescan()
+            testScheduler.runCurrent()
+
+            vm.show(pkg)
+            testScheduler.runCurrent()
+            assertTrue(vm.state.value.rescanning)
+            assertFalse(vm.state.value.canRescan)
+            vm.rescan()
+            testScheduler.runCurrent()
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("one forced scan only", listOf("scan:$pkg:true"), calls.filter { it.startsWith("scan:") })
+            assertFalse("the flag clears", vm.state.value.rescanning)
+            vm.close()
+        }
+
+    @Test
+    fun `show_for_the_package_shown_keeps_a_rescan_in_flight - another package starts without it`() =
+        runTest {
+            stored(scanRow(pkg, status = ScanStatus.FAILED, failure = ScanFailure.ENGINE_ERROR))
+            stored(scanRow("com.example.b", status = ScanStatus.FAILED, failure = ScanFailure.ENGINE_ERROR))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            val gate = CompletableDeferred<Unit>()
+            scanGate = gate
+            vm.rescan()
+            testScheduler.runCurrent()
+
+            vm.show("com.example.b")
+            testScheduler.runCurrent()
+            assertFalse(vm.state.value.rescanning)
+            assertTrue(vm.state.value.canRescan)
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            vm.close()
+        }
+
+    @Test
+    fun show_for_the_package_shown_keeps_a_trust_write_in_flight_and_a_message() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            val gate = CompletableDeferred<Unit>()
+            trustGate = gate
+            vm.trust()
+            testScheduler.runCurrent()
+
+            vm.show(pkg)
+            testScheduler.runCurrent()
+            assertTrue(vm.state.value.busy)
+            assertFalse(vm.state.value.canTrust)
+            vm.trust()
+            testScheduler.runCurrent()
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals("one trust write only", 1, calls.count { it.startsWith("trust:") })
+            assertFalse(vm.state.value.busy)
+
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH, status = ScanStatus.PARTIAL))
+            scanFails = true
+            testScheduler.advanceUntilIdle()
+            vm.rescan()
+            testScheduler.advanceUntilIdle()
+            assertEquals(DetailMessage.RESCAN_FAILED, vm.state.value.message)
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            assertEquals("a message not yet dismissed stays", DetailMessage.RESCAN_FAILED, vm.state.value.message)
             vm.close()
         }
 }
