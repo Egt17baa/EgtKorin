@@ -8,6 +8,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 /**
  * On Android 17 the default network the app sees is its own VPN, whose link properties may not change when
@@ -64,7 +66,7 @@ class DefaultNetworkTrackerTest {
         val tracker = DefaultNetworkTracker()
         tracker.onDefault(tunnelStrict, getter = null, vpn = true, underlying = wifiDns)
 
-        val after = tracker.onPhysicalChange(underlying = cellDns)
+        val after = tracker.onPhysicalChange { cellDns }
 
         assertEquals(listOf("10.177.0.34:53"), after?.operatorDns)
         assertTrue(after?.privateDnsStrict == true)
@@ -76,13 +78,13 @@ class DefaultNetworkTrackerTest {
         val tracker = DefaultNetworkTracker()
         tracker.onDefault(wifiDns, getter = null, vpn = false, underlying = null)
 
-        assertNull(tracker.onPhysicalChange(underlying = cellDns))
+        assertNull(tracker.onPhysicalChange { cellDns })
         assertEquals(listOf("192.168.1.1:53"), tracker.value.operatorDns)
     }
 
     @Test
     fun `nothing reported yet - physical changes are ignored`() {
-        assertNull(DefaultNetworkTracker().onPhysicalChange(underlying = cellDns))
+        assertNull(DefaultNetworkTracker().onPhysicalChange { cellDns })
     }
 
     @Test
@@ -90,9 +92,75 @@ class DefaultNetworkTrackerTest {
         val tracker = DefaultNetworkTracker()
         tracker.onDefault(tunnel, getter = null, vpn = true, underlying = wifiDns)
 
-        tracker.onPhysicalChange(underlying = null)
+        tracker.onPhysicalChange { null }
 
         assertEquals(listOf("192.168.1.1:53"), tracker.value.operatorDns)
+    }
+
+    // Follow-up 3 re-review, Minors A, C and D.
+
+    @Test
+    fun `tracker_publishes_in_computed_order - what is published is what the tracker computed last (A)`() {
+        val tracker = DefaultNetworkTracker()
+        val first = tracker.onDefault(tunnel, getter = null, vpn = true, underlying = wifiDns)
+        assertEquals(first, tracker.network.value)
+        val walking = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val physical =
+            thread {
+                tracker.onPhysicalChange {
+                    walking.countDown()
+                    release.await()
+                    cellDns
+                }
+            }
+        walking.await() // the walk runs under the tracker's lock
+        var reported: DefaultNetwork? = null
+        val default = thread { reported = tracker.onDefault(wifiDns, getter = null, vpn = false, underlying = null) }
+        release.countDown()
+        physical.join()
+        default.join()
+
+        assertEquals("the report, computed after the walk", wifiDns, reported)
+        assertEquals(reported, tracker.network.value)
+        assertEquals(tracker.value, tracker.network.value)
+    }
+
+    @Test
+    fun `shared_transport_beats_validated - an unvalidated network on the VPN's transport wins over a validated one`() {
+        val portal = wifi(dns = network("192.168.50.1"), validated = false)
+
+        assertEquals(portal.dns, underlyingAmong(setOf(TRANSPORT_WIFI), listOf(cell(), portal)))
+        assertEquals(portal.dns, underlyingAmong(setOf(TRANSPORT_WIFI), listOf(portal, cell())))
+    }
+
+    @Test
+    fun `tracker_with_empty_previous_value - our VPN with no network on its transport still gets DNS (Minor 1)`() {
+        val tracker = DefaultNetworkTracker()
+        assertEquals(DefaultNetwork(), tracker.value)
+
+        val underlying = underlyingAmong(setOf(TRANSPORT_WIFI), listOf(cell()))
+        tracker.onDefault(tunnel, getter = null, vpn = true, underlying = underlying)
+
+        assertEquals(listOf("10.177.0.34:53"), tracker.value.operatorDns)
+        assertEquals(tracker.value, tracker.network.value)
+    }
+
+    @Test
+    fun `physical_event_skips_walk_when_default_is_physical - the supplier is not called (C)`() {
+        var walks = 0
+        val nothingReported = DefaultNetworkTracker()
+        assertNull(nothingReported.onPhysicalChange { cellDns.also { walks++ } })
+        assertEquals("nothing reported yet", 0, walks)
+
+        val tracker = DefaultNetworkTracker()
+        tracker.onDefault(wifiDns, getter = null, vpn = false, underlying = null)
+        assertNull(tracker.onPhysicalChange { cellDns.also { walks++ } })
+        assertEquals("the default network is physical", 0, walks)
+
+        tracker.onDefault(tunnel, getter = null, vpn = true, underlying = wifiDns)
+        tracker.onPhysicalChange { cellDns.also { walks++ } }
+        assertEquals("the default network is our VPN", 1, walks)
     }
 
     private fun network(

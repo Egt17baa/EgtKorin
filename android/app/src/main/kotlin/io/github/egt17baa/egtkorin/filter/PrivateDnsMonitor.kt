@@ -8,9 +8,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.util.Log
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.net.InetAddress
 
 /** What the filter needs from the default (physical) network. */
@@ -87,14 +85,13 @@ data class DefaultNetwork(
  * should be the physical network (Wi-Fi or mobile); on Android 17 it is our VPN itself, whose link
  * properties may not change when the network underneath does, so the physical networks are watched too.
  * Their DNS servers feed «Operador» and the default network's private DNS state the bypass warning; every
- * change is published in [network].
+ * change is published in [network], which is [tracker]'s own: only the tracker sets it (follow-up 3, Minor A).
  */
 class PrivateDnsMonitor(
     private val connectivity: ConnectivityManager?,
+    private val tracker: DefaultNetworkTracker = DefaultNetworkTracker(),
 ) {
-    private val tracker = DefaultNetworkTracker()
-    private val mutable = MutableStateFlow(DefaultNetwork())
-    val network: StateFlow<DefaultNetwork> = mutable.asStateFlow()
+    val network: StateFlow<DefaultNetwork> = tracker.network
 
     @Volatile
     private var lastDefault: Network? = null
@@ -146,11 +143,15 @@ class PrivateDnsMonitor(
             }
         }
 
-    /** Starts listening; a failure leaves the defaults (no operator DNS, no bypass) and is logged. */
+    /**
+     * Starts listening, in three steps, each contained on its own so that one failing does not skip the next
+     * (follow-up 3, Minor B): the default network callback, the physical networks callback, the initial read.
+     * A failure is logged; with all three failed the defaults stay (no operator DNS, no bypass).
+     */
     fun start() {
+        val cm = connectivity ?: return
+        contained { cm.registerDefaultNetworkCallback(callback) }
         contained {
-            val cm = connectivity ?: return
-            cm.registerDefaultNetworkCallback(callback)
             val physical =
                 NetworkRequest
                     .Builder()
@@ -158,8 +159,10 @@ class PrivateDnsMonitor(
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .build()
             cm.registerNetworkCallback(physical, physicalCallback)
+        }
+        contained {
             // The same handling as a callback: the default network may already be our VPN (a quick restart).
-            val network = cm.activeNetwork ?: return
+            val network = cm.activeNetwork ?: return@contained
             cm.getLinkProperties(network)?.let { onDefault(network, read(it)) }
         }
     }
@@ -181,7 +184,6 @@ class PrivateDnsMonitor(
         val getter = if (wantGetter) cm.getLinkProperties(network)?.let(::read) else null
         val underlying = if (vpn == true) underlyingOf(cm, caps) else null
         val chosen = tracker.onDefault(reported, getter, vpn, underlying)
-        mutable.value = chosen
         // Kept in the log: which network Android reported and where the operator's DNS came from (I5).
         if (vpn != false || chosen.operatorDns != reported.operatorDns) {
             Log.i(
@@ -193,12 +195,14 @@ class PrivateDnsMonitor(
         }
     }
 
+    /** The walk of every network ([underlyingOf]) runs only while the default network is our VPN (Minor C). */
     private fun onPhysicalChange() {
         val cm = connectivity ?: return
-        val vpnCaps = lastDefault?.let(cm::getNetworkCapabilities)
-        val before = mutable.value
-        val chosen = tracker.onPhysicalChange(underlyingOf(cm, vpnCaps)) ?: return
-        mutable.value = chosen
+        val before = tracker.value
+        val chosen =
+            tracker.onPhysicalChange {
+                underlyingOf(cm, lastDefault?.let(cm::getNetworkCapabilities))
+            } ?: return
         if (chosen != before) Log.i(TAG, "physical network under our VPN: using ${chosen.operatorDns}")
     }
 

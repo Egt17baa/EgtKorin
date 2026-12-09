@@ -479,7 +479,8 @@ GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x qu
   generación activa, recarga en caliente) y la red por defecto. Resolvedores (valores fijos, exactamente estos):
   Quad9 (`9.9.9.9`, `149.112.112.112`, `[2620:fe::fe]`), Cloudflare (`1.1.1.1`, `1.0.0.1`,
   `[2606:4700:4700::1111]`) u «Operador»: los 4 primeros DNS de la red por defecto (sin direcciones del túnel,
-  de bucle local ni de enlace local), actualizados en cada cambio de red. `PrivateDnsMonitor` toma dos decisiones
+  de bucle local ni de enlace local), actualizados en cada cambio de red (con nuestra VPN como red por defecto,
+  gracias al segundo aviso que se describe abajo). `PrivateDnsMonitor` toma dos decisiones
   separadas (visto en CI en Android 17: el aviso de red predeterminada de la app informa de **su propia VPN**,
   aunque la app está excluida de ella, con los DNS del túnel y el estado global del DNS privado): si el DNS
   privado es estricto se lee siempre de la red informada, VPN incluida; los DNS del operador salen de una red
@@ -490,13 +491,20 @@ GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x qu
   haya o, si no, los anteriores. Como los avisos de nuestra VPN pueden no cambiar cuando cambia la red de debajo
   (de Wi-Fi a datos, otro DNS), un segundo aviso sigue las redes no VPN con internet (disponible, cambio de
   propiedades o capacidades, pérdida) y, mientras la red por defecto informada sea nuestra VPN, vuelve a elegir
-  así los DNS del operador; el DNS privado estricto sigue siendo el del último aviso de la red por defecto. Ambos
-  avisos se dan de baja en `stop()`. La lectura inicial (`start()`) sigue el mismo camino. Antes, la VPN informada dejaba «Operador» en el sustituto Quad9 (revisión final I5); mientras la red no tiene ninguno (por
-  ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, en silencio (la interfaz de la tarea 10 debe
-  mostrarlo). Perder la red por defecto conserva los valores anteriores: sin red no sale ninguna consulta, y la
-  red siguiente los sustituye con una sola recarga. El paso directo de reserva (`Fallback`) y el puente de
-  espera también siguen los resolvedores: si cambian (por ejemplo, de Wi-Fi a datos con «Operador»), se
-  reinician con los nuevos (revisión final M4). Los ajustes que lee el servicio salen de
+  así los DNS del operador; un cambio de capacidades de la propia red por defecto (los transportes de nuestra
+  VPN siguen a la red sobre la que va) dispara la misma elección. Solo entonces se recorren todas las redes:
+  con una red por defecto física, o sin ningún aviso aún, esos avisos no cuestan nada. El DNS privado estricto
+  sigue siendo el del último aviso de la red por defecto. Ambos avisos se dan de baja en `stop()`. La lectura
+  inicial (`start()`) sigue el mismo camino; `start()` da tres pasos, cada uno contenido por separado (registrar
+  el aviso de la red por defecto, el de las redes físicas y la lectura inicial), así que el fallo de uno no se
+  salta los demás. `DefaultNetworkTracker` es el único dueño del valor publicado: lo fija dentro de sus métodos
+  sincronizados, en el orden en que lo calcula, aunque la lectura inicial y los avisos lleguen por hilos
+  distintos. Antes, la VPN informada dejaba «Operador» en el sustituto Quad9 (revisión final I5); mientras la
+  red no tiene ninguno (por ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, en silencio (la interfaz
+  de la tarea 10 debe mostrarlo). Perder la red por defecto conserva los valores anteriores: sin red no sale
+  ninguna consulta, y la red siguiente los sustituye con una sola recarga. El paso directo de reserva
+  (`Fallback`) y el puente de espera también siguen los resolvedores: si cambian (por ejemplo, de Wi-Fi a datos
+  con «Operador»), se reinician con los nuevos (revisión final M4). Los ajustes que lee el servicio salen de
   `SettingsRepository.stored`: un error pasajero de lectura de DataStore se reintenta sin emitir los valores por
   defecto, así que no apaga un filtro encendido (M5; la interfaz sigue usando `settings`, que sí los emite).
 - **Pausa**: `paused: true` sin cerrar el túnel; alarma inexacta (`setAndAllowWhileIdle`, sin permiso de alarmas

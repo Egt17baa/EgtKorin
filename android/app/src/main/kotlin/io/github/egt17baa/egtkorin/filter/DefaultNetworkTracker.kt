@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /** A network the app can see, as far as choosing the one under our VPN goes. */
 data class NetworkCandidate(
     /** Its physical transports (`NetworkCapabilities.TRANSPORT_*`). */
@@ -34,11 +38,18 @@ fun underlyingAmong(
  * [onDefault]; while that default is our VPN, changes of the physical networks underneath go through
  * [onPhysicalChange] and move only the operator's DNS, through the same [DefaultNetwork.next] path, keeping
  * the strictness the last report gave (re-review of 02762e3, Important #1).
+ *
+ * The tracker is the only owner of the published value: [network] is set inside the synchronized methods, so
+ * it always follows the order in which they computed it, whatever thread called them (follow-up 3, Minor A).
  */
 class DefaultNetworkTracker {
-    @Volatile
-    var value = DefaultNetwork()
-        private set
+    private val published = MutableStateFlow(DefaultNetwork())
+
+    /** Every value computed by [onDefault] and [onPhysicalChange], in the order they were computed. */
+    val network: StateFlow<DefaultNetwork> = published.asStateFlow()
+
+    /** The last value computed (the current value of [network]). */
+    val value: DefaultNetwork get() = published.value
 
     private var reported: DefaultNetwork? = null
     private var vpn: Boolean? = false
@@ -52,15 +63,20 @@ class DefaultNetworkTracker {
     ): DefaultNetwork {
         this.reported = reported
         this.vpn = vpn
-        value = DefaultNetwork.next(value, reported, getter, vpn, underlying)
-        return value
+        published.value = DefaultNetwork.next(published.value, reported, getter, vpn, underlying)
+        return published.value
     }
 
-    /** Null, changing nothing, unless the last reported default network is our VPN. */
+    /**
+     * Null, changing nothing, unless the last reported default network is our VPN. Only then is [underlying]
+     * called (it walks every network, follow-up 3, Minor C), under this tracker's lock: it must not call the
+     * tracker. Callbacks are already serial on the connectivity thread.
+     */
     @Synchronized
-    fun onPhysicalChange(underlying: DefaultNetwork?): DefaultNetwork? {
+    fun onPhysicalChange(underlying: () -> DefaultNetwork?): DefaultNetwork? {
         val last = reported?.takeIf { vpn == true } ?: return null
-        value = DefaultNetwork.next(value, last, getter = null, vpn = true, underlying = underlying)
-        return value
+        val dns = underlying()
+        published.value = DefaultNetwork.next(published.value, last, getter = null, vpn = true, underlying = dns)
+        return published.value
     }
 }
