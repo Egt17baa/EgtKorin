@@ -17,7 +17,8 @@
 //!
 //! EDNS0 fallback: a FORMERR or NOTIMP reply to a query that had an OPT record added by the
 //! filter is not passed on; the query is sent once more without the OPT, on the same socket
-//! with the same upstream ID, and its entry is kept as it is (same deadline). A query is kept
+//! with the same upstream ID, and its entry is kept as it is (same deadline); the resolver's OPT
+//! is still removed from every reply to it, since the client sent none. A query is kept
 //! for these resends only while it is at most [`RETRY_PAYLOAD_MAX`] bytes, so the memory held is
 //! bounded by the table size times that; a query is sent at most three times.
 //!
@@ -106,9 +107,14 @@ impl Slot {
 /// What may still be sent again for one pending query.
 #[derive(Debug, Default)]
 struct Attempt {
-    /// An OPT record was added to the query: remove the resolver's from the reply, and resend
-    /// without it if the resolver rejects it (FORMERR or NOTIMP).
-    strip_opt: bool,
+    /// The filter added an OPT record to this query, so the client sent none: the resolver's
+    /// OPT is removed from (and checked in) every reply to it, whichever send the reply
+    /// answers. Set once when the query is first sent and never cleared.
+    opt_added: bool,
+    /// One resend without the OPT is still allowed if the resolver rejects it (FORMERR or
+    /// NOTIMP). Starts equal to `opt_added`, is cleared by that resend and is kept as it is
+    /// across a failover; nothing sets it again.
+    edns_retry: bool,
     /// The upstream query as last sent, kept for the resends still possible.
     payload: Option<Vec<u8>>,
     /// The query may still be sent once to the next resolver when its window passes.
@@ -359,13 +365,13 @@ impl Forwarder {
             out.extend(servfail_ctx(&ctx));
             return;
         };
-        let (payload, strip_opt) = upstream_query(q, id);
+        let (payload, opt_added) = upstream_query(q, id);
         for k in self.resolver_order(now) {
             let Some(slot) = self.current(k, now, out) else {
                 continue;
             };
             if self.send_on(slot, &payload, now, out) {
-                let attempt = self.first_attempt(payload, strip_opt);
+                let attempt = self.first_attempt(payload, opt_added);
                 self.register(id, ctx, slot, attempt, now);
                 return;
             }
@@ -394,11 +400,13 @@ impl Forwarder {
     /// The resends a query just sent may still get: the EDNS0 fallback if the filter added the
     /// OPT, a failover if there is another resolver; the payload is kept only if one of them is
     /// possible and it is small enough.
-    fn first_attempt(&self, payload: Vec<u8>, strip_opt: bool) -> Attempt {
+    fn first_attempt(&self, payload: Vec<u8>, opt_added: bool) -> Attempt {
         let alternative = self.has_alternative();
-        let keep = (alternative || strip_opt) && payload.len() <= RETRY_PAYLOAD_MAX;
+        let edns_retry = opt_added;
+        let keep = (alternative || edns_retry) && payload.len() <= RETRY_PAYLOAD_MAX;
         Attempt {
-            strip_opt,
+            opt_added,
+            edns_retry,
             payload: keep.then_some(payload),
             failover: alternative && keep,
         }
@@ -421,7 +429,8 @@ impl Forwarder {
 
     /// Resends `p` to the next resolver after its attempt window passed, as a new entry with
     /// a new window. The resolver that missed the window is counted (and demoted when due).
-    /// The payload is kept after this only for the EDNS0 fallback.
+    /// `opt_added` and `edns_retry` carry over unchanged (so the resolver's OPT is still stripped
+    /// from the reply); the payload is kept after this only if the EDNS0 resend is still allowed.
     fn retry(&mut self, id: u16, p: Pending, now: Instant, out: &mut Vec<Vec<u8>>) {
         let failed_addr = self.slots.get(p.slot).map(|s| s.addr);
         self.miss(p.slot, now);
@@ -429,7 +438,8 @@ impl Forwarder {
             ctx,
             attempt:
                 Attempt {
-                    strip_opt,
+                    opt_added,
+                    edns_retry,
                     payload,
                     failover,
                 },
@@ -448,8 +458,9 @@ impl Forwarder {
             }
             if self.send_on(slot, &payload, now, out) {
                 let attempt = Attempt {
-                    strip_opt,
-                    payload: strip_opt.then_some(payload),
+                    opt_added,
+                    edns_retry,
+                    payload: edns_retry.then_some(payload),
                     failover: false,
                 };
                 self.register(id, ctx, slot, attempt, now);
@@ -671,21 +682,23 @@ impl Forwarder {
             return;
         }
         if let Some(p) = self.take(id) {
-            out.extend(upstream_answer(&p.ctx, reply, p.attempt.strip_opt));
+            out.extend(upstream_answer(&p.ctx, reply, p.attempt.opt_added));
         }
     }
 
     /// The EDNS0 fallback, after a FORMERR or NOTIMP to entry `id` on `slot`: if the filter
     /// added the OPT and kept the query, sends it once more without the OPT, on the same socket
     /// with the same upstream ID, and updates the entry in place (same `seq`, deadline and slot,
-    /// so the client never waits longer than the timeout; `strip_opt` cleared, so it cannot
-    /// happen twice). `false` (pass the reply on) if any of that is not possible, including a
-    /// failed send, which does not fail the socket here.
+    /// so the client never waits longer than the timeout; `edns_retry` cleared, so it cannot
+    /// happen twice; `opt_added` kept, so the reply to the resend, or a late reply to the first
+    /// send, is still stripped of the resolver's OPT and checked). `false` (pass the reply on,
+    /// stripped likewise) if any of that is not possible, including a failed send, which does
+    /// not fail the socket here.
     fn resend_without_opt(&mut self, id: u16, slot: usize) -> bool {
         let Some(p) = self.pending.get_mut(&id) else {
             return false;
         };
-        if !p.attempt.strip_opt {
+        if !p.attempt.edns_retry {
             return false;
         }
         let Some(bare) = p.attempt.payload.as_deref().and_then(without_opt) else {
@@ -701,7 +714,7 @@ impl Forwarder {
             return false;
         }
         s.sent = s.sent.saturating_add(1);
-        p.attempt.strip_opt = false;
+        p.attempt.edns_retry = false;
         // Kept only for a failover still to come, which then sends it without the OPT too.
         p.attempt.payload = p.attempt.failover.then_some(bare);
         true
@@ -1136,6 +1149,7 @@ mod tests {
         }
         assert_eq!(f.pending_len(), 16);
         assert!(f.slots.len() <= MAX_RETIRED_SLOTS + 2 * MAX_UPSTREAMS);
+        f.assert_invariants();
     }
 
     #[test]
@@ -1171,6 +1185,7 @@ mod tests {
         assert!(f.pending.contains_key(&100), "b stays and is never failed");
         assert!(f.slots[b_slot].active && f.slots[b_slot].sock.is_some());
         assert_eq!(f.active[0], b_slot);
+        f.assert_invariants();
     }
 
     #[test]
@@ -1195,6 +1210,7 @@ mod tests {
             );
         }
         assert_eq!(out.len(), 4);
+        f.assert_invariants();
     }
 
     // --- One retry without OPT (audit M5) -----------------------------------------------------
@@ -1264,7 +1280,7 @@ mod tests {
             (seq, deadline, slot),
             "in place"
         );
-        assert!(!p.attempt.strip_opt);
+        assert!(p.attempt.opt_added && !p.attempt.edns_retry);
         assert_eq!(p.attempt.payload, None, "one resolver: nothing kept");
         assert_eq!(f.slots[slot].inflight, 1);
         assert_eq!(f.slots[slot].sent, sent_before + 1);
@@ -1274,6 +1290,7 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0][28 + 3] & 0x0f, 1, "FORMERR to the client");
         assert_eq!(f.pending_len(), 0);
+        f.assert_invariants();
     }
 
     #[test]
@@ -1295,6 +1312,7 @@ mod tests {
         assert_eq!(out[0][28 + 3] & 0x0f, 1);
         assert_eq!(f.pending_len(), 0);
         assert!(f.slots[slot].sock.is_some(), "the slot is not failed");
+        f.assert_invariants();
     }
 
     #[test]
@@ -1317,13 +1335,14 @@ mod tests {
         assert!(out.is_empty());
         assert_eq!(recv(&lb), bare);
         let p = &f.pending[&up];
-        assert!(!p.attempt.strip_opt && !p.attempt.failover);
+        assert!(p.attempt.opt_added && !p.attempt.edns_retry && !p.attempt.failover);
         assert_eq!(p.attempt.payload, None);
         // And it ends there: SERVFAIL at the next deadline.
         let deadline = p.deadline;
         f.expire(deadline, &mut out);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0][28 + 3] & 0x0f, 2);
+        f.assert_invariants();
     }
 
     #[test]
@@ -1341,7 +1360,7 @@ mod tests {
         let to_b = recv(&lb);
         assert_eq!(to_b, first, "failover with the OPT");
         let p = &f.pending[&up];
-        assert!(p.attempt.strip_opt && !p.attempt.failover);
+        assert!(p.attempt.opt_added && p.attempt.edns_retry && !p.attempt.failover);
         assert_eq!(
             p.attempt.payload.as_deref(),
             Some(&first[..]),
@@ -1359,5 +1378,106 @@ mod tests {
         f.on_reply(slot, &answer, &mut out);
         assert_eq!(out.len(), 1);
         assert_eq!((client_id(&out[0]), out[0][28 + 3] & 0x0f), (10, 0));
+        f.assert_invariants();
+    }
+
+    /// The filter's OPT record (payload 1232, DO=0, no options), as a resolver echoes it.
+    const ECHOED_OPT: [u8; 11] = [0, 0, 41, 0x04, 0xD0, 0, 0, 0, 0, 0, 0];
+
+    /// A NOERROR answer to `query` (question echoed, no answer records) carrying `opts` copies
+    /// of the filter's OPT in the additional section.
+    fn answer_with_opt(query: &[u8], opts: u16) -> Vec<u8> {
+        let mut r = query[..12].to_vec();
+        r[2] |= 0x80;
+        r[3] = 0x80;
+        r[4..12].copy_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0]);
+        r[10..12].copy_from_slice(&opts.to_be_bytes());
+        r.extend_from_slice(b"\x01a\x07example\x00\x00\x01\x00\x01");
+        for _ in 0..opts {
+            r.extend_from_slice(&ECHOED_OPT);
+        }
+        r
+    }
+
+    /// The DNS part of a reply packet for the tun (IPv4, 20 + 8 bytes of headers).
+    fn dns_of(packet: &[u8]) -> &[u8] {
+        &packet[28..]
+    }
+
+    #[test]
+    fn late_answer_with_opt_after_the_edns_retry_is_stripped() {
+        let (l, addr) = listener();
+        let mut f = Forwarder::new(&[addr], &tuning(8)).unwrap();
+        let now = Instant::now();
+        let mut out = Vec::new();
+        let up = forward(&mut f, 11, now, &mut out);
+        let first = recv(&l);
+        let slot = f.pending[&up].slot;
+        f.on_reply(slot, &formerr(&first), &mut out);
+        let _bare = recv(&l);
+        assert!(out.is_empty());
+        // The late answer to the first, OPT-carrying send arrives after the resend.
+        let late = answer_with_opt(&first, 1);
+        f.on_reply(slot, &late, &mut out);
+        assert_eq!(out.len(), 1, "one reply for the client");
+        let dns = dns_of(&out[0]);
+        assert_eq!(client_id(&out[0]), 11);
+        assert_eq!(dns[3] & 0x0f, 0, "NOERROR");
+        assert_eq!(&dns[10..12], &[0, 0], "ARCOUNT 0");
+        assert_eq!(dns.len(), late.len() - ECHOED_OPT.len(), "no OPT bytes");
+        assert!(!dns.ends_with(&ECHOED_OPT));
+        assert_eq!(f.pending_len(), 0, "nothing pending");
+        f.assert_invariants();
+    }
+
+    #[test]
+    fn failover_after_edns_retry_still_strips_the_opt() {
+        let (la, a) = listener();
+        let (lb, b) = listener();
+        let mut f = Forwarder::new(&[a, b], &tuning(8)).unwrap();
+        let now = Instant::now();
+        let mut out = Vec::new();
+        let up = forward(&mut f, 12, now, &mut out);
+        let first = recv(&la);
+        let slot = f.pending[&up].slot;
+        f.on_reply(slot, &formerr(&first), &mut out);
+        let bare = recv(&la);
+        let deadline = f.pending[&up].deadline;
+        f.expire(deadline, &mut out);
+        assert!(out.is_empty());
+        assert_eq!(recv(&lb), bare, "failover without the OPT");
+        let p = &f.pending[&up];
+        assert!(p.attempt.opt_added && !p.attempt.edns_retry && !p.attempt.failover);
+        let b_slot = p.slot;
+        // `b` answers with an OPT anyway: the client, which sent none, gets none.
+        let answer = answer_with_opt(&bare, 1);
+        f.on_reply(b_slot, &answer, &mut out);
+        assert_eq!(out.len(), 1);
+        let dns = dns_of(&out[0]);
+        assert_eq!((client_id(&out[0]), dns[3] & 0x0f), (12, 0));
+        assert_eq!(&dns[10..12], &[0, 0], "ARCOUNT 0");
+        assert_eq!(dns.len(), answer.len() - ECHOED_OPT.len(), "no OPT bytes");
+        f.assert_invariants();
+    }
+
+    #[test]
+    fn malformed_opt_after_the_edns_retry_is_servfail() {
+        let (l, addr) = listener();
+        let mut f = Forwarder::new(&[addr], &tuning(8)).unwrap();
+        let now = Instant::now();
+        let mut out = Vec::new();
+        let up = forward(&mut f, 13, now, &mut out);
+        let first = recv(&l);
+        let slot = f.pending[&up].slot;
+        f.on_reply(slot, &formerr(&first), &mut out);
+        let bare = recv(&l);
+        // Two OPT records: rejected by `edns::strip_opt`, as on the first send.
+        f.on_reply(slot, &answer_with_opt(&bare, 2), &mut out);
+        assert_eq!(out.len(), 1);
+        let dns = dns_of(&out[0]);
+        assert_eq!((client_id(&out[0]), dns[3] & 0x0f), (13, 2), "SERVFAIL");
+        assert_eq!(&dns[6..8], &[0, 0], "nothing of the bad reply leaks");
+        assert_eq!(f.pending_len(), 0);
+        f.assert_invariants();
     }
 }

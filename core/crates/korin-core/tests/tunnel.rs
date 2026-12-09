@@ -1059,9 +1059,15 @@ fn formerr_twice_reaches_the_client_once() {
     peer.send(&ipv4_dns(&client_dns, CLIENT_PORT)).unwrap();
     let r = recv_reply(&peer, PROMPT);
     assert_eq!((r.id(), r.rcode()), (0x0a0a, 1));
-    // The second reply answers a query without the filter's OPT: it is passed as is (its OPT
-    // too), not stripped.
-    assert_eq!(r.dns, formerr_always_with_opt(&client_dns));
+    // The client sent no OPT, so it never gets one: the resolver's OPT is stripped from the
+    // reply to the resend too (RFC 6891 §7). What is left is the FORMERR with the question
+    // echoed and ARCOUNT 0, 11 bytes shorter than what the resolver sent.
+    let sent = formerr_always_with_opt(&client_dns);
+    let mut want = sent[..sent.len() - FILTER_OPT.len()].to_vec();
+    want[11] = 0;
+    assert_eq!(r.dns, want);
+    assert_eq!(r.dns.len(), sent.len() - 11);
+    assert_eq!(question(&r.dns), question(&client_dns), "question echoed");
     assert!(
         recv(&peer, Duration::from_millis(300)).is_none(),
         "one reply"

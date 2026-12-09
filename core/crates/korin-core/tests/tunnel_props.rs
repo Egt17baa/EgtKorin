@@ -117,3 +117,35 @@ proptest! {
         forwarder_ops(&ops);
     }
 }
+
+/// `forwarder_ops` input that crosses the retired-socket cap (16) on every run: 24-entry table,
+/// then 20 rounds of "forward one query, move the only resolver to the other listener". Each
+/// move retires the socket that has that round's query in flight, so the 17th move fails the
+/// oldest retired socket inside the driver, which then checks its invariants (at most 16 retired
+/// sockets) and conservation.
+///
+/// Op encoding (see `forwarder_ops`): the first byte picks the table size (bit 0 set: 24).
+/// `forward` is an op byte in 0..=5 followed by `flags` (low 3 bits: name length - 1; bits 6-7:
+/// no OPT when 0), the client ID (2 bytes) and one letter byte per name character.
+/// `set_upstreams` is op byte 10, then `n` (`n & 3` + 1 addresses), then one byte per address:
+/// an index into [listener 0, listener 1, listener 2, closed port], taken modulo 4. The driver
+/// starts on listener 0. No `expire` and no `fail_slot`, and never the closed port, so every
+/// send succeeds and nothing times out.
+fn cap_crossing_ops() -> Vec<u8> {
+    const FORWARD: u8 = 0;
+    const SET_UPSTREAMS: u8 = 10;
+    let mut ops = vec![0x01];
+    for round in 0..20u8 {
+        // Query `<letter>.example`, no OPT, client ID = round.
+        ops.extend_from_slice(&[FORWARD, 0x00, 0, round, round]);
+        // One resolver: listener 1 on even rounds, listener 0 on odd ones.
+        let listener = if round % 2 == 0 { 1 } else { 0 };
+        ops.extend_from_slice(&[SET_UPSTREAMS, 0, listener]);
+    }
+    ops
+}
+
+#[test]
+fn forwarder_ops_fixed_input_reaches_the_retired_cap() {
+    forwarder_ops(&cap_crossing_ops());
+}

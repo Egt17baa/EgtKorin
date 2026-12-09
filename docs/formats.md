@@ -676,10 +676,16 @@ crear en la siguiente consulta.
 antes de reenviarla. Si el resolvedor contesta FORMERR o NOTIMP (basta la cabecera, porque los
 servidores antiguos responden FORMERR sin sección de pregunta), la consulta se reenvía una sola
 vez sin el OPT, por el mismo socket y con el mismo identificador, sin ampliar el tiempo de espera
-del cliente; la respuesta a ese reenvío (incluido un segundo FORMERR) es la que recibe el
-cliente. Si el OPT era del propio cliente, el FORMERR o NOTIMP se le pasa tal cual. Si el
-reenvío no se puede enviar, el cliente recibe la respuesta original por el camino normal. Con
-dos o más resolvedores, el reintento en el siguiente resolvedor (si llega) ya va sin el OPT.
+del cliente, y el cliente recibe la respuesta a ese reenvío. Un cliente que no envió OPT nunca
+recibe uno: el OPT del resolvedor se quita (y se comprueba; uno mal formado da SERVFAIL) de
+cualquier respuesta a esa consulta, también si llega tarde la respuesta al primer envío o si
+contesta el siguiente resolvedor. Un segundo FORMERR o NOTIMP solo llega como tal al cliente si
+repite la pregunta; uno de solo cabecera (como los de los servidores antiguos) le llega como
+SERVFAIL. Lo mismo vale si el reenvío no se puede enviar: la respuesta original sigue el camino
+normal, así que una de solo cabecera se convierte en SERVFAIL. Si el OPT era del propio cliente,
+no se reenvía nada y el FORMERR o NOTIMP se le pasa sin tocar (con la misma regla de la
+pregunta). Con dos o más resolvedores, el reintento en el siguiente resolvedor (si llega) ya va
+sin el OPT cuando el reenvío ya se hizo.
 
 **Motores sustituidos.** El hilo del filtro nunca libera un motor sustituido (puede ocupar hasta
 128 MiB de listas) ni la configuración que lo acompaña: los guarda y los libera, siempre fuera del

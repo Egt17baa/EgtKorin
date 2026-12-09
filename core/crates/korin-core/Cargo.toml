@@ -27,9 +27,11 @@ zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate
 rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "fs"] }
 
 [features]
-# Test-only knobs of the DNS filter loop (`tunnel::Tuning`, `spawn_*_tuned`): shorter timeouts and
-# upstream resolvers on any port. Never enabled outside this crate's own tests (see the self
-# dev-dependency below), so production builds only get port 53 and the 3 s timeout.
+# Test-only items of the DNS filter loop: `tunnel::Tuning` and `spawn_*_tuned` (shorter timeouts,
+# upstream resolvers on any port) and the `tunnel::forwarder_ops` driver. Enabled only by this
+# crate's own tests (the self dev-dependency below) and by `core/fuzz`, a separate workspace.
+# `korin-jni` and `korin-cli` never enable it, so production builds only get port 53 and the 3 s
+# timeout.
 test-tuning = []
 
 [dev-dependencies]
