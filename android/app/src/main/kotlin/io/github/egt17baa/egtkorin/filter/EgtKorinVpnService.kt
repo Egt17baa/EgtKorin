@@ -95,7 +95,7 @@ class EgtKorinVpnService :
         // The system's "on" is written when its request arrives, in order with the user's own requests, so
         // an off the user asks for afterwards always wins (final review I1).
         val enable = if (fromSystem) contained("enable") { graph.filter.launch { it.enableBySystem() } } else null
-        when (starts.onStart(fromSystem)) {
+        when (starts.onStart(fromSystem, startId)) {
             ServiceStarts.Start.RUN -> {
                 runner.claim() // from now on an older instance's late teardown cannot overwrite the status
                 scope.launch { run(enable) }
@@ -109,9 +109,10 @@ class EgtKorinVpnService :
 
             ServiceStarts.Start.STOP_AFTER_TEARDOWN -> {
                 // A started service is never destroyed: stop again, so onDestroy runs once the VPN binding
-                // ends and the teardown relaunches the service if the filter is still wanted.
+                // ends and the teardown relaunches the service if the filter is still wanted. With this start's
+                // id: a newer start Android already accepted keeps the service until it got its startForeground.
                 end.startArrived(fromSystem, enable)
-                stopSelf()
+                stopSelf(startId)
             }
         }
         return Service.START_STICKY
@@ -329,12 +330,14 @@ class EgtKorinVpnService :
 
     /**
      * Stops the service (idempotent). Android destroys it once the tunnel is closed (by the runner) and the
-     * VPN binding has ended; [onDestroy] then runs the teardown.
+     * VPN binding has ended; [onDestroy] then runs the teardown. The stop names the last start this instance
+     * saw ([ServiceStarts]): a start Android accepted but has not delivered yet must reach [onStartCommand]
+     * and its `startForeground` before the service may go, or Android crashes the app.
      */
     override fun shutdown() {
-        if (!starts.shutdown()) return
+        val startId = starts.shutdown() ?: return
         contained("stop foreground") { stopForeground(Service.STOP_FOREGROUND_REMOVE) }
-        stopSelf()
+        stopSelf(startId)
     }
 
     @Suppress("TooGenericExceptionCaught") // nothing in a callback may take the service down

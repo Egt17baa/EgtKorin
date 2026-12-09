@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.filter
 
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What one service instance does with each start request (`onStartCommand`), and its one-way switch to
@@ -11,6 +12,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ([Start.STOP_AFTER_TEARDOWN]): `onDestroy` then runs, and [FilterTeardown.destroyed] relaunches the
  * service if the filter is still wanted. The user's intent lives in the settings (written before every
  * start and every stop), so whatever the interleaving the last request wins: on ends Active, off ends Off.
+ *
+ * Every stop names the last start id this instance has seen (`stopSelf(startId)`), never a plain
+ * `stopSelf()`: Android numbers a start when it accepts it and runs `onStartCommand` (and so
+ * `startForeground`) later, on the main thread. A plain stop in that window brings the service down while
+ * that `startForegroundService()` still waits for its `startForeground()`, and Android then crashes the
+ * app (CI run 48200580076). With the id, Android refuses the stop; the start arrives, posts the
+ * notification and stops the instance itself ([Start.STOP_AFTER_TEARDOWN]).
  */
 class ServiceStarts {
     enum class Start {
@@ -29,16 +37,28 @@ class ServiceStarts {
 
     private var started = false // main thread only
     private val shuttingDown = AtomicBoolean(false)
+    private val lastStartId = AtomicInteger(0) // written on the main thread, read by [shutdown] on any thread
 
-    /** Called from `onStartCommand` (main thread). */
-    fun onStart(fromSystem: Boolean): Start =
-        when {
+    /**
+     * Called from `onStartCommand` (main thread) with its start id, after `startForeground`. For
+     * [Start.STOP_AFTER_TEARDOWN] the caller stops with that same [startId].
+     */
+    fun onStart(
+        fromSystem: Boolean,
+        startId: Int,
+    ): Start {
+        lastStartId.set(startId)
+        return when {
             !started -> Start.RUN.also { started = true }
             shuttingDown.get() -> Start.STOP_AFTER_TEARDOWN
             fromSystem -> Start.ENABLE
             else -> Start.NONE
         }
+    }
 
-    /** True only the first time: the caller then stops the service. Any thread. */
-    fun shutdown(): Boolean = shuttingDown.compareAndSet(false, true)
+    /**
+     * The start id to stop with (`stopSelf(startId)`), only the first time; null afterwards (already
+     * stopping). Any thread. Android ignores the stop if it accepted a newer start meanwhile.
+     */
+    fun shutdown(): Int? = if (shuttingDown.compareAndSet(false, true)) lastStartId.get() else null
 }

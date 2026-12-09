@@ -19,9 +19,13 @@ import org.junit.Test
 /**
  * Quick toggles against Android's lifecycle for a VpnService, reduced to what the restart race depends
  * on: a service is destroyed only once it is neither started nor bound, and the VPN binding ends some time
- * after the tunnel closes. Each instance wires [ServiceStarts], [FilterRunner] and [FilterTeardown] the way
- * `EgtKorinVpnService` does, and every settings write goes through one [SerialCommands] queue as in
- * `FilterController`. Whatever the interleaving, the last request wins: on ends Active, off ends Off.
+ * after the tunnel closes. As in `ActiveServices`, Android numbers every start request when it accepts it
+ * and delivers it to `onStartCommand` later (on the app's main thread); `stopSelf(startId)` stops only if
+ * no newer start was accepted, plain `stopSelf()` always; and a service brought down while a
+ * `startForegroundService()` still waits for its `startForeground()` crashes the app. Each instance wires
+ * [ServiceStarts], [FilterRunner] and [FilterTeardown] the way `EgtKorinVpnService` does, and every settings
+ * write goes through one [SerialCommands] queue as in `FilterController`. Whatever the interleaving, the
+ * last request wins: on ends Active, off ends Off, and the app never crashes.
  */
 class RestartRaceTest {
     private val clock = TestClock()
@@ -62,15 +66,61 @@ class RestartRaceTest {
             return true
         }
 
+        /** The last start id Android gave out for the current service record (`ServiceRecord.lastStartId`). */
+        var lastStartId = 0
+
+        /** A `startForegroundService()` Android accepted whose `startForeground()` has not come yet. */
+        var fgRequired = false
+
+        /** Accepted start requests (id, from the system) not yet delivered to `onStartCommand`. */
+        val pending = ArrayDeque<Pair<Int, Boolean>>()
+
+        /** What Android did to the app: `ForegroundServiceDidNotStartInTimeException`. */
+        var crash: String? = null
+
+        /** Runs once, just before the next stop request reaches Android: a start that lands in that window. */
+        var beforeStop: (() -> Unit)? = null
+
+        /** A start request, delivered at once (the main thread is idle). */
         fun startService(fromSystem: Boolean = false) {
-            val i = instance ?: Instance(this).also { instance = it }.also { created++ }
-            started = true
-            i.onStartCommand(fromSystem)
+            requestStart(fromSystem)
+            deliverStarts()
         }
 
-        fun stopSelf() {
+        /** `startForegroundService()` as Android accepts it: started, numbered, foreground required. */
+        fun requestStart(fromSystem: Boolean = false) {
+            if (instance == null) {
+                instance = Instance(this)
+                created++
+            }
+            started = true
+            fgRequired = true
+            pending.addLast(++lastStartId to fromSystem)
+        }
+
+        /** The main thread runs the `onStartCommand` calls Android sent. */
+        fun deliverStarts() {
+            while (pending.isNotEmpty()) {
+                val (id, fromSystem) = pending.removeFirst()
+                val i = instance ?: return
+                i.onStartCommand(fromSystem, id)
+            }
+        }
+
+        fun startForeground() {
+            fgRequired = false
+        }
+
+        /** `Service.stopSelf(startId)`: -1 (plain `stopSelf()`) stops at once; an id only if it is the last start. */
+        fun stopSelf(startId: Int = -1): Boolean {
+            beforeStop?.let {
+                beforeStop = null
+                it()
+            }
+            if (startId >= 0 && startId != lastStartId) return false
             started = false
             destroyIfDone()
+            return true
         }
 
         /** Android drops the VPN binding of a closed tunnel, later than the close itself. */
@@ -82,6 +132,11 @@ class RestartRaceTest {
         private fun destroyIfDone() {
             val i = instance ?: return
             if (started || i.bound) return
+            // ActiveServices.bringDownServiceLocked: SERVICE_FOREGROUND_CRASH_MSG, the app process dies.
+            if (fgRequired) crash = "Context.startForegroundService() did not then call Service.startForeground()"
+            fgRequired = false
+            pending.clear()
+            lastStartId = 0 // the next start creates a new service record
             instance = null
             i.onDestroy()
         }
@@ -103,10 +158,14 @@ class RestartRaceTest {
         private val end = FilterTeardown(runner, settings, status) { android.relaunch() }
         private var job: Job? = null
 
-        fun onStartCommand(fromSystem: Boolean) {
+        fun onStartCommand(
+            fromSystem: Boolean,
+            startId: Int,
+        ) {
+            android.startForeground() // enterForeground(), first thing
             val enable =
                 if (fromSystem) android.commands.submit { settings.update { it.copy(filterEnabled = true) } } else null
-            when (starts.onStart(fromSystem)) {
+            when (starts.onStart(fromSystem, startId)) {
                 ServiceStarts.Start.RUN -> {
                     runner.claim()
                     job =
@@ -125,13 +184,13 @@ class RestartRaceTest {
 
                 ServiceStarts.Start.STOP_AFTER_TEARDOWN -> {
                     end.startArrived(fromSystem, enable)
-                    android.stopSelf()
+                    android.stopSelf(startId)
                 }
             }
         }
 
         fun shutdown() {
-            if (starts.shutdown()) android.stopSelf()
+            starts.shutdown()?.let { android.stopSelf(it) }
         }
 
         fun onDestroy() {
@@ -155,6 +214,7 @@ class RestartRaceTest {
     private suspend fun settle() = repeat(SETTLE_STEPS) { yield() }
 
     private fun Android.assertActive(instances: Int) {
+        assertNull(crash)
         assertTrue("state ${status.state.value}", status.state.value is FilterState.Active)
         assertTrue(settings.state.value.filterEnabled)
         assertTrue(instance!!.fake.tunnelOpen)
@@ -162,6 +222,7 @@ class RestartRaceTest {
     }
 
     private fun Android.assertOff() {
+        assertNull(crash)
         assertEquals(FilterState.Off, status.state.value)
         assertTrue(status.isIdle())
         assertNull(instance)
@@ -182,6 +243,35 @@ class RestartRaceTest {
             android.userOn() // reaches the same instance, which is shutting down
             settle()
             android.unbind()
+            settle()
+
+            android.assertActive(instances = 2)
+            coroutineContext.cancelChildren()
+        }
+
+    // CI run 48200580076 (API 37.2, FilterEndToEndTest.quick_off_on_ends_active): the user's start reached
+    // Android after the filter showed Off but before the service's own stop, and the main thread had not run
+    // its onStartCommand yet when the tunnel's binding ended.
+    @Test
+    fun `start_accepted_before_the_stop - the service is not brought down before startForeground`() =
+        runBlocking {
+            val android = Android(this)
+            android.userOn()
+            settle()
+            android.assertActive(instances = 1)
+
+            android.beforeStop = {
+                // FilterController.start(): the setting, then startForegroundService(); not delivered yet.
+                settings.state.value = settings.state.value.copy(filterEnabled = true)
+                android.requestStart()
+            }
+            android.userOff()
+            settle()
+            assertEquals(FilterState.Off, status.state.value)
+            android.unbind() // the closed tunnel's binding ends before the main thread runs onStartCommand
+            settle()
+            assertNull(android.crash)
+            android.deliverStarts()
             settle()
 
             android.assertActive(instances = 2)
