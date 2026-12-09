@@ -39,6 +39,7 @@ import org.robolectric.shadows.ShadowDevicePolicyManager
 import org.robolectric.shadows.ShadowSigningInfo
 import org.robolectric.util.ReflectionHelpers
 import java.security.MessageDigest
+import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -275,13 +276,93 @@ class InstalledAppsTest {
 
     @Test
     fun known_store_installers_are_known_origin() {
+        // The store is a system app (an updated one counts too) and the system recorded it as the initiator.
+        install(PLAY, flags = ApplicationInfo.FLAG_SYSTEM)
+        install(GALAXY, flags = ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)
         install("com.example.play")
-        pm.setInstallSourceInfo("com.example.play", "com.android.vending", "com.android.vending")
+        pm.setInstallSourceInfo("com.example.play", PLAY, PLAY)
+        install("com.example.galaxy")
+        pm.setInstallSourceInfo("com.example.galaxy", GALAXY, GALAXY)
 
         val facts = checkNotNull(apps().facts("com.example.play", noCaps))
+        val galaxy = checkNotNull(apps().facts("com.example.galaxy", noCaps))
 
-        assertEquals("com.android.vending", facts.installerPackage)
+        assertEquals(PLAY, facts.installerPackage)
         assertEquals(InstallOrigin.KNOWN_STORE, facts.origin)
+        assertEquals(InstallOrigin.KNOWN_STORE, galaxy.origin)
+    }
+
+    @Test
+    fun store_name_of_a_package_not_installed_or_not_system_is_unknown() {
+        // A dropper named like a store that is not on the phone (CRY-016, way 2), and one that is an ordinary app.
+        install("com.example.dropped")
+        pm.setInstallSourceInfo("com.example.dropped", PLAY, PLAY)
+        install(GALAXY)
+        install("com.example.fake")
+        pm.setInstallSourceInfo("com.example.fake", GALAXY, GALAXY)
+
+        val dropped = checkNotNull(apps().facts("com.example.dropped", noCaps))
+        val fake = checkNotNull(apps().facts("com.example.fake", noCaps))
+
+        assertEquals(InstallOrigin.UNKNOWN, dropped.origin)
+        assertEquals(PLAY, dropped.installerPackage) // the name is still what Android recorded
+        assertEquals(InstallOrigin.UNKNOWN, fake.origin)
+    }
+
+    @Test
+    fun copied_installer_extra_is_unknown() {
+        // CRY-016, way 1: the system installer installed it, carrying Play's name; Play is a system app.
+        install(PLAY, flags = ApplicationInfo.FLAG_SYSTEM)
+        install("com.example.copied")
+        pm.setInstallSourceInfo("com.example.copied", "com.google.android.packageinstaller", PLAY)
+        install("com.example.shell") // way 3: `pm install -i com.android.vending`
+        pm.setInstallSourceInfo("com.example.shell", "com.android.shell", PLAY)
+
+        assertEquals(InstallOrigin.UNKNOWN, checkNotNull(apps().facts("com.example.copied", noCaps)).origin)
+        assertEquals(InstallOrigin.UNKNOWN, checkNotNull(apps().facts("com.example.shell", noCaps)).origin)
+    }
+
+    @Test
+    fun pinned_store_signer_is_read_from_the_install_source() {
+        // F-Droid is an ordinary app here; the system recorded its signing certificate when it installed the app.
+        install(FDROID)
+        val fdroid = Signature(FDROID_CERTIFICATE)
+        val other = Signature(byteArrayOf(7))
+        val sources =
+            mapOf(
+                "com.example.pinned" to signing(listOf(fdroid)),
+                "com.example.rotated" to signing(listOf(other), past = listOf(fdroid, other)), // rotated away from it
+                "com.example.other" to signing(listOf(other)),
+                "com.example.several" to signing(listOf(fdroid, other)),
+            )
+        for ((name, signer) in sources) {
+            install(name)
+            pm.setInstallSourceInfo(name, FDROID, signer, null, FDROID, null, 0)
+        }
+
+        val origin = sources.keys.associateWith { checkNotNull(apps().facts(it, noCaps)).origin }
+
+        assertEquals(InstallOrigin.KNOWN_STORE, origin["com.example.pinned"])
+        assertEquals(InstallOrigin.KNOWN_STORE, origin["com.example.rotated"])
+        assertEquals(InstallOrigin.UNKNOWN, origin["com.example.other"])
+        assertEquals(InstallOrigin.UNKNOWN, origin["com.example.several"])
+    }
+
+    @Test
+    @Config(shadows = [FailingInstallerFlags::class])
+    fun failed_installer_flags_read_is_unreadable_origin() {
+        install(PLAY, flags = ApplicationInfo.FLAG_SYSTEM)
+        install("com.example.play")
+        pm.setInstallSourceInfo("com.example.play", PLAY, PLAY)
+        install("com.example.sideloaded")
+        pm.setInstallSourceInfo("com.example.sideloaded", "com.android.chrome", "com.android.chrome")
+
+        val play = checkNotNull(apps().facts("com.example.play", noCaps))
+        val sideloaded = checkNotNull(apps().facts("com.example.sideloaded", noCaps))
+
+        assertEquals(InstallOrigin.UNREADABLE, play.origin)
+        assertEquals(PLAY, play.installerPackage)
+        assertEquals(InstallOrigin.UNKNOWN, sideloaded.origin) // not a store: its flags do not matter
     }
 
     @Test
@@ -392,14 +473,19 @@ class InstalledAppsTest {
             versionCode = 9
             signatures = arrayOf(Signature(byteArrayOf(4, 5, 6)), Signature(byteArrayOf(7)))
         }
-        context.packageManager.setInstallerPackageName("com.example.legacy", "org.fdroid.fdroid")
+        install(FDROID) // an ordinary app: before API 30 nothing records its signer
+        context.packageManager.setInstallerPackageName("com.example.legacy", FDROID)
         addLauncher("com.example.legacy")
+        install(PLAY, flags = ApplicationInfo.FLAG_SYSTEM)
+        install("com.example.legacyplay")
+        context.packageManager.setInstallerPackageName("com.example.legacyplay", PLAY)
 
         val facts = checkNotNull(apps().facts("com.example.legacy", noCaps))
 
         assertEquals(9L, facts.summary.versionCode)
-        assertEquals("org.fdroid.fdroid", facts.installerPackage)
-        assertEquals(InstallOrigin.KNOWN_STORE, facts.origin)
+        assertEquals(FDROID, facts.installerPackage)
+        assertEquals(InstallOrigin.UNKNOWN, facts.origin)
+        assertEquals(InstallOrigin.KNOWN_STORE, checkNotNull(apps().facts("com.example.legacyplay", noCaps)).origin)
         assertEquals(joinedDigests(byteArrayOf(4, 5, 6), byteArrayOf(7)), facts.signingDigest)
         assertEquals(setOf(SensitivePermission.SEND_SMS), facts.granted)
         assertEquals(false, facts.hiddenFromLauncher)
@@ -445,6 +531,33 @@ class InstalledAppsTest {
 
     private companion object {
         const val LABEL_RES = 0x7f0e0001
+        const val PLAY = "com.android.vending"
+        const val GALAXY = "com.sec.android.app.samsungapps"
+        const val FDROID = "org.fdroid.fdroid"
+
+        /**
+         * The F-Droid client's APK signing certificate (DER), copied from the PEM that f-droid.org publishes in
+         * «Release Channels and Signing Keys»; its SHA-256 is the pin of `KnownStores.SIGNERS` (docs/android.md).
+         */
+        val FDROID_CERTIFICATE: ByteArray =
+            Base64.getDecoder().decode(
+                "MIIDXjCCAkagAwIBAgIETEnNADANBgkqhkiG9w0BAQUFADBxMQswCQYDVQQGEwJVSzEQMA4GA1UE" +
+                    "CBMHVW5rbm93bjERMA8GA1UEBxMIV2V0aGVyYnkxEDAOBgNVBAoTB1Vua25vd24xEDAOBgNVBAsT" +
+                    "B1Vua25vd24xGTAXBgNVBAMTEENpYXJhbiBHdWx0bmlla3MwHhcNMTAwNzIzMTcxMDI0WhcNMzcx" +
+                    "MjA4MTcxMDI0WjBxMQswCQYDVQQGEwJVSzEQMA4GA1UECBMHVW5rbm93bjERMA8GA1UEBxMIV2V0" +
+                    "aGVyYnkxEDAOBgNVBAoTB1Vua25vd24xEDAOBgNVBAsTB1Vua25vd24xGTAXBgNVBAMTEENpYXJh" +
+                    "biBHdWx0bmlla3MwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCW0HXkfAFOeCLIn9Z/" +
+                    "eV0jID4qiEP1O6Tmsb9fL9DiJZOCZ8/K5/v0/lljRq+69AcP25H2b7zfI0ij2SQwUCgk+AUXsVb6" +
+                    "sAgJvcjmMb+pr9QtkEWrX9bSjZ4UCvwTAJF7GbfGxN9KSUzx98tKY8gNc0Jl1zWvnk8JRV9CeqZa" +
+                    "U1Y/h7M2yiwZ0kT8u6YXugsZ5W7TSv4LJTq5Hi/bEnHxuePDIyAn7YhioRLwcG4jTPI2kUuTm8+V" +
+                    "mCHssqbBgFfgcN40KARtlLF14dib15XlNUmaCR9bxlp51Tmo1DiR7FBAWKyyjAg5O1cYtXYAohHo" +
+                    "A/SmNOXFfyW5uMRCLG/ZAgMBAAEwDQYJKoZIhvcNAQEFBQADggEBAAjk72memAdnf/VnU9pz77I5" +
+                    "DVriwX5NtpHV33p7YPwHGuUJxUFL59XadN8oEeg9NmjEoLGryEufp9lrTN8wu6aFF60qk+IzsEKX" +
+                    "KsBVOkgByevge/V+vpo7PW1mOWUmDlDzuPRtsFMXYeYDQKK93DQmCYOX/aVARKF+UkRUn5hptGDK" +
+                    "Xm4ha29qLbBYC0gMoq/m7GtG7trPpKpFA4gJ7ODFl4ZT1shfZ45/WiFW0b7dgRd1HmSksNzRQPME" +
+                    "CwIYIajZOu2NAbo222yCNyIR/tcU2aMmBwOM39VlvVKf/GNyEqqiwiTvIrYD7M77W/HghcGR1LJP" +
+                    "50KxerP1XU5vBe8=",
+            )
     }
 }
 
@@ -479,4 +592,30 @@ class FailingLabel : ShadowApplicationPackageManager() {
 class FailingChangedPackages : ShadowApplicationPackageManager() {
     @Implementation
     override fun getChangedPackages(sequenceNumber: Int): Any? = throw SecurityException("no access")
+}
+
+/** A package manager that refuses to tell about Google Play's own package (its flags cannot be read). */
+@Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+class FailingInstallerFlags : ShadowApplicationPackageManager() {
+    @Implementation
+    override fun getApplicationInfo(
+        packageName: String,
+        flags: Int,
+    ): ApplicationInfo {
+        refuseForPlay(packageName)
+        return super.getApplicationInfo(packageName, flags)
+    }
+
+    @Implementation
+    override fun getApplicationInfo(
+        packageName: String,
+        flags: Any,
+    ): ApplicationInfo {
+        refuseForPlay(packageName)
+        return super.getApplicationInfo(packageName, flags)
+    }
+
+    private fun refuseForPlay(packageName: String) {
+        if (packageName == "com.android.vending") throw SecurityException("no access")
+    }
 }

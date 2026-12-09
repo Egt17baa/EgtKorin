@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.SigningInfo
 import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
@@ -147,8 +148,8 @@ class AndroidInstalledApps internal constructor(
         }
         val services = info.services.orEmpty().map { it.permission }
         val receivers = info.receivers.orEmpty().map { it.permission }
-        // Boxed so that a failed read (null) differs from a read that found no installer (Box(null)).
-        val installer = read("installer") { Box(pm.installerOf(name)) }
+        // Null: the install source could not be read (UNREADABLE), unlike a source that names no installer.
+        val source = read("installer") { pm.installSourceOf(name) }
         return AppFacts(
             summary = summary,
             label = read("label") { appInfo.loadLabel(pm).toString() } ?: name,
@@ -166,10 +167,10 @@ class AndroidInstalledApps internal constructor(
             origin =
                 when {
                     summary.system -> InstallOrigin.KNOWN_STORE
-                    installer == null -> InstallOrigin.UNREADABLE
-                    else -> KnownStores.originOf(installer.value)
+                    source == null -> InstallOrigin.UNREADABLE
+                    else -> KnownStores.originOf(source, Build.VERSION.SDK_INT)
                 },
-            installerPackage = installer?.value,
+            installerPackage = source?.installer,
             hiddenFromLauncher =
                 if (summary.system) false else read("launcher activities") { !pm.hasLauncherActivity(name) },
             signingDigest = read("signing digest") { SigningDigest.of(info) },
@@ -215,13 +216,11 @@ private fun summaryOf(
         versionCode = versionCode,
         lastUpdateTime = info.lastUpdateTime,
         apkPaths = listOfNotNull(appInfo.sourceDir) + appInfo.splitSourceDirs.orEmpty().filterNotNull(),
-        system = appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+        system = appInfo.flags and SYSTEM_FLAGS != 0,
     )
 }
 
-private class Box<T>(
-    val value: T,
-)
+private const val SYSTEM_FLAGS = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
 
 private fun AccessibilityServiceInfo.packageNameOrNull(): String? =
     resolveInfo?.serviceInfo?.packageName ?: ComponentName.unflattenFromString(id.orEmpty())?.packageName
@@ -239,12 +238,52 @@ private inline fun <T> read(
         null
     }
 
-private fun PackageManager.installerOf(packageName: String): String? =
+/**
+ * Who installed [packageName], as [KnownStores.originOf] needs it. On API 30+ one `getInstallSourceInfo`, whose
+ * initiator and its signer the system records itself; before, only the name the installer gave. A failure of that
+ * read propagates (the caller makes it UNREADABLE); the installer's own flags are a separate contained read.
+ */
+private fun PackageManager.installSourceOf(packageName: String): InstallSource =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        getInstallSourceInfo(packageName).installingPackageName
+        val info = getInstallSourceInfo(packageName)
+        val installer = info.installingPackageName
+        InstallSource(
+            installer = installer,
+            initiator = info.initiatingPackageName,
+            initiatorSigner = info.initiatingPackageSigningInfo?.let(::installerSigner),
+            installerIsSystem = isSystemApp(installer),
+        )
     } else {
         @Suppress("DEPRECATION")
-        getInstallerPackageName(packageName)
+        val installer = getInstallerPackageName(packageName)
+        InstallSource(installer, initiator = null, initiatorSigner = null, installerIsSystem = isSystemApp(installer))
+    }
+
+/** One signer: its whole rotation history; several: the signers (never pinned). */
+private fun installerSigner(signing: SigningInfo): InstallerSigner {
+    val multiple = signing.hasMultipleSigners()
+    val certificates = if (multiple) signing.apkContentsSigners else signing.signingCertificateHistory
+    return InstallerSigner(certificates.orEmpty().map { SigningDigest.sha256Hex(it.toByteArray()) }.toSet(), multiple)
+}
+
+/** No installer, or one that is not installed: not a system app. Null only when the read failed. */
+private fun PackageManager.isSystemApp(packageName: String?): Boolean? =
+    if (packageName == null) {
+        false
+    } else {
+        read("installer flags") {
+            try {
+                val info =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
+                    } else {
+                        getApplicationInfo(packageName, 0)
+                    }
+                info.flags and SYSTEM_FLAGS != 0
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            }
+        }
     }
 
 private fun PackageManager.hasLauncherActivity(packageName: String): Boolean {

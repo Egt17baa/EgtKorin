@@ -19,7 +19,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Facts for one app, with harmless defaults: from Google Play, visible, nothing granted and no capability active.
+ * Facts for one app, with harmless defaults: from Google Play (a system app that recorded itself as the initiator, so
+ * `KNOWN_STORE` on every API), visible, nothing granted and no capability active.
  * [requested] is added to [granted] (a granted permission is always requested).
  */
 @Suppress("LongParameterList")
@@ -68,6 +69,16 @@ class CalibrationCases {
     private fun level(f: AppFacts): RiskLevel = RiskScorer.score(f).level
 
     @Test
+    fun default_fixture_origin_is_what_the_rule_gives_play() {
+        // The fixture's default origin is not assumed: it is what the installer-name rule gives a system Play.
+        val play = InstallSource(PLAY, PLAY, null, installerIsSystem = true)
+        for (sdk in listOf(API_26, API_35)) {
+            assertEquals("$sdk", facts().origin, KnownStores.originOf(play, sdk))
+        }
+        assertEquals(PLAY, facts().installerPackage)
+    }
+
+    @Test
     fun keyboard_from_play_is_low() {
         val keyboard = facts(granted = setOf(RECORD_AUDIO, READ_CONTACTS), requested = setOf(QUERY_ALL_PACKAGES))
 
@@ -76,9 +87,17 @@ class CalibrationCases {
 
     @Test
     fun keyboard_from_fdroid_is_low() {
-        val keyboard = facts(granted = setOf(RECORD_AUDIO), installer = "org.fdroid.fdroid")
+        // The origin as the installer-name rule gives it (CRY-016): F-Droid is an ordinary app; on API 30+ the
+        // system recorded its pinned signer, on API 29 nothing, so there it is "outside a known store".
+        val fdroid = "org.fdroid.fdroid"
+        val signer = InstallerSigner(KnownStores.SIGNERS.getValue(fdroid), multipleSigners = false)
+        val source = InstallSource(fdroid, fdroid, signer, installerIsSystem = false)
+        for (sdk in listOf(API_29, API_35)) {
+            val keyboard =
+                facts(granted = setOf(RECORD_AUDIO), origin = KnownStores.originOf(source, sdk), installer = fdroid)
 
-        assertEquals(RiskLevel.LOW, level(keyboard))
+            assertEquals("$sdk", RiskLevel.LOW, level(keyboard))
+        }
     }
 
     @Test
@@ -256,5 +275,12 @@ class CalibrationCases {
         val risk = RiskScorer.score(factory)
 
         assertEquals(RiskLevel.HIGH to "H1", risk.level to risk.rule)
+    }
+
+    private companion object {
+        const val PLAY = "com.android.vending"
+        const val API_26 = 26
+        const val API_29 = 29
+        const val API_35 = 35
     }
 }

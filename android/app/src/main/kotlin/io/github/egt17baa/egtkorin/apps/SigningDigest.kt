@@ -50,6 +50,7 @@ object SigningDigest {
             ?.sorted()
             ?.joinToString(",")
 
-    private fun sha256Hex(bytes: ByteArray): String =
+    /** SHA-256 of [bytes], lowercase hex. */
+    internal fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }

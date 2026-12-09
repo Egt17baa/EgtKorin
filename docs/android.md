@@ -918,13 +918,22 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     (`DevicePolicyManager.activeAdmins`) y acceso a notificaciones (ajuste seguro `enabled_notification_listeners`, lo
     que lee `NotificationManagerCompat`; sin valor = nadie). Cada conjunto ilegible es `null` y la app lo ve como
     desconocido.
-  - Origen: `getInstallSourceInfo(pkg).installingPackageName` (API 30+) o `getInstallerPackageName`, comparado con
-    `KnownStores`. **Una app del sistema tiene siempre origen «tienda conocida»** (es del fabricante), así no se
-    puntúan como «fuera de tienda» las apps de fábrica cuando hay root o «Analizar también las apps del sistema».
-    Si no se pudo leer el instalador (la lectura lanzó una excepción), el origen es `UNREADABLE` («ilegible»), distinto
-    de `UNKNOWN` (se leyó bien y no hay instalador o no es una tienda conocida): el puntuador no acusa de «fuera de
+  - Origen (CRY-016; regla de `director-decisions-8.md` §1): `KnownStores.originOf(InstallSource, SDK)`, función pura
+    sobre lo que Android registró. `InstallSource` lleva el instalador (`getInstallSourceInfo(pkg).installingPackageName`
+    en API 30+, `getInstallerPackageName` antes), en API 30+ el iniciador (`initiatingPackageName`) y su firmante
+    (`initiatingPackageSigningInfo`), que el sistema fija con el uid que pidió la instalación, y si el paquete
+    instalador es una app del sistema (`FLAG_SYSTEM` o `FLAG_UPDATED_SYSTEM_APP`; un instalador que no está instalado
+    no lo es). Es «tienda conocida» solo si el nombre está en `KnownStores.INSTALLERS`, en API 30+ el iniciador es ese
+    mismo nombre, y el instalador es de fiar como paquete: app del sistema (cualquier API) o, solo en API 30+, firmado
+    con el certificado fijado para ese nombre (`KnownStores.SIGNERS`); si no, «desconocido». Un firmante con varios
+    certificados nunca casa con un pin; con historial de rotación vale cualquier certificado del historial.
+    **Una app del sistema tiene siempre origen «tienda conocida»** (es del fabricante), así no se puntúan como «fuera
+    de tienda» las apps de fábrica cuando hay root o «Analizar también las apps del sistema». Si no se pudo leer la
+    fuente de instalación (la lectura lanzó una excepción), o la regla necesita saber si el instalador es del sistema y
+    esa lectura falló, el origen es `UNREADABLE` («ilegible»), nunca «tienda conocida», y distinto de `UNKNOWN` (se leyó
+    bien y no hay instalador, no es una tienda conocida o no se puede creer): el puntuador no acusa de «fuera de
     tienda» sin saberlo, así que `UNREADABLE` no puntúa. Una app del sistema sigue siendo «tienda conocida» aunque
-    falle esa lectura.
+    falle esa lectura. El origen no se guarda: el siguiente `reconcile` vuelve a puntuar, sin migración.
   - Oculta del lanzador: sin actividad `MAIN`/`LAUNCHER` y no del sistema (una app del sistema da `false`).
   - `SigningDigest`: identificador del firmante para «Confío en esta app», no una comprobación de certificados.
     API 28+: SHA-256 (hex en minúsculas) del certificado **más antiguo** de `signingCertificateHistory`, que sobrevive
@@ -1230,7 +1239,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     «Se instaló fuera de una tienda conocida»; los rastreadores, como «SDK de <nombre> (<categoría>)» con la nota de
     que no indican qué datos se envían ni cambian el riesgo.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
-  coincide con nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin instalador,
+  coincide con nada, y desde CRY-016 un nombre solo cuenta si el instalador es app del sistema o está fijado, así que
+  un nombre falso o suplantado no gana nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin instalador,
   `com.google.android.packageinstaller` (APK abierto a mano), navegadores, gestores de archivos y `adb` ⇒ desconocido.
 
   | Tienda | Paquete | Estado | Fuente |
@@ -1246,6 +1256,29 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   | Huawei AppGallery | `com.huawei.appmarket` | **secundaria** | fuentes secundarias coincidentes (APKMirror, respuestas de Stack Overflow con `setPackage`); la referencia de Quick App de developer.huawei.com que lo usa aparece en buscadores pero respondió 503 |
   | Xiaomi GetApps | `com.xiaomi.mipicks` | **secundaria** | fuentes secundarias coincidentes (aviso técnico de NCC Group, CVE-2024-4406, «GetApps … (com.xiaomi.mipicks)»; bayton sysapps); dev.mi.com y el libro blanco de privacidad de Xiaomi no dan el paquete |
   | Xiaomi GetApps (nombre antiguo) | `com.xiaomi.market` | **secundaria** | APKMirror («GetApps», paquete `com.xiaomi.market`); sin fuente de Xiaomi |
+- **Certificados fijados (`KnownStores.SIGNERS`)**. Solo los de una tienda cuyo SHA-256 se leyó en el sitio de la
+  propia tienda, con la URL y la fecha; ninguno de memoria, de un espejo ni de terceros.
+
+  | Paquete | SHA-256 del certificado de firma | Fuente | Leído |
+  |---|---|---|---|
+  | `org.fdroid.fdroid` | `43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab` | <https://f-droid.org/en/docs/Release_Channels_and_Signing_Keys/>, «F-Droid client app for Android», «APK signing certificate fingerprint» (el certificado PEM publicado en la misma página da ese SHA-256) | 2026-12-09 |
+
+  `org.fdroid.basic` no se fija: esa página no lo nombra y `f-droid.org/packages/org.fdroid.basic` no publica huella.
+  Neo Store, Droid-ify, Amazon y las tiendas de fabricante tampoco: no hay huella en su sitio propio.
+- **Lo que cierra la regla de origen y lo que no** (CRY-016):
+  - Cerrado: un dropper que lleva el nombre de una tienda (en toda API para las tiendas que son apps del sistema; en
+    API 30+ para F-Droid fijado); el `EXTRA_INSTALLER_PACKAGE_NAME` copiado a través del instalador del sistema y
+    `pm install -i` en API 30+ (el iniciador registrado no es la tienda).
+  - **Abierto en Android 8 a 10 (API 26–29), aceptado:** el sistema no registra nada propio, así que
+    una app instalada a través del instalador del sistema con el nombre de Play sigue contando como de Play cuando Play
+    está presente. En esas versiones el origen lo puede falsificar un dropper al que el usuario ya dejó instalar apps.
+    La coincidencia con malware conocido no depende del origen.
+  - **Coste en falsos «desconocido»:** F-Droid y sus clientes en API 26–29 siempre; los clientes sin pin (Neo Store,
+    Droid-ify, F-Droid Basic), Amazon fuera de los Fire y Play en una ROM donde no es app del sistema, siempre;
+    cualquier tienda que instale mediante el diálogo del instalador del sistema en API 30+ (qué tiendas lo hacen **no se
+    sabe**: hace falta un dispositivo con cada una). El origen solo no cambia ningún veredicto; con accesibilidad
+    activa da MEDIO, y con accesibilidad y SMS o un administrador de dispositivo, ALTO. El analizador se equivoca hacia
+    el aviso, a propósito.
 - **Puntuación de riesgo (`RiskScorer`)** (spec Plan 5a §5): función pura sobre `AppFacts`; no ve los rastreadores
   (no puntúan) ni las señales de root. Cada señal es un `RiskReason` con su texto `apps_reason_<nombre>` (es y en), que
   explica qué permite, sin acusar. `*_ACTIVE` solo si Android dice que está activa; si la app la declara y está
