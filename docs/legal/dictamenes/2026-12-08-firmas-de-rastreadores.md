@@ -201,9 +201,9 @@ Apache-2.0, siempre que se respete el método.
 
 ## Fe de erratas (2026-12-09)
 
-Nota datada, añadida por el abogado digital al contrastar las citas con el BOE en el dictamen del
-2026-12-09 (`2026-12-09-textos-del-antivirus-de-apps.md`, §3 y M7). El análisis de este dictamen no se
-reescribe y su conclusión no cambia. Las citas de aquí arriba se leen así:
+Nota datada, escrita el 2026-12-09 a partir del hallazgo M7 del dictamen de esa fecha
+(`2026-12-09-textos-del-antivirus-de-apps.md`, §3 y M7), que contrastó los artículos con el BOE. El análisis de este
+dictamen no se reescribe y su conclusión no cambia. Las citas de aquí arriba se leen así:
 
 - **«art. 37 LM»** (§3 y §4.3.1) es el **art. 37.1.c) y 37.2 de la Ley 17/2001, de Marcas**: el titular no puede
   prohibir el uso de su marca «a efectos de designar productos o servicios como correspondientes al titular de

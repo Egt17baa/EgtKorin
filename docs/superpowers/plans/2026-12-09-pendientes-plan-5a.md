@@ -36,11 +36,12 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   Hoy solo está fijado `org.fdroid.fdroid`.
 - **Un tipo de error a través de JNI** para las comprobaciones y cargas de listas (E/S o contenido), de modo que
   Kotlin deje de reconocer los prefijos `cannot read list` y `read error`. Informe: cierre de 15c. Coste abierto: un
-  cambio de texto del motor puede cambiar de rama sin que lo vea ningún compilador. - **Columnas enum de Room**: una
-  fila con un valor desconocido lanza una excepción al leerla (revisión de la Tarea 10, punto 3). Informe:
-  `director-decisions-6.md`. Coste abierto: bajo, porque solo esta app escribe esas celdas y Android no permite bajar
-  de versión; un arreglo correcto necesita tres conversores y una regla del escáner. - **Filas de 15e**, si la lista
-  de «Comprobaciones manuales pendientes» muestra alguna.
+  cambio de texto del motor puede cambiar de rama sin que lo vea ningún compilador.
+- **Columnas enum de Room**: una fila con un valor desconocido lanza una excepción al leerla (revisión de la Tarea 10,
+  punto 3). Informe: `director-decisions-6.md`. Coste abierto: bajo, porque solo esta app escribe esas celdas y
+  Android no permite bajar de versión; un arreglo correcto necesita tres conversores y una regla del escáner.
+- **Filas de 15e**, si la lista de «Comprobaciones manuales pendientes» muestra alguna. Informe: `director-
+  decisions-6.md` (15e). Coste abierto: el de cada fila que la lista manual muestre.
 - **Redacción de `docs/formats.md`, «Tope de la búsqueda del directorio»:** dice que el peor archivo que se deja abrir
   tarda «unos 0,1 s»; con rangos que no se solapan se midieron 152–197 ms. Informe: `task-17cA-rereview.md`. Coste
   abierto: una cifra imprecisa en la documentación; el comportamiento es correcto.
@@ -56,10 +57,12 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   cargo-fuzz. Informe: `dependencias.md`. Coste abierto: un asset de release sustituido ejecutaría código en el job
   (permisos `contents: read`, sin secretos) y podría dar `advisories ok` en falso.
 - **El job `core-arm64`, si se hubiera retirado** (A4): está y es verde, así que no hay trabajo.
-- **`armeabi-v7a` (armv7, 32 bits) nunca se ejecutó.** Coste abierto: un fallo propio de 32 bits (las reservas de M3
-  son el caso conocido) solo aparecería en un móvil.
-- **Un móvil arm64 real.** El job `core-arm64` es Linux, no Android: no ejecuta el motor dentro de una app ni con el
-  cargador de Android.
+- **`armeabi-v7a` (armv7, 32 bits) nunca se ejecutó.** Informe: `rust.md` (pregunta 4) y el cierre de 17c-A
+  (`director-decisions-8.md`, A4). Coste abierto: un fallo propio de 32 bits (las reservas de M3 son el caso conocido)
+  solo aparecería en un móvil.
+- **Un móvil arm64 real.** Informe: `rust.md` (pregunta 4) y el cierre de 17c-A (`director-decisions-8.md`, A4). El
+  job `core-arm64` es Linux, no Android: no ejecuta el motor dentro de una app ni con el cargador de Android. Coste
+  abierto: «arm64 en Android» sigue sin haberse ejecutado nunca.
 
 ## Lista de la revisión final
 
@@ -75,5 +78,5 @@ Lo que el informe final dice que no se comprobó:
 - Los nombres de instalador de Huawei AppGallery y Xiaomi GetApps: `com.xiaomi.mipicks` no tiene fuente primaria y los
   otros dos tienen código del fabricante en GitHub cuya organización no se verificó. Desviación abierta de la
   especificación §10; después de 17c-B solo cuentan si el instalador es una app del sistema.
-- Las correcciones del instalador (`236687884`) en Android 10–12 por parche de fabricante.
+- Las adaptaciones (*back-ports*) de AOSP de la corrección del instalador (`236687884`) a Android 10–12: no verificadas.
 - Todo lo que figura en «Comprobaciones manuales pendientes» de `docs/android.md`.

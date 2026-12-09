@@ -587,7 +587,9 @@ viva; (d) descarga automatizable sin clave.
   hexadecimales (128, 65, etc.), sin abortar.
 - **Riesgo residual:** que entre un hash de un fichero legítimo (p. ej. un binario legítimo
   abusado en una campaña). Mitigación: (a) solo una coincidencia **exacta** de SHA-256 se
-  presenta como «malware» (§4 del diseño), con la fuente («figura en ESET malware-ioc»); (b) el
+  presenta, y como una coincidencia con la lista de malware conocido, no como una afirmación sobre la app ni sobre
+  el hash: la app nombra las fuentes de la lista («fuentes de la lista: ESET y Cisco Talos»), no la de cada hash,
+  porque KHS1 no guarda la procedencia (dictamen de 2026-12-09, I1 y M2); (b) el
   usuario puede marcar el fichero o la app como permitidos; (c) los falsos positivos se
   comunican a ESET por su canal (*issues* de GitHub) y, mientras, el proyecto puede excluir el
   hash en su compilación; (d) revisión semestral de la licencia y del README.
