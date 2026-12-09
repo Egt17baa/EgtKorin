@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.core
 
+import io.github.egt17baa.egtkorin.apps.sha256SelfCheck
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -123,5 +124,10 @@ class KorinNativeHostTest {
         } finally {
             empty.delete()
         }
+    }
+
+    @Test
+    fun sha256_self_check_passes_on_the_real_engine() {
+        assertTrue("the engine's SHA-256 failed its known answers", sha256SelfCheck(KorinNative))
     }
 }

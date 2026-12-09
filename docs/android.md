@@ -761,6 +761,15 @@ cubren las pruebas JVM de `FilterRunner`.
   `names()` da el nombre por id para la ficha de la app.
 - **Validación**: la hace el motor, no Kotlin: `nativeScanOpen` comprueba formato y licencia (`docs/formats.md`) al abrir
   un contexto de análisis. Un `trackers.json` inválido es un error del motor y la app muestra «No se pudo analizar».
+- **Autocomprobación de SHA-256**: cada `NativeScanEngine.open()`, tras comprobar que el motor está cargado y antes de
+  buscar la lista `hashes` y de `nativeScanOpen`, pasa por `nativeCheckListFile` el ejemplo de dos bloques de FIPS 180-4
+  (los 56 bytes ASCII `abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq`, resumen `248d6a61…19db06c1`): debe
+  aceptar el resumen correcto y rechazar (`KorinException`) el mismo con su último dígito cambiado. Usa el mismo
+  backend `sha2` que el análisis, en la CPU del propio móvil, sin entrada JNI nueva; son dos llamadas de 56 bytes por
+  lote. Si falla cualquiera de las dos, no se abre contexto y el lote falla con `ENGINE_UNAVAILABLE` («No se pudo
+  analizar»): un backend de hash erróneo no decide nunca si un archivo está o no en la lista. Un símbolo que falta
+  sigue el camino de siempre (`ENGINE_UNAVAILABLE`). `KorinNativeHostTest` lo comprueba con la biblioteca real del
+  host; los emuladores de CI, en x86_64.
 - **Comprobaciones**: `scripts/test_data_files.py` (`test_trackers_json_license_and_ids`: `format` 1, `Apache-2.0`,
   ids únicos `[a-z0-9-]`, prefijos `L…/`) y, en el job `build` del CI, un `unzip -p` de la APK de release comparado con
   `cmp` contra `data/trackers.json`.

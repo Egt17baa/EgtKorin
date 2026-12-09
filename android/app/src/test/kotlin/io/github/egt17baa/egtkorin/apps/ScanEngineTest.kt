@@ -18,6 +18,7 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 
 class ScanEngineTest {
     private val trackersJson = """{"format":1,"license":"Apache-2.0","trackers":[]}"""
@@ -29,11 +30,16 @@ class ScanEngineTest {
         hashes.delete()
     }
 
-    /** Records what reaches the engine; [scanResult] is the JSON `nativeScanApp` returns (or throws). */
+    /**
+     * Records what reaches the engine; [scanResult] is the JSON `nativeScanApp` returns (or throws).
+     * `nativeCheckListFile` is a real check ([realCheck]); [checkAnswer] turns its verdict into the double's answer.
+     */
     private class FakeNative(
         var available: Boolean = true,
         var scanResult: () -> String = { "" },
     ) : NoFilterNative() {
+        val events = mutableListOf<String>()
+        var checkAnswer: (matches: Boolean) -> Boolean = { it }
         val opened = mutableListOf<Pair<String, String?>>()
         val scans = mutableListOf<Pair<List<String>, Boolean>>()
         val matchBatches = mutableListOf<Int>()
@@ -41,7 +47,10 @@ class ScanEngineTest {
         var matchResult: (Array<ByteArray>) -> BooleanArray =
             { arr -> BooleanArray(arr.size) { arr[it][0] == 1.toByte() } }
 
-        override fun isEngineAvailable() = available
+        override fun isEngineAvailable(): Boolean {
+            events += "available"
+            return available
+        }
 
         override fun nativeVerifyManifest(
             publicKeysHex: Array<String>,
@@ -53,12 +62,17 @@ class ScanEngineTest {
             sha256Hex: String,
             size: Long,
             bytes: ByteArray,
-        ): Unit = throw UnsupportedOperationException()
+        ) {
+            events += "check"
+            val matches = realCheck(sha256Hex, size, bytes)
+            if (!checkAnswer(matches)) throw KorinException("file hash does not match manifest")
+        }
 
         override fun nativeScanOpen(
             trackersJson: String,
             hashesPath: String?,
         ): Long {
+            events += "open"
             opened += trackersJson to hashesPath
             return HANDLE
         }
@@ -290,7 +304,9 @@ class ScanEngineTest {
                     sha256Hex: String,
                     size: Long,
                     bytes: ByteArray,
-                ): Unit = throw UnsupportedOperationException()
+                ) {
+                    if (!realCheck(sha256Hex, size, bytes)) throw KorinException("file hash does not match manifest")
+                }
 
                 override fun nativeScanOpen(
                     trackersJson: String,
@@ -336,9 +352,53 @@ class ScanEngineTest {
     }
 
     @Test
+    fun open_refuses_an_engine_that_accepts_a_wrong_hash() {
+        val native = FakeNative().apply { checkAnswer = { true } }
+        val e = assertThrows(ScanEngineException::class.java) { engine(native).open() }
+        assertEquals(ScanFailure.ENGINE_UNAVAILABLE, e.failure)
+        assertEquals("engine SHA-256 self-check failed", e.message)
+        assertTrue(native.opened.isEmpty())
+    }
+
+    @Test
+    fun open_refuses_an_engine_that_rejects_the_right_hash() {
+        val native = FakeNative().apply { checkAnswer = { false } }
+        val e = assertThrows(ScanEngineException::class.java) { engine(native).open() }
+        assertEquals(ScanFailure.ENGINE_UNAVAILABLE, e.failure)
+        assertEquals("engine SHA-256 self-check failed", e.message)
+        assertTrue(native.opened.isEmpty())
+    }
+
+    @Test
+    fun self_check_runs_before_the_context_opens() {
+        // The known answer is FIPS 180-4's two-block example; checked here, not trusted.
+        val message = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".toByteArray(Charsets.US_ASCII)
+        assertEquals(56, message.size)
+        assertEquals(
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            digestHex(message),
+        )
+        val native = FakeNative()
+        engine(native) {
+            native.events += "hashes"
+            hashes
+        }.open().close()
+        assertEquals(listOf("available", "check", "check", "hashes", "open"), native.events)
+    }
+
+    @Test
     fun `failure_of_scan_engine_exception - keeps its own failure`() {
         val e = ScanEngineException(ScanFailure.NO_HASH_LIST, "x")
         assertSame(ScanFailure.NO_HASH_LIST, failureOf(e))
         assertFalse(e.message.isNullOrEmpty())
     }
 }
+
+private fun digestHex(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+/** What the engine's `nativeCheckListFile` checks: the size, then the SHA-256 (lowercase hex). */
+private fun realCheck(
+    sha256Hex: String,
+    size: Long,
+    bytes: ByteArray,
+): Boolean = size == bytes.size.toLong() && sha256Hex == digestHex(bytes)

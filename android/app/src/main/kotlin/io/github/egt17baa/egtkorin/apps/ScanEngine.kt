@@ -69,10 +69,10 @@ interface ScanSession : AutoCloseable {
 }
 
 /**
- * Opens [ScanSession]s. [open] throws [ScanEngineException] (engine not loaded ⇒ `ENGINE_UNAVAILABLE`, no hash
- * list ⇒ `NO_HASH_LIST`), [KorinException] (the engine refused, e.g. too many open contexts) or [IOException] (the
- * tracker signatures could not be read). Callers catch `Exception`, keep cancellation apart, and map it with
- * [failureOf].
+ * Opens [ScanSession]s. [open] throws [ScanEngineException] (engine not loaded, or its SHA-256 failing its known
+ * answers ⇒ `ENGINE_UNAVAILABLE`, no hash list ⇒ `NO_HASH_LIST`), [KorinException] (the engine refused, e.g. too
+ * many open contexts) or [IOException] (the tracker signatures could not be read). Callers catch `Exception`, keep
+ * cancellation apart, and map it with [failureOf].
  */
 fun interface ScanEngine {
     fun open(): ScanSession
@@ -80,7 +80,8 @@ fun interface ScanEngine {
 
 /**
  * The [ScanEngine] of the Rust engine. [hashesFile] gives the active `hashes` list (`ActiveLists.files["hashes"]`), or
- * null if there is none.
+ * null if there is none. Every [open] first checks the engine's SHA-256 ([sha256SelfCheck]) and opens no context when
+ * it fails: a wrong hash backend on this CPU must not decide that a file matches, or does not match, the list.
  */
 class NativeScanEngine(
     private val native: KorinNativeApi,
@@ -89,6 +90,9 @@ class NativeScanEngine(
 ) : ScanEngine {
     override fun open(): ScanSession {
         if (!native.isEngineAvailable()) throw ScanEngineException(ScanFailure.ENGINE_UNAVAILABLE, "engine not loaded")
+        if (!linked { sha256SelfCheck(native) }) {
+            throw ScanEngineException(ScanFailure.ENGINE_UNAVAILABLE, "engine SHA-256 self-check failed")
+        }
         val hashes =
             hashesFile()?.takeIf { it.isFile }
                 ?: throw ScanEngineException(ScanFailure.NO_HASH_LIST, "no hash list")
@@ -108,6 +112,33 @@ fun failureOf(error: Throwable): ScanFailure =
         is ScanEngineException -> error.failure
         is LinkageError -> ScanFailure.ENGINE_UNAVAILABLE
         else -> ScanFailure.ENGINE_ERROR
+    }
+
+/** FIPS 180-4's two-block SHA-256 example: 56 ASCII bytes and their digest. */
+private const val SELF_CHECK_MESSAGE = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+private const val SELF_CHECK_SHA256 = "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+
+/**
+ * The engine's SHA-256 against a known answer, through `nativeCheckListFile` (the same `sha2` backend as the scan, on
+ * this device's CPU, with no JNI entry of its own): it must accept the right digest and refuse the same digest with its
+ * last digit changed. Only a [KorinException] counts as a refusal; any other error (a missing symbol included)
+ * reaches the caller.
+ */
+internal fun sha256SelfCheck(native: KorinNativeApi): Boolean {
+    val message = SELF_CHECK_MESSAGE.toByteArray(Charsets.US_ASCII)
+    val wrong = SELF_CHECK_SHA256.dropLast(1) + if (SELF_CHECK_SHA256.last() == '0') '1' else '0'
+    return native.accepts(SELF_CHECK_SHA256, message) && !native.accepts(wrong, message)
+}
+
+private fun KorinNativeApi.accepts(
+    sha256Hex: String,
+    bytes: ByteArray,
+): Boolean =
+    try {
+        nativeCheckListFile(sha256Hex, bytes.size.toLong(), bytes)
+        true
+    } catch (_: KorinException) {
+        false
     }
 
 /** Runs a native call, reporting a missing native symbol as `ENGINE_UNAVAILABLE` instead of an [Error]. */
