@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.data.BlockEventDao
 import io.github.egt17baa.egtkorin.data.BlockEventEntity
 import io.github.egt17baa.egtkorin.lists.JsonException
 import io.github.egt17baa.egtkorin.lists.MiniJson
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import kotlinx.coroutines.CancellationException
 import java.net.InetAddress

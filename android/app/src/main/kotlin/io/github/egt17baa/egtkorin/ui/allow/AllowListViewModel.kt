@@ -9,7 +9,7 @@ import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.DomainNames
 import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.filter.AllowResult
-import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler

@@ -9,7 +9,7 @@ import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.BlockEventEntity
 import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.filter.AllowResult
-import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.ui.allow.AllowMessage
 import io.github.egt17baa.egtkorin.ui.allow.message

@@ -7,7 +7,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppDao
-import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -562,7 +562,7 @@ class AppScanner(
     private suspend fun isTrusted(row: AppScanResultEntity): Boolean =
         try {
             val trust = trusted.get(row.packageName)
-            trust != null && row.signingDigest != null && trust.signingDigest == row.signingDigest
+            isTrusted(row, trust)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

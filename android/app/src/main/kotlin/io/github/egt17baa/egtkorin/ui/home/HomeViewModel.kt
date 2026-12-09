@@ -9,7 +9,7 @@ import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.filter.FilterControls
-import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess

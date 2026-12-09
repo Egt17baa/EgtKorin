@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 
 /**

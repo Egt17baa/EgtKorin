@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.data.AllowedDomainDao
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.DomainNames
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository

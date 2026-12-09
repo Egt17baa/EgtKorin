@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,18 +129,6 @@ class FilterStatus {
         synchronized(lock) {
             if (owner == null && state.value is FilterState.Error) state.value = FilterState.Off
         }
-}
-
-/** Logs a warning; never throws (`android.util.Log` is a throwing stub in plain JVM unit tests). */
-internal fun safeLog(
-    message: String,
-    e: Throwable? = null,
-) {
-    try {
-        android.util.Log.w("EgtKorin", message, e)
-    } catch (_: RuntimeException) {
-        // Nothing else to do: logging must never be the thing that fails.
-    }
 }
 
 /**

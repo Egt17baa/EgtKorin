@@ -9,7 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow

@@ -2,7 +2,7 @@
 package io.github.egt17baa.egtkorin.data
 
 import androidx.room.TypeConverter
-import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.safeLog
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject

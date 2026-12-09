@@ -17,7 +17,6 @@ import androidx.lifecycle.lifecycleScope
 import io.github.egt17baa.egtkorin.apps.AlertRequestHandler
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
-import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.ui.AppContent

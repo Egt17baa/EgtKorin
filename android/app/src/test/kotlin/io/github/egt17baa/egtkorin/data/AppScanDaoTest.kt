@@ -86,18 +86,6 @@ class AppScanDaoTest {
         }
 
     @Test
-    fun `stale_hashes_selects_null_and_older - current and newer lists are not stale`() =
-        runBlocking {
-            val dao = db.appScans()
-            dao.upsert(result("none", hashesAt = null))
-            dao.upsert(result("older", hashesAt = 99))
-            dao.upsert(result("current", hashesAt = 100))
-            dao.upsert(result("newer", hashesAt = 101))
-
-            assertEquals(listOf("none", "older"), dao.staleHashes(100).map { it.packageName }.sorted())
-        }
-
-    @Test
     fun `files_and_reasons_roundtrip - every field survives the JSON converters`() =
         runBlocking {
             val full =

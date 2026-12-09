@@ -6,6 +6,7 @@ import io.github.egt17baa.egtkorin.apps.AlertPolicy
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
 import io.github.egt17baa.egtkorin.apps.ScanProgress
+import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
@@ -124,12 +125,6 @@ fun appsModule(
         }
         state.collect { send(it) }
     }
-
-/** Pre-flight ruling 6, for the screens: a trust row, a known signer, and the same one. */
-fun isTrusted(
-    row: AppScanResultEntity,
-    trust: TrustedAppEntity?,
-): Boolean = trust != null && row.signingDigest != null && trust.signingDigest == row.signingDigest
 
 /** What one good read of the four stored sources sets on the state. */
 private fun stored(

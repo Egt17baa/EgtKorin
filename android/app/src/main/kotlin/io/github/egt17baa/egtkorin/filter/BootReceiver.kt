@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first

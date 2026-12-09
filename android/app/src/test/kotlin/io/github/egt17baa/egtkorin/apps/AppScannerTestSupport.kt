@@ -189,9 +189,6 @@ internal class FakeResults : AppScanDao {
         deletes += packageNames
         packageNames.forEach { rows.remove(it) }
     }
-
-    override suspend fun staleHashes(currentAtUnix: Long): List<AppScanResultEntity> =
-        rows.values.filter { it.hashesListAtUnix == null || it.hashesListAtUnix < currentAtUnix }
 }
 
 internal class FakeTrusted : TrustedAppDao {

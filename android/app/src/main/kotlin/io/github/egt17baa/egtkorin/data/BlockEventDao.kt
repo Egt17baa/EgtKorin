@@ -4,7 +4,7 @@ package io.github.egt17baa.egtkorin.data
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
-import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 

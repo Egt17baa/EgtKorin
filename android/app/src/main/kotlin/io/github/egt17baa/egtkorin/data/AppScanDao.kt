@@ -28,8 +28,4 @@ interface AppScanDao {
     /** Deletes the rows of [packageNames] and no other. */
     @Query("DELETE FROM app_scan_results WHERE packageName IN (:packageNames)")
     suspend fun delete(packageNames: List<String>)
-
-    /** Rows scanned with no hash list or with one older than [currentAtUnix]. */
-    @Query("SELECT * FROM app_scan_results WHERE hashesListAtUnix IS NULL OR hashesListAtUnix < :currentAtUnix")
-    suspend fun staleHashes(currentAtUnix: Long): List<AppScanResultEntity>
 }

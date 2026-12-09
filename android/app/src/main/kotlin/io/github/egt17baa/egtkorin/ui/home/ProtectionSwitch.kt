@@ -2,7 +2,7 @@
 package io.github.egt17baa.egtkorin.ui.home
 
 import androidx.lifecycle.ViewModel
-import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

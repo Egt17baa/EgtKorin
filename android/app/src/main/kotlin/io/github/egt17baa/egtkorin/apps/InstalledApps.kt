@@ -14,7 +14,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
-import io.github.egt17baa.egtkorin.filter.safeLog
+import io.github.egt17baa.egtkorin.safeLog
 
 /**
  * What Android says about the installed apps (spec Plan 5a §5, "Datos de entrada"). Only the current user and

@@ -4,9 +4,9 @@ package io.github.egt17baa.egtkorin.apps
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.data.ScanFailure
-import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.lists.JsonException
 import io.github.egt17baa.egtkorin.lists.MiniJson
+import io.github.egt17baa.egtkorin.safeLog
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
