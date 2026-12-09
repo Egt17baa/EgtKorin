@@ -5,6 +5,8 @@ style:
     excludes: ['**/test/**', '**/androidTest/**', '**/ui/**'] # Compose geometry, alphas and colour literals are the design, not magic
     ignorePropertyDeclaration: true
     ignoreCompanionObjectPropertyDeclaration: true
+  UnusedImports:
+    active: true
 naming:
   FunctionNaming:
     ignoreAnnotated: ['Composable']

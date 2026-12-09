@@ -66,7 +66,7 @@ internal fun rescored(
  * keeps: the new files and version are stored with the stored verdict and reasons, which the first re-score with every
  * fact known may then change. KNOWN_MALWARE is never held, on either side.
  */
-internal fun holdsDowngrade(
+internal fun holdsRescan(
     stored: AppScanResultEntity,
     decided: AppVerdict,
     reasons: List<String>,
