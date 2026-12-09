@@ -405,7 +405,8 @@ Dos fases, en este orden, para que la de rastreadores nunca cueste el hash de un
      localizador ZIP64 que no apunta a su registro da `not_zip` (ver más abajo);
    - con el mismo registro se acotan también los bytes del directorio central, que el lector de ZIP
      guarda en memoria al abrir el archivo (nombres, campos extra y comentarios de todos los
-     registros): más de `max_directory_bytes` da `zip_limit`, sin abrirlo (ver más abajo). El
+     registros): más de `max_directory_bytes` da `zip_limit`, sin abrirlo, y también más de
+     `max_searched_directory_bytes` de búsqueda del inicio del directorio (ver más abajo). El
      archivo conserva su hash;
    - un archivo que el lector no acepta da `not_zip`; un nombre de entrada repetido, `ambiguous` (el
      lector se queda con una copia y Android puede usar otra), y no se lee ningún DEX de ese archivo;
@@ -438,6 +439,7 @@ Ninguna entrada hace entrar en pánico al análisis. Los códigos de `ScanIssue:
 | `max_total_dex_bytes` | 512 MiB de DEX por app |
 | `max_entries` | 65 535 registros declarados en el directorio central |
 | `max_directory_bytes` | 32 MiB de directorio central (ver abajo) |
+| `max_searched_directory_bytes` | 256 KiB buscados para encontrar el directorio, sumados sobre los registros de fin (ver abajo) |
 | `max_ratio` | `Limits::default().max_ratio` (100) |
 | `max_duration` | 90 s por app |
 
@@ -460,7 +462,24 @@ punto donde el lector puede empezar a leer hasta el final del archivo (el direct
 fin y el comentario). Si el tamaño declarado no lleva a un registro, el lector busca el primero a
 partir del desplazamiento declarado y guarda la posición de cada firma que encuentra (medido:
 128 MiB para 32 MiB de firmas); esos bytes cuentan cuatro veces. Un APK real no se acerca al tope: uno
-con 65 535 entradas de nombres de recurso de 73 bytes ocupa, entero, unos 14,5 MB.
+con 65 535 entradas de nombres de recurso de 73 bytes ocupa, entero, unos 14,5 MB. Con este tope el
+pico de memoria de abrir el ZIP está acotado y no depende del tamaño del archivo: **unos 80 MB en el
+peor caso**, porque los picos del lector se suman (la caché de firmas de una búsqueda fallida sigue
+viva mientras se leen los registros de otro registro de fin; revisión de 17c-A, M3).
+
+**Tope de la búsqueda del directorio (Tarea 17, revisión de 17c-A, I1).** Esa caché de firmas dura
+mientras el lector prueba un registro de fin tras otro, y cada firma nueva se inserta en orden dentro
+de un vector: si un registro de fin anterior busca desde más atrás, cada firma suya se inserta delante
+de todas las ya guardadas, y el tiempo crece con el cuadrado de los bytes buscados (medido: 0,8 s con
+512 KiB de firmas, 375 s con 8 MiB, fuera del plazo de 90 s, porque el plazo no se comprueba dentro de
+esa llamada). Por eso `max_searched_directory_bytes` acota **la suma, sobre todos los registros de fin
+que el lector puede probar, de los bytes que buscaría** (de `cd_offset` al registro); un rango que
+dos registros comparten cuenta dos veces, lo que solo sobreestima. Un directorio pegado a su registro
+de fin no es una búsqueda (el lector lo encuentra con una sola lectura) y no cuenta: todo APK firmado
+con el esquema v2 o posterior lo tiene así. Con el tope por defecto, el peor archivo que se deja
+abrir tarda unos 0,1 s (medido en x86_64). **Coste conocido:** un archivo que necesita una búsqueda
+larga (datos antepuestos, desplazamientos erróneos) sale `zip_limit`, es decir, análisis incompleto,
+con su hash comprobado igualmente; Android no instalaría la mayoría de esos archivos.
 
 **ZIP64 con el localizador desplazado.** Si el localizador ZIP64 no apunta a su registro, el lector
 de ZIP (zip 9.9.0) recorre el archivo entero buscando uno: guarda la posición de cada firma

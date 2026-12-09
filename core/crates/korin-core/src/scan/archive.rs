@@ -338,6 +338,14 @@ pub(crate) struct DirectoryBound {
     /// Most bytes it reads or searches to build the directory, counting
     /// [`SEARCH_COST`] for each byte searched.
     pub(crate) bytes: u64,
+    /// Bytes it may search for a directory's first record, summed over every
+    /// end record it may try: its cache of signature positions outlives each
+    /// of them, and inserts the ones found in front of those it holds one at
+    /// a time, so the time is quadratic in this sum (measured: 0.8 s for
+    /// 512 KiB of signatures, 375 s for 8 MiB). Overlapping ranges count
+    /// twice, which only overstates it. A directory that abuts its end
+    /// record is found by one probe, not a search, and does not count.
+    pub(crate) searched: u64,
 }
 
 impl DirectoryBound {
@@ -345,6 +353,16 @@ impl DirectoryBound {
     /// the earliest `start` of a source of `len` bytes, or searched for from
     /// `start` on.
     fn widen(&mut self, entries: u64, len: u64, start: u64, searched: bool) {
+        self.widen_until(entries, len, start, searched.then_some(len));
+    }
+
+    /// [`Self::widen`] for a candidate that, when `search_end` is given,
+    /// searches `start..search_end` for its first record.
+    fn widen_until(&mut self, entries: u64, len: u64, start: u64, search_end: Option<u64>) {
+        let searched = search_end.is_some();
+        if let Some(end) = search_end {
+            self.searched = self.searched.saturating_add(end.saturating_sub(start));
+        }
         let bytes = len.saturating_sub(start);
         let bytes = if searched {
             bytes.saturating_mul(SEARCH_COST)
@@ -429,6 +447,7 @@ pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
     let mut max = DirectoryBound {
         entries: 0,
         bytes: 0,
+        searched: 0,
     };
     for &at in candidates.iter().rev() {
         probe();
@@ -514,7 +533,8 @@ pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
             max.widen(entries, len, s, false);
             return Ok(Some(max));
         }
-        max.widen(entries, len, cd_offset, true);
+        // The crate searches `cd_offset..at` for the first record.
+        max.widen_until(entries, len, cd_offset, Some(at));
     }
     Ok(Some(max))
 }

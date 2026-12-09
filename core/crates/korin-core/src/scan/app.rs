@@ -55,6 +55,11 @@ pub struct AppLimits {
     /// end of the file (the directory, its end record and comment), four
     /// times over where it would have to search for the directory's start.
     pub max_directory_bytes: u64,
+    /// Most bytes the ZIP reader may search for the start of a central
+    /// directory, summed over every end record it may try. Its search costs
+    /// time quadratic in these bytes, outside the deadline; a directory that
+    /// abuts its end record (every v2+-signed APK) is not a search.
+    pub max_searched_directory_bytes: u64,
     /// Largest uncompressed/compressed ratio of a DEX entry.
     pub max_ratio: u64,
     /// Wall-clock budget of the whole analysis.
@@ -69,6 +74,7 @@ impl Default for AppLimits {
             max_total_dex_bytes: 512 * 1024 * 1024,
             max_entries: 65_535,
             max_directory_bytes: 32 * 1024 * 1024,
+            max_searched_directory_bytes: 256 * 1024,
             max_ratio: Limits::default().max_ratio,
             max_duration: Duration::from_secs(90),
         }
@@ -85,7 +91,8 @@ pub enum ScanIssue {
     /// The file is not a ZIP archive the reader accepts.
     NotZip,
     /// The archive declares more entries than `max_entries`, or a central
-    /// directory larger than `max_directory_bytes`.
+    /// directory larger than `max_directory_bytes`, or one the ZIP reader
+    /// would search more than `max_searched_directory_bytes` for.
     ZipLimit,
     /// The archive repeats an entry name.
     Ambiguous,
@@ -354,6 +361,7 @@ impl DexPhase<'_> {
             .ok_or(ScanIssue::NotZip)?;
         if bound.entries > u64::from(self.limits.max_entries)
             || bound.bytes > self.limits.max_directory_bytes
+            || bound.searched > self.limits.max_searched_directory_bytes
         {
             return Err(ScanIssue::ZipLimit);
         }

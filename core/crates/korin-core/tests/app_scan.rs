@@ -103,6 +103,7 @@ fn defaults_are_the_planned_limits() {
     assert_eq!(l.max_total_dex_bytes, 512 * 1024 * 1024);
     assert_eq!(l.max_entries, 65_535);
     assert_eq!(l.max_directory_bytes, 32 * 1024 * 1024);
+    assert_eq!(l.max_searched_directory_bytes, 256 * 1024);
     assert_eq!(l.max_ratio, korin_core::scan::Limits::default().max_ratio);
     assert_eq!(l.max_duration, Duration::from_secs(90));
 }
@@ -452,6 +453,155 @@ fn real_shaped_directory_at_the_entry_cap_is_under_the_default() {
     let r = scan(&[&p], None, &limits);
     assert_eq!(r.files[0].sha256, Some(sha(&apk)));
     assert!(r.tracker_issues.is_empty(), "{:?}", r.tracker_issues);
+}
+
+/// A classic end record declaring `total` entries, directory size 0 and
+/// offset `cd_off`: its size never leads to a record, so zip 9.9 searches
+/// `[cd_off, record)` for one.
+fn searched_end_record(cd_off: u32) -> Vec<u8> {
+    let mut b = b"PK\x05\x06".to_vec();
+    b.extend_from_slice(&[0, 0, 0, 0]); // disk numbers
+    b.extend_from_slice(&1000u16.to_le_bytes());
+    b.extend_from_slice(&1000u16.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes()); // directory size
+    b.extend_from_slice(&cd_off.to_le_bytes());
+    b.extend_from_slice(&0u16.to_le_bytes()); // comment length
+    b
+}
+
+/// The 17c-A review's shape (I1): `n_b` then `n_a` record signatures, then
+/// two end records with directory size 0, the first pointing at offset 0 and
+/// the last (tried first) at the `n_a` region. The last one's search finds a
+/// "record" that does not parse, so zip falls back to the first, whose
+/// search inserts every signature of the `n_b` region in front of those it
+/// already holds, one at a time: quadratic. Returns the archive and the
+/// bytes searched, summed over both records.
+fn twice_searched(n_b: usize, n_a: usize) -> (Vec<u8>, u64) {
+    let mut f = b"PK\x01\x02".repeat(n_b);
+    let cd_a = f.len();
+    f.extend_from_slice(&b"PK\x01\x02".repeat(n_a));
+    let first = f.len();
+    f.extend(searched_end_record(0));
+    let last = f.len();
+    f.extend(searched_end_record(u32::try_from(cd_a).unwrap()));
+    (f, ((last - cd_a) + first) as u64)
+}
+
+/// Task 17 A5 (review I1): the bytes zip would search for the directory are
+/// summed over every end record it may try (its signature cache outlives
+/// each of them) and bounded before it opens the file; the file keeps its
+/// hash.
+#[test]
+fn searched_directory_bytes_are_summed_over_end_records() {
+    let d = dir();
+    let (bytes, searched) = twice_searched(1024, 1024);
+    assert_eq!(searched, 12 * 1024 + 22);
+    let p = write(&d, "base.apk", &bytes);
+    let at = AppLimits {
+        max_searched_directory_bytes: searched,
+        ..AppLimits::default()
+    };
+    // Not refused by the bound; zip then rejects the filler itself.
+    let r = scan(&[&p], None, &at);
+    assert_eq!(r.tracker_issues, vec![ScanIssue::NotZip]);
+    let over = AppLimits {
+        max_searched_directory_bytes: searched - 1,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&p], None, &over);
+    assert_eq!(r.files[0].sha256, Some(sha(&bytes)));
+    assert_eq!(r.files[0].issue, None);
+    assert_eq!(r.tracker_issues, vec![ScanIssue::ZipLimit]);
+}
+
+/// Task 17 A5: one searched end record under the limit is scanned (zip finds
+/// the records); one byte less is `zip_limit` with the hash.
+#[test]
+fn one_searched_end_record_under_the_limit_is_scanned() {
+    let d = dir();
+    let mut apk = base_apk_with(FAKE);
+    let (eocd, _, cd_off) = end_record(&apk);
+    apk[eocd + 12..eocd + 16].copy_from_slice(&0u32.to_le_bytes());
+    let searched = eocd as u64 - cd_off;
+    let p = write(&d, "base.apk", &apk);
+    let at = AppLimits {
+        max_searched_directory_bytes: searched,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&p], None, &at);
+    assert_eq!(r.trackers, vec!["fake".to_string()]);
+    assert!(r.tracker_issues.is_empty(), "{:?}", r.tracker_issues);
+    let over = AppLimits {
+        max_searched_directory_bytes: searched - 1,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&p], None, &over);
+    assert_eq!(r.files[0].sha256, Some(sha(&apk)));
+    assert_eq!(r.tracker_issues, vec![ScanIssue::ZipLimit]);
+}
+
+/// Task 17 A5: a directory that abuts its end record is not a search, so it
+/// is not counted, however large it and the archive comment are.
+#[test]
+fn abutting_directory_with_a_large_comment_is_not_searched() {
+    let d = dir();
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default();
+    w.start_file("AndroidManifest.xml", opts).unwrap();
+    w.write_all(b"manifest").unwrap();
+    w.start_file("classes.dex", opts).unwrap();
+    w.write_all(&build_dex(&[FAKE])).unwrap();
+    w.set_comment("c".repeat(60_000)).unwrap();
+    let apk = w.finish().unwrap().into_inner();
+    assert!(apk.len() > 60_000);
+    let p = write(&d, "base.apk", &apk);
+    let limits = AppLimits {
+        max_searched_directory_bytes: 0,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&p], None, &limits);
+    assert_eq!(r.trackers, vec!["fake".to_string()]);
+    assert!(r.tracker_issues.is_empty(), "{:?}", r.tracker_issues);
+}
+
+/// Task 17 A5: at the default limits, the review's measured case (65 536
+/// signatures in each region: 0.8 s in zip, release, and 16 s at 262 144) is
+/// refused before zip opens it.
+#[test]
+fn review_search_case_is_zip_limit_at_the_defaults() {
+    let d = dir();
+    let (bytes, searched) = twice_searched(65_536, 65_536);
+    assert!(searched > AppLimits::default().max_searched_directory_bytes);
+    let p = write(&d, "base.apk", &bytes);
+    let t = std::time::Instant::now();
+    let r = scan(&[&p], None, &AppLimits::default());
+    let took = t.elapsed();
+    assert_eq!(r.files[0].sha256, Some(sha(&bytes)));
+    assert_eq!(r.tracker_issues, vec![ScanIssue::ZipLimit]);
+    assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
+/// Task 17 A5: the bound is about time, so one test measures it. The worst
+/// archive the default lets zip search (the two regions sized so that their
+/// product is largest for the summed bytes) opens well within the clock.
+/// The ceiling is generous for a debug build on a slow CI runner; the time
+/// measured is in the Task 17c-A report.
+#[test]
+fn largest_search_under_the_default_is_fast() {
+    let d = dir();
+    let limit = AppLimits::default().max_searched_directory_bytes;
+    // Sum = 4 n_b + 8 n_a + 22; n_b = 2 n_a maximises n_a * n_b.
+    let n_a = usize::try_from((limit - 22) / 16).unwrap();
+    let (bytes, searched) = twice_searched(2 * n_a, n_a);
+    assert!(searched <= limit && searched + 16 > limit, "{searched}");
+    let p = write(&d, "base.apk", &bytes);
+    let t = std::time::Instant::now();
+    let r = scan(&[&p], None, &AppLimits::default());
+    let took = t.elapsed();
+    println!("largest searched directory under the default: {searched} B in {took:?}");
+    assert_eq!(r.files[0].sha256, Some(sha(&bytes)));
+    assert_eq!(r.tracker_issues, vec![ScanIssue::NotZip]);
+    assert!(took < Duration::from_secs(20), "{took:?}");
 }
 
 #[test]
