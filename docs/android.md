@@ -1159,8 +1159,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     lista (que puede no reflejarlo aún). Menos de dos ⇒ se cancela. Si la lista no se puede leer, se registra y no
     cambia nada. Coste aceptado: en una ejecución con varios riesgos altos solo suena uno.
   - **Textos**. Malware conocido: «Coincidencia con malware conocido: <app>» y la frase fija «Uno de sus archivos coincide con una
-    muestra de la lista de malware conocido (fuentes de la lista: ESET y Cisco Talos)», sin nada más (nunca familia, archivo ni
-    hash). Riesgo alto: «Riesgo alto: <app>» y los textos de los dos primeros motivos guardados que sigan existiendo,
+    muestra de la lista de malware conocido (fuentes de la lista: ESET y Cisco Talos)» y, en una segunda línea, «Paquete: <nombre>» tal como lo da el sistema
+    (nunca por `AlertPolicy.label`), sin nada más (nunca familia, archivo ni hash). Riesgo alto: «Riesgo alto: <app>» y los textos de los dos primeros motivos guardados que sigan existiendo,
     uno por línea (sin ninguno, «Riesgo alto»); nunca la palabra «malware». La etiqueta la elige el autor de la app:
     sin caracteres de control ni de formato (también los de dirección bidi), en una línea, como mucho 40 caracteres
     (con «…») y, si queda vacía, el nombre del paquete (`AlertPolicy.label`).
@@ -1236,7 +1236,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     sin analizar (y no se pudo analizar), medio, bajo, solo comparada; luego la etiqueta. Con el módulo desactivado
     se muestran las filas guardadas bajo «Antivirus de apps desactivado: estos resultados pueden estar anticuados».
     La etiqueta de una app siempre pasa por `AlertPolicy.label`. El origen solo aparece como el motivo
-    «EgtKorin no ha podido comprobar que la instalara una tienda que reconoce»; los rastreadores, como «SDK de <nombre> (<categoría>)» con la nota de
+    «EgtKorin no ha podido comprobar que la instalara una tienda que reconoce»; el nombre del paquete, en «Acerca de»
+    («Paquete: <nombre>», sin limpiar); los rastreadores, como «SDK de <nombre> (<categoría>)» con la nota de
     que no indican qué datos se envían ni cambian el riesgo.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada, y desde CRY-016 un nombre solo cuenta si el instalador es app del sistema o está fijado, así que

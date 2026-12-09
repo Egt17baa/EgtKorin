@@ -130,6 +130,8 @@ private fun AboutCard(row: AppScanResultEntity) {
             },
         )
         Body(stringResource(R.string.apps_detail_scanned_at, Formats.dateTime(row.scannedAtMs)))
+        // As the system gives it, never through the label's cleaner (legal opinion I2).
+        Body(stringResource(R.string.apps_detail_package, row.packageName))
     }
 }
 

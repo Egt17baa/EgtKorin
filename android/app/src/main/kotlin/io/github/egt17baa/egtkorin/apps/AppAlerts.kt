@@ -139,7 +139,7 @@ class AppAlerts internal constructor(
             AlertKind.KNOWN_MALWARE -> {
                 builder
                     .setContentTitle(ctx.getString(R.string.apps_alert_malware_title, label))
-                    .body(ctx.getString(R.string.apps_known_malware_match))
+                    .body(malwareBody(name))
                     .addAction(action(R.string.apps_alert_uninstall, AppIntents.uninstallFromAlert(ctx, name)))
             }
 
@@ -159,6 +159,16 @@ class AppAlerts internal constructor(
         port.notify(name, ID_BASE, builder.build())
         updateSummary(name, nowHigh = kind == AlertKind.HIGH_RISK)
     }
+
+    /**
+     * The fixed sentence and, on a second line, the package name as the system gives it (never through
+     * [AlertPolicy.label]): the label is the app author's text, the package is what was analysed.
+     */
+    private fun malwareBody(packageName: String): String =
+        listOf(
+            ctx.getString(R.string.apps_known_malware_match),
+            ctx.getString(R.string.apps_detail_package, packageName),
+        ).joinToString("\n")
 
     /** The first two stored reasons, one per line; with none, «Riesgo alto». Never the word «malware». */
     private fun highBody(row: AppScanResultEntity): String =

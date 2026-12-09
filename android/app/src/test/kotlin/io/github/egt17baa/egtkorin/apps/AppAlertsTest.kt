@@ -496,9 +496,48 @@ class AppAlertsTest {
 
         val n = alertOf("com.a")!!
         assertEquals("Known-malware match: Label com.a", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-        val sentence = "One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos)"
-        assertEquals(sentence, n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertEquals(sentence, n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+        // Line 1 is the fixed sentence; line 2 the package name, as the system gives it.
+        val body =
+            "One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos)\n" +
+                "Package: com.a"
+        assertEquals(body, n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(body, n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    @Test
+    fun malware_body_shows_the_package_name_as_given_not_through_the_label_cleaner() {
+        // A label that the cleaner changes must not change the package line.
+        alerts.onResult(null, row("com.my_app.x", AppVerdict.KNOWN_MALWARE, label = "Evil‮\nBank"), false)
+
+        val n = alertOf("com.my_app.x")!!
+        assertEquals("Known-malware match: Evil Bank", titleOf("com.my_app.x"))
+        val big = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        val lines = big.lines()
+        assertEquals(2, lines.size)
+        assertEquals("Package: com.my_app.x", lines[1])
+    }
+
+    @Test
+    fun a_255_character_package_name_does_not_break_the_notification() {
+        val name = "com." + "a".repeat(251)
+        assertEquals(255, name.length)
+
+        postMalware(name)
+
+        // The system ellipsises a long text; the text is set and ends with the whole name.
+        val n = alertOf(name)
+        assertNotNull(n)
+        val text = n!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        assertTrue(text.endsWith("Package: $name"))
+        assertNotNull(n.extras.getCharSequence(Notification.EXTRA_TITLE))
+    }
+
+    @Test
+    fun high_risk_body_has_no_package_line() {
+        postHigh("com.a")
+
+        val text = alertOf("com.a")!!.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        assertFalse(text, text.contains("Package", ignoreCase = true))
     }
 
     @Test

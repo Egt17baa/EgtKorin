@@ -228,6 +228,7 @@
     <string name="apps_detail_version">Versión %1$s (%2$d)</string>
     <string name="apps_detail_version_code">Código de versión %1$d</string>
     <string name="apps_detail_scanned_at">Analizada el %1$s</string>
+    <string name="apps_detail_package">Paquete: %1$s</string>
     <string name="apps_detail_signer_changed">Esta app está firmada ahora con otro certificado: la confianza que le diste ya no cuenta.</string>
     <string name="apps_detail_no_signer">No se pudo leer el certificado de la app, así que no se puede marcar como de confianza.</string>
     <string name="apps_detail_admin_active">Esta app es administradora del dispositivo. Android no deja desinstalarla hasta que le quites ese permiso en los ajustes de seguridad.</string>
