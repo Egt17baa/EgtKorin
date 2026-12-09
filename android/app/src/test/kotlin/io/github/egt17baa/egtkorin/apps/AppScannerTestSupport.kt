@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import io.github.egt17baa.egtkorin.data.AppScanDao
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanFailure
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.data.ScannedFile
+import io.github.egt17baa.egtkorin.data.TrustedAppDao
+import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import java.io.IOException
+import java.security.MessageDigest
+
+internal const val SELF = "io.github.egt17baa.egtkorin"
+internal const val DAY_MS = 24L * 60 * 60 * 1000
+
+/** What [appFacts] scores without accessibility on, in the scorer's order. */
+internal val LOW_REASONS = listOf("OVERLAY", "SMS", "ACCESSIBILITY_DECLARED")
+
+/** The engine's hash of [path] in these tests: the SHA-256 of the path text, as lowercase hex. */
+internal fun hashOf(path: String): String =
+    MessageDigest.getInstance("SHA-256").digest(path.toByteArray()).joinToString("") { "%02x".format(it) }
+
+internal fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+
+@Suppress("LongParameterList") // Each test names only what it changes.
+internal fun appFacts(
+    name: String,
+    version: Long = 1,
+    updated: Long = 10,
+    paths: List<String> = listOf("/data/app/$name/base.apk"),
+    system: Boolean = false,
+    signing: String? = "sig-1",
+    accessibility: Boolean? = false,
+): AppFacts =
+    AppFacts(
+        summary = AppSummary(name, version, updated, paths, system),
+        label = "Label $name",
+        versionName = "v$version",
+        requested = setOf(SensitivePermission.SYSTEM_ALERT_WINDOW, SensitivePermission.READ_SMS),
+        granted = setOf(SensitivePermission.READ_SMS),
+        declaresAccessibilityService = true,
+        declaresNotificationListener = false,
+        declaresDeviceAdmin = false,
+        accessibilityEnabled = accessibility,
+        deviceAdminActive = false,
+        notificationListenerEnabled = false,
+        overlayAllowed = true,
+        origin = InstallOrigin.KNOWN_STORE,
+        installerPackage = "com.android.vending",
+        hiddenFromLauncher = false,
+        signingDigest = signing,
+    )
+
+internal class FakeApps : InstalledApps {
+    val installed = linkedMapOf<String, AppFacts>()
+    val throwing = mutableMapOf<String, Exception>()
+    val factsCalls = mutableListOf<String>()
+    var capabilityReads = 0
+
+    /** Runs before each answer of [facts]: lets a test change the device between two reads. */
+    var beforeFacts: (String) -> Unit = {}
+
+    fun install(f: AppFacts) {
+        installed[f.summary.packageName] = f
+    }
+
+    override fun summaries(): List<AppSummary> = installed.values.map { it.summary }
+
+    override fun capabilities(): ActiveCapabilities {
+        capabilityReads++
+        return ActiveCapabilities(emptySet(), emptySet(), emptySet())
+    }
+
+    override fun facts(
+        packageName: String,
+        caps: ActiveCapabilities,
+    ): AppFacts? {
+        factsCalls += packageName
+        beforeFacts(packageName)
+        throwing[packageName]?.let { throw it }
+        return installed[packageName]
+    }
+
+    override fun changedSince(sequence: Int): ChangedPackages? = null
+
+    override fun bootCount(): Int? = null
+}
+
+internal class FakeEngine(
+    private val hashesAtReads: () -> Unit = {},
+) : ScanEngine {
+    var opens = 0
+    var closes = 0
+    var openError: Throwable? = null
+    var scanError: Throwable? = null
+    var hashesLoaded = true
+    var trackers: List<String> = emptyList()
+    var trackerIssues: List<String> = emptyList()
+    val malware = mutableSetOf<String>()
+    val issues = mutableMapOf<String, String>()
+    val scans = mutableListOf<Pair<List<String>, Boolean>>()
+    val matched = mutableListOf<List<String>>()
+    var onScan: (List<String>) -> Unit = {}
+
+    /** Errors thrown by one call of `scan` only, by its index (0 = first call). */
+    val callErrors = mutableMapOf<Int, Throwable>()
+
+    override fun open(): ScanSession {
+        hashesAtReads()
+        opens++
+        openError?.let { throw it }
+        return object : ScanSession {
+            override fun scan(
+                paths: List<String>,
+                fullAnalysis: Boolean,
+            ): NativeScan {
+                scans += paths to fullAnalysis
+                onScan(paths)
+                scanError?.let { throw it }
+                callErrors[scans.size - 1]?.let { throw it }
+                val files =
+                    paths.map { p ->
+                        val issue = issues[p]
+                        if (issue != null) {
+                            FileScan(null, 1, false, issue)
+                        } else {
+                            val h = hashOf(p)
+                            FileScan(h, 1, hashesLoaded && h in malware, null)
+                        }
+                    }
+                return NativeScan(
+                    hashesLoaded,
+                    files,
+                    if (fullAnalysis) trackers else emptyList(),
+                    if (fullAnalysis) trackerIssues else emptyList(),
+                )
+            }
+
+            override fun match(hashes: List<ByteArray>): BooleanArray {
+                val asHex = hashes.map(::hex)
+                matched += asHex
+                return BooleanArray(asHex.size) { asHex[it] in malware }
+            }
+
+            override fun close() {
+                closes++
+            }
+        }
+    }
+}
+
+internal class FakeResults : AppScanDao {
+    val rows = linkedMapOf<String, AppScanResultEntity>()
+    val deletes = mutableListOf<List<String>>()
+    val upserts = mutableListOf<AppScanResultEntity>()
+    var failNextGet = false
+
+    override fun observeAll(): Flow<List<AppScanResultEntity>> = MutableStateFlow(rows.values.toList())
+
+    override fun observe(packageName: String): Flow<AppScanResultEntity?> = MutableStateFlow(rows[packageName])
+
+    override suspend fun get(packageName: String): AppScanResultEntity? {
+        if (failNextGet) {
+            failNextGet = false
+            throw IOException("disk I/O error")
+        }
+        return rows[packageName]
+    }
+
+    override suspend fun all(): List<AppScanResultEntity> = rows.values.toList()
+
+    override suspend fun upsert(r: AppScanResultEntity) {
+        upserts += r
+        rows[r.packageName] = r
+    }
+
+    override suspend fun delete(packageNames: List<String>) {
+        deletes += packageNames
+        packageNames.forEach { rows.remove(it) }
+    }
+
+    override suspend fun staleHashes(currentAtUnix: Long): List<AppScanResultEntity> =
+        rows.values.filter { it.hashesListAtUnix == null || it.hashesListAtUnix < currentAtUnix }
+}
+
+internal class FakeTrusted : TrustedAppDao {
+    val rows = mutableMapOf<String, TrustedAppEntity>()
+    var failGet = false
+
+    override fun observeAll(): Flow<List<TrustedAppEntity>> = MutableStateFlow(rows.values.toList())
+
+    override suspend fun get(packageName: String): TrustedAppEntity? {
+        if (failGet) throw IOException("disk I/O error")
+        return rows[packageName]
+    }
+
+    override suspend fun trust(e: TrustedAppEntity) {
+        rows[e.packageName] = e
+    }
+
+    override suspend fun untrust(packageName: String) {
+        rows.remove(packageName)
+    }
+}
+
+internal class FakeSettingsRepo(
+    initial: Settings,
+) : SettingsRepository {
+    val state = MutableStateFlow(initial)
+    var broken = false
+
+    override val settings: Flow<Settings>
+        get() = if (broken) flow { throw IOException("unreadable settings") } else state
+
+    override suspend fun update(transform: (Settings) -> Settings) {
+        state.value = transform(state.value)
+    }
+}
+
+internal class FakeCursor : ScanCursorStore {
+    val state = MutableStateFlow(ScanCursor())
+    override val cursor: Flow<ScanCursor> = state
+
+    override suspend fun update(transform: (ScanCursor) -> ScanCursor) {
+        state.value = transform(state.value)
+    }
+}
+
+internal data class Alert(
+    val previous: AppScanResultEntity?,
+    val current: AppScanResultEntity,
+    val trusted: Boolean,
+)
+
+/** The fields and helpers every `AppScanner*Test` class shares: one fresh scanner fixture per test. */
+@OptIn(ExperimentalCoroutinesApi::class)
+abstract class AppScannerFixture {
+    internal val apps = FakeApps()
+    internal var hashesAt: Long? = 100L
+    internal val events = mutableListOf<String>()
+    internal val engine = FakeEngine(hashesAtReads = { events += "open" })
+    internal val results = FakeResults()
+    internal val trusted = FakeTrusted()
+    internal val settings = FakeSettingsRepo(Settings(appScanEnabled = true))
+    internal val cursor = FakeCursor()
+    internal var suBinary = false
+    internal val root =
+        RootSignals(
+            fileExists = { suBinary && it == SU_PATHS.first() },
+            isInstalled = { false },
+            buildTags = { null },
+            systemProperty = { null },
+        )
+    internal val alerts = mutableListOf<Alert>()
+    internal val removed = mutableListOf<String>()
+    internal var alertError: RuntimeException? = null
+    internal var now = 50 * DAY_MS
+
+    internal fun scanner(scope: TestScope? = null) =
+        AppScanner(
+            apps = apps,
+            engine = engine,
+            results = results,
+            trusted = trusted,
+            settings = settings,
+            cursor = cursor,
+            root = root,
+            hashesListAt = {
+                events += "hashesAt"
+                hashesAt
+            },
+            alerts =
+                object : AppAlertSink {
+                    override fun onResult(
+                        previous: AppScanResultEntity?,
+                        current: AppScanResultEntity,
+                        trusted: Boolean,
+                    ) {
+                        alertError?.let { throw it }
+                        alerts += Alert(previous, current, trusted)
+                    }
+
+                    override fun onRemoved(packageName: String) {
+                        alertError?.let { throw it }
+                        removed += packageName
+                    }
+                },
+            clock = { now },
+            selfPackage = SELF,
+            dispatcher = scope?.let { UnconfinedTestDispatcher(it.testScheduler) } ?: Dispatchers.IO,
+        )
+
+    @Suppress("LongParameterList") // Each test names only what it changes.
+    internal fun row(
+        name: String,
+        version: Long = 1,
+        updated: Long = 10,
+        paths: List<String> = listOf("/data/app/$name/base.apk"),
+        status: ScanStatus = ScanStatus.COMPLETE,
+        failure: ScanFailure? = null,
+        verdict: AppVerdict = AppVerdict.LOW,
+        fullAnalysis: Boolean = true,
+        system: Boolean = false,
+        hashesListAt: Long? = 100,
+        files: List<ScannedFile> = paths.map { ScannedFile(it.substringAfterLast('/'), hashOf(it), false, null) },
+        scannedAt: Long = now,
+        reasons: List<String> = LOW_REASONS,
+    ) = AppScanResultEntity(
+        packageName = name,
+        label = "Label $name",
+        versionName = "v$version",
+        versionCode = version,
+        lastUpdateTime = updated,
+        pathsKey = paths.joinToString("\n"),
+        files = files,
+        system = system,
+        fullAnalysis = fullAnalysis,
+        status = status,
+        failure = failure,
+        verdict = verdict,
+        reasons = reasons,
+        trackers = emptyList(),
+        trackerIssues = emptyList(),
+        signingDigest = "sig-1",
+        hashesListAtUnix = hashesListAt,
+        scannedAtMs = scannedAt,
+    )
+
+    internal fun failedRow(
+        name: String,
+        hashesListAt: Long? = 100,
+    ) = row(
+        name,
+        status = ScanStatus.FAILED,
+        failure = ScanFailure.TIME_LIMIT,
+        verdict = AppVerdict.UNSCANNED,
+        reasons = emptyList(),
+        hashesListAt = hashesListAt,
+    )
+
+    internal fun hashOnlyRow(name: String) =
+        row(name, system = true, fullAnalysis = false, verdict = AppVerdict.NOT_RATED, reasons = emptyList())
+
+    internal fun store(r: AppScanResultEntity) {
+        results.rows[r.packageName] = r
+    }
+}

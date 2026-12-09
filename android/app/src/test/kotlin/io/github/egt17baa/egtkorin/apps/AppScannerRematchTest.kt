@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScannedFile
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppScannerRematchTest : AppScannerFixture() {
+    // ---- reconcile ----
+
+    @Test
+    fun reconcile_deletes_uninstalled_and_scans_new() =
+        runTest {
+            apps.install(appFacts("kept"))
+            apps.install(appFacts("new"))
+            store(row("kept"))
+            store(row("gone"))
+            val s = scanner(this)
+
+            assertEquals(1, s.reconcile())
+
+            assertEquals(listOf(listOf("/data/app/new/base.apk") to true), engine.scans)
+            assertEquals(setOf("kept", "new"), results.rows.keys)
+            assertEquals(listOf(listOf("gone")), results.deletes)
+            assertEquals(now, cursor.state.value.lastFullReconcileMs)
+        }
+
+    @Test
+    fun reconcile_deletes_in_chunks_of_at_most_900() =
+        runTest {
+            repeat(1_901) { store(row("gone$it")) }
+
+            scanner(this).reconcile()
+
+            assertEquals(listOf(900, 900, 101), results.deletes.map { it.size })
+            assertTrue(results.rows.isEmpty())
+        }
+
+    @Test
+    fun new_hash_list_in_a_pass_is_rematched_not_reread() =
+        runTest {
+            apps.install(appFacts("a"))
+            store(row("a", hashesListAt = 90))
+            engine.malware += hashOf("/data/app/a/base.apk")
+
+            assertEquals(1, scanner(this).scanAll())
+
+            assertTrue(engine.scans.isEmpty())
+            assertEquals(listOf(listOf(hashOf("/data/app/a/base.apk"))), engine.matched)
+            val r = results.rows.getValue("a")
+            assertEquals(AppVerdict.KNOWN_MALWARE, r.verdict)
+            assertEquals(100L, r.hashesListAtUnix)
+            assertTrue("rematch reads no facts", apps.factsCalls.isEmpty())
+        }
+
+    // ---- rematchHashes ----
+
+    @Test
+    fun rematch_marks_known_without_rereading_apks() =
+        runTest {
+            store(row("a", hashesListAt = 90, verdict = AppVerdict.LOW))
+            store(row("b", hashesListAt = 90, verdict = AppVerdict.LOW))
+            store(row("current", hashesListAt = 100, verdict = AppVerdict.LOW))
+            store(failedRow("failed", hashesListAt = 90))
+            engine.malware += hashOf("/data/app/a/base.apk")
+            engine.malware += hashOf("/data/app/current/base.apk")
+
+            assertEquals(1, scanner(this).rematchHashes())
+
+            assertTrue(engine.scans.isEmpty())
+            assertTrue(apps.factsCalls.isEmpty())
+            assertEquals(AppVerdict.KNOWN_MALWARE, results.rows.getValue("a").verdict)
+            assertTrue(
+                results.rows
+                    .getValue("a")
+                    .files
+                    .single()
+                    .known,
+            )
+            assertEquals(100L, results.rows.getValue("a").hashesListAtUnix)
+            assertEquals(AppVerdict.LOW, results.rows.getValue("b").verdict)
+            assertEquals(100L, results.rows.getValue("b").hashesListAtUnix)
+            assertEquals(AppVerdict.LOW, results.rows.getValue("current").verdict)
+            assertEquals(90L, results.rows.getValue("failed").hashesListAtUnix)
+            assertEquals(2, engine.matched.size)
+            val alerted = alerts.single { it.current.packageName == "a" }
+            assertEquals(AppVerdict.LOW, alerted.previous?.verdict)
+        }
+
+    @Test
+    fun rematch_recomputes_known_per_file() =
+        runTest {
+            val paths = listOf("/data/app/a/base.apk", "/data/app/a/split_x.apk")
+            val files =
+                listOf(
+                    ScannedFile("base.apk", hashOf(paths[0]), true, null),
+                    ScannedFile("split_x.apk", hashOf(paths[1]), false, null),
+                )
+            store(row("a", paths = paths, files = files, hashesListAt = 90, verdict = AppVerdict.KNOWN_MALWARE))
+            engine.malware += hashOf(paths[1])
+
+            assertEquals(0, scanner(this).rematchHashes())
+
+            assertTrue(engine.scans.isEmpty())
+            val r = results.rows.getValue("a")
+            assertEquals(listOf(false, true), r.files.map { it.known })
+            assertEquals(AppVerdict.KNOWN_MALWARE, r.verdict)
+        }
+
+    @Test
+    fun rematch_delisted_app_is_rescanned_from_apks() =
+        runTest {
+            val known = listOf(ScannedFile("base.apk", hashOf("/data/app/a/base.apk"), true, null))
+            store(row("a", files = known, hashesListAt = 90, verdict = AppVerdict.KNOWN_MALWARE))
+            apps.install(appFacts("a", accessibility = true))
+
+            assertEquals(0, scanner(this).rematchHashes())
+
+            assertEquals(listOf(listOf("/data/app/a/base.apk") to true), engine.scans)
+            val r = results.rows.getValue("a")
+            assertEquals(AppVerdict.HIGH, r.verdict)
+            assertFalse(r.files.single().known)
+            assertEquals(1, engine.opens)
+        }
+
+    @Test
+    fun rematch_rescans_a_row_whose_stored_hash_does_not_decode() =
+        runTest {
+            val bad = listOf(ScannedFile("base.apk", "zz".repeat(32), false, null))
+            store(row("a", files = bad, hashesListAt = 90, verdict = AppVerdict.LOW))
+            apps.install(appFacts("a"))
+            engine.malware += hashOf("/data/app/a/base.apk")
+
+            assertEquals(1, scanner(this).rematchHashes())
+
+            assertEquals(1, engine.scans.size)
+            assertEquals(AppVerdict.KNOWN_MALWARE, results.rows.getValue("a").verdict)
+        }
+
+    @Test
+    fun rematch_without_hash_list_touches_nothing() =
+        runTest {
+            hashesAt = null
+            store(row("a", hashesListAt = 90))
+
+            assertEquals(0, scanner(this).rematchHashes())
+
+            assertEquals(0, engine.opens)
+            assertTrue(results.upserts.isEmpty())
+        }
+}
