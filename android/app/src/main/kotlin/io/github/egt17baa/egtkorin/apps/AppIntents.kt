@@ -166,9 +166,9 @@ enum class UninstallStep { DETAILS_ONLY, SYSTEM_DIALOG_THEN_DETAILS }
 
 /**
  * Whether an uninstall request may open the system dialog. `MainActivity` is exported, so any app can send the
- * request: the dialog opens only for an app EgtKorin itself rated as known malware (the only alert that offers
- * «Desinstalar»), and never for an active device admin (Android refuses it; the details screen explains why). A
- * forged request can do no more than open a details screen. Nothing is ever uninstalled without the system's dialog.
+ * request: the dialog opens only for an app EgtKorin itself rated as a match with known malware (the only alert that
+ * offers «Desinstalar»), and never for an active device admin (Android refuses it; the details screen explains why).
+ * A forged request can do no more than open a details screen. Nothing is ever uninstalled without the system's dialog.
  */
 object UninstallFlow {
     /** [activeAdmins] null: unknown (the dialog still opens; Android itself refuses an admin). */

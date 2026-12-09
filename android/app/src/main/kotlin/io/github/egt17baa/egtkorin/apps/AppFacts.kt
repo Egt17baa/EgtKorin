@@ -32,9 +32,10 @@ enum class SensitivePermission {
 }
 
 /**
- * Where an app came from: a known store (or the device maker, for system apps), anything else ([UNKNOWN]: no
- * installer, a browser, a file manager, adb...), or [UNREADABLE] when Android would not say who installed it. Only
- * [UNKNOWN] counts as "installed outside a known store": a failed read accuses nobody.
+ * Where an app came from: [KNOWN_STORE] when a known store is confirmed as the installer (or the app is a system
+ * app), [UNKNOWN] when no known store could be confirmed as the installer (no installer, a browser, a file manager,
+ * adb, or a store name the system did not back up...), or [UNREADABLE] when Android would not say who installed it.
+ * Only [UNKNOWN] counts as "no known store confirmed": a failed read accuses nobody.
  */
 enum class InstallOrigin { KNOWN_STORE, UNKNOWN, UNREADABLE }
 

@@ -38,7 +38,7 @@ internal interface AlertPort {
  * high importance), one notification per app (tag = package, id [ID_BASE]), posted only when [AlertPolicy.decide]
  * says what the app merits changed, and cancelled when it no longer merits one or the app is gone.
  *
- * - Known malware: never grouped, never muted, actions «Desinstalar» and «Ver detalles».
+ * - Match with known malware: never grouped, never muted, actions «Desinstalar» and «Ver detalles».
  * - High risk: group [GROUP_HIGH]; inside one [batch] (one background run) only the first one sounds; from two
  *   active ones a silent count-only summary ([SUMMARY_ID]) is shown. Action «Ver detalles».
  * - Lock screen (CRY-009): private, with a public version that says only «EgtKorin» and [R.string.apps_alert_public].

@@ -32,8 +32,8 @@ object AlertPolicy {
         }
 
     /**
-     * What to post now. Null on every write that changes nothing. Known malware alerts when the row becomes known
-     * malware, or when a known hash appears that [previous] did not have (a set that only shrinks is silent). High
+     * What to post now. Null on every write that changes nothing. A match with known malware alerts when the row
+     * becomes one, or when a known hash appears that [previous] did not have (a set that only shrinks is silent). High
      * risk alerts when the row becomes high, or when both signers are known and differ (a repackaged app).
      */
     fun decide(
