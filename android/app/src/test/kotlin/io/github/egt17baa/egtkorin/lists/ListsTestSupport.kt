@@ -92,6 +92,14 @@ internal class FakeEngine(
     /** How many manifests the engine was asked to verify. */
     val verifications = AtomicInteger()
 
+    /** Calls of the list check by bytes ([nativeCheckListFile]) and by path ([nativeCheckListFileAt]). */
+    val bytesChecks = AtomicInteger()
+    val pathChecks = AtomicInteger()
+
+    /** Files the engine cannot open: [nativeCheckListFileAt] answers `cannot read list …` for them. */
+    @Volatile
+    var unreadable: (File) -> Boolean = { false }
+
     override fun isEngineAvailable() = true
 
     override fun nativeVerifyManifest(
@@ -108,6 +116,33 @@ internal class FakeEngine(
     }
 
     override fun nativeCheckListFile(
+        sha256Hex: String,
+        size: Long,
+        bytes: ByteArray,
+    ) {
+        bytesChecks.incrementAndGet()
+        checkBytes(sha256Hex, size, bytes)
+    }
+
+    /** As the engine: the file is read here, by its path, with the message of a file it cannot open. */
+    override fun nativeCheckListFileAt(
+        sha256Hex: String,
+        size: Long,
+        path: String,
+    ) {
+        pathChecks.incrementAndGet()
+        val file = File(path)
+        val bytes =
+            try {
+                if (unreadable(file)) throw IOException("Permission denied")
+                file.readBytes()
+            } catch (e: IOException) {
+                refuse("cannot read list \"$path\": ${e.message}")
+            }
+        checkBytes(sha256Hex, size, bytes)
+    }
+
+    private fun checkBytes(
         sha256Hex: String,
         size: Long,
         bytes: ByteArray,

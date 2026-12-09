@@ -349,6 +349,48 @@ class ListsUpdaterTest {
         assertActiveIs(release2)
     }
 
+    // Final review M7: every list is checked by its path; the engine reads it, never through the Java heap.
+
+    @Test
+    fun update_checks_lists_by_path_without_loading_them() {
+        publish(release1)
+
+        assertEquals(UpdateResult.Updated(release1.generatedAtUnix), runBlocking { updater().runOnce() })
+
+        assertEquals("no list is read into a ByteArray", 0, engine.bytesChecks.get())
+        assertEquals("one check per list in the stage", release1.lists.size, engine.pathChecks.get())
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun reuse_checks_by_path() {
+        installFirst()
+        engine.bytesChecks.set(0)
+        engine.pathChecks.set(0)
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)
+        publish(release2)
+
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+
+        assertFalse("the active malware list is reused", server.requested(malware1.file))
+        assertEquals(0, engine.bytesChecks.get())
+        assertEquals("the reused active file, then both files in the stage", 3, engine.pathChecks.get())
+        assertActiveIs(release2)
+    }
+
+    @Test
+    fun unreadable_stage_file_is_still_a_storage_failure() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(ads2, malware1), signer))
+        engine.unreadable = { it.name == ads2.file && it.parentFile.name.startsWith("stage-") }
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { updater().runOnce() })
+
+        assertActiveIs(release1)
+        assertTrue(stagesLeft().isEmpty())
+    }
+
     @Test
     fun same_generation_with_lost_files_is_installed_again() {
         val first = installFirst()

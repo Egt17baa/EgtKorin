@@ -349,4 +349,36 @@ class ListsRecoveryTest {
         active.files.getValue("ads").writeText("KFL2 tampered")
         assertFalse("a list that no longer matches", active.stillVerifies(engine, ListsKeys.PUBLIC_KEYS_HEX))
     }
+
+    // Final review M7: the recovery checks every list by its path too.
+
+    @Test
+    fun recovery_checks_by_path() {
+        twoGenerations()
+        corruptPointer("garbage")
+        engine.bytesChecks.set(0)
+        engine.pathChecks.set(0)
+
+        val outcome = store.recoverPointer(engine, ListsKeys.PUBLIC_KEYS_HEX)
+
+        assertEquals(PointerRecovery.Repointed(release2.generatedAtUnix), outcome)
+        assertEquals("both lists of each generation", 4, engine.pathChecks.get())
+        assertTrue(checkNotNull(store.active()).stillVerifies(engine, ListsKeys.PUBLIC_KEYS_HEX))
+        assertEquals("and both active lists again", 6, engine.pathChecks.get())
+        assertEquals("no list is read into a ByteArray", 0, engine.bytesChecks.get())
+    }
+
+    @Test
+    fun recovery_unreadable_list_stays_inconclusive() {
+        twoGenerations()
+        val newest = checkNotNull(store.active()).files.getValue("ads")
+        corruptPointer("garbage")
+        engine.unreadable = { it == newest }
+
+        val outcome = store.recoverPointer(engine, ListsKeys.PUBLIC_KEYS_HEX)
+
+        assertEquals("a list that cannot be read is not a broken one", PointerRecovery.Inconclusive, outcome)
+        assertNull(store.active())
+        assertEquals(2, generations())
+    }
 }

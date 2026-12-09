@@ -345,9 +345,8 @@ class ListsUpdater(
             val dest = File(stage, list.file)
             val source = active[list.file]
             if (source == null || !reuse(source, dest, list)) http.downloadTo(list, dest)
-            // Size and SHA-256 of what is now in the stage, however it got there.
-            val bytes = read(dest, list.size)
-            engine { native.nativeCheckListFile(list.sha256, list.size, bytes) }
+            // Size and SHA-256 of what is now in the stage, however it got there, read by the engine from its path.
+            local { engine { native.checkListAt(list, dest) } }
         }
         // The engine loads every list exactly as the filter would before anything is switched.
         for (list in manifest.lists) {
@@ -364,8 +363,7 @@ class ListsUpdater(
         val intact =
             source.length() == list.size &&
                 try {
-                    val bytes = source.inputStream().use { readBounded(it, list.size.toInt()) }
-                    native.nativeCheckListFile(list.sha256, list.size, bytes)
+                    native.checkListAt(list, source)
                     true
                 } catch (_: KorinException) {
                     false
@@ -450,11 +448,6 @@ private fun ListsDownloader.downloadBytes(
     network { download(name, maxBytes, out) }
     return out.toByteArray()
 }
-
-private fun read(
-    file: File,
-    maxBytes: Long,
-): ByteArray = local { file.inputStream().use { readBounded(it, maxBytes.toInt()) } }
 
 /** Marks write errors of the destination file as local, whatever the downloader does with them. */
 private class LocalErrors(

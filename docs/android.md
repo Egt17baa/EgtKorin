@@ -302,10 +302,12 @@ GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x qu
   posterior al instalado (igual: al día si sus ficheros siguen intactos; menor: `ROLLBACK`) y como mucho 48 h por delante del reloj del móvil
   (`CLOCK_SKEW`). Firma que no verifica: `BAD_SIGNATURE`; firma válida sobre un JSON que no se puede leer
   (`invalid manifest JSON`): `BAD_FILE`. Cada lista con nombre `<kind>-<16 hex del sha256>.<kfl|khs>`, tamaño y SHA-256
-  (`nativeCheckListFile`) y carga de prueba en el motor (`nativeValidateListFile`) en el directorio de
-  preparación. Una lista activa con el mismo nombre y hash se enlaza (o copia) sin descargarla; si no se puede
-  leer, se descarga de nuevo. Un error inesperado termina la ejecución con `STORAGE` (la cancelación se propaga)
-  y el aviso de cambio (`OnListsChanged`) no puede deshacer ni ocultar una actualización ya hecha.
+  comprobados por ruta (`nativeCheckListFileAt`: el motor lee el fichero a trozos y nunca pasa por el montón de
+  Java; un fichero que no puede abrir, `cannot read list …`, es `STORAGE` y no `BAD_FILE`) y carga de prueba en
+  el motor (`nativeValidateListFile`) en el directorio de preparación. Una lista activa con el mismo nombre y
+  hash se enlaza (o copia) sin descargarla; si no se puede leer, se descarga de nuevo. Un error inesperado
+  termina la ejecución con `STORAGE` (la cancelación se propaga) y el aviso de cambio (`OnListsChanged`) no
+  puede deshacer ni ocultar una actualización ya hecha.
 - Generaciones (`FileListsStore`, en `noBackupFilesDir/lists`): `stage-*` (preparación), `gen-*` (generaciones
   inmutables) y el puntero `active` (generación, `generated_at`, listas), que se escribe el último con fichero
   temporal, `fsync`, renombrado atómico y `fsync` del directorio. Ese puntero es el estado anti-retroceso. Un
@@ -323,8 +325,9 @@ GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x qu
   Un puntero que existe pero no se puede leer o está corrupto **no** es «nada instalado» (revisión final I7,
   `recoverPointer`), y su recuperación **nunca baja el suelo anti-retroceso** (re-revisión N2). Se vuelve a
   verificar desde cero cada `gen-*` con las claves actuales: manifiesto y firma, y después nombre, tamaño y
-  SHA-256 firmados de cada lista. El suelo es el `generated_at` más reciente de las generaciones cuyo manifiesto
-  firmado verifica, aunque alguna de sus listas ya no. Entonces, exactamente:
+  SHA-256 firmados de cada lista (por ruta, como en la actualización). El suelo es el `generated_at` más
+  reciente de las generaciones cuyo manifiesto firmado verifica, aunque alguna de sus listas ya no. Entonces,
+  exactamente:
   - si alguna generación no se puede leer (error de almacenamiento: su fecha es desconocida), no se toca nada y
     la ejecución falla como `STORAGE` (se reintenta en la siguiente);
   - si ningún manifiesto verifica (nada en disco es de confianza con las claves actuales, p. ej. tras retirar
