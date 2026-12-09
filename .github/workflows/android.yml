@@ -408,6 +408,8 @@ jobs:
   # real libkorin_jni.so through NativeLoader, checks the bundled snapshot and
   # hostile inputs; the filter/ tests run the DNS filter end to end (VPN service,
   # large replies, a 60 s soak) against scripts/e2e_dns_stub.py on the runner.
+  # apps/AppScanEndToEndTest runs the app scan end to end against a fabricated
+  # APK built here (scripts/build_e2e_target.sh) and installed beside the app.
   # docs/android.md, "Pruebas en el emulador".
   emulator:
     # Explicit name: adding the page-size key to the matrix must not change the
@@ -493,6 +495,10 @@ jobs:
             --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
       - name: build debug APK and instrumented test APK
         run: cd android && ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest
+      # Plan 5a Task 16: the fabricated target of AppScanEndToEndTest (pinned SDK, throwaway key). It is installed
+      # on the emulator only; it never enters the app's APK.
+      - name: build e2e target APK
+        run: scripts/build_e2e_target.sh "$HOME/android-sdk" "$RUNNER_TEMP/e2e-target"
       # The emulator action runs each script line on its own, so the smoke test
       # lives in one bash file. am instrument exits 0 even when a test fails:
       # success is "OK (n tests)" with no failure marker in the output.
@@ -546,10 +552,19 @@ jobs:
           apks=android/app/build/outputs/apk
           adb install -r "$apks/debug/app-debug.apk"
           adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
+          adb install -r "$RUNNER_TEMP/e2e-target/e2e-target.apk"
+          target_sha="$(cat "$RUNNER_TEMP/e2e-target/e2e-target.sha256")"
+          echo "e2e target APK SHA-256: $target_sha"
           # API 26 cannot clear its 'main' buffer ("failed to clear"): harmless, the dumps below are bounded.
           adb logcat -c || true
           pkg=io.github.egt17baa.egtkorin
           runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+          apps_test="$pkg.apps.AppScanEndToEndTest"
+          sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+          # Android 13+: the app alerts need POST_NOTIFICATIONS (the tests check it is granted).
+          if [[ "$sdk" =~ ^[0-9]+$ ]] && [ "$sdk" -ge 33 ]; then
+            adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          fi
           # Prints the run's output and its measurements; fails the job (with the app's logs) unless it passed.
           check_run() {
             printf '%s\n' "$2"
@@ -569,13 +584,30 @@ jobs:
               exit 1
             fi
           }
+          # Plan 5a Task 16: the app scan end to end, alone and first, with the target's SHA-256 (CI computed it;
+          # the test injects it into a hash list of its own). A test skipped by an assumption also reports OK:
+          # require the line each test logs when it passed.
+          out="$(timeout 600 adb shell am instrument -w -e e2eTargetSha256 "$target_sha" \
+            -e class "$apps_test" "$runner" 2>&1 || true)"
+          check_run "app scan end to end (Plan 5a Task 16)" "$out"
+          passed="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          for t in fabricated_apk_with_injected_hash_is_known_malware_and_alerts same_apk_without_hash_is_not_known \
+            new_hash_list_rematch_turns_known_and_alerts uninstall_intent_resolves_to_system_dialog \
+            hostile_path_throws_korin_exception_and_process_survives sha256_self_check_passes_on_this_image \
+            notification_tap_reuses_the_open_activity second_known_match_during_a_batch_also_alerts; do
+            if ! grep -q "AppScanEndToEndTest passed $t:" <<<"$passed"; then
+              echo "::error::AppScanEndToEndTest.$t did not log that it passed (skipped or not run)"
+              exit 1
+            fi
+          done
+          adb logcat -c || true
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
-          out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 "$runner" 2>&1 || true)"
+          out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
+            -e notClass "$apps_test" "$runner" 2>&1 || true)"
           check_run "instrumented tests" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
           # prueba builds do not declare. Revoking kills the app's process, so it happens here, between two
           # runs; the test itself fails if the permission is still granted.
-          sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
           if [[ "$sdk" =~ ^[0-9]+$ ]] && [ "$sdk" -ge 37 ]; then
             adb shell pm revoke "$pkg" android.permission.ACCESS_LOCAL_NETWORK \
               || echo "::warning::pm revoke of ACCESS_LOCAL_NETWORK failed (the test reports the permission state)"

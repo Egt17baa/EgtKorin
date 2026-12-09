@@ -761,6 +761,35 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   al pasar (una prueba saltada también da `OK`). Si falla, el mensaje lleva el estado del permiso, `dumpsys
   netpolicy`, el estado del filtro y las redes VPN, y el script vuelca el logcat y las líneas VPN/DNS de
   `dumpsys connectivity`.
+- **`AppScanEndToEndTest`** (`app/src/androidTest/.../apps/`, Plan 5a tarea 16): el antivirus de apps de principio
+  a fin con el `AppScanner` de producción, el motor real, `PackageManager`, Room (en memoria) y `AppAlerts` (avisos
+  reales). El objetivo es una APK fabricada por el proyecto, sin permisos, componentes ni recursos
+  (`android/e2e-target`, paquete `io.github.egt17baa.egtkorin.e2etarget`, minSdk 26, targetSdk 35), con una clase
+  `io.github.egt17baa.e2etarget.tracker.Probe` que no hace nada. La construye `scripts/build_e2e_target.sh <sdk>
+  <salida>` (javac → d8 → aapt2 link → zipalign → apksigner, con la plataforma y las build-tools fijadas y una clave
+  EC efímera creada con `keytool` y borrada al terminar) y deja `e2e-target.apk` y su SHA-256 en
+  `e2e-target.sha256`. **No entra nunca en la APK de la app**: solo se instala en el emulador (el hash de la APK
+  reproducible no cambia). La CI la instala junto a la app, concede `POST_NOTIFICATIONS` en la API 33+
+  (`pm grant`; sin él Android descarta los avisos) y lanza esta clase sola y antes que las demás con
+  `-e e2eTargetSha256 <sha256>`; la ejecución principal la excluye (`-e notClass`). La prueba escribe en `cacheDir`
+  su propia lista KHS1 (`KHS1`, versión 1, el hash inyectado) y usa una firma de rastreador propia (`e2e-test`,
+  prefijo `Lio/github/egt17baa/e2etarget/tracker/`): ni prefijos de terceros ni malware real. Sin el argumento o
+  sin el objetivo instalado, todas fallan (ninguna se omite). Comprueba: con el hash en la lista, fila
+  `KNOWN_MALWARE` y `COMPLETE` con el hash que calculó el motor sobre la APK instalada y el rastreador `e2e-test`,
+  y un aviso activo en el canal `app_alerts` (etiqueta = paquete, id `0x200000`, título fijo, acciones
+  «Desinstalar» y «Ver detalles» con sus `PendingIntent` exactos; el emulador está en inglés, así que el texto se
+  compara con el recurso y aparte se comprueba que el español es «Desinstalar»); con otra lista, `COMPLETE`,
+  `LOW`, mismo hash, `e2e-test` y ningún aviso; una lista nueva que sí lo contiene: `rematchHashes` la convierte en
+  `KNOWN_MALWARE` sin releer la APK (misma hora de análisis) y avisa; «Desinstalar» resuelve a una actividad del
+  sistema (el diálogo de desinstalación; no se pulsa) y `UninstallFlow` lo permite; rutas hostiles (relativa, con
+  `..`, de más de 4096 bytes, 65 rutas, ninguna, contexto cerrado) lanzan `KorinException`, un archivo inexistente
+  sale como `unreadable` y el proceso y la misma sesión siguen analizando; `sha256SelfCheck(KorinNative)` pasa
+  con la biblioteca de esta APK en cada imagen; con `MainActivity` abierta (arrancada por la instrumentación), el
+  toque simple de una notificación (`AppIntents.openApp`, el mismo para estado, resumen y aviso de peligro) llega
+  a esa actividad (`onNewIntent`) y no crea una segunda (un contador de `onCreate`); y dos coincidencias en una
+  misma ejecución (`AppAlerts.batch`, el objetivo y la propia APK de pruebas, cuyo hash también se inyecta)
+  avisan las dos, sin grupo ni silencio. Cada prueba registra al pasar una línea `EgtKorinE2E`
+  («AppScanEndToEndTest passed <prueba>») y el script exige las ocho (una prueba omitida también da `OK`).
 
 **Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
 VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →
@@ -768,6 +797,63 @@ siempre activa + bloquear; comprobar que el filtro arranca solo tras reiniciar, 
 bloquea, que la descarga de listas sigue funcionando (la app está excluida de su VPN) y que, si el filtro
 falla repetidamente, pasa a «Fallback» con aviso en vez de dejar el móvil sin red. La lógica de fallback la
 cubren las pruebas JVM de `FilterRunner`.
+
+#### Comprobaciones manuales pendientes
+
+Lo que ni la CI ni este entorno pueden ver: no hay más dispositivos que los emuladores x86_64 de la CI, a los que
+solo llegan `am instrument` y el script del job, y una cifra de batería o de CPU de un emulador no dice nada de un
+móvil. Ninguna de estas comprobaciones se hizo en el Plan 5a y ninguna lo bloquea; el código sigue como está, con el
+coste que aceptaron las decisiones que lo eligieron. Es el guion para el agente `tester-android` del complemento
+`android-qa-libre` o para una persona con un móvil (el móvil arm64 real ya estaba pendiente). Si alguna falla, su
+arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué hacer → qué debe verse.
+
+*Mediciones (solo con un móvil real):*
+
+- **Batería de la primera pasada:** activar el antivirus de apps por primera vez con muchas apps instaladas y dejar
+  terminar la pasada `FULL` → en Ajustes → Batería, el consumo de EgtKorin se limita a la duración de la pasada y
+  no sigue después.
+- **CPU de la interfaz en segundo plano** (tarea 13, menor 6): durante una pasada `FULL`, salir de la app (también
+  desde la ficha de una app) y medir la CPU del proceso (`adb shell top -p <pid>` o el perfilador) → el gasto es el
+  del análisis; el hilo principal queda en reposo.
+- **Abrir la app con el módulo apagado** (tarea 11, C6): con el antivirus de apps desactivado, abrir y cerrar la
+  app varias veces → los trabajos que arranca cada apertura (`adb shell dumpsys jobscheduler`) terminan en el
+  acto sin analizar nada (ninguna fila ni notificación de progreso) y no se notan en la batería.
+- **Instalación durante la primera pasada** (decisiones 4, preocupación 1): instalar una app mientras corre la
+  primera pasada `FULL` → la app nueva se analiza al terminar la pasada (no se pierde) y se anota cuánto esperó.
+- **`BOOT_COUNT` ilegible:** en un móvil o imagen cuyo `adb shell settings get global boot_count` no dé un número →
+  tras un reinicio, la siguiente ejecución periódica sigue funcionando (relee los datos de todas las apps, más
+  lenta, pero sin errores ni avisos repetidos).
+
+*En pantalla (emulador o móvil):*
+
+- **Arranque en frío con el módulo encendido** (tarea 13, menor 11): forzar la detención de la app y abrirla →
+  anotar si se ve «Protección parcial · Antivirus de apps desactivado» (o «Desactivado») y durante cuánto; lo
+  correcto es que no aparezca, o solo un instante antes del estado real.
+- **«Pausar» y al momento «Reanudar»** durante la primera pasada → una sola notificación de progreso y la cuenta
+  sigue desde donde iba, sin volver a cero.
+- **«Analizar ahora» con una pasada en marcha** → no aparece una segunda notificación de progreso.
+- **Fin de una pasada `FULL`** → la notificación de progreso desaparece.
+- **Notificación de un trabajo parado** (tarea 11, re-revisión 2): pausar o desactivar el módulo con la pasada en
+  marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
+- **Permiso de notificaciones** (API 33+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
+  inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
+  la pestaña Apps cambia según la respuesta.
+- **«Ver detalles» y «Desinstalar» de un aviso** → ambos abren la ficha de esa app; «Desinstalar» abre antes el
+  diálogo del sistema y, tras desinstalar, la ficha dice que la app ya no está.
+- **Aviso de B estando en la ficha de A:** tocar el aviso de otra app → se abre la ficha de B, sin una segunda
+  `MainActivity` (Atrás no vuelve a otra copia de la app).
+- **Girar el móvil durante «Volver a analizar»** → el análisis sigue y el resultado aparece en la ficha.
+- **Botones desactivados** en tema claro y oscuro → se ven atenuados y no responden.
+- **Tarjeta del antivirus durante una llamada en curso** (activar o desactivar) → no admite otro toque hasta que
+  termina.
+- **Aviso de root** en una imagen rooteada → aparece «Tu móvil parece estar rooteado (…)»; al apagar el módulo,
+  desaparece.
+- **Varias apps de riesgo alto a la vez** (tarea 12, menor 4): tras un análisis que marca dos o más, el resumen
+  («N apps con riesgo alto») coincide con los avisos visibles, y vuelve a coincidir al descartar uno.
+- **Cambios de red con el filtro encendido** (15c, M5): pasar de Wi-Fi a datos y viceversa, y activar y
+  desactivar el modo avión → sin cortes ni ANR, el filtro no se queda en «Iniciando» y el estado del DNS privado es
+  el correcto justo después de cada cambio. Lo que hay hoy es `FilterEndToEndTest` y la prueba de estrés, en verde
+  en las tres imágenes.
 
 ### Antivirus de apps (Plan 5a)
 
@@ -1293,7 +1379,10 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `smoke.sh` falla si `adb shell getconf PAGE_SIZE` no coincide, de modo que la pata de 16 KB no puede pasar
   en verde con un invitado de 4 KB; si no puede medirlo, el error incluye la salida cruda de `getconf` y de
   `smaps`. `am instrument` va acotado con `timeout` y tras la ejecución se imprimen las líneas `EgtKorinE2E`
-  de logcat (mediciones). El nombre del job se fija con `name:` para que la clave nueva no cambie
+  de logcat (mediciones). Además, el job construye la APK objetivo de `AppScanEndToEndTest` con
+  `scripts/build_e2e_target.sh` (SDK fijado, clave efímera), la instala, concede `POST_NOTIFICATIONS` en la API 33+ y
+  lanza esa clase sola, primero, con su SHA-256; exige la línea `EgtKorinE2E` de cada una de sus ocho pruebas. El
+  nombre del job se fija con `name:` para que la clave nueva no cambie
   los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
   los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la
   revisión de la imagen (`ro.build.fingerprint`) se registra en el log de cada ejecución.

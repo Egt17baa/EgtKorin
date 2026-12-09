@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Fabricated target of AppScanEndToEndTest (Plan 5a Task 16), built by scripts/build_e2e_target.sh: no
+     permission, no component, no resource, never run. Only its hash and the class names of its DEX matter. It
+     never enters the app's APK (docs/android.md, "Pruebas en el emulador"). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.egt17baa.egtkorin.e2etarget"
+    android:versionCode="1"
+    android:versionName="1">
+
+    <uses-sdk
+        android:minSdkVersion="26"
+        android:targetSdkVersion="35" />
+
+    <application
+        android:allowBackup="false"
+        android:hasCode="true"
+        android:label="EgtKorin E2E target" />
+</manifest>
