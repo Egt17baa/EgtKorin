@@ -403,6 +403,24 @@ class Run(unittest.TestCase):
                     self.assertIn("the advisory check could not run: CheckError: advisory GHSA-cxww-7g56-2vh6",
                                   out)
 
+    def test_empty_withdrawn_exits_2_and_a_real_timestamp_still_skips_the_advisory(self):
+        for value in ("", "  ", "\t\n"):
+            with self.subTest(value=value):
+                vuln = self.put(self.full_action_vuln(), ("withdrawn",), value)
+                rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": vuln}))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("advisory GHSA-cxww-7g56-2vh6: malformed field (withdrawn is empty)", out)
+        # An advisory that affects the pinned action is reported; the same one, withdrawn, is skipped.
+        live = self.full_action_vuln()
+        live["affected"][0]["ranges"] = [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}]}]
+        rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": live}))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NOT EXCEPTED: actions/download-artifact", out)
+        gone = self.put(json.loads(json.dumps(live)), ("withdrawn",), "2026-11-01T00:00:00Z")
+        rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": gone}))
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("GHSA-cxww-7g56-2vh6", out)
+
     def test_absent_and_null_osv_fields_take_the_default(self):
         # The only case that takes a default; absent and null behave the same and never exit 2.
         for path, kind in self.FIELDS:

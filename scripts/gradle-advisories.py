@@ -96,7 +96,9 @@ def check_vuln(vuln):
     if not isinstance(vuln, dict):
         raise CheckError("advisory is not an object")
     want(vuln, "id", str, "a string")
-    want(vuln, "withdrawn", str, "a string")
+    w = want(vuln, "withdrawn", str, "a string")
+    if w is not None and w.strip() == "":
+        bad("withdrawn is empty")  # neither withdrawn nor not withdrawn: data this script cannot read
     for alias in _items(want(vuln, "aliases", list, "a list")):
         if not isinstance(alias, str):
             bad("an alias is not a string")
