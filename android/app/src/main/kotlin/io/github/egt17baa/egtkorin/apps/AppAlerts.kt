@@ -227,13 +227,7 @@ class AppAlerts internal constructor(
     }
 
     /** The summary's tap: the app, with no action (Task 13 may open the app list). */
-    private fun openApp(): PendingIntent =
-        PendingIntent.getActivity(
-            ctx,
-            0,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+    private fun openApp(): PendingIntent = AppIntents.openApp(ctx)
 
     @Suppress("TooGenericExceptionCaught") // Contained: an alert must never stop the scan (SecurityException included).
     private inline fun contained(

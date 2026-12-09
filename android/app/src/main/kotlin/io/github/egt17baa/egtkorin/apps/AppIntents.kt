@@ -52,6 +52,19 @@ object AppIntents {
     /** The security settings: there is no public action for the list of device admin apps. */
     fun deviceAdminSettings(): Intent = Intent(Settings.ACTION_SECURITY_SETTINGS)
 
+    /**
+     * A notification's plain tap (the filter's notifications, the high risk summary): `MainActivity` with no action.
+     * With [ACTIVITY_FLAGS] an open `MainActivity` gets `onNewIntent` (which ignores an intent with no alert action)
+     * and no second instance is stacked.
+     */
+    fun openApp(context: Context): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).addFlags(ACTIVITY_FLAGS),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
     /** «Ver detalles» and the alert's tap: `MainActivity` asked to show [packageName]'s details. */
     fun openDetails(
         context: Context,

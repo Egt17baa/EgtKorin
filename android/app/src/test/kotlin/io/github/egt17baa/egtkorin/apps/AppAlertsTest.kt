@@ -3,8 +3,12 @@ package io.github.egt17baa.egtkorin.apps
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.service.notification.StatusBarNotification
+import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -450,6 +454,22 @@ class AppAlertsTest {
         val shown = s.texts() + "\n" + s.publicVersion!!.texts()
         listOf("com.a", "com.b", "Label").forEach { assertFalse(it, shown.contains(it)) }
         assertNotNull(s.contentIntent)
+    }
+
+    @Test
+    fun summary_tap_reuses_the_open_activity() {
+        postHigh("com.a")
+        postHigh("com.b")
+        val tap = shadowOf(summary()!!.contentIntent)
+
+        val intent = tap.savedIntent
+        assertEquals(ComponentName(context, MainActivity::class.java), intent.component)
+        val reuse = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        assertEquals(reuse, intent.flags and reuse)
+        assertNull("no alert action: MainActivity.onNewIntent ignores it", intent.action)
+        assertTrue(tap.isActivity)
+        assertEquals(0, tap.requestCode)
+        assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, tap.flags)
     }
 
     // ---- texts and actions (rulings E6 and F) ----

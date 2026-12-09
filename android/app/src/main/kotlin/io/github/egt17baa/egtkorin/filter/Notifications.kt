@@ -11,6 +11,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import java.text.DateFormat
@@ -272,13 +273,7 @@ class FilterNotifications(
         return builder.build()
     }
 
-    private fun openApp(): PendingIntent =
-        PendingIntent.getActivity(
-            ctx,
-            0,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+    private fun openApp(): PendingIntent = AppIntents.openApp(ctx)
 
     companion object {
         const val CHANNEL_STATUS = "filter_status"

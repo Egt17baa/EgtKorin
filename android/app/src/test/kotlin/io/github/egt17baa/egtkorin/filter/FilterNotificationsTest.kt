@@ -3,11 +3,16 @@ package io.github.egt17baa.egtkorin.filter
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -82,5 +87,19 @@ class FilterNotificationsTest {
         notifications.danger("BBBB", FilterCategory.PHISHING, null)
 
         assertEquals(2, posted().size)
+    }
+
+    @Test
+    fun status_tap_reuses_the_open_activity() {
+        val tap = shadowOf(notifications.status(FilterState.Active(emptySet()), bypass = false).contentIntent)
+
+        val intent = tap.savedIntent
+        assertEquals(ComponentName(context, MainActivity::class.java), intent.component)
+        val reuse = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        assertEquals(reuse, intent.flags and reuse)
+        assertNull(intent.action)
+        assertTrue(tap.isActivity)
+        assertEquals(0, tap.requestCode)
+        assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, tap.flags)
     }
 }
