@@ -458,6 +458,19 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye.
    **Ninguna fuente aprobada necesita clave de acceso: el secreto de repositorio
    `ABUSECH_AUTH_KEY` no es necesario y no debe crearse** (Task 7, paso 4, queda sin ese
    secreto). Todas las entradas de `data/sources.json` llevan `auth: null`.
+7. **App marcada por error** (dictamen de 2026-12-09, I3). Es el cauce de rectificación del desarrollador de una app
+   que la pestaña «Apps» muestra como coincidencia con malware conocido (el §4.2 cubre los dominios bloqueados;
+   `README.md` enlaza este apartado):
+
+   > **App marcada por error.** Si desarrollas una app que EgtKorin muestra como coincidencia con
+   > malware conocido y crees que es un error, abre un *issue* en el repositorio con el nombre del
+   > paquete, la versión y el SHA-256 que muestra la ficha. Si se confirma que el archivo es
+   > legítimo, su hash se añade a `data/hashes-allow.txt` y deja de coincidir desde la siguiente
+   > publicación de las listas. Además, te indicaremos qué fuente lo incluye (ESET `malware-ioc` o
+   > Cisco Talos IOCs) para que puedas pedir allí la corrección.
+
+   El repositorio es `https://github.com/Egt17baa/EgtKorin/issues` (§4.2). El mecanismo técnico es
+   `data/hashes-allow.txt` (`docs/formats.md`, «Hashes permitidos»).
 
 ## 5. Conclusión
 
@@ -784,7 +797,9 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
   - (a) **Solo `hashes`.** Los `.txt` mezclan SHA-256 con IP, URL y dominios de webs legítimas
     comprometidas: con `format: "hashes"` solo se extraen SHA-256 (las demás líneas se descartan
     y cuentan como `skipped`); **nunca** se extraen dominios ni URL.
-  - (b) Solo coincidencia exacta, con el mensaje «figura en Cisco Talos IOCs». Sin logotipos ni
+  - (b) Solo coincidencia exacta, y la app nombra las **fuentes de la lista** («fuentes de la lista: ESET y
+    Cisco Talos»), no la de cada hash: KHS1 no guarda de qué fuente viene cada uno, así que no puede decir
+    «figura en Cisco Talos IOCs» de un hash concreto (dictamen de 2026-12-09, M2). Sin logotipos ni
     marca de Cisco/Talos fuera de la atribución, y sin presentarlos como socios.
   - (c) Exclusión manual de hashes que resulten ser de binarios legítimos: se añaden a
     `data/hashes-allow.txt` (un SHA-256 en minúsculas por línea, con un comentario que diga el

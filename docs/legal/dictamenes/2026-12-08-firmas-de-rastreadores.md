@@ -198,3 +198,21 @@ Apache-2.0, siempre que se respete el método.
 | Reclamación de un fabricante por la categoría | baja | medio | §5.6, §5.7, §5.9 y §5.10 |
 | Cambio de nombre de paquete en versiones nuevas del SDK | media | bajo (falso negativo, no afirmación errónea) | Revisión cuando se actualice la lista |
 | Uso de marca | muy baja | bajo | §5.3 y §5.8 |
+
+## Fe de erratas (2026-12-09)
+
+Nota datada, añadida por el abogado digital al contrastar las citas con el BOE en el dictamen del
+2026-12-09 (`2026-12-09-textos-del-antivirus-de-apps.md`, §3 y M7). El análisis de este dictamen no se
+reescribe y su conclusión no cambia. Las citas de aquí arriba se leen así:
+
+- **«art. 37 LM»** (§3 y §4.3.1) es el **art. 37.1.c) y 37.2 de la Ley 17/2001, de Marcas**: el titular no puede
+  prohibir el uso de su marca «a efectos de designar productos o servicios como correspondientes al titular de
+  esa marca o de hacer referencia a los mismos», siempre que el uso sea «conforme a las prácticas leales en
+  materia industrial o comercial». La paráfrasis «designar o mencionar productos o servicios» debe leerse
+  como «designar… o hacer referencia a los mismos». Verificado en boe.es el 2026-12-09.
+- **«art. 133.1 TRLPI»** (§4.2.2, extracción repetida y sistemática de partes no sustanciales) es el
+  **art. 133.2 TRLPI**; el art. 133.1 es la prohibición de extraer o reutilizar la totalidad o una parte
+  sustancial. Verificado en boe.es el 2026-12-09.
+- **Citas de la UE** (art. 7.5 Directiva 96/9/CE; art. 14 Reglamento (UE) 2017/1001; Directiva 2009/24/CE):
+  **no verificadas el 2026-12-09**, porque EUR-Lex no se pudo leer ese día; siguen como estaban, sin
+  repetirlas de memoria. Releerlas en EUR-Lex antes de usar este dictamen fuera del proyecto.
