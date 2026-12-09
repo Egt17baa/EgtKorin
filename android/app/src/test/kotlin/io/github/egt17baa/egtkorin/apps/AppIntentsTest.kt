@@ -26,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.IOException
 
 /** Task 12 ruling E: what the alerts deliver to `MainActivity`, and what an intent from anyone can make it do. */
@@ -308,5 +309,27 @@ class AppIntentsTest {
         requests.request("com.a")
         requests.request("com.b") // the latest alert wins
         assertEquals("com.b", requests.pending.value)
+    }
+
+    @Test
+    fun only_app_intents_builds_activity_pending_intents() {
+        // CRY-019: the system keys a PendingIntent on request code and Intent.filterEquals, not on the Intent's flags,
+        // so a second plain-tap builder with other flags would share (and could empty) openApp's record. Every
+        // activity PendingIntent and every Intent for MainActivity is built in AppIntents: openApp and activity().
+        val root = File("src/main/kotlin")
+        val sources = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        val builders = Regex("""\bgetActivit(y|ies)\s*\(""")
+        val mainActivity = Regex("""\bMainActivity::class\b""")
+        val counts =
+            sources.associate { file ->
+                val text = file.readText()
+                file.relativeTo(root).invariantSeparatorsPath to
+                    (builders.findAll(text).count() to mainActivity.findAll(text).count())
+            }
+        val appIntents = "io/github/egt17baa/egtkorin/apps/AppIntents.kt"
+
+        assertTrue("main sources found", sources.size > 10)
+        assertEquals(2 to 2, counts[appIntents])
+        assertEquals(emptyMap<String, Pair<Int, Int>>(), counts.filter { it.key != appIntents && it.value != (0 to 0) })
     }
 }

@@ -2,7 +2,6 @@
 package io.github.egt17baa.egtkorin.filter
 
 import android.app.AlarmManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -16,8 +15,8 @@ import android.os.Process
 import android.system.OsConstants
 import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
-import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.PackageChangeReceiver
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsKeys
@@ -277,9 +276,7 @@ class EgtKorinVpnService :
         val builder = Builder()
         VpnConfig.applyTo(AndroidTunBuilder(builder), packageName)
         builder.setSession(getString(R.string.vpn_session))
-        builder.setConfigureIntent(
-            PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
-        )
+        builder.setConfigureIntent(AppIntents.openApp(this)) // the same record as every plain tap (CRY-019)
         return builder.establish()
     }
 

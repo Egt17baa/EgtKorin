@@ -53,9 +53,11 @@ object AppIntents {
     fun deviceAdminSettings(): Intent = Intent(Settings.ACTION_SECURITY_SETTINGS)
 
     /**
-     * A notification's plain tap (the filter's notifications, the high risk summary): `MainActivity` with no action.
-     * With [ACTIVITY_FLAGS] an open `MainActivity` gets `onNewIntent` (which ignores an intent with no alert action)
-     * and no second instance is stacked.
+     * A notification's plain tap (the filter's notifications, the high risk summary, the full scan's notification) and
+     * the VPN's configure intent: `MainActivity` with no action. With [ACTIVITY_FLAGS] an open `MainActivity` gets
+     * `onNewIntent` (which ignores an intent with no alert action) and no second instance is stacked. The system keys a
+     * `PendingIntent` on request code and `Intent.filterEquals`, not on the Intent's flags, and `FLAG_UPDATE_CURRENT`
+     * replaces only extras: so this is the only builder of that record (CRY-019, `AppIntentsTest`).
      */
     fun openApp(context: Context): PendingIntent =
         PendingIntent.getActivity(

@@ -3,7 +3,10 @@ package io.github.egt17baa.egtkorin.apps
 
 import android.app.Application
 import android.app.Notification
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Looper
 import androidx.work.Configuration
@@ -15,6 +18,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
+import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -402,6 +406,26 @@ class AppScanWorkerTest {
         val text = last.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
         assertEquals("Checking the installed apps: 3 of 4", text)
         assertTrue(last.contentIntent != null)
+    }
+
+    @Test
+    fun scan_notification_tap_reuses_the_open_activity() {
+        // CRY-019: the same PendingIntent record as every other plain tap, so whichever is created first, the flags
+        // that keep a single MainActivity are there.
+        startFull()
+        assertEquals(WorkInfo.State.SUCCEEDED, awaitWork(AppScanScheduler.FULL_WORK, ::finished).state)
+
+        val reuse = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        for (foreground in Doubles.foregrounds) {
+            val tap = shadowOf(foreground.notification.contentIntent)
+            assertEquals(ComponentName(context, MainActivity::class.java), tap.savedIntent.component)
+            assertEquals(reuse, tap.savedIntent.flags and reuse)
+            assertNull(tap.savedIntent.action)
+            assertEquals(0, tap.requestCode)
+            assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, tap.flags)
+        }
+        // Asked for after the scan's notification, the plain tap still carries them.
+        assertEquals(reuse, shadowOf(AppIntents.openApp(context)).savedIntent.flags and reuse)
     }
 
     @Test

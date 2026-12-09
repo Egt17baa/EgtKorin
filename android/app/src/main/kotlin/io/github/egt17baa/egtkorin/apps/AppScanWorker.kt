@@ -4,9 +4,7 @@ package io.github.egt17baa.egtkorin.apps
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.work.CoroutineWorker
@@ -14,7 +12,6 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.EgtKorinApplication
-import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
@@ -168,8 +165,8 @@ class AppScanWorker internal constructor(
             val manager = context.getSystemService(NotificationManager::class.java)
             val name = context.getString(R.string.apps_scan_channel)
             manager?.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW))
-            val app = Intent(context, MainActivity::class.java)
-            val open = PendingIntent.getActivity(context, 0, app, PendingIntent.FLAG_IMMUTABLE)
+            // The same record as every plain tap (CRY-019): its flags keep a single MainActivity.
+            val open = AppIntents.openApp(context)
             val counting = progress != null && progress.running && progress.total > 0
             val total = if (counting) progress.total else 0
             val done = if (counting) progress.done.coerceIn(0, total) else 0
