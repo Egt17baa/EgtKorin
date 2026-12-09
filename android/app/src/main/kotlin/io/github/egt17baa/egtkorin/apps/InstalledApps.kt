@@ -11,7 +11,6 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.content.pm.SigningInfo
 import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
@@ -247,24 +246,24 @@ private fun PackageManager.installSourceOf(packageName: String): InstallSource =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val info = getInstallSourceInfo(packageName)
         val installer = info.installingPackageName
-        InstallSource(
-            installer = installer,
-            initiator = info.initiatingPackageName,
-            initiatorSigner = info.initiatingPackageSigningInfo?.let(::installerSigner),
-            installerIsSystem = isSystemApp(installer),
-        )
+        // Read here, inside the API 30 check, so that Lint sees the guard of the API 28 SigningInfo calls. One
+        // signer: its whole rotation history; several: the signers (never pinned).
+        val signing = info.initiatingPackageSigningInfo
+        val signer =
+            if (signing == null) {
+                null
+            } else {
+                val multiple = signing.hasMultipleSigners()
+                val certificates = if (multiple) signing.apkContentsSigners else signing.signingCertificateHistory
+                val digests = certificates.orEmpty().map { SigningDigest.sha256Hex(it.toByteArray()) }
+                InstallerSigner(digests.toSet(), multiple)
+            }
+        InstallSource(installer, info.initiatingPackageName, signer, installerIsSystem = isSystemApp(installer))
     } else {
         @Suppress("DEPRECATION")
         val installer = getInstallerPackageName(packageName)
         InstallSource(installer, initiator = null, initiatorSigner = null, installerIsSystem = isSystemApp(installer))
     }
-
-/** One signer: its whole rotation history; several: the signers (never pinned). */
-private fun installerSigner(signing: SigningInfo): InstallerSigner {
-    val multiple = signing.hasMultipleSigners()
-    val certificates = if (multiple) signing.apkContentsSigners else signing.signingCertificateHistory
-    return InstallerSigner(certificates.orEmpty().map { SigningDigest.sha256Hex(it.toByteArray()) }.toSet(), multiple)
-}
 
 /** No installer, or one that is not installed: not a system app. Null only when the read failed. */
 private fun PackageManager.isSystemApp(packageName: String?): Boolean? =
