@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# Weekly check for known vulnerabilities (OSV) in the Gradle modules of
+# android/gradle/verification-metadata.xml and in the Actions pinned by the
+# workflows, with the accepted ones in android/advisory-exceptions.txt (see
+# scripts/gradle-advisories.py and docs/android.md, «Avisos de seguridad
+# semanales»). Not a required check: a red run is the signal (GitHub e-mails
+# it), so a new advisory or an OSV outage never blocks an unrelated merge.
+# The schedule only runs from the default branch (main); on another branch use
+# workflow_dispatch (once this file is on main) or push one of the paths below.
+# No secrets: the only token is the job's read-only GITHUB_TOKEN for checkout.
+name: dependencies
+on:
+  schedule:
+    - cron: '43 5 * * 3'
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android/gradle/verification-metadata.xml'
+      - 'android/advisory-exceptions.txt'
+      - 'scripts/gradle-advisories.py'
+      - '.github/workflows/dependencies.yml'
+permissions:
+  contents: read
+jobs:
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually; the
+      # token is passed per command and never stored in .git/config.
+      - name: checkout (sha256 repository)
+        id: checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      # Fails on an advisory with no exception, an expired exception, an
+      # exception that matches nothing, or a network/parse failure.
+      - name: Gradle modules and workflow actions (OSV)
+        run: python3 scripts/gradle-advisories.py
+      # Notices only: the three steps below never fail the run.
+      - name: "notice: cargo updates waiting (core, core/fuzz)"
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' core/rust-toolchain.toml)
+          rustup toolchain install "$rust" --profile minimal --no-self-update >/dev/null
+          for dir in core core/fuzz; do
+            if out=$(cd "$dir" && cargo "+$rust" update --dry-run 2>&1); then
+              echo "$out"
+              n=$(printf '%s\n' "$out" | sed -n 's/^ *Locking \([0-9]*\) packages\{0,1\} .*/\1/p' | head -n1)
+              echo "::notice title=cargo update ($dir)::${n:-?} semver-compatible updates waiting (cargo update --dry-run)"
+            else
+              echo "$out"
+              echo "::warning title=cargo update ($dir)::cargo update --dry-run failed"
+            fi
+          done
+      - name: "notice: pinned Rust against the stable channel"
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' core/rust-toolchain.toml)
+          if ! stable=$(curl -fsS --retry 3 https://static.rust-lang.org/dist/channel-rust-stable.toml \
+              | python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["pkg"]["rust"]["version"].split()[0])'); then
+            echo "::warning title=Rust stable::could not read the stable channel file"
+            exit 0
+          fi
+          if [ "$rust" = "$stable" ]; then
+            echo "::notice title=Rust stable::pinned Rust $rust is the current stable"
+          else
+            echo "::notice title=Rust stable::pinned Rust $rust, stable is $stable"
+          fi

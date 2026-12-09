@@ -184,6 +184,56 @@ cuando `room-compiler` resuelva por sí solo Guava 33.7.2 o posterior (se compru
 no depende de AGP 9.6. **Al pasar a AGP 9.6.0 o posterior
 se borran los dos bloques de arriba (`buildscript` y `androidLintTool`)** y se regenera `verification-metadata.xml`.
 
+### Avisos de seguridad semanales (`dependencies.yml`)
+
+El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un check obligatorio) ejecuta
+`scripts/gradle-advisories.py` contra OSV (`https://api.osv.dev`):
+
+- **Módulos de Gradle:** cada componente de `android/gradle/verification-metadata.xml` con un artefacto `.jar` o
+  `.aar` (una versión con solo `.pom`/`.module` perdió la resolución de conflictos y no se ejecuta). Se pregunta por
+  la versión exacta (ecosistema Maven); el script nunca compara rangos de versiones de Maven.
+- **Acciones de los flujos:** cada línea `uses: owner/repo@<sha> # vX.Y.Z`, en el ecosistema «GitHub Actions». OSV
+  no evalúa versiones en ese ecosistema, así que se pide el paquete sin versión y el script compara los rangos de
+  cada aviso con números X.Y.Z; un rango que no sea numérico cuenta como afectado. Una acción sin comentario de
+  versión (`dtolnay/rust-toolchain`, fijada a la cabeza de su rama `stable`) no se consulta y sale como aviso.
+- Tres notas que nunca hacen fallar la ejecución: `cargo update --dry-run` en `core` y en `core/fuzz`
+  (actualizaciones semver pendientes) y la versión de Rust fijada frente a la del canal estable.
+
+Se ejecuta cada miércoles a las 05:43 UTC, a mano (`workflow_dispatch`) y en cada `push` que cambie los metadatos, el
+fichero de excepciones, el script o el flujo. **El cron solo se ejecuta desde `main`** (la rama por defecto): en otra
+rama no hay ejecución semanal. Aparte, el job semanal `advisories` de `core.yml` pasa `cargo deny check advisories`
+sobre `core/Cargo.toml` y sobre `core/fuzz/Cargo.toml`.
+
+**Cómo leer una ejecución en rojo.** GitHub la envía por correo. El paso «Gradle modules and workflow actions (OSV)»
+imprime cada aviso con módulo, versión, identificadores GHSA y CVE, gravedad y versión corregida, y una línea
+`::error::` por problema:
+
+- `advisory without exception`: aviso nuevo. Se actualiza el módulo (o la acción) a la versión corregida, o se añade
+  una excepción si no hay corrección utilizable.
+- `exception line N expired`: la excepción caducó; se revisa de nuevo y se renueva con nueva fecha o se quita.
+- `exception line N matches nothing`: el aviso ya no aparece (módulo actualizado o aviso retirado); se borra la línea.
+- `the advisory check could not run` (código 2): fallo de red o de lectura. Se relanza; si persiste, se corrige la
+  causa. Un check que no puede ejecutarse nunca sale en verde.
+
+**Cómo añadir una excepción.** Una línea en `android/advisory-exceptions.txt`:
+`ID MÓDULO VERSIÓN CADUCIDAD MOTIVO`, por ejemplo
+`GHSA-qqpg-mvqg-649v ch.qos.logback:logback-core 1.3.16 2027-03-08 no fix in the 1.3.x line ktlint uses`. El ID es el
+de OSV (GHSA-…) o un alias (CVE-…); el módulo es `grupo:nombre` (o `owner/repo` para una acción); la versión es la
+exacta; la excepción vale hasta el día de caducidad incluido. Caducidad corta (unos tres meses) y motivo concreto.
+
+Hoy solo hay tres excepciones: los avisos BAJOS de logback-core 1.3.16 (GHSA-qqpg-mvqg-649v, GHSA-p47f-322f-whfh y
+GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x que usa ktlint.
+
+**Revisiones pendientes (disparadores).**
+
+- AGP 9.6.0 estable: se borran los dos bloques de restricciones de D3b (`buildscript` en `android/build.gradle.kts` y
+  `androidLintTool` en `android/app/build.gradle.kts`) y se regenera `verification-metadata.xml`.
+- ktlint-gradle 15.0.0, a partir del 2026-12-22: se actualiza el plugin y se quita el ajuste del motor si ya no hace
+  falta.
+- Cada fecha de caducidad de `android/advisory-exceptions.txt`.
+- En cada actualización de Room: si `room-compiler` ya resuelve Guava 33.7.2 o posterior, se borra la restricción de
+  Guava del bucket `ksp`.
+
 ### Almacenamiento (Plan 4, tarea 6)
 
 - **Room** 2.8.5 (`androidx.room:room-runtime`, Apache-2.0): registro de bloqueos (se borra a los 7 días,

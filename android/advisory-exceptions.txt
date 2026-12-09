@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Accepted advisories for scripts/gradle-advisories.py (.github/workflows/dependencies.yml).
+# One per line: ID MODULE VERSION EXPIRY(YYYY-MM-DD) REASON
+# ID is the OSV id (GHSA-...) or one of its aliases (CVE-...). MODULE is group:name (Gradle) or
+# owner/repo[/path] (Actions). Valid through the expiry day; after it the check fails until the line is
+# renewed or removed. A line that matches no advisory also fails the check.
+GHSA-qqpg-mvqg-649v ch.qos.logback:logback-core 1.3.16 2027-03-08 no fix in the 1.3.x line ktlint uses
+GHSA-p47f-322f-whfh ch.qos.logback:logback-core 1.3.16 2027-03-08 no fix in the 1.3.x line ktlint uses
+GHSA-jhq6-gfmj-v8fx ch.qos.logback:logback-core 1.3.16 2027-03-08 no fix in the 1.3.x line ktlint uses
