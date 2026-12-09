@@ -40,6 +40,10 @@ class ScanEngineTest {
     ) : NoFilterNative() {
         val events = mutableListOf<String>()
         var checkAnswer: (matches: Boolean) -> Boolean = { it }
+
+        /** Thrown by `nativeScanOpen` (after it is recorded) and by `nativeScanClose` (after the close is recorded). */
+        var openError: Throwable? = null
+        var closeError: Throwable? = null
         val opened = mutableListOf<Pair<String, String?>>()
         val scans = mutableListOf<Pair<List<String>, Boolean>>()
         val matchBatches = mutableListOf<Int>()
@@ -74,6 +78,7 @@ class ScanEngineTest {
         ): Long {
             events += "open"
             opened += trackersJson to hashesPath
+            openError?.let { throw it }
             return HANDLE
         }
 
@@ -98,6 +103,7 @@ class ScanEngineTest {
 
         override fun nativeScanClose(scan: Long) {
             closed += scan
+            closeError?.let { throw it }
         }
 
         companion object {
@@ -291,41 +297,25 @@ class ScanEngineTest {
     @Test
     fun `session_closed_on_exception - a failing native close never masks the result`() {
         val native =
-            object : NoFilterNative() {
-                override fun isEngineAvailable() = true
-
-                override fun nativeVerifyManifest(
-                    publicKeysHex: Array<String>,
-                    sig: ByteArray,
-                    manifest: ByteArray,
-                ): String = throw UnsupportedOperationException()
-
-                override fun nativeCheckListFile(
-                    sha256Hex: String,
-                    size: Long,
-                    bytes: ByteArray,
-                ) {
-                    if (!realCheck(sha256Hex, size, bytes)) throw KorinException("file hash does not match manifest")
-                }
-
-                override fun nativeScanOpen(
-                    trackersJson: String,
-                    hashesPath: String?,
-                ) = 3L
-
-                override fun nativeScanApp(
-                    scan: Long,
-                    paths: Array<String>,
-                    fullAnalysis: Boolean,
-                ) = result(file())
-
-                override fun nativeScanClose(scan: Long): Unit = throw KorinException("unknown scan handle")
-            }
-        val scan =
-            NativeScanEngine(native, TrackerSignatures { ByteArrayInputStream(trackersJson.toByteArray()) }) { hashes }
-                .open()
-                .use { it.scan(listOf("/a/base.apk"), false) }
+            FakeNative(scanResult = { result(file()) }).apply { closeError = KorinException("unknown scan handle") }
+        val scan = engine(native).open().use { it.scan(listOf("/a/base.apk"), false) }
         assertEquals(1, scan.files.size)
+    }
+
+    @Test
+    fun unlinked_scan_open_is_engine_unavailable() {
+        val native = FakeNative().apply { openError = UnsatisfiedLinkError("nativeScanOpen") }
+        val e = assertThrows(ScanEngineException::class.java) { engine(native).open() }
+        assertEquals(ScanFailure.ENGINE_UNAVAILABLE, failureOf(e))
+    }
+
+    @Test
+    fun unreadable_tracker_signatures_are_an_engine_error_with_no_context_opened() {
+        val native = FakeNative()
+        val unreadable = TrackerSignatures { throw IOException("asset trackers.json missing") }
+        val e = assertThrows(IOException::class.java) { NativeScanEngine(native, unreadable) { hashes }.open() }
+        assertEquals(ScanFailure.ENGINE_ERROR, failureOf(e))
+        assertTrue(native.opened.isEmpty())
     }
 
     @Test

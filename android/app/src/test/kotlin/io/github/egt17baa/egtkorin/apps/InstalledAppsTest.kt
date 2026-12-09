@@ -33,7 +33,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAccessibilityManager
 import org.robolectric.shadows.ShadowApplicationPackageManager
+import org.robolectric.shadows.ShadowDevicePolicyManager
 import org.robolectric.shadows.ShadowSigningInfo
 import org.robolectric.util.ReflectionHelpers
 import java.security.MessageDigest
@@ -407,7 +409,69 @@ class InstalledAppsTest {
     fun boot_count_is_read_or_unknown() {
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 4)
         assertEquals(4, apps().bootCount())
+        // Not a number (Settings.Global.getInt throws SettingNotFoundException): unknown, never 0.
+        Settings.Global.putString(context.contentResolver, Settings.Global.BOOT_COUNT, "not a number")
+        assertNull(apps().bootCount())
     }
+
+    @Test
+    @Config(shadows = [FailingAccessibilityManager::class])
+    fun failing_accessibility_read_is_unknown() {
+        val caps = apps().capabilities()
+
+        assertNull(caps.accessibility)
+        assertEquals(emptySet<String>(), caps.deviceAdmins)
+    }
+
+    @Test
+    @Config(shadows = [FailingDevicePolicyManager::class])
+    fun failing_device_admin_read_is_unknown() {
+        val caps = apps().capabilities()
+
+        assertNull(caps.deviceAdmins)
+        assertEquals(emptySet<String>(), caps.accessibility)
+    }
+
+    @Test
+    @Config(shadows = [FailingLabel::class])
+    fun failing_label_read_falls_back_to_the_package_name() {
+        install("com.example.nolabel") {
+            applicationInfo!!.nonLocalizedLabel = null
+            applicationInfo!!.labelRes = LABEL_RES
+        }
+
+        assertEquals("com.example.nolabel", checkNotNull(apps().facts("com.example.nolabel", noCaps)).label)
+    }
+
+    private companion object {
+        const val LABEL_RES = 0x7f0e0001
+    }
+}
+
+/** An accessibility manager that refuses to list the enabled services. */
+@Implements(AccessibilityManager::class)
+class FailingAccessibilityManager : ShadowAccessibilityManager() {
+    @Implementation
+    override fun getEnabledAccessibilityServiceList(feedbackTypeFlags: Int): List<AccessibilityServiceInfo> =
+        throw SecurityException("accessibility manager refused")
+}
+
+/** A device policy manager that refuses to list the active admins. */
+@Implements(DevicePolicyManager::class)
+class FailingDevicePolicyManager : ShadowDevicePolicyManager() {
+    @Implementation
+    override fun getActiveAdmins(): List<ComponentName>? = throw SecurityException("no access")
+}
+
+/** A package manager whose label resources cannot be read. */
+@Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+class FailingLabel : ShadowApplicationPackageManager() {
+    @Implementation
+    override fun getText(
+        packageName: String?,
+        resid: Int,
+        appInfo: ApplicationInfo?,
+    ): CharSequence? = throw UnsupportedOperationException("resources unreadable")
 }
 
 /** `getChangedPackages` that fails, as a package manager that dies or refuses would. */

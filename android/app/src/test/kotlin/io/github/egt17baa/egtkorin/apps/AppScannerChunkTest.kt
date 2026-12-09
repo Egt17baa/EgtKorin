@@ -56,6 +56,24 @@ class AppScannerChunkTest : AppScannerFixture() {
         }
 
     @Test
+    fun chunk_failure_stops_before_the_later_chunks() =
+        runTest {
+            // Three calls (64 + 64 + 1): the second fails, so the third is never made.
+            val paths = List(129) { "/data/app/big/split_$it.apk" }
+            apps.install(appFacts("big", paths = paths))
+            engine.malware += hashOf(paths.first())
+            engine.callErrors[1] = KorinException("scan failed")
+
+            assertEquals(1, scanner(this).scanPackages(listOf("big")))
+
+            assertEquals(listOf(paths.take(64) to true, paths.subList(64, 128) to true), engine.scans)
+            val r = results.rows.getValue("big")
+            assertEquals(paths.take(64).map { it.substringAfterLast('/') }, r.files.map { it.name })
+            assertEquals(ScanStatus.PARTIAL to AppVerdict.KNOWN_MALWARE, r.status to r.verdict)
+            assertEquals(1, engine.closes)
+        }
+
+    @Test
     fun chunk_failure_without_known_hit_is_failed() =
         runTest {
             val paths = List(65) { "/data/app/big/split_$it.apk" }

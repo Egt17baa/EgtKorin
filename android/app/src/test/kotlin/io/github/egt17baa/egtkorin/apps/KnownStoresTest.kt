@@ -8,17 +8,8 @@ import org.junit.Test
 class KnownStoresTest {
     @Test
     fun known_store_installers_are_known_origin() {
-        val stores =
-            listOf(
-                "com.android.vending", // Google Play
-                "org.fdroid.fdroid", // F-Droid
-                "org.fdroid.basic", // F-Droid Basic
-                "org.fdroid.fdroid.privileged", // F-Droid Privileged Extension
-                "com.machiav3lli.fdroid", // Neo Store
-                "com.looker.droidify", // Droid-ify
-                "com.amazon.venezia", // Amazon Appstore
-            )
-        for (installer in stores) {
+        // Every name of the table, not a copy of it: a name added later is checked too.
+        for (installer in KnownStores.INSTALLERS) {
             assertEquals(installer, InstallOrigin.KNOWN_STORE, KnownStores.originOf(installer))
         }
     }

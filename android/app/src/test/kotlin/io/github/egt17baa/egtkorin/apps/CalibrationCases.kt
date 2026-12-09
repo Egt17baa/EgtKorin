@@ -193,7 +193,13 @@ class CalibrationCases {
         assertEquals(RiskLevel.LOW, level(facts(origin = sideloaded, installer = null)))
     }
 
-    /** Root suspected: the factory apps are scanned too (spec §6). The scorer only sees the app's facts. */
+    /**
+     * Root suspected: the factory apps are scanned too (spec §6). The scorer only sees the app's facts.
+     *
+     * The scorer never receives the root state: «under root» in a case name names the case in which a system app is
+     * fully analysed (root suspected, or «Analizar también las apps del sistema»), and the assertion on this value
+     * only checks the fixture, not the scorer.
+     */
     private val rootSuspected =
         RootSignals(
             fileExists = { it == "/system/xbin/su" },
@@ -230,5 +236,25 @@ class CalibrationCases {
             )
 
         assertNotEquals(RiskLevel.HIGH, level(factory))
+    }
+
+    @Test
+    fun factory_assistant_with_sms_under_root_is_high() {
+        // Director decisions 1, row 8, on the user's rule: rooted ⇒ every app is analysed alike, so H1 keeps applying
+        // to a factory app. It is the only HIGH a system app can get, and it needs an accessibility service the user
+        // turned on, the overlay and SMS granted.
+        assertTrue(rootSuspected.check().isNotEmpty())
+        val factory =
+            facts(
+                system = true,
+                installer = null,
+                accessibilityEnabled = true,
+                overlayAllowed = true,
+                granted = setOf(READ_SMS),
+            )
+
+        val risk = RiskScorer.score(factory)
+
+        assertEquals(RiskLevel.HIGH to "H1", risk.level to risk.rule)
     }
 }

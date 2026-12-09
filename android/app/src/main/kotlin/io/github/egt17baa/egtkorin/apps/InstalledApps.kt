@@ -116,7 +116,7 @@ class AndroidInstalledApps internal constructor(
             } catch (_: PackageManager.NameNotFoundException) {
                 return null
             }
-        return info.applicationInfo?.let { factsOf(info, it, caps) }
+        return info.applicationInfo?.let { factsOf(info, it, caps) } // No applicationInfo: "not installed" (null).
     }
 
     override fun changedSince(sequence: Int): ChangedPackages? =
