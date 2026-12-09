@@ -6,10 +6,11 @@
 # today, buildscript/plugin classpath included, and nothing left over from
 # older versions. A warm local Gradle home can serve module metadata from its
 # cache without recording it. Added and removed entries are listed. The job
-# fails if an entry of the regenerated file has a sha256 other than the one
-# pinned for it in the committed file or in the frozen baseline
-# (VERIFICATION_BASELINE_REF), so an entry that is pruned and later comes back
-# keeps its old pin. The metadata is uploaded (artifact verification-metadata)
+# fails if an entry of the regenerated file lacks a sha256 pinned for it in
+# the committed file or in any of the frozen baselines
+# (VERIFICATION_BASELINE_REFS), or if two baselines pin different hashes for
+# the same entry, so an entry that is pruned and later comes back keeps its old
+# pin. The metadata is uploaded (artifact verification-metadata)
 # only when the regeneration and that check both passed; a dependency report
 # (buildEnvironment and :app:dependencies) is uploaded on every run (artifact
 # dependency-report). Nothing is committed from here.
@@ -26,11 +27,23 @@ env:
   # Retries with backoff for transient 429/5xx (same as android.yml).
   GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500
   RUST_VERSION: "1.100.1"
-  # Frozen baseline of sha256 pins: the last commit whose metadata was grown
-  # incrementally (ebce8d0, before the from-scratch regeneration). Bump it only
-  # to a commit whose verification-metadata.xml is the unmodified artifact of a
-  # green run of this workflow, never to hand-edited metadata.
-  VERIFICATION_BASELINE_REF: ebce8d0a0b3d542d8ba0639f75b43b2f088686c3d8a88ba5f1112be187400fba
+  # Frozen baselines of sha256 pins: full commit ids separated by spaces. Each
+  # is fetched (depth 1) and its android/gradle/verification-metadata.xml must
+  # exist. Append-only: a ref is added only for a commit whose metadata is the
+  # unmodified artifact of a green run of this workflow, never hand-edited
+  # metadata. The first, ebce8d0, is the documented exception: the last
+  # metadata grown incrementally, before the from-scratch regeneration. Then
+  # 2aa7253 (first regeneration), 07b89af (D3b) and e6c3f27 (D3c). Every ref
+  # must stay reachable on GitHub: integrate the branch with a merge that keeps
+  # its commits (a squash merge that deletes the branch loses them), or first
+  # replace the list with commits reachable from main. Editing this file
+  # starts a regeneration run by itself (the push path filter above); that run
+  # is not used for anything unless it is meant to be.
+  VERIFICATION_BASELINE_REFS: >-
+    ebce8d0a0b3d542d8ba0639f75b43b2f088686c3d8a88ba5f1112be187400fba
+    2aa72536156d9eeaf6c735f6948ae4689158a075ff1e995b788c7e118f7dacd6
+    07b89afc519c066a5727d0a5407c6eba38385f511c8673b449bb3c23aa9e1450
+    e6c3f275211b5e15d15db30771a34744bc3d155843acf69d9f9ded5bd58c6fc7
 jobs:
   regenerate:
     runs-on: ubuntu-latest
@@ -39,7 +52,7 @@ jobs:
       # The repository uses git's SHA-256 object format, which actions/checkout
       # cannot fetch (it initialises a SHA-1 repository). Check out manually; the
       # token is passed per command and never stored in .git/config. The
-      # baseline commit is fetched too (depth 1) for the sha256 check.
+      # baseline commits are fetched too (depth 1) for the sha256 check.
       - name: checkout (sha256 repository)
         env:
           TOKEN: ${{ github.token }}
@@ -48,11 +61,14 @@ jobs:
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${{ github.repository }}"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$VERIFICATION_BASELINE_REF"
-          git cat-file -e "$VERIFICATION_BASELINE_REF:android/gradle/verification-metadata.xml"
+          for ref in $VERIFICATION_BASELINE_REFS; do
+            git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$ref"
+            git cat-file -e "$ref:android/gradle/verification-metadata.xml"
+          done
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       # No Gradle cache on purpose: the Gradle home must start empty.
@@ -120,17 +136,21 @@ jobs:
             :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee :app:assembleDebugAndroidTest \
             :app:assemblePrueba
       # Compares by (group, name, version, artifact): an entry of the regenerated
-      # file that the committed file or the frozen baseline also has must keep
-      # every sha256 pinned there. Added and removed entries (against the
+      # file that the committed file or any frozen baseline also has must keep
+      # every sha256 pinned there, and two baselines must not pin different
+      # hashes for the same entry. Added and removed entries (against the
       # committed file) are listed; removed ones are what the build no longer
       # resolves.
       - name: no pinned sha256 changed
         run: |
           set -euo pipefail
           git diff --stat -- android/gradle/verification-metadata.xml
-          git show "$VERIFICATION_BASELINE_REF:android/gradle/verification-metadata.xml" > "$RUNNER_TEMP/baseline.xml"
-          python3 - "$RUNNER_TEMP/committed.xml" "$RUNNER_TEMP/baseline.xml" android/gradle/verification-metadata.xml \
-            "$VERIFICATION_BASELINE_REF" <<'EOF'
+          baselines=()
+          for ref in $VERIFICATION_BASELINE_REFS; do
+            git show "$ref:android/gradle/verification-metadata.xml" > "$RUNNER_TEMP/baseline-$ref.xml"
+            baselines+=("$ref" "$RUNNER_TEMP/baseline-$ref.xml")
+          done
+          python3 - "$RUNNER_TEMP/committed.xml" android/gradle/verification-metadata.xml "${baselines[@]}" <<'EOF'
           import sys
           import xml.etree.ElementTree as ET
 
@@ -144,16 +164,29 @@ jobs:
                       out[key] = sorted(s.get("value") for s in a.iter(NS + "sha256"))
               return out
 
-          old, base, new = pins(sys.argv[1]), pins(sys.argv[2]), pins(sys.argv[3])
+          old, new = pins(sys.argv[1]), pins(sys.argv[2])
+          rest = sys.argv[3:]
+          if not rest or len(rest) % 2:
+              sys.exit("::error::expected one or more baseline refs, each with its metadata file")
+          baselines = [("baseline " + rest[i][:12], pins(rest[i + 1])) for i in range(0, len(rest), 2)]
           bad = 0
-          for label, ref in (("committed file", old), ("baseline " + sys.argv[4][:12], base)):
+          seen = {}
+          for label, base in baselines:
+              for key, hashes in base.items():
+                  if key in seen and seen[key][1] != hashes:
+                      print("::error::the %s and the %s pin different sha256 for %s:%s:%s %s: %s / %s"
+                            % (seen[key][0], label, *key, seen[key][1], hashes))
+                      bad += 1
+                  seen.setdefault(key, (label, hashes))
+          for label, ref in [("committed file", old)] + baselines:
               for key in sorted(set(ref) & set(new)):
                   if any(h not in new[key] for h in ref[key]):
                       print("::error::sha256 changed (against the %s) for %s:%s:%s %s: %s -> %s"
                             % (label, *key, ref[key], new[key]))
                       bad += 1
           added = sorted(set(new) - set(old))
-          print("added entries: %d (of which pinned by the baseline: %d)" % (len(added), len(set(added) & set(base))))
+          pinned = set().union(*(set(base) for _, base in baselines))
+          print("added entries: %d (of which pinned by a baseline: %d)" % (len(added), len(set(added) & pinned)))
           for key in added:
               print("  + %s:%s:%s %s" % key)
           removed = sorted(set(old) - set(new))

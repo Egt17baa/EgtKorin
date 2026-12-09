@@ -162,6 +162,25 @@ cd android
 La CI ejecuta esa misma orden de escritura tras compilar y exige `git diff --exit-code` sobre el fichero: así
 comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
 
+#### Regeneración en CI y commits base (`verification-metadata.yml`)
+
+El flujo manual `.github/workflows/verification-metadata.yml` regenera el fichero desde cero en un runner limpio y
+lo publica como artefacto `verification-metadata` solo si ninguna entrada cambió de SHA-256. Compara cada entrada
+regenerada con el fichero confirmado y con **cada** commit de `VERIFICATION_BASELINE_REFS` (identificadores
+completos separados por espacios): de cada uno se descarga el commit (profundidad 1), su fichero de metadatos tiene
+que existir, y la entrada regenerada debe conservar todo SHA-256 fijado allí. Si dos commits base fijan hashes
+distintos para la misma entrada, el flujo falla. Así una entrada que se poda y vuelve más tarde conserva su hash.
+
+- **Solo se añade, nunca se quita ni se sustituye.** Un commit entra en la lista solo si su
+  `verification-metadata.xml` es, sin modificar, el artefacto de una ejecución en verde de este flujo (el primero,
+  `ebce8d0`, es la excepción documentada: el último fichero crecido de forma incremental).
+- Cambiar el flujo lanza por sí solo una regeneración (su filtro `push`); esa ejecución no se usa para nada salvo
+  que se quiera.
+- **Al integrar la rama**, todos los commits de la lista tienen que seguir existiendo en el repositorio de GitHub.
+  Un *squash merge* que borra la rama los pierde y el flujo fallaría en el checkout. Hay que integrar con un merge
+  que conserve los commits, o antes sustituir la lista por commits alcanzables desde `main` (lo decide el director
+  al cerrar la rama).
+
 ### Restricciones sobre módulos de AGP 9.5.3 (temporales)
 
 AGP 9.5.3 (y licensee, en el caso de plexus-utils) trae al build versiones de algunos módulos con avisos de
@@ -233,6 +252,8 @@ GHSA-jhq6-gfmj-v8fx, caducan el 2027-03-08), sin corrección en la rama 1.3.x qu
 - Cada fecha de caducidad de `android/advisory-exceptions.txt`.
 - En cada actualización de Room: si `room-compiler` ya resuelve Guava 33.7.2 o posterior, se borra la restricción de
   Guava del bucket `ksp`.
+- La regla de los commits base de `verification-metadata.yml` (arriba): solo se añaden, y deben seguir existiendo al
+  integrar la rama.
 
 ### Almacenamiento (Plan 4, tarea 6)
 

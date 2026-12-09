@@ -64,6 +64,7 @@ jobs:
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${{ github.repository }}"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
@@ -189,6 +190,7 @@ jobs:
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${{ github.repository }}"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
@@ -272,6 +274,7 @@ jobs:
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${{ github.repository }}"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
@@ -334,6 +337,7 @@ jobs:
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${{ github.repository }}"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
@@ -413,6 +417,7 @@ jobs:
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${{ github.repository }}"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
