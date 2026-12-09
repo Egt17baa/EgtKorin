@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
+
+/** [stored]'s hashes to match again, decoded; null when the row needs its APKs. */
+internal fun storedHashes(stored: AppScanResultEntity): List<ByteArray>? {
+    // A valid row without files had a corrupt cell: it is treated as changed (Task 5 minor 2).
+    if (stored.files.isEmpty()) return null
+    val hashes = stored.files.mapNotNull { it.sha256 }.map { decodeSha256(it) }
+    return if (null in hashes) null else hashes.filterNotNull()
+}
+
+/**
+ * [stored] after [found], the match of its [hashes] against the list of [hashesAt], `known` recomputed for each file.
+ * Becoming KNOWN_MALWARE (or staying it) is decided again from the stored files; leaving it needs the APKs. A match
+ * that does not answer every hash keeps the row.
+ */
+internal fun rematched(
+    stored: AppScanResultEntity,
+    hashes: List<ByteArray>,
+    found: BooleanArray,
+    hashesAt: Long?,
+): Rematch = if (found.size != hashes.size) Rematch.Kept else matched(stored, found, hashesAt)
+
+/** What re-matching a row's stored hashes decided. */
+internal sealed interface Rematch {
+    /** The row must be scanned from its APKs. */
+    data object NeedsScan : Rematch
+
+    /** The row stays as it is, for a later pass. */
+    data object Kept : Rematch
+
+    /** [row] is the row to write (the scanner writes it). */
+    class Written(
+        val row: AppScanResultEntity,
+    ) : Rematch
+}
+
+private fun matched(
+    stored: AppScanResultEntity,
+    found: BooleanArray,
+    hashesAt: Long?,
+): Rematch {
+    var next = 0
+    val files = stored.files.map { f -> f.copy(known = f.sha256 != null && found[next++]) }
+    val known = files.any { it.known }
+    val wasKnown = stored.verdict == AppVerdict.KNOWN_MALWARE
+    if (wasKnown && !known) return Rematch.NeedsScan
+    var row = stored.copy(files = files, hashesListAtUnix = hashesAt)
+    if (known) {
+        val (status, verdict) = Verdicts.decide(storedScan(row), null, stored.failure, stored.fullAnalysis)
+        row = row.copy(status = status, verdict = verdict)
+    }
+    return Rematch.Written(row)
+}

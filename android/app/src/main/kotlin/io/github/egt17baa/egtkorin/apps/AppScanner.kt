@@ -6,7 +6,6 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
-import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppDao
 import io.github.egt17baa.egtkorin.filter.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -203,6 +202,9 @@ class AppScanner(
         /** Packages whose facts this batch read and scored: [reconcile]'s re-score skips them. */
         val scored = mutableSetOf<String>()
 
+        /** The rows this batch builds. */
+        val rows = ScanRows(hashesAt, ::requiresFull, clock)
+
         fun requiresFull(system: Boolean): Boolean = !system || settings.scanSystemApps || rootSuspected
 
         /** The batch's session; throws what the engine threw, again for every later app of the batch. */
@@ -369,16 +371,6 @@ class AppScanner(
 
     // ---- re-matching stored hashes ----
 
-    private sealed interface Rematch {
-        data object NeedsScan : Rematch
-
-        data object Kept : Rematch
-
-        class Written(
-            val row: AppScanResultEntity,
-        ) : Rematch
-    }
-
     /**
      * [stored]'s hashes matched against the current list, `known` recomputed for each file. Becoming KNOWN_MALWARE (or
      * staying it) is decided again from the stored files; leaving it, or a stored hash that does not decode, needs the
@@ -389,9 +381,7 @@ class AppScanner(
         batch: Batch,
         stored: AppScanResultEntity,
     ): Rematch {
-        // A valid row without files had a corrupt cell: it is treated as changed (Task 5 minor 2).
-        if (stored.files.isEmpty()) return Rematch.NeedsScan
-        val hashes = stored.files.mapNotNull { it.sha256 }.map { decodeSha256(it) ?: return Rematch.NeedsScan }
+        val hashes = storedHashes(stored) ?: return Rematch.NeedsScan
         val found =
             try {
                 batch.session().match(hashes)
@@ -404,18 +394,9 @@ class AppScanner(
                 safeLog("app scan: re-match failed, row kept", e)
                 return Rematch.Kept
             }
-        if (found.size != hashes.size) return Rematch.Kept
-        var next = 0
-        val files = stored.files.map { f -> f.copy(known = f.sha256 != null && found[next++]) }
-        val known = files.any { it.known }
-        val wasKnown = stored.verdict == AppVerdict.KNOWN_MALWARE
-        if (wasKnown && !known) return Rematch.NeedsScan
-        var row = stored.copy(files = files, hashesListAtUnix = batch.hashesAt)
-        if (known) {
-            val (status, verdict) = Verdicts.decide(storedScan(row), null, stored.failure, stored.fullAnalysis)
-            row = row.copy(status = status, verdict = verdict)
-        }
-        return Rematch.Written(write(stored, row))
+        val rematched = rematched(stored, hashes, found, batch.hashesAt)
+        if (rematched is Rematch.Written) write(stored, rematched.row)
+        return rematched
     }
 
     // ---- scanning from the APKs ----
@@ -464,7 +445,7 @@ class AppScanner(
             return failed(batch, name, summary, facts, stored, ScanFailure.PACKAGE_UNREADABLE)
         }
         val full = batch.requiresFull(summary.system)
-        val (scan, error) = scanInChunks(batch, paths, full)
+        val (scan, error) = scanInChunks(batch::session, paths, full)
         val thrown = error?.let(::failureOf)
         if (!retried && (error != null || scan?.files.orEmpty().any { it.issue == ISSUE_UNREADABLE })) {
             // Gone or replaced while being read? A failure to read the facts again keeps the first answer.
@@ -475,132 +456,8 @@ class AppScanner(
             }
         }
         batch.scored += name
-        return record(batch, facts, stored, scan, thrown, full)
-    }
-
-    /** The row of a finished scan, with the failure rules of Task 9's carries (a) and (b). */
-    private suspend fun record(
-        batch: Batch,
-        facts: AppFacts,
-        stored: AppScanResultEntity?,
-        scan: NativeScan?,
-        thrown: ScanFailure?,
-        full: Boolean,
-    ): AppScanResultEntity? {
-        val summary = facts.summary
-        val risk = if (full) RiskScorer.score(facts) else null
-        // Only a thrown error or the first file with an issue: the tracker phase never makes a failure.
-        val failure =
-            thrown ?: scan
-                ?.files
-                ?.firstOrNull { it.issue != null }
-                ?.issue
-                ?.let(::failureOf)
-        val (status, decided) = Verdicts.decide(scan, risk, failure, full)
-        if (status == ScanStatus.FAILED && keepsValid(stored, summary)) {
-            safeLog("app scan: scan failed, valid result kept")
-            return null
-        }
-        val reasons =
-            risk
-                ?.takeIf { status != ScanStatus.FAILED }
-                ?.reasons
-                .orEmpty()
-                .map { it.name }
-        val held = stored?.takeIf { full && status != ScanStatus.FAILED && holdsDowngrade(it, decided, facts) }
-        held?.let { safeLog("app scan: lower risk from unknown facts on a rescan, stored verdict kept") }
-        val row =
-            AppScanResultEntity(
-                packageName = summary.packageName,
-                label = facts.label,
-                versionName = facts.versionName,
-                versionCode = summary.versionCode,
-                lastUpdateTime = summary.lastUpdateTime,
-                pathsKey = pathsKey(summary.apkPaths),
-                files =
-                    scan?.files.orEmpty().zip(summary.apkPaths) { f, path ->
-                        ScannedFile(path.substringAfterLast('/'), f.sha256, f.known, f.issue)
-                    },
-                system = summary.system,
-                fullAnalysis = full,
-                status = status,
-                failure = failure ?: if (status == ScanStatus.FAILED) failedWithoutCause(scan) else null,
-                verdict = held?.verdict ?: decided,
-                reasons = held?.reasons ?: reasons,
-                trackers = scan?.trackers.orEmpty(),
-                trackerIssues = scan?.trackerIssues.orEmpty(),
-                signingDigest = facts.signingDigest,
-                hashesListAtUnix = if (scan?.hashesLoaded == true) batch.hashesAt else null,
-                scannedAtMs = clock(),
-            )
-        return write(stored, row)
-    }
-
-    /**
-     * A rescan (an updated app or a forced one) of a valid, fully analysed HIGH or MEDIUM row would lower it while a
-     * fact is unknown ([unknownBehind]): the new files and version are stored with the stored verdict and reasons,
-     * which the first re-score with every fact known may then lower. KNOWN_MALWARE is never held, on either side.
-     */
-    private fun holdsDowngrade(
-        stored: AppScanResultEntity,
-        decided: AppVerdict,
-        facts: AppFacts,
-    ): Boolean =
-        stored.fullAnalysis &&
-            stored.status != ScanStatus.FAILED &&
-            stored.verdict in HELD_VERDICTS &&
-            decided in LOWER_VERDICTS &&
-            rank(decided) < rank(stored.verdict) &&
-            unknownBehind(stored, facts)
-
-    /** `decide` said FAILED without a failure: say why all the same (Task 9 carry (a)). */
-    private fun failedWithoutCause(scan: NativeScan?): ScanFailure =
-        when {
-            scan != null && !scan.hashesLoaded -> ScanFailure.NO_HASH_LIST
-            scan == null || scan.files.isEmpty() -> ScanFailure.PACKAGE_UNREADABLE
-            else -> ScanFailure.ENGINE_ERROR
-        }
-
-    /**
-     * More than 64 paths: calls of at most 64, in order; files concatenated, trackers and their issues united. Each
-     * call is caught on its own: when one throws (or the session cannot open) the scan stops there, and the files of
-     * the earlier calls are kept with the error, so a known hash already found still decides (KNOWN_MALWARE, PARTIAL).
-     * The kept files are a prefix of the paths, in order. Null scan: not even the first call returned. Cancellation is
-     * checked before every call after the first; a cancelled app stores no row.
-     */
-    @Suppress("TooGenericExceptionCaught") // Engine failures become the row's failure; cancellation is rethrown.
-    private suspend fun scanInChunks(
-        batch: Batch,
-        paths: List<String>,
-        full: Boolean,
-    ): Pair<NativeScan?, Throwable?> {
-        val parts = mutableListOf<NativeScan>()
-        var error: Throwable? = null
-        for (chunk in paths.chunked(MAX_PATHS_PER_CALL)) {
-            // «Pausar» waits for at most one call (90 s plus one file), not for every call of a large app.
-            if (parts.isNotEmpty()) currentCoroutineContext().ensureActive()
-            try {
-                parts += batch.session().scan(chunk, full)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = e
-            } catch (e: LinkageError) {
-                error = e
-            }
-            if (error != null) break
-        }
-        error?.let { safeLog("app scan: engine failed", it) }
-        val scan =
-            parts.singleOrNull() ?: parts.takeIf { it.isNotEmpty() }?.let {
-                NativeScan(
-                    hashesLoaded = it.all { p -> p.hashesLoaded },
-                    files = it.flatMap { p -> p.files },
-                    trackers = it.flatMap { p -> p.trackers }.distinct(),
-                    trackerIssues = it.flatMap { p -> p.trackerIssues }.distinct(),
-                )
-            }
-        return scan to error
+        // The row of a finished scan; null keeps a valid result.
+        return batch.rows.scanned(facts, stored, scan, thrown, full)?.let { write(stored, it) }
     }
 
     /** The facts could not be read: a FAILED row, unless that would replace a valid result. */
@@ -619,10 +476,7 @@ class AppScanner(
         return failed(batch, name, listed, null, stored, ScanFailure.PACKAGE_UNREADABLE)
     }
 
-    /**
-     * A FAILED row with no scan. The fields come from [facts], [summary] or [stored], in that order; with none of
-     * them the label is the package name and the version and paths are empty (0 and ""), never invented.
-     */
+    /** A FAILED row with no scan ([ScanRows.failed]), unless that would replace a valid result. */
     private suspend fun failed(
         batch: Batch,
         name: String,
@@ -636,40 +490,8 @@ class AppScanner(
             return null
         }
         batch.scored += name
-        val base = stored ?: unknownRow(name)
-        val listed =
-            summary?.let {
-                base.copy(
-                    versionCode = it.versionCode,
-                    lastUpdateTime = it.lastUpdateTime,
-                    pathsKey = pathsKey(it.apkPaths),
-                    system = it.system,
-                    fullAnalysis = batch.requiresFull(it.system),
-                )
-            } ?: base
-        val named =
-            facts?.let { listed.copy(label = it.label, versionName = it.versionName, signingDigest = it.signingDigest) }
-                ?: listed
-        val row =
-            named.copy(
-                files = emptyList(),
-                status = ScanStatus.FAILED,
-                failure = failure,
-                verdict = AppVerdict.UNSCANNED,
-                reasons = emptyList(),
-                trackers = emptyList(),
-                trackerIssues = emptyList(),
-                hashesListAtUnix = null,
-                scannedAtMs = clock(),
-            )
-        return write(stored, row)
+        return write(stored, batch.rows.failed(name, summary, facts, stored, failure))
     }
-
-    /** A valid row of an app that did not change (or whose change cannot be seen): a failure must not replace it. */
-    private fun keepsValid(
-        stored: AppScanResultEntity?,
-        summary: AppSummary?,
-    ): Boolean = stored != null && stored.status != ScanStatus.FAILED && (summary == null || sameApp(summary, stored))
 
     // ---- re-scoring from the facts ----
 
@@ -701,55 +523,11 @@ class AppScanner(
         // Facts that cannot be read leave the row as it is.
         val facts = (read as? FactsRead.Found)?.facts ?: return false
         if (!sameApp(facts.summary, row) || !batch.requiresFull(facts.summary.system)) return false
-        val risk = RiskScorer.score(facts)
-        val (decided, verdict) = Verdicts.decide(storedScan(row), risk, row.failure, fullAnalysis = true)
-        val reasons = risk.reasons.map { it.name }
-        if (verdict == row.verdict && reasons == row.reasons) return false
-        if (rank(verdict) < rank(row.verdict) && unknownBehind(row, facts)) {
-            safeLog("app scan: lower risk from unknown facts, stored verdict kept")
-            return false
-        }
-        // The stored tracker issues may have been lost to a corrupt cell: a rescore never completes an analysis.
-        val status = if (row.status == ScanStatus.PARTIAL) ScanStatus.PARTIAL else decided
-        write(row, row.copy(status = status, verdict = verdict, reasons = reasons))
-        return true
+        val rescored = rescored(row, facts)
+        if (rescored is Rescored.Held) safeLog("app scan: lower risk from unknown facts, stored verdict kept")
+        if (rescored is Rescored.Changed) write(row, rescored.row)
+        return rescored is Rescored.Changed
     }
-
-    /**
-     * A fact the stored reasons rest on, or any `*_ACTIVE` fact, is unknown now (a failed read, scored as absent):
-     * a lower verdict would rest on not knowing, so the stored one stays.
-     */
-    private fun unknownBehind(
-        row: AppScanResultEntity,
-        facts: AppFacts,
-    ): Boolean {
-        val activeUnknown =
-            facts.accessibilityEnabled == null ||
-                facts.deviceAdminActive == null ||
-                facts.notificationListenerEnabled == null
-        return activeUnknown ||
-            row.reasons.any { reason ->
-                when (reason) {
-                    RiskReason.OVERLAY.name -> facts.overlayAllowed == null
-                    RiskReason.HIDDEN_FROM_LAUNCHER.name -> facts.hiddenFromLauncher == null
-                    RiskReason.UNKNOWN_SOURCE.name -> facts.origin == InstallOrigin.UNREADABLE
-                    else -> false
-                }
-            }
-    }
-
-    private fun rank(verdict: AppVerdict): Int =
-        when (verdict) {
-            AppVerdict.HIGH -> RANK_HIGH
-            AppVerdict.MEDIUM -> RANK_MEDIUM
-            else -> RANK_LOW
-        }
-
-    private fun rescorable(row: AppScanResultEntity): Boolean =
-        row.status != ScanStatus.FAILED &&
-            row.verdict != AppVerdict.KNOWN_MALWARE &&
-            row.fullAnalysis &&
-            row.files.isNotEmpty()
 
     // ---- Room and the alert sink ----
 
@@ -824,72 +602,12 @@ class AppScanner(
     }
 
     private companion object {
-        const val MAX_PATHS_PER_CALL = 64
         const val MAX_PATHS = 256
         const val MAX_DELETE_NAMES = 900
-        const val RANK_LOW = 0
-        const val RANK_MEDIUM = 1
-        const val RANK_HIGH = 2
         const val RETRY_FAILED_AFTER_MS = 24L * 60 * 60 * 1000
         const val ISSUE_UNREADABLE = "unreadable"
-        const val SHA256_BYTES = 32
-        const val HEX_RADIX = 16
-
-        /** A rescan holds a downgrade only from these stored verdicts, and only to [LOWER_VERDICTS]. */
-        val HELD_VERDICTS = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM)
-        val LOWER_VERDICTS = setOf(AppVerdict.MEDIUM, AppVerdict.LOW)
 
         /** Failures that say nothing about the app: retried on every pass. */
         val TRANSIENT_FAILURES = setOf(ScanFailure.ENGINE_UNAVAILABLE, ScanFailure.NO_HASH_LIST)
-
-        fun pathsKey(paths: List<String>): String = paths.joinToString("\n")
-
-        /** A row of a package nothing is known about: its name as the label, no version (0), no paths (""). */
-        fun unknownRow(name: String) =
-            AppScanResultEntity(
-                packageName = name,
-                label = name,
-                versionName = null,
-                versionCode = 0,
-                lastUpdateTime = 0,
-                pathsKey = "",
-                files = emptyList(),
-                system = false,
-                fullAnalysis = false,
-                status = ScanStatus.FAILED,
-                failure = null,
-                verdict = AppVerdict.UNSCANNED,
-                reasons = emptyList(),
-                trackers = emptyList(),
-                trackerIssues = emptyList(),
-                signingDigest = null,
-                hashesListAtUnix = null,
-                scannedAtMs = 0,
-            )
-
-        fun sameApp(
-            summary: AppSummary,
-            stored: AppScanResultEntity,
-        ): Boolean =
-            summary.versionCode == stored.versionCode &&
-                summary.lastUpdateTime == stored.lastUpdateTime &&
-                pathsKey(summary.apkPaths) == stored.pathsKey
-
-        /** The stored files as the engine reported them, for [Verdicts.decide]; only valid rows had a hash list. */
-        fun storedScan(row: AppScanResultEntity): NativeScan =
-            NativeScan(
-                hashesLoaded = true,
-                files = row.files.map { FileScan(it.sha256, 0, it.known, it.issue) },
-                trackers = row.trackers,
-                trackerIssues = row.trackerIssues,
-            )
-
-        fun ScannedFile.undecodable(): Boolean = sha256 != null && decodeSha256(sha256) == null
-
-        /** Strictly 64 lowercase hex digits to 32 bytes; anything else is null. */
-        fun decodeSha256(hex: String): ByteArray? {
-            if (hex.length != SHA256_BYTES * 2 || hex.any { it !in '0'..'9' && it !in 'a'..'f' }) return null
-            return ByteArray(SHA256_BYTES) { hex.substring(it * 2, it * 2 + 2).toInt(HEX_RADIX).toByte() }
-        }
     }
 }
