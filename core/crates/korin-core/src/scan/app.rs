@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use sha2::Digest;
 
-use super::archive::{Limits, Zip64Search, declared_entry_bound};
+use super::archive::{Limits, Zip64Search, declared_directory_bound};
 use super::dex::dex_type_names;
 use super::rules::is_classes_dex_name;
 use super::trackers::TrackerDb;
@@ -50,6 +50,11 @@ pub struct AppLimits {
     pub max_total_dex_bytes: u64,
     /// Most central-directory records an APK may declare.
     pub max_entries: u32,
+    /// Most bytes the ZIP reader may read to build an APK's central
+    /// directory, which it holds in memory: from the directory's start to the
+    /// end of the file (the directory, its end record and comment), four
+    /// times over where it would have to search for the directory's start.
+    pub max_directory_bytes: u64,
     /// Largest uncompressed/compressed ratio of a DEX entry.
     pub max_ratio: u64,
     /// Wall-clock budget of the whole analysis.
@@ -63,6 +68,7 @@ impl Default for AppLimits {
             max_dex_bytes: 64 * 1024 * 1024,
             max_total_dex_bytes: 512 * 1024 * 1024,
             max_entries: 65_535,
+            max_directory_bytes: 32 * 1024 * 1024,
             max_ratio: Limits::default().max_ratio,
             max_duration: Duration::from_secs(90),
         }
@@ -78,7 +84,8 @@ pub enum ScanIssue {
     TooLarge,
     /// The file is not a ZIP archive the reader accepts.
     NotZip,
-    /// The archive declares more entries than `max_entries`.
+    /// The archive declares more entries than `max_entries`, or a central
+    /// directory larger than `max_directory_bytes`.
     ZipLimit,
     /// The archive repeats an entry name.
     Ambiguous,
@@ -339,12 +346,15 @@ impl DexPhase<'_> {
         }
         // `&File` reads and seeks the handle hashed in phase 1.
         let mut reader = BufReader::new(file);
-        // Bound the central directory before the ZIP reader parses it, and
-        // refuse the archives its unbounded ZIP64 search would be needed for.
-        let bound = declared_entry_bound(&mut reader, Zip64Search::Refuse)
+        // Bound the central directory (records and bytes) before the ZIP
+        // reader parses it, which holds all of it in memory, and refuse the
+        // archives its unbounded ZIP64 search would be needed for.
+        let bound = declared_directory_bound(&mut reader, Zip64Search::Refuse)
             .map_err(|_| ScanIssue::Unreadable)?
             .ok_or(ScanIssue::NotZip)?;
-        if bound > u64::from(self.limits.max_entries) {
+        if bound.entries > u64::from(self.limits.max_entries)
+            || bound.bytes > self.limits.max_directory_bytes
+        {
             return Err(ScanIssue::ZipLimit);
         }
         let file_len = reader

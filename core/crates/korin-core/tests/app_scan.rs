@@ -85,9 +85,13 @@ fn scan(paths: &[&Path], hashes: Option<&HashSet256>, limits: &AppLimits) -> App
 }
 
 fn base_apk() -> Vec<u8> {
+    base_apk_with("Lcom/example/Main;")
+}
+
+fn base_apk_with(class: &str) -> Vec<u8> {
     zip_of(&[
         ("AndroidManifest.xml", b"manifest"),
-        ("classes.dex", &build_dex(&["Lcom/example/Main;"])),
+        ("classes.dex", &build_dex(&[class])),
     ])
 }
 
@@ -98,6 +102,7 @@ fn defaults_are_the_planned_limits() {
     assert_eq!(l.max_dex_bytes, 64 * 1024 * 1024);
     assert_eq!(l.max_total_dex_bytes, 512 * 1024 * 1024);
     assert_eq!(l.max_entries, 65_535);
+    assert_eq!(l.max_directory_bytes, 32 * 1024 * 1024);
     assert_eq!(l.max_ratio, korin_core::scan::Limits::default().max_ratio);
     assert_eq!(l.max_duration, Duration::from_secs(90));
 }
@@ -346,6 +351,107 @@ fn declared_entries_over_cap_is_zip_limit_before_parsing() {
     let real = write(&d, "real.apk", &zip_of(&refs));
     let r = scan(&[&real], None, &limits);
     assert_eq!(r.tracker_issues, vec![ScanIssue::ZipLimit]);
+}
+
+/// The classic end record of `z` (no comment): its offset, and the
+/// directory size and offset it declares.
+fn end_record(z: &[u8]) -> (usize, u64, u64) {
+    let eocd = z.len() - 22;
+    assert_eq!(&z[eocd..eocd + 4], b"PK\x05\x06");
+    let u32_at = |at: usize| u64::from(u32::from_le_bytes(z[at..at + 4].try_into().unwrap()));
+    (eocd, u32_at(eocd + 12), u32_at(eocd + 16))
+}
+
+/// Task 17 A1 (Rust I1): the directory's bytes are bounded before the ZIP
+/// reader parses them, and the file keeps its hash.
+#[test]
+fn directory_over_limit_is_zip_limit_and_keeps_hash() {
+    let d = dir();
+    let apk = base_apk_with(FAKE);
+    let (eocd, cd_size, cd_off) = end_record(&apk);
+    // As written: the directory ends where its end record starts.
+    assert_eq!(cd_off + cd_size, eocd as u64);
+    // The directory, its end record and the (empty) comment.
+    let dir_bytes = apk.len() as u64 - cd_off;
+    let p = write(&d, "base.apk", &apk);
+    let at = AppLimits {
+        max_directory_bytes: dir_bytes,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&p], None, &at);
+    assert_eq!(r.trackers, vec!["fake".to_string()]);
+    assert!(r.tracker_issues.is_empty(), "{:?}", r.tracker_issues);
+    let over = AppLimits {
+        max_directory_bytes: dir_bytes - 1,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&p], None, &over);
+    assert_eq!(r.files[0].sha256, Some(sha(&apk)));
+    assert_eq!(r.files[0].issue, None);
+    assert_eq!(r.tracker_issues, vec![ScanIssue::ZipLimit]);
+    assert!(r.trackers.is_empty());
+}
+
+/// Task 17 A1: zip 9.9 reads the declared number of records from where the
+/// directory starts, whatever size the end record declares. With a size that
+/// does not lead to a record, it searches for the first one after the
+/// declared offset (keeping the position of every signature it meets, about
+/// four bytes of heap per byte searched) and parses from there: the size
+/// field bounds nothing, so it is not what is measured.
+#[test]
+fn directory_size_field_does_not_bound_the_parse() {
+    let d = dir();
+    let mut apk = base_apk_with(FAKE);
+    let (eocd, _, cd_off) = end_record(&apk);
+    apk[eocd + 12..eocd + 16].copy_from_slice(&0u32.to_le_bytes());
+    // Sanity: the reader still finds both entries.
+    let a = zip::ZipArchive::new(Cursor::new(&apk)).expect("zip searches for the records");
+    assert_eq!(a.len(), 2);
+    let searched = 4 * (apk.len() as u64 - cd_off);
+    let p = write(&d, "base.apk", &apk);
+    let at = AppLimits {
+        max_directory_bytes: searched,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&p], None, &at);
+    assert_eq!(r.trackers, vec!["fake".to_string()]);
+    assert!(r.tracker_issues.is_empty(), "{:?}", r.tracker_issues);
+    let over = AppLimits {
+        max_directory_bytes: searched - 1,
+        ..AppLimits::default()
+    };
+    let r = scan(&[&p], None, &over);
+    assert_eq!(r.files[0].sha256, Some(sha(&apk)));
+    assert_eq!(r.tracker_issues, vec![ScanIssue::ZipLimit]);
+}
+
+/// Task 17 A1: the default is no false alarm. An archive shaped like a real
+/// APK at the entry cap (65 535 entries with resource-like names) is
+/// scanned with the default limits.
+#[test]
+fn real_shaped_directory_at_the_entry_cap_is_under_the_default() {
+    let d = dir();
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for i in 0..65_535u32 {
+        w.start_file(
+            format!("res/drawable-xxxhdpi-v4/ic_notification_action_{i:05}_background_light.png"),
+            opts,
+        )
+        .unwrap();
+    }
+    let apk = w.finish().unwrap().into_inner();
+    let limits = AppLimits::default();
+    // The whole file, directory included, is under the directory limit.
+    assert!(
+        (apk.len() as u64) < limits.max_directory_bytes,
+        "{}",
+        apk.len()
+    );
+    let p = write(&d, "base.apk", &apk);
+    let r = scan(&[&p], None, &limits);
+    assert_eq!(r.files[0].sha256, Some(sha(&apk)));
+    assert!(r.tracker_issues.is_empty(), "{:?}", r.tracker_issues);
 }
 
 #[test]

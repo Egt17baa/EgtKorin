@@ -401,6 +401,10 @@ Dos fases, en este orden, para que la de rastreadores nunca cueste el hash de un
      con el registro de fin de directorio (la misma comprobación que el recorrido de ZIP hace con los
      archivos anidados, ahora sobre `Read + Seek`); más de `max_entries` da `zip_limit`, y un
      localizador ZIP64 que no apunta a su registro da `not_zip` (ver más abajo);
+   - con el mismo registro se acotan también los bytes del directorio central, que el lector de ZIP
+     guarda en memoria al abrir el archivo (nombres, campos extra y comentarios de todos los
+     registros): más de `max_directory_bytes` da `zip_limit`, sin abrirlo (ver más abajo). El
+     archivo conserva su hash;
    - un archivo que el lector no acepta da `not_zip`; un nombre de entrada repetido, `ambiguous` (el
      lector se queda con una copia y Android puede usar otra), y no se lee ningún DEX de ese archivo;
    - solo se descomprimen las entradas `classes.dex` y `classes<N>.dex` **de primer nivel**, una a
@@ -429,6 +433,7 @@ Ninguna entrada hace entrar en pánico al análisis. Los códigos de `ScanIssue:
 | `max_dex_bytes` | 64 MiB por DEX descomprimido |
 | `max_total_dex_bytes` | 512 MiB de DEX por app |
 | `max_entries` | 65 535 registros declarados en el directorio central |
+| `max_directory_bytes` | 32 MiB de directorio central (ver abajo) |
 | `max_ratio` | `Limits::default().max_ratio` (100) |
 | `max_duration` | 90 s por app |
 
@@ -439,6 +444,19 @@ anidamiento) aunque la spec del Plan 5a (§7) diga que los límites «salen de l
 juegos pesan varios GiB y solo se hashean (en streaming), el directorio central de un APK grande
 puede tener decenas de miles de entradas, solo se descomprimen DEX (no hay anidamiento) y hay un
 plazo por app. Cambiar `scan::Limits` no cambia el análisis de apps.
+
+**Tope del directorio central (Tarea 17, I1 de la auditoría Rust).** El lector de ZIP (zip 9.9.0)
+lee al abrir el archivo todos los registros del directorio central y los guarda en memoria; cada uno
+puede llevar hasta 64 KiB de nombre, otros tantos de campos extra y de comentario, así que sin tope
+la memoria crece con el tamaño del archivo (medido en la auditoría: 205 MB de pico con un APK de
+376 MB). El lector lee el número de registros declarado uno tras otro desde donde empieza el
+directorio, hasta el final del archivo si hace falta, **sea cual sea el tamaño de directorio que
+declara el registro de fin**; por eso lo que se mide no es ese campo sino los bytes desde el primer
+punto donde el lector puede empezar a leer hasta el final del archivo (el directorio, su registro de
+fin y el comentario). Si el tamaño declarado no lleva a un registro, el lector busca el primero a
+partir del desplazamiento declarado y guarda la posición de cada firma que encuentra (medido:
+128 MiB para 32 MiB de firmas); esos bytes cuentan cuatro veces. Un APK real no se acerca al tope: uno
+con 65 535 entradas de nombres de recurso de 73 bytes ocupa, entero, unos 14,5 MB.
 
 **ZIP64 con el localizador desplazado.** Si el localizador ZIP64 no apunta a su registro, el lector
 de ZIP (zip 9.9.0) recorre el archivo entero buscando uno: guarda la posición de cada firma

@@ -969,6 +969,33 @@ fn scan_app_over_jni_on_fabricated_apk() {
     );
 }
 
+/// Task 17 A1 (Rust I1): over JNI, a central directory over the 32 MiB
+/// default gives `zip_limit` and keeps the file's hash and its match.
+#[test]
+fn large_directory_over_jni_keeps_hash() {
+    let dir = TempDir::new("jvm-scan-cd");
+    let apk_bytes =
+        apk::apk_with_large_directory(&dex::build_dex(&[apk::FAKE_TYPE]), 32 * 1024 * 1024 + 1);
+    let base = dir.write("base.apk", &apk_bytes);
+    let sha = korin_core::hashset::sha256_reader(&apk_bytes[..]).expect("hash");
+    let hashes = dir.write("h.khs", &khs(&[&apk_bytes]));
+    let size = apk_bytes.len();
+    drop(apk_bytes);
+    let Some(out) = scan_open(&apk::trackers_json(), Some(&hashes)) else {
+        return;
+    };
+    let id = ok_id(&out);
+    let out = scan_app(id, &[Some(&base)], true);
+    assert_eq!(
+        out,
+        format!(
+            r#"OK {{"hashes":true,"files":[{{"sha256":"{}","size":{size},"known":true,"issue":null}}],"trackers":[],"tracker_issues":["zip_limit"]}}"#,
+            hex::encode(sha)
+        )
+    );
+    assert_eq!(scan_close(id), "OK");
+}
+
 #[test]
 fn non_string_path_element_throws_korin_exception() {
     let dir = TempDir::new("jvm-scan-types");

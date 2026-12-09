@@ -322,9 +322,53 @@ fn nested_entry_bound(bytes: &[u8]) -> u64 {
     }
 }
 
+/// Heap zip 9.9 may hold per byte when it searches a range for the first
+/// central-directory record (a directory whose declared size does not lead
+/// to one): it keeps the position (8 bytes) of every 4-byte signature in the
+/// range, twice while the search runs. Measured: 128 MiB for 32 MiB of
+/// signatures.
+const SEARCH_COST: u64 = 4;
+
+/// What zip 9.9 may parse into memory for an archive, bounded before it
+/// parses anything (see [`declared_directory_bound`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DirectoryBound {
+    /// Most central-directory records it parses.
+    pub(crate) entries: u64,
+    /// Most bytes it reads or searches to build the directory, counting
+    /// [`SEARCH_COST`] for each byte searched.
+    pub(crate) bytes: u64,
+}
+
+impl DirectoryBound {
+    /// Counts a candidate the crate may use: `entries` records read from at
+    /// the earliest `start` of a source of `len` bytes, or searched for from
+    /// `start` on.
+    fn widen(&mut self, entries: u64, len: u64, start: u64, searched: bool) {
+        let bytes = len.saturating_sub(start);
+        let bytes = if searched {
+            bytes.saturating_mul(SEARCH_COST)
+        } else {
+            bytes
+        };
+        self.entries = self.entries.max(entries);
+        self.bytes = self.bytes.max(bytes);
+    }
+}
+
 /// Upper bound on the central-directory records zip 9.9 parses for the
-/// archive in `r`, computed before the crate parses anything, so a caller can
-/// refuse an archive whose directory alone would exceed its entry budget.
+/// archive in `r`: [`declared_directory_bound`] without the bytes.
+pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    search: Zip64Search,
+) -> io::Result<Option<u64>> {
+    Ok(declared_directory_bound(r, search)?.map(|b| b.entries))
+}
+
+/// Upper bound on the central-directory records zip 9.9 parses for the
+/// archive in `r`, and on the bytes it reads to parse them, computed before
+/// the crate parses anything, so a caller can refuse an archive whose
+/// directory alone would exceed its entry or memory budget.
 ///
 /// Mirrors the crate's selection: classic end records are tried from the
 /// last one backwards, skipping those it rejects outright. The first record
@@ -337,12 +381,24 @@ fn nested_entry_bound(bytes: &[u8]) -> u64 {
 /// record is not where it points would make the crate search the whole
 /// source: with [`Zip64Search::Refuse`] this returns `Ok(None)` at once;
 /// with [`Zip64Search::Scan`] it makes one streaming pass in 64 KiB chunks
-/// with bounded memory. Returns `Ok(Some(0))` when there is no candidate
+/// with bounded memory. Returns zero entries when there is no candidate
 /// (the crate then fails on its own).
-pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
+///
+/// The bytes: the crate reads the declared number of records one after the
+/// other from where the directory starts, up to the end of the source if
+/// need be, whatever directory size the end record declares; so for each
+/// candidate the bound is the bytes from the earliest start the crate may
+/// use to the end of the source. That start is exact when the declared size
+/// leads to a record (the crate's first choice); otherwise the crate
+/// searches the bytes from the declared offset for the first record, and
+/// each of them counts [`SEARCH_COST`]. A ZIP64 record's extensible data,
+/// which the crate also reads, lies after its directory's start. With
+/// [`Zip64Search::Scan`], a record found by the search counts the whole
+/// source as searched.
+pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
     r: &mut R,
     search: Zip64Search,
-) -> io::Result<Option<u64>> {
+) -> io::Result<Option<DirectoryBound>> {
     let len = r.seek(SeekFrom::End(0))?;
     let mut src = Src { r, len };
     let start = len.saturating_sub(EOCD_WINDOW as u64);
@@ -370,7 +426,10 @@ pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
         (maybe_zip64 && magic == Some(EOCD64_LOCATOR_MAGIC)).then_some(loc)
     };
     let mut by_locator: Option<HashMap<u64, u64>> = None;
-    let mut max = 0u64;
+    let mut max = DirectoryBound {
+        entries: 0,
+        bytes: 0,
+    };
     for &at in candidates.iter().rev() {
         probe();
         let Some(comment_len) = le_u16(&tail, rel(at) + 20) else {
@@ -398,7 +457,9 @@ pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
                 .and_then(|rec| eocd64_parse(&rec, eocd64_offset, loc))
                 .filter(|r| r.disk_with_cd == disk_with_cd);
             if let Some(r) = guess {
-                max = max.max(r.total);
+                // Found where the locator points: the archive offset is 0,
+                // and the records start at the declared offset.
+                max.widen(r.total, len, r.cd_offset, false);
                 if r.cd_offset.checked_add(r.cd_size) == Some(eocd64_offset) {
                     return Ok(Some(max));
                 }
@@ -416,7 +477,7 @@ pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
                 }
             };
             if let Some(&c) = counts.get(&loc) {
-                max = max.max(c);
+                max.widen(c, len, 0, true);
             }
             continue;
         }
@@ -434,21 +495,26 @@ pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
             if cd_offset > at {
                 continue;
             }
+            // No record is read; the end record's comment is.
+            max.widen(0, len, at, false);
             return Ok(Some(max));
         }
         if cd_offset >= at {
             continue;
         }
         // Records are read from at or after `cd_offset`, each >= 46 bytes.
-        max = max.max(total.min((len - cd_offset) / CDFH_MIN_LEN));
+        let entries = total.min((len - cd_offset) / CDFH_MIN_LEN);
         let abutting = at
             .checked_sub(cd_size)
             .filter(|&s| s >= cd_offset && s + 4 <= at);
         if let Some(s) = abutting
             && src.array::<4>(s)?.as_ref().map(<[u8; 4]>::as_slice) == Some(CDFH_MAGIC)
         {
+            // The crate's first choice, and final: no search.
+            max.widen(entries, len, s, false);
             return Ok(Some(max));
         }
+        max.widen(entries, len, cd_offset, true);
     }
     Ok(Some(max))
 }

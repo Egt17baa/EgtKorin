@@ -13,6 +13,11 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+#[path = "support/apk.rs"]
+mod apk;
+#[path = "../../korin-core/tests/support/dex.rs"]
+mod dex;
+
 use korin_jni::api::{
     MAX_LIST_BYTES, MAX_MANIFEST_BYTES, check_list_reader, check_list_size, scan_app, scan_close,
     scan_open, verify_manifest,
@@ -157,5 +162,33 @@ fn large_file_hashed_with_constant_memory() {
     assert!(v["files"][0]["sha256"].is_string(), "{v}");
     // Not a ZIP: the tracker phase reads its end only, and says so.
     assert_eq!(v["tracker_issues"], serde_json::json!(["not_zip"]));
+    assert!(peak < CONSTANT_MEMORY, "peak {peak} bytes");
+}
+
+/// Task 17 A1 (Rust I1): a central directory over the 32 MiB default is
+/// refused before the ZIP reader parses it (which would hold all of it in
+/// memory), and the file keeps its hash. Through the same `scan_app` that
+/// `nativeScanApp` calls: the JSON carries the hash and the issue.
+#[test]
+fn large_directory_refused_before_parsing() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-cd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let bytes =
+        apk::apk_with_large_directory(&dex::build_dex(&[apk::FAKE_TYPE]), 32 * 1024 * 1024 + 1);
+    let sha = hex::encode(korin_core::hashset::sha256_reader(&bytes[..]).expect("hash"));
+    let path = dir.join("base.apk");
+    std::fs::write(&path, &bytes).expect("write");
+    drop(bytes);
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let p = path.to_str().expect("utf-8 temp path").to_owned();
+    let (json, peak) = peak_above_start(|| scan_app(id, &[&p], true));
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    let v: serde_json::Value = serde_json::from_str(&json.expect("scan")).expect("json");
+    assert_eq!(v["files"][0]["sha256"], sha.as_str(), "{v}");
+    assert_eq!(v["files"][0]["issue"], serde_json::Value::Null, "{v}");
+    assert_eq!(v["tracker_issues"], serde_json::json!(["zip_limit"]));
+    assert_eq!(v["trackers"], serde_json::json!([]));
     assert!(peak < CONSTANT_MEMORY, "peak {peak} bytes");
 }

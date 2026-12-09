@@ -43,6 +43,14 @@ fn u32le(out: &mut Vec<u8>, v: usize) {
 
 /// A ZIP archive holding `entries` stored (method 0), in order.
 pub fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    stored_zip_padded(entries, 0, 0)
+}
+
+/// [`stored_zip`] whose central directory also lists `fillers` empty stored
+/// entries with distinct names of `name_len` bytes (at least 8), which have
+/// no local header of their own (each points at the first one): a directory
+/// of about `fillers * (46 + name_len)` bytes in a file barely larger.
+pub fn stored_zip_padded(entries: &[(&str, &[u8])], fillers: usize, name_len: usize) -> Vec<u8> {
     let mut out = Vec::new();
     let mut cd = Vec::new();
     for (name, data) in entries {
@@ -76,14 +84,32 @@ pub fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         u32le(&mut cd, offset);
         cd.extend_from_slice(name.as_bytes());
     }
+    for i in 0..fillers {
+        let mut name = format!("pad{i:05}").into_bytes();
+        name.resize(name_len, b'a');
+        u32le(&mut cd, 0x0201_4b50);
+        for v in [20, 20, 0, 0, 0, 0] {
+            u16le(&mut cd, v);
+        }
+        for _ in 0..3 {
+            u32le(&mut cd, 0); // CRC and sizes of an empty entry
+        }
+        u16le(&mut cd, name.len());
+        for v in [0, 0, 0, 0] {
+            u16le(&mut cd, v);
+        }
+        u32le(&mut cd, 0);
+        u32le(&mut cd, 0); // the first local header
+        cd.extend_from_slice(&name);
+    }
     let cd_offset = out.len();
     out.extend_from_slice(&cd);
     // End of central directory.
     u32le(&mut out, 0x0605_4b50);
     u16le(&mut out, 0);
     u16le(&mut out, 0);
-    u16le(&mut out, entries.len());
-    u16le(&mut out, entries.len());
+    u16le(&mut out, entries.len() + fillers);
+    u16le(&mut out, entries.len() + fillers);
     u32le(&mut out, cd.len());
     u32le(&mut out, cd_offset);
     u16le(&mut out, 0);
@@ -93,4 +119,16 @@ pub fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 /// An APK with one `classes.dex` holding `dex`.
 pub fn apk_with_dex(dex: &[u8]) -> Vec<u8> {
     stored_zip(&[("AndroidManifest.xml", b"fabricated"), ("classes.dex", dex)])
+}
+
+/// An APK with one `classes.dex` holding `dex` and a central directory of
+/// more than `directory_bytes` bytes (Task 17 A1).
+pub fn apk_with_large_directory(dex: &[u8], directory_bytes: usize) -> Vec<u8> {
+    const NAME: usize = 60_000;
+    let fillers = directory_bytes / (46 + NAME) + 1;
+    stored_zip_padded(
+        &[("AndroidManifest.xml", b"fabricated"), ("classes.dex", dex)],
+        fillers,
+        NAME,
+    )
 }
