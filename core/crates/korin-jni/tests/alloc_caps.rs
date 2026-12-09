@@ -24,12 +24,26 @@ use korin_jni::api::{
 };
 
 /// Wraps the system allocator, adds up the bytes requested and keeps the
-/// live bytes and their peak.
+/// live bytes and their peak. While [`failing_large`] is running, it also
+/// fails (returns null for) large requests, as a full or fragmented address
+/// space would.
 struct Counting;
 
 static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// Requests of at least this many bytes are failed (`usize::MAX`: none).
+static FAIL_FROM: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// Large requests still let through before they start to fail.
+static FAIL_SKIP: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a request of `size` bytes is failed.
+fn refused(size: usize) -> bool {
+    size >= FAIL_FROM.load(Ordering::Relaxed)
+        && FAIL_SKIP
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_err()
+}
 
 fn grew(size: usize) {
     ALLOCATED.fetch_add(size, Ordering::Relaxed);
@@ -42,10 +56,15 @@ fn shrank(size: usize) {
 }
 
 // SAFETY: every method forwards to `System` with the caller's arguments
-// unchanged, so `System`'s guarantees carry over; the counters have no effect
-// on the returned memory, and a failed call (null) changes none of them.
+// unchanged, so `System`'s guarantees carry over, or returns null without
+// allocating, which `GlobalAlloc` allows for any request (and `realloc` then
+// leaves the old block untouched); the counters have no effect on the
+// returned memory, and a failed call (null) changes none of them.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if refused(layout.size()) {
+            return std::ptr::null_mut();
+        }
         // SAFETY: same contract as the caller's (non-zero size layout).
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() {
@@ -55,6 +74,9 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if refused(layout.size()) {
+            return std::ptr::null_mut();
+        }
         // SAFETY: as in `alloc`.
         let ptr = unsafe { System.alloc_zeroed(layout) };
         if !ptr.is_null() {
@@ -71,6 +93,9 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if refused(new_size) {
+            return std::ptr::null_mut();
+        }
         // SAFETY: forwarded unchanged; `ptr`/`layout` come from `System`.
         let new = unsafe { System.realloc(ptr, layout, new_size) };
         if !new.is_null() {
@@ -97,6 +122,21 @@ fn allocated_by<T>(f: impl FnOnce() -> T) -> (T, usize) {
 fn measuring() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `f` with every request of at least `from` bytes failing, after the
+/// first `skip` of them; then allocates normally again, even if `f` panics.
+fn failing_large<T>(from: usize, skip: usize, f: impl FnOnce() -> T) -> T {
+    struct Disarm;
+    impl Drop for Disarm {
+        fn drop(&mut self) {
+            FAIL_FROM.store(usize::MAX, Ordering::Relaxed);
+        }
+    }
+    FAIL_SKIP.store(skip, Ordering::Relaxed);
+    FAIL_FROM.store(from, Ordering::Relaxed);
+    let _disarm = Disarm;
+    f()
 }
 
 /// Highest live bytes above the starting point while running `f`.
@@ -191,4 +231,73 @@ fn large_directory_refused_before_parsing() {
     assert_eq!(v["tracker_issues"], serde_json::json!(["zip_limit"]));
     assert_eq!(v["trackers"], serde_json::json!([]));
     assert!(peak < CONSTANT_MEMORY, "peak {peak} bytes");
+}
+
+/// Requests from this size on fail in the tests of Task 17 A2.
+const LARGE: usize = 1024 * 1024;
+
+/// Task 17 A2 (Rust M3): a DEX buffer that cannot be reserved (a 32-bit
+/// address space with no contiguous room) gives `dex_too_large`; the
+/// process does not abort and the file keeps its hash.
+#[test]
+fn unreservable_dex_buffer_is_dex_too_large() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-dex-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let names: Vec<String> = (0..50_000).map(|i| format!("Lcom/x/C{i:05};")).collect();
+    let mut refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    refs.push(apk::FAKE_TYPE);
+    let dex_bytes = dex::build_dex(&refs);
+    assert!(dex_bytes.len() > LARGE, "{}", dex_bytes.len());
+    let bytes = apk::apk_with_dex(&dex_bytes);
+    let sha = hex::encode(korin_core::hashset::sha256_reader(&bytes[..]).expect("hash"));
+    let path = dir.join("base.apk");
+    std::fs::write(&path, &bytes).expect("write");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let p = path.to_str().expect("utf-8 temp path").to_owned();
+    let normal = scan_app(id, &[&p], true).expect("scan");
+    let failing = failing_large(LARGE, 0, || scan_app(id, &[&p], true));
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    let v: serde_json::Value = serde_json::from_str(&normal).expect("json");
+    assert_eq!(v["trackers"], serde_json::json!(["fake"]), "{v}");
+    assert_eq!(v["tracker_issues"], serde_json::json!([]), "{v}");
+    let v: serde_json::Value = serde_json::from_str(&failing.expect("scan")).expect("json");
+    assert_eq!(v["files"][0]["sha256"], sha.as_str(), "{v}");
+    assert_eq!(
+        v["tracker_issues"],
+        serde_json::json!(["dex_too_large"]),
+        "{v}"
+    );
+    assert_eq!(v["trackers"], serde_json::json!([]), "{v}");
+}
+
+/// Task 17 A2 (Rust M3): a hash list whose parsed copy cannot be reserved
+/// (after its bytes were read, which is the first large request) is an
+/// error, not a process abort. No `HashSetError` variant is an I/O error,
+/// so it is reported as an invalid list, with the message of `TooLarge`.
+#[test]
+fn unreservable_hash_list_is_an_error() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-khs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let set = korin_core::hashset::HashSet256::build((0..40_000u32).map(|i| {
+        let mut h = [0x11u8; 32];
+        h[..4].copy_from_slice(&i.to_be_bytes());
+        h
+    }));
+    let khs = set.to_bytes().expect("khs");
+    assert!(khs.len() > LARGE + 12, "{}", khs.len());
+    let path = dir.join("h.khs");
+    std::fs::write(&path, &khs).expect("write");
+    drop(khs);
+    let p = path.to_str().expect("utf-8 temp path").to_owned();
+    let id = scan_open(&apk::trackers_json(), Some(&p)).expect("open");
+    scan_close(id).expect("close");
+    let r = failing_large(LARGE, 1, || scan_open(&apk::trackers_json(), Some(&p)));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        r.expect_err("no memory for the list"),
+        format!("invalid list {path:?}: set has more than u32::MAX hashes")
+    );
 }

@@ -43,7 +43,9 @@ pub enum HashSetError {
     ReservedNonZero,
     #[error("set contains the SHA-256 of the empty file")]
     EmptyFileHash,
-    /// The set cannot be serialised: `KHS1` stores the count as a u32.
+    /// The set cannot be serialised (`KHS1` stores the count as a u32), or
+    /// a parsed set cannot be held in the memory left (the message, pinned
+    /// by a test, names only the first cause).
     #[error("set has more than u32::MAX hashes")]
     TooLarge,
 }
@@ -102,7 +104,8 @@ impl HashSet256 {
 
     /// Parses a `KHS1` blob: the reserved field must be zero, length must be
     /// exactly `12 + 32 * count`, hashes strictly ascending and the empty-file
-    /// hash absent.
+    /// hash absent. [`HashSetError::TooLarge`] if the hashes cannot be
+    /// copied for lack of memory.
     pub fn from_bytes(b: &[u8]) -> Result<HashSet256, HashSetError> {
         let header = b.get(..HEADER).ok_or(HashSetError::Truncated)?;
         if header.get(..4) != Some(MAGIC.as_slice()) {
@@ -124,7 +127,13 @@ impl HashSet256 {
             return Err(HashSetError::Truncated);
         }
         let (entries, _) = b[HEADER..].as_chunks::<ENTRY>();
-        let hashes: Vec<Sha256> = entries.to_vec();
+        // Fallible: a list too large for the memory left is an error, never
+        // a process abort.
+        let mut hashes: Vec<Sha256> = Vec::new();
+        hashes
+            .try_reserve_exact(entries.len())
+            .map_err(|_| HashSetError::TooLarge)?;
+        hashes.extend_from_slice(entries);
         if hashes.windows(2).any(|w| w[0] >= w[1]) {
             return Err(HashSetError::NotSorted);
         }

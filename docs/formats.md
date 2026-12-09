@@ -90,7 +90,9 @@ Lo genera `korin hashes compile --out <f.khs> <entradas>...`.
 Después, `count` digests SHA-256 de 32 bytes, en orden lexicográfico estrictamente ascendente.
 Longitud exacta `12 + 32 * count`. Se rechaza además un conjunto que contenga el SHA-256 del fichero
 vacío (`e3b0c442…b855`), que coincidiría con cualquier fichero vacío. Al escribir, más de `u32::MAX`
-hashes da el error `TooLarge`.
+hashes da el error `TooLarge`; al leer, también lo da no poder reservar memoria para la copia de los
+hashes (el proceso no aborta), que a través de JNI sale como `invalid list …: set has more than
+u32::MAX hashes` (el mensaje de `TooLarge` no cambia).
 
 Entrada: un hash hexadecimal de 64 caracteres por línea, o líneas CSV en las que algún campo
 (opcionalmente entre comillas dobles) es un hash; gana el primero. `#` comenta la línea.
@@ -414,6 +416,8 @@ Dos fases, en este orden, para que la de rastreadores nunca cueste el hash de un
      archivo y la suma de los de los DEX no lo supera; si no, `dex_invalid`;
    - pasar el tope da `ratio` si mandaba la ratio, `dex_too_large` si mandaba `max_dex_bytes`, y
      `dex_too_large` también si se agotó `max_total_dex_bytes`, que termina la fase para toda la app;
+   - si no se puede reservar el búfer de un DEX (un espacio de direcciones de 32 bits sin hueco
+     contiguo), ese DEX da `dex_too_large` y se sigue con los demás: el proceso no aborta;
    - un DEX que no se puede leer o que no es un DEX válido da `dex_invalid`, y se sigue con los
      demás;
    - el plazo, que se comprueba antes de cada archivo y de cada entrada DEX, da `time_limit` y

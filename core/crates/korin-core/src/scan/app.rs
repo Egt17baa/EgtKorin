@@ -92,7 +92,7 @@ pub enum ScanIssue {
     /// A DEX entry could not be read or is not a well-formed DEX.
     DexInvalid,
     /// A DEX entry is larger than `max_dex_bytes`, or the app's DEX
-    /// exceeded `max_total_dex_bytes`.
+    /// exceeded `max_total_dex_bytes`, or its buffer could not be reserved.
     DexTooLarge,
     /// A DEX entry expands beyond `max_ratio` times its compressed size.
     Ratio,
@@ -415,7 +415,13 @@ impl DexPhase<'_> {
             let cap = self.limits.max_dex_bytes.min(ratio_cap).min(remaining);
             // The declared size is only a capacity hint, bounded by `cap`.
             let hint = usize::try_from(entry.size().min(cap)).unwrap_or(0);
-            let mut data = Vec::with_capacity(hint.saturating_add(1));
+            let mut data = Vec::new();
+            // Fallible: a buffer that cannot be reserved (a 32-bit address
+            // space without room for it) refuses this DEX, never aborts.
+            if data.try_reserve_exact(hint.saturating_add(1)).is_err() {
+                self.report(ScanIssue::DexTooLarge);
+                continue;
+            }
             // One byte past `cap` tells "over the cap" from "exactly the cap".
             let res = (&mut entry)
                 .take(cap.saturating_add(1))
