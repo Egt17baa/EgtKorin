@@ -208,9 +208,13 @@ borran los dos bloques de arriba (`buildscript` y `androidLintTool`)** y se rege
 El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un check obligatorio) ejecuta
 `scripts/gradle-advisories.py` contra OSV (`https://api.osv.dev`):
 
-- **Módulos de Gradle:** cada componente de `android/gradle/verification-metadata.xml` con un artefacto `.jar` o
-  `.aar` (una versión con solo `.pom`/`.module` perdió la resolución de conflictos y no se ejecuta). Se pregunta por
-  la versión exacta (ecosistema Maven); el script nunca compara rangos de versiones de Maven.
+- **Módulos de Gradle:** **todos** los componentes de `android/gradle/verification-metadata.xml`, tengan el artefacto
+  que tengan. Una versión con solo `.pom`/`.module` puede ser la raíz de una librería Kotlin Multiplatform (okio,
+  Room, DataStore, corrutinas...): Gradle la resuelve por su metadata a la variante `-jvm` o `-android` que sí se
+  ejecuta, y el aviso suele publicarse solo con la coordenada de la raíz. Si una versión que de verdad perdió la
+  resolución de conflictos tiene un aviso, sale igualmente y se acepta con una línea en
+  `android/advisory-exceptions.txt` que diga por qué no se ejecuta y hasta cuándo. Se pregunta por la versión exacta
+  (ecosistema Maven); el script nunca compara rangos de versiones de Maven.
 - **Acciones de los flujos:** **todas** las líneas `uses: owner/repo@<sha>` fijadas a un commit, en el ecosistema
   «GitHub Actions». OSV no evalúa versiones en ese ecosistema, así que se pide el paquete sin versión (tal como está
   escrito y, si difiere, en minúsculas; los nombres se comparan sin distinguir mayúsculas) y el script compara los

@@ -2,10 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Known-vulnerability check for the Gradle modules and the workflow Actions, against OSV.
 
-Gradle: every component of android/gradle/verification-metadata.xml that has a `.jar` or `.aar` artifact
-(a version with only `.pom`/`.module` lost conflict resolution and never runs) is asked about by its exact
-version (OSV `querybatch`, ecosystem Maven). OSV decides whether that version is affected; this script never
-compares Maven version ranges itself (OSV gives, e.g., Guava's fix as `33.7.2-android` while we use `-jre`).
+Gradle: every component of android/gradle/verification-metadata.xml is asked about by its exact version
+(OSV `querybatch`, ecosystem Maven), whatever artifacts are pinned for it. A component with only a `.pom` or
+`.module` is not necessarily dead: a Kotlin Multiplatform root (okio, room-runtime, datastore, coroutines...)
+is resolved through its module metadata to the `-jvm`/`-android` variant that does run, and an advisory is
+often filed only under the root coordinate. A version that truly lost conflict resolution and has an
+advisory is reported too; it is accepted with an exception line and its reason (the one place a human
+decides that it never runs). OSV decides whether a version is affected; this script never compares Maven
+version ranges itself (OSV gives, e.g., Guava's fix as `33.7.2-android` while we use `-jre`).
 
 Actions: every SHA-pinned `uses: owner/repo[/path]@<sha>` line of .github/workflows is checked in the
 "GitHub Actions" ecosystem. OSV does not evaluate versions for that ecosystem (a version query returns
@@ -62,7 +66,8 @@ class CheckError(Exception):
 # ---------------------------------------------------------------------------------------------- inputs
 
 def gradle_components(path):
-    """(group:name, version) of every component with a .jar or .aar artifact, sorted and unique."""
+    """(group:name, version) of every component, sorted and unique. The artifacts pinned for it do not
+    matter: a KMP root has only a .module and .pom, and its advisories are filed under its own coordinate."""
     try:
         root = ET.parse(path).getroot()
     except (OSError, ET.ParseError) as e:
@@ -76,8 +81,7 @@ def gradle_components(path):
         group, name, version = c.get("group"), c.get("name"), c.get("version")
         if not (group and name and version):
             raise CheckError("%s: component without group, name or version" % path)
-        if any((a.get("name") or "").endswith((".jar", ".aar")) for a in c.findall(NS + "artifact")):
-            out.add(("%s:%s" % (group, name), version))
+        out.add(("%s:%s" % (group, name), version))
     if total == 0:
         raise CheckError("%s: no components" % path)
     return sorted(out)
@@ -436,7 +440,7 @@ def main(argv=None, transport=http_transport):
             raise CheckError("%s: no workflow files" % args.workflows)
         actions, notices = workflow_actions(wf)
         excs = exceptions(args.exceptions)
-        emit("Gradle modules with a .jar or .aar: %d (ecosystem %s, exact version)" % (len(components), MAVEN))
+        emit("Gradle components queried: %d (ecosystem %s, exact version)" % (len(components), MAVEN))
         emit("Workflow actions checked: %d (ecosystem %s)" % (len(actions), ACTIONS))
         for u in notices:
             emit(("::notice::" if gh else "note: ") + "version not comparable (no `# vX.Y.Z` comment), "
