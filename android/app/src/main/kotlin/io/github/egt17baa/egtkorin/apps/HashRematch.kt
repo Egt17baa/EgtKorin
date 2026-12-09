@@ -33,7 +33,7 @@ internal sealed interface Rematch {
     data object Kept : Rematch
 
     /** [row] is the row to write (the scanner writes it). */
-    class Written(
+    class Changed(
         val row: AppScanResultEntity,
     ) : Rematch
 }
@@ -53,5 +53,5 @@ private fun matched(
         val (status, verdict) = Verdicts.decide(storedScan(row), null, stored.failure, stored.fullAnalysis)
         row = row.copy(status = status, verdict = verdict)
     }
-    return Rematch.Written(row)
+    return Rematch.Changed(row)
 }

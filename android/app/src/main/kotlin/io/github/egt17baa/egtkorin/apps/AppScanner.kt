@@ -51,7 +51,12 @@ fun interface AppAlertSink {
  * row is retried when forced, when the engine or the hash list was missing, or a day after it failed. A failed scan of
  * an unchanged app never replaces a valid result. EgtKorin itself ([selfPackage]) is never scanned.
  */
-@Suppress("LongParameterList", "TooManyFunctions") // The queue's collaborators, as Task 10 defines them.
+@Suppress(
+    "LongParameterList", // The constructor takes the queue's collaborators, as Task 10 defines them.
+    // The functions left here are the steps that share the private Batch, the serial lock and the writes; the pure
+    // decisions live in HashRematch.kt, Rescore.kt, ScanRows.kt and ChunkedScan.kt.
+    "TooManyFunctions",
+)
 class AppScanner(
     private val apps: InstalledApps,
     private val engine: ScanEngine,
@@ -315,7 +320,7 @@ class AppScanner(
                 when (val r = rematch(batch, stored)) {
                     Rematch.NeedsScan -> null
                     Rematch.Kept -> Settled(null)
-                    is Rematch.Written -> Settled(r.row)
+                    is Rematch.Changed -> Settled(r.row)
                 }
             }
         }
@@ -355,7 +360,7 @@ class AppScanner(
                 null
             }
 
-            is Rematch.Written -> {
+            is Rematch.Changed -> {
                 r.row
             }
 
@@ -395,7 +400,7 @@ class AppScanner(
                 return Rematch.Kept
             }
         val rematched = rematched(stored, hashes, found, batch.hashesAt)
-        if (rematched is Rematch.Written) write(stored, rematched.row)
+        if (rematched is Rematch.Changed) write(stored, rematched.row)
         return rematched
     }
 
