@@ -140,9 +140,9 @@ class AppScanner(
      * The risk of unchanged, fully analysed rows (not FAILED, not KNOWN_MALWARE) computed again from the facts of now,
      * on the stored file data: no native session, no APK read. [names] null = every stored row. A row is written, and
      * the alert sink told, only when its verdict or reasons changed; its scan time stays. An app no longer installed
-     * is deleted; one whose facts cannot be read is left as it is. A lower verdict is not written while a fact it would
-     * rest on is unknown (a failed read scores as absent), and a PARTIAL row stays PARTIAL. Returns how many rows
-     * changed.
+     * is deleted; one whose facts cannot be read is left as it is. A verdict of the same or a lower level is not
+     * written when it drops a stored reason whose fact is unknown now (a failed read scores as absent); a higher one
+     * always is. A PARTIAL row stays PARTIAL. Returns how many rows changed.
      */
     override suspend fun rescore(names: Collection<String>?): Int =
         serial { current ->
@@ -529,7 +529,7 @@ class AppScanner(
         val facts = (read as? FactsRead.Found)?.facts ?: return false
         if (!sameApp(facts.summary, row) || !batch.requiresFull(facts.summary.system)) return false
         val rescored = rescored(row, facts)
-        if (rescored is Rescored.Held) safeLog("app scan: lower risk from unknown facts, stored verdict kept")
+        if (rescored is Rescored.Held) safeLog("app scan: a reason lost to an unknown fact, stored verdict kept")
         if (rescored is Rescored.Changed) write(row, rescored.row)
         return rescored is Rescored.Changed
     }

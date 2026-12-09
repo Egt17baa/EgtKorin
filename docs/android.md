@@ -858,16 +858,24 @@ cubren las pruebas JVM de `FilterRunner`.
     acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre
     los datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis
     completo que no son FAILED ni «Malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; no toca
-    `scannedAtMs`. **Nunca baja el nivel por no saber**: si el veredicto nuevo es menor y algún hecho `*_ACTIVE`, o
-    uno en el que se apoyan los motivos guardados (superposición, oculta, origen), es desconocido ahora (lectura
-    fallida, que el puntuador trata como ausente), la fila guardada se queda y no se avisa. Subir de nivel, o bajar
-    con todos los hechos conocidos, sí se aplica. Una fila PARTIAL sigue PARTIAL. **La misma retención vale al
-    reanalizar** (una app actualizada o un análisis forzado): si la fila guardada es válida, con análisis completo y
-    nivel alto o medio, y el análisis nuevo (no FAILED, completo) daría medio o bajo, más bajo, con un hecho
-    desconocido detrás, se guardan los archivos, versión, rutas, rastreadores, estado y hora nuevos pero con el
-    veredicto y los motivos guardados (y un `safeLog`). «Malware conocido», a un lado o al otro, no se retiene nunca.
-    La retención acaba en la primera repuntuación con todos los hechos conocidos. `reconcile()` termina con `rescore()` (salvo las apps que acaba de analizar) y anota
-    `lastFullReconcileMs`.
+    `scannedAtMs`. **Nunca baja ni reescribe el nivel por no saber**: un motivo guardado se apoya en un hecho
+    (`ACCESSIBILITY_ACTIVE` en la accesibilidad activa, `DEVICE_ADMIN_ACTIVE` en el administrador activo,
+    `NOTIFICATION_ACCESS_ACTIVE` en el acceso a notificaciones, `OVERLAY` en la superposición de AppOps,
+    `HIDDEN_FROM_LAUNCHER` en si está oculta y `UNKNOWN_SOURCE` en el origen; los demás motivos no se apoyan en nada
+    que pueda ser desconocido) y **se pierde por un hecho desconocido** cuando no está entre los motivos nuevos y su
+    hecho es desconocido ahora (lectura fallida, que el puntuador trata como ausente). Si se pierde alguno y el
+    veredicto nuevo es del mismo nivel o menor, la fila guardada se queda y no se avisa; si es mayor, se escribe (un
+    riesgo mayor no se retiene nunca). Sin motivos perdidos se escribe lo calculado, suba o baje: que otro hecho
+    `*_ACTIVE` sea desconocido ya no retiene nada por sí solo. Una fila PARTIAL sigue PARTIAL. **La misma regla vale
+    al reanalizar** (una app actualizada o un análisis forzado): si la fila guardada es válida y con análisis
+    completo, y el análisis nuevo (no FAILED, completo) la retendría, se guardan los archivos, versión, rutas,
+    rastreadores, estado y hora nuevos pero con el veredicto y los motivos guardados (y un `safeLog`). Solo entran
+    los niveles alto, medio y bajo: «Malware conocido», a un lado o al otro, no se retiene nunca, ni «Sin analizar» o
+    «Sin valorar». La retención acaba en la primera repuntuación en que el hecho vuelve a leerse. Queda un resto
+    aceptado: tras una subida con un motivo perdido, ese motivo ya no está guardado, y una bajada posterior desde el
+    nivel nuevo no lo ve (guardarlo junto a su gemelo `*_DECLARED` mostraría dos textos contradictorios); el
+    resultado es un nivel de menos hasta que la lectura se recupera. `reconcile()` termina con `rescore()` (salvo las
+    apps que acaba de analizar) y anota `lastFullReconcileMs`.
   - **Avisos**: tras cada escritura, `AppAlertSink.onResult(anterior, actual, confianza)`; hay confianza solo con fila
     de confianza y la misma firma conocida. Tras cada borrado (`delete`, en trozos de 900), `onRemoved(nombre)` por
     cada nombre. Un sumidero que lanza se registra y la cola sigue. El sumidero es `AppGraph.appAlerts` (ver

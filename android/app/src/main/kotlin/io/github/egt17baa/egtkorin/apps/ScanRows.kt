@@ -48,8 +48,8 @@ internal class ScanRows(
                 ?.reasons
                 .orEmpty()
                 .map { it.name }
-        val held = stored?.takeIf { full && status != ScanStatus.FAILED && holdsDowngrade(it, decided, facts) }
-        held?.let { safeLog("app scan: lower risk from unknown facts on a rescan, stored verdict kept") }
+        val held = stored?.takeIf { full && status != ScanStatus.FAILED && holdsDowngrade(it, decided, reasons, facts) }
+        held?.let { safeLog("app scan: a reason lost to an unknown fact on a rescan, stored verdict kept") }
         return AppScanResultEntity(
             packageName = summary.packageName,
             label = facts.label,

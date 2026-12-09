@@ -9,16 +9,18 @@ private const val RANK_LOW = 0
 private const val RANK_MEDIUM = 1
 private const val RANK_HIGH = 2
 
-/** A rescan holds a downgrade only from these stored verdicts, and only to [LOWER_VERDICTS]. */
-private val HELD_VERDICTS = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM)
-private val LOWER_VERDICTS = setOf(AppVerdict.MEDIUM, AppVerdict.LOW)
+/** Only these verdicts enter the hold, stored and new: never KNOWN_MALWARE, UNSCANNED or NOT_RATED. */
+private val RATED_VERDICTS = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW)
 
 /** What re-scoring a row from the facts of now decided. */
 internal sealed interface Rescored {
     /** Same verdict and reasons: nothing to write. */
     data object Unchanged : Rescored
 
-    /** A lower verdict that would rest on an unknown fact: the stored one stays. */
+    /**
+     * A verdict of the same or a lower level that drops a stored reason whose fact is unknown now ([holds]): the
+     * stored verdict and reasons stay, nothing is written.
+     */
     data object Held : Rescored
 
     /** [row] is the row to write (the scanner writes it). */
@@ -47,7 +49,7 @@ internal fun rescored(
             Rescored.Unchanged
         }
 
-        rank(verdict) < rank(row.verdict) && unknownBehind(row, facts) -> {
+        holds(row, verdict, reasons, facts) -> {
             Rescored.Held
         }
 
@@ -60,44 +62,51 @@ internal fun rescored(
 }
 
 /**
- * A rescan (an updated app or a forced one) of a valid, fully analysed HIGH or MEDIUM row would lower it while a
- * fact is unknown ([unknownBehind]): the new files and version are stored with the stored verdict and reasons,
- * which the first re-score with every fact known may then lower. KNOWN_MALWARE is never held, on either side.
+ * A rescan (an updated app or a forced one) of a valid, fully analysed row whose new verdict and reasons [holds]
+ * keeps: the new files and version are stored with the stored verdict and reasons, which the first re-score with every
+ * fact known may then change. KNOWN_MALWARE is never held, on either side.
  */
 internal fun holdsDowngrade(
     stored: AppScanResultEntity,
     decided: AppVerdict,
+    reasons: List<String>,
     facts: AppFacts,
 ): Boolean =
     stored.fullAnalysis &&
         stored.status != ScanStatus.FAILED &&
-        stored.verdict in HELD_VERDICTS &&
-        decided in LOWER_VERDICTS &&
-        rank(decided) < rank(stored.verdict) &&
-        unknownBehind(stored, facts)
+        holds(stored, decided, reasons, facts)
 
 /**
- * A fact the stored reasons rest on, or any `*_ACTIVE` fact, is unknown now (a failed read, scored as absent):
- * a lower verdict would rest on not knowing, so the stored one stays.
+ * The rule of the hold, the same for a re-score and a rescan. A stored reason is lost to an unknown fact when it is not
+ * in the new [reasons] and the fact it rests on is unknown now ([factUnknown]: a failed read, scored as absent). Then a
+ * new [verdict] of the same or a lower level would rest on not knowing, so the stored verdict and reasons stay; a
+ * higher one is written (a higher risk is never held). Only rated verdicts (HIGH, MEDIUM, LOW) enter the hold.
  */
-private fun unknownBehind(
-    row: AppScanResultEntity,
+private fun holds(
+    stored: AppScanResultEntity,
+    verdict: AppVerdict,
+    reasons: List<String>,
     facts: AppFacts,
-): Boolean {
-    val activeUnknown =
-        facts.accessibilityEnabled == null ||
-            facts.deviceAdminActive == null ||
-            facts.notificationListenerEnabled == null
-    return activeUnknown ||
-        row.reasons.any { reason ->
-            when (reason) {
-                RiskReason.OVERLAY.name -> facts.overlayAllowed == null
-                RiskReason.HIDDEN_FROM_LAUNCHER.name -> facts.hiddenFromLauncher == null
-                RiskReason.UNKNOWN_SOURCE.name -> facts.origin == InstallOrigin.UNREADABLE
-                else -> false
-            }
-        }
-}
+): Boolean =
+    stored.verdict in RATED_VERDICTS &&
+        verdict in RATED_VERDICTS &&
+        rank(verdict) <= rank(stored.verdict) &&
+        stored.reasons.any { it !in reasons && factUnknown(it, facts) }
+
+/** The fact [reason] rests on is unknown in [facts]; a reason that rests on no such fact never is. */
+private fun factUnknown(
+    reason: String,
+    facts: AppFacts,
+): Boolean =
+    when (reason) {
+        RiskReason.ACCESSIBILITY_ACTIVE.name -> facts.accessibilityEnabled == null
+        RiskReason.DEVICE_ADMIN_ACTIVE.name -> facts.deviceAdminActive == null
+        RiskReason.NOTIFICATION_ACCESS_ACTIVE.name -> facts.notificationListenerEnabled == null
+        RiskReason.OVERLAY.name -> facts.overlayAllowed == null
+        RiskReason.HIDDEN_FROM_LAUNCHER.name -> facts.hiddenFromLauncher == null
+        RiskReason.UNKNOWN_SOURCE.name -> facts.origin == InstallOrigin.UNREADABLE
+        else -> false
+    }
 
 private fun rank(verdict: AppVerdict): Int =
     when (verdict) {

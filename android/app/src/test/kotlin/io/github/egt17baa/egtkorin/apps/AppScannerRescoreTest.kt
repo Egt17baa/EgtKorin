@@ -173,6 +173,218 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
         }
 
+    // ---- a reason lost to an unknown fact (director decisions 6, 15b-1) ----
+
+    @Test
+    fun rescore_holds_a_same_level_change_that_loses_a_reason_to_an_unknown_fact() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true).copy(hiddenFromLauncher = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            val high = results.rows.getValue("a")
+            assertEquals(AppVerdict.HIGH to "HIDDEN_FROM_LAUNCHER", high.verdict to high.reasons.last())
+            apps.install(appFacts("a", accessibility = true).copy(hiddenFromLauncher = null))
+
+            assertEquals(0, s.rescore())
+
+            assertEquals(high, results.rows.getValue("a"))
+            assertEquals(1, alerts.size)
+        }
+
+    @Test
+    fun rescore_after_a_held_same_level_change_still_holds_the_later_downgrade() =
+        runTest {
+            // HIGH by H1, with H3's signals (hidden, installs apps, unknown source) behind it.
+            fun facts(
+                accessibility: Boolean,
+                hidden: Boolean?,
+            ) = appFacts("a", accessibility = accessibility).copy(
+                requested = setOf(SensitivePermission.SYSTEM_ALERT_WINDOW, SensitivePermission.READ_SMS, INSTALLS),
+                origin = InstallOrigin.UNKNOWN,
+                hiddenFromLauncher = hidden,
+            )
+            apps.install(facts(accessibility = true, hidden = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            val high = results.rows.getValue("a")
+            assertEquals(AppVerdict.HIGH, high.verdict)
+            assertTrue("HIDDEN_FROM_LAUNCHER" in high.reasons)
+
+            // N1: the same level, with HIDDEN_FROM_LAUNCHER lost to an unknown fact, keeps the stored reasons...
+            apps.install(facts(accessibility = true, hidden = null))
+            assertEquals(0, s.rescore())
+            assertEquals(high, results.rows.getValue("a"))
+
+            // ...so the later downgrade (accessibility off, H3 still unknown) still sees the reason it would lose.
+            apps.install(facts(accessibility = false, hidden = null))
+            assertEquals(0, s.rescore())
+
+            assertEquals(high, results.rows.getValue("a"))
+            assertEquals(1, alerts.size)
+        }
+
+    @Test
+    fun rescan_holds_a_same_level_change_that_loses_a_reason_to_an_unknown_fact() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true).copy(hiddenFromLauncher = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            val high = results.rows.getValue("a")
+            assertEquals(AppVerdict.HIGH to "HIDDEN_FROM_LAUNCHER", high.verdict to high.reasons.last())
+            val updated = listOf("/data/app/a-2/base.apk")
+            apps.install(
+                appFacts("a", version = 2, paths = updated, accessibility = true).copy(hiddenFromLauncher = null),
+            )
+            now += 1_000
+
+            assertEquals(1, s.scanPackages(listOf("a")))
+
+            val r = results.rows.getValue("a")
+            assertEquals(2L, r.versionCode)
+            assertEquals(updated.joinToString("\n"), r.pathsKey)
+            assertEquals(listOf(hashOf(updated.single())), r.files.map { it.sha256 })
+            assertEquals(now, r.scannedAtMs)
+            assertEquals(high.verdict to high.reasons, r.verdict to r.reasons)
+        }
+
+    @Test
+    fun rescore_applies_a_downgrade_when_only_an_unrelated_capability_is_unknown() =
+        runTest {
+            apps.install(deviceAdminFacts("a", version = 1, active = true, listeners = false))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
+            apps.install(deviceAdminFacts("a", version = 1, active = false, listeners = null))
+
+            assertEquals(1, s.rescore())
+
+            val r = results.rows.getValue("a")
+            assertEquals(AppVerdict.MEDIUM, r.verdict)
+            val reasons = listOf("OVERLAY", "UNKNOWN_SOURCE", "SMS", "ACCESSIBILITY_DECLARED", "DEVICE_ADMIN_DECLARED")
+            assertEquals(reasons, r.reasons)
+        }
+
+    @Test
+    fun rescan_applies_a_downgrade_when_only_an_unrelated_capability_is_unknown() =
+        runTest {
+            apps.install(deviceAdminFacts("a", version = 1, active = true, listeners = false))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
+            apps.install(deviceAdminFacts("a", version = 2, active = false, listeners = null))
+
+            assertEquals(1, s.scanPackages(listOf("a")))
+
+            val r = results.rows.getValue("a")
+            assertEquals(2L to AppVerdict.MEDIUM, r.versionCode to r.verdict)
+            assertFalse("DEVICE_ADMIN_ACTIVE" in r.reasons)
+        }
+
+    @Test
+    fun overlay_still_requested_is_not_lost_when_appops_is_unknown() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
+            // AppOps will not say; the overlay is still asked for, so OVERLAY stays and holds nothing by itself.
+            apps.install(appFacts("a", accessibility = false).copy(overlayAllowed = null))
+
+            assertEquals(1, s.rescore())
+
+            val r = results.rows.getValue("a")
+            assertEquals(AppVerdict.LOW to LOW_REASONS, r.verdict to r.reasons)
+        }
+
+    @Test
+    fun rescore_writes_a_same_level_change_with_every_fact_known() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true).copy(hiddenFromLauncher = true))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            apps.install(appFacts("a", accessibility = true).copy(hiddenFromLauncher = false))
+
+            assertEquals(1, s.rescore())
+
+            val r = results.rows.getValue("a")
+            assertEquals(AppVerdict.HIGH to listOf("ACCESSIBILITY_ACTIVE", "OVERLAY", "SMS"), r.verdict to r.reasons)
+            assertEquals(2, alerts.size)
+        }
+
+    @Test
+    fun rescore_applies_an_upgrade_from_medium_to_high_that_loses_a_reason_to_an_unknown_fact() =
+        runTest {
+            // MEDIUM by M3 (overlay, unknown source), hidden from the launcher too.
+            val medium =
+                appFacts("a").copy(origin = InstallOrigin.UNKNOWN, installerPackage = null, hiddenFromLauncher = true)
+            apps.install(medium)
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(AppVerdict.MEDIUM, results.rows.getValue("a").verdict)
+            assertTrue("HIDDEN_FROM_LAUNCHER" in results.rows.getValue("a").reasons)
+            // Accessibility on scores HIGH by H1, while HIDDEN_FROM_LAUNCHER is lost to an unknown fact.
+            apps.install(medium.copy(accessibilityEnabled = true, hiddenFromLauncher = null))
+
+            assertEquals(1, s.rescore())
+
+            val r = results.rows.getValue("a")
+            assertEquals(AppVerdict.HIGH, r.verdict)
+            assertFalse("HIDDEN_FROM_LAUNCHER" in r.reasons)
+            val alert = alerts.last()
+            assertEquals(AppVerdict.MEDIUM to AppVerdict.HIGH, alert.previous?.verdict to alert.current.verdict)
+        }
+
+    @Test
+    fun rescore_applies_an_upgrade_from_low_to_medium_that_loses_a_reason_to_an_unknown_fact() =
+        runTest {
+            // LOW: hidden from the launcher, from a known store.
+            val low = appFacts("a").copy(hiddenFromLauncher = true)
+            apps.install(low)
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(AppVerdict.LOW, results.rows.getValue("a").verdict)
+            assertTrue("HIDDEN_FROM_LAUNCHER" in results.rows.getValue("a").reasons)
+            // An unknown source scores MEDIUM by M3, while HIDDEN_FROM_LAUNCHER is lost to an unknown fact.
+            apps.install(low.copy(origin = InstallOrigin.UNKNOWN, installerPackage = null, hiddenFromLauncher = null))
+
+            assertEquals(1, s.rescore())
+
+            val r = results.rows.getValue("a")
+            assertEquals(AppVerdict.MEDIUM, r.verdict)
+            assertFalse("HIDDEN_FROM_LAUNCHER" in r.reasons)
+        }
+
+    @Test
+    fun rescore_holds_a_downgrade_that_loses_a_reason_to_each_unknown_fact() =
+        runTest {
+            val unknown = InstallOrigin.UNKNOWN
+            // Package name -> its facts, scoring HIGH or MEDIUM when [on] is true; with null, the one fact behind a
+            // reason is unknown and the score is lower.
+            val cases: Map<String, (AppFacts, Boolean?) -> AppFacts> =
+                mapOf(
+                    "accessibility" to { f, on -> f.copy(accessibilityEnabled = on) },
+                    "admin" to { f, on -> f.copy(deviceAdminActive = on) },
+                    "listener" to { f, on -> f.copy(notificationListenerEnabled = on) },
+                    "overlay" to { f, on ->
+                        f.copy(requested = setOf(SensitivePermission.READ_SMS), origin = unknown, overlayAllowed = on)
+                    },
+                    "hidden" to { f, on ->
+                        f.copy(requested = f.requested + INSTALLS, origin = unknown, hiddenFromLauncher = on)
+                    },
+                    "source" to { f, on -> f.copy(origin = if (on == true) unknown else InstallOrigin.UNREADABLE) },
+                )
+            cases.forEach { (name, facts) -> apps.install(facts(appFacts(name), true)) }
+            val s = scanner(this)
+            s.scanPackages(cases.keys)
+            val before = cases.keys.associateWith { results.rows.getValue(it) }
+            before.forEach { (name, r) -> assertTrue(name, r.verdict in setOf(AppVerdict.HIGH, AppVerdict.MEDIUM)) }
+            cases.forEach { (name, facts) -> apps.install(facts(appFacts(name), null)) }
+
+            assertEquals(0, s.rescore())
+
+            before.forEach { (name, r) -> assertEquals(name, r, results.rows.getValue(name)) }
+        }
+
     @Test
     fun rescore_never_turns_partial_into_complete() =
         runTest {
@@ -251,4 +463,22 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertTrue(engine.scans.isEmpty())
             assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
         }
+
+    /** HIGH by H2 when the device admin is [active]; [listeners]: the notification listener read. */
+    private fun deviceAdminFacts(
+        name: String,
+        version: Long,
+        active: Boolean,
+        listeners: Boolean?,
+    ) = appFacts(name, version = version).copy(
+        declaresDeviceAdmin = true,
+        deviceAdminActive = active,
+        notificationListenerEnabled = listeners,
+        origin = InstallOrigin.UNKNOWN,
+        installerPackage = null,
+    )
+
+    private companion object {
+        val INSTALLS = SensitivePermission.REQUEST_INSTALL_PACKAGES
+    }
 }
