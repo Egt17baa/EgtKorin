@@ -265,3 +265,50 @@ fn to_bytes_is_fallible_not_panicking() {
         "set has more than u32::MAX hashes"
     );
 }
+
+/// Which SHA-256 backend sha2 0.11 uses on this machine, by its own rule (`src/sha256.rs`): the
+/// software one when built with `--cfg sha2_backend="soft"`, otherwise the CPU's SHA instructions
+/// when the OS reports them (aarch64: `sha2`; x86 and x86_64: `sha` and `sse4.1`), otherwise the
+/// software one. sha2 keeps its own detection private (through `cpufeatures`, which is not a
+/// dependency of this crate), so this reads the same rule through `std::arch`: a deduction, not
+/// a report from sha2.
+#[allow(unexpected_cfgs)]
+fn sha256_backend() -> &'static str {
+    if cfg!(sha2_backend = "soft") {
+        return "soft (forced by --cfg sha2_backend=\"soft\")";
+    }
+    #[cfg(target_arch = "aarch64")]
+    if std::arch::is_aarch64_feature_detected!("sha2") {
+        return "aarch64-sha2 (the CPU reports sha2)";
+    }
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::arch::is_x86_feature_detected!("sha") && std::arch::is_x86_feature_detected!("sse4.1") {
+        return "x86-sha (the CPU reports sha and sse4.1)";
+    }
+    "soft (the CPU reports no SHA instructions)"
+}
+
+/// Task 17 A4: the engine's SHA-256 gives the FIPS 180-4 vectors (one block, two blocks and
+/// 15 625 blocks) on whatever backend this machine selects, and says which one for the CI log
+/// (`core.yml` runs it with `--nocapture`, on arm64 with and without the software backend).
+#[test]
+fn sha256_backend_gives_the_fips_vectors() {
+    println!("sha2 backend: {}", sha256_backend());
+    let vectors: [(Vec<u8>, &str); 3] = [
+        (
+            b"abc".to_vec(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
+        (
+            b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".to_vec(),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+        ),
+        (
+            vec![b'a'; 1_000_000],
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+        ),
+    ];
+    for (input, expected) in vectors {
+        assert_eq!(hex::encode(sha256_reader(&input[..]).unwrap()), expected);
+    }
+}

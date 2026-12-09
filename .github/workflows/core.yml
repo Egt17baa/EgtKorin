@@ -90,6 +90,44 @@ jobs:
           command: check licenses
       - name: direct licences
         run: python3 scripts/check_direct_licenses.py
+  # The engine's tests on arm64 (Rust audit, question 4): GitHub's Linux arm64 runner, so the
+  # aarch64 build of sha2, with the backend it selects on this CPU and then with its software
+  # backend forced. Linux, not Android, and 64-bit only: armv7 is still never run.
+  core-arm64:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+      - name: machine
+        run: uname -m && rustc -vV && grep -m1 '^Features' /proc/cpuinfo || true
+      - name: test (SHA-2 backend selected at run time)
+        run: |
+          cd core
+          cargo test --locked -p korin-core -p korin-jni
+          cargo test --locked -p korin-core --test hashset sha256_backend_gives_the_fips_vectors -- --exact --nocapture
+      - name: test (software SHA-2 backend)
+        env:
+          RUSTFLAGS: --cfg sha2_backend="soft"
+        run: |
+          cd core
+          cargo test --locked -p korin-core -p korin-jni
+          cargo test --locked -p korin-core --test hashset sha256_backend_gives_the_fips_vectors -- --exact --nocapture
   scripts:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest

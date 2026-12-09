@@ -871,7 +871,12 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   lote. Si falla cualquiera de las dos, no se abre contexto y el lote falla con `ENGINE_UNAVAILABLE` («No se pudo
   analizar»): un backend de hash erróneo no decide nunca si un archivo está o no en la lista. Un símbolo que falta
   sigue el camino de siempre (`ENGINE_UNAVAILABLE`). `KorinNativeHostTest` lo comprueba con la biblioteca real del
-  host; los emuladores de CI, en x86_64.
+  host; los emuladores de CI, en x86_64. Además, el job `core-arm64` de `core.yml` ejecuta las pruebas de
+  `korin-core` y `korin-jni` en el runner Linux arm64 de GitHub (`ubuntu-24.04-arm`) dos veces: con el backend que
+  `sha2` elige en esa CPU y con el de software forzado (`--cfg sha2_backend="soft"`), y escribe en el log cuál
+  usó (`sha256_backend_gives_the_fips_vectors`, deducido con la misma regla que `sha2`, no informado por él). Es
+  **Linux, no Android, y solo 64 bits**: no ejecuta el motor dentro de una app ni con el cargador de Android, y
+  `armeabi-v7a` (armv7, 32 bits) sigue sin ejecutarse nunca.
 - **Comprobaciones**: `scripts/test_data_files.py` (`test_trackers_json_license_and_ids`: `format` 1, `Apache-2.0`,
   ids únicos `[a-z0-9-]`, prefijos `L…/`) y, en el job `build` del CI, un `unzip -p` de la APK de release comparado con
   `cmp` contra `data/trackers.json`.
