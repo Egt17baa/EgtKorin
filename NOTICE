@@ -55,6 +55,7 @@ These are used only to build and test; they are not part of any shipped artifact
 - proptest (MIT OR Apache-2.0), dev-dependency of korin-core and korin-jni - https://github.com/proptest-rs/proptest
 - java-locator (MIT/Apache-2.0) and libloading (ISC), via jni's `invocation` feature, enabled only by korin-jni's `jvm-test` feature - https://github.com/astonbitecode/java-locator, https://github.com/nagisa/rust_libloading
 - walkdir, same-file, winapi-util (Unlicense OR MIT, used under MIT), build-time only (jni build script) - https://github.com/BurntSushi/walkdir
+- JNA (LGPL-2.1-or-later OR Apache-2.0, used under Apache-2.0), build-time only (ktlint 1.8.0 CLI classpath via mordant; not in the APK) - https://github.com/java-native-access/jna
 
 Data (block lists distributed by the signed list channel)
 ---------------------------------------------------------
