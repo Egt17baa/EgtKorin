@@ -19,11 +19,14 @@
 //!   socket stays open for its in-flight queries, at most [`MAX_RETIRED_SLOTS`] of them: beyond
 //!   that the oldest is closed and its queries get SERVFAIL.
 //! - **Hot reload:** [`FilterHandle::update`] hands a new engine and configuration to the thread,
-//!   which swaps them in when it wakes up or, at the latest, after reading the next packet and
-//!   before deciding it: every packet written to the tun after `update` returns is decided with
-//!   them. Queries already at the resolver are unaffected. The thread never frees a replaced
-//!   engine: it comes back as [`Retired`] from a later [`FilterHandle::update`] or
-//!   [`FilterHandle::take_retired`], for the caller to drop outside any lock.
+//!   which swaps them in at the start of a turn, when it wakes up or, at the latest, after
+//!   reading the next packet and before deciding it: every packet written to the tun after
+//!   `update` returns is decided with them. An expiry handled in a turn that begins after
+//!   `update` returned uses the new resolver list; an update that lands between the start of a
+//!   turn and that turn's timeout sweep is not seen by the sweep. A query already sent is still
+//!   answered on its old socket. The thread never frees a replaced engine: it comes back as
+//!   [`Retired`] from a later [`FilterHandle::update`] or [`FilterHandle::take_retired`], for the
+//!   caller to drop outside any lock.
 //! - **Events:** only [`Decision::Blocked`](crate::dns::Decision::Blocked) produces a
 //!   [`BlockEvent`], kept in a queue of [`EVENT_CAPACITY`] (oldest dropped and counted). The thread
 //!   never calls into the app: the app polls [`FilterHandle::drain_events`].

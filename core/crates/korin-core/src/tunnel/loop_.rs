@@ -92,8 +92,12 @@ impl Retired {
 pub(crate) struct Shared {
     status: AtomicU8,
     stop: AtomicBool,
-    /// Set (Release) after `update` holds a new value; the loop swaps it back (Acquire) after
-    /// each wake-up and after each packet read from the tun, before deciding that packet.
+    /// Set (Release) after `update` holds a new value. The loop clears it with
+    /// `swap(false, AcqRel)` at the start of each turn, after each wake-up and after each packet
+    /// read from the tun (before deciding that packet). The Acquire half is the one that matters:
+    /// a swap that reads `true` synchronises with `update`'s Release store, so everything
+    /// `update` did before that store (putting the value in the mailbox) is visible to the loop.
+    /// The Release half orders nothing that `update` relies on.
     update_ready: AtomicBool,
     update: Mutex<Option<Update>>,
     /// Engines and configurations the loop replaced (or ignored), waiting for the caller to
@@ -160,7 +164,10 @@ impl std::fmt::Debug for FilterHandle {
 impl FilterHandle {
     /// Swaps in a new engine and configuration without interrupting the tunnel. Every packet
     /// written to the tun after this returns is decided with them: the loop checks for an update
-    /// after each packet it reads and before it decides it. Queries already at the resolver are
+    /// after each packet it reads and before it decides it. An expiry handled in a turn that
+    /// begins after this returns uses the new resolver list (the loop also checks at the start of
+    /// each turn, before its timeout sweep); an update that lands between that check and the
+    /// sweep of the same turn is not seen by that sweep. Queries already at the resolver are
     /// answered normally (on their old socket, even if their resolver is no longer listed).
     /// `cfg.block_mode` is not used here: the engine carries its own (see
     /// [`load_engine`](super::load_engine)). On a pass-through handle a valid update is accepted
@@ -417,6 +424,9 @@ fn run<H: Handler>(
         if shared.stop.load(Ordering::Acquire) {
             return Ok(());
         }
+        // Before the sweep, so a query whose attempt window passed while the loop was busy fails
+        // over within the resolver list of an update that returned before this turn began.
+        apply_update(shared, &mut handler, &mut fwd, &mut out)?;
         if !guard(|| fwd.expire(Instant::now(), &mut out)) {
             // Drop the entry the sweep stopped at, so the next deadline moves forward.
             recover(|| fwd.evict_oldest(&mut out))?;
@@ -782,7 +792,9 @@ mod tests {
         // loop then goes on and dropping `h` can join the thread.
         let go = go;
         // A packet waits in the tun, so the loop enters its read loop and stops before the read,
-        // past every update check it makes before reading.
+        // past every update check it makes before reading. The packet is written before `update`
+        // returns and read after: the harder case. A packet written after `update` returns is
+        // also read after it, so the contract's «written after» follows from this.
         peer.send(b"query").unwrap();
         at_read.recv_timeout(Duration::from_secs(5)).unwrap();
         // The update is published and `update` returns while the loop is stopped there.
@@ -800,6 +812,217 @@ mod tests {
             Ok(true),
             "a packet read after `update` returned is decided with the update"
         );
+        assert_eq!(h.status(), FilterStatus::Running);
+    }
+
+    /// The filter, plus a stop in `before_read` right after the marker packet [`HOLD`] is read:
+    /// that read loop then reads nothing more (no apply after a read) and the turn ends without
+    /// another update check.
+    struct HoldAfterMarker {
+        filter: FilterLoop,
+        hold_next: bool,
+        at_read: std::sync::mpsc::Sender<()>,
+        go: std::sync::mpsc::Receiver<()>,
+    }
+    const HOLD: &[u8] = b"hold";
+    impl Handler for HoldAfterMarker {
+        fn on_packet(&mut self, packet: &[u8], fwd: &mut Forwarder, out: &mut Vec<Vec<u8>>) {
+            if packet == HOLD {
+                self.hold_next = true;
+            } else {
+                self.filter.on_packet(packet, fwd, out);
+            }
+        }
+        fn apply(
+            &mut self,
+            update: Update,
+            fwd: &mut Forwarder,
+            out: &mut Vec<Vec<u8>>,
+        ) -> Option<Update> {
+            self.filter.apply(update, fwd, out)
+        }
+        fn before_read(&mut self) {
+            if std::mem::take(&mut self.hold_next) {
+                let _ = self.at_read.send(());
+                let _ = self.go.recv();
+            }
+        }
+    }
+
+    /// An IPv4 DNS query `10.0.0.2:40000 -> 10.0.0.1:53` for `a.example`, with `id`.
+    fn query_packet(id: u16) -> Vec<u8> {
+        let mut dns = id.to_be_bytes().to_vec();
+        dns.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+        dns.extend_from_slice(b"\x01a\x07example\x00\x00\x01\x00\x01");
+        let mut p = vec![0x45, 0];
+        p.extend_from_slice(&(28 + dns.len() as u16).to_be_bytes());
+        p.extend_from_slice(&[0, 0, 0, 0, 64, 17, 0, 0, 10, 0, 0, 2, 10, 0, 0, 1]);
+        p.extend_from_slice(&40000u16.to_be_bytes());
+        p.extend_from_slice(&53u16.to_be_bytes());
+        p.extend_from_slice(&(8 + dns.len() as u16).to_be_bytes());
+        p.extend_from_slice(&[0, 0]);
+        p.extend_from_slice(&dns);
+        p
+    }
+
+    /// A resolver that never answers; the test reads what reaches it.
+    fn silent_resolver() -> (std::net::UdpSocket, std::net::SocketAddr) {
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = s.local_addr().unwrap();
+        (s, addr)
+    }
+
+    /// Short timeout so the test waits about one second per window, not 1.5 s.
+    const TIMEOUT: Duration = Duration::from_secs(2);
+
+    /// Starts the filter on `upstream` with the hold, sends one query and waits until the first
+    /// resolver has it. Returns the handle, the client end, the hold channels and when the first
+    /// resolver received the query (at or after the filter's send).
+    #[allow(clippy::type_complexity)]
+    fn query_at_first_resolver(
+        upstream: Vec<std::net::SocketAddr>,
+        first: &std::net::UdpSocket,
+    ) -> (
+        FilterHandle,
+        std::os::unix::net::UnixDatagram,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+        Instant,
+    ) {
+        let (tun, peer) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        let (at_read_tx, at_read) = std::sync::mpsc::channel();
+        let (go, go_rx) = std::sync::mpsc::channel();
+        let tuning = Tuning {
+            timeout: TIMEOUT,
+            any_upstream_port: true,
+            ..Tuning::default()
+        };
+        let addrs = upstream.clone();
+        let h = spawn(OwnedFd::from(tun), &addrs, tuning, |shared| {
+            HoldAfterMarker {
+                filter: FilterLoop {
+                    engine: DnsEngine::new(crate::dns::BlockMode::NullIp),
+                    cfg: FilterConfig { upstream, ..cfg() },
+                    shared,
+                },
+                hold_next: false,
+                at_read: at_read_tx,
+                go: go_rx,
+            }
+        })
+        .unwrap();
+        peer.send(&query_packet(0x2a01)).unwrap();
+        first
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut buf = [0u8; 2048];
+        first
+            .recv(&mut buf)
+            .expect("the query reaches the first resolver");
+        (h, peer, at_read, go, Instant::now())
+    }
+
+    /// Holds the loop at the end of a turn's reads (past every update check of that turn), waits
+    /// until `deadline` has passed, publishes `cfg` with `update` and lets the loop go on. The
+    /// next turn starts with the update returned.
+    fn update_while_held(
+        h: &FilterHandle,
+        peer: &std::os::unix::net::UnixDatagram,
+        at_read: &std::sync::mpsc::Receiver<()>,
+        go: &std::sync::mpsc::Sender<()>,
+        deadline: Instant,
+        cfg: FilterConfig,
+    ) {
+        peer.send(HOLD).unwrap();
+        at_read.recv_timeout(Duration::from_secs(5)).unwrap();
+        // A lower bound, not an order: the query's attempt window has passed while the loop
+        // cannot run its sweep.
+        let now = Instant::now();
+        if deadline > now {
+            std::thread::sleep(deadline - now);
+        }
+        drop(
+            h.update(DnsEngine::new(crate::dns::BlockMode::NullIp), cfg)
+                .unwrap(),
+        );
+        go.send(()).unwrap();
+    }
+
+    /// The one reply the client gets: its ID and RCODE.
+    fn only_reply(peer: &std::os::unix::net::UnixDatagram) -> (u16, u8) {
+        peer.set_read_timeout(Some(TIMEOUT * 3)).unwrap();
+        let mut buf = [0u8; 2048];
+        let n = peer.recv(&mut buf).expect("a reply");
+        let dns = &buf[28..n];
+        let reply = (u16::from_be_bytes([dns[0], dns[1]]), dns[3] & 0x0f);
+        peer.set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        assert!(peer.recv(&mut buf).is_err(), "one reply only");
+        reply
+    }
+
+    /// Whether `s` has received a datagram (it is read only after the client's reply, which comes
+    /// after any resend the loop made).
+    fn got_datagram(s: &std::net::UdpSocket) -> bool {
+        s.set_nonblocking(true).unwrap();
+        s.recv(&mut [0u8; 2048]).is_ok()
+    }
+
+    #[test]
+    fn an_expiry_after_update_returned_uses_the_new_resolvers() {
+        let (a, a_addr) = silent_resolver();
+        let (b, b_addr) = silent_resolver();
+        let (c, c_addr) = silent_resolver();
+        // [A, B]: the attempt window is half the timeout, then a failover to B.
+        let (h, peer, at_read, go, sent) = query_at_first_resolver(vec![a_addr, b_addr], &a);
+        let go = go;
+        let new = FilterConfig {
+            upstream: vec![c_addr],
+            ..cfg()
+        };
+        update_while_held(
+            &h,
+            &peer,
+            &at_read,
+            &go,
+            sent + TIMEOUT / 2 + Duration::from_millis(100),
+            new,
+        );
+        // Under [C] the query has no other resolver to fail over to: SERVFAIL once the timeout
+        // (now one full window) has passed. B, removed by the update, never sees it.
+        assert_eq!(only_reply(&peer), (0x2a01, 2));
+        assert!(
+            !got_datagram(&b),
+            "no resend to a resolver the update removed"
+        );
+        assert!(!got_datagram(&c), "no resend to the new resolver either");
+        drop(a);
+        assert_eq!(h.status(), FilterStatus::Running);
+    }
+
+    #[test]
+    fn an_expiry_after_update_adding_a_resolver_is_still_servfail() {
+        let (a, a_addr) = silent_resolver();
+        let (b, b_addr) = silent_resolver();
+        // [A]: one window of the whole timeout and no failover planned when the query was sent.
+        let (h, peer, at_read, go, sent) = query_at_first_resolver(vec![a_addr], &a);
+        let go = go;
+        let new = FilterConfig {
+            upstream: vec![a_addr, b_addr],
+            ..cfg()
+        };
+        update_while_held(
+            &h,
+            &peer,
+            &at_read,
+            &go,
+            sent + TIMEOUT + Duration::from_millis(100),
+            new,
+        );
+        // The query was sent without a planned failover (no second resolver then), so the new
+        // list does not give it one: SERVFAIL, and B never sees it.
+        assert_eq!(only_reply(&peer), (0x2a01, 2));
+        assert!(!got_datagram(&b), "no resend to the added resolver");
         assert_eq!(h.status(), FilterStatus::Running);
     }
 }
