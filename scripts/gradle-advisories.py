@@ -12,11 +12,13 @@ decides that it never runs). OSV decides whether a version is affected; this scr
 version ranges itself (OSV gives, e.g., Guava's fix as `33.7.2-android` while we use `-jre`).
 
 Actions: every SHA-pinned `uses: owner/repo[/path]@<sha>` line of .github/workflows is checked in the
-"GitHub Actions" ecosystem. Without a YAML library the workflows are read line by line, so every line that
-holds the word `uses` must be one plain `uses: <ref> # comment` line; any other form (flow mapping, quoted
-or explicit key, alias as a key, escapes in a double-quoted scalar, a value on the next line, a docker or
-local action) stops the check with the file and line. So does a character YAML and this reader would split
-lines on differently. OSV does not evaluate versions for that ecosystem (a version query returns
+"GitHub Actions" ecosystem. Without a YAML library the workflows are read by accounting, not by deciding
+which lines matter: every occurrence of the key in the raw text (`uses`, an optional closing quote, any
+whitespace or line break, `:`), wherever it is (comment, quoted value, flow mapping, continuation), must sit
+on a line read in full as one plain `uses: <ref> # comment`, or the check stops with the file and line. The
+keys found and the keys read are printed and must be equal. A `\\x`, `\\u` or `\\U` escape (the only way to
+spell the key without its letters), an explicit key, an alias used as a key, a docker or local action and a
+character YAML and this reader would split lines on differently stop the check too. OSV does not evaluate versions for that ecosystem (a version query returns
 nothing even inside an affected range), so the package is queried without a version (as written and in
 lower case) and each advisory's ranges are compared here. Only a pin comment that starts with `vX.Y.Z`
 (three numeric parts) is compared, and only against numeric ranges or a `versions` list; whatever cannot
@@ -64,10 +66,11 @@ MAX_PAGES = 100  # pages of one query; past this the check stops instead of loop
 # optional comment after a space.
 USES = re.compile(r"""^\s*(?:-\s+)?uses:\s+(?:"([^"\s#]+)"|'([^'\s#]+)'|([^\s#'"]+))(?:\s+#\s*(.*?))?\s*\Z""",
                   re.ASCII)
-# Every other line that holds the word, in any letter case, is a form this does not read.
-USES_TOKEN = re.compile(r"(?<![A-Za-z0-9_])uses(?![A-Za-z0-9_])", re.ASCII | re.IGNORECASE)
-# What could spell a `uses` key without the word on one line: an escape in a double-quoted scalar, an
-# explicit key (`? ...`, which may span lines) and an alias used as a key.
+# Every occurrence of the key in the raw text of a workflow, in any letter case: `uses`, an optional closing
+# quote, any whitespace (every Unicode space and line break), `:`. Each must be the key of a USES line.
+USES_KEY = re.compile(r"(?<![A-Za-z0-9_-])uses[\"']?\s*:", re.IGNORECASE)
+# What could spell the key without those letters in a row: a `\x`/`\u`/`\U` escape (anywhere in the file),
+# an explicit key (`? ...`, whose `:` may be lines away) and an alias used as a key.
 YAML_ESCAPE = re.compile(r"\\[xuU]")
 EXPLICIT_KEY = re.compile(r"^\s*(?:-\s+)*\?(?:\s|$)|[\[{,]\s*\?(?:\s|$)")
 ALIAS_KEY = re.compile(r"(?:^|[\s\[{,?-])\*[^\s,\[\]{}]+\s*:(?:\s|$)")
@@ -214,15 +217,17 @@ def gradle_components(path):
 
 
 def workflow_actions(paths):
-    """Returns (actions, notices). actions: sorted unique (action, version text, comparable); action is
+    """Returns (actions, notices, keys found, keys read). actions: sorted unique (action, version text, comparable); action is
     owner/repo[/path]. Every SHA-pinned line is an action to check. Only a comment that starts with
     `vX.Y.Z` (three numeric parts) gives a comparable version; for any other line the version text is the
     first word of the comment if it starts with a digit or `v` and a digit, else `unversioned`, and any
     advisory for the package counts. notices: one `file:line action (version)` per such line.
     Parse failures (CheckError with file and line): a `uses:` that is not pinned to a full commit SHA, a
     docker action or a local action other than a workflow of this directory (neither is checked here), and
-    any line that holds the word `uses` (or could spell the key without it) in a form USES does not read."""
+    any `uses` key found in the raw text that is not the key of a USES line (or could be spelled without
+    its letters). Also returns the number of keys found and of keys read; they are equal."""
     actions, notices = set(), []
+    keys_found = keys_read = 0
     for path in paths:
         try:
             text = Path(path).read_text(encoding="utf-8-sig")
@@ -232,19 +237,38 @@ def workflow_actions(paths):
         if bad_char:
             raise CheckError("%s:%d: character U+%04X, which YAML and this check would read differently"
                              % (path, text.count("\n", 0, bad_char.start()) + 1, ord(bad_char.group())))
-        for n, line in enumerate(text.splitlines(), 1):
-            if line.lstrip().startswith("#"):
-                continue  # a YAML comment, or a line of a block scalar: never a key
+        escape = YAML_ESCAPE.search(text)
+        if escape:
+            raise CheckError("%s:%d: escape %s, which could spell a `uses` key this check cannot see"
+                             % (path, text.count("\n", 0, escape.start()) + 1, escape.group()))
+        lines = text.splitlines()
+        starts = [0]  # offset of each line in `text` (no line break other than \n is left, see SPLIT_APART)
+        for line in lines:
+            starts.append(starts[-1] + len(line) + 1)
+        # Step 1, over the raw text: every key, as (line, column). Nothing is skipped or classified first.
+        found = set()
+        for k in USES_KEY.finditer(text):
+            n = text.count("\n", 0, k.start()) + 1
+            found.add((n, k.start() - starts[n - 1]))
+        # Step 2: the lines read in full. Each yields the column of its key.
+        read = {}
+        for n, line in enumerate(lines, 1):
+            why = ("explicit YAML key" if EXPLICIT_KEY.search(line) else
+                   "alias used as a YAML key" if ALIAS_KEY.search(line) else None)
+            if why:
+                raise CheckError("%s:%d: %s" % (path, n, why))
             m = USES.match(line)
-            if not m:
-                why = ("`uses` in a form this check does not read (it reads one `uses: owner/repo@<sha>` per line)"
-                       if USES_TOKEN.search(line) else
-                       "escape in a double-quoted scalar" if '"' in line and YAML_ESCAPE.search(line) else
-                       "explicit YAML key" if EXPLICIT_KEY.search(line) else
-                       "alias used as a YAML key" if ALIAS_KEY.search(line) else None)
-                if why:
-                    raise CheckError("%s:%d: %s" % (path, n, why))
-                continue
+            if m:
+                read[(n, line.index("uses"))] = m
+        for n, col in sorted(found - set(read)):
+            raise CheckError("%s:%d: `uses` key in a form this check does not read (it reads one "
+                             "`uses: owner/repo@<sha>` per line)" % (path, n))
+        # Step 4: the keys read are the keys found, one for one.
+        if len(read) != len(found):
+            raise CheckError("%s: %d `uses` keys found, %d read" % (path, len(found), len(read)))
+        keys_found += len(found)
+        keys_read += len(read)
+        for (n, _), m in sorted(read.items()):
             ref, comment = m.group(1) or m.group(2) or m.group(3), m.group(4) or ""
             if LOCAL_WORKFLOW.match(ref):
                 continue  # a reusable workflow of this directory: read as one of `paths`
@@ -259,10 +283,10 @@ def workflow_actions(paths):
                 actions.add((action, v.group(1), True))
                 continue
             words = comment.split()
-            text = words[0] if words and VERSION_WORD.match(words[0]) else UNVERSIONED
-            actions.add((action, text, False))
-            notices.append("%s:%d %s (%s)" % (Path(path).name, n, action, text))
-    return sorted(actions), notices
+            version_text = words[0] if words and VERSION_WORD.match(words[0]) else UNVERSIONED
+            actions.add((action, version_text, False))
+            notices.append("%s:%d %s (%s)" % (Path(path).name, n, action, version_text))
+    return sorted(actions), notices, keys_found, keys_read
 
 
 class Exception_:
@@ -646,9 +670,10 @@ def check(args, transport, gh, err):
         raise CheckError("%s: %s" % (args.workflows, e))
     if not wf:
         raise CheckError("%s: no workflow files" % args.workflows)
-    actions, notices = workflow_actions(wf)
+    actions, notices, found, read = workflow_actions(wf)
     excs = exceptions(args.exceptions)
     emit("Gradle components queried: %d (ecosystem %s, exact version)" % (len(components), MAVEN))
+    emit("Workflow `uses` keys found: %d, read: %d" % (found, read))
     emit("Workflow actions checked: %d (ecosystem %s)" % (len(actions), ACTIONS))
     for u in notices:
         emit(("::notice::" if gh else "note: ") + "version not comparable (no `# vX.Y.Z` comment), "

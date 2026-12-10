@@ -224,11 +224,14 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
   `versions` sin nuestra versión), una lista `versions` con algún elemento que no es una versión numérica, una
   entrada sin rangos ni lista de versiones, una entrada sin paquete o un aviso sin entrada para ese paquete.
 - **Lo que el script no puede leer para la ejecución** (sale con código 2, «could not run», con el fichero y la
-  línea si es un flujo): sin librería YAML, cada línea de un flujo que contenga la palabra `uses` debe ser una
-  línea `uses: owner/repo@<sha> # vX.Y.Z` simple; cualquier otra forma (mapa en línea `{uses: …}`, clave entre
-  comillas, clave explícita `?`, alias como clave, escapes en una cadena entre comillas dobles, valor en la línea
-  siguiente, acción `docker://` o local que no sea un flujo de este directorio), y también la palabra en un
-  script `run`, detiene la comprobación. Lo mismo una respuesta de OSV que no sea un único documento JSON con la
+  línea si es un flujo): sin librería YAML, el script cuenta en el texto completo de cada flujo todas las
+  apariciones de la clave (`uses`, una comilla de cierre opcional, espacios o saltos de línea y `:`), estén donde
+  estén (comentario, valor entre comillas, mapa en línea, continuación), y cada una tiene que estar en una línea
+  `uses: owner/repo@<sha> # vX.Y.Z` simple que el script lee entera; la ejecución imprime las claves encontradas y
+  las leídas, que deben coincidir. Cualquier otra forma detiene la comprobación, y también un escape `\x`, `\u` o
+  `\U` en cualquier parte del flujo, una clave explícita `?`, un alias como clave y una acción `docker://` o local
+  que no sea un flujo de este directorio. Coste aceptado: ni un comentario ni un script `run` pueden llevar `uses`
+  seguido de `:` (la palabra sola sí). También la detiene una respuesta de OSV que no sea un único documento JSON con la
   forma esperada (claves repetidas incluidas), un `withdrawn` que no sea una fecha RFC 3339 pasada y una
   paginación que repite un token o pasa de 100 páginas.
 - **Versión no comparable:** una acción cuyo comentario no empieza por `vX.Y.Z` (`# v4`, `# 4.1.0`,

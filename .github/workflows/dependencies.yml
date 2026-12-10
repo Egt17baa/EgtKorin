@@ -7,7 +7,7 @@
 # it), so a new advisory or an OSV outage never blocks an unrelated merge.
 # The schedule only runs from the default branch (main); on another branch use
 # workflow_dispatch (once this file is on main) or push one of the paths below.
-# The paths are every file the script reads: a new or changed `uses:` in any
+# The paths are every file the script reads: a new or changed action pin in any
 # workflow is checked on the push that brings it, not only after a merge.
 # No secrets: the only token is the job's read-only GITHUB_TOKEN for checkout.
 name: dependencies

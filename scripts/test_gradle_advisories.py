@@ -518,9 +518,22 @@ class Run(unittest.TestCase):
     SHA = "8da46b539cd8fe6ab27ca75128919a18d757604c"
 
     def test_uses_in_a_form_the_strict_reader_does_not_read_exits_2_with_file_and_line(self):
-        # R4 M1. Every line that holds `uses` is either read by the strict pattern or stops the check; nothing
-        # in a workflow is skipped in silence. Line 10 is the first line after WORKFLOW.
+        # R4 M1 and W-D review I1. Every `uses` key in the raw text (wherever it is: comment, quoted value, flow
+        # mapping, continuation) is on a line read in full, or the check stops. Line 10 is the first line
+        # after WORKFLOW. The unpinned `actions/checkout@v4` would be green if any of these were skipped.
         cases = [
+            # The review's planted case: a `#` line that continues a quoted value inside a flow mapping.
+            ("review I1: `#` line inside a quoted value in a flow mapping",
+             '      - {name: "check\n          #", uses: actions/checkout@v4}\n', 11),
+            ("the same with single quotes", "      - {name: 'check\n          #', uses: actions/checkout@v4}\n", 11),
+            ("the key after U+00A0 and `#`", "      - {name: x,\n         \u00a0#x, uses: actions/checkout@v4}\n", 11),
+            ("the key in a comment", "      # uses: actions/checkout@v4\n", 10),
+            ("the key in a quoted value", '      - name: "a uses: b"\n', 10),
+            ("the key in a plain value", "      - run: echo uses: nothing\n", 10),
+            ("a second key in the comment of a read line",
+             "      - uses: o/act@SHA # v1.2.3 uses: x\n", 10),
+            ("complex key, `:` on the next line", "      - ? uses\n        : actions/checkout@v4\n", 10),
+            ("the key, a line break, then `:`", '      - "uses"\n        : actions/checkout@v4\n', 10),
             ("flow mapping", "      - {uses: o/act@SHA}\n", 10),
             ("flow mapping, quoted key", '      - {"uses": "o/act@SHA"}\n', 10),
             ("double-quoted key", '      - "uses": o/act@SHA\n', 10),
@@ -536,12 +549,13 @@ class Run(unittest.TestCase):
             ("comment without a space", "      - uses: o/act@SHA#v1.0.0\n", 10),
             ("escape in a double-quoted key", '      - "u\\x73es": o/act@SHA\n', 10),
             ("unicode escape in a double-quoted key", '      - "\\u0075ses": o/act@SHA\n', 10),
+            ("long unicode escape in a double-quoted key", '      - "\\U00000075ses": o/act@SHA\n', 10),
             ("explicit key over two lines", '      - ? "u\\\n          ses"\n        : o/act@SHA\n', 10),
             ("alias as a key", '      - x: &k "u\\\n          ses"\n        *k : o/act@SHA\n', 12),
             ("docker image, not checked", "      - uses: docker://alpine:3.20\n", 10),
             ("local action, not read", "      - uses: ./my-action\n", 10),
-            # The cost of the rule: prose that holds the word stops the check too; it has to be reworded.
-            ("the word in a run script", "      - run: echo this step uses nothing\n", 10),
+            ("local action under the workflow directory, not a workflow",
+             "      - uses: ./.github/workflows/sub/act\n", 10),
         ]
         for label, text, line in cases:
             with self.subTest(label):
@@ -550,6 +564,41 @@ class Run(unittest.TestCase):
                 self.assertEqual(rc, 2, out)
                 self.assertIn("the advisory check could not run", out)
                 self.assertIn("a.yml:%d" % line, out)
+
+    def test_each_guard_that_spells_the_key_another_way_names_its_reason(self):
+        # W-D review M2: each guard alone is what stops these (none holds the letters `uses` followed by `:`).
+        for label, text, why in [
+            ("explicit key in a flow mapping", "      - {? x: o/act@SHA}\n", "explicit YAML key"),
+            ("explicit key after a comma", "      - {a: b, ? x: o/act@SHA}\n", "explicit YAML key"),
+            ("explicit key in a block", "      - ? x\n        : o/act@SHA\n", "explicit YAML key"),
+            ("alias key after `{`", "      - y: {*k : o/act@SHA}\n", "alias used as a YAML key"),
+            ("alias key after `,`", "      - {a: b,*k : o/act@SHA}\n", "alias used as a YAML key"),
+            ("alias key in a block", "      - *k : o/act@SHA\n", "alias used as a YAML key"),
+            ("\\x escape", '      - run: "\\x41"\n', "escape \\x"),
+            ("\\u escape", '      - run: "\\u0041"\n', "escape \\u"),
+            ("\\U escape", '      - run: "\\U00000041"\n', "escape \\U"),
+            ("escape in a comment", "      # \\u0041\n", "escape \\u"),
+        ]:
+            with self.subTest(label):
+                self.write("wf/a.yml", WORKFLOW + text.replace("SHA", self.SHA))
+                rc, out, _ = self.run_check()
+                self.assertEqual(rc, 2, out)
+                self.assertIn("a.yml:10: " + why, out)
+
+    def test_words_and_comments_without_the_key_are_fine(self):
+        # The accepted cost is the key followed by `:`; the word alone is not a key.
+        self.write("wf/a.yml", WORKFLOW + "      # this step uses nothing; refuses: and reuses: are other words\n"
+                                          "      - run: echo it uses x\n")
+        rc, out, _ = self.run_check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Workflow `uses` keys found: 4, read: 4", out)
+
+    def test_keys_read_must_be_the_keys_found(self):
+        # Step 4 of the accounting: a finder that misses keys the reader reads stops the check.
+        with mock.patch.object(ga, "USES_KEY", ga.re.compile(r"(?!)")):
+            rc, out, _ = self.run_check()
+        self.assertEqual(rc, 2, out)
+        self.assertIn("a.yml: 0 `uses` keys found, 4 read", out)
 
     def test_strict_uses_lines_are_still_read(self):
         for text, action, version in [
@@ -560,22 +609,18 @@ class Run(unittest.TestCase):
         ]:
             with self.subTest(text):
                 self.write("wf/a.yml", WORKFLOW + text.replace("SHA", self.SHA))
-                actions, _ = ga.workflow_actions([self.dir / "wf/a.yml"])
+                actions, _, found, read = ga.workflow_actions([self.dir / "wf/a.yml"])
                 self.assertIn((action, version, True), actions)
+                self.assertEqual((found, read), (5, 5))
 
     def test_the_repository_workflows_are_read_in_full(self):
-        # R4's count: every line of the real workflows that holds `uses` is a line the strict pattern reads.
-        wf = sorted((ga.REPO / ".github/workflows").glob("*.yml"))
-        actions, _ = ga.workflow_actions(wf)
+        # The accounting on the repository's own workflows: every key found in the raw text is a pin read.
+        wf = sorted(p for p in (ga.REPO / ".github/workflows").iterdir() if p.suffix.lower() in (".yml", ".yaml"))
+        actions, _, found, read = ga.workflow_actions(wf)
         self.assertGreater(len(actions), 0)
-        token = strict = 0
-        for path in wf:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                if line.lstrip().startswith("#"):
-                    continue
-                token += bool(ga.USES_TOKEN.search(line))
-                strict += bool(ga.USES.match(line))
-        self.assertEqual(token, strict)
+        self.assertEqual(found, read)
+        strict = sum(bool(ga.USES.match(line)) for path in wf for line in path.read_text().splitlines())
+        self.assertEqual(read, strict)
 
     def test_workflow_characters_yaml_and_this_reader_split_differently_exit_2(self):
         for ch in ("\x00", "\x0b", "\x0c", "\x1c", "\x7f", "\x85", "\u2028", "\u2029", "\ufeff"):
@@ -625,7 +670,11 @@ class Run(unittest.TestCase):
                            ("2026-11-01T00:00:00Z\n", "not an RFC 3339 timestamp"),
                            ("\u0662026-11-01T00:00:00Z", "not an RFC 3339 timestamp"),
                            ("2026-12-10T00:00:00Z", "in the future"),
-                           ("9999-01-01T00:00:00Z", "in the future")]:
+                           ("9999-01-01T00:00:00Z", "in the future"),
+                           ("2026-11-01T00:00:00+01:99", "not an RFC 3339 timestamp"),
+                           ("2026-11-01T00:00:00+24:00", "not an RFC 3339 timestamp"),
+                           # 04:30 UTC on 2026-12-10: still in the future, though its local date is today
+                           ("2026-12-09T23:30:00-05:00", "in the future")]:
             with self.subTest(value=value):
                 vuln = self.put(json.loads(json.dumps(live)), ("withdrawn",), value)
                 rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": vuln}))
@@ -758,6 +807,14 @@ class ActionRanges(unittest.TestCase):
         self.assertFalse(ga.action_affected(v, "o/r", "1.5.0")[0])
         self.assertTrue(ga.action_affected(v, "o/r", "2.2.9")[0])
 
+    def test_our_version_in_a_versions_list_without_ranges_is_affected(self):
+        # W-D review M1: no `ranges` key at all, so only the `versions` list can say "affected".
+        for listed in ("1.2.3", "v1.2.3", "1.2.3.0"):
+            with self.subTest(listed=listed):
+                v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"},
+                                              "versions": ["1.0.0", listed]}]}
+                self.assertEqual(ga.action_affected(v, "o/r", "1.2.3"), (True, ""))
+
     def test_explicit_versions_list(self):
         self.assertTrue(ga.action_affected(self.vuln(versions=["v1.2.3"]), "o/r", "1.2.3")[0])
 
@@ -824,7 +881,8 @@ class ActionRanges(unittest.TestCase):
     def test_entry_without_a_package_is_affected(self):
         # It may be ours (a GIT-only entry has no package): it does not leave the decision to the other entries.
         for other in ({"versions": ["v1.2.3"]}, {"package": {"ecosystem": "GitHub Actions"}},
-                      {"package": {"name": "o/r"}}):
+                      {"package": {"name": "o/r"}}, {"package": {"ecosystem": "GitHub Actions", "name": " "}},
+                      {"package": {"ecosystem": " \t", "name": "o/r"}}):
             with self.subTest(other=other):
                 v = self.vuln({"introduced": "9.0.0"})
                 v["affected"].append(other)
