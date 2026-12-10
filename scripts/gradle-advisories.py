@@ -12,13 +12,22 @@ decides that it never runs). OSV decides whether a version is affected; this scr
 version ranges itself (OSV gives, e.g., Guava's fix as `33.7.2-android` while we use `-jre`).
 
 Actions: every SHA-pinned `uses: owner/repo[/path]@<sha>` line of .github/workflows is checked in the
-"GitHub Actions" ecosystem. OSV does not evaluate versions for that ecosystem (a version query returns
+"GitHub Actions" ecosystem. Without a YAML library the workflows are read line by line, so every line that
+holds the word `uses` must be one plain `uses: <ref> # comment` line; any other form (flow mapping, quoted
+or explicit key, alias as a key, escapes in a double-quoted scalar, a value on the next line, a docker or
+local action) stops the check with the file and line. So does a character YAML and this reader would split
+lines on differently. OSV does not evaluate versions for that ecosystem (a version query returns
 nothing even inside an affected range), so the package is queried without a version (as written and in
 lower case) and each advisory's ranges are compared here. Only a pin comment that starts with `vX.Y.Z`
 (three numeric parts) is compared, and only against numeric ranges or a `versions` list; whatever cannot
 be decided counts as affected. Any other pin is "not comparable": every advisory OSV has for its package
 counts, under the version text `v4`, `4.1.0`, `v4.1.0-beta`... (the comment's first word) or `unversioned`.
 The pin comment is trusted: nothing checks that the SHA is that tag.
+
+The rule of the whole file: what cannot be read is never green. Any OSV answer that is not one JSON document
+of the expected shape, a `withdrawn` that is not a past RFC 3339 timestamp, pagination that repeats a token
+or runs past MAX_PAGES, and any unexpected failure exit 2; a version, range or entry that cannot be compared
+counts as affected.
 
 android/advisory-exceptions.txt lists accepted advisories, one per line:
     ID  MODULE  VERSION  EXPIRY(YYYY-MM-DD)  REASON...
@@ -36,6 +45,7 @@ import os
 import re
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -48,15 +58,32 @@ NS = "{https://schema.gradle.org/dependency-verification}"
 MAVEN = "Maven"
 ACTIONS = "GitHub Actions"
 BATCH = 1000  # OSV's limit of queries per querybatch call
+MAX_PAGES = 100  # pages of one query; past this the check stops instead of looping
 
-USES = re.compile(r"^\s*(?:-\s+)?uses:\s*([^\s#]+)\s*(?:#\s*(.*?))?\s*$")
+# The one form of `uses` this reads: a plain key, one value (plain, or quoted with matching quotes) and an
+# optional comment after a space.
+USES = re.compile(r"""^\s*(?:-\s+)?uses:\s+(?:"([^"\s#]+)"|'([^'\s#]+)'|([^\s#'"]+))(?:\s+#\s*(.*?))?\s*\Z""",
+                  re.ASCII)
+# Every other line that holds the word, in any letter case, is a form this does not read.
+USES_TOKEN = re.compile(r"(?<![A-Za-z0-9_])uses(?![A-Za-z0-9_])", re.ASCII | re.IGNORECASE)
+# What could spell a `uses` key without the word on one line: an escape in a double-quoted scalar, an
+# explicit key (`? ...`, which may span lines) and an alias used as a key.
+YAML_ESCAPE = re.compile(r"\\[xuU]")
+EXPLICIT_KEY = re.compile(r"^\s*(?:-\s+)*\?(?:\s|$)|[\[{,]\s*\?(?:\s|$)")
+ALIAS_KEY = re.compile(r"(?:^|[\s\[{,?-])\*[^\s,\[\]{}]+\s*:(?:\s|$)")
+# Characters YAML and str.splitlines() treat differently (or that YAML forbids): the lines this reads would
+# not be YAML's lines. A byte order mark is accepted only at the start of the file.
+SPLIT_APART = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029\ufeff]")
 PINNED = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)((?:/[A-Za-z0-9_.-]+)*)@([0-9a-f]{40})$")
-COMPARABLE_COMMENT = re.compile(r"^v(\d+\.\d+\.\d+)(?:\s|$)")
-VERSION_WORD = re.compile(r"^v?\d")
+LOCAL_WORKFLOW = re.compile(r"^\./\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml$")
+COMPARABLE_COMMENT = re.compile(r"^v(\d+\.\d+\.\d+)(?:\s|$)", re.ASCII)
+VERSION_WORD = re.compile(r"^v?\d", re.ASCII)
 UNVERSIONED = "unversioned"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-NUMERIC = re.compile(r"^v?(\d+(?:\.\d+)*)$")
-EXPIRY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+NUMERIC = re.compile(r"v?(\d+(?:\.\d+)*)", re.ASCII)  # fullmatch only
+EXPIRY = re.compile(r"^\d{4}-\d{2}-\d{2}$", re.ASCII)
+RFC3339 = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|([+-])(\d{2}):(\d{2}))",
+                     re.ASCII | re.IGNORECASE)  # fullmatch only
 
 
 class CheckError(Exception):
@@ -73,6 +100,35 @@ def _opt(obj, key, default):
 def _items(v):
     """The elements of an already type-checked list field; absent or null has none."""
     return () if v is None else v
+
+
+def _timestamp(text):
+    """An RFC 3339 date-time (`2026-11-01T00:00:00Z`, `...T01:00:00.5+01:00`) as an aware datetime, or None."""
+    m = RFC3339.fullmatch(text)
+    if not m:
+        return None
+    y, mo, d, h, mi, sec = (int(m.group(k)) for k in range(1, 7))
+    offset = datetime.timedelta(0)
+    if m.group(9):
+        oh, om = int(m.group(10)), int(m.group(11))
+        if oh > 23 or om > 59:
+            return None
+        offset = (1 if m.group(9) == "+" else -1) * datetime.timedelta(hours=oh, minutes=om)
+    try:
+        return datetime.datetime(y, mo, d, h, mi, sec, tzinfo=datetime.timezone(offset))
+    except ValueError:
+        return None
+
+
+def is_withdrawn(vuln, today):
+    """The only reader of `withdrawn` (check_vuln has made it absent, null or an RFC 3339 timestamp). A
+    withdrawal dated after today has not happened: data this script cannot read, so CheckError."""
+    w = vuln.get("withdrawn")
+    if w is None:
+        return False
+    if _timestamp(w).astimezone(datetime.timezone.utc).date() > today:
+        raise CheckError("advisory %s: malformed field (withdrawn is in the future)" % vuln.get("id"))
+    return True
 
 
 def check_vuln(vuln):
@@ -99,6 +155,8 @@ def check_vuln(vuln):
     w = want(vuln, "withdrawn", str, "a string")
     if w is not None and w.strip() == "":
         bad("withdrawn is empty")  # neither withdrawn nor not withdrawn: data this script cannot read
+    if w is not None and _timestamp(w) is None:
+        bad("withdrawn is not an RFC 3339 timestamp")
     for alias in _items(want(vuln, "aliases", list, "a list")):
         if not isinstance(alias, str):
             bad("an alias is not a string")
@@ -161,20 +219,37 @@ def workflow_actions(paths):
     `vX.Y.Z` (three numeric parts) gives a comparable version; for any other line the version text is the
     first word of the comment if it starts with a digit or `v` and a digit, else `unversioned`, and any
     advisory for the package counts. notices: one `file:line action (version)` per such line.
-    A `uses:` that is not pinned to a full commit SHA is a parse failure."""
+    Parse failures (CheckError with file and line): a `uses:` that is not pinned to a full commit SHA, a
+    docker action or a local action other than a workflow of this directory (neither is checked here), and
+    any line that holds the word `uses` (or could spell the key without it) in a form USES does not read."""
     actions, notices = set(), []
     for path in paths:
         try:
-            lines = Path(path).read_text(encoding="utf-8").splitlines()
-        except OSError as e:
+            text = Path(path).read_text(encoding="utf-8-sig")
+        except (OSError, ValueError) as e:
             raise CheckError("%s: %s" % (path, e))
-        for n, line in enumerate(lines, 1):
+        bad_char = SPLIT_APART.search(text)
+        if bad_char:
+            raise CheckError("%s:%d: character U+%04X, which YAML and this check would read differently"
+                             % (path, text.count("\n", 0, bad_char.start()) + 1, ord(bad_char.group())))
+        for n, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue  # a YAML comment, or a line of a block scalar: never a key
             m = USES.match(line)
             if not m:
+                why = ("`uses` in a form this check does not read (it reads one `uses: owner/repo@<sha>` per line)"
+                       if USES_TOKEN.search(line) else
+                       "escape in a double-quoted scalar" if '"' in line and YAML_ESCAPE.search(line) else
+                       "explicit YAML key" if EXPLICIT_KEY.search(line) else
+                       "alias used as a YAML key" if ALIAS_KEY.search(line) else None)
+                if why:
+                    raise CheckError("%s:%d: %s" % (path, n, why))
                 continue
-            ref, comment = m.group(1).strip("'\""), m.group(2) or ""
+            ref, comment = m.group(1) or m.group(2) or m.group(3), m.group(4) or ""
+            if LOCAL_WORKFLOW.match(ref):
+                continue  # a reusable workflow of this directory: read as one of `paths`
             if ref.startswith("./") or ref.startswith("docker://"):
-                continue
+                raise CheckError("%s:%d: `uses: %s` is not checked by this script" % (path, n, ref))
             p = PINNED.match(ref)
             if not p:
                 raise CheckError("%s:%d: `uses: %s` is not pinned to a full commit SHA" % (path, n, ref))
@@ -224,6 +299,25 @@ def exceptions(path):
 
 # ------------------------------------------------------------------------------------------------- OSV
 
+def _unique_keys(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError("duplicate key %s in an OSV answer" % json.dumps(k))
+        out[k] = v
+    return out
+
+
+def _not_json(name):
+    raise ValueError("%s in an OSV answer is not JSON" % name)
+
+
+def parse_json(raw):
+    """One JSON document, all of it: invalid UTF-8, a second document, a duplicate key (which value would
+    count?) and NaN/Infinity are ValueError."""
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys, parse_constant=_not_json)
+
+
 def http_transport(method, url, body=None, tries=3):
     """JSON over HTTPS; retries transient failures, then raises CheckError."""
     data = json.dumps(body).encode() if body is not None else None
@@ -236,7 +330,7 @@ def http_transport(method, url, body=None, tries=3):
                                               "User-Agent": "gradle-advisories"})
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
-                return json.loads(r.read().decode("utf-8"))
+                return parse_json(r.read())
         except urllib.error.HTTPError as e:
             last = "HTTP %d" % e.code
             if e.code < 500 and e.code != 429:
@@ -254,14 +348,15 @@ class Osv:
     def querybatch(self, queries):
         """One list of vulnerability ids per query, following next_page_token."""
         ids = [[] for _ in queries]
-        pending = [(i, dict(q)) for i, q in enumerate(queries)]
+        # (query index, query, page tokens already followed for it, pages read before this one)
+        pending = [(i, dict(q), frozenset(), 0) for i, q in enumerate(queries)]
         while pending:
             chunk, pending = pending[:BATCH], pending[BATCH:]
-            resp = self.transport("POST", OSV + "/querybatch", {"queries": [q for _, q in chunk]})
+            resp = self.transport("POST", OSV + "/querybatch", {"queries": [c[1] for c in chunk]})
             results = resp.get("results") if isinstance(resp, dict) else None
             if not isinstance(results, list) or len(results) != len(chunk):
                 raise CheckError("querybatch: unexpected answer (%d queries)" % len(chunk))
-            for (i, q), res in zip(chunk, results):
+            for (i, q, seen, pages), res in zip(chunk, results):
                 if not isinstance(res, dict):
                     raise CheckError("querybatch: unexpected result for %s" % json.dumps(q))
                 vulns = _opt(res, "vulns", [])
@@ -276,9 +371,14 @@ class Osv:
                 if not isinstance(token, str):
                     raise CheckError("querybatch: next_page_token is not a string for %s" % json.dumps(q))
                 if token != "":
+                    query = json.dumps(queries[i])
+                    if token in seen:
+                        raise CheckError("querybatch: next_page_token %s repeated for %s" % (token, query))
+                    if pages + 1 >= MAX_PAGES:
+                        raise CheckError("querybatch: more than %d pages for %s" % (MAX_PAGES, query))
                     nq = dict(q)
                     nq["page_token"] = token
-                    pending.append((i, nq))
+                    pending.append((i, nq, seen | {token}, pages + 1))
         return ids
 
     def vuln(self, vid):
@@ -355,7 +455,11 @@ def action_names(action):
 
 
 def _num(v):
-    m = NUMERIC.match(v or "")
+    """The numeric tuple of `1.2.3`/`v1.2.3` (trailing zeros dropped), None for any other string. Anything
+    but a string is a CheckError: no default stands in for a value of the wrong type."""
+    if not isinstance(v, str):
+        raise CheckError("version is not a string: %r" % (v,))
+    m = NUMERIC.fullmatch(v)
     if not m:
         return None
     t = [int(x) for x in m.group(1).split(".")]
@@ -371,15 +475,20 @@ def _event(e):
     (kind, value), = e.items()
     if kind not in ("introduced", "fixed", "last_affected", "limit"):
         return None
-    n = (0,) if (kind == "introduced" and value == "0") else _num(value if isinstance(value, str) else None)
+    n = (0,) if (kind == "introduced" and value == "0") else _num(value)
     return None if n is None else (n, kind)
 
 
 def _entry_affected(a, mine):
     """(affected, note) for one `affected` entry; anything this cannot decide counts as affected."""
     versions = _opt(a, "versions", [])
-    if any(_num(v) == mine for v in versions):
+    parsed = [_num(v) for v in versions]
+    if mine in parsed:
         return True, ""
+    unreadable = [v for v, n in zip(versions, parsed) if n is None]
+    if unreadable:
+        # An item this cannot read may be our version.
+        return True, "versions entry not comparable: %s" % ", ".join(json.dumps(v) for v in unreadable)
     all_ranges = _opt(a, "ranges", [])
     ranges = [r for r in all_ranges
               if r.get("type") in ("ECOSYSTEM", "SEMVER") and len(_opt(r, "events", [])) > 0]
@@ -428,6 +537,11 @@ def action_affected(vuln, action, version):
     if mine is None:
         return True, "version not comparable: %s" % version
     check_vuln(vuln)
+    for a in _opt(vuln, "affected", []):
+        pkg = _opt(a, "package", {})
+        if any(pkg.get(k) is None or pkg[k].strip() == "" for k in ("ecosystem", "name")):
+            # It may be ours (a GIT-only entry has no package): the other entries cannot decide alone.
+            return True, "entry without a package"
     entries = list(_affected_entries(vuln, ACTIONS, action_names(action)))
     if not entries:
         return True, "no affected entry for the package"
@@ -438,7 +552,7 @@ def action_affected(vuln, action, version):
     return False, ""
 
 
-def collect(osv, components, actions):
+def collect(osv, components, actions, today):
     """Findings for the Gradle components and the actions (one per module, version and advisory)."""
     findings = []
     maven_q = [{"package": {"ecosystem": MAVEN, "name": m}, "version": v} for m, v in components]
@@ -448,7 +562,7 @@ def collect(osv, components, actions):
     for (module, version), vids in zip(components, ids[:len(maven_q)]):
         for vid in vids:
             vuln = osv.vuln(vid)
-            if vuln.get("withdrawn") is not None:
+            if is_withdrawn(vuln, today):
                 emit("note: %s for %s %s is withdrawn; ignored" % (vid, module, version))
                 continue
             findings.append(Finding(module, version, vuln, MAVEN))
@@ -459,7 +573,7 @@ def collect(osv, components, actions):
             vids += [v for v in by_pkg.get(name, []) if v not in vids]
         for vid in vids:
             vuln = osv.vuln(vid)
-            if vuln.get("withdrawn") is not None:
+            if is_withdrawn(vuln, today):
                 continue
             affected, note = action_affected(vuln, action, version if comparable else None)
             if affected:
@@ -513,23 +627,33 @@ def main(argv=None, transport=http_transport):
         emit(("::error::" if gh else "ERROR: ") + msg)
 
     try:
-        today = (datetime.date.fromisoformat(args.today) if args.today
-                 else datetime.datetime.now(datetime.timezone.utc).date())
-        components = gradle_components(args.metadata)
-        wf = sorted(p for p in Path(args.workflows).glob("*.y*ml") if p.suffix in (".yml", ".yaml"))
-        if not wf:
-            raise CheckError("%s: no workflow files" % args.workflows)
-        actions, notices = workflow_actions(wf)
-        excs = exceptions(args.exceptions)
-        emit("Gradle components queried: %d (ecosystem %s, exact version)" % (len(components), MAVEN))
-        emit("Workflow actions checked: %d (ecosystem %s)" % (len(actions), ACTIONS))
-        for u in notices:
-            emit(("::notice::" if gh else "note: ") + "version not comparable (no `# vX.Y.Z` comment), "
-                 "any advisory for the package counts: " + u)
-        findings = collect(Osv(transport), components, actions)
-    except (CheckError, ValueError, AttributeError, TypeError, KeyError, IndexError) as e:
+        return check(args, transport, gh, err)
+    except Exception as e:  # whatever went wrong, a check that did not finish is never green
+        if not isinstance(e, CheckError):
+            traceback.print_exc()  # to stderr: an unexpected failure is a bug to see in the log
         err("the advisory check could not run: %s: %s" % (type(e).__name__, e))
         return 2
+
+
+def check(args, transport, gh, err):
+    """The whole check; main turns any exception it raises into exit 2."""
+    today = (datetime.date.fromisoformat(args.today) if args.today
+             else datetime.datetime.now(datetime.timezone.utc).date())
+    components = gradle_components(args.metadata)
+    try:
+        wf = sorted(p for p in Path(args.workflows).iterdir() if p.suffix.lower() in (".yml", ".yaml"))
+    except OSError as e:
+        raise CheckError("%s: %s" % (args.workflows, e))
+    if not wf:
+        raise CheckError("%s: no workflow files" % args.workflows)
+    actions, notices = workflow_actions(wf)
+    excs = exceptions(args.exceptions)
+    emit("Gradle components queried: %d (ecosystem %s, exact version)" % (len(components), MAVEN))
+    emit("Workflow actions checked: %d (ecosystem %s)" % (len(actions), ACTIONS))
+    for u in notices:
+        emit(("::notice::" if gh else "note: ") + "version not comparable (no `# vX.Y.Z` comment), "
+             "any advisory for the package counts: " + u)
+    findings = collect(Osv(transport), components, actions, today)
 
     problems = evaluate(findings, excs, today)
     emit("Advisories found: %d" % len(findings))

@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
@@ -53,7 +54,7 @@ jobs:
       - name: wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
-      - uses: ./local-action
+      - uses: ./.github/workflows/reusable.yml
 """
 
 EXCEPTIONS = """# comment
@@ -171,7 +172,7 @@ class Run(unittest.TestCase):
     def run_check(self, today="2026-12-09", fake=None):
         fake = fake or FakeOsv()
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             rc = ga.main(["--metadata", str(self.dir / "metadata.xml"), "--exceptions",
                           str(self.dir / "exceptions.txt"), "--workflows", str(self.dir / "wf"),
                           "--today", today], transport=fake)
@@ -369,7 +370,11 @@ class Run(unittest.TestCase):
         (("affected", 0, "ranges", 0, "type"), str), (("affected", 0, "ranges", 0, "events"), list),
         (("affected", 0, "ranges", 0, "events", 0), dict),
         (("affected", 0, "ranges", 0, "events", 0, "introduced"), str),
+        (("affected", 0, "ranges", 0, "events", 1, "fixed"), str),
+        (("affected", 0, "ranges", 0, "events", 2, "last_affected"), str),
+        (("affected", 0, "ranges", 0, "events", 3, "limit"), str),
     ]
+    EVENT_KINDS = ("introduced", "fixed", "last_affected", "limit")
     WRONG = [{}, [], "", "x", 0, 5, False]
 
     def full_action_vuln(self):
@@ -377,7 +382,9 @@ class Run(unittest.TestCase):
                 "database_specific": {"severity": "HIGH"}, "severity": [{"type": "CVSS_V3", "score": "7.5"}],
                 "affected": [{"package": {"name": "actions/download-artifact", "ecosystem": "GitHub Actions"},
                               "versions": ["v1.0.0"],
-                              "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "4.0.0"}]}]}]}
+                              "ranges": [{"type": "ECOSYSTEM", "events": [
+                                  {"introduced": "4.0.0"}, {"fixed": "4.1.3"}, {"last_affected": "4.1.2"},
+                                  {"limit": "5.0.0"}]}]}]}
 
     @staticmethod
     def put(vuln, path, value):
@@ -426,7 +433,7 @@ class Run(unittest.TestCase):
         for path, kind in self.FIELDS:
             outs = []
             for value in (ABSENT, None):
-                if isinstance(path[-1], int) or path[-1] == "introduced":
+                if isinstance(path[-1], int) or path[-1] in self.EVENT_KINDS:
                     continue  # a list element or an event's value is not an optional field
                 with self.subTest(path=path, value=value):
                     vuln = self.put(self.full_action_vuln(), path, value)
@@ -467,7 +474,6 @@ class Run(unittest.TestCase):
                 rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-qqpg-mvqg-649v": vuln}))
                 self.assertEqual(rc, 2, out)
                 self.assertIn("the advisory check could not run: CheckError: advisory GHSA-qqpg-mvqg-649v", out)
-                self.assertNotIn("Traceback", out)
 
     def test_control_characters_from_osv_are_neutralised(self):
         vuln = dict(VULNS["GHSA-qqpg-mvqg-649v"], aliases=["CVE-2026-1225\n::error::x", "\r::warning::y"])
@@ -505,7 +511,229 @@ class Run(unittest.TestCase):
         text = raw.getvalue().decode("utf-8")
         self.assertEqual(rc, 1, text)
         self.assertIn("CVE-2026-1225\\udc80x", text)
-        self.assertNotIn("Traceback", text)
+
+
+    # ---- W-D: what cannot be read is never green, row by row (task-WD-report.md) --------------------------
+
+    SHA = "8da46b539cd8fe6ab27ca75128919a18d757604c"
+
+    def test_uses_in_a_form_the_strict_reader_does_not_read_exits_2_with_file_and_line(self):
+        # R4 M1. Every line that holds `uses` is either read by the strict pattern or stops the check; nothing
+        # in a workflow is skipped in silence. Line 10 is the first line after WORKFLOW.
+        cases = [
+            ("flow mapping", "      - {uses: o/act@SHA}\n", 10),
+            ("flow mapping, quoted key", '      - {"uses": "o/act@SHA"}\n', 10),
+            ("double-quoted key", '      - "uses": o/act@SHA\n', 10),
+            ("single-quoted key", "      - 'uses': o/act@SHA\n", 10),
+            ("space before the colon", "      - uses : o/act@SHA\n", 10),
+            ("other letter case", "      - Uses: o/act@SHA\n", 10),
+            ("value on the next line", "      - uses:\n          o/act@SHA\n", 10),
+            ("block scalar", "      - uses: >-\n          o/act@SHA\n", 10),
+            ("anchor on the key", "      - &step uses: o/act@SHA\n", 10),
+            ("tag on the key", "      - !!str uses: o/act@SHA\n", 10),
+            ("nested sequence", "      - - uses: o/act@SHA\n", 10),
+            ("mismatched quotes", "      - uses: \"o/act@SHA'\n", 10),
+            ("comment without a space", "      - uses: o/act@SHA#v1.0.0\n", 10),
+            ("escape in a double-quoted key", '      - "u\\x73es": o/act@SHA\n', 10),
+            ("unicode escape in a double-quoted key", '      - "\\u0075ses": o/act@SHA\n', 10),
+            ("explicit key over two lines", '      - ? "u\\\n          ses"\n        : o/act@SHA\n', 10),
+            ("alias as a key", '      - x: &k "u\\\n          ses"\n        *k : o/act@SHA\n', 12),
+            ("docker image, not checked", "      - uses: docker://alpine:3.20\n", 10),
+            ("local action, not read", "      - uses: ./my-action\n", 10),
+            # The cost of the rule: prose that holds the word stops the check too; it has to be reworded.
+            ("the word in a run script", "      - run: echo this step uses nothing\n", 10),
+        ]
+        for label, text, line in cases:
+            with self.subTest(label):
+                self.write("wf/a.yml", WORKFLOW + text.replace("SHA", self.SHA))
+                rc, out, _ = self.run_check(fake=self.pin_fake(advisory=False))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("the advisory check could not run", out)
+                self.assertIn("a.yml:%d" % line, out)
+
+    def test_strict_uses_lines_are_still_read(self):
+        for text, action, version in [
+            ("      - uses: 'o/act@SHA' # v1.2.3\n", "o/act", "1.2.3"),
+            ('      - uses: "o/act@SHA"   #   v1.2.3 tag\n', "o/act", "1.2.3"),
+            ("      - uses: o/act/sub@SHA # v1.2.3\n", "o/act/sub", "1.2.3"),
+            ("    uses: o/act/.github/workflows/x.yml@SHA # v1.2.3\n", "o/act/.github/workflows/x.yml", "1.2.3"),
+        ]:
+            with self.subTest(text):
+                self.write("wf/a.yml", WORKFLOW + text.replace("SHA", self.SHA))
+                actions, _ = ga.workflow_actions([self.dir / "wf/a.yml"])
+                self.assertIn((action, version, True), actions)
+
+    def test_the_repository_workflows_are_read_in_full(self):
+        # R4's count: every line of the real workflows that holds `uses` is a line the strict pattern reads.
+        wf = sorted((ga.REPO / ".github/workflows").glob("*.yml"))
+        actions, _ = ga.workflow_actions(wf)
+        self.assertGreater(len(actions), 0)
+        token = strict = 0
+        for path in wf:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.lstrip().startswith("#"):
+                    continue
+                token += bool(ga.USES_TOKEN.search(line))
+                strict += bool(ga.USES.match(line))
+        self.assertEqual(token, strict)
+
+    def test_workflow_characters_yaml_and_this_reader_split_differently_exit_2(self):
+        for ch in ("\x00", "\x0b", "\x0c", "\x1c", "\x7f", "\x85", "\u2028", "\u2029", "\ufeff"):
+            with self.subTest(repr(ch)):
+                self.write("wf/a.yml", WORKFLOW + "      - run: echo a%sb\n" % ch)
+                rc, out, _ = self.run_check()
+                self.assertEqual(rc, 2, out)
+                self.assertIn("a.yml:10", out)
+        self.write("wf/a.yml", "\ufeff" + WORKFLOW)  # a byte order mark at the start is YAML's own
+        rc, out, _ = self.run_check()
+        self.assertEqual(rc, 0, out)
+
+    def test_every_workflow_file_is_read(self):
+        # Any letter case of .yml/.yaml is a workflow file; one that cannot be decoded stops the check.
+        unpinned = "jobs:\n  b:\n    steps:\n      - uses: o/act@v4\n"
+        for name in ("b.YML", "b.Yaml", "b.yaml"):
+            with self.subTest(name):
+                self.reset()
+                self.write("wf/" + name, unpinned)
+                rc, out, _ = self.run_check()
+                self.assertEqual(rc, 2, out)
+                self.assertIn("%s:4" % name, out)
+                (self.dir / "wf" / name).unlink()
+        (self.dir / "wf/b.yml").write_bytes(b"jobs:\n  x: \xff\n")
+        rc, out, _ = self.run_check()
+        self.assertEqual(rc, 2, out)
+        (self.dir / "wf/b.yml").unlink()
+        (self.dir / "wf/a.yml").unlink()
+        rc, out, _ = self.run_check()
+        self.assertEqual(rc, 2, out)
+        self.assertIn("no workflow files", out)
+
+    def test_comparable_comment_takes_ascii_digits_only(self):
+        self.write("wf/a.yml", WORKFLOW + "      - uses: o/act@%s # v\u0661.\u0662.\u0663\n" % self.SHA)
+        rc, out, _ = self.run_check(fake=self.pin_fake())
+        self.assertEqual(rc, 1, out)
+        self.assertIn("o/act (unversioned)", out)
+
+    def test_withdrawn_must_be_a_past_rfc_3339_timestamp(self):
+        live = self.full_action_vuln()
+        live["affected"][0]["ranges"] = [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}]}]
+        for value, why in [("x", "not an RFC 3339 timestamp"), ("\u200b", "not an RFC 3339 timestamp"),
+                           ("2026-11-01", "not an RFC 3339 timestamp"),
+                           ("2026-11-01T00:00:00", "not an RFC 3339 timestamp"),
+                           ("2026-11-01 00:00:00Z", "not an RFC 3339 timestamp"),
+                           ("2026-13-01T00:00:00Z", "not an RFC 3339 timestamp"),
+                           ("2026-11-01T00:00:00Z\n", "not an RFC 3339 timestamp"),
+                           ("\u0662026-11-01T00:00:00Z", "not an RFC 3339 timestamp"),
+                           ("2026-12-10T00:00:00Z", "in the future"),
+                           ("9999-01-01T00:00:00Z", "in the future")]:
+            with self.subTest(value=value):
+                vuln = self.put(json.loads(json.dumps(live)), ("withdrawn",), value)
+                rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": vuln}))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("advisory GHSA-cxww-7g56-2vh6: malformed field (withdrawn is %s)" % why, out)
+                maven = dict(VULNS["GHSA-qqpg-mvqg-649v"], withdrawn=value)
+                rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-qqpg-mvqg-649v": maven}))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("advisory GHSA-qqpg-mvqg-649v: malformed field (withdrawn is %s)" % why, out)
+        for value in ("2026-11-01T00:00:00Z", "2026-11-01T00:00:00.123456z", "2026-12-09T23:59:59+01:00",
+                      "2026-12-09T00:30:00-05:00"):
+            with self.subTest(value=value):
+                vuln = self.put(json.loads(json.dumps(live)), ("withdrawn",), value)
+                rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": vuln}))
+                self.assertEqual(rc, 0, out)
+
+    def test_versions_item_that_does_not_parse_is_reported_as_affected(self):
+        # R4 I2, end to end: the pin is v8.0.2 and the list cannot say whether it holds it.
+        v = {"id": "GHSA-cxww-7g56-2vh6", "affected": [{"package": {"name": "actions/download-artifact",
+                                                                    "ecosystem": "GitHub Actions"},
+                                                        "versions": ["V8.0.2"]}]}
+        rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": v}))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NOT EXCEPTED: actions/download-artifact 8.0.2  GHSA-cxww-7g56-2vh6", out)
+        self.assertIn('[versions entry not comparable: "V8.0.2"]', out)
+
+    def test_wrong_osv_envelopes_exit_2(self):
+        def answer(resp):
+            def t(method, url, body=None):
+                return json.loads(json.dumps(resp)) if method == "POST" else FakeOsv()(method, url, body)
+            return t
+        n = 5 + 4  # 5 Gradle components, 4 action package names
+        for label, resp in [
+            ("not an object", "x"), ("a list", []), ("no results", {}), ("results an object", {"results": {}}),
+            ("too few results", {"results": [{}] * (n - 1)}), ("too many results", {"results": [{}] * (n + 1)}),
+            ("result not an object", {"results": [[]] + [{}] * (n - 1)}),
+            ("vulnerability not an object", {"results": [{"vulns": ["GHSA-x"]}] + [{}] * (n - 1)}),
+            ("vulnerability without id", {"results": [{"vulns": [{}]}] + [{}] * (n - 1)}),
+            ("id not a string", {"results": [{"vulns": [{"id": 5}]}] + [{}] * (n - 1)}),
+            ("empty id", {"results": [{"vulns": [{"id": ""}]}] + [{}] * (n - 1)}),
+        ]:
+            with self.subTest(label):
+                rc, out, _ = self.run_check(fake=answer(resp))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("could not run", out)
+
+    def test_advisory_detail_that_is_not_the_one_asked_exits_2(self):
+        for label, detail in [("other id", {"id": "GHSA-other"}), ("no id", {}), ("a list", []), ("a string", "x")]:
+            with self.subTest(label):
+                rc, out, _ = self.run_check(fake=FakeOsv(vulns={"GHSA-cxww-7g56-2vh6": detail}))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("vulns/GHSA-cxww-7g56-2vh6: unexpected answer", out)
+
+    def paging_fake(self, token):
+        # download-artifact's package query answers no advisory and a next page given by token(page number).
+        class Fake(FakeOsv):
+            calls = 0
+
+            def __call__(self, method, url, body=None):
+                Fake.calls += 1
+                if Fake.calls > 5000:
+                    raise AssertionError("the pages never end")
+                resp = super().__call__(method, url, body)
+                if method == "POST":
+                    for q, res in zip(body["queries"], resp["results"]):
+                        if q["package"]["name"] == "actions/download-artifact":
+                            res.clear()
+                            t = token(int(q.get("page_token", "t0")[1:]) + 1)
+                            if t is not None:
+                                res["next_page_token"] = t
+                return resp
+        return Fake()
+
+    def test_pagination_ends_or_the_check_stops(self):
+        rc, out, fake = self.run_check(fake=self.paging_fake(lambda n: ""))
+        self.assertEqual(rc, 0, out)  # an empty token is no next page (D7 M2)
+        self.assertEqual(sum(q["package"]["name"] == "actions/download-artifact" for q in fake.queries), 1)
+        rc, out, fake = self.run_check(fake=self.paging_fake(lambda n: "t1"))
+        self.assertEqual(rc, 2, out)
+        self.assertIn("next_page_token t1 repeated", out)
+        rc, out, fake = self.run_check(fake=self.paging_fake(lambda n: "t%d" % n))
+        self.assertEqual(rc, 2, out)
+        self.assertIn("more than %d pages" % ga.MAX_PAGES, out)
+        self.assertLessEqual(sum(q["package"]["name"] == "actions/download-artifact" for q in fake.queries),
+                             ga.MAX_PAGES)
+        rc, out, fake = self.run_check(fake=self.paging_fake(lambda n: "t%d" % n if n < ga.MAX_PAGES else None))
+        self.assertEqual(rc, 0, out)  # exactly MAX_PAGES pages is still read in full
+
+    def test_any_unexpected_failure_exits_2(self):
+        def boom(method, url, body=None):
+            raise RuntimeError("boom")
+        rc, out, _ = self.run_check(fake=boom)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("the advisory check could not run: RuntimeError: boom", out)
+
+    def test_metadata_and_arguments_that_cannot_be_read_exit_2(self):
+        for label, text in [
+            ("component without version", METADATA.replace(' version="1.13.0"', "")),
+            ("no components", METADATA.split("   <components>")[0] + "   <components/>\n</verification-metadata>\n"),
+        ]:
+            with self.subTest(label):
+                self.reset()
+                self.write("metadata.xml", text)
+                rc, out, _ = self.run_check()
+                self.assertEqual(rc, 2, out)
+        self.reset()
+        rc, out, _ = self.run_check(today="2026-13-01")
+        self.assertEqual(rc, 2, out)
 
 
 class ActionRanges(unittest.TestCase):
@@ -580,6 +808,58 @@ class ActionRanges(unittest.TestCase):
                 self.assertIn("GHSA-bad", str(cm.exception))
                 self.assertIn(kw[1], str(cm.exception))
 
+    def test_versions_item_that_does_not_parse_is_affected(self):
+        # R4 I2: an item this cannot read may be our version; with pin v1.2.3 none of these is "not affected".
+        for item in ("V1.2.3", "release-1.2.3", " 1.2.3", "1.2.3-node20", "1.2.3\n", "v\u0661.\u0662.\u0663", ""):
+            with self.subTest(item=item):
+                v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"},
+                                              "versions": ["v1.0.0", item]}]}
+                affected, note = ga.action_affected(v, "o/r", "1.2.3")
+                self.assertTrue(affected)
+                self.assertIn("versions entry not comparable", note)
+                # also next to a range that excludes us
+                v = self.vuln({"introduced": "9.0.0"}, versions=[item])
+                self.assertTrue(ga.action_affected(v, "o/r", "1.2.3")[0])
+
+    def test_entry_without_a_package_is_affected(self):
+        # It may be ours (a GIT-only entry has no package): it does not leave the decision to the other entries.
+        for other in ({"versions": ["v1.2.3"]}, {"package": {"ecosystem": "GitHub Actions"}},
+                      {"package": {"name": "o/r"}}):
+            with self.subTest(other=other):
+                v = self.vuln({"introduced": "9.0.0"})
+                v["affected"].append(other)
+                affected, note = ga.action_affected(v, "o/r", "1.2.3")
+                self.assertTrue(affected)
+                self.assertIn("entry without a package", note)
+
+    def test_unreadable_ranges_and_events_are_affected(self):
+        for label, rng in [
+            ("type absent", {"events": [{"introduced": "9.0.0"}]}),
+            ("type unknown", {"type": "NPM", "events": [{"introduced": "9.0.0"}]}),
+            ("no events", {"type": "ECOSYSTEM", "events": []}),
+            ("events absent", {"type": "ECOSYSTEM"}),
+            ("unknown event kind", {"type": "ECOSYSTEM", "events": [{"introduced": "9.0.0"}, {"until": "1.0.0"}]}),
+            ("empty event", {"type": "ECOSYSTEM", "events": [{"introduced": "9.0.0"}, {}]}),
+            ("value with a newline", {"type": "ECOSYSTEM", "events": [{"introduced": "9.0.0\n"}]}),
+        ]:
+            with self.subTest(label):
+                v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"},
+                                              "ranges": [rng]}]}
+                self.assertTrue(ga.action_affected(v, "o/r", "1.2.3")[0])
+
+    def test_num_reads_a_string_or_stops(self):
+        # D7 M3: no default for a wrong type.
+        for value in (None, 0, False, b"1.2.3", ["1"]):
+            with self.subTest(value=value):
+                with self.assertRaises(ga.CheckError):
+                    ga._num(value)
+        for value in ("1.2.3\n", "\u0661.\u0662", "", "1..2", "1.2.", "v", "+1"):
+            with self.subTest(value=value):
+                self.assertIsNone(ga._num(value))
+        self.assertEqual(ga._num("v1.2.0"), (1, 2))
+        self.assertEqual(ga._num("0"), (0,))
+
+
     def test_entry_without_ranges_or_versions_is_affected(self):
         v = {"id": "X", "affected": [{"package": {"name": "o/r", "ecosystem": "GitHub Actions"}}]}
         self.assertTrue(ga.action_affected(v, "o/r", "9.9.9")[0])
@@ -616,6 +896,62 @@ class ActionRanges(unittest.TestCase):
         affected, note = ga.action_affected(self.vuln({"introduced": "0"}, {"fixed": "5.0.0-rc1"}), "o/r", "6.0.0")
         self.assertTrue(affected)
         self.assertIn("not comparable", note)
+
+
+class Transport(unittest.TestCase):
+    """http_transport: whatever the server sends that is not one JSON document, read in full, stops the check."""
+
+    class Response:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return self.body
+
+    def call(self, effect):
+        calls = []
+
+        def urlopen(req, timeout=None):
+            calls.append(req)
+            if isinstance(effect, BaseException):
+                raise effect
+            return self.Response(effect)
+        with mock.patch.object(ga.urllib.request, "urlopen", urlopen), mock.patch.object(ga.time, "sleep"):
+            try:
+                return ga.http_transport("GET", "https://api.osv.dev/v1/vulns/X"), calls
+            except ga.CheckError as e:
+                return e, calls
+
+    def test_unreadable_answers_stop_the_check(self):
+        import urllib.error
+        for label, effect in [
+            ("HTTP 404", urllib.error.HTTPError("u", 404, "nf", {}, None)),
+            ("HTTP 503", urllib.error.HTTPError("u", 503, "x", {}, None)),
+            ("HTTP 429", urllib.error.HTTPError("u", 429, "x", {}, None)),
+            ("network", urllib.error.URLError("down")),
+            ("timeout", TimeoutError("timed out")),
+            ("not JSON", b"<html>"),
+            ("not UTF-8", b'{"id": "\xff"}'),
+            ("two documents", b"{} {}"),
+            ("duplicate key", b'{"id": "X", "withdrawn": "2026-01-01T00:00:00Z", "withdrawn": null}'),
+            ("NaN", b'{"id": NaN}'),
+            ("Infinity", b'{"id": Infinity}'),
+            ("empty", b""),
+        ]:
+            with self.subTest(label):
+                result, calls = self.call(effect)
+                self.assertIsInstance(result, ga.CheckError)
+        self.assertEqual(self.call(urllib.error.HTTPError("u", 404, "nf", {}, None))[1].__len__(), 1)
+        self.assertEqual(self.call(urllib.error.HTTPError("u", 503, "x", {}, None))[1].__len__(), 3)
+
+    def test_one_json_document_is_returned(self):
+        self.assertEqual(self.call(b'{"id": "X", "aliases": ["A"]}')[0], {"id": "X", "aliases": ["A"]})
 
 
 if __name__ == "__main__":

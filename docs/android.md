@@ -221,8 +221,16 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
   rangos de cada aviso. Solo se compara un comentario que empiece por `vX.Y.Z` (tres partes numéricas), y solo
   contra rangos numéricos o una lista `versions`. **Lo que el script no puede decidir cuenta como afectado**: un
   rango no numérico, una entrada con algún rango que no se puede comparar (por ejemplo, `GIT`, aunque traiga también una lista
-  `versions` sin nuestra versión), una entrada sin rangos ni lista de versiones o un aviso sin entrada para ese
-  paquete.
+  `versions` sin nuestra versión), una lista `versions` con algún elemento que no es una versión numérica, una
+  entrada sin rangos ni lista de versiones, una entrada sin paquete o un aviso sin entrada para ese paquete.
+- **Lo que el script no puede leer para la ejecución** (sale con código 2, «could not run», con el fichero y la
+  línea si es un flujo): sin librería YAML, cada línea de un flujo que contenga la palabra `uses` debe ser una
+  línea `uses: owner/repo@<sha> # vX.Y.Z` simple; cualquier otra forma (mapa en línea `{uses: …}`, clave entre
+  comillas, clave explícita `?`, alias como clave, escapes en una cadena entre comillas dobles, valor en la línea
+  siguiente, acción `docker://` o local que no sea un flujo de este directorio), y también la palabra en un
+  script `run`, detiene la comprobación. Lo mismo una respuesta de OSV que no sea un único documento JSON con la
+  forma esperada (claves repetidas incluidas), un `withdrawn` que no sea una fecha RFC 3339 pasada y una
+  paginación que repite un token o pasa de 100 páginas.
 - **Versión no comparable:** una acción cuyo comentario no empieza por `vX.Y.Z` (`# v4`, `# 4.1.0`,
   `# v4.1.0-beta`, o sin versión, como `dtolnay/rust-toolchain`, fijada a la cabeza de su rama `stable`) se consulta
   igualmente, pero **cualquier aviso de OSV para ese paquete cuenta**; sale una nota por línea. Su texto de versión
