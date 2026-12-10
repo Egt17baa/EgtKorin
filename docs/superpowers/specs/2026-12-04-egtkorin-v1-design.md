@@ -96,14 +96,36 @@ propios, con las licencias de §5.
   - **Dependencias indirectas o solo de compilación**: además se permiten
     BSD-2/3, ISC, Zlib, 0BSD y Unicode-3.0 (permisivas sin copyleft), con
     atribución en `NOTICE`. Ninguna otra sin aprobación del usuario.
-  - **Datos (listas y bases)**: solo MIT, Apache-2.0, CC0 o dominio
-    público, o datos creados por el proyecto (Apache-2.0). **Excepciones
-    nominativas** (decisiones del usuario, 2026-12-04): (1) la licencia propia
-    de la Lista de advertencias de CERT Polska (cualquier uso, incluso
-    comercial; sin compartir igual); (2) los datos de ESET `malware-ioc` bajo
-    BSD-2-Clause (fuente de `hashes`). No se extienden a otras fuentes ni
-    licencias: cada una necesita su propia decisión del usuario. Dictamen:
-    `docs/legal/fuentes-de-datos.md`.
+  - **Datos (listas y bases)**: solo datos creados por el proyecto (Apache-2.0)
+    o datos de terceros cuya licencia, aplicada a los propios datos (LICENSE del
+    repositorio o sitio que solo los publica, cabecera del fichero o declaración
+    expresa del README), sea una de estas: MIT, Apache-2.0, BSD-2-Clause,
+    BSD-3-Clause, ISC, CC-BY-4.0 (solo la versión internacional 4.0; no la 3.0
+    ni anteriores, ni versiones adaptadas a un país), CC0-1.0, Unlicense o
+    dominio público (ampliación decidida por el usuario el 2026-12-10).
+    **Siguen excluidas** las licencias con copyleft o compartir igual y las que
+    limitan el uso: GPL, LGPL, AGPL, MPL, EPL, CC-BY-SA, ODbL, y cualquier
+    cláusula NC (no comercial) o ND (sin obras derivadas). **Una licencia
+    admitida no aprueba ninguna fuente**: antes de entrar en `data/sources.json`
+    o en la app, cada fuente necesita su propia ficha en
+    `docs/legal/fuentes-de-datos.md` con la comprobación registrada (fecha, URL
+    de la licencia y de las condiciones de uso del sitio, procedencia de los
+    datos, mantenimiento, canal de correcciones y veredicto del abogado), y se
+    rechaza si las condiciones del sitio prohíben la descarga automatizada, el
+    uso comercial o la redistribución, o si incorpora datos de una fuente no
+    admitida. La atribución que exija cada licencia va en `NOTICE` (también
+    como `NOTICE.txt` en cada release y dentro del APK), en la pantalla
+    «Licencias» y en `README.md`; con CC-BY-4.0, además, se indica que los
+    datos se han modificado y no se imponen condiciones ni medidas técnicas que
+    impidan a los destinatarios ejercer los derechos de la licencia.
+    **Excepción nominativa** (decisión del usuario, 2026-12-04): la licencia
+    propia de la Lista de advertencias de CERT Polska (cualquier uso, incluso
+    comercial; sin compartir igual). Los datos de ESET `malware-ioc`
+    (BSD-2-Clause), excepción nominativa del 2026-12-04, quedan cubiertos por
+    la regla general desde el 2026-12-10, con su ficha y condiciones.
+    Cualquier otra licencia o fuente fuera de esta lista necesita su propia
+    decisión del usuario. Dictámenes: `docs/legal/fuentes-de-datos.md` y
+    `docs/legal/dictamenes/2026-12-10-ampliacion-licencias-de-datos.md`.
   - **Excepción nominativa de herramientas de prueba** (decisión del usuario,
     2026-12-04): JUnit 4 (EPL-1.0) solo como dependencia de pruebas
     (`testImplementation`); nunca entra en la APK ni se redistribuye.

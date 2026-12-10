@@ -141,7 +141,8 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
 - **Fuentes nuevas** (dominios de phishing, acortadores, alojamientos gratuitos, confusables y
   dominios legítimos de marcas): hay una búsqueda exhaustiva en curso (2026-12-09). Cada una pasa
   por el abogado y por el registro `docs/legal/fuentes-de-datos.md` con los mismos criterios de
-  siempre: licencia MIT, Apache-2.0, BSD, ISC, CC0, Unlicense o dominio público, y, ante la duda,
+  siempre: las licencias del §5 del diseño v1 (MIT, Apache-2.0, BSD, ISC, CC-BY-4.0, CC0, Unlicense o
+  dominio público; ampliación del 2026-12-10), y, ante la duda,
   se rechaza.
 - Las listas que sean de «Precaución» (acortadores, alojamientos gratuitos, marcas) **no se
   añaden al bloqueo DNS**. Solo alimentan señales del comprobador.

@@ -20,6 +20,12 @@
    (decisión del usuario de 2026-12-04, respuesta «Si»): los datos de ESET `malware-ioc` bajo
    BSD-2-Clause (`eset-malware-ioc`). Las excepciones no se extienden a otras fuentes ni a otras
    licencias, aunque sean parecidas: cada una necesita su propia decisión del usuario.
+   **Ampliación del 2026-12-10 (decisión del usuario):** se admiten también BSD-2-Clause,
+   BSD-3-Clause, ISC, CC-BY-4.0 (solo la versión internacional 4.0) y Unlicense, con la
+   atribución que exija cada una; CC-BY deja de estar excluida solo en su versión 4.0. Texto
+   vigente: §5 del diseño v1; condiciones y lista de control: dictamen
+   `dictamenes/2026-12-10-ampliacion-licencias-de-datos.md`. Lo anterior de este punto se
+   conserva como historia; donde contradiga la ampliación, manda la ampliación.
    Una fuente que **incorpora** una excluida
    queda también excluida: su licencia no puede conceder sobre los datos ajenos más derechos de
    los que tiene (*nemo dat quod non habet*).
