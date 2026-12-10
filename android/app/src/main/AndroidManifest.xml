@@ -71,6 +71,15 @@
                 android:value="On-device scan of installed apps against a known-malware hash list" />
         </service>
 
+        <!-- The isolated analyzer (Plan 5b, spec §5.1): reads hostile files in a process with no permission, no network
+             and no access to the app's data. Only this app binds it (not exported, no intent filter); unbinding ends
+             the process. -->
+        <service
+            android:name=".analyzer.FileAnalyzerService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":analyzer" />
+
         <!-- Notification actions and the resume alarm: this app's own immutable pending intents only. -->
         <receiver
             android:name=".filter.NotificationActionReceiver"

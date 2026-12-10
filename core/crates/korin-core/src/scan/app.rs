@@ -563,14 +563,21 @@ impl DexPhase<'_> {
 /// fabricated APK. A top-level entry named `egtkorin-test-hook-crash` aborts
 /// the process; one named `egtkorin-test-hook-hang` sleeps forever without
 /// looking at the deadline, as a stuck parser would.
+///
+/// The names go through `black_box` so that they stay as bytes in the
+/// optimised library (a plain `match` compiles them into immediates):
+/// android.yml looks for `egtkorin-test-hook` to prove that the debug
+/// library has the hooks and that release and prueba do not.
 #[cfg(feature = "test-hooks")]
 fn test_hook(name: &str) {
-    match name {
-        "egtkorin-test-hook-crash" => std::process::abort(),
-        "egtkorin-test-hook-hang" => loop {
+    use std::hint::black_box;
+    if name == black_box("egtkorin-test-hook-crash") {
+        std::process::abort();
+    }
+    if name == black_box("egtkorin-test-hook-hang") {
+        loop {
             std::thread::sleep(std::time::Duration::from_secs(3600));
-        },
-        _ => {}
+        }
     }
 }
 

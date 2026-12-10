@@ -18,6 +18,10 @@ class ManifestTest {
         factory.newDocumentBuilder().parse(file).documentElement
     }
 
+    private companion object {
+        val COMPONENTS = listOf("activity", "activity-alias", "service", "receiver", "provider")
+    }
+
     private fun Element.all(tag: String): List<Element> {
         val nodes = getElementsByTagName(tag)
         return (0 until nodes.length).map { nodes.item(it) as Element }
@@ -73,6 +77,24 @@ class ManifestTest {
             "On-device scan of installed apps against a known-malware hash list",
             property.getAttribute("android:value"),
         )
+    }
+
+    @Test
+    fun `analyzer_service_is_isolated_not_exported_in_own_process - Plan 5b`() {
+        val service = component("service", ".analyzer.FileAnalyzerService")
+
+        assertEquals("true", service.getAttribute("android:isolatedProcess"))
+        assertEquals(":analyzer", service.getAttribute("android:process"))
+        assertEquals("false", service.getAttribute("android:exported"))
+        // Bound only by this app: no permission to hold, no intent filter, never a foreground service.
+        assertEquals("", service.getAttribute("android:permission"))
+        assertEquals("", service.getAttribute("android:foregroundServiceType"))
+        assertEquals(0, service.getElementsByTagName("intent-filter").length)
+        // Nothing else runs in the analyzer's process.
+        val inAnalyzer =
+            COMPONENTS.flatMap { manifest.all(it) }.filter { it.getAttribute("android:process") == ":analyzer" }
+        assertEquals(listOf(service), inAnalyzer)
+        assertEquals("", manifest.all("application").single().getAttribute("android:process"))
     }
 
     @Test

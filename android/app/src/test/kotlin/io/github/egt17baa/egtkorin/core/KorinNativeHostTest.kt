@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.core
 
+import io.github.egt17baa.egtkorin.analyzer.ANALYZER_PROTOCOL
 import io.github.egt17baa.egtkorin.apps.sha256SelfCheck
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -140,6 +141,20 @@ class KorinNativeHostTest {
             )
         } finally {
             empty.delete()
+        }
+    }
+
+    @Test
+    fun analyzer_protocol_is_the_engine_reply_version() {
+        // No getter: the engine accepts a reply of ANALYZER_PROTOCOL and refuses the next one.
+        val reply = """{"v":$ANALYZER_PROTOCOL,"kind":"app","analyzer":1,"trackers":[],"issues":[],"dex_bytes":0}"""
+        assertEquals(reply, KorinNative.nativeParseAnalysis(reply.toByteArray(), "app"))
+        val next = reply.replace("\"v\":$ANALYZER_PROTOCOL", "\"v\":${ANALYZER_PROTOCOL + 1}").toByteArray()
+        try {
+            KorinNative.nativeParseAnalysis(next, "app")
+            fail("a reply of protocol ${ANALYZER_PROTOCOL + 1} was accepted")
+        } catch (e: KorinException) {
+            assertEquals("unsupported protocol version", e.message)
         }
     }
 

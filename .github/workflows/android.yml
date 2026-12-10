@@ -266,6 +266,26 @@ jobs:
             fi
             echo "ok $apk: $(echo $abis)"
           done
+      # [S3] The analyzer's crash and hang hooks (cargo feature test-hooks, Plan 5b) exist only in the debug APK's
+      # libkorin_jni.so, for the end-to-end tests of the isolated process. Their entry-name marker must be in every
+      # debug library (so that this check can see it at all) and in no release library; the prueba job checks its
+      # own APK the same way.
+      - name: analyzer test hooks only in the debug library
+        run: |
+          set -euo pipefail
+          marker='egtkorin-test-hook'
+          x="$(mktemp -d)"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -p android/app/build/outputs/apk/debug/app-debug.apk "lib/$abi/libkorin_jni.so" > "$x/debug.so"
+            grep -aqF "$marker" "$x/debug.so" \
+              || { echo "::error::debug APK: lib/$abi/libkorin_jni.so lacks the test hooks (the check would be blind)"; exit 1; }
+            unzip -p android/app/build/outputs/apk/release/app-release-unsigned.apk "lib/$abi/libkorin_jni.so" > "$x/release.so"
+            if grep -aqF "$marker" "$x/release.so"; then
+              echo "::error::release APK: lib/$abi/libkorin_jni.so contains the analyzer test hooks"; exit 1
+            fi
+            echo "ok $abi: hooks in debug only"
+          done
+          rm -rf "$x"
       # data/trackers.json ships as the asset trackers.json: the release APK must carry it byte for byte.
       - name: trackers.json asset is data/trackers.json (release APK)
         run: |
@@ -779,6 +799,21 @@ jobs:
             fail=1
           fi
           exit "$fail"
+      # Same test-hook gate as the release APK in the build job: the prueba library has no analyzer test hooks.
+      - name: no analyzer test hooks (prueba APK)
+        run: |
+          set -euo pipefail
+          marker='egtkorin-test-hook'
+          x="$(mktemp -d)"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -p android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk "lib/$abi/libkorin_jni.so" > "$x/prueba.so"
+            [ -s "$x/prueba.so" ] || { echo "::error::prueba APK has no lib/$abi/libkorin_jni.so"; exit 1; }
+            if grep -aqF "$marker" "$x/prueba.so"; then
+              echo "::error::prueba APK: lib/$abi/libkorin_jni.so contains the analyzer test hooks"; exit 1
+            fi
+            echo "ok $abi: no test hooks"
+          done
+          rm -rf "$x"
       # Same permission and manifest gate as the release APK in the build job.
       - name: pinned permissions and manifest (prueba APK)
         run: |

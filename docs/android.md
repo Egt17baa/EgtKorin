@@ -79,7 +79,9 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
   prueba). `buildRustLibsHeapStats` compila la de la compilación debug (la APK de las pruebas instrumentadas) en
   `app/build/generated/jniLibsHeapStats` con la función de cargo `heap-stats`: un asignador global que cuenta el montón
   Rust del motor (`nativeHeapLiveBytes`, `nativeHeapTakePeakBytes`; `FilterSoakTest` lo exige). Ese `unsafe` extra solo
-  existe en esa compilación de pruebas; en release y prueba la función no está y ambas llamadas devuelven `-1`. Las dos
+  existe en esa compilación de pruebas; en release y prueba la función no está y ambas llamadas devuelven `-1`. La misma
+  `.so` lleva también la función `test-hooks` (Plan 5b): los ganchos que hacen caer o colgarse el analizador aislado en
+  las pruebas de extremo a extremo («Antimalware de archivos (Plan 5b)»); release y prueba tampoco la tienen. Las dos
   tareas comparten el directorio de cargo y nunca corren a la vez (`mustRunAfter`). `-Pegtkorin.abis=x86_64` compila una
   sola ABI (por defecto, `arm64-v8a,armeabi-v7a,x86_64`). La misma lista fija `abiFilters` del APK: el APK solo lleva
   las ABI que tienen `libkorin_jni.so` (sin el filtro, una `.so` de una dependencia, como
@@ -1416,6 +1418,57 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   «virus», «maliciosa», «limpia» ni «segura» (palabras completas: «Seguridad» y «Antivirus» sí valen) y que todos
   existen en los dos idiomas.
 
+### Antimalware de archivos (Plan 5b)
+
+- **El proceso aislado** (spec Plan 5b §4, enfoque B, y §5.1): todo lo que lee la estructura de un archivo hostil
+  (contenedores, DEX, rastreadores) corre en `FileAnalyzerService`, declarado con `android:isolatedProcess="true"`,
+  `android:process=":analyzer"` y `android:exported="false"`, sin permisos ni filtros (`ManifestTest`). Un proceso
+  aislado no tiene permisos, ni red, ni acceso a los datos de la app ni a la cuarentena: si un archivo lo hace caer o
+  lo cuelga, solo muere ese proceso; el filtro, la vigilancia y la cuarentena siguen.
+- **El contrato** es la interfaz AIDL `IFileAnalyzer` (`app/src/main/aidl`, `buildFeatures.aidl = true`):
+  `protocolVersion()`, `analyzeFile(fd, budgetMs)` y `analyzeAppFiles(fds, budgetMs, dexBudgetBytes)`. Solo recibe
+  descriptores de solo lectura abiertos por la app; nunca una ruta, un nombre, la lista `hashes` ni datos de la app.
+  `ANALYZER_PROTOCOL` (1) es el `PROTOCOL_VERSION` del motor (`KorinNativeHostTest` lo comprueba con la biblioteca
+  real). Lo que devuelve no es fiable: la app lo valida con `nativeParseAnalysis` («Respuesta del analizador» en
+  `docs/formats.md`).
+- **El servicio** abre su contexto de análisis una vez, en la primera llamada (un hilo Binder, nunca el principal): el
+  motor debe cargar, pasar la autocomprobación de SHA-256 y aceptar el asset `trackers.json` de la propia APK
+  (`nativeScanOpen(json, null)`: la lista `hashes` nunca entra en el proceso aislado). Si algo de eso falla, el
+  servicio queda «no disponible» y cada llamada lanza `IllegalStateException`. Cada llamada exige, por este orden, que
+  quien llama sea la propia app (`Binder.getCallingUid() == applicationInfo.uid`; si no, `SecurityException`), de 1 a
+  64 descriptores, `budgetMs` de 1 a 600 000 y `dexBudgetBytes` de 0 a 512 MiB (`IllegalArgumentException`). Los
+  descriptores que recibe son copias suyas y los cierra al terminar. Un error del motor vuelve como
+  `IllegalStateException`, que Binder sí transporta. Hasta la tarea 11, `analyzeFile` se niega siempre
+  (`IllegalStateException`) [S13]. Que el proceso aislado pueda leer el asset y cargar la `.so` se comprueba en el
+  emulador (tarea 7); si no pudiera leer el asset, la app le pasaría ese JSON, que es del proyecto y no secreto.
+- **El cliente** (`AnalyzerClient`, `AppGraph.analyzer`, uno por proceso): un archivo a la vez (`Mutex`), cada llamada
+  Binder en un hilo propio (nunca en el principal ni en el de quien llama), y `protocolVersion()` una vez por enlace
+  (otra versión ⇒ `Unavailable`). Espera `budgetMs + 15 s` (`ANALYZER_MARGIN_MS`); sin respuesta, desenlaza el
+  servicio, lo que mata el proceso aislado, y da `TimedOut` («fuera de plazo»). `DeadObjectException`, o la muerte del
+  binder durante la llamada, es `Died`; una muerte con el proceso ocioso no se achaca a la llamada siguiente, que
+  vuelve a enlazar. Un enlace rechazado, uno que no conecta en 10 s o una excepción del servicio es `Unavailable`; tras
+  **tres seguidos** no vuelve a enlazar durante 10 minutos y contesta `Unavailable` al momento (nunca un bucle de
+  enlaces). Solo una respuesta mantiene el enlace; tras cualquier otra cosa, la siguiente llamada vuelve a enlazar.
+  Cancelar una llamada desenlaza al momento sin esperar a que vuelva la llamada Binder. `release()` (la cola al quedar
+  ociosa y «Pausar») desenlaza, pero nunca corta una llamada en curso: lo hace cuando esta termina.
+- **El vigilante** (`AnalyzerWatchdog`, dentro del proceso aislado) [B1]: si una llamada dura `budgetMs + 15 s + 15 s`
+  (30 s tras el presupuesto), el proceso se mata a sí mismo (`Process.killProcess(myPid())`). Siempre después de que el
+  cliente desenlace: desenlazar es la primera muerte, y la que hay que comprobar en el emulador; el vigilante es la
+  última. Un cuelgue es `analyzer_timeout`, nunca `analyzer_died`. Comprueba los plazos cada segundo.
+- **`EgtKorinApplication`** también arranca en el proceso aislado; allí no hace nada (ni grafo, ni WorkManager, ni
+  barrido), y el grafo no se puede construir (`IllegalStateException`). `isAnalyzerProcess()` usa `Process.isIsolated()`
+  desde la API 28; en 26 y 27, el uid: el id de app de un uid aislado está en 99000..99999 en cualquier usuario
+  (`uid % 100000`), así que un usuario secundario también cuenta (1099005) [N16]. WorkManager y los demás proveedores
+  solo se instalan en el proceso principal.
+- **Ganchos de prueba** [S3]: la `.so` de depuración (`buildRustLibsHeapStats`, con `heap-stats,test-hooks`) hace caer
+  el analizador ante una entrada `egtkorin-test-hook-crash` y lo cuelga ante `egtkorin-test-hook-hang` (las pruebas en
+  el emulador de la tarea 7). La CI comprueba que esa marca está en la `.so` de depuración y en ninguna de release ni de
+  prueba, y `core.yml` compila esos ganchos (`cargo check --features test-hooks`) en cada push.
+- **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
+  `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
+  Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las
+  pruebas JVM abren `java.io` a Robolectric (`--add-opens`), que lo necesita para `ParcelFileDescriptor`.
+
 ## Publicar
 
 La firma y la publicación de la APK las hace [`.github/workflows/release.yml`](../.github/workflows/release.yml);
@@ -1455,7 +1508,8 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   comprueba que las `.so` son byte a byte las de la APK sin firmar (`scripts/check_apk_engine.py --same-libs-as`).
   El job **build** comprueba antes, en la APK sin firmar, que el motor empaquetado es la compilación normal y no
   la variante `heap-stats` (mismas secciones `.text` y `.rodata` que `app/build/generated/jniLibs` y distintas de
-  `jniLibsHeapStats`) y que `cargo tree` del motor no activa `test-tuning`, `heap-stats` ni `jvm-test` (CRY-012).
+  `jniLibsHeapStats`) y que `cargo tree` del motor no activa `test-tuning`, `heap-stats`, `jvm-test` ni `test-hooks`
+  (CRY-012).
 - **publish** (`contents: write`, sin secretos; necesita `sign` y `verify-signed`): resuelve la etiqueta con la
   API REST (pelando etiquetas anotadas) y exige que apunte al commit compilado (`github.sha`); después crea la
   release `vX.Y.Z` (no prerelease; `gh release create` falla si ya existe, así que nunca reemplaza una publicada)
@@ -1523,7 +1577,9 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   la alineación de 16 KB de ambos APK (`zipalign -c -P 16 -v 4` y, en cada `.so`, `llvm-readelf -lW` con todos los
   segmentos `LOAD` alineados a 0x4000 o más, y que las ABI empaquetadas sean exactamente `arm64-v8a`, `armeabi-v7a` y
   `x86_64`, cada una con `libkorin_jni.so`); los permisos y el manifiesto de la APK de release («Permisos»); que
-  `assets/trackers.json` de esa APK sea idéntico a `data/trackers.json` («Antivirus de apps (Plan 5a)»); la
+  `assets/trackers.json` de esa APK sea idéntico a `data/trackers.json` («Antivirus de apps (Plan 5a)»); que los
+  ganchos de prueba del analizador estén en la `.so` de depuración de cada ABI y en ninguna de release (la marca
+  `egtkorin-test-hook`; el job de la APK de prueba comprueba lo mismo en la suya); la
   reproducibilidad de `verification-metadata.xml`, y la subida del APK de depuración como artefacto (7 días).
 - **reproducible**: descarga y verifica una vez la instantánea de listas, copia el árbol con `git archive` a dos
   directorios limpios con rutas de distinta longitud y compila `assembleRelease` en cada uno con

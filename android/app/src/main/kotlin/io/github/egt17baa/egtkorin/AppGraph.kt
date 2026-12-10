@@ -7,6 +7,9 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import io.github.egt17baa.egtkorin.analyzer.Analyzer
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
+import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
 import io.github.egt17baa.egtkorin.apps.AndroidInstalledApps
 import io.github.egt17baa.egtkorin.apps.AppAlerts
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
@@ -175,6 +178,12 @@ class AppGraph(
             selfPackage = appContext.packageName,
         )
     }
+
+    /**
+     * The isolated analyzer (Plan 5b, `FileAnalyzerService` in `:analyzer`): the process's only client, so that calls
+     * are one at a time and its binding is one. Bound on the first call; the queues call `release()` when idle.
+     */
+    val analyzer: Analyzer by lazy { AnalyzerClient(ServiceAnalyzerBinder(appContext)) }
 
     /** What the DNS filter is doing; written by the VPN service, read through [filter]. */
     val filterStatus = FilterStatus()

@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.analyzer
+
+import android.content.Intent
+import android.os.ParcelFileDescriptor
+import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.core.KorinException
+import io.github.egt17baa.egtkorin.core.NoFilterNative
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowProcess
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+
+/** The isolated analyzer's side: who may call it, what it accepts, when it is unavailable, and its watchdog. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class FileAnalyzerServiceTest {
+    private val files = mutableListOf<File>()
+
+    @After
+    fun cleanUp() {
+        files.forEach { it.delete() }
+        EgtKorinApplication.analyzerProcessCheck = ::isAnalyzerProcess
+    }
+
+    private fun pfd(): ParcelFileDescriptor {
+        val f = File.createTempFile("analyzer", ".apk").also { files += it }
+        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    private fun ParcelFileDescriptor.isClosed(): Boolean =
+        try {
+            fd
+            false
+        } catch (_: IllegalStateException) {
+            true
+        }
+
+    private fun endpoint(
+        native: FakeAnalyzerNative = FakeAnalyzerNative(),
+        caller: Int = APP_UID,
+        trackers: () -> String = { TRACKERS },
+        watchdog: AnalyzerWatchdog = AnalyzerWatchdog(kill = { error("no kill in this test") }),
+    ) = AnalyzerEndpoint(
+        native = native,
+        engine = AnalyzerEngine(native) { ByteArrayInputStream(trackers().toByteArray()) },
+        appUid = APP_UID,
+        callingUid = { caller },
+        watchdog = watchdog,
+    )
+
+    @Test
+    fun `app_files_reach_the_engine - with the scan context, raw fds and budgets, and are closed after`() {
+        val native = FakeAnalyzerNative()
+        val service = endpoint(native)
+        val fds = arrayOf<ParcelFileDescriptor?>(pfd(), pfd())
+        val raw = fds.map { it!!.fd }
+
+        assertEquals(ANALYZER_PROTOCOL, service.protocolVersion())
+        val reply = service.analyzeAppFiles(fds, 90_000, 1234)
+
+        assertArrayEquals(REPLY, reply)
+        assertEquals(listOf(Triple(raw, 90_000L, 1234L)), native.analyses)
+        assertEquals(listOf<String?>(null), native.openedWithHashes)
+        assertEquals(TRACKERS, native.openedWithTrackers.single())
+        assertTrue(fds.all { it!!.isClosed() })
+    }
+
+    @Test
+    fun `service_rejects_foreign_uid - every call, and closes what it got`() {
+        val native = FakeAnalyzerNative()
+        val service = endpoint(native, caller = APP_UID + 1)
+        val fd = pfd()
+        val fds = arrayOf<ParcelFileDescriptor?>(pfd())
+
+        assertThrows(SecurityException::class.java) { service.protocolVersion() }
+        assertThrows(SecurityException::class.java) { service.analyzeAppFiles(fds, 1_000, 0) }
+        assertThrows(SecurityException::class.java) { service.analyzeFile(fd, 1_000) }
+
+        assertTrue(native.analyses.isEmpty())
+        assertTrue(fd.isClosed() && fds.single()!!.isClosed())
+    }
+
+    @Test
+    fun `service_rejects_65_fds - 1 to 64, none null`() {
+        val native = FakeAnalyzerNative()
+        val service = endpoint(native)
+        val many = Array<ParcelFileDescriptor?>(65) { pfd() }
+
+        assertThrows(IllegalArgumentException::class.java) { service.analyzeAppFiles(many, 1_000, 0) }
+        assertThrows(IllegalArgumentException::class.java) { service.analyzeAppFiles(arrayOf(), 1_000, 0) }
+        assertThrows(IllegalArgumentException::class.java) { service.analyzeAppFiles(null, 1_000, 0) }
+        assertThrows(IllegalArgumentException::class.java) { service.analyzeAppFiles(arrayOf(pfd(), null), 1_000, 0) }
+        assertTrue(native.analyses.isEmpty())
+        assertTrue(many.all { it!!.isClosed() })
+
+        service.analyzeAppFiles(Array(64) { pfd() }, 1_000, 0)
+        assertEquals(
+            64,
+            native.analyses
+                .single()
+                .first.size,
+        )
+    }
+
+    @Test
+    fun `service_rejects_budget_out_of_range - 1 to 600 000 ms, dex budget 0 to 512 MiB`() {
+        val native = FakeAnalyzerNative()
+        val service = endpoint(native)
+
+        for (budget in listOf(0L, -1L, 600_001L, Long.MAX_VALUE)) {
+            assertThrows(IllegalArgumentException::class.java) { service.analyzeAppFiles(arrayOf(pfd()), budget, 0) }
+            assertThrows(IllegalArgumentException::class.java) { service.analyzeFile(pfd(), budget) }
+        }
+        for (dex in listOf(-1L, 512L * 1024 * 1024 + 1)) {
+            assertThrows(IllegalArgumentException::class.java) { service.analyzeAppFiles(arrayOf(pfd()), 1_000, dex) }
+        }
+        assertTrue(native.analyses.isEmpty())
+
+        service.analyzeAppFiles(arrayOf(pfd()), 1, 0)
+        service.analyzeAppFiles(arrayOf(pfd()), 600_000, 512L * 1024 * 1024)
+        assertEquals(listOf(1L, 600_000L), native.analyses.map { it.second })
+    }
+
+    @Test
+    fun `service_unavailable_when_self_check_fails - no context is opened and every call throws`() {
+        val native = FakeAnalyzerNative(sha256Works = false)
+        val service = endpoint(native)
+
+        assertThrows(IllegalStateException::class.java) { service.protocolVersion() }
+        assertThrows(IllegalStateException::class.java) { service.analyzeAppFiles(arrayOf(pfd()), 1_000, 0) }
+        assertTrue(native.openedWithTrackers.isEmpty())
+        assertTrue(native.analyses.isEmpty())
+    }
+
+    @Test
+    fun `service_unavailable_without_engine_or_trackers - the process stays up, every call throws`() {
+        val noEngine = FakeAnalyzerNative(loaded = false)
+        assertThrows(IllegalStateException::class.java) { endpoint(noEngine).protocolVersion() }
+        assertTrue(noEngine.openedWithTrackers.isEmpty())
+
+        val noAsset = FakeAnalyzerNative()
+        val service = endpoint(noAsset, trackers = { throw IOException("no asset") })
+        assertThrows(IllegalStateException::class.java) { service.protocolVersion() }
+        assertThrows(IllegalStateException::class.java) { service.analyzeAppFiles(arrayOf(pfd()), 1_000, 0) }
+
+        val refused = FakeAnalyzerNative(openFails = true)
+        assertThrows(IllegalStateException::class.java) { endpoint(refused).protocolVersion() }
+    }
+
+    @Test
+    fun `engine_error_is_an_illegal_state - an exception Binder carries`() {
+        val native = FakeAnalyzerNative(analysisFails = true)
+
+        val service = endpoint(native)
+
+        val e = assertThrows(IllegalStateException::class.java) { service.analyzeAppFiles(arrayOf(pfd()), 1_000, 0) }
+        assertTrue(e.message!!.contains("budget out of range"))
+    }
+
+    @Test
+    fun `service_analyze_file_refuses_until_native_exists - S13`() {
+        val native = FakeAnalyzerNative()
+        val fd = pfd()
+
+        assertThrows(IllegalStateException::class.java) { endpoint(native).analyzeFile(fd, 60_000) }
+        assertThrows(IllegalArgumentException::class.java) { endpoint(native).analyzeFile(null, 60_000) }
+        assertTrue(fd.isClosed())
+        assertTrue(native.analyses.isEmpty())
+    }
+
+    @Test
+    fun `watchdog_kills_only_after_client_margin - B1`() {
+        var now = 5_000L
+        var kills = 0
+        val watchdog = AnalyzerWatchdog(nowMs = { now }, kill = { kills++ })
+        val budget = 60_000L
+
+        val call = watchdog.arm(budget)
+        now += budget + ANALYZER_MARGIN_MS
+        watchdog.check()
+        assertEquals("the client gives up and unbinds first", 0, kills)
+        now = 5_000L + budget + 30_000 - 1
+        watchdog.check()
+        assertEquals(0, kills)
+        now = 5_000L + budget + 30_000
+        watchdog.check()
+        assertEquals(1, kills)
+
+        watchdog.disarm(call)
+        now += 1_000_000
+        watchdog.check()
+        assertEquals("a finished call is never killed", 1, kills)
+    }
+
+    @Test
+    fun `watchdog_watches_the_engine_call - and forgets it when it returns`() {
+        var now = 0L
+        var kills = 0
+        val watchdog = AnalyzerWatchdog(nowMs = { now }, kill = { kills++ })
+        val native = FakeAnalyzerNative(onAnalyze = { now += 1_000_000 })
+
+        endpoint(native, watchdog = watchdog).analyzeAppFiles(arrayOf(pfd()), 1_000, 0)
+        watchdog.check()
+
+        assertEquals(0, kills)
+        assertEquals(1, native.analyses.size)
+    }
+
+    @Test
+    fun `isolated_uid_check_accepts_secondary_users - N16`() {
+        assertTrue(isIsolatedUid(1_099_005)) // user 10, isolated app id 99005
+        assertTrue(isIsolatedUid(99_000))
+        assertTrue(isIsolatedUid(99_999))
+        assertTrue(isIsolatedUid(1_099_999))
+        assertFalse(isIsolatedUid(10_123)) // an app's own uid
+        assertFalse(isIsolatedUid(1_010_123))
+        assertFalse(isIsolatedUid(98_999))
+        assertFalse(isIsolatedUid(100_000))
+    }
+
+    @Test
+    @Config(sdk = [26])
+    fun `isolated_uid_check_on_26 - the uid decides before API 28`() {
+        ShadowProcess.setUid(1_099_005)
+        assertTrue(isAnalyzerProcess())
+        ShadowProcess.setUid(1_010_123)
+        assertFalse(isAnalyzerProcess())
+    }
+
+    @Test
+    fun `application_does_nothing_in_the_isolated_process - and the graph cannot be built there`() {
+        EgtKorinApplication.analyzerProcessCheck = { true }
+        val app = EgtKorinApplication()
+
+        app.onCreate()
+
+        val e = assertThrows(IllegalStateException::class.java) { app.graph }
+        assertEquals("no app graph in the isolated analyzer process", e.message)
+    }
+
+    @Test
+    fun `service_binds_to_the_analyzer_interface`() {
+        val service = Robolectric.buildService(FileAnalyzerService::class.java).create().get()
+
+        assertNotNull(IFileAnalyzer.Stub.asInterface(service.onBind(Intent())))
+    }
+
+    private companion object {
+        const val APP_UID = 10_123
+        const val TRACKERS = """{"format":1,"license":"Apache-2.0","trackers":[]}"""
+        val REPLY = byteArrayOf(42)
+    }
+}
+
+/**
+ * The engine as the analyzer uses it. [sha256Works] false makes the self-check accept a wrong digest; [loaded] false is
+ * a library that did not load; [openFails] and [analysisFails] make those calls throw as the engine does.
+ */
+private class FakeAnalyzerNative(
+    private val loaded: Boolean = true,
+    private val sha256Works: Boolean = true,
+    private val openFails: Boolean = false,
+    private val analysisFails: Boolean = false,
+    private val onAnalyze: () -> Unit = {},
+) : NoFilterNative() {
+    val openedWithTrackers = mutableListOf<String>()
+    val openedWithHashes = mutableListOf<String?>()
+    val analyses = mutableListOf<Triple<List<Int>, Long, Long>>()
+
+    override fun isEngineAvailable(): Boolean = loaded
+
+    override fun nativeVerifyManifest(
+        publicKeysHex: Array<String>,
+        sig: ByteArray,
+        manifest: ByteArray,
+    ): String = throw UnsupportedOperationException()
+
+    override fun nativeCheckListFile(
+        sha256Hex: String,
+        size: Long,
+        bytes: ByteArray,
+    ) {
+        val right =
+            java.security.MessageDigest
+                .getInstance("SHA-256")
+                .digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+        if (sha256Works && sha256Hex != right) throw KorinException("sha256 mismatch")
+    }
+
+    override fun nativeScanOpen(
+        trackersJson: String,
+        hashesPath: String?,
+    ): Long {
+        if (openFails) throw KorinException("invalid trackers: bad")
+        openedWithTrackers += trackersJson
+        openedWithHashes += hashesPath
+        return 7
+    }
+
+    override fun nativeAnalyzeAppFds(
+        scan: Long,
+        fds: IntArray,
+        budgetMs: Long,
+        dexBudgetBytes: Long,
+    ): ByteArray {
+        check(scan == 7L)
+        onAnalyze()
+        if (analysisFails) throw KorinException("budget out of range")
+        analyses += Triple(fds.toList(), budgetMs, dexBudgetBytes)
+        return byteArrayOf(42)
+    }
+}

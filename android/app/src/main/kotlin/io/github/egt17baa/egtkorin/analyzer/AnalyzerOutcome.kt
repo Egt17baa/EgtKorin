@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.analyzer
+
+import android.os.ParcelFileDescriptor
+
+/**
+ * How one call to the isolated analyzer ended (spec Plan 5b §5.1, §5.12). Only [Reply] carries data, and that data is
+ * untrusted: the caller validates it with `nativeParseAnalysis` before reading it.
+ */
+sealed interface AnalyzerOutcome {
+    /** The analyzer answered with [bytes] (at most 256 KiB once validated). */
+    class Reply(
+        val bytes: ByteArray,
+    ) : AnalyzerOutcome
+
+    /** The analyzer process died during the call (`DeadObjectException`, or its binder died): `analyzer_died`. */
+    data object Died : AnalyzerOutcome
+
+    /** No answer within the budget plus the client's margin; the client unbound it: `analyzer_timeout`. */
+    data object TimedOut : AnalyzerOutcome
+
+    /**
+     * The analyzer could not be used: the binding was refused or never connected, the protocol differs, the service
+     * refused the call, or three such failures in a row closed binding for a while. Nothing was analysed.
+     */
+    data object Unavailable : AnalyzerOutcome
+}
+
+/**
+ * The isolated analyzer, as the app sees it (the queues of Plan 5b). One call at a time; every call suspends off the
+ * main thread and never throws for anything the analyzer does: the result is an [AnalyzerOutcome]. The descriptors
+ * stay the caller's: it opens them read-only, and closes them after the call.
+ */
+interface Analyzer {
+    /** One file, within [budgetMs] (1 to 600 000). */
+    suspend fun analyzeFile(
+        fd: ParcelFileDescriptor,
+        budgetMs: Long,
+    ): AnalyzerOutcome
+
+    /** The trackers of one app: its APK files [fds] (1 to 64), what is left of its [budgetMs] and [dexBudgetBytes]. */
+    suspend fun analyzeAppFiles(
+        fds: List<ParcelFileDescriptor>,
+        budgetMs: Long,
+        dexBudgetBytes: Long,
+    ): AnalyzerOutcome
+
+    /**
+     * Unbinds the analyzer, which ends its process (the queue when it goes idle, and «Pausar»). A call in progress is
+     * not cut short: the unbinding happens when it ends. The next call binds again.
+     */
+    fun release()
+}

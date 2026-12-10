@@ -46,7 +46,9 @@ val appVersionCode: Int =
 val generatedJniLibs: Provider<Directory> = layout.buildDirectory.dir("generated/jniLibs")
 
 // The debug build (the APK of the instrumented tests) gets its own libkorin_jni.so with the `heap-stats`
-// feature (the engine's Rust heap counted, for FilterSoakTest); release and prueba never carry it.
+// feature (the engine's Rust heap counted, for FilterSoakTest) and the analyzer's crash and hang hooks (Plan 5b, for
+// the end-to-end tests of the isolated process); release and prueba never carry either (core.yml and android.yml
+// check it).
 val generatedJniLibsHeapStats: Provider<Directory> = layout.buildDirectory.dir("generated/jniLibsHeapStats")
 
 /**
@@ -109,6 +111,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true // only for LISTS_PUBLIC_KEYS_HEX (ListsKeys.kt)
+        aidl = true // IFileAnalyzer, the isolated analyzer's interface (Plan 5b)
     }
 
     testOptions {
@@ -218,7 +221,7 @@ val buildRustLibs = registerRustLibs("buildRustLibs", generatedJniLibs, emptyLis
 
 // Same cargo target directory: one at a time, each copying its own output before the other builds.
 val buildRustLibsHeapStats =
-    registerRustLibs("buildRustLibsHeapStats", generatedJniLibsHeapStats, listOf("heap-stats")).also {
+    registerRustLibs("buildRustLibsHeapStats", generatedJniLibsHeapStats, listOf("heap-stats", "test-hooks")).also {
         it.configure { mustRunAfter(buildRustLibs) }
     }
 
@@ -274,6 +277,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.path)
     systemProperty("korin.jni.libdir", hostLibDir.path)
     jvmArgs("-Djava.library.path=${hostLibDir.path}")
+    // Robolectric's ParcelFileDescriptor reads and closes java.io.FileDescriptor's private fd (the analyzer tests).
+    jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
 }
 
 // --- Bundled lists snapshot ----------------------------------------------------------------------
