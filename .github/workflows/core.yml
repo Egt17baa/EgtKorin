@@ -51,7 +51,7 @@ jobs:
       # nightly's rustfmt (named explicitly: core/rust-toolchain.toml would pick 1.100.1).
       - name: fmt (fuzz targets)
         run: |
-          rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt --no-self-update
           cd core/fuzz && cargo "+$NIGHTLY" fmt --check
       - name: clippy
         run: cd core && cargo clippy --locked --all-targets -- -D warnings

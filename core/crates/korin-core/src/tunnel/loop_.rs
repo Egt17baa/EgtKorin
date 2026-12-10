@@ -170,7 +170,9 @@ impl FilterHandle {
     /// and wakes the loop before it reads what the loop swapped out, so the engine this update
     /// replaces may already be among them: the loop can apply the update in between. If it does
     /// not, that engine comes back from a later `take_retired` or `update`. Either way each
-    /// replaced engine comes back exactly once.
+    /// replaced engine comes back exactly once, while the loop runs and the handle lives: an
+    /// update whose apply panics is dropped on the filter thread, and what `retired` holds when
+    /// the handle is dropped never comes back (see the module doc).
     ///
     /// # Errors
     /// [`TunnelError::InvalidConfig`] if `cfg` fails [`FilterConfig::validate`]; nothing is
