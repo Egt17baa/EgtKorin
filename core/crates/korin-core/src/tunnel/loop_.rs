@@ -92,7 +92,8 @@ impl Retired {
 pub(crate) struct Shared {
     status: AtomicU8,
     stop: AtomicBool,
-    /// Set (Release) after `update` holds a new value; the loop swaps it back (Acquire).
+    /// Set (Release) after `update` holds a new value; the loop swaps it back (Acquire) after
+    /// each wake-up and after each packet read from the tun, before deciding that packet.
     update_ready: AtomicBool,
     update: Mutex<Option<Update>>,
     /// Engines and configurations the loop replaced (or ignored), waiting for the caller to
@@ -136,6 +137,9 @@ pub(crate) trait Handler: Send + 'static {
         fwd: &mut Forwarder,
         out: &mut Vec<Vec<u8>>,
     ) -> Option<Update>;
+    /// Called in the read loop just before each read from the tun. Empty in every real handler;
+    /// the unit tests use it to stop the loop exactly there.
+    fn before_read(&mut self) {}
 }
 
 /// Handle to a running filter (or pass-through) thread. Dropping it stops the thread, like
@@ -155,7 +159,8 @@ impl std::fmt::Debug for FilterHandle {
 
 impl FilterHandle {
     /// Swaps in a new engine and configuration without interrupting the tunnel. Every packet
-    /// read after this returns is decided with them; queries already at the resolver are
+    /// written to the tun after this returns is decided with them: the loop checks for an update
+    /// after each packet it reads and before it decides it. Queries already at the resolver are
     /// answered normally (on their old socket, even if their resolver is no longer listed).
     /// `cfg.block_mode` is not used here: the engine carries its own (see
     /// [`load_engine`](super::load_engine)). On a pass-through handle a valid update is accepted
@@ -478,9 +483,7 @@ fn run<H: Handler>(
         let mut drained = !tun_ev.contains(PollFlags::IN);
         if !drained {
             for _ in 0..TUN_BATCH {
-                // Per packet, so a packet written after `update` returns sees the new lists.
-                apply_update(shared, &mut handler, &mut fwd, &mut out)?;
-                flush(&tun, &mut out);
+                handler.before_read();
                 match rustix::io::read(&tun, &mut buf) {
                     // Zero bytes: an empty datagram, or end of file on a stream-like descriptor. Either
                     // way stop reading this turn; a hang-up flag then ends the loop below.
@@ -489,6 +492,13 @@ fn run<H: Handler>(
                         break;
                     }
                     Ok(n) => {
+                        // After the read, so a packet written after `update` returns is decided
+                        // with that update: `update` sets `update_ready` (Release) before it
+                        // returns, the packet is written after that, and this read saw the
+                        // packet, so the swap here (Acquire) sees the flag. Checked before the
+                        // read instead, an update could land between the check and the read.
+                        // Replies due to the update go out before this packet's.
+                        apply_update(shared, &mut handler, &mut fwd, &mut out)?;
                         let packet = buf.get(..n).unwrap_or_default();
                         // A panic drops this packet only: it has been read, so it cannot repeat.
                         let _ = guard(|| handler.on_packet(packet, &mut fwd, &mut out));
@@ -720,6 +730,76 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(got, 2);
+        assert_eq!(h.status(), FilterStatus::Running);
+    }
+
+    /// Stops once, just before a tun read, until told to go on; reports for each packet whether
+    /// the update (a paused configuration) had been applied when the packet was decided.
+    struct StopBeforeRead {
+        at_read: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+        paused: bool,
+        decided: std::sync::mpsc::Sender<bool>,
+    }
+    impl Handler for StopBeforeRead {
+        fn on_packet(&mut self, _: &[u8], _: &mut Forwarder, _: &mut Vec<Vec<u8>>) {
+            let _ = self.decided.send(self.paused);
+        }
+        fn apply(
+            &mut self,
+            (engine, cfg): Update,
+            _: &mut Forwarder,
+            _: &mut Vec<Vec<u8>>,
+        ) -> Option<Update> {
+            self.paused = cfg.paused;
+            Some((engine, cfg))
+        }
+        fn before_read(&mut self) {
+            if let Some((at_read, go)) = self.at_read.take() {
+                let _ = at_read.send(());
+                let _ = go.recv();
+            }
+        }
+    }
+
+    #[test]
+    fn an_update_that_returns_before_the_read_decides_the_packet() {
+        let (tun, peer) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        let (at_read_tx, at_read) = std::sync::mpsc::channel();
+        let (go, go_rx) = std::sync::mpsc::channel();
+        let (decided_tx, decided) = std::sync::mpsc::channel();
+        let h = spawn(
+            OwnedFd::from(tun),
+            &cfg().upstream,
+            Tuning::default(),
+            |_| StopBeforeRead {
+                at_read: Some((at_read_tx, go_rx)),
+                paused: false,
+                decided: decided_tx,
+            },
+        )
+        .unwrap();
+        // Declared after `h`, so it is dropped first even when an assertion fails: the stopped
+        // loop then goes on and dropping `h` can join the thread.
+        let go = go;
+        // A packet waits in the tun, so the loop enters its read loop and stops before the read,
+        // past every update check it makes before reading.
+        peer.send(b"query").unwrap();
+        at_read.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The update is published and `update` returns while the loop is stopped there.
+        let paused = FilterConfig {
+            paused: true,
+            ..cfg()
+        };
+        drop(
+            h.update(DnsEngine::new(crate::dns::BlockMode::NullIp), paused)
+                .unwrap(),
+        );
+        go.send(()).unwrap();
+        assert_eq!(
+            decided.recv_timeout(Duration::from_secs(5)),
+            Ok(true),
+            "a packet read after `update` returned is decided with the update"
+        );
         assert_eq!(h.status(), FilterStatus::Running);
     }
 }

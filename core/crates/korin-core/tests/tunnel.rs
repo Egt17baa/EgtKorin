@@ -1133,7 +1133,7 @@ fn replaced_engine_is_not_dropped_on_filter_thread() {
         .expect("valid update");
     // The loop may take the update before `update` reads `retired` (the replaced engine is then
     // in `back`) or after. A reply decided by the new engine shows it has taken it, and it hands
-    // the old engine to `retired` before reading that packet: only then is `retired` read here.
+    // the old engine to `retired` before deciding that packet: only then is `retired` read here.
     peer.send(&query_v4("new.example.com", TYPE_A, 0x0d01, CLIENT_PORT))
         .unwrap();
     let r = recv_reply(&peer, PROMPT);
@@ -1152,7 +1152,7 @@ fn replaced_engine_is_not_dropped_on_filter_thread() {
     let back = h
         .update(engine(&[], &[], &[]), config(fake.addr))
         .expect("valid update");
-    // The same order: the loop takes the update before it reads the next packet, so once that
+    // The same order: the loop takes the update before it decides the next packet, so once that
     // packet is answered the ignored update is in `back` or in `retired`.
     peer.send(&query_v4("a.example.net", TYPE_A, 0x0d02, CLIENT_PORT))
         .unwrap();
