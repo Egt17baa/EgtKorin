@@ -648,3 +648,18 @@ Rechazadas o condicionadas por motivos ajenos a la licencia ampliada. No se han 
   modalidad concreta; no se ha releído hoy en el BOE.
 - Para fuentes de fuera de la UE (ET/Proofpoint, ShadowWhisperer, Infoblox), la ley aplicable a la
   licencia puede ser extranjera; si surge un conflicto, conviene un abogado de esa jurisdicción.
+
+## Decisión del usuario (2026-12-10)
+
+El usuario aprueba añadir las cuatro fuentes admitidas con condiciones, cada una con las condiciones y la
+atribución de su ficha:
+
+- **Echap stalkerware-indicators** (CC-BY-4.0): `hashes` y lista DNS de malware. Entra en el Plan 5b, después de
+  la pantalla «Licencias» (Tarea 7b) y con el modo de lectura por columna del CSV.
+- **ShadowWhisperer UrlShortener, Dynamic y Free** (Unlicense): solo «Precaución» del comprobador (Plan 5c).
+- **Emerging Threats, subconjunto de `emerging-phishing.rules`** (BSD): solo las reglas propias recientes de ET
+  (sids 2000000–2099999); lista de phishing y «Peligro» del comprobador (Plan 5c).
+- **Wikidata P856** (CC0): solo ayuda para la lista propia de marcas (`data/marcas.json`, Plan 5c), con cada
+  dominio verificado en la web oficial.
+
+Ninguna entra en `data/sources.json` ni en la app hasta su tarea, con su ficha copiada en `fuentes-de-datos.md`.
