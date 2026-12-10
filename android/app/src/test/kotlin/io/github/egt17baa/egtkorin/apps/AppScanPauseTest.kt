@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.apps
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +16,7 @@ import org.junit.Test
 import java.io.IOException
 
 /** «Pausar», «Reanudar» and «Analizar ahora» without WorkManager (director decisions 4, Task 11 fix round 1, C). */
+@OptIn(ExperimentalCoroutinesApi::class)
 class AppScanPauseTest {
     private val calls = mutableListOf<String>()
     private val cursor = PauseCursor(calls)
@@ -89,11 +94,45 @@ class AppScanPauseTest {
             assertNull(cursor.state.value.firstScanPausedMs)
         }
 
+    @Test
+    fun a_pause_cancelled_after_its_write_still_cancels_the_run() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            cursor.afterWrite = { gate.await() }
+            val job = launch { pauseAppScan(cursor, { now }) { calls += "cancel" } }
+            runCurrent()
+            job.cancel()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("write", "cancel"), calls)
+            assertEquals(now, cursor.state.value.firstScanPausedMs)
+        }
+
+    @Test
+    fun a_resume_cancelled_after_its_write_still_starts_the_run() =
+        runTest {
+            cursor.state.value = ScanCursor(firstScanPausedMs = 1)
+            val gate = CompletableDeferred<Unit>()
+            cursor.afterWrite = { gate.await() }
+            val job = launch { resumeAppScan(cursor) { calls += "start" } }
+            runCurrent()
+            job.cancel()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("write", "start"), calls)
+            assertNull(cursor.state.value.firstScanPausedMs)
+        }
+
     private class PauseCursor(
         private val calls: MutableList<String>,
     ) : ScanCursorStore {
         val state = MutableStateFlow(ScanCursor())
         var writeFailure: Exception? = null
+
+        /** Held after the cursor is written: like DataStore, a cancellation here finds the write done. */
+        var afterWrite: suspend () -> Unit = {}
 
         override val cursor: Flow<ScanCursor> = state
 
@@ -101,6 +140,7 @@ class AppScanPauseTest {
             calls += "write"
             writeFailure?.let { throw it }
             state.value = transform(state.value)
+            afterWrite()
         }
     }
 }

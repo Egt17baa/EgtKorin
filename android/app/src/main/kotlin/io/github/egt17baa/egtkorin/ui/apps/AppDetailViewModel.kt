@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Where the details read and write (decisions C6): lambdas and flows, no `AppGraph`, no `Context`. */
 @Suppress("LongParameterList") // The ten sources of decisions C6, by name.
@@ -183,15 +185,20 @@ class AppDetailViewModel(
         }
     }
 
-    /** «Confío en esta app»: the row's signer, then the alert cancelled. */
+    /**
+     * «Confío en esta app»: the row's signer, then the alert cancelled. Once the write starts, the pair runs to the end
+     * even if the screen is closed meanwhile (onCleared), so a stored trust never leaves its alert behind.
+     */
     fun trust() {
         val s = mutableState.value
         val name = s.packageName ?: return
         val digest = s.row?.signingDigest
         if (!s.canTrust || digest == null) return
         write(name, DetailMessage.TRUST_FAILED) {
-            sources.trustApp(TrustedAppEntity(name, digest, sources.clock()))
-            contained("cancel alert") { sources.cancelAlert(name) }
+            withContext(NonCancellable) {
+                sources.trustApp(TrustedAppEntity(name, digest, sources.clock()))
+                contained("cancel alert") { sources.cancelAlert(name) }
+            }
         }
     }
 

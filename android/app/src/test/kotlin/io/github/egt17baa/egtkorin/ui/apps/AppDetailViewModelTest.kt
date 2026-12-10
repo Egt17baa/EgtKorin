@@ -36,6 +36,9 @@ class AppDetailViewModelTest {
     private var capabilities: () -> ActiveCapabilities = { ActiveCapabilities(emptySet(), emptySet(), emptySet()) }
     private var scanGate: CompletableDeferred<Unit>? = null
     private var trustGate: CompletableDeferred<Unit>? = null
+
+    /** Held after the trust row is stored, inside `trustApp`: like Room, a cancellation here finds the row written. */
+    private var trustStoredGate: CompletableDeferred<Unit>? = null
     private var scanFails = false
     private var trustFails = false
 
@@ -55,6 +58,7 @@ class AppDetailViewModelTest {
                     check(!trustFails) { "database" }
                     calls += "trust:${e.packageName}:${e.signingDigest}:${e.addedMs}"
                     trust.value = trust.value + e
+                    trustStoredGate?.await()
                 },
                 untrustApp = { name ->
                     calls += "untrust:$name"
@@ -503,5 +507,66 @@ class AppDetailViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals("a message not yet dismissed stays", DetailMessage.RESCAN_FAILED, vm.state.value.message)
             vm.close()
+        }
+
+    // ---- closing the screen during «Confío» (B5); close() is what onCleared runs ----
+
+    @Test
+    fun `cleared while the trust write is suspended - the row is stored and the alert cancelled`() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH, signingDigest = "cafe"))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            calls.clear()
+            val gate = CompletableDeferred<Unit>()
+            trustStoredGate = gate
+
+            vm.trust()
+            testScheduler.runCurrent()
+            assertEquals(listOf("trust:$pkg:cafe:77"), calls)
+            vm.close()
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("trust:$pkg:cafe:77", "cancel:$pkg"), calls)
+            assertEquals(listOf(pkg), trust.value.map { it.packageName })
+        }
+
+    @Test
+    fun `cleared before the trust write - nothing is stored and no alert cancelled`() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH, signingDigest = "cafe"))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            calls.clear()
+
+            vm.trust()
+            vm.close()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(emptyList<String>(), calls)
+            assertTrue(trust.value.isEmpty())
+        }
+
+    @Test
+    fun `cleared during a rescan - the rescan is still cancelled`() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH, status = ScanStatus.PARTIAL))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            val gate = CompletableDeferred<Unit>()
+            scanGate = gate
+            vm.rescan()
+            testScheduler.runCurrent()
+            assertTrue(gate.isActive)
+
+            vm.close()
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+
+            assertTrue("the rescan was cancelled, not run to its end", vm.state.value.rescanning)
         }
 }

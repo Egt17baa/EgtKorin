@@ -13,10 +13,12 @@ import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /** Where the first full scan stands, read from the scan cursor ([firstScanOf]). */
@@ -156,52 +158,57 @@ suspend fun followAppScanSetting(
  * «Pausar» (through `AppGraph.pauseAppScan()` only): while the first scan is not done, the time of the pause is written
  * ([ScanCursor.firstScanPausedMs]), **then** the `FULL` work is cancelled ([cancelFull]). After the first scan nothing
  * is written: a pause that blocked the daily reconcile for ever would be a safety loss. False = the pause was not
- * written or the work not cancelled (logged); the work is cancelled all the same.
+ * written or the work not cancelled (logged); the work is cancelled all the same. Once started, the pair runs to the
+ * end even if the caller is cancelled (a screen closed meanwhile): a stored pause never leaves the run going.
  */
 @Suppress("TooGenericExceptionCaught") // A pause that fails is reported to the caller, never a crash.
 suspend fun pauseAppScan(
     cursor: ScanCursorStore,
     clock: () -> Long,
     cancelFull: () -> Unit,
-): Boolean {
-    var done = true
-    try {
-        cursor.update { if (it.initialScanDoneMs == null) it.copy(firstScanPausedMs = clock()) else it }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        safeLog("app scan: pause not written", e)
-        done = false
+): Boolean =
+    withContext(NonCancellable) {
+        var done = true
+        try {
+            cursor.update { if (it.initialScanDoneMs == null) it.copy(firstScanPausedMs = clock()) else it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("app scan: pause not written", e)
+            done = false
+        }
+        try {
+            cancelFull()
+        } catch (e: Exception) {
+            safeLog("app scan: FULL work not cancelled", e)
+            done = false
+        }
+        done
     }
-    try {
-        cancelFull()
-    } catch (e: Exception) {
-        safeLog("app scan: FULL work not cancelled", e)
-        done = false
-    }
-    return done
-}
 
 /**
  * «Reanudar» and «Analizar ahora» (through `AppGraph.resumeAppScan()` only): the pause is cleared, **then** the `FULL`
  * run is started ([startFull]): always a fresh one, replacing a running pass, which goes on from the saved rows (a
  * kept run may be one that is ending, and the first pass would have no owner). A pause that cannot be cleared starts
- * nothing (the run would skip itself). False = not started (logged).
+ * nothing (the run would skip itself). False = not started (logged). Like [pauseAppScan], the pair runs to the end
+ * once started: a cleared pause never leaves the run unstarted.
  */
 @Suppress("TooGenericExceptionCaught") // A resume that fails is reported to the caller, never a crash.
 suspend fun resumeAppScan(
     cursor: ScanCursorStore,
     startFull: suspend () -> Unit,
 ): Boolean =
-    try {
-        cursor.update { it.copy(firstScanPausedMs = null) }
-        startFull()
-        true
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        safeLog("app scan: FULL run not started", e)
-        false
+    withContext(NonCancellable) {
+        try {
+            cursor.update { it.copy(firstScanPausedMs = null) }
+            startFull()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("app scan: FULL run not started", e)
+            false
+        }
     }
 
 /** Where the first scan stands; an unreadable cursor (IOException) is [FirstScan.PENDING]: a `FULL` run. */
