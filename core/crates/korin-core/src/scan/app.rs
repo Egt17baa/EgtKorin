@@ -550,4 +550,50 @@ mod tests {
         let r = run(Some(phase1 - 1));
         assert_eq!(r.files[1].issue, Some(ScanIssue::TimeLimit));
     }
+
+    /// Final review R4 M4: a file that changes between its hash (phase 1)
+    /// and its DEX (phase 2) is refused, since what phase 2 found would
+    /// describe a file other than the one hashed. Both phases use one
+    /// handle, as in `scan_with_clock`.
+    #[test]
+    fn file_changed_between_hash_and_dex_is_refused() {
+        let dir = Tmp(
+            std::env::temp_dir().join(format!("korin-app-unit-changed-{}", std::process::id()))
+        );
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let path = dir.0.join("a.apk");
+        std::fs::write(&path, apk(&[FAKE])).unwrap();
+        let db = TrackerDb::from_json(
+            r#"{"format":1,"license":"Apache-2.0","trackers":[
+              {"id":"fake","name":"F","category":"ads","prefixes":["Lio/github/egt17baa/fake/"]}]}"#,
+        )
+        .unwrap();
+        let limits = AppLimits::default();
+        let clock = Clock::new(limits.max_duration);
+        let phase2 = |file: &File, hashed: u64| {
+            let mut dex = DexPhase {
+                trackers: &db,
+                limits: &limits,
+                clock: &clock,
+                read: 0,
+                found: BTreeSet::new(),
+                issues: Vec::new(),
+                stop: false,
+            };
+            dex.scan_file(file, hashed);
+            (dex.found.into_iter().collect::<Vec<_>>(), dex.issues)
+        };
+        let mut file = open_regular(&path).unwrap();
+        let (_, size) = hash_file(&mut file, &limits, &clock).unwrap();
+        // Unchanged: the DEX of the file hashed is read.
+        assert_eq!(phase2(&file, size), (vec!["fake".to_string()], vec![]));
+        // Appended to after its hash: refused, nothing found.
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"appended after the hash")
+            .unwrap();
+        assert_eq!(phase2(&file, size), (vec![], vec![ScanIssue::Unreadable]));
+    }
 }
