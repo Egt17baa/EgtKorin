@@ -114,11 +114,14 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   segunda fuente. **Es una de las dos preguntas que el cierre del Plan 5a deja al usuario para el Plan
   6:** si quiere activar esta verificación de firmas (más protección, más mantenimiento; esta entrada ya la daba por
   obligatoria antes de la primera `v*`). La otra: el analizador YAML y la revisión obligatoria de `.github/`, abajo.
+  **Respondida el 2026-12-10: sí, se activa en el Plan 6**, antes de la primera `v*`.
 - **DEP-5a-06: `EmbarkStudios/cargo-deny-action` descarga `cargo-deny` sin comprobar ningún hash** (y hace `apk add`
   sin fijar versiones). Arreglo opcional: instalar con `cargo install --locked --version`, como ya se hace con
   cargo-fuzz. Informe: `dependencias.md`. Coste abierto: un asset de release sustituido ejecutaría código en el job
   (permisos `contents: read`, sin secretos) y podría dar `advisories ok` en falso.
-- **Leer los ficheros de flujo de trabajo con un analizador YAML de verdad** (decisión del usuario). El script
+- **Leer los ficheros de flujo de trabajo con un analizador YAML de verdad** (decisión del usuario; **respondida el
+  2026-12-10: solo la revisión obligatoria de `.github/` en la rama por defecto, sin analizador YAML ni dependencia
+  nueva**; el límite sigue documentado y sus dos pruebas de fallo esperado se quedan). El script
   `scripts/gradle-advisories.py` lee las claves `uses` como texto: una clave a la que solo se llega por un ancla, un
   alias o una clave explícita en un mapa de flujo, p. ej. `{*k:actions/checkout@v4}`, no se lee, y la ejecución sale
   en verde. Opciones: un analizador YAML como dependencia fijada del script, o un linter que ya lo tenga; y exigir
