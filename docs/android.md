@@ -810,8 +810,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   avisan las dos, sin grupo ni silencio. Cada prueba registra al pasar una línea `EgtKorinE2E`
   («AppScanEndToEndTest passed <prueba>») y el script exige las ocho (una prueba omitida también da `OK`). Los avisos
   de las apps de la prueba (el objetivo, la APK de pruebas y el resumen) son de la prueba que los publicó: al terminar,
-  los cancela y espera (hasta 10 s, mirando la lista de Android, sin pausas fijas) a que Android ya no muestre
-  ninguno, y la prueba siguiente **comprueba** al empezar que no hay ninguno activo (no los cancela). Si algo falla,
+  los cancela y mira la lista de Android cada 10 ms hasta que ninguno haya estado activo durante 500 ms seguidos
+  (tope de 10 s tras la cancelación; pasado el tope falla con «an alert outlived its cancel»), y registra en logcat
+  si alguno se vio después de cancelarlo y cuántos ms después se vio por última vez (en el emulador 37.2 un aviso
+  publicado justo antes de cancelarlo apareció 10 ms después de que la lista ya estuviera vacía). La prueba
+  siguiente **comprueba** al empezar que no hay ninguno activo (no los cancela). Si algo falla,
   el mensaje da cada aviso activo con su `postTime` y su `when` frente a la hora de la limpieza anterior y la del
   comienzo de la prueba, y logcat (`EgtKorinE2E`) guarda el comienzo, la limpieza y la hora de publicación de cada
   aviso esperado.

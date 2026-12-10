@@ -116,33 +116,58 @@ class AppScanEndToEndTest {
     }
 
     /**
-     * Cancels the tests' alerts and waits, by condition, until Android shows none of them (its own cancel took effect);
-     * fails with the active ones and their post times if it does not. What it saw is kept for the next test's message.
+     * Cancels the tests' alerts, then polls (every [CANCEL_POLL_MS]) until none of them has been active for a
+     * continuous [QUIET_WINDOW_MS]; past [CANCEL_TIMEOUT_MS] after the cancel it fails ("an alert outlived its
+     * cancel", with the active alerts and their post times). It logs one `EgtKorinE2E` line: whether an alert was seen
+     * after the cancel and how long after it was last seen. What it saw is kept for the next test's message.
      */
     @After
     fun tearDown() {
         try {
-            val cancelAt = System.currentTimeMillis()
-            cancelAlerts()
-            var left = emptyList<StatusBarNotification>()
-            try {
-                E2e.waitUntil(
-                    "the cancel of ${testName.methodName}'s alerts to take effect (cancelled at ${stamp(cancelAt)})",
-                    CANCEL_TIMEOUT_MS,
-                    diagnose = { timeline(left) },
-                ) {
-                    left = ownAlerts()
-                    left.isEmpty()
-                }
-            } finally {
-                val doneAt = System.currentTimeMillis()
-                val outcome = if (left.isEmpty()) "none left at ${stamp(doneAt)}" else "still active: ${describe(left)}"
-                lastTeardown = "${testName.methodName}: cancelled at ${stamp(cancelAt)}, $outcome"
-                E2e.log("$TEST teardown $lastTeardown")
-            }
+            awaitCancelHeld()
         } finally {
             if (::db.isInitialized) db.close()
             listFiles.forEach { it.delete() }
+        }
+    }
+
+    private fun awaitCancelHeld() {
+        val test = testName.methodName
+        val cancelAt = System.currentTimeMillis()
+        cancelAlerts()
+        var seen = emptyList<StatusBarNotification>()
+        var lastSeenAt: Long? = null
+        var quietSince: Long? = null
+        while (true) {
+            val active = ownAlerts()
+            val now = System.currentTimeMillis()
+            if (active.isNotEmpty()) {
+                seen = active
+                lastSeenAt = now
+                quietSince = null
+            } else if (quietSince == null) {
+                quietSince = now
+            }
+            val quiet = quietSince != null && now - quietSince >= QUIET_WINDOW_MS
+            val outlived = !quiet && now - cancelAt > CANCEL_TIMEOUT_MS
+            if (quiet || outlived) {
+                val after =
+                    lastSeenAt?.let {
+                        "seen after cancel: yes, last seen ${it - cancelAt} ms after it ${describe(seen)}"
+                    }
+                        ?: "seen after cancel: no"
+                val held = if (quiet) "held from ${stamp(checkNotNull(quietSince))}" else "NOT held"
+                lastTeardown = "$test: cancelled at ${stamp(cancelAt)}; $after; $held"
+                E2e.log("$TEST cancel $lastTeardown (API ${Build.VERSION.SDK_INT}, ${Build.FINGERPRINT})")
+                if (outlived) {
+                    fail(
+                        "an alert outlived its cancel: $test cancelled at ${stamp(cancelAt)}, still active after " +
+                            "$CANCEL_TIMEOUT_MS ms:\n${timeline(active)}",
+                    )
+                }
+                return
+            }
+            SystemClock.sleep(CANCEL_POLL_MS)
         }
     }
 
@@ -576,6 +601,8 @@ class AppScanEndToEndTest {
         const val MAX_PATH_BYTES = 4096
         const val ALERT_TIMEOUT_MS = 10_000L
         const val CANCEL_TIMEOUT_MS = 10_000L
+        const val QUIET_WINDOW_MS = 500L
+        const val CANCEL_POLL_MS = 10L
         const val NO_ALERT_GRACE_MS = 1_000L
         const val TAP_TIMEOUT_MS = 10_000L
         const val TAP_SETTLE_MS = 2_000L
