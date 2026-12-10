@@ -49,8 +49,9 @@ fun interface AppAlertSink {
  *
  * An app is unchanged when its version code, update time, APK paths and required kind of analysis are the stored
  * ones. Unchanged apps are not read again: a newer hash list only re-matches the stored hashes; an unchanged FAILED
- * row is retried when forced, when the engine or the hash list was missing, or a day after it failed. A failed scan of
- * an unchanged app never replaces a valid result. EgtKorin itself ([selfPackage]) is never scanned.
+ * row is retried when forced, when the engine or the hash list was missing (a session that cannot open counts as a
+ * missing engine), or a day after it failed. A failed scan of an unchanged app never replaces a valid result. EgtKorin
+ * itself ([selfPackage]) is never scanned.
  */
 @Suppress(
     "LongParameterList", // The constructor takes the queue's collaborators, as Task 10 defines them.
@@ -230,13 +231,25 @@ class AppScanner(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Result.failure(e)
+                    Result.failure(transient(e))
                 } catch (e: LinkageError) {
-                    Result.failure(e)
+                    Result.failure(transient(e))
                 }
             openFailure = opened.exceptionOrNull()
             return opened
         }
+
+        /**
+         * A session that cannot open says nothing about any app, so its failure must not last (R2 M3): one that is
+         * already transient keeps its own, anything else (too many contexts, a list or tracker file that cannot be
+         * read now, …) is `ENGINE_UNAVAILABLE`, retried on the next pass. A failure inside a scan is not touched.
+         */
+        private fun transient(error: Throwable): Throwable =
+            if (failureOf(error) in TRANSIENT_FAILURES) {
+                error
+            } else {
+                ScanEngineException(ScanFailure.ENGINE_UNAVAILABLE, "scan session did not open", error)
+            }
 
         override fun close() {
             session?.close()

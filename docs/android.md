@@ -1006,7 +1006,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     fila no es FAILED, el fallo se registra y la fila se queda. Si el motor lanza o un archivo es ilegible, se
     releen los hechos: la app ya no está ⇒ se borra; cambió ⇒ se analiza una vez más con los hechos nuevos.
   - **Fallos**: `facts()` que lanza o sin rutas ⇒ FAILED con `PACKAGE_UNREADABLE`; `LinkageError` ⇒
-    `ENGINE_UNAVAILABLE`; la cancelación nunca se guarda como fallo. Una fila FAILED siempre lleva motivo (sin lista
+    `ENGINE_UNAVAILABLE`; una sesión que no se abre (cualquier fallo de `open()`, p. ej. `too many scan contexts` o
+    una lista que no se puede leer en ese momento) no dice nada de ninguna app ⇒ `ENGINE_UNAVAILABLE` (salvo
+    `NO_HASH_LIST`), que se reintenta en la pasada siguiente; un fallo dentro de un análisis sigue como estaba. La
+    cancelación nunca se guarda como fallo. Una fila FAILED siempre lleva motivo (sin lista
     ⇒ `NO_HASH_LIST`, sin archivos ⇒ `PACKAGE_UNREADABLE`, si no `ENGINE_ERROR`), y el motivo sale solo de una
     excepción o del primer archivo con `issue`, nunca de los avisos de la fase de rastreadores.
   - **Más de 64 rutas**: llamadas de hasta 64 en orden, uniendo archivos (concatenados), rastreadores y avisos (sin

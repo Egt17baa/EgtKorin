@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.apps
 
+import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppScannerSkipTest : AppScannerFixture() {
@@ -43,6 +45,53 @@ class AppScannerSkipTest : AppScannerFixture() {
 
             assertEquals(ScanStatus.COMPLETE, results.rows.getValue("a").status)
             assertEquals(AppVerdict.LOW, results.rows.getValue("a").verdict)
+        }
+
+    @Test
+    fun a_session_that_cannot_open_is_tried_again_on_the_next_run() =
+        runTest {
+            // Whatever `open()` throws says nothing about the apps (R2 M3): the next run, unforced, scans them.
+            val openErrors =
+                listOf(
+                    KorinException("too many scan contexts"),
+                    KorinException("cannot read list /data/lists/hashes"),
+                    IOException("malformed trackers.json"),
+                    ScanEngineException(ScanFailure.ENGINE_ERROR, "an engine that calls its own open failure lasting"),
+                    IllegalStateException("anything else"),
+                )
+            val s = scanner(this)
+            openErrors.forEachIndexed { i, error ->
+                val name = "app$i"
+                apps.install(appFacts(name))
+                engine.openError = error
+                val told = alerts.size
+                s.scanPackages(listOf(name))
+                val failed = results.rows.getValue(name)
+                assertEquals("$error", ScanStatus.FAILED to AppVerdict.UNSCANNED, failed.status to failed.verdict)
+                assertEquals("$error", ScanFailure.ENGINE_UNAVAILABLE, failed.failure)
+                assertEquals(listOf(AppVerdict.UNSCANNED), alerts.drop(told).map { it.current.verdict })
+
+                engine.openError = null
+                // «Analizar ahora» and FULL run an unforced reconcile; a package event an unforced scanPackages.
+                if (i % 2 == 0) s.reconcile() else s.scanPackages(listOf(name))
+                val scanned = results.rows.getValue(name)
+                assertEquals("$error", ScanStatus.COMPLETE to AppVerdict.LOW, scanned.status to scanned.verdict)
+            }
+        }
+
+    @Test
+    fun a_failure_inside_a_scan_still_waits_a_day() =
+        runTest {
+            apps.install(appFacts("a"))
+            engine.scanError = KorinException("unknown scan handle")
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(ScanFailure.ENGINE_ERROR, results.rows.getValue("a").failure)
+
+            engine.scanError = null
+            s.reconcile()
+            assertEquals(1, engine.scans.size)
+            assertEquals(ScanFailure.ENGINE_ERROR, results.rows.getValue("a").failure)
         }
 
     @Test
