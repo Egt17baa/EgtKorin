@@ -154,7 +154,7 @@ jobs:
             --plain android/app/build/generated/jniLibs --heap android/app/build/generated/jniLibsHeapStats
           tree="$(cd core && cargo "+$RUST_VERSION" tree --locked -p korin-jni --target aarch64-linux-android \
             -e normal,build,features)"
-          if grep -E 'feature "(test-tuning|heap-stats|jvm-test)"' <<<"$tree"; then
+          if grep -E 'feature "(test-tuning|heap-stats|jvm-test|test-hooks)"' <<<"$tree"; then
             echo "::error::a test-only cargo feature is enabled for the engine of the release build"
             exit 1
           fi

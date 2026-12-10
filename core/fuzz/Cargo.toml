@@ -121,6 +121,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "analysis_result"
+path = "fuzz_targets/analysis_result.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "forwarder_ops"
 path = "fuzz_targets/forwarder_ops.rs"
 test = false

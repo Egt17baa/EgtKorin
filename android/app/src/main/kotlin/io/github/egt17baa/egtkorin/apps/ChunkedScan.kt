@@ -9,7 +9,8 @@ import kotlinx.coroutines.ensureActive
 private const val MAX_PATHS_PER_CALL = 64
 
 /**
- * More than 64 paths: calls of at most 64, in order; files concatenated, trackers and their issues united. Each
+ * The hash step ([ScanSession.hash], with [budgetMs] each) of one app's [paths]. More than 64 paths: calls of at most
+ * 64, in order; files concatenated, trackers and their issues united. Each
  * call is caught on its own: when one throws (or the session cannot open) the scan stops there, and the files of
  * the earlier calls are kept with the error, so a known hash already found still decides (KNOWN_MALWARE, PARTIAL).
  * The kept files are a prefix of the paths, in order. Null scan: not even the first call returned. Cancellation is
@@ -19,16 +20,16 @@ private const val MAX_PATHS_PER_CALL = 64
 internal suspend fun scanInChunks(
     session: () -> ScanSession,
     paths: List<String>,
-    full: Boolean,
+    budgetMs: Long,
 ): Pair<NativeScan?, Throwable?> {
     val parts = mutableListOf<NativeScan>()
     var error: Throwable? = null
     for (chunk in paths.chunked(MAX_PATHS_PER_CALL)) {
-        // «Pausar» waits for at most one call (about 90 s plus one DEX), not for every call of a large
+        // «Pausar» waits for at most one call (its budget, at most 90 s), not for every call of a large
         // app (up to 4 calls, about 4 × 90 s).
         if (parts.isNotEmpty()) currentCoroutineContext().ensureActive()
         try {
-            parts += session().scan(chunk, full)
+            parts += session().hash(chunk, budgetMs)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

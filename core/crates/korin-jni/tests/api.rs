@@ -5,6 +5,10 @@ use korin_core::manifest::{ListKind, SourceInfo, generate_keypair, sign_manifest
 use std::os::fd::OwnedFd;
 
 use korin_core::dns::{BlockMode, Category};
+use korin_core::scan::reply::{
+    ANALYZER_VERSION, AppReply, MAX_REPLY_BYTES, PROTOCOL_VERSION, Reply, ReplyError, ReplyKind,
+    parse_reply,
+};
 use korin_core::tunnel::{EnabledCategories, FilterConfig};
 use korin_jni::api::{
     ListInfo, MAX_ALLOW_ENTRIES, MAX_CONFIG_BYTES, MAX_LIST_BYTES, MAX_MANIFEST_BYTES,
@@ -14,9 +18,12 @@ use korin_jni::api::{
     passthrough_start, validate_list_file, verify_manifest, version,
 };
 use korin_jni::api::{
-    MAX_MATCH_HASHES, MAX_PATH_BYTES, MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS, MAX_TRACKERS_JSON_BYTES,
-    check_list_path, match_hashes, scan_app, scan_close, scan_open,
+    MAX_APP_FDS, MAX_BUDGET_MS, MAX_DEX_BUDGET_BYTES, MAX_MATCH_HASHES, MAX_PATH_BYTES,
+    MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS, MAX_TRACKERS_JSON_BYTES, analyze_app_fds, analyzer_version,
+    check_list_path, check_raw_fds, check_reply_len, hash_app, match_hashes, parse_analysis,
+    scan_close, scan_open,
 };
+use std::os::fd::{AsFd, BorrowedFd};
 
 #[path = "support/filter.rs"]
 mod support;
@@ -770,6 +777,10 @@ fn scan_open_rejects_bad_license() {
     assert_eq!(MAX_TRACKERS_JSON_BYTES, 1024 * 1024);
 }
 
+/// The budget of the app tests: the whole of the defaults.
+const BUDGET_MS: i64 = 90_000;
+const DEX_BUDGET: i64 = 512 << 20;
+
 #[test]
 fn scan_open_without_hashes_reports_hashes_false() {
     let _g = scan_lock();
@@ -777,17 +788,17 @@ fn scan_open_without_hashes_reports_hashes_false() {
     let id = scan_open(&apk::trackers_json(), None).expect("open");
     assert!(id > 0);
     let v: serde_json::Value =
-        serde_json::from_str(&scan_app(id, &[&path], true).expect("scan")).expect("json");
+        serde_json::from_str(&hash_app(id, &[&path], BUDGET_MS).expect("hash")).expect("json");
     assert_eq!(v["hashes"], false);
     assert_eq!(v["files"][0]["known"], false);
-    assert_eq!(v["trackers"], serde_json::json!(["fake"]));
     scan_close(id).expect("close");
 }
 
+/// `nativeHashApp` hashes only: its JSON has no tracker field at all.
 #[test]
-fn scan_app_json_shape() {
+fn hash_app_json_has_no_tracker_fields() {
     let _g = scan_lock();
-    let (dir, path, bytes) = tracker_apk("scan-shape");
+    let (dir, path, bytes) = tracker_apk("hash-shape");
     let split = dir.write(
         "split.apk",
         &apk::stored_zip(&[("res/raw/x", b"fabricated")]),
@@ -795,80 +806,90 @@ fn scan_app_json_shape() {
     let missing = dir.0.join("gone.apk").to_str().expect("utf-8").to_owned();
     let hashes = dir.write("h.khs", &khs(&[&bytes]));
     let id = scan_open(&apk::trackers_json(), Some(&hashes)).expect("open");
-    let json = scan_app(id, &[&path, &split, &missing], true).expect("scan");
+    let json = hash_app(id, &[&path, &split, &missing], BUDGET_MS).expect("hash");
     let split_bytes = std::fs::read(&split).expect("split");
     assert_eq!(
         json,
         format!(
-            r#"{{"hashes":true,"files":[{{"sha256":"{}","size":{},"known":true,"issue":null}},{{"sha256":"{}","size":{},"known":false,"issue":null}},{{"sha256":null,"size":0,"known":false,"issue":"unreadable"}}],"trackers":["fake"],"tracker_issues":["unreadable"]}}"#,
+            r#"{{"hashes":true,"files":[{{"sha256":"{}","size":{},"known":true,"issue":null}},{{"sha256":"{}","size":{},"known":false,"issue":null}},{{"sha256":null,"size":0,"known":false,"issue":"unreadable"}}]}}"#,
             hex::encode(sha_of(&bytes)),
             bytes.len(),
             hex::encode(sha_of(&split_bytes)),
             split_bytes.len(),
         )
     );
+    assert!(!json.contains("tracker"), "{json}");
     scan_close(id).expect("close");
 }
 
 #[test]
-fn scan_app_hash_only_skips_trackers() {
+fn hash_app_rejects_budget_out_of_range() {
     let _g = scan_lock();
-    let (_dir, path, bytes) = tracker_apk("scan-hashonly");
+    let (_dir, path, _) = tracker_apk("hash-budget");
     let id = scan_open(&apk::trackers_json(), None).expect("open");
-    let v: serde_json::Value =
-        serde_json::from_str(&scan_app(id, &[&path], false).expect("scan")).expect("json");
-    assert_eq!(v["files"][0]["sha256"], hex::encode(sha_of(&bytes)));
-    assert_eq!(v["trackers"], serde_json::json!([]));
-    assert_eq!(v["tracker_issues"], serde_json::json!([]));
+    assert_eq!(MAX_BUDGET_MS, 600_000);
+    for bad in [0, -1, MAX_BUDGET_MS + 1, i64::MIN, i64::MAX] {
+        assert_eq!(
+            hash_app(id, &[&path], bad).unwrap_err(),
+            "budget out of range",
+            "{bad}"
+        );
+    }
+    for good in [1, MAX_BUDGET_MS] {
+        assert!(hash_app(id, &[&path], good).is_ok(), "{good}");
+    }
+    // The budget is checked before the handle.
+    assert_eq!(hash_app(0, &[&path], 0).unwrap_err(), "budget out of range");
     scan_close(id).expect("close");
 }
 
 #[test]
-fn scan_app_rejects_65_paths() {
+fn hash_app_rejects_65_paths() {
     let _g = scan_lock();
-    let (_dir, path, _) = tracker_apk("scan-65");
+    let (_dir, path, _) = tracker_apk("hash-65");
     let id = scan_open(&apk::trackers_json(), None).expect("open");
     assert_eq!(MAX_SCAN_PATHS, 64);
     let many = vec![path.as_str(); MAX_SCAN_PATHS + 1];
     assert_eq!(
-        scan_app(id, &many, false).unwrap_err(),
+        hash_app(id, &many, BUDGET_MS).unwrap_err(),
         "need 1 to 64 paths"
     );
     let none: [&str; 0] = [];
     assert_eq!(
-        scan_app(id, &none, false).unwrap_err(),
+        hash_app(id, &none, BUDGET_MS).unwrap_err(),
         "need 1 to 64 paths"
     );
     let v: serde_json::Value =
-        serde_json::from_str(&scan_app(id, &many[..64], false).expect("64 paths")).expect("json");
+        serde_json::from_str(&hash_app(id, &many[..64], BUDGET_MS).expect("64 paths"))
+            .expect("json");
     assert_eq!(v["files"].as_array().expect("files").len(), 64);
-    // The count is checked before the handle.
-    assert_eq!(scan_app(0, &many, false).unwrap_err(), "need 1 to 64 paths");
+    // The count is checked before the budget and the handle.
+    assert_eq!(hash_app(0, &many, 0).unwrap_err(), "need 1 to 64 paths");
     scan_close(id).expect("close");
 }
 
 #[test]
-fn scan_app_rejects_relative_path() {
+fn hash_app_rejects_relative_path() {
     let _g = scan_lock();
-    let (_dir, path, _) = tracker_apk("scan-rel");
+    let (_dir, path, _) = tracker_apk("hash-rel");
     let id = scan_open(&apk::trackers_json(), None).expect("open");
     for bad in ["base.apk", "", "./base.apk"] {
         assert_eq!(
-            scan_app(id, &[path.as_str(), bad], true).unwrap_err(),
+            hash_app(id, &[path.as_str(), bad], BUDGET_MS).unwrap_err(),
             "path must be absolute",
             "{bad:?}"
         );
     }
     let long = format!("/{}", "a".repeat(MAX_PATH_BYTES));
     assert_eq!(
-        scan_app(id, &[path.as_str(), &long], true).unwrap_err(),
+        hash_app(id, &[path.as_str(), &long], BUDGET_MS).unwrap_err(),
         "path too long"
     );
     let longest = format!("/{}", "a".repeat(MAX_PATH_BYTES - 1));
-    assert!(scan_app(id, &[longest.as_str()], true).is_ok());
-    // Paths are checked before the handle.
+    assert!(hash_app(id, &[longest.as_str()], BUDGET_MS).is_ok());
+    // Paths are checked before the budget and the handle.
     assert_eq!(
-        scan_app(0, &["rel"], true).unwrap_err(),
+        hash_app(0, &["rel"], 0).unwrap_err(),
         "path must be absolute"
     );
     scan_close(id).expect("close");
@@ -878,9 +899,14 @@ fn scan_app_rejects_relative_path() {
 fn scan_app_unknown_handle_throws() {
     let _g = scan_lock();
     let (_dir, path, _) = tracker_apk("scan-unknown");
+    let file = std::fs::File::open(&path).expect("open");
     for id in [0, -1, i64::MIN, i64::MAX] {
         assert_eq!(
-            scan_app(id, &[&path], true).unwrap_err(),
+            hash_app(id, &[&path], BUDGET_MS).unwrap_err(),
+            "unknown scan handle"
+        );
+        assert_eq!(
+            analyze_app_fds(id, &[file.as_fd()], BUDGET_MS, DEX_BUDGET).unwrap_err(),
             "unknown scan handle"
         );
         assert_eq!(
@@ -893,12 +919,410 @@ fn scan_app_unknown_handle_throws() {
     let id = scan_open(&apk::trackers_json(), None).expect("open");
     scan_close(id).expect("close");
     assert_eq!(
-        scan_app(id, &[&path], true).unwrap_err(),
+        hash_app(id, &[&path], BUDGET_MS).unwrap_err(),
+        "unknown scan handle"
+    );
+    assert_eq!(
+        analyze_app_fds(id, &[file.as_fd()], BUDGET_MS, DEX_BUDGET).unwrap_err(),
         "unknown scan handle"
     );
     assert_eq!(
         match_hashes(id, &[[0u8; 32]]).unwrap_err(),
         "unknown scan handle"
+    );
+}
+
+#[test]
+fn analyze_app_fds_rejects_65_fds() {
+    let _g = scan_lock();
+    let (_dir, path, _) = tracker_apk("fds-65");
+    let file = std::fs::File::open(&path).expect("open");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    assert_eq!(MAX_APP_FDS, 64);
+    let many: Vec<BorrowedFd<'_>> = vec![file.as_fd(); MAX_APP_FDS + 1];
+    assert_eq!(
+        analyze_app_fds(id, &many, BUDGET_MS, DEX_BUDGET).unwrap_err(),
+        "need 1 to 64 fds"
+    );
+    assert_eq!(
+        analyze_app_fds(id, &[], BUDGET_MS, DEX_BUDGET).unwrap_err(),
+        "need 1 to 64 fds"
+    );
+    assert_eq!(check_raw_fds(&[3; 65]).unwrap_err(), "need 1 to 64 fds");
+    assert_eq!(check_raw_fds(&[]).unwrap_err(), "need 1 to 64 fds");
+    // 64 copies of one descriptor: 64 readers, each reading the APK from its start.
+    let reply = analyze_app_fds(id, &many[..64], BUDGET_MS, DEX_BUDGET).expect("64 fds");
+    let Ok(Reply::App(r)) = parse_reply(&reply, ReplyKind::App) else {
+        panic!("{}", String::from_utf8_lossy(&reply));
+    };
+    assert_eq!(r.trackers, vec!["fake"]);
+    assert!(r.issues.is_empty(), "{r:?}");
+    // The count is checked before the budgets and the handle.
+    assert_eq!(
+        analyze_app_fds(0, &many, 0, -1).unwrap_err(),
+        "need 1 to 64 fds"
+    );
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn analyze_app_fds_rejects_negative_fd() {
+    for bad in [&[-1][..], &[3, -1], &[i32::MIN], &[0, 1, 2, -7]] {
+        assert_eq!(check_raw_fds(bad).unwrap_err(), "invalid fd", "{bad:?}");
+    }
+    // Zero is a descriptor like any other.
+    assert_eq!(check_raw_fds(&[0, 1, 2, i32::MAX]), Ok(()));
+    // The count first.
+    assert_eq!(check_raw_fds(&[-1; 65]).unwrap_err(), "need 1 to 64 fds");
+}
+
+#[test]
+fn analyze_app_fds_rejects_budgets_out_of_range() {
+    let _g = scan_lock();
+    let (_dir, path, _) = tracker_apk("fds-budget");
+    let file = std::fs::File::open(&path).expect("open");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let fds = [file.as_fd()];
+    for bad in [0, -1, MAX_BUDGET_MS + 1, i64::MIN, i64::MAX] {
+        assert_eq!(
+            analyze_app_fds(id, &fds, bad, DEX_BUDGET).unwrap_err(),
+            "budget out of range"
+        );
+    }
+    assert_eq!(MAX_DEX_BUDGET_BYTES, 512 << 20);
+    for bad in [-1, MAX_DEX_BUDGET_BYTES + 1, i64::MIN, i64::MAX] {
+        assert_eq!(
+            analyze_app_fds(id, &fds, BUDGET_MS, bad).unwrap_err(),
+            "dex budget out of range"
+        );
+    }
+    // A DEX budget of 0 is valid: nothing is left to read.
+    let reply = analyze_app_fds(id, &fds, 1, 0).expect("zero dex budget");
+    let Ok(Reply::App(r)) = parse_reply(&reply, ReplyKind::App) else {
+        panic!("{}", String::from_utf8_lossy(&reply));
+    };
+    assert!(r.trackers.is_empty());
+    assert_eq!(r.issues, vec!["dex_too_large"]);
+    assert_eq!(r.dex_bytes, 1, "the probe byte");
+    // Budgets are checked before the handle.
+    assert_eq!(
+        analyze_app_fds(0, &fds, BUDGET_MS, -1).unwrap_err(),
+        "dex budget out of range"
+    );
+    scan_close(id).expect("close");
+}
+
+/// The tracker step's reply over descriptors validates, says what was
+/// found, and `parse_analysis` gives it back unchanged (it is canonical).
+#[test]
+fn analyze_app_fds_reply_parses() {
+    let _g = scan_lock();
+    let (dir, path, _) = tracker_apk("fds-reply");
+    let dex_len = dex::build_dex(&[apk::FAKE_TYPE, "Lcom/example/Main;"]).len() as u64;
+    let split = dir.write(
+        "split.apk",
+        &apk::stored_zip(&[("res/raw/x", b"fabricated")]),
+    );
+    let (base, split) = (
+        std::fs::File::open(&path).expect("base"),
+        std::fs::File::open(&split).expect("split"),
+    );
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let reply = analyze_app_fds(id, &[base.as_fd(), split.as_fd()], BUDGET_MS, DEX_BUDGET)
+        .expect("analyze");
+    let text = String::from_utf8(reply.clone()).expect("utf-8");
+    assert_eq!(
+        text,
+        format!(
+            r#"{{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":[],"dex_bytes":{dex_len}}}"#
+        )
+    );
+    assert_eq!(
+        parse_reply(&reply, ReplyKind::App),
+        Ok(Reply::App(AppReply {
+            trackers: vec!["fake".into()],
+            issues: vec![],
+            dex_bytes: dex_len,
+        }))
+    );
+    assert_eq!(parse_analysis(&reply, "app"), Ok(text));
+    // A descriptor that is not a regular file (a pipe) is unreadable; the others are still analysed.
+    let (pipe, _writer) = std::io::pipe().expect("pipe");
+    let reply =
+        analyze_app_fds(id, &[pipe.as_fd(), base.as_fd()], BUDGET_MS, DEX_BUDGET).expect("analyze");
+    let Ok(Reply::App(r)) = parse_reply(&reply, ReplyKind::App) else {
+        panic!("{}", String::from_utf8_lossy(&reply));
+    };
+    assert_eq!(r.trackers, vec!["fake"]);
+    assert_eq!(r.issues, vec!["unreadable"]);
+    scan_close(id).expect("close");
+}
+
+/// [S3] Without the `test-hooks` feature, an APK with the crash hook's entry
+/// is analysed like any other. Compiled out under `--all-features`; it runs
+/// in the plain `cargo test` of the local gate and of CI (core.yml).
+#[cfg(not(feature = "test-hooks"))]
+#[test]
+fn test_hooks_absent_without_feature() {
+    let _g = scan_lock();
+    let dir = TempDir::new("fds-hooks");
+    let dex = dex::build_dex(&[apk::FAKE_TYPE]);
+    for hook in ["egtkorin-test-hook-crash", "egtkorin-test-hook-hang"] {
+        let path = dir.write(
+            &format!("{hook}.apk"),
+            &apk::stored_zip(&[(hook, b"fabricated"), ("classes.dex", &dex)]),
+        );
+        let file = std::fs::File::open(&path).expect("open");
+        let id = scan_open(&apk::trackers_json(), None).expect("open");
+        let reply = analyze_app_fds(id, &[file.as_fd()], BUDGET_MS, DEX_BUDGET).expect("analyze");
+        scan_close(id).expect("close");
+        let Ok(Reply::App(r)) = parse_reply(&reply, ReplyKind::App) else {
+            panic!("{}", String::from_utf8_lossy(&reply));
+        };
+        assert_eq!(r.trackers, vec!["fake"], "{hook}");
+        assert!(r.issues.is_empty(), "{hook}: {r:?}");
+    }
+}
+
+#[test]
+fn analyzer_version_getter_equals_const() {
+    assert_eq!(i64::from(analyzer_version()), i64::from(ANALYZER_VERSION));
+    assert_eq!(PROTOCOL_VERSION, 1);
+    assert_eq!(ANALYZER_VERSION, 1);
+}
+
+// ---------------------------------------------------------------------------
+// The analyzer's reply (`parse_reply`, `nativeParseAnalysis`)
+// ---------------------------------------------------------------------------
+
+/// A valid app reply with `fields` replaced or added (JSON fragments).
+fn app_reply(fields: &[(&str, &str)]) -> Vec<u8> {
+    let mut all: Vec<(String, String)> = [
+        ("v", "1"),
+        ("kind", r#""app""#),
+        ("analyzer", "1"),
+        ("trackers", r#"["fake","other-2"]"#),
+        ("issues", r#"["not_zip"]"#),
+        ("dex_bytes", "10"),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect();
+    for (k, v) in fields {
+        match all.iter_mut().find(|(name, _)| name == k) {
+            Some(slot) => slot.1 = (*v).to_owned(),
+            None => all.push(((*k).to_owned(), (*v).to_owned())),
+        }
+    }
+    let body: Vec<String> = all.iter().map(|(k, v)| format!(r#""{k}":{v}"#)).collect();
+    format!("{{{}}}", body.join(",")).into_bytes()
+}
+
+fn parse_err(bytes: &[u8]) -> String {
+    parse_reply(bytes, ReplyKind::App)
+        .expect_err("refused")
+        .to_string()
+}
+
+#[test]
+fn parse_accepts_a_valid_reply() {
+    let r = parse_reply(&app_reply(&[]), ReplyKind::App).expect("valid");
+    assert_eq!(
+        r,
+        Reply::App(AppReply {
+            trackers: vec!["fake".into(), "other-2".into()],
+            issues: vec!["not_zip".into()],
+            dex_bytes: 10,
+        })
+    );
+    // Canonical: whitespace and field order are not kept.
+    let spaced = br#" { "dex_bytes" : 10 , "issues":["not_zip"], "trackers":["fake","other-2"],
+        "analyzer":1, "kind":"app", "v":1 } "#;
+    assert_eq!(
+        parse_analysis(spaced, "app"),
+        Ok(String::from_utf8(app_reply(&[])).expect("utf-8"))
+    );
+    assert_eq!(r.to_json().into_bytes(), app_reply(&[]));
+}
+
+#[test]
+fn parse_rejects_unknown_field() {
+    let e = parse_err(&app_reply(&[("verdict", r#""clean""#)]));
+    assert!(
+        e.starts_with("invalid reply JSON: unknown field `verdict`"),
+        "{e}"
+    );
+    // A missing field, a repeated one, a wrong type.
+    let e = parse_err(br#"{"v":1,"kind":"app","analyzer":1,"trackers":[],"issues":[]}"#);
+    assert!(e.contains("missing field `dex_bytes`"), "{e}");
+    let mut twice = app_reply(&[]);
+    twice.pop();
+    twice.extend_from_slice(br#","v":1}"#);
+    let e = parse_err(&twice);
+    assert!(e.contains("duplicate field `v`"), "{e}");
+    for (k, v) in [
+        ("dex_bytes", "-1"),
+        ("dex_bytes", "1.5"),
+        ("v", r#""1""#),
+        ("trackers", r#""fake""#),
+        ("trackers", "[1]"),
+        ("issues", "null"),
+    ] {
+        let e = parse_err(&app_reply(&[(k, v)]));
+        assert!(e.starts_with("invalid reply JSON: "), "{k}={v}: {e}");
+    }
+    for bad in [&b""[..], b"null", b"[]", b"{", b"\xff", b"{} {}"] {
+        let e = parse_err(bad);
+        assert!(e.starts_with("invalid reply JSON: "), "{bad:?}: {e}");
+    }
+}
+
+#[test]
+fn parse_rejects_wrong_kind() {
+    assert_eq!(
+        parse_reply(&app_reply(&[]), ReplyKind::File),
+        Err(ReplyError::WrongKind)
+    );
+    assert_eq!(
+        parse_err(&app_reply(&[("kind", r#""file""#)])),
+        "wrong reply kind"
+    );
+    let e = parse_err(&app_reply(&[("kind", r#""apk""#)]));
+    assert!(e.starts_with("invalid reply JSON: unknown variant"), "{e}");
+    // File replies arrive with Task 11.
+    assert_eq!(
+        parse_reply(&app_reply(&[("kind", r#""file""#)]), ReplyKind::File),
+        Err(ReplyError::FileUnsupported)
+    );
+    assert_eq!(
+        parse_analysis(&app_reply(&[]), "file").unwrap_err(),
+        "wrong reply kind"
+    );
+    for kind in ["", "App", "apps", &"a".repeat(100)] {
+        assert_eq!(
+            parse_analysis(&app_reply(&[]), kind).unwrap_err(),
+            "unknown reply kind",
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn parse_rejects_wrong_analyzer_version() {
+    for v in ["0", "2", "4294967295"] {
+        assert_eq!(
+            parse_err(&app_reply(&[("analyzer", v)])),
+            "analyzer version mismatch"
+        );
+        assert_eq!(
+            parse_err(&app_reply(&[("v", v)])),
+            "unsupported protocol version"
+        );
+    }
+}
+
+/// Over 256 KiB is refused from the length alone (`check_reply_len` is what
+/// the JNI layer applies to the array length before copying anything).
+#[test]
+fn parse_rejects_over_256k_before_copy() {
+    assert_eq!(MAX_REPLY_BYTES, 256 * 1024);
+    assert_eq!(check_reply_len(MAX_REPLY_BYTES), Ok(()));
+    assert_eq!(
+        check_reply_len(MAX_REPLY_BYTES + 1),
+        Err("reply too large".into())
+    );
+    assert_eq!(check_reply_len(usize::MAX), Err("reply too large".into()));
+    assert_eq!(
+        korin_core::scan::reply::check_reply_len(MAX_REPLY_BYTES + 1),
+        Err(ReplyError::TooLarge)
+    );
+    // A valid reply padded with spaces: at the cap it validates, one byte more it does not.
+    let mut padded = app_reply(&[]);
+    padded.resize(MAX_REPLY_BYTES, b' ');
+    assert!(parse_reply(&padded, ReplyKind::App).is_ok());
+    assert!(parse_analysis(&padded, "app").is_ok());
+    padded.push(b' ');
+    assert_eq!(parse_err(&padded), "reply too large");
+    assert_eq!(
+        parse_analysis(&padded, "app").unwrap_err(),
+        "reply too large"
+    );
+    // Before the kind, too.
+    assert_eq!(parse_analysis(&padded, "?").unwrap_err(), "reply too large");
+}
+
+#[test]
+fn parse_rejects_duplicate_tracker() {
+    assert_eq!(
+        parse_err(&app_reply(&[("trackers", r#"["fake","other","fake"]"#)])),
+        "duplicate tracker"
+    );
+    assert_eq!(
+        parse_err(&app_reply(&[("issues", r#"["ratio","not_zip","ratio"]"#)])),
+        "duplicate issue"
+    );
+}
+
+#[test]
+fn parse_rejects_bad_tracker_ids_and_issue_codes() {
+    let longest = format!(r#"["{}"]"#, "a".repeat(64));
+    assert!(parse_reply(&app_reply(&[("trackers", &longest)]), ReplyKind::App).is_ok());
+    let too_long = format!(r#"["{}"]"#, "a".repeat(65));
+    for ids in [
+        r#"[""]"#,
+        r#"["Fake"]"#,
+        r#"["fa ke"]"#,
+        r#"["fake_sdk"]"#,
+        r#"["fake\u0000"]"#,
+        r#"["fakë"]"#,
+        too_long.as_str(),
+    ] {
+        assert_eq!(
+            parse_err(&app_reply(&[("trackers", ids)])),
+            "invalid tracker id",
+            "{ids}"
+        );
+    }
+    for codes in [
+        r#"["pending"]"#,
+        r#"["NOT_ZIP"]"#,
+        r#"[""]"#,
+        r#"["probe_net_open"]"#,
+    ] {
+        assert_eq!(
+            parse_err(&app_reply(&[("issues", codes)])),
+            "unknown issue code",
+            "{codes}"
+        );
+    }
+    // Every code of `ScanIssue` is accepted, all at once.
+    let all = r#"["unreadable","too_large","not_zip","zip_limit","ambiguous","dex_invalid","dex_too_large","ratio","time_limit"]"#;
+    assert!(parse_reply(&app_reply(&[("issues", all)]), ReplyKind::App).is_ok());
+}
+
+#[test]
+fn parse_bounds_list_lengths_and_dex_bytes() {
+    let ids = |n: usize| {
+        let v: Vec<String> = (0..n).map(|i| format!(r#""t{i}""#)).collect();
+        format!("[{}]", v.join(","))
+    };
+    assert!(parse_reply(&app_reply(&[("trackers", &ids(256))]), ReplyKind::App).is_ok());
+    let e = parse_err(&app_reply(&[("trackers", &ids(257))]));
+    assert!(e.contains("more than 256 elements"), "{e}");
+    let codes: Vec<&str> = std::iter::repeat_n(r#""ratio""#, 17).collect();
+    let e = parse_err(&app_reply(&[("issues", &format!("[{}]", codes.join(",")))]));
+    assert!(e.contains("more than 16 elements"), "{e}");
+    let most = (512u64 << 20) + 1;
+    assert!(
+        parse_reply(
+            &app_reply(&[("dex_bytes", &most.to_string())]),
+            ReplyKind::App
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        parse_err(&app_reply(&[("dex_bytes", &(most + 1).to_string())])),
+        "dex_bytes out of range"
     );
 }
 

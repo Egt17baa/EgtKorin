@@ -91,17 +91,25 @@ class KorinNativeHostTest {
         val scan = KorinNative.nativeScanOpen(trackers, null)
         assertTrue(scan > 0)
         try {
-            val json = KorinNative.nativeScanApp(scan, arrayOf("/nonexistent/egtkorin/base.apk"), false)
+            val json = KorinNative.nativeHashApp(scan, arrayOf("/nonexistent/egtkorin/base.apk"), HASH_BUDGET_MS)
             assertEquals(
-                """{"hashes":false,"files":[{"sha256":null,"size":0,"known":false,"issue":"unreadable"}],""" +
-                    """"trackers":[],"tracker_issues":[]}""",
+                """{"hashes":false,"files":[{"sha256":null,"size":0,"known":false,"issue":"unreadable"}]}""",
                 json,
             )
             assertEquals(
                 "scan has no hash list",
                 thrown { KorinNative.nativeMatchHashes(scan, arrayOf(ByteArray(32))) },
             )
-            assertEquals("path must be absolute", thrown { KorinNative.nativeScanApp(scan, arrayOf("a.apk"), true) })
+            assertEquals(
+                "path must be absolute",
+                thrown { KorinNative.nativeHashApp(scan, arrayOf("a.apk"), HASH_BUDGET_MS) },
+            )
+            assertEquals(
+                "budget out of range",
+                thrown { KorinNative.nativeHashApp(scan, arrayOf("/a.apk"), 0L) },
+            )
+            assertEquals("need 1 to 64 fds", thrown { KorinNative.nativeAnalyzeAppFds(scan, IntArray(0), 1L, 1L) })
+            assertEquals("invalid fd", thrown { KorinNative.nativeAnalyzeAppFds(scan, intArrayOf(-1), 1L, 1L) })
         } finally {
             KorinNative.nativeScanClose(scan)
         }
@@ -111,6 +119,15 @@ class KorinNativeHostTest {
             "unknown scan handle",
             thrown { KorinNative.nativeMatchHashes(0L, emptyArray()) },
         )
+        assertEquals(1, KorinNative.nativeAnalyzerVersion())
+        val reply = """{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":[],"dex_bytes":7}"""
+        assertEquals(reply, KorinNative.nativeParseAnalysis(reply.toByteArray(), "app"))
+        assertEquals(
+            "unknown reply kind",
+            thrown { KorinNative.nativeParseAnalysis(reply.toByteArray(), "dex") },
+        )
+        val newer = reply.replace("\"analyzer\":1", "\"analyzer\":2").toByteArray()
+        assertEquals("analyzer version mismatch", thrown { KorinNative.nativeParseAnalysis(newer, "app") })
         assertEquals(
             "invalid trackers: unexpected license \"MIT\"",
             thrown { KorinNative.nativeScanOpen(trackers.replace("Apache-2.0", "MIT"), null) },
@@ -131,3 +148,6 @@ class KorinNativeHostTest {
         assertTrue("the engine's SHA-256 failed its known answers", sha256SelfCheck(KorinNative))
     }
 }
+
+/** The budget `AppScanner` gives one app's hash step. */
+private const val HASH_BUDGET_MS = 90_000L

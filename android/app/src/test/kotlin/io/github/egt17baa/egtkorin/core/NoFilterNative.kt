@@ -61,11 +61,25 @@ abstract class NoFilterNative : KorinNativeApi {
         hashesPath: String?,
     ): Long = unused()
 
-    override fun nativeScanApp(
+    override fun nativeHashApp(
         scan: Long,
         paths: Array<String>,
-        fullAnalysis: Boolean,
+        budgetMs: Long,
     ): String = unused()
+
+    override fun nativeAnalyzeAppFds(
+        scan: Long,
+        fds: IntArray,
+        budgetMs: Long,
+        dexBudgetBytes: Long,
+    ): ByteArray = unused()
+
+    override fun nativeParseAnalysis(
+        reply: ByteArray,
+        kind: String,
+    ): String = unused()
+
+    override fun nativeAnalyzerVersion(): Int = unused()
 
     override fun nativeMatchHashes(
         scan: Long,

@@ -75,11 +75,25 @@ internal class FakeFilterNative : KorinNativeApi {
         hashesPath: String?,
     ): Long = error("not used")
 
-    override fun nativeScanApp(
+    override fun nativeHashApp(
         scan: Long,
         paths: Array<String>,
-        fullAnalysis: Boolean,
+        budgetMs: Long,
     ): String = error("not used")
+
+    override fun nativeAnalyzeAppFds(
+        scan: Long,
+        fds: IntArray,
+        budgetMs: Long,
+        dexBudgetBytes: Long,
+    ): ByteArray = error("not used")
+
+    override fun nativeParseAnalysis(
+        reply: ByteArray,
+        kind: String,
+    ): String = error("not used")
+
+    override fun nativeAnalyzerVersion(): Int = error("not used")
 
     override fun nativeMatchHashes(
         scan: Long,

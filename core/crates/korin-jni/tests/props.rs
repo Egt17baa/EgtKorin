@@ -8,11 +8,15 @@ use std::sync::OnceLock;
 
 use korin_core::hashset::sha256_reader;
 use korin_core::manifest::{ListKind, generate_keypair, sign_manifest};
+use korin_core::scan::reply::MAX_REPLY_DEX_BYTES;
+use korin_core::scan::{AppTrackers, Reply, ReplyKind, ScanIssue, encode_app_reply, parse_reply};
 use korin_jni::api::{
     MAX_ALLOW_ENTRIES, MAX_CONFIG_BYTES, MAX_LIST_BYTES, MAX_MANIFEST_BYTES, check_list_file,
     check_list_reader, check_list_size, parse_filter_config, parse_upstream, verify_manifest,
 };
-use korin_jni::api::{MAX_PATH_BYTES, MAX_SCAN_PATHS, scan_app, scan_close, scan_open};
+use korin_jni::api::{
+    MAX_BUDGET_MS, MAX_PATH_BYTES, MAX_SCAN_PATHS, hash_app, parse_analysis, scan_close, scan_open,
+};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -542,12 +546,13 @@ proptest! {
         }
     }
 
-    /// S2: arbitrary `paths` never panic; the first failing rule, in the
-    /// documented order, is the error, and otherwise every path has a result.
+    /// S2: arbitrary `paths` and budgets never panic; the first failing
+    /// rule, in the documented order, is the error, and otherwise every path
+    /// has a result and the JSON has no tracker field.
     #[test]
-    fn s2_scan_paths_never_panic(
+    fn s2_hash_paths_never_panic(
         paths in prop::collection::vec(scan_path(), 0..=MAX_SCAN_PATHS + 2),
-        full in any::<bool>(),
+        budget in prop_oneof![1..=MAX_BUDGET_MS, any::<i64>()],
     ) {
         let expected = if paths.is_empty() || paths.len() > MAX_SCAN_PATHS {
             Some("need 1 to 64 paths")
@@ -560,23 +565,71 @@ proptest! {
                 } else {
                     None
                 }
-            })
+            }).or((!(1..=MAX_BUDGET_MS).contains(&budget)).then_some("budget out of range"))
         };
         let _g = scan_lock();
         let id = scan_open(TRACKERS, None).expect("open");
-        let r = scan_app(id, &paths, full);
+        let r = hash_app(id, &paths, budget);
         scan_close(id).expect("close");
         match (expected, r) {
             (Some(msg), r) => prop_assert_eq!(r, Err(msg.to_owned())),
             (None, Ok(json)) => {
                 let v: Value = serde_json::from_str(&json).expect("json");
                 prop_assert_eq!(v["files"].as_array().map(Vec::len), Some(paths.len()));
-                if !full {
-                    prop_assert_eq!(&v["trackers"], &json!([]));
-                    prop_assert_eq!(&v["tracker_issues"], &json!([]));
-                }
+                let keys: Vec<&String> = v.as_object().expect("object").keys().collect();
+                prop_assert_eq!(keys, vec!["files", "hashes"]);
             }
             (None, Err(e)) => prop_assert!(false, "unexpected error {:?}", e),
+        }
+    }
+
+    /// R1: whatever the tracker step can return, its encoded reply
+    /// validates to the same values, and `nativeParseAnalysis` gives back
+    /// the very bytes the analyzer wrote.
+    #[test]
+    fn encode_then_parse_roundtrips(
+        trackers in prop::collection::btree_set("[a-z0-9-]{1,64}", 0..=256),
+        issues in prop::sample::subsequence(ScanIssue::ALL.to_vec(), 0..=ScanIssue::ALL.len())
+            .prop_shuffle(),
+        dex_bytes in prop_oneof![0..=MAX_REPLY_DEX_BYTES, Just(MAX_REPLY_DEX_BYTES)],
+    ) {
+        let t = AppTrackers {
+            trackers: trackers.into_iter().collect(),
+            issues,
+            dex_bytes_read: dex_bytes,
+        };
+        let bytes = encode_app_reply(&t);
+        let parsed = parse_reply(&bytes, ReplyKind::App);
+        let Ok(Reply::App(r)) = parsed else {
+            return Err(TestCaseError::fail(format!("{parsed:?}")));
+        };
+        prop_assert_eq!(&r.trackers, &t.trackers);
+        let codes: Vec<&str> = t.issues.iter().map(|i| i.code()).collect();
+        prop_assert_eq!(r.issues.iter().map(String::as_str).collect::<Vec<_>>(), codes);
+        prop_assert_eq!(r.dex_bytes, t.dex_bytes_read);
+        prop_assert_eq!(parse_analysis(&bytes, "app"), Ok(String::from_utf8(bytes).expect("utf-8")));
+    }
+
+    /// R2: arbitrary bytes (and mutations of a valid reply) never panic;
+    /// what validates re-encodes to a reply that validates the same.
+    #[test]
+    fn arbitrary_replies_never_panic(
+        bytes in prop_oneof![
+            prop::collection::vec(any::<u8>(), 0..512),
+            (any::<usize>(), any::<u8>()).prop_map(|(at, b)| {
+                let mut v = br#"{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":["ratio"],"dex_bytes":3}"#.to_vec();
+                let i = at % v.len();
+                v[i] = b;
+                v
+            }),
+            any_json().prop_map(|v| v.to_string().into_bytes()),
+        ]
+    ) {
+        for kind in [ReplyKind::App, ReplyKind::File] {
+            if let Ok(r) = parse_reply(&bytes, kind) {
+                let again = parse_reply(r.to_json().as_bytes(), kind);
+                prop_assert_eq!(again, Ok(r));
+            }
         }
     }
 }

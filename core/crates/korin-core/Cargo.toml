@@ -33,6 +33,11 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "even
 # `korin-jni` and `korin-cli` never enable it, so production builds only get port 53 and the 3 s
 # timeout.
 test-tuning = []
+# Debug APK only: the crash and hang hooks of the app tracker step (`scan::app`), which the emulator
+# tests use to kill or stall the isolated analyzer. Enabled only through `korin-jni/test-hooks`, which
+# only the debug build's library turns on; release.yml refuses it for the release engine and core.yml
+# checks that nothing else enables it (`core/fuzz` never does).
+test-hooks = []
 
 [dev-dependencies]
 proptest = "1"

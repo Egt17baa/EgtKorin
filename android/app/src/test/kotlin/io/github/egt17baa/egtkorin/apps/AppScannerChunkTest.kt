@@ -23,18 +23,18 @@ class AppScannerChunkTest : AppScannerFixture() {
         runTest {
             val paths = List(65) { "/data/app/big/split_$it.apk" }
             apps.install(appFacts("big", paths = paths))
-            engine.trackers = listOf("ads")
-            engine.trackerIssues = listOf("dex_limit")
             engine.malware += hashOf(paths.last())
 
             scanner(this).scanPackages(listOf("big"))
 
-            assertEquals(listOf(paths.take(64) to true, paths.drop(64) to true), engine.scans)
+            assertEquals(listOf(paths.take(64), paths.drop(64)), engine.scans)
+            assertEquals(listOf(HASH_BUDGET_MS, HASH_BUDGET_MS), engine.budgets)
             val r = results.rows.getValue("big")
             assertEquals(paths.map { it.substringAfterLast('/') }, r.files.map { it.name })
             assertEquals(AppVerdict.KNOWN_MALWARE, r.verdict)
-            assertEquals(listOf("ads"), r.trackers)
-            assertEquals(listOf("dex_limit"), r.trackerIssues)
+            // [S2] interim: the tracker step is not wired yet, so the trackers stay pending.
+            assertEquals(emptyList<String>(), r.trackers)
+            assertEquals(listOf(TRACKERS_PENDING), r.trackerIssues)
         }
 
     @Test
@@ -66,7 +66,7 @@ class AppScannerChunkTest : AppScannerFixture() {
 
             assertEquals(1, scanner(this).scanPackages(listOf("big")))
 
-            assertEquals(listOf(paths.take(64) to true, paths.subList(64, 128) to true), engine.scans)
+            assertEquals(listOf(paths.take(64), paths.subList(64, 128)), engine.scans)
             val r = results.rows.getValue("big")
             assertEquals(paths.take(64).map { it.substringAfterLast('/') }, r.files.map { it.name })
             assertEquals(ScanStatus.PARTIAL to AppVerdict.KNOWN_MALWARE, r.status to r.verdict)

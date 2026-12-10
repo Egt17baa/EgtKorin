@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use jni::objects::{JByteArray, JObject, JObjectArray, JString, JValue};
+use jni::objects::{JByteArray, JIntArray, JObject, JObjectArray, JString, JValue};
 use jni::{Env, InitArgsBuilder, JNIVersion, JavaVM, jni_sig, jni_str};
 use korin_core::manifest::{generate_keypair, sign_manifest};
 
@@ -254,11 +254,14 @@ enum Arg<'a> {
     Str(Option<&'a str>),
     Int(i32),
     Long(i64),
-    Bool(bool),
     /// A `String[]`; `None` elements are Java `null`.
     Strs(&'a [Option<&'a str>]),
     /// A `byte[][]`.
     Bytes2(&'a [&'a [u8]]),
+    /// A `byte[]`; `None` is Java `null`.
+    Bytes(Option<&'a [u8]>),
+    /// An `int[]`; `None` is Java `null`.
+    Ints(Option<&'a [i32]>),
 }
 
 /// Calls the static `JvmHarness.<name>` with signature `sig` (returning `String`).
@@ -292,19 +295,30 @@ fn harness_call(name: &'static str, sig: &'static str, args: &[Arg<'_>]) -> Opti
                         }
                         objs.push(arr.into());
                     }
-                    Arg::Int(_) | Arg::Long(_) | Arg::Bool(_) => {}
+                    Arg::Bytes(b) => objs.push(match b {
+                        Some(v) => env.byte_array_from_slice(v)?.into(),
+                        None => JObject::null(),
+                    }),
+                    Arg::Ints(items) => objs.push(match items {
+                        Some(v) => {
+                            let arr = JIntArray::new(env, v.len())?;
+                            arr.set_region(env, 0, v)?;
+                            arr.into()
+                        }
+                        None => JObject::null(),
+                    }),
+                    Arg::Int(_) | Arg::Long(_) => {}
                 }
             }
             let mut objs = objs.iter();
             let values: Vec<JValue> = args
                 .iter()
                 .map(|a| match a {
-                    Arg::Str(_) | Arg::Strs(_) | Arg::Bytes2(_) => {
+                    Arg::Str(_) | Arg::Strs(_) | Arg::Bytes2(_) | Arg::Bytes(_) | Arg::Ints(_) => {
                         JValue::Object(objs.next().expect("object arg"))
                     }
                     Arg::Int(i) => JValue::Int(*i),
                     Arg::Long(l) => JValue::Long(*l),
-                    Arg::Bool(b) => JValue::Bool(*b),
                 })
                 .collect();
             let name = jni::strings::JNIString::from(name);
@@ -825,11 +839,34 @@ fn scan_open(trackers: &str, hashes: Option<&str>) -> Option<String> {
     )
 }
 
-fn scan_app(id: i64, paths: &[Option<&str>], full: bool) -> String {
+fn hash_app(id: i64, paths: &[Option<&str>], budget_ms: i64) -> String {
     harness_call(
-        "scanApp",
-        "(J[Ljava/lang/String;Z)Ljava/lang/String;",
-        &[Arg::Long(id), Arg::Strs(paths), Arg::Bool(full)],
+        "hashApp",
+        "(J[Ljava/lang/String;J)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Strs(paths), Arg::Long(budget_ms)],
+    )
+    .expect("jvm")
+}
+
+fn analyze_app_fds(id: i64, fds: Option<&[i32]>, budget_ms: i64, dex_budget: i64) -> String {
+    harness_call(
+        "analyzeAppFds",
+        "(J[IJJ)Ljava/lang/String;",
+        &[
+            Arg::Long(id),
+            Arg::Ints(fds),
+            Arg::Long(budget_ms),
+            Arg::Long(dex_budget),
+        ],
+    )
+    .expect("jvm")
+}
+
+fn parse_analysis(reply: Option<&[u8]>, kind: Option<&str>) -> String {
+    harness_call(
+        "parseAnalysis",
+        "([BLjava/lang/String;)Ljava/lang/String;",
+        &[Arg::Bytes(reply), Arg::Str(kind)],
     )
     .expect("jvm")
 }
@@ -864,7 +901,7 @@ fn ok_id(out: &str) -> i64 {
 }
 
 #[test]
-fn scan_app_over_jni_on_fabricated_apk() {
+fn hash_app_over_jni_on_fabricated_apk() {
     let dir = TempDir::new("jvm-scan");
     let apk_bytes = apk::apk_with_dex(&dex::build_dex(&[apk::FAKE_TYPE]));
     let base = dir.write("base.apk", &apk_bytes);
@@ -876,21 +913,15 @@ fn scan_app_over_jni_on_fabricated_apk() {
     let id = ok_id(&out);
     assert!(id > 0);
 
-    let out = scan_app(id, &[Some(&base)], true);
+    let out = hash_app(id, &[Some(&base)], 90_000);
     let json = out.strip_prefix("OK ").unwrap_or_else(|| panic!("{out}"));
     assert_eq!(
         json,
         format!(
-            r#"{{"hashes":true,"files":[{{"sha256":"{}","size":{},"known":true,"issue":null}}],"trackers":["fake"],"tracker_issues":[]}}"#,
+            r#"{{"hashes":true,"files":[{{"sha256":"{}","size":{},"known":true,"issue":null}}]}}"#,
             hex::encode(sha),
             apk_bytes.len()
         )
-    );
-    // fullAnalysis = false: hashes only.
-    let out = scan_app(id, &[Some(&base)], false);
-    assert!(
-        out.ends_with(r#""trackers":[],"tracker_issues":[]}"#),
-        "{out}"
     );
 
     assert_eq!(match_hashes(id, &[&[0u8; 32], &sha]), "OK [false, true]");
@@ -902,36 +933,42 @@ fn scan_app_over_jni_on_fabricated_apk() {
 
     // Argument errors.
     assert_eq!(
-        scan_app(id, &[], true),
+        hash_app(id, &[], 90_000),
         "KorinException: need 1 to 64 paths"
     );
     let many = vec![Some(base.as_str()); 65];
     assert_eq!(
-        scan_app(id, &many, true),
+        hash_app(id, &many, 90_000),
         "KorinException: need 1 to 64 paths"
     );
     assert_eq!(
-        scan_app(id, &[Some("base.apk")], true),
+        hash_app(id, &[Some("base.apk")], 90_000),
         "KorinException: path must be absolute"
     );
     let long = format!("/{}", "a".repeat(5000));
     assert_eq!(
-        scan_app(id, &[Some(&long)], true),
+        hash_app(id, &[Some(&long)], 90_000),
         "KorinException: path too long"
     );
     assert_eq!(
-        scan_app(id, &[Some(&base), None], true),
+        hash_app(id, &[Some(&base), None], 90_000),
         "KorinException: null argument: paths"
     );
+    for bad in [0, -1, 600_001] {
+        assert_eq!(
+            hash_app(id, &[Some(&base)], bad),
+            "KorinException: budget out of range"
+        );
+    }
     assert_eq!(
-        scan_app(0, &[Some(&base)], true),
+        hash_app(0, &[Some(&base)], 90_000),
         "KorinException: unknown scan handle"
     );
     assert_eq!(
         harness_call(
-            "scanApp",
-            "(J[Ljava/lang/String;Z)Ljava/lang/String;",
-            &[Arg::Long(id), Arg::Str(None), Arg::Bool(true)],
+            "hashApp",
+            "(J[Ljava/lang/String;J)Ljava/lang/String;",
+            &[Arg::Long(id), Arg::Str(None), Arg::Long(90_000)],
         )
         .expect("jvm"),
         "KorinException: null argument: paths"
@@ -940,14 +977,14 @@ fn scan_app_over_jni_on_fabricated_apk() {
     assert_eq!(scan_close(id), "OK");
     assert_eq!(scan_close(id), "OK", "close is idempotent");
     assert_eq!(
-        scan_app(id, &[Some(&base)], true),
+        hash_app(id, &[Some(&base)], 90_000),
         "KorinException: unknown scan handle"
     );
     assert_eq!(scan_close(-3), "KorinException: unknown scan handle");
 
     // Without a hash list.
     let id = ok_id(&scan_open(&apk::trackers_json(), None).expect("jvm"));
-    let out = scan_app(id, &[Some(&base)], true);
+    let out = hash_app(id, &[Some(&base)], 90_000);
     assert!(out.starts_with(r#"OK {"hashes":false,"#), "{out}");
     assert_eq!(
         match_hashes(id, &[&sha]),
@@ -969,10 +1006,137 @@ fn scan_app_over_jni_on_fabricated_apk() {
     );
 }
 
+/// `nativeAnalyzeAppFds` duplicates the descriptors it is given and never
+/// closes them: after the call (a reply, or an error) the caller's
+/// descriptors still read the file from where they were, and the reply
+/// validates over JNI too.
+#[test]
+fn analyze_app_fds_does_not_close_caller_fd() {
+    use std::io::{Read, Seek, SeekFrom};
+    use std::os::fd::AsRawFd;
+    let dir = TempDir::new("jvm-fds");
+    let dex_bytes = dex::build_dex(&[apk::FAKE_TYPE]);
+    let apk_bytes = apk::apk_with_dex(&dex_bytes);
+    let base = dir.write("base.apk", &apk_bytes);
+    let Some(out) = scan_open(&apk::trackers_json(), None) else {
+        return;
+    };
+    let id = ok_id(&out);
+    let mut file = std::fs::File::open(&base).expect("open");
+    file.seek(SeekFrom::Start(5)).expect("seek");
+    let fd = file.as_raw_fd();
+    let out = analyze_app_fds(id, Some(&[fd, fd]), 90_000, 512 << 20);
+    let reply = out.strip_prefix("OK ").unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(
+        reply,
+        format!(
+            r#"{{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":[],"dex_bytes":{}}}"#,
+            2 * dex_bytes.len()
+        )
+    );
+    assert_eq!(
+        parse_analysis(Some(reply.as_bytes()), Some("app")),
+        format!("OK {reply}")
+    );
+    // Errors after the descriptors were read from Java: nothing is closed either.
+    assert_eq!(
+        analyze_app_fds(id, Some(&[fd]), 0, 512 << 20),
+        "KorinException: budget out of range"
+    );
+    assert_eq!(
+        analyze_app_fds(id, Some(&[fd]), 90_000, -1),
+        "KorinException: dex budget out of range"
+    );
+    assert_eq!(
+        analyze_app_fds(id, Some(&[fd, -1]), 90_000, 0),
+        "KorinException: invalid fd"
+    );
+    assert_eq!(
+        analyze_app_fds(id, Some(&[]), 90_000, 0),
+        "KorinException: need 1 to 64 fds"
+    );
+    assert_eq!(
+        analyze_app_fds(id, Some(&[fd; 65]), 90_000, 0),
+        "KorinException: need 1 to 64 fds"
+    );
+    assert_eq!(
+        analyze_app_fds(id, None, 90_000, 0),
+        "KorinException: null argument: fds"
+    );
+    assert_eq!(
+        analyze_app_fds(0, Some(&[fd]), 90_000, 0),
+        "KorinException: unknown scan handle"
+    );
+    // Still open, and its offset was neither used nor moved.
+    assert_eq!(file.stream_position().expect("position"), 5);
+    let mut rest = Vec::new();
+    file.read_to_end(&mut rest).expect("still readable");
+    assert_eq!(rest, apk_bytes[5..]);
+    assert_eq!(scan_close(id), "OK");
+}
+
+#[test]
+fn parse_analysis_over_jni() {
+    let valid = br#"{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":["ratio"],"dex_bytes":7}"#;
+    let Some(out) = harness_call(
+        "parseAnalysis",
+        "([BLjava/lang/String;)Ljava/lang/String;",
+        &[Arg::Bytes(Some(valid)), Arg::Str(Some("app"))],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        out,
+        format!("OK {}", std::str::from_utf8(valid).expect("utf-8"))
+    );
+    assert_eq!(
+        parse_analysis(Some(valid), Some("file")),
+        "KorinException: wrong reply kind"
+    );
+    assert_eq!(
+        parse_analysis(Some(valid), Some("apk")),
+        "KorinException: unknown reply kind"
+    );
+    assert_eq!(
+        parse_analysis(Some(b"{}"), Some("app")),
+        "KorinException: invalid reply JSON: missing field `v` at line 1 column 2"
+    );
+    let big = vec![b' '; 256 * 1024 + 1];
+    assert_eq!(
+        parse_analysis(Some(&big), Some("app")),
+        "KorinException: reply too large"
+    );
+    assert_eq!(
+        parse_analysis(Some(&big), None),
+        "KorinException: reply too large",
+        "the length before the kind"
+    );
+    assert_eq!(
+        parse_analysis(None, Some("app")),
+        "KorinException: null argument: reply"
+    );
+    assert_eq!(
+        parse_analysis(Some(valid), None),
+        "KorinException: null argument: kind"
+    );
+}
+
+/// [N8] The app reads `ANALYZER_VERSION` from the engine: the getter over
+/// JNI returns the constant.
+#[test]
+fn analyzer_version_getter_equals_const() {
+    let Some(out) = harness_call("analyzerVersion", "()Ljava/lang/String;", &[]) else {
+        return;
+    };
+    assert_eq!(out, format!("OK {}", korin_core::scan::ANALYZER_VERSION));
+}
+
 /// Task 17 A1 (Rust I1): over JNI, a central directory over the 32 MiB
-/// default gives `zip_limit` and keeps the file's hash and its match.
+/// default keeps the file's hash and its match, and the tracker step says
+/// `zip_limit`.
 #[test]
 fn large_directory_over_jni_keeps_hash() {
+    use std::os::fd::AsRawFd;
     let dir = TempDir::new("jvm-scan-cd");
     let apk_bytes =
         apk::apk_with_large_directory(&dex::build_dex(&[apk::FAKE_TYPE]), 32 * 1024 * 1024 + 1);
@@ -985,13 +1149,18 @@ fn large_directory_over_jni_keeps_hash() {
         return;
     };
     let id = ok_id(&out);
-    let out = scan_app(id, &[Some(&base)], true);
+    let out = hash_app(id, &[Some(&base)], 90_000);
     assert_eq!(
         out,
         format!(
-            r#"OK {{"hashes":true,"files":[{{"sha256":"{}","size":{size},"known":true,"issue":null}}],"trackers":[],"tracker_issues":["zip_limit"]}}"#,
+            r#"OK {{"hashes":true,"files":[{{"sha256":"{}","size":{size},"known":true,"issue":null}}]}}"#,
             hex::encode(sha)
         )
+    );
+    let file = std::fs::File::open(&base).expect("open");
+    assert_eq!(
+        analyze_app_fds(id, Some(&[file.as_raw_fd()]), 90_000, 512 << 20),
+        r#"OK {"v":1,"kind":"app","analyzer":1,"trackers":[],"issues":["zip_limit"],"dex_bytes":0}"#
     );
     assert_eq!(scan_close(id), "OK");
 }
@@ -1010,7 +1179,7 @@ fn non_string_path_element_throws_korin_exception() {
     let id = ok_id(&out);
     assert_eq!(
         harness_call(
-            "scanAppNonString",
+            "hashAppNonString",
             "(JLjava/lang/String;)Ljava/lang/String;",
             &[Arg::Long(id), Arg::Str(Some(&base))],
         )

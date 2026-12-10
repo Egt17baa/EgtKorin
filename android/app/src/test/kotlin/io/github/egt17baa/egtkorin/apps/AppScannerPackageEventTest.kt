@@ -31,7 +31,7 @@ class AppScannerPackageEventTest : AppScannerFixture() {
             flow.emit(PackageEvent.Changed("stop"))
             collector.join()
 
-            assertEquals(listOf(listOf("/data/app/a/base.apk") to true), engine.scans)
+            assertEquals(listOf(listOf("/data/app/a/base.apk")), engine.scans)
             assertNotNull(results.rows["a"])
             assertNull(results.rows["gone"])
         }
@@ -50,7 +50,7 @@ class AppScannerPackageEventTest : AppScannerFixture() {
             flow.emit(PackageEvent.Changed("stop"))
             collector.join()
 
-            assertEquals(listOf(listOf("/data/app/new/base.apk") to true), engine.scans)
+            assertEquals(listOf(listOf("/data/app/new/base.apk")), engine.scans)
             assertNotNull(results.rows["new"])
             assertEquals(now, cursor.state.value.firstScanPausedMs)
         }

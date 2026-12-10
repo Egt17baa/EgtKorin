@@ -476,7 +476,10 @@ class AppScanner(
             return failed(batch, name, summary, facts, stored, ScanFailure.PACKAGE_UNREADABLE)
         }
         val full = batch.requiresFull(summary.system)
-        val (scan, error) = scanInChunks(batch::session, paths, full)
+        val (hashed, error) = scanInChunks(batch::session, paths, HASH_BUDGET_MS)
+        // Plan 5b Task 2, until Task 6: the tracker step leaves this process for the isolated analyzer, which is not
+        // wired yet. A fully analysed app is stored with its hash verdict and its trackers pending (PARTIAL).
+        val scan = if (full) hashed?.copy(trackers = emptyList(), trackerIssues = listOf(TRACKERS_PENDING)) else hashed
         val thrown = error?.let(::failureOf)
         if (!retried && (error != null || scan?.files.orEmpty().any { it.issue == ISSUE_UNREADABLE })) {
             // Gone or replaced while being read? A failure to read the facts again keeps the first answer.
@@ -648,6 +651,12 @@ class AppScanner(
         const val MAX_DELETE_NAMES = 900
         const val RETRY_FAILED_AFTER_MS = 24L * 60 * 60 * 1000
         const val ISSUE_UNREADABLE = "unreadable"
+
+        /** The hash step's budget of each call (Plan 5b Task 2; Task 6 shares one 90 s budget per app). */
+        const val HASH_BUDGET_MS = 90_000L
+
+        /** The tracker issue of a row whose tracker step has not run yet (Plan 5b Task 2, until Task 6). */
+        const val TRACKERS_PENDING = "pending"
 
         /** Failures that say nothing about the app: retried on every pass. */
         val TRANSIENT_FAILURES = setOf(ScanFailure.ENGINE_UNAVAILABLE, ScanFailure.NO_HASH_LIST)

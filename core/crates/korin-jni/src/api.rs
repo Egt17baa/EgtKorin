@@ -961,11 +961,22 @@ mod registry {
 // App scan contexts
 // ---------------------------------------------------------------------------
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub use scans::analyze_app_fds;
+pub use scans::{check_fd_count, check_raw_fds, hash_app, match_hashes, scan_close, scan_open};
 pub(crate) use scans::{check_hash_count, check_path_count};
-pub use scans::{match_hashes, scan_app, scan_close, scan_open};
 
-/// Most paths (base APK and splits) one `nativeScanApp` call takes.
+/// Most paths (base APK and splits) one `nativeHashApp` call takes.
 pub const MAX_SCAN_PATHS: usize = 64;
+/// Most descriptors (base APK and splits) one `nativeAnalyzeAppFds` call takes.
+pub const MAX_APP_FDS: usize = 64;
+/// Longest budget of one app call, in milliseconds (`budgetMs` is 1 to this).
+pub const MAX_BUDGET_MS: i64 = 600_000;
+/// Largest DEX budget of one tracker call, in bytes (`dexBudgetBytes` is 0 to this): the
+/// 512 MiB of one app.
+pub const MAX_DEX_BUDGET_BYTES: i64 = 512 << 20;
+/// Longest reply kind (`app`, `file`) copied from Java, in bytes.
+pub const MAX_REPLY_KIND_BYTES: usize = 16;
 /// Largest `trackersJson`, in bytes.
 pub const MAX_TRACKERS_JSON_BYTES: usize = 1024 * 1024;
 /// Most hashes one `nativeMatchHashes` call takes.
@@ -984,14 +995,15 @@ mod scans {
     use std::collections::BTreeMap;
     use std::path::Path;
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+    use std::time::Duration;
 
     use korin_core::hashset::HashSet256;
-    use korin_core::scan::{AppLimits, AppScan, TrackerDb, scan_app_files};
+    use korin_core::scan::{AppLimits, FileResult, TrackerDb, hash_app_files};
     use serde::Serialize;
 
     use super::{
-        MAX_DETAIL_CHARS, MAX_MATCH_HASHES, MAX_PATH_BYTES, MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS,
-        MAX_TRACKERS_JSON_BYTES, load_hash_list,
+        MAX_APP_FDS, MAX_BUDGET_MS, MAX_DETAIL_CHARS, MAX_MATCH_HASHES, MAX_PATH_BYTES,
+        MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS, MAX_TRACKERS_JSON_BYTES, load_hash_list,
     };
 
     const UNKNOWN: &str = "unknown scan handle";
@@ -1094,13 +1106,12 @@ mod scans {
         Ok(())
     }
 
-    /// `nativeScanApp` output (`docs/formats.md`, «Análisis de apps»).
+    /// `nativeHashApp` output (`docs/formats.md`, «Análisis de apps»): the
+    /// hash step only, so it has no tracker field.
     #[derive(Serialize)]
-    struct ScanJson {
+    struct HashJson {
         hashes: bool,
         files: Vec<FileJson>,
-        trackers: Vec<String>,
-        tracker_issues: Vec<&'static str>,
     }
 
     #[derive(Serialize)]
@@ -1111,11 +1122,10 @@ mod scans {
         issue: Option<&'static str>,
     }
 
-    fn to_json(has_hashes: bool, scan: AppScan) -> Result<String, String> {
-        let out = ScanJson {
+    fn to_json(has_hashes: bool, files: Vec<FileResult>) -> Result<String, String> {
+        let out = HashJson {
             hashes: has_hashes,
-            files: scan
-                .files
+            files: files
                 .into_iter()
                 .map(|f| FileJson {
                     sha256: f.sha256.map(hex::encode),
@@ -1124,13 +1134,11 @@ mod scans {
                     issue: f.issue.map(|i| i.code()),
                 })
                 .collect(),
-            trackers: scan.trackers,
-            tracker_issues: scan.tracker_issues.into_iter().map(|i| i.code()).collect(),
         };
         serde_json::to_string(&out).map_err(|e| e.to_string())
     }
 
-    /// Checks the path list of [`scan_app`] (shared with the JNI layer,
+    /// Checks the path list of [`hash_app`] (shared with the JNI layer,
     /// which applies the count before reading any element).
     ///
     /// # Errors
@@ -1143,26 +1151,58 @@ mod scans {
         Ok(())
     }
 
-    /// Scans the APK files of one app (base and splits) from their paths
-    /// with [`scan_app_files`] and the default [`AppLimits`], and returns
-    /// the result as compact JSON. `full_analysis == false` computes only the
-    /// hashes (no ZIP is opened and no DEX is read). Blocking: about the 90 s
-    /// of [`AppLimits::max_duration`] plus one DEX. The deadline is checked
-    /// before every 64 KiB of a hash, so a file still being hashed then gets
-    /// `time_limit` and no hash; past it only one ZIP directory and one DEX
-    /// (at most 64 MiB) are still read, and each remaining path is opened.
+    /// Checks the descriptor count of [`analyze_app_fds`] (shared with the
+    /// JNI layer, which applies it before copying the array).
+    ///
+    /// # Errors
+    ///
+    /// `need 1 to 64 fds`.
+    pub fn check_fd_count(n: usize) -> Result<(), String> {
+        if n == 0 || n > MAX_APP_FDS {
+            return Err("need 1 to 64 fds".into());
+        }
+        Ok(())
+    }
+
+    /// The checks of the raw descriptors of `nativeAnalyzeAppFds`, before
+    /// any of them is used: their count, then that none is negative.
+    ///
+    /// # Errors
+    ///
+    /// `need 1 to 64 fds`, then `invalid fd`.
+    pub fn check_raw_fds(fds: &[i32]) -> Result<(), String> {
+        check_fd_count(fds.len())?;
+        if fds.iter().any(|&fd| fd < 0) {
+            return Err("invalid fd".into());
+        }
+        Ok(())
+    }
+
+    /// `budgetMs` of an app call: 1 to [`MAX_BUDGET_MS`] milliseconds.
+    pub(super) fn check_budget_ms(ms: i64) -> Result<Duration, String> {
+        if !(1..=MAX_BUDGET_MS).contains(&ms) {
+            return Err("budget out of range".into());
+        }
+        Ok(Duration::from_millis(ms.unsigned_abs()))
+    }
+
+    /// Step 1 of an app scan (`nativeHashApp`): the hash of each APK file
+    /// of one app (base and splits), read by Rust from its path with
+    /// [`hash_app_files`] and the default [`AppLimits`], matched against the
+    /// context's `hashes` list, as compact JSON. No file is read as a ZIP:
+    /// the tracker step runs in the isolated analyzer
+    /// ([`analyze_app_fds`]). Blocking: at most `budget_ms` (and 90 s),
+    /// checked before every 64 KiB, so a file still being hashed then gets
+    /// `time_limit` and no hash.
     ///
     /// # Errors
     ///
     /// In this order: `need 1 to 64 paths`; for each path, `path too long`
-    /// (over 4096 bytes) or `path must be absolute`; `unknown scan handle`
-    /// (never handed out, or closed). A file that cannot be read is not an
-    /// error: it is reported in the JSON.
-    pub fn scan_app(
-        id: i64,
-        paths: &[impl AsRef<str>],
-        full_analysis: bool,
-    ) -> Result<String, String> {
+    /// (over 4096 bytes) or `path must be absolute`; `budget out of range`
+    /// (not 1 to 600 000); `unknown scan handle` (never handed out, or
+    /// closed). A file that cannot be read is not an error: it is reported
+    /// in the JSON.
+    pub fn hash_app(id: i64, paths: &[impl AsRef<str>], budget_ms: i64) -> Result<String, String> {
         check_path_count(paths.len())?;
         let mut checked: Vec<&Path> = Vec::with_capacity(paths.len());
         for p in paths {
@@ -1176,15 +1216,68 @@ mod scans {
             }
             checked.push(p);
         }
+        let budget = check_budget_ms(budget_ms)?;
         let ctx = context(id)?;
-        let scan = scan_app_files(
-            &checked,
-            ctx.hashes.as_ref(),
-            &ctx.trackers,
-            &AppLimits::default(),
-            full_analysis,
-        );
-        to_json(ctx.hashes.is_some(), scan)
+        let files = hash_app_files(&checked, ctx.hashes.as_ref(), &AppLimits::default(), budget);
+        to_json(ctx.hashes.is_some(), files)
+    }
+
+    /// Step 2 of an app scan (`nativeAnalyzeAppFds`, in the isolated
+    /// analyzer): the trackers in the top-level DEX of the APK files behind
+    /// `fds`, with [`korin_core::scan::app_trackers`], the default
+    /// [`AppLimits`] and what is left of the app's budget (`budget_ms`,
+    /// `dex_budget_bytes`). Returns the reply of
+    /// [`korin_core::scan::encode_app_reply`], which the app validates with
+    /// [`super::parse_analysis`].
+    ///
+    /// Each descriptor is duplicated (`try_clone_to_owned`) and read with
+    /// positional reads ([`PositionalFile`]): the caller's descriptors are
+    /// never closed and their offsets never used or moved. A descriptor that
+    /// cannot be duplicated or is not a regular file is not read and gives
+    /// the issue `unreadable`; the others are still analysed.
+    ///
+    /// # Errors
+    ///
+    /// In this order: `need 1 to 64 fds`, `budget out of range` (not 1 to
+    /// 600 000), `dex budget out of range` (not 0 to 512 MiB), `unknown scan
+    /// handle`.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub fn analyze_app_fds(
+        id: i64,
+        fds: &[std::os::fd::BorrowedFd<'_>],
+        budget_ms: i64,
+        dex_budget_bytes: i64,
+    ) -> Result<Vec<u8>, String> {
+        use korin_core::scan::{
+            AppBudget, PositionalFile, ScanIssue, app_trackers, encode_app_reply,
+        };
+        check_fd_count(fds.len())?;
+        let duration = check_budget_ms(budget_ms)?;
+        if !(0..=super::MAX_DEX_BUDGET_BYTES).contains(&dex_budget_bytes) {
+            return Err("dex budget out of range".into());
+        }
+        let ctx = context(id)?;
+        let mut unreadable = false;
+        let mut files: Vec<PositionalFile> = Vec::with_capacity(fds.len());
+        for fd in fds {
+            match fd
+                .try_clone_to_owned()
+                .map(std::fs::File::from)
+                .and_then(PositionalFile::new)
+            {
+                Ok(f) => files.push(f),
+                Err(_) => unreadable = true,
+            }
+        }
+        let budget = AppBudget {
+            duration,
+            dex_bytes: dex_budget_bytes.unsigned_abs(),
+        };
+        let mut found = app_trackers(&mut files, &ctx.trackers, &AppLimits::default(), &budget);
+        if unreadable && !found.issues.contains(&ScanIssue::Unreadable) {
+            found.issues.insert(0, ScanIssue::Unreadable);
+        }
+        Ok(encode_app_reply(&found))
     }
 
     /// Checks the hash list of [`match_hashes`] by its length.
@@ -1224,4 +1317,43 @@ mod scans {
             .ok_or_else(|| "scan has no hash list".to_owned())?;
         Ok(parsed.iter().map(|h| set.contains(h)).collect())
     }
+}
+
+// ---------------------------------------------------------------------------
+// The analyzer's reply
+// ---------------------------------------------------------------------------
+
+/// `ANALYZER_VERSION` of the engine (`nativeAnalyzerVersion`): the app keeps
+/// no copy of its own [N8].
+#[must_use]
+pub fn analyzer_version() -> i32 {
+    i32::try_from(korin_core::scan::ANALYZER_VERSION).unwrap_or(i32::MAX)
+}
+
+/// Size gate of a reply, applied by the JNI layer to the array length
+/// before anything is copied.
+///
+/// # Errors
+///
+/// `reply too large` over 256 KiB.
+pub fn check_reply_len(len: usize) -> Result<(), String> {
+    korin_core::scan::reply::check_reply_len(len).map_err(|e| e.to_string())
+}
+
+/// Validates a reply of the isolated analyzer (`nativeParseAnalysis`) with
+/// [`korin_core::scan::parse_reply`] and returns it as canonical JSON. `kind`
+/// is `app` or `file`.
+///
+/// # Errors
+///
+/// In this order: `reply too large`; `unknown reply kind`; then the
+/// [`korin_core::scan::ReplyError`] text (`invalid reply JSON: ...`, cut at
+/// 200 characters, `wrong reply kind`, ...).
+pub fn parse_analysis(reply: &[u8], kind: &str) -> Result<String, String> {
+    use korin_core::scan::{ReplyKind, parse_reply};
+    check_reply_len(reply.len())?;
+    let kind = ReplyKind::from_code(kind).ok_or_else(|| "unknown reply kind".to_owned())?;
+    parse_reply(reply, kind)
+        .map(|r| r.to_json())
+        .map_err(|e| e.to_string())
 }

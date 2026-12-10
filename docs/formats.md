@@ -397,12 +397,11 @@ proceso que lo ejecuta muere, el hash sigue ahí. Ningún archivo se carga enter
     significa que se analizaron todos los DEX de todos los archivos;**
   - `dex_bytes_read`: los bytes de DEX descomprimidos que leyó esta llamada (contando el byte de
     sondeo), para que la app los reste de su presupuesto.
-- `korin_core::scan::scan_app_files(paths, hashes, trackers, limits, detect_trackers)` hace los dos
-  pasos sobre los mismos descriptores, con un solo plazo (`max_duration`) y el tope de DEX de
-  `limits`, y devuelve un `AppScan` (`files`, `trackers` y `tracker_issues`; un archivo sin hash no
-  se analiza y su motivo pasa también a `tracker_issues`). Con `detect_trackers == false`, para las
-  apps del sistema sin análisis completo, el paso 2 no existe: `trackers` y `tracker_issues` salen
-  vacíos. Sigue mientras la capa JNI no use los dos pasos (Plan 5b, Tarea 2, que la borra).
+
+En la app, el paso 1 corre en su propio proceso (`nativeHashApp`, desde las rutas) y el paso 2 en el
+proceso aislado del analizador (`nativeAnalyzeAppFds`, desde descriptores que la app abrió de solo
+lectura); su resultado vuelve como una respuesta que la app valida («Respuesta del analizador»). Las
+apps del sistema sin análisis completo solo tienen el paso 1.
 
 **Presupuesto por app, no por llamada** (`AppBudget`; spec del Plan 5b, §5.11). El plazo y el tope de
 DEX son **de la app**: una app de muchos splits puede analizarse en varias llamadas, y entre todas
@@ -528,13 +527,15 @@ llamada Binder), **nunca se usa ni se mueve**. Leer más allá de la longitud fi
 así que lo que se añade después no se ve; un archivo que encoge por debajo de ella da un error
 (`UnexpectedEof`), nunca una lectura corta tomada por su final.
 
-**Un solo `open` por archivo.** `hash_app_files` y `scan_app_files` abren cada ruta una vez. En
-Linux y Android la apertura es no bloqueante (`O_NONBLOCK`, con rustix), así que una FIFO no detiene
-el análisis; el descriptor solo se acepta si `fstat` dice que es un fichero regular, y después se le
-quita `O_NONBLOCK`. `scan_app_files` lee el ZIP con el mismo descriptor que hasheó, a través de un
-`PositionalFile`, así que el hash y los rastreadores describen los mismos bytes: lo que se añade
-después del hash no se lee, y si el archivo encoge, el paso 2 da `unreadable`. En otros sistemas (la
-CLI fuera de Linux) la apertura es la normal, que una FIFO puede bloquear.
+**Un solo `open` por archivo y paso.** `hash_app_files` abre cada ruta una vez. En Linux y Android
+la apertura es no bloqueante (`O_NONBLOCK`, con rustix), así que una FIFO no detiene el análisis; el
+descriptor solo se acepta si `fstat` dice que es un fichero regular, y después se le quita
+`O_NONBLOCK`. En otros sistemas (la CLI fuera de Linux) la apertura es la normal, que una FIFO puede
+bloquear. El paso 2 lee los descriptores que le da la app, también a través de `PositionalFile`:
+dentro de una llamada, lo que se añade después de abrirlos no se lee, y si un archivo encoge, ese
+archivo da `unreadable`. Los dos pasos abren el archivo por separado (la app lo vuelve a abrir para
+el analizador), así que un archivo cambiado entre los dos puede tener rastreadores de otra versión
+que su hash; el veredicto por hash no depende de ellos.
 
 ## Salida de `korin scan`
 
@@ -617,7 +618,10 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | `nativeFilterStatus(handle: Long): Int` | `(J)I` | `0` en marcha, `1` parado, `2` fallido. |
 | `nativeFilterStop(handle: Long)` | `(J)V` | Nada; idempotente. |
 | `nativeScanOpen(trackersJson: String, hashesPath: String?): Long` | `(Ljava/lang/String;Ljava/lang/String;)J` | Identificador del contexto de análisis (> 0). |
-| `nativeScanApp(scan: Long, paths: Array<String>, fullAnalysis: Boolean): String` | `(J[Ljava/lang/String;Z)Ljava/lang/String;` | JSON con el análisis de una app. |
+| `nativeHashApp(scan: Long, paths: Array<String>, budgetMs: Long): String` | `(J[Ljava/lang/String;J)Ljava/lang/String;` | JSON con el hash de los archivos de una app (paso 1). |
+| `nativeAnalyzeAppFds(scan: Long, fds: IntArray, budgetMs: Long, dexBudgetBytes: Long): ByteArray` | `(J[IJJ)[B` | Respuesta del paso de rastreadores (paso 2), en el proceso aislado. |
+| `nativeParseAnalysis(reply: ByteArray, kind: String): String` | `([BLjava/lang/String;)Ljava/lang/String;` | La respuesta del analizador validada, como JSON canónico. |
+| `nativeAnalyzerVersion(): Int` | `()I` | `ANALYZER_VERSION` del motor. |
 | `nativeMatchHashes(scan: Long, hashes: Array<ByteArray>): BooleanArray` | `(J[[B)[Z` | Si cada hash está en la lista `hashes`, en el mismo orden. |
 | `nativeScanClose(scan: Long)` | `(J)V` | Nada; idempotente. |
 | `nativeHeapLiveBytes(): Long` | `()J` | Bytes vivos del montón Rust de la biblioteca (asignador global contador, función de cargo `heap-stats`, solo en la APK debug; sin ella `-1`; en el host `0`). |
@@ -814,31 +818,50 @@ MiB`; `too many scan contexts`; `invalid trackers: <detalle>` (el texto de `Trac
 (`list path too long`, `list path must be absolute`, `cannot read list …`, `list … is larger than
 67108864 bytes`, `invalid list …`).
 
-`nativeScanApp(scan, paths, fullAnalysis)` analiza los archivos de una app (APK base y splits) con
-`scan_app_files` y los `AppLimits` por defecto (ver «Análisis de una app instalada»). El código
-nativo **lee cada archivo desde su ruta**: ningún byte de los APK pasa por Java. `fullAnalysis =
-false` llega como `detect_trackers = false`: solo se calculan los hashes, no se abre ningún ZIP ni
-se lee ningún DEX, y `trackers` y `tracker_issues` salen vacíos. Una llamada acaba a los 90 s del
-plazo más, como mucho, un DEX: el plazo se comprueba antes de cada trozo del hash, así que un
-archivo que aún se está hasheando entonces sale con `time_limit` y **sin hash** (ver «Análisis de
-una app instalada»), y pasado el plazo solo se lee un directorio ZIP y un DEX (como mucho 64 MiB) y
-se abre cada ruta restante. Siempre fuera del hilo principal. Resultado, compacto:
+`nativeHashApp(scan, paths, budgetMs)` es el **paso 1** del análisis de una app (APK base y splits):
+`hash_app_files` con los `AppLimits` por defecto y un plazo de `budgetMs` (de 1 a 600 000 ms; como
+mucho los 90 s de `max_duration`), en el proceso de la app (ver «Análisis de una app instalada»). El
+código nativo **lee cada archivo desde su ruta**: ningún byte de los APK pasa por Java, y **no abre
+ningún ZIP ni lee ningún DEX**: el paso de rastreadores no se puede llamar en el proceso de la app. El
+plazo se comprueba antes de cada trozo del hash, así que un archivo que aún se está hasheando
+entonces sale con `time_limit` y **sin hash**. Siempre fuera del hilo principal. Resultado, compacto
+y sin ningún campo de rastreadores:
 
 ```json
 {"hashes":true,"files":[{"sha256":"<64 hex>","size":1234,"known":false,"issue":null},
- {"sha256":null,"size":0,"known":false,"issue":"unreadable"}],"trackers":["fake"],"tracker_issues":["unreadable"]}
+ {"sha256":null,"size":0,"known":false,"issue":"unreadable"}]}
 ```
 
 - `hashes`: si el contexto tiene lista `hashes` (sin ella, `known` es siempre `false` y la app no
   puede decir «sin malware conocido»).
 - `files`: uno por ruta, en el orden de `paths`; `sha256` en hexadecimal en minúsculas, o `null`
   exactamente cuando hay `issue`; `size`, los bytes hasheados (`0` sin hash).
-- `trackers`, `tracker_issues`: los de `AppScan`, con los códigos estables de `ScanIssue::code`.
 
 Errores, por este orden (un archivo que no se puede leer **no** es un error: sale en `files`):
 `need 1 to 64 paths`; para cada ruta, `path too long` (más de 4096 bytes) o `path must be
-absolute`; `unknown scan handle`. La capa JNI comprueba el número de rutas antes de leer ningún
-elemento y mide cada cadena antes de copiarla.
+absolute`; `budget out of range`; `unknown scan handle`. La capa JNI comprueba el número de rutas
+antes de leer ningún elemento y mide cada cadena antes de copiarla.
+
+`nativeAnalyzeAppFds(scan, fds, budgetMs, dexBudgetBytes)` es el **paso 2**, el de rastreadores, que
+la app solo llama en el proceso aislado `:analyzer` (Plan 5b, Tarea 3): `app_trackers` con los
+`AppLimits` por defecto sobre los archivos de 1 a 64 descriptores, con lo que queda del presupuesto
+de la app: `budgetMs` (de 1 a 600 000 ms; como mucho 90 s) y `dexBudgetBytes` (de 0 a 512 MiB). Los
+descriptores son **prestados**: el código nativo duplica cada uno (`BorrowedFd::borrow_raw` y
+`try_clone_to_owned`) y lee la copia con lecturas posicionales (`PositionalFile`), así que **nunca
+cierra** el descriptor del llamante, ni usa ni mueve su desplazamiento. El llamante los mantiene
+abiertos hasta que la llamada vuelve. Un descriptor que no se puede duplicar o que no es un fichero
+regular no se lee y da `unreadable` en `issues`; los demás se analizan. Devuelve la respuesta del
+analizador (ver «Respuesta del analizador»), que la app valida con `nativeParseAnalysis`. Errores,
+por este orden: `null argument: fds`; `need 1 to 64 fds` (con la longitud del array, antes de
+copiarlo); `invalid fd` (alguno negativo, antes de usar ninguno); `budget out of range`; `dex budget
+out of range`; `unknown scan handle`.
+
+`nativeParseAnalysis(reply, kind)` valida en el proceso de la app una respuesta del analizador del
+tipo `kind` (`app` o `file`) y devuelve el **mismo JSON re-serializado por Rust** (canónico: los
+campos en el orden de la tabla, sin espacios). La longitud del array se comprueba **antes de
+copiarlo** (`reply too large` si pasa de 256 KiB), después `kind` (como mucho 16 bytes; si no es
+`app` ni `file`, `unknown reply kind`) y después el contenido (ver «Respuesta del analizador»).
+`nativeAnalyzerVersion()` devuelve `ANALYZER_VERSION`: la app no guarda copia propia.
 
 `nativeMatchHashes(scan, hashes)` vuelve a comparar hashes guardados (32 bytes cada uno, como
 mucho 200 000) con la lista `hashes` del contexto, sin releer ningún APK, y devuelve un
@@ -847,11 +870,69 @@ bytes` (comprobado con la longitud de cada array antes de copiarlo), `unknown sc
 has no hash list`.
 
 `nativeScanClose(scan)` cierra el contexto. **Identificadores**: como los del filtro, empiezan en 1
-y no se reutilizan; un id nunca repartido da `unknown scan handle` en los cuatro métodos, y uno ya
-cerrado también en `nativeScanApp` y `nativeMatchHashes`, mientras que `nativeScanClose` sobre él no
-hace nada. El registro guarda un `Arc` de cada contexto y cada llamada lo clona bajo el cerrojo y
+y no se reutilizan; un id nunca repartido da `unknown scan handle` en los cinco métodos, y uno ya
+cerrado también en `nativeHashApp`, `nativeAnalyzeAppFds` y `nativeMatchHashes`, mientras que
+`nativeScanClose` sobre él no hace nada. El registro guarda un `Arc` de cada contexto y cada llamada lo clona bajo el cerrojo y
 trabaja **fuera** de él: un análisis largo no bloquea las demás llamadas, y cerrar un contexto
 mientras se analiza solo lo libera cuando ese análisis termina.
+
+### Respuesta del analizador
+
+Lo que el proceso aislado `:analyzer` devuelve a la app (`scan::reply`; spec del Plan 5b, §5.1, «El
+resultado es no fiable»). La app **no se fía** de esos bytes: los valida con `nativeParseAnalysis`
+antes de leer nada, y una respuesta que no valida cuenta como «No se pudo analizar». El analizador
+no da veredicto ni calcula el hash del archivo entero.
+
+Dos versiones, cuya única copia está en Rust:
+
+- `PROTOCOL_VERSION = 1`: la forma de la respuesta y del contrato AIDL del proceso aislado.
+- `ANALYZER_VERSION = 1`: las reglas y los límites del analizador. **Se sube con cada cambio que
+  pueda alterar un resultado**, para que la app vuelva a analizar lo que vio un analizador anterior.
+  La app la lee con `nativeAnalyzerVersion()` [N8].
+
+Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en
+este orden:
+
+```json
+{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
+```
+
+| Campo | Significado |
+|-------|-------------|
+| `v` | `PROTOCOL_VERSION`. |
+| `kind` | `app` (la respuesta de un archivo, `file`, llega con la Tarea 11; hasta entonces se rechaza). |
+| `analyzer` | `ANALYZER_VERSION`. |
+| `trackers` | Los `id` de trackers.json encontrados, ordenados y sin repetir. |
+| `issues` | Los códigos de `ScanIssue` de por qué el paso quedó incompleto (vacía si analizó todos los DEX). |
+| `dex_bytes` | Los bytes de DEX descomprimidos leídos, con el byte de sondeo: la app los resta de su presupuesto. |
+
+`parse_reply(bytes, kind)` (y `nativeParseAnalysis`) exige, por este orden:
+
+1. como mucho **256 KiB** (`MAX_REPLY_BYTES`), mirado con la longitud antes de copiar nada (`reply too
+   large`);
+2. JSON con **exactamente** esos campos: ni uno de más (`deny_unknown_fields`), ni uno de menos, ni
+   repetido, cada uno de su tipo; `trackers` con como mucho 256 elementos y `issues` con como mucho
+   16 (la lista se corta al leer el elemento que pasa del tope). Si no, `invalid reply JSON:
+   <detalle>`, recortado a 200 caracteres;
+3. `v == PROTOCOL_VERSION` (`unsupported protocol version`), `analyzer == ANALYZER_VERSION`
+   (`analyzer version mismatch`) y el `kind` esperado (`wrong reply kind`; una respuesta `file`, por
+   ahora, `file replies are not supported yet`);
+4. cada `id` de `[a-z0-9-]{1,64}` (`invalid tracker id`) y sin repetidos (`duplicate tracker`);
+5. cada código de `issues`, uno de los de `ScanIssue::code` (`unknown issue code`) y sin repetidos
+   (`duplicate issue`);
+6. `dex_bytes` como mucho 512 MiB más el byte de sondeo (`dex_bytes out of range`).
+
+Comprobar que `dex_bytes` no pasa de lo que se pidió y que cada `id` está en las firmas de la app es
+cosa de la app, que sabe qué pidió (Plan 5b, Tarea 6). Validar la respuesta más grande (256 KiB)
+usa menos de 4 MiB de memoria (`tests/alloc_caps.rs`).
+
+**Ganchos de prueba** (función de cargo `test-hooks`; solo la `.so` de la APK de depuración, como
+`heap-stats`; `release.yml` comprueba que el motor de release no la tiene y `core.yml` que nada más
+la activa, tampoco `core/fuzz`). En el paso de rastreadores, una entrada de nivel superior llamada
+`egtkorin-test-hook-crash` **aborta el proceso**, y una llamada `egtkorin-test-hook-hang` se queda
+**dormida para siempre** sin mirar el plazo, como un analizador atascado. Las pruebas en el emulador
+los usan para comprobar la caída y el cuelgue del proceso aislado (Tarea 7). Sin la función, esas
+entradas son entradas como cualquier otra.
 
 ### Errores
 

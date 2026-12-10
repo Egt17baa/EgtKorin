@@ -18,6 +18,9 @@ jvm-test = ["jni/invocation"]
 # Counting global allocator and live/peak heap figures (src/heap.rs) for the instrumented tests: only the
 # debug APK's libkorin_jni.so is built with it (android/app/build.gradle.kts), never release or prueba.
 heap-stats = []
+# The crash and hang hooks of the app tracker step (`korin-core/test-hooks`): only the debug APK's
+# libkorin_jni.so is built with it, like `heap-stats`; never release, prueba, the CLI or `core/fuzz`.
+test-hooks = ["korin-core/test-hooks"]
 
 [dependencies]
 korin-core = { path = "../korin-core" }

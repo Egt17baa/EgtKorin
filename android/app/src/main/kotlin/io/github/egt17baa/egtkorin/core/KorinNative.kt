@@ -70,11 +70,25 @@ object KorinNative : KorinNativeApi {
         hashesPath: String?,
     ): Long
 
-    external override fun nativeScanApp(
+    external override fun nativeHashApp(
         scan: Long,
         paths: Array<String>,
-        fullAnalysis: Boolean,
+        budgetMs: Long,
     ): String
+
+    external override fun nativeAnalyzeAppFds(
+        scan: Long,
+        fds: IntArray,
+        budgetMs: Long,
+        dexBudgetBytes: Long,
+    ): ByteArray
+
+    external override fun nativeParseAnalysis(
+        reply: ByteArray,
+        kind: String,
+    ): String
+
+    external override fun nativeAnalyzerVersion(): Int
 
     external override fun nativeMatchHashes(
         scan: Long,

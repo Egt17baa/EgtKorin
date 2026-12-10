@@ -179,11 +179,13 @@ class AppScanEndToEndTest {
 
         val row = row(TARGET)
         assertEquals(AppVerdict.KNOWN_MALWARE, row.verdict)
-        assertEquals(ScanStatus.COMPLETE, row.status)
+        // [S2] interim (Plan 5b Task 2 to Task 6): the tracker step is not wired, so the trackers are pending.
+        assertEquals(ScanStatus.PARTIAL, row.status)
         assertTrue("a full analysis", row.fullAnalysis)
         assertEquals("the engine's hash of the installed APK", listOf(targetSha256), row.files.map { it.sha256 })
         assertTrue("the file is known", row.files.single().known)
-        assertEquals(listOf(TRACKER_ID), row.trackers)
+        assertEquals(emptyList<String>(), row.trackers)
+        assertEquals(listOf(TRACKERS_PENDING), row.trackerIssues)
         assertKnownMalwareAlert(awaitAlert(TARGET), row)
         passed("fabricated_apk_with_injected_hash_is_known_malware_and_alerts", "KNOWN_MALWARE, alert on $CHANNEL")
     }
@@ -194,13 +196,14 @@ class AppScanEndToEndTest {
         assertEquals("rows written", 1, runBlocking { scanner().scanPackages(listOf(TARGET), force = false) })
 
         val row = row(TARGET)
-        assertEquals(ScanStatus.COMPLETE, row.status)
+        // [S2] interim (Plan 5b Task 2 to Task 6): the tracker step is not wired, so the trackers are pending.
+        assertEquals(ScanStatus.PARTIAL, row.status)
         // No permission, no component: no rule of the risk score holds.
         assertEquals(AppVerdict.LOW, row.verdict)
         assertEquals("the same APK, so the same hash", listOf(targetSha256), row.files.map { it.sha256 })
         assertFalse("not in this list", row.files.single().known)
-        assertEquals(listOf(TRACKER_ID), row.trackers)
-        assertEquals(emptyList<String>(), row.trackerIssues)
+        assertEquals(emptyList<String>(), row.trackers)
+        assertEquals(listOf(TRACKERS_PENDING), row.trackerIssues)
         assertEquals(hashesAt, row.hashesListAtUnix)
         SystemClock.sleep(NO_ALERT_GRACE_MS)
         assertNoAlert("no alert for an app the list does not name", TARGET)
@@ -261,29 +264,32 @@ class AppScanEndToEndTest {
     fun hostile_path_throws_korin_exception_and_process_survives() {
         useHashList(targetSha256)
         engine().open().use { session ->
-            assertKorinError("path must be absolute") { session.scan(listOf("base.apk"), true) }
-            assertKorinError("path must be absolute") { session.scan(listOf("../../data/app/base.apk"), true) }
-            assertKorinError("path too long") { session.scan(listOf("/" + "a".repeat(MAX_PATH_BYTES)), true) }
-            assertKorinError("need 1 to 64 paths") { session.scan(List(MAX_PATHS + 1) { targetPath }, true) }
+            assertKorinError("path must be absolute") { session.hash(listOf("base.apk"), HASH_BUDGET_MS) }
+            val dotted = listOf("../../data/app/base.apk")
+            assertKorinError("path must be absolute") { session.hash(dotted, HASH_BUDGET_MS) }
+            assertKorinError("path too long") { session.hash(listOf("/" + "a".repeat(MAX_PATH_BYTES)), HASH_BUDGET_MS) }
+            assertKorinError("need 1 to 64 paths") { session.hash(List(MAX_PATHS + 1) { targetPath }, HASH_BUDGET_MS) }
             // A file that cannot be read is a result, not an exception.
             val missing = File(context.cacheDir, "e2e-missing.apk").absolutePath
             assertEquals(
                 "unreadable",
                 session
-                    .scan(listOf(missing), true)
+                    .hash(listOf(missing), HASH_BUDGET_MS)
                     .files
                     .single()
                     .issue,
             )
             // The same session still scans the real APK.
-            val scan = session.scan(listOf(targetPath), true)
+            val scan = session.hash(listOf(targetPath), HASH_BUDGET_MS)
             assertEquals(targetSha256, scan.files.single().sha256)
             assertTrue(scan.files.single().known)
         }
         val handle = KorinNative.nativeScanOpen(TRACKERS_JSON, checkNotNull(hashesFile).absolutePath)
         KorinNative.nativeScanClose(handle)
-        assertKorinError("need 1 to 64 paths") { KorinNative.nativeScanApp(handle, emptyArray(), true) }
-        assertKorinError("unknown scan handle") { KorinNative.nativeScanApp(handle, arrayOf(targetPath), true) }
+        assertKorinError("need 1 to 64 paths") { KorinNative.nativeHashApp(handle, emptyArray(), HASH_BUDGET_MS) }
+        assertKorinError("unknown scan handle") {
+            KorinNative.nativeHashApp(handle, arrayOf(targetPath), HASH_BUDGET_MS)
+        }
         val oneHash = arrayOf(ByteArray(SHA256_BYTES))
         assertKorinError("unknown scan handle") { KorinNative.nativeMatchHashes(handle, oneHash) }
         assertEquals("the process and the engine are still alive", "0.1.0", KorinNative.nativeVersion())
@@ -585,7 +591,12 @@ class AppScanEndToEndTest {
 
         /** Instrumentation argument with the lowercase SHA-256 of the installed target APK (CI computes it). */
         const val TARGET_SHA256_ARGUMENT = "e2eTargetSha256"
-        const val TRACKER_ID = "e2e-test"
+
+        /** The budget `AppScanner` gives one app's hash step. */
+        const val HASH_BUDGET_MS = 90_000L
+
+        /** The tracker issue of a fully analysed app until the tracker step is wired ([S2] interim). */
+        const val TRACKERS_PENDING = "pending"
         const val TRACKERS_JSON =
             """{"format":1,"license":"Apache-2.0","trackers":[{"id":"e2e-test","name":"E2E",""" +
                 """"category":"analytics","prefixes":["Lio/github/egt17baa/e2etarget/tracker/"]}]}"""

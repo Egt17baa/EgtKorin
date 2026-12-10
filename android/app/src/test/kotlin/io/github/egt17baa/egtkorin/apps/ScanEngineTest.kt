@@ -31,7 +31,7 @@ class ScanEngineTest {
     }
 
     /**
-     * Records what reaches the engine; [scanResult] is the JSON `nativeScanApp` returns (or throws).
+     * Records what reaches the engine; [scanResult] is the JSON `nativeHashApp` returns (or throws).
      * `nativeCheckListFile` is a real check ([realCheck]); [checkAnswer] turns its verdict into the double's answer.
      */
     private class FakeNative(
@@ -45,7 +45,7 @@ class ScanEngineTest {
         var openError: Throwable? = null
         var closeError: Throwable? = null
         val opened = mutableListOf<Pair<String, String?>>()
-        val scans = mutableListOf<Pair<List<String>, Boolean>>()
+        val scans = mutableListOf<Pair<List<String>, Long>>()
         val matchBatches = mutableListOf<Int>()
         val closed = mutableListOf<Long>()
         var matchResult: (Array<ByteArray>) -> BooleanArray =
@@ -82,13 +82,13 @@ class ScanEngineTest {
             return HANDLE
         }
 
-        override fun nativeScanApp(
+        override fun nativeHashApp(
             scan: Long,
             paths: Array<String>,
-            fullAnalysis: Boolean,
+            budgetMs: Long,
         ): String {
             assertEquals(HANDLE, scan)
-            scans += paths.toList() to fullAnalysis
+            scans += paths.toList() to budgetMs
             return scanResult()
         }
 
@@ -126,16 +126,14 @@ class ScanEngineTest {
     private fun result(
         vararg files: String,
         hashes: String = "true",
-        trackers: String = "[]",
-        issues: String = "[]",
-    ) = """{"hashes":$hashes,"files":[${files.joinToString(",")}],"trackers":$trackers,"tracker_issues":$issues}"""
+    ) = """{"hashes":$hashes,"files":[${files.joinToString(",")}]}"""
 
     private fun failureOfScan(
         native: FakeNative,
         paths: List<String> = listOf("/data/app/x/base.apk"),
     ): ScanFailure {
         try {
-            engine(native).open().use { it.scan(paths, true) }
+            engine(native).open().use { it.hash(paths, BUDGET_MS) }
         } catch (e: Exception) {
             return failureOf(e)
         }
@@ -151,14 +149,14 @@ class ScanEngineTest {
     }
 
     @Test
-    fun `full_analysis_flag_reaches_native - and the paths in order`() {
+    fun `budget_reaches_native - and the paths in order`() {
         val native = FakeNative(scanResult = { result(file(), file()) })
         val paths = listOf("/data/app/x/base.apk", "/data/app/x/split_config.arm64_v8a.apk")
         engine(native).open().use {
-            it.scan(paths, true)
-            it.scan(paths, false)
+            it.hash(paths, BUDGET_MS)
+            it.hash(paths, 1)
         }
-        assertEquals(listOf(paths to true, paths to false), native.scans)
+        assertEquals(listOf(paths to BUDGET_MS, paths to 1L), native.scans)
     }
 
     @Test
@@ -170,18 +168,16 @@ class ScanEngineTest {
                         file(known = "true", size = "4294967296"),
                         file(sha = "null", size = "0", issue = "\"unreadable\""),
                         hashes = "true",
-                        trackers = """["admob","sentry"]""",
-                        issues = """["dex_invalid","new_code"]""",
                     )
                 },
             )
-        val scan = engine(native).open().use { it.scan(listOf("/a/base.apk", "/a/split.apk"), true) }
+        val scan = engine(native).open().use { it.hash(listOf("/a/base.apk", "/a/split.apk"), BUDGET_MS) }
         assertEquals(
             NativeScan(
                 hashesLoaded = true,
                 files = listOf(FileScan(hashA, 4_294_967_296L, true, null), FileScan(null, 0, false, "unreadable")),
-                trackers = listOf("admob", "sentry"),
-                trackerIssues = listOf("dex_invalid", "new_code"),
+                trackers = emptyList(),
+                trackerIssues = emptyList(),
             ),
             scan,
         )
@@ -196,7 +192,9 @@ class ScanEngineTest {
                 "[]",
                 result(file()).replace("}]", ",\"extra\":1}]"),
                 result(file()).dropLast(1) + ",\"extra\":1}",
-                result(file()).replace(",\"tracker_issues\":[]", ""),
+                // The hash step has no tracker field: the old `nativeScanApp` shape is an engine error.
+                result(file()).dropLast(1) + ",\"trackers\":[],\"tracker_issues\":[]}",
+                result(file()).dropLast(1) + ",\"trackers\":[\"admob\"]}",
                 result(file(), hashes = "1"),
                 result(file(), hashes = "null"),
                 result(file(size = "\"10\"")),
@@ -207,9 +205,7 @@ class ScanEngineTest {
                 result(file(sha = "\"${hashA.uppercase()}\"")),
                 result(file(sha = "\"${hashA.dropLast(1)}\"")),
                 result(file(sha = "7")),
-                result(file(), trackers = "[1]"),
-                result(file(), trackers = "\"admob\""),
-                result(file(), issues = "[null]"),
+                result(file()).replace(",\"files\"", ",\"file\""),
                 result(file(sha = "null")), // no hash and no issue
                 result(file(issue = "\"unreadable\"")), // a hash and an issue
                 result(file(sha = "null", issue = "\"unreadable\"", known = "true")),
@@ -240,7 +236,7 @@ class ScanEngineTest {
         val e = assertThrows(ScanEngineException::class.java) { engine(native).open() }
         assertEquals(ScanFailure.ENGINE_UNAVAILABLE, failureOf(e))
         assertTrue(native.opened.isEmpty())
-        val unlinked = FakeNative(scanResult = { throw UnsatisfiedLinkError("nativeScanApp") })
+        val unlinked = FakeNative(scanResult = { throw UnsatisfiedLinkError("nativeHashApp") })
         assertEquals(ScanFailure.ENGINE_UNAVAILABLE, failureOfScan(unlinked))
         assertEquals(ScanFailure.ENGINE_UNAVAILABLE, failureOf(NoClassDefFoundError("KorinNative")))
         assertEquals(listOf(FakeNative.HANDLE), unlinked.closed)
@@ -270,13 +266,13 @@ class ScanEngineTest {
     fun `session_closed_on_exception - use closes the context once, whatever happens`() {
         val native = FakeNative(scanResult = { throw KorinException("boom") })
         assertThrows(KorinException::class.java) {
-            engine(native).open().use { it.scan(listOf("/a/base.apk"), true) }
+            engine(native).open().use { it.hash(listOf("/a/base.apk"), BUDGET_MS) }
         }
         assertEquals(listOf(FakeNative.HANDLE), native.closed)
 
         val parseFail = FakeNative(scanResult = { "{}" })
         assertThrows(ScanEngineException::class.java) {
-            engine(parseFail).open().use { it.scan(listOf("/a/base.apk"), true) }
+            engine(parseFail).open().use { it.hash(listOf("/a/base.apk"), BUDGET_MS) }
         }
         assertEquals(listOf(FakeNative.HANDLE), parseFail.closed)
     }
@@ -288,7 +284,7 @@ class ScanEngineTest {
         session.close()
         session.close()
         assertEquals(listOf(FakeNative.HANDLE), native.closed)
-        val e = assertThrows(ScanEngineException::class.java) { session.scan(listOf("/a/base.apk"), true) }
+        val e = assertThrows(ScanEngineException::class.java) { session.hash(listOf("/a/base.apk"), BUDGET_MS) }
         assertEquals(ScanFailure.ENGINE_ERROR, e.failure)
         assertThrows(ScanEngineException::class.java) { session.match(listOf(ByteArray(32))) }
         assertTrue(native.scans.isEmpty())
@@ -298,7 +294,7 @@ class ScanEngineTest {
     fun `session_closed_on_exception - a failing native close never masks the result`() {
         val native =
             FakeNative(scanResult = { result(file()) }).apply { closeError = KorinException("unknown scan handle") }
-        val scan = engine(native).open().use { it.scan(listOf("/a/base.apk"), false) }
+        val scan = engine(native).open().use { it.hash(listOf("/a/base.apk"), BUDGET_MS) }
         assertEquals(1, scan.files.size)
     }
 
@@ -392,3 +388,6 @@ private fun realCheck(
     size: Long,
     bytes: ByteArray,
 ): Boolean = size == bytes.size.toLong() && sha256Hex == digestHex(bytes)
+
+/** The whole time of one app, the most `nativeHashApp` uses. */
+private const val BUDGET_MS = 90_000L

@@ -31,12 +31,18 @@ public final class KorinNative {
 
     public native long nativeScanOpen(String trackersJson, String hashesPath);
 
-    public native String nativeScanApp(long scan, String[] paths, boolean fullAnalysis);
+    public native String nativeHashApp(long scan, String[] paths, long budgetMs);
 
     // Test-only overloads with a looser array type: same short JNI symbol as the real methods (the
     // JVM tries the short name first), so the native side receives arrays holding a non-String /
     // non-byte[] element, which a String[] / byte[][] cannot hold (M10).
-    public native String nativeScanApp(long scan, Object[] paths, boolean fullAnalysis);
+    public native String nativeHashApp(long scan, Object[] paths, long budgetMs);
+
+    public native byte[] nativeAnalyzeAppFds(long scan, int[] fds, long budgetMs, long dexBudgetBytes);
+
+    public native String nativeParseAnalysis(byte[] reply, String kind);
+
+    public native int nativeAnalyzerVersion();
 
     public native boolean[] nativeMatchHashes(long scan, byte[][] hashes);
 

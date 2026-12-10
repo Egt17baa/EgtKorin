@@ -23,8 +23,9 @@ data class FileScan(
 )
 
 /**
- * The result of `nativeScanApp` (docs/formats.md, «Análisis de apps»): [files] in the order of the paths, [trackers]
- * the tracker ids found, [trackerIssues] why the tracker phase stopped short (empty when it did not).
+ * The result of an app scan (docs/formats.md, «Análisis de apps»): [files] in the order of the paths, [trackers] the
+ * tracker ids found, [trackerIssues] why the tracker phase stopped short (empty when it did not). [ScanSession.hash]
+ * fills only [hashesLoaded] and [files]: the tracker step runs in the isolated analyzer (Plan 5b).
  */
 data class NativeScan(
     val hashesLoaded: Boolean,
@@ -49,19 +50,21 @@ class ScanEngineException(
  */
 interface ScanSession : AutoCloseable {
     /**
-     * Scans one app's APK files (base and splits, 1 to 64 absolute paths). With [fullAnalysis] false only the hashes
-     * are computed. A file that cannot be read is reported in the result, not thrown. Throws [ScanEngineException]
-     * (no paths ⇒ `PACKAGE_UNREADABLE`, malformed result or closed session ⇒ `ENGINE_ERROR`, library not linked ⇒
-     * `ENGINE_UNAVAILABLE`) or [KorinException] (any error of the engine).
+     * Step 1 of an app scan: the hashes of one app's APK files (base and splits, 1 to 64 absolute paths), with
+     * [budgetMs] (1 to 600 000) of what is left of the app's time. No file is read as a ZIP: the result has no
+     * trackers and no tracker issues. A file that cannot be read is reported in the result, not thrown. Throws
+     * [ScanEngineException] (no paths ⇒ `PACKAGE_UNREADABLE`, malformed result or closed session ⇒ `ENGINE_ERROR`,
+     * library not linked ⇒ `ENGINE_UNAVAILABLE`) or [KorinException] (any error of the engine, a budget out of range
+     * included).
      */
-    fun scan(
+    fun hash(
         paths: List<String>,
-        fullAnalysis: Boolean,
+        budgetMs: Long,
     ): NativeScan
 
     /**
      * Whether each of [hashes] (32 raw bytes each) is in the hash list, in the same order, without reading any APK.
-     * Throws like [scan].
+     * Throws like [hash].
      */
     fun match(hashes: List<ByteArray>): BooleanArray
 
@@ -159,13 +162,13 @@ private class NativeScanSession(
         if (closed.get()) throw ScanEngineException(ScanFailure.ENGINE_ERROR, "scan session closed")
     }
 
-    override fun scan(
+    override fun hash(
         paths: List<String>,
-        fullAnalysis: Boolean,
+        budgetMs: Long,
     ): NativeScan {
         ensureOpen()
         if (paths.isEmpty()) throw ScanEngineException(ScanFailure.PACKAGE_UNREADABLE, "no APK paths")
-        val json = linked { native.nativeScanApp(handle, paths.toTypedArray(), fullAnalysis) }
+        val json = linked { native.nativeHashApp(handle, paths.toTypedArray(), budgetMs) }
         return try {
             NativeScanJson.parse(json, paths.size)
         } catch (e: JsonException) {
@@ -205,9 +208,12 @@ private class NativeScanSession(
     }
 }
 
-/** Strict reader of the `nativeScanApp` JSON: exact fields, exact types, and the engine's own invariants. */
+/**
+ * Strict reader of the `nativeHashApp` JSON: exact fields (no tracker field: the hash step has none), exact types, and
+ * the engine's own invariants.
+ */
 private object NativeScanJson {
-    private val SCAN_KEYS = setOf("hashes", "files", "trackers", "tracker_issues")
+    private val SCAN_KEYS = setOf("hashes", "files")
     private val FILE_KEYS = setOf("sha256", "size", "known", "issue")
     private val SHA256_HEX = Regex("[0-9a-f]{64}")
 
@@ -230,8 +236,7 @@ private object NativeScanJson {
         hashes as Boolean
         val files = list(root["files"], "files").map { file(it, hashes) }
         ensure(files.size == pathCount, "${files.size} results for $pathCount paths")
-        val trackers = strings(root["trackers"], "trackers")
-        return NativeScan(hashes, files, trackers, strings(root["tracker_issues"], "tracker_issues"))
+        return NativeScan(hashes, files, emptyList(), emptyList())
     }
 
     private fun file(
@@ -268,13 +273,4 @@ private object NativeScanJson {
         ensure(value is List<*>, what)
         return value as List<*>
     }
-
-    private fun strings(
-        value: Any?,
-        what: String,
-    ): List<String> =
-        list(value, what).map {
-            ensure(it is String, what)
-            it as String
-        }
 }

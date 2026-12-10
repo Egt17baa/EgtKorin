@@ -125,22 +125,58 @@ interface KorinNativeApi {
     ): Long
 
     /**
-     * Scans one app's APK files (base and splits: 1 to 64 absolute [paths], each at most 4096
-     * bytes) from their paths, with the context [scan], and returns the result as JSON (docs/formats.md,
-     * "Análisis de apps"):
-     * `{"hashes":true,"files":[{"sha256":"<64 hex>"|null,"size":n,"known":false,"issue":null|"<code>"}],
-     * "trackers":["id"],"tracker_issues":["<code>"]}`, `files` in the order of [paths]. With
-     * [fullAnalysis] false only the hashes are computed (no DEX is read): `trackers` and
-     * `tracker_issues` are empty. A file that cannot be read is reported in `files`, not thrown.
-     * Blocks for at most about 90 s plus one DEX: the deadline is checked before every 64 KiB of a
-     * hash, so a file still being hashed at 90 s is reported with `time_limit` and no hash. Call it
+     * Step 1 of an app scan, in the app's process: the SHA-256 of each of one app's APK files (base and splits: 1 to
+     * 64 absolute [paths], each at most 4096 bytes), read by the engine from its path, matched against the hash list of
+     * the context [scan]. No file is read as a ZIP: the tracker step ([nativeAnalyzeAppFds]) runs only in the isolated
+     * analyzer. Returns JSON (docs/formats.md, "Análisis de apps"), with no tracker field:
+     * `{"hashes":true,"files":[{"sha256":"<64 hex>"|null,"size":n,"known":false,"issue":null|"<code>"}]}`, `files` in
+     * the order of [paths]. A file that cannot be read is reported in `files`, not thrown. [budgetMs] (1 to 600 000,
+     * else `budget out of range`; at most 90 s are used) is what is left of the app's time: the deadline is checked
+     * before every 64 KiB, so a file still being hashed then is reported with `time_limit` and no hash. Blocks: call it
      * off the main thread.
      */
-    fun nativeScanApp(
+    fun nativeHashApp(
         scan: Long,
         paths: Array<String>,
-        fullAnalysis: Boolean,
+        budgetMs: Long,
     ): String
+
+    /**
+     * Step 2 of an app scan, **only in the isolated `:analyzer` process**: the trackers in the top-level DEX of the APK
+     * files behind [fds] (1 to 64 descriptors, none negative), with the context [scan]'s tracker signatures and what is
+     * left of the app's budget: [budgetMs] (1 to 600 000) and [dexBudgetBytes] (0 to 512 MiB). Returns the analyzer's
+     * reply (docs/formats.md, "Respuesta del analizador"), which the app must validate with [nativeParseAnalysis]
+     * before reading it.
+     *
+     * **The descriptors are borrowed**: the engine duplicates each one and reads the duplicate with positional reads,
+     * so it never closes them and never uses or moves their offsets. The caller owns them (e.g.
+     * `ParcelFileDescriptor.getFd()`), keeps them open until this returns and closes them itself. A descriptor that
+     * is not a regular file is reported as `unreadable` in the reply. Blocks for at most [budgetMs] plus one DEX: call
+     * it off the main thread.
+     */
+    fun nativeAnalyzeAppFds(
+        scan: Long,
+        fds: IntArray,
+        budgetMs: Long,
+        dexBudgetBytes: Long,
+    ): ByteArray
+
+    /**
+     * Validates a reply of the isolated analyzer of the [kind] `app` (or `file`, from Plan 5b Task 11) in the app's
+     * process, and returns it as canonical JSON (docs/formats.md, "Respuesta del analizador"). The analyzer is not
+     * trusted: a reply over 256 KiB (checked before it is copied), of another kind, protocol or analyzer version, with
+     * an unknown field or a value out of its schema throws [KorinException], and the file then counts as not analysed.
+     */
+    fun nativeParseAnalysis(
+        reply: ByteArray,
+        kind: String,
+    ): String
+
+    /**
+     * The engine's `ANALYZER_VERSION`: raised with every change to the analyzer's rules or limits that can alter a
+     * result. The app keeps no copy of its own.
+     */
+    fun nativeAnalyzerVersion(): Int
 
     /**
      * Whether each of [hashes] (32 bytes each, at most 200 000) is in the context's hash list, in

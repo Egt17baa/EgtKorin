@@ -88,7 +88,7 @@ class AppScannerQueueTest : AppScannerFixture() {
 
             assertEquals(
                 listOf("a", "b", "c"),
-                engine.scans.map { (paths, _) -> paths.single().substringAfter("/data/app/").substringBefore('/') },
+                engine.scans.map { paths -> paths.single().substringAfter("/data/app/").substringBefore('/') },
             )
             assertEquals(now, cursor.state.value.lastFullReconcileMs)
         }

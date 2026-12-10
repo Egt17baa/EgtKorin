@@ -105,15 +105,18 @@ internal class FakeEngine(
     var openError: Throwable? = null
     var scanError: Throwable? = null
     var hashesLoaded = true
-    var trackers: List<String> = emptyList()
-    var trackerIssues: List<String> = emptyList()
     val malware = mutableSetOf<String>()
     val issues = mutableMapOf<String, String>()
-    val scans = mutableListOf<Pair<List<String>, Boolean>>()
+
+    /** The paths of each `hash` call, in order. */
+    val scans = mutableListOf<List<String>>()
+
+    /** The budget of each `hash` call, in order. */
+    val budgets = mutableListOf<Long>()
     val matched = mutableListOf<List<String>>()
     var onScan: (List<String>) -> Unit = {}
 
-    /** Errors thrown by one call of `scan` only, by its index (0 = first call). */
+    /** Errors thrown by one call of `hash` only, by its index (0 = first call). */
     val callErrors = mutableMapOf<Int, Throwable>()
 
     override fun open(): ScanSession {
@@ -121,11 +124,13 @@ internal class FakeEngine(
         opens++
         openError?.let { throw it }
         return object : ScanSession {
-            override fun scan(
+            /** The hash step, as the engine's: no trackers and no tracker issues. */
+            override fun hash(
                 paths: List<String>,
-                fullAnalysis: Boolean,
+                budgetMs: Long,
             ): NativeScan {
-                scans += paths to fullAnalysis
+                scans += paths
+                budgets += budgetMs
                 onScan(paths)
                 scanError?.let { throw it }
                 callErrors[scans.size - 1]?.let { throw it }
@@ -139,12 +144,7 @@ internal class FakeEngine(
                             FileScan(h, 1, hashesLoaded && h in malware, null)
                         }
                     }
-                return NativeScan(
-                    hashesLoaded,
-                    files,
-                    if (fullAnalysis) trackers else emptyList(),
-                    if (fullAnalysis) trackerIssues else emptyList(),
-                )
+                return NativeScan(hashesLoaded, files, emptyList(), emptyList())
             }
 
             override fun match(hashes: List<ByteArray>): BooleanArray {
@@ -368,3 +368,12 @@ abstract class AppScannerFixture {
         results.rows[r.packageName] = r
     }
 }
+
+/** The budget of one `hash` call, as `AppScanner` passes it ([S2]: the whole time of one app). */
+internal const val HASH_BUDGET_MS = 90_000L
+
+/** The tracker issue of a fully analysed app until the tracker step is wired ([S2] interim). */
+internal const val TRACKERS_PENDING = "pending"
+
+/** The status of a fully analysed app whose hash step went well: PARTIAL while its trackers are pending ([S2]). */
+internal val SCANNED_FULL = ScanStatus.PARTIAL

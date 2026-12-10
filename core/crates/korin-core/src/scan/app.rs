@@ -18,8 +18,8 @@
 //!
 //! The deadline and the DEX cap of step 2 are the app's ([`AppBudget`]), not
 //! the call's: the caller passes what is left and subtracts what was read.
-//! [`scan_app_files`] runs both steps over the same handles, with one
-//! deadline (kept until the JNI layer moves to the two steps).
+//! The app runs step 1 in its own process (`nativeHashApp`) and step 2 in the
+//! isolated analyzer (`nativeAnalyzeAppFds`), over descriptors it opened.
 //!
 //! All input is hostile: header values only ever tighten limits, and no
 //! input makes this module panic.
@@ -71,9 +71,9 @@ pub struct AppLimits {
     pub max_searched_directory_bytes: u64,
     /// Largest uncompressed/compressed ratio of a DEX entry.
     pub max_ratio: u64,
-    /// Longest deadline of one call: [`scan_app_files`] uses it, and the
-    /// budgets given to [`hash_app_files`] and [`app_trackers`] (what is
-    /// left of the app's) are capped by it.
+    /// Longest deadline of one call: the budgets given to
+    /// [`hash_app_files`] and [`app_trackers`] (what is left of the app's)
+    /// are capped by it.
     pub max_duration: Duration,
 }
 
@@ -122,6 +122,24 @@ pub enum ScanIssue {
 }
 
 impl ScanIssue {
+    /// Every issue, in declaration order.
+    pub const ALL: [ScanIssue; 9] = [
+        ScanIssue::Unreadable,
+        ScanIssue::TooLarge,
+        ScanIssue::NotZip,
+        ScanIssue::ZipLimit,
+        ScanIssue::Ambiguous,
+        ScanIssue::DexInvalid,
+        ScanIssue::DexTooLarge,
+        ScanIssue::Ratio,
+        ScanIssue::TimeLimit,
+    ];
+
+    /// The issue whose [`code`](Self::code) is `code`, if any.
+    pub fn from_code(code: &str) -> Option<ScanIssue> {
+        Self::ALL.into_iter().find(|i| i.code() == code)
+    }
+
     /// Stable code used by the JNI layer and stored by the app.
     pub fn code(self) -> &'static str {
         match self {
@@ -148,18 +166,6 @@ pub struct FileResult {
     /// The hash is in the known-malware set.
     pub known: bool,
     pub issue: Option<ScanIssue>,
-}
-
-/// Result of [`scan_app_files`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AppScan {
-    /// One per path, in the order of `paths`.
-    pub files: Vec<FileResult>,
-    /// Tracker ids found in any DEX of any file, sorted and unique.
-    pub trackers: Vec<String>,
-    /// Why the tracker phase is incomplete, in first-seen order, without
-    /// repeats. Empty means every DEX of every file was analysed.
-    pub tracker_issues: Vec<ScanIssue>,
 }
 
 /// What is left of one app's budget for the tracker step, which the caller
@@ -259,64 +265,6 @@ pub fn app_trackers<R: Read + Seek>(
         dex_bytes,
         &clock,
     )
-}
-
-/// Analyses the APK files of one app: [`hash_app_files`] and, with
-/// `detect_trackers`, [`app_trackers`] over the same handles, with one
-/// deadline (`limits.max_duration`) and the DEX cap of `limits`. With
-/// `detect_trackers == false` no file is opened as a ZIP and no DEX is read,
-/// and `trackers` and `tracker_issues` are empty. A file without a hash is
-/// not analysed for trackers either, and its issue is also a tracker issue.
-pub fn scan_app_files(
-    paths: &[&Path],
-    hashes: Option<&HashSet256>,
-    trackers: &TrackerDb,
-    limits: &AppLimits,
-    detect_trackers: bool,
-) -> AppScan {
-    let clock = Clock::new(limits.max_duration);
-    scan_with_clock(paths, hashes, trackers, limits, detect_trackers, &clock)
-}
-
-fn scan_with_clock(
-    paths: &[&Path],
-    hashes: Option<&HashSet256>,
-    trackers: &TrackerDb,
-    limits: &AppLimits,
-    detect_trackers: bool,
-    clock: &Clock,
-) -> AppScan {
-    // Step 1. The handles stay open (one per path) for step 2.
-    let mut hashed: Vec<Result<(PositionalFile, FileResult), ScanIssue>> = paths
-        .iter()
-        .map(|p| {
-            let mut file = open_positional(p)?;
-            let (sha, size) = hash_positional(&mut file, limits, clock)?;
-            let result = file_result(Ok((sha, size)), hashes);
-            Ok((file, result))
-        })
-        .collect();
-    let files = hashed
-        .iter()
-        .map(|h| match h {
-            Ok((_, result)) => result.clone(),
-            Err(issue) => file_result(Err(*issue), hashes),
-        })
-        .collect();
-    let mut scan = AppScan {
-        files,
-        ..AppScan::default()
-    };
-    if detect_trackers {
-        let readers = hashed
-            .iter_mut()
-            .map(|h| h.as_mut().map(|(file, _)| file).map_err(|issue| *issue));
-        let found =
-            trackers_with_clock(readers, trackers, limits, limits.max_total_dex_bytes, clock);
-        scan.trackers = found.trackers;
-        scan.tracker_issues = found.issues;
-    }
-    scan
 }
 
 fn file_result(
@@ -533,6 +481,8 @@ impl DexPhase<'_> {
                     continue;
                 }
             };
+            #[cfg(feature = "test-hooks")]
+            test_hook(&names.shown);
             if names.differ {
                 // Readers disagree on the name: Android reads the header's.
                 self.report(ScanIssue::Ambiguous);
@@ -607,6 +557,23 @@ impl DexPhase<'_> {
     }
 }
 
+/// Debug APK only (feature `test-hooks`, which only the debug build's
+/// `libkorin_jni.so` enables; release and prueba are checked not to have it):
+/// lets the emulator tests make the isolated analyzer die or hang on a
+/// fabricated APK. A top-level entry named `egtkorin-test-hook-crash` aborts
+/// the process; one named `egtkorin-test-hook-hang` sleeps forever without
+/// looking at the deadline, as a stuck parser would.
+#[cfg(feature = "test-hooks")]
+fn test_hook(name: &str) {
+    match name {
+        "egtkorin-test-hook-crash" => std::process::abort(),
+        "egtkorin-test-hook-hang" => loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        },
+        _ => {}
+    }
+}
+
 /// The integration tests' DEX builder, shared with the unit tests.
 #[cfg(test)]
 #[path = "../../tests/support/dex.rs"]
@@ -643,11 +610,12 @@ mod tests {
         w.finish().unwrap().into_inner()
     }
 
-    /// Fix round 1: a deadline that expires during phase 2, at every check
-    /// it makes (before a file, before an entry). Hashes always survive; the
-    /// phase ends with `time_limit`, keeping what it found before.
+    /// Fix round 1, on the tracker step alone since Plan 5b Task 2: a
+    /// deadline that expires at every check the step makes (before a file,
+    /// before an entry). The step ends with `time_limit`, keeping what it
+    /// found before; the hashes are another call and cannot be lost here.
     #[test]
-    fn deadline_in_tracker_phase_keeps_hashes() {
+    fn deadline_in_tracker_step_keeps_what_it_found() {
         let dir = Tmp(std::env::temp_dir().join(format!("korin-app-unit-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0).unwrap();
         let (a, b) = (dir.0.join("a.apk"), dir.0.join("b.apk"));
@@ -660,39 +628,40 @@ mod tests {
         )
         .unwrap();
         let limits = AppLimits::default();
-        let paths: [&Path; 2] = [&a, &b];
         let run = |checks: Option<u32>| {
             let clock = Clock::new(limits.max_duration);
             clock.checks_left.set(checks);
-            scan_with_clock(&paths, None, &db, &limits, true, &clock)
+            let mut files = [open_positional(&a).unwrap(), open_positional(&b).unwrap()];
+            let r = trackers_with_clock(
+                files.iter_mut().map(Ok),
+                &db,
+                &limits,
+                limits.max_total_dex_bytes,
+                &clock,
+            );
+            (r.trackers, r.issues)
         };
         let full = run(None);
-        assert_eq!(full.trackers, vec!["fake", "other"]);
-        assert!(full.tracker_issues.is_empty());
-        // Phase 1 makes two checks per small file (one per read).
-        let phase1 = 4;
+        assert_eq!(
+            full,
+            (vec!["fake".to_string(), "other".to_string()], vec![])
+        );
         let mut partial_seen = false;
-        for n in phase1..phase1 + 20 {
-            let r = run(Some(n));
-            assert!(r.files.iter().all(|f| f.sha256.is_some()), "checks {n}");
-            if r.tracker_issues.is_empty() {
-                assert_eq!(r, full, "checks {n}");
+        for n in 0..20 {
+            let (trackers, issues) = run(Some(n));
+            if issues.is_empty() {
+                assert_eq!((trackers, issues), full, "checks {n}");
                 continue;
             }
-            assert_eq!(r.tracker_issues, vec![ScanIssue::TimeLimit], "checks {n}");
-            partial_seen |= r.trackers == vec!["fake"];
+            assert_eq!(issues, vec![ScanIssue::TimeLimit], "checks {n}");
+            partial_seen |= trackers == vec!["fake"];
         }
         assert!(
             partial_seen,
             "an expiry between the two files was exercised"
         );
-        // The first check of phase 2 (before the first file) finds nothing.
-        let r = run(Some(phase1));
-        assert!(r.trackers.is_empty());
-        assert_eq!(r.tracker_issues, vec![ScanIssue::TimeLimit]);
-        // One check fewer expires in phase 1 instead.
-        let r = run(Some(phase1 - 1));
-        assert_eq!(r.files[1].issue, Some(ScanIssue::TimeLimit));
+        // The first check (before the first file) finds nothing.
+        assert_eq!(run(Some(0)), (vec![], vec![ScanIssue::TimeLimit]));
     }
 
     /// Final review R4 M4, now over a positional handle: the tracker step

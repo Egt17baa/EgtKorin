@@ -64,19 +64,45 @@ public final class JvmHarness {
         }
     }
 
-    public static String scanApp(long scan, String[] paths, boolean fullAnalysis) {
+    public static String hashApp(long scan, String[] paths, long budgetMs) {
         try {
-            return "OK " + KorinNative.INSTANCE.nativeScanApp(scan, paths, fullAnalysis);
+            return "OK " + KorinNative.INSTANCE.nativeHashApp(scan, paths, budgetMs);
         } catch (Throwable t) {
             return describe(t);
         }
     }
 
     /** `paths` = { path, Integer 7 }: the second element is not a String. */
-    public static String scanAppNonString(long scan, String path) {
+    public static String hashAppNonString(long scan, String path) {
         try {
             Object[] paths = {path, Integer.valueOf(7)};
-            return "OK " + KorinNative.INSTANCE.nativeScanApp(scan, paths, true);
+            return "OK " + KorinNative.INSTANCE.nativeHashApp(scan, paths, 90000L);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    /** The reply bytes as UTF-8 text (the reply is JSON). */
+    public static String analyzeAppFds(long scan, int[] fds, long budgetMs, long dexBudgetBytes) {
+        try {
+            byte[] reply = KorinNative.INSTANCE.nativeAnalyzeAppFds(scan, fds, budgetMs, dexBudgetBytes);
+            return "OK " + new String(reply, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String parseAnalysis(byte[] reply, String kind) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeParseAnalysis(reply, kind);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String analyzerVersion() {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeAnalyzerVersion();
         } catch (Throwable t) {
             return describe(t);
         }

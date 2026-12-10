@@ -43,7 +43,7 @@ class AppScannerSkipTest : AppScannerFixture() {
             engine.openError = null
             assertEquals(1, s.scanPackages(listOf("a")))
 
-            assertEquals(ScanStatus.COMPLETE, results.rows.getValue("a").status)
+            assertEquals(SCANNED_FULL, results.rows.getValue("a").status)
             assertEquals(AppVerdict.LOW, results.rows.getValue("a").verdict)
         }
 
@@ -75,7 +75,7 @@ class AppScannerSkipTest : AppScannerFixture() {
                 // «Analizar ahora» and FULL run an unforced reconcile; a package event an unforced scanPackages.
                 if (i % 2 == 0) s.reconcile() else s.scanPackages(listOf(name))
                 val scanned = results.rows.getValue(name)
-                assertEquals("$error", ScanStatus.COMPLETE to AppVerdict.LOW, scanned.status to scanned.verdict)
+                assertEquals("$error", SCANNED_FULL to AppVerdict.LOW, scanned.status to scanned.verdict)
             }
         }
 
@@ -151,7 +151,7 @@ class AppScannerSkipTest : AppScannerFixture() {
 
             assertEquals(1, scanner(this).scanPackages(listOf("sys")))
 
-            assertEquals(listOf(listOf("/data/app/sys/base.apk") to true), engine.scans)
+            assertEquals(listOf(listOf("/data/app/sys/base.apk")), engine.scans)
             assertTrue(results.rows.getValue("sys").fullAnalysis)
         }
 

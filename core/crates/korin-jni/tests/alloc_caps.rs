@@ -3,7 +3,9 @@
 //! any work that allocates in proportion to it (P4 of the Plan 3 Rust audit).
 //!
 //! It also checks that an app scan hashes a large file with constant memory
-//! (Plan 5a, review point 1: games with multi-GB splits).
+//! (Plan 5a, review point 1: games with multi-GB splits), that the tracker
+//! step over descriptors does the same, and that validating the analyzer's
+//! largest reply stays small (Plan 5b Task 2).
 //!
 //! Its own test binary because the counting `#[global_allocator]` is per
 //! binary; the tests run one at a time ([`measuring`]) so no other test
@@ -18,10 +20,29 @@ mod apk;
 #[path = "../../korin-core/tests/support/dex.rs"]
 mod dex;
 
+use std::os::fd::AsFd;
+
+use korin_core::scan::reply::MAX_REPLY_BYTES;
+use korin_core::scan::{ReplyKind, parse_reply};
 use korin_jni::api::{
-    MAX_LIST_BYTES, MAX_MANIFEST_BYTES, check_list_reader, check_list_size, scan_app, scan_close,
-    scan_open, verify_manifest,
+    MAX_LIST_BYTES, MAX_MANIFEST_BYTES, analyze_app_fds, check_list_reader, check_list_size,
+    hash_app, parse_analysis, scan_close, scan_open, verify_manifest,
 };
+
+/// The whole budget of one app.
+const BUDGET_MS: i64 = 90_000;
+const DEX_BUDGET: i64 = 512 << 20;
+
+/// The tracker step's reply over the files at `paths`, as JSON.
+fn analyze(id: i64, paths: &[&std::path::Path]) -> serde_json::Value {
+    let files: Vec<std::fs::File> = paths
+        .iter()
+        .map(|p| std::fs::File::open(p).expect("open"))
+        .collect();
+    let fds: Vec<_> = files.iter().map(AsFd::as_fd).collect();
+    let reply = analyze_app_fds(id, &fds, BUDGET_MS, DEX_BUDGET).expect("analyze");
+    serde_json::from_slice(&reply).expect("json")
+}
 
 /// Wraps the system allocator, adds up the bytes requested and keeps the
 /// live bytes and their peak. While [`failing_large`] is running, it also
@@ -194,21 +215,79 @@ fn large_file_hashed_with_constant_memory() {
     let trackers = r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"fake","name":"Fake","category":"ads","prefixes":["Lio/github/egt17baa/fake/"]}]}"#;
     let id = scan_open(trackers, None).expect("open");
     let p = path.to_str().expect("utf-8 temp path").to_owned();
-    let (json, peak) = peak_above_start(|| scan_app(id, &[&p], true));
+    let (json, peak) = peak_above_start(|| hash_app(id, &[&p], BUDGET_MS));
     scan_close(id).expect("close");
     let _ = std::fs::remove_dir_all(&dir);
-    let v: serde_json::Value = serde_json::from_str(&json.expect("scan")).expect("json");
+    let v: serde_json::Value = serde_json::from_str(&json.expect("hash")).expect("json");
     assert_eq!(v["files"][0]["size"], LARGE_FILE);
     assert!(v["files"][0]["sha256"].is_string(), "{v}");
-    // Not a ZIP: the tracker phase reads its end only, and says so.
-    assert_eq!(v["tracker_issues"], serde_json::json!(["not_zip"]));
     assert!(peak < CONSTANT_MEMORY, "peak {peak} bytes");
+}
+
+/// The tracker step over a descriptor of the same 300 MiB sparse file: not
+/// a ZIP, so it reads the end only, says so, and stays under 8 MiB.
+#[test]
+fn analyze_app_fds_sparse_300mib_peak_under_8mib() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-fds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("split.apk");
+    std::fs::File::create(&path)
+        .and_then(|f| f.set_len(LARGE_FILE))
+        .expect("sparse file");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (v, peak) = peak_above_start(|| analyze(id, &[&path]));
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(v["issues"], serde_json::json!(["not_zip"]), "{v}");
+    assert_eq!(v["dex_bytes"], 0, "{v}");
+    assert!(peak < CONSTANT_MEMORY, "peak {peak} bytes");
+}
+
+/// Most heap the validation of the largest reply may use at once.
+const PARSE_MEMORY: usize = 4 * 1024 * 1024;
+
+/// Validating a 256 KiB reply (the cap), valid or not, and giving back its
+/// canonical JSON stays under 4 MiB: the lists stop at their caps while
+/// they are read, and no string is longer than the reply.
+#[test]
+fn parse_256k_reply_peak_under_4mib() {
+    let _m = measuring();
+    // Valid: padded with spaces up to the cap.
+    let mut valid =
+        br#"{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":[],"dex_bytes":0}"#
+            .to_vec();
+    valid.resize(MAX_REPLY_BYTES, b' ');
+    // Invalid: one tracker id of almost 256 KiB.
+    let mut long = br#"{"v":1,"kind":"app","analyzer":1,"trackers":[""#.to_vec();
+    long.resize(MAX_REPLY_BYTES - 2, b'a');
+    long.extend_from_slice(b"\"]");
+    // Invalid: as many one-letter ids as fit (the list stops at 257).
+    let mut many = br#"{"v":1,"kind":"app","analyzer":1,"trackers":["a""#.to_vec();
+    while many.len() + 4 < MAX_REPLY_BYTES {
+        many.extend_from_slice(br#","a""#);
+    }
+    many.push(b']');
+    for (name, bytes, ok) in [
+        ("valid", &valid, true),
+        ("long", &long, false),
+        ("many", &many, false),
+    ] {
+        assert!(bytes.len() <= MAX_REPLY_BYTES, "{name}");
+        let (r, peak) = peak_above_start(|| parse_analysis(bytes, "app"));
+        assert_eq!(r.is_ok(), ok, "{name}: {r:?}");
+        assert!(peak < PARSE_MEMORY, "{name}: peak {peak} bytes");
+        let (r, peak) = peak_above_start(|| parse_reply(bytes, ReplyKind::App));
+        assert_eq!(r.is_ok(), ok, "{name}");
+        assert!(peak < PARSE_MEMORY, "{name}: peak {peak} bytes");
+    }
 }
 
 /// Task 17 A1 (Rust I1): a central directory over the 32 MiB default is
 /// refused before the ZIP reader parses it (which would hold all of it in
-/// memory), and the file keeps its hash. Through the same `scan_app` that
-/// `nativeScanApp` calls: the JSON carries the hash and the issue.
+/// memory), and the file keeps its hash. Through the same `hash_app` and
+/// `analyze_app_fds` that `nativeHashApp` and `nativeAnalyzeAppFds` call:
+/// the hash, then the issue.
 #[test]
 fn large_directory_refused_before_parsing() {
     let _m = measuring();
@@ -222,15 +301,17 @@ fn large_directory_refused_before_parsing() {
     drop(bytes);
     let id = scan_open(&apk::trackers_json(), None).expect("open");
     let p = path.to_str().expect("utf-8 temp path").to_owned();
-    let (json, peak) = peak_above_start(|| scan_app(id, &[&p], true));
+    let (json, peak) = peak_above_start(|| hash_app(id, &[&p], BUDGET_MS));
+    let (t, peak2) = peak_above_start(|| analyze(id, &[&path]));
     scan_close(id).expect("close");
     let _ = std::fs::remove_dir_all(&dir);
-    let v: serde_json::Value = serde_json::from_str(&json.expect("scan")).expect("json");
+    let v: serde_json::Value = serde_json::from_str(&json.expect("hash")).expect("json");
     assert_eq!(v["files"][0]["sha256"], sha.as_str(), "{v}");
     assert_eq!(v["files"][0]["issue"], serde_json::Value::Null, "{v}");
-    assert_eq!(v["tracker_issues"], serde_json::json!(["zip_limit"]));
-    assert_eq!(v["trackers"], serde_json::json!([]));
+    assert_eq!(t["issues"], serde_json::json!(["zip_limit"]));
+    assert_eq!(t["trackers"], serde_json::json!([]));
     assert!(peak < CONSTANT_MEMORY, "peak {peak} bytes");
+    assert!(peak2 < CONSTANT_MEMORY, "peak {peak2} bytes");
 }
 
 /// Requests from this size on fail in the tests of Task 17 A2.
@@ -255,21 +336,21 @@ fn unreservable_dex_buffer_is_dex_too_large() {
     std::fs::write(&path, &bytes).expect("write");
     let id = scan_open(&apk::trackers_json(), None).expect("open");
     let p = path.to_str().expect("utf-8 temp path").to_owned();
-    let normal = scan_app(id, &[&p], true).expect("scan");
-    let failing = failing_large(LARGE, 0, || scan_app(id, &[&p], true));
+    let normal = analyze(id, &[&path]);
+    let failing = failing_large(LARGE, 0, || analyze(id, &[&path]));
+    let hashed = hash_app(id, &[&p], BUDGET_MS).expect("hash");
     scan_close(id).expect("close");
     let _ = std::fs::remove_dir_all(&dir);
-    let v: serde_json::Value = serde_json::from_str(&normal).expect("json");
-    assert_eq!(v["trackers"], serde_json::json!(["fake"]), "{v}");
-    assert_eq!(v["tracker_issues"], serde_json::json!([]), "{v}");
-    let v: serde_json::Value = serde_json::from_str(&failing.expect("scan")).expect("json");
+    assert_eq!(normal["trackers"], serde_json::json!(["fake"]), "{normal}");
+    assert_eq!(normal["issues"], serde_json::json!([]), "{normal}");
+    let v: serde_json::Value = serde_json::from_str(&hashed).expect("json");
     assert_eq!(v["files"][0]["sha256"], sha.as_str(), "{v}");
     assert_eq!(
-        v["tracker_issues"],
+        failing["issues"],
         serde_json::json!(["dex_too_large"]),
-        "{v}"
+        "{failing}"
     );
-    assert_eq!(v["trackers"], serde_json::json!([]), "{v}");
+    assert_eq!(failing["trackers"], serde_json::json!([]), "{failing}");
 }
 
 /// Task 17 A2 (Rust M3): a hash list whose parsed copy cannot be reserved

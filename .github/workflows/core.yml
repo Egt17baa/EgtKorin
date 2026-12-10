@@ -89,6 +89,35 @@ jobs:
             echo "the feature must not be a default feature of another crate" >&2; exit 1
           fi
           echo "ok"
+      # [S3] Same rule for the crash and hang hooks of the analyzer (Plan 5b): a cargo feature that only the
+      # debug APK's library may have (built together with the heap counter). The Gradle file names it at most
+      # once, on the line of buildRustLibsHeapStats; no workflow builds with it; in every Cargo.toml (core/fuzz
+      # included) it appears only as its two definitions, korin-core's and korin-jni's forwarding one, so no
+      # crate enables it by default or for a dependency. The pattern is split so that this file does not match
+      # itself.
+      - name: test hooks stay out of release builds
+        run: |
+          set -eu
+          pat='test[-]hooks'
+          lines=$(grep -v '^[[:space:]]*\(//\|\*\|/\*\)' android/app/build.gradle.kts | grep "$pat" || true)
+          if [ -n "$lines" ]; then
+            n=$(printf '%s\n' "$lines" | wc -l)
+            [ "$n" = 1 ] || { echo "the Gradle file names the feature $n times (at most once)" >&2; exit 1; }
+            printf '%s\n' "$lines" | grep -q "registerRustLibs(\"buildRustLibsHeapStats\"" \
+              || { echo "the feature must only feed buildRustLibsHeapStats" >&2; exit 1; }
+          fi
+          if grep -rnE -- "--features?[ =]['\"]?[^ ]*$pat" .github/workflows/*.yml; then
+            echo "a workflow builds with the test hooks feature" >&2; exit 1
+          fi
+          bad=$(grep -rn --include=Cargo.toml --exclude-dir=target "$pat" core \
+            | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' \
+            | grep -vx 'core/crates/korin-core/Cargo.toml:[0-9]*:test-hooks = \[\]' \
+            | grep -vx 'core/crates/korin-jni/Cargo.toml:[0-9]*:test-hooks = \["korin-core/test-hooks"\]' || true)
+          if [ -n "$bad" ]; then
+            printf '%s\n' "$bad" >&2
+            echo "the feature may only be defined (korin-core) and forwarded (korin-jni), never enabled" >&2; exit 1
+          fi
+          echo "ok"
       # Full check (advisories, bans, licenses, sources) on every push and PR.
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
@@ -220,7 +249,7 @@ jobs:
           fi
           FUZZ_SECONDS=$((10#$FUZZ_SECONDS))
           cd core/fuzz
-          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app tunnel_packet forwarder_ops; do
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops; do
             case "$t" in
               # The committed seed (cap_crossing_ops, checked by tunnel_props.rs) as a second corpus
               # directory; libFuzzer writes to the first, which must exist.

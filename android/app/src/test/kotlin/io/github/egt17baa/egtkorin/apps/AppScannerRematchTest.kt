@@ -25,7 +25,7 @@ class AppScannerRematchTest : AppScannerFixture() {
 
             assertEquals(1, s.reconcile())
 
-            assertEquals(listOf(listOf("/data/app/new/base.apk") to true), engine.scans)
+            assertEquals(listOf(listOf("/data/app/new/base.apk")), engine.scans)
             assertEquals(setOf("kept", "new"), results.rows.keys)
             assertEquals(listOf(listOf("gone")), results.deletes)
             assertEquals(now, cursor.state.value.lastFullReconcileMs)
@@ -122,7 +122,7 @@ class AppScannerRematchTest : AppScannerFixture() {
 
             assertEquals(0, scanner(this).rematchHashes())
 
-            assertEquals(listOf(listOf("/data/app/a/base.apk") to true), engine.scans)
+            assertEquals(listOf(listOf("/data/app/a/base.apk")), engine.scans)
             val r = results.rows.getValue("a")
             assertEquals(AppVerdict.HIGH, r.verdict)
             assertFalse(r.files.single().known)

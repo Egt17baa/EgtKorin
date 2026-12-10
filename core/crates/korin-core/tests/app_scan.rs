@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use korin_core::hashset::{HashSet256, Sha256, sha256_reader};
 use korin_core::scan::{
-    AppBudget, AppLimits, AppScan, AppTrackers, PositionalFile, ScanIssue, TrackerDb, app_trackers,
-    hash_app_files, scan_app_files,
+    AppBudget, AppLimits, AppTrackers, FileResult, PositionalFile, ScanIssue, TrackerDb,
+    app_trackers, hash_app_files,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -83,8 +83,44 @@ fn write(d: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     p
 }
 
-fn scan(paths: &[&Path], hashes: Option<&HashSet256>, limits: &AppLimits) -> AppScan {
-    scan_app_files(paths, hashes, &trackers(), limits, true)
+/// What the app learns from the two steps over the same paths.
+#[derive(Debug, PartialEq)]
+struct Scan {
+    files: Vec<FileResult>,
+    trackers: Vec<String>,
+    tracker_issues: Vec<ScanIssue>,
+}
+
+/// Both steps as the app runs them: [`hash_app_files`], then
+/// [`app_trackers`] over the files that were hashed, each with the whole of
+/// `limits.max_duration` and of `limits.max_total_dex_bytes`. A file without
+/// a hash is not analysed, and its issue is also a tracker issue.
+fn scan(paths: &[&Path], hashes: Option<&HashSet256>, limits: &AppLimits) -> Scan {
+    let files = hash_app_files(paths, hashes, limits, limits.max_duration);
+    let mut tracker_issues = Vec::new();
+    let mut readers = Vec::new();
+    for (p, f) in paths.iter().zip(&files) {
+        match f.issue {
+            Some(issue) if !tracker_issues.contains(&issue) => tracker_issues.push(issue),
+            Some(_) => {}
+            None => readers.push(PositionalFile::new(std::fs::File::open(p).unwrap()).unwrap()),
+        }
+    }
+    let budget = AppBudget {
+        duration: limits.max_duration,
+        dex_bytes: limits.max_total_dex_bytes,
+    };
+    let t = app_trackers(&mut readers, &trackers(), limits, &budget);
+    for issue in t.issues {
+        if !tracker_issues.contains(&issue) {
+            tracker_issues.push(issue);
+        }
+    }
+    Scan {
+        files,
+        trackers: t.trackers,
+        tracker_issues,
+    }
 }
 
 fn base_apk() -> Vec<u8> {
@@ -126,7 +162,10 @@ fn issue_codes_are_stable() {
     ];
     for (issue, code) in all {
         assert_eq!(issue.code(), code);
+        assert_eq!(ScanIssue::from_code(code), Some(issue));
     }
+    assert_eq!(ScanIssue::ALL.map(ScanIssue::code), all.map(|(_, c)| c));
+    assert_eq!(ScanIssue::from_code("pending"), None);
 }
 
 #[test]
@@ -219,11 +258,11 @@ fn file_over_max_is_too_large_without_hash() {
         max_file_bytes: 1024,
         ..AppLimits::default()
     };
-    let r = scan_app_files(&[&small, &big], None, &trackers(), &limits, false);
-    assert_eq!(r.files[0].sha256, Some(sha(&[7u8; 1024])));
-    assert_eq!(r.files[0].issue, None);
-    assert_eq!(r.files[1].sha256, None);
-    assert_eq!(r.files[1].issue, Some(ScanIssue::TooLarge));
+    let r = hash_app_files(&[&small, &big], None, &limits, limits.max_duration);
+    assert_eq!(r[0].sha256, Some(sha(&[7u8; 1024])));
+    assert_eq!(r[0].issue, None);
+    assert_eq!(r[1].sha256, None);
+    assert_eq!(r[1].issue, Some(ScanIssue::TooLarge));
 }
 
 #[test]
@@ -296,15 +335,14 @@ fn hash_only_mode_does_not_read_dex() {
         max_dex_bytes: 1024,
         ..AppLimits::default()
     };
-    let r = scan_app_files(&[&p], None, &trackers(), &limits, false);
-    assert_eq!(r.files[0].sha256, Some(sha(&apk)));
-    assert!(r.trackers.is_empty());
-    assert!(r.tracker_issues.is_empty());
-    // Not a ZIP at all: still nothing reported in hash-only mode.
+    let r = hash_app_files(&[&p], None, &limits, limits.max_duration);
+    assert_eq!(r[0].sha256, Some(sha(&apk)));
+    assert_eq!(r[0].issue, None);
+    // Not a ZIP at all: still nothing reported by the hash step.
     let q = write(&d, "plain.bin", b"not a zip");
-    let r = scan_app_files(&[&q], None, &trackers(), &limits, false);
-    assert!(r.files[0].sha256.is_some());
-    assert!(r.tracker_issues.is_empty());
+    let r = hash_app_files(&[&q], None, &limits, limits.max_duration);
+    assert!(r[0].sha256.is_some());
+    assert_eq!(r[0].issue, None);
 }
 
 #[test]
@@ -752,9 +790,9 @@ fn file_growing_past_max_is_too_large() {
         max_file_bytes: 16,
         ..AppLimits::default()
     };
-    let r = scan_app_files(&[p], None, &trackers(), &limits, false);
-    assert_eq!(r.files[0].sha256, None);
-    assert_eq!(r.files[0].issue, Some(ScanIssue::TooLarge));
+    let r = hash_app_files(&[p], None, &limits, limits.max_duration);
+    assert_eq!(r[0].sha256, None);
+    assert_eq!(r[0].issue, Some(ScanIssue::TooLarge));
 }
 
 /// A FIFO is refused without blocking on its open (nobody writes to it).
@@ -785,8 +823,8 @@ fn fifo_is_unreadable_without_blocking() {
 // ---------------------------------------------------------------------------
 // Plan 5b, Task 1: the app scan in two steps. `hash_app_files` (the hash, in
 // the app's process) and `app_trackers` (the trackers, over readers, with a
-// budget that is the app's, not the call's). `scan_app_files` stays as a
-// wrapper over both until Task 2, and is the oracle here [S1].
+// budget that is the app's, not the call's). Task 2 removed the path scan
+// that ran both at once; its oracle test became fixed expected lists [S1].
 // ---------------------------------------------------------------------------
 
 fn budget() -> AppBudget {
@@ -887,10 +925,12 @@ fn duplicate_dex_apk() -> Vec<u8> {
     z
 }
 
-/// [S1] The tracker step over readers finds what the path scan found, with
-/// the same issues, over the same fabricated APKs.
+/// [S1] The tracker step over readers, on fabricated APKs, finds fixed
+/// expected trackers and issues (these sets were the oracle comparison with
+/// the path scan of Plan 5a, removed in Task 2), and the hash step hashes
+/// every file.
 #[test]
-fn trackers_from_readers_equal_previous_path_scan() {
+fn fixed_trackers_on_fabricated_apks() {
     let d = dir();
     let small = AppLimits {
         max_dex_bytes: 4096,
@@ -899,8 +939,15 @@ fn trackers_from_readers_equal_previous_path_scan() {
     let big_dex = build_dex(&[THIRD, &"Lx/".repeat(2000)]);
     let mut invalid = build_dex(&[OTHER]);
     invalid[0] = b'X';
-    let sets: Vec<(Vec<Vec<u8>>, AppLimits)> = vec![
-        (vec![base_apk_with(FAKE)], AppLimits::default()),
+    let none: [&str; 0] = [];
+    type Set = (Vec<Vec<u8>>, AppLimits, Vec<&'static str>, Vec<ScanIssue>);
+    let sets: Vec<Set> = vec![
+        (
+            vec![base_apk_with(FAKE)],
+            AppLimits::default(),
+            vec!["fake"],
+            vec![],
+        ),
         (
             vec![
                 base_apk_with(FAKE),
@@ -915,6 +962,8 @@ fn trackers_from_readers_equal_previous_path_scan() {
                 zip_of(&[("res/a.xml", b"split")]),
             ],
             AppLimits::default(),
+            vec!["fake", "other", "third"],
+            vec![],
         ),
         (
             vec![
@@ -923,42 +972,57 @@ fn trackers_from_readers_equal_previous_path_scan() {
                 base_apk_with(OTHER),
             ],
             AppLimits::default(),
+            vec!["other"],
+            vec![ScanIssue::NotZip, ScanIssue::DexInvalid],
         ),
         (
             vec![zip_of(&[("classes.dex", &big_dex)]), base_apk_with(FAKE)],
             small.clone(),
+            vec!["fake"],
+            vec![ScanIssue::DexTooLarge],
         ),
         (
             vec![zip_of(&[("classes.dex", &vec![0u8; 4 * 1024 * 1024])])],
             AppLimits::default(),
+            none.to_vec(),
+            vec![ScanIssue::Ratio],
         ),
-        (vec![duplicate_dex_apk()], AppLimits::default()),
+        (
+            vec![duplicate_dex_apk()],
+            AppLimits::default(),
+            none.to_vec(),
+            vec![ScanIssue::Ambiguous],
+        ),
         (
             vec![base_apk_with(FAKE), base_apk_with(OTHER)],
             AppLimits {
                 max_total_dex_bytes: build_dex(&[FAKE]).len() as u64 + 10,
                 ..AppLimits::default()
             },
+            vec!["fake"],
+            vec![ScanIssue::DexTooLarge],
         ),
     ];
-    for (n, (apks, limits)) in sets.iter().enumerate() {
+    for (n, (apks, limits, trackers, issues)) in sets.iter().enumerate() {
         let paths: Vec<PathBuf> = apks
             .iter()
             .enumerate()
             .map(|(i, b)| write(&d, &format!("s{n}-{i}.apk"), b))
             .collect();
         let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-        let old = scan_app_files(&refs, None, &trackers(), limits, true);
-        assert!(old.files.iter().all(|f| f.issue.is_none()), "set {n}");
         let budget = AppBudget {
             duration: limits.max_duration,
             dex_bytes: limits.max_total_dex_bytes,
         };
-        let new = readers_scan(&refs, limits, &budget);
-        assert_eq!(new.trackers, old.trackers, "set {n}");
-        assert_eq!(new.issues, old.tracker_issues, "set {n}");
+        let found = readers_scan(&refs, limits, &budget);
+        assert_eq!(found.trackers, *trackers, "set {n}");
+        assert_eq!(found.issues, *issues, "set {n}");
         let hashes = hash_app_files(&refs, None, limits, limits.max_duration);
-        assert_eq!(hashes, old.files, "set {n}");
+        for (h, apk) in hashes.iter().zip(apks) {
+            assert_eq!(h.sha256, Some(sha(apk)), "set {n}");
+            assert_eq!(h.size, apk.len() as u64, "set {n}");
+            assert_eq!(h.issue, None, "set {n}");
+        }
     }
 }
 

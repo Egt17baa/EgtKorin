@@ -8,15 +8,17 @@
 //! `jobject`, so the same symbols would serve `@JvmStatic` declarations).
 //!
 //! This crate is the only place in the workspace that is allowed `unsafe`.
-//! It uses it for at most four things, each with a `// SAFETY:` comment:
+//! It uses it for at most five things, each with a `// SAFETY:` comment:
 //! the `#[unsafe(no_mangle)]` attribute that exports the `Java_*` symbols;
 //! two raw JNI calls (`GetStringLength`, `GetStringUTFLength`) that measure a
 //! Java string before it is copied, which the `jni` crate does not expose;
 //! `OwnedFd::from_raw_fd`, which takes over the tun descriptor Kotlin
-//! hands to the filter; and, only in test builds (feature `heap-stats`, the
-//! debug APK; never release or prueba), the global allocator of `heap`, which
-//! forwards every call to the system allocator and counts the bytes. Everything else is done by the `jni` crate; the real
-//! work is in the safe [`api`] module.
+//! hands to the filter; `BorrowedFd::borrow_raw`, which borrows the APK
+//! descriptors of `nativeAnalyzeAppFds` only to duplicate them; and, only in
+//! test builds (feature `heap-stats`, the debug APK; never release or
+//! prueba), the global allocator of `heap`, which forwards every call to the
+//! system allocator and counts the bytes. Everything else is done by the
+//! `jni` crate; the real work is in the safe [`api`] module.
 //!
 //! # Panic and error safety
 //!
@@ -50,11 +52,13 @@
 //! keys and hashes, 16 for a list kind, 4096 for a path, 1 MiB for
 //! `configJson`/`upstreamJson`/`trackersJson`. `sig` (64 bytes) and
 //! `manifest` (at most 1 MiB) are copied into Rust only after their array
-//! length passed the gate; at most 8 public keys, 64 scan paths and 200 000
-//! hashes of exactly 32 bytes (each length-checked before it is copied) are
-//! read. The APK files of `nativeScanApp` and the list file of
-//! `nativeCheckListFileAt` are read by Rust from their paths, in 64 KiB
-//! chunks: none of their bytes go through Java. The list file of
+//! length passed the gate; at most 8 public keys, 64 scan paths, 64
+//! descriptors and 200 000 hashes of exactly 32 bytes (each length-checked
+//! before it is copied) are read, and an analyzer reply is copied only after
+//! its length passed the 256 KiB gate. The APK files of `nativeHashApp` and
+//! the list file of `nativeCheckListFileAt` are read by Rust from their
+//! paths, in 64 KiB chunks, and those of `nativeAnalyzeAppFds` from
+//! duplicates of the given descriptors: none of their bytes go through Java. The list file of
 //! `nativeCheckListFile` is never copied: its declared size is checked against
 //! [`api::MAX_LIST_BYTES`] (64 MiB) and the array length first, then it is
 //! hashed in place, 64 KiB at a time, with `GetByteArrayRegion`, so the
@@ -107,16 +111,16 @@ static ALLOCATOR: heap::Counting = heap::Counting;
 
 use std::io::Read;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use jni::errors::ErrorPolicy;
-use jni::objects::{JBooleanArray, JByteArray, JClass, JObject, JObjectArray, JString};
+use jni::objects::{JBooleanArray, JByteArray, JClass, JIntArray, JObject, JObjectArray, JString};
 use jni::refs::Reference;
 use jni::strings::JNIStr;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use jni::sys::jint;
-use jni::sys::{jboolean, jlong};
+use jni::sys::jlong;
 use jni::{Env, EnvUnowned, jni_str};
 
 /// Why an entry point failed. `Message` is shown to Kotlin as is.
@@ -579,18 +583,18 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeS
     })
 }
 
-/// `KorinNative.nativeScanApp(scan: Long, paths: Array<String>,
-/// fullAnalysis: Boolean): String`: [`api::scan_app`]. The APK files are
-/// read by Rust from their paths; none of their bytes go through Java.
+/// `KorinNative.nativeHashApp(scan: Long, paths: Array<String>, budgetMs:
+/// Long): String`: [`api::hash_app`], step 1 of an app scan. The APK files
+/// are read by Rust from their paths; none of their bytes go through Java.
 // SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
-// `(J[Ljava/lang/String;Z)Ljava/lang/String;` (receiver first).
+// `(J[Ljava/lang/String;J)Ljava/lang/String;` (receiver first).
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeScanApp<'local>(
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeHashApp<'local>(
     unowned: EnvUnowned<'local>,
     _this: JObject<'local>,
     scan: jlong,
     paths: JObjectArray<'local>,
-    full_analysis: jboolean,
+    budget_ms: jlong,
 ) -> JString<'local> {
     entry(unowned, |env| {
         non_null(&paths, "paths")?;
@@ -610,9 +614,100 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeS
                 "path too long",
             )?);
         }
-        let json = api::scan_app(scan, &checked, full_analysis)?;
+        let json = api::hash_app(scan, &checked, budget_ms)?;
         Ok(env.new_string(json)?)
     })
+}
+
+/// `KorinNative.nativeAnalyzeAppFds(scan: Long, fds: IntArray, budgetMs:
+/// Long, dexBudgetBytes: Long): ByteArray`: [`api::analyze_app_fds`], step 2
+/// of an app scan, in the isolated analyzer. The descriptors are borrowed:
+/// each is duplicated and the duplicate is read; the caller's descriptors
+/// are never closed, and their offsets are never used.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(J[IJJ)[B` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeAnalyzeAppFds<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    scan: jlong,
+    fds: JIntArray<'local>,
+    budget_ms: jlong,
+    dex_budget_bytes: jlong,
+) -> JByteArray<'local> {
+    entry(unowned, |env| {
+        non_null(&fds, "fds")?;
+        let count = fds.len(env)?;
+        // At most 64 ints are copied.
+        api::check_fd_count(count)?;
+        let mut raw = vec![0; count];
+        fds.get_region(env, 0, &mut raw)?;
+        api::check_raw_fds(&raw)?;
+        let borrowed: Vec<BorrowedFd<'_>> = raw
+            .iter()
+            // SAFETY: `BorrowedFd::borrow_raw` needs a descriptor that stays
+            // open for the borrow's lifetime, which ends when this call
+            // returns, and is not -1 (negatives were refused above). That is
+            // the documented contract of `nativeAnalyzeAppFds` (KorinNativeApi
+            // KDoc, docs/formats.md «Interfaz JNI»): the caller passes
+            // descriptors it owns (`ParcelFileDescriptor.getFd()`) and keeps
+            // them open until the call returns. The borrow is only ever
+            // duplicated (`try_clone_to_owned`, fcntl F_DUPFD_CLOEXEC) and the
+            // duplicate read; nothing here closes, reads or seeks the
+            // borrowed descriptor itself. A number that is not an open
+            // descriptor makes the duplication fail (EBADF), which is
+            // reported as `unreadable`.
+            .map(|&fd| unsafe { BorrowedFd::borrow_raw(fd) })
+            .collect();
+        let reply = api::analyze_app_fds(scan, &borrowed, budget_ms, dex_budget_bytes)?;
+        Ok(env.byte_array_from_slice(&reply)?)
+    })
+}
+
+/// `KorinNative.nativeParseAnalysis(reply: ByteArray, kind: String):
+/// String`: [`api::parse_analysis`], in the app's process. The array
+/// length is checked (at most 256 KiB) before anything is copied.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `([BLjava/lang/String;)Ljava/lang/String;` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeParseAnalysis<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    reply: JByteArray<'local>,
+    kind: JString<'local>,
+) -> JString<'local> {
+    entry(unowned, |env| {
+        non_null(&reply, "reply")?;
+        api::check_reply_len(reply.len(env)?)?;
+        let kind = read_string(
+            env,
+            &kind,
+            "kind",
+            api::MAX_REPLY_KIND_BYTES,
+            "unknown reply kind",
+        )?;
+        let bytes = read_bytes(env, &reply, "reply", api::check_reply_len)?;
+        let json = api::parse_analysis(&bytes, &kind)?;
+        Ok(env.new_string(json)?)
+    })
+}
+
+/// `KorinNative.nativeAnalyzerVersion(): Int`: [`api::analyzer_version`].
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `()I` (receiver only).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeAnalyzerVersion<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+) -> jni::sys::jint {
+    entry(unowned, |_env| Ok(api::analyzer_version()))
 }
 
 /// `KorinNative.nativeMatchHashes(scan: Long, hashes: Array<ByteArray>):
