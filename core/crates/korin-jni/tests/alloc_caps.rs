@@ -8,11 +8,15 @@
 //! largest reply stays small (Plan 5b Task 2).
 //!
 //! Its own test binary because the counting `#[global_allocator]` is per
-//! binary; the tests run one at a time ([`measuring`]) so no other test
-//! thread allocates while a measurement is running.
+//! binary. The measures are per thread: a measurement sees only what the
+//! calling thread allocates, never the test harness or another test (each
+//! measured call allocates on the calling thread only: none of them starts a
+//! thread). The tests still run one at a time ([`measuring`]) because the
+//! large-request failures of [`failing_large`] are process-wide.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[path = "support/apk.rs"]
@@ -44,15 +48,25 @@ fn analyze(id: i64, paths: &[&std::path::Path]) -> serde_json::Value {
     serde_json::from_slice(&reply).expect("json")
 }
 
-/// Wraps the system allocator, adds up the bytes requested and keeps the
-/// live bytes and their peak. While [`failing_large`] is running, it also
-/// fails (returns null for) large requests, as a full or fragmented address
-/// space would.
+/// Wraps the system allocator and, for each thread, adds up the bytes it
+/// requests and keeps its live bytes and their peak. While [`failing_large`]
+/// is running, it also fails (returns null for) large requests, as a full or
+/// fragmented address space would.
 struct Counting;
 
-static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
+// `const`-initialised `Cell`s of plain integers: no lazy initialisation and
+// no destructor, so reading them inside the allocator never allocates and
+// works until the thread is gone.
+thread_local! {
+    /// Bytes this thread has requested.
+    static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+    /// Bytes this thread allocated minus those it freed, since its last
+    /// [`peak_above_start`]; below zero when it frees a block another thread
+    /// allocated.
+    static LIVE: Cell<isize> = const { Cell::new(0) };
+    /// Highest [`LIVE`] since this thread's last [`peak_above_start`].
+    static PEAK: Cell<isize> = const { Cell::new(0) };
+}
 /// Requests of at least this many bytes are failed (`usize::MAX`: none).
 static FAIL_FROM: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// Large requests still let through before they start to fail.
@@ -66,14 +80,20 @@ fn refused(size: usize) -> bool {
             .is_err()
 }
 
+// A `Layout` size never exceeds `isize::MAX`, so `cast_signed` is exact.
+// `try_with` only fails once the thread's storage is gone; such a late
+// request is not counted (no measurement is running on that thread).
 fn grew(size: usize) {
-    ALLOCATED.fetch_add(size, Ordering::Relaxed);
-    let now = LIVE.fetch_add(size, Ordering::Relaxed).wrapping_add(size);
-    PEAK.fetch_max(now, Ordering::Relaxed);
+    let _ = ALLOCATED.try_with(|a| a.set(a.get().wrapping_add(size)));
+    let _ = LIVE.try_with(|l| {
+        let now = l.get().wrapping_add(size.cast_signed());
+        l.set(now);
+        let _ = PEAK.try_with(|p| p.set(p.get().max(now)));
+    });
 }
 
 fn shrank(size: usize) {
-    LIVE.fetch_sub(size, Ordering::Relaxed);
+    let _ = LIVE.try_with(|l| l.set(l.get().wrapping_sub(size.cast_signed())));
 }
 
 // SAFETY: every method forwards to `System` with the caller's arguments
@@ -131,15 +151,15 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
-/// Bytes allocated while running `f`.
+/// Bytes the calling thread allocated while running `f`.
 fn allocated_by<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = ALLOCATED.load(Ordering::Relaxed);
+    let before = ALLOCATED.with(Cell::get);
     let out = f();
-    (out, ALLOCATED.load(Ordering::Relaxed) - before)
+    (out, ALLOCATED.with(Cell::get).wrapping_sub(before))
 }
 
-/// Serialises the tests of this binary: a measurement sees only its own
-/// allocations.
+/// Serialises the tests of this binary, so the large-request failures of
+/// [`failing_large`] only hit the test that asked for them.
 fn measuring() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)
@@ -160,12 +180,13 @@ fn failing_large<T>(from: usize, skip: usize, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Highest live bytes above the starting point while running `f`.
+/// Highest live bytes of the calling thread above the starting point while
+/// running `f`.
 fn peak_above_start<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let start = LIVE.load(Ordering::Relaxed);
-    PEAK.store(start, Ordering::Relaxed);
+    LIVE.with(|l| l.set(0));
+    PEAK.with(|p| p.set(0));
     let out = f();
-    (out, PEAK.load(Ordering::Relaxed) - start)
+    (out, PEAK.with(Cell::get).cast_unsigned())
 }
 
 /// Only the error `String` (a few dozen bytes) may be allocated.
@@ -195,6 +216,41 @@ fn size_gates_reject_before_allocating() {
     let (r, n) = allocated_by(|| check_list_reader(&sha, MAX_LIST_BYTES + 1, std::io::repeat(0)));
     assert_eq!(r.unwrap_err(), "list file larger than 64 MiB");
     assert!(n <= MESSAGE_ONLY, "{n} bytes allocated");
+}
+
+/// What another thread allocates during a measurement is not counted, so the
+/// harness, or a test waiting for [`measuring`], cannot push a measured call
+/// over its cap.
+#[test]
+fn other_threads_allocations_are_not_measured() {
+    const OTHER: usize = 16 << 20;
+    let _m = measuring();
+    let go = AtomicBool::new(false);
+    let done = AtomicBool::new(false);
+    let held = std::thread::scope(|s| {
+        let other = s.spawn(|| {
+            while !go.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            let held = std::hint::black_box(vec![1u8; OTHER]);
+            done.store(true, Ordering::Release);
+            held
+        });
+        // Allocates nothing itself: lets the other thread allocate and waits
+        // until it has, so that allocation falls inside both measurements.
+        let wait_for_other = || {
+            go.store(true, Ordering::Release);
+            while !done.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+        };
+        let (((), n), peak) = peak_above_start(|| allocated_by(wait_for_other));
+        assert_eq!(n, 0, "{n} bytes allocated");
+        assert_eq!(peak, 0, "peak {peak} bytes");
+        other.join().expect("other thread")
+    });
+    // Still held after both measurements ended.
+    assert_eq!(held.len(), OTHER);
 }
 
 /// Size of the sparse file hashed by `large_file_hashed_with_constant_memory`.
