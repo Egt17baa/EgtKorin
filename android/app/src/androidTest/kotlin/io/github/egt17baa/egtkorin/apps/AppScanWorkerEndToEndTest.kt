@@ -167,10 +167,7 @@ class AppScanWorkerEndToEndTest {
      * says.
      */
     private fun runFull(during: (FilterState) -> Unit = {}): String {
-        // A RECONCILE the module scheduled (first scan done) would fill the rows again while the FULL run waits.
-        E2e.waitUntil("no RECONCILE work pending", FULL_TIMEOUT_MS, diagnose = ::diagnostics) {
-            infos(AppScanScheduler.RECONCILE_WORK).all { it.state.isFinished }
-        }
+        settleBeforeFull()
         runBlocking {
             val dao = graph.db.appScans()
             dao
@@ -192,7 +189,8 @@ class AppScanWorkerEndToEndTest {
             last = infos(AppScanScheduler.FULL_WORK).filter { it.id !in earlier }
             if (last.any { it.state == WorkInfo.State.RUNNING }) {
                 seenRunning = true
-                if (foreground == null) foreground = foregroundNotification()
+                // Only one posted after this run was enqueued is this run's.
+                if (foreground == null) foreground = foregroundNotification()?.takeIf { it.postTime >= startAt }
             }
             during(graph.filterStatus.state.value)
             ended(last)
@@ -206,7 +204,8 @@ class AppScanWorkerEndToEndTest {
         val shown =
             foreground
                 ?: throw AssertionError(
-                    "no notification id ${AppScanWorker.NOTIFICATION_ID} while the FULL work ran " +
+                    "no notification id ${AppScanWorker.NOTIFICATION_ID} posted after $startAt while the FULL " +
+                        "work ran " +
                         "(foreground refused?)\n" +
                         diagnostics(),
                 )
@@ -223,6 +222,23 @@ class AppScanWorkerEndToEndTest {
         assertTrue("no row written by the FULL run", rows > 0)
         return "FULL SUCCEEDED in ${tookMs}ms, foreground notification ${AppScanWorker.NOTIFICATION_ID} on " +
             "${AppScanWorker.CHANNEL}, $rows rows"
+    }
+
+    /**
+     * The module's own work ends before this run starts. A RECONCILE it scheduled (first scan done) would fill the rows
+     * again while the FULL run waits; a FULL it enqueued when it went on (first scan pending) would show a foreground
+     * notification that must not be taken for this run's, so with the first scan pending it is waited for to appear.
+     */
+    private fun settleBeforeFull() {
+        if (runBlocking { graph.scanCursor.cursor.first() }.initialScanDoneMs == null) {
+            E2e.waitUntil("the module's own FULL work", STEP_TIMEOUT_MS, diagnose = ::diagnostics) {
+                infos(AppScanScheduler.FULL_WORK).isNotEmpty()
+            }
+        }
+        E2e.waitUntil("no RECONCILE or earlier FULL work pending", FULL_TIMEOUT_MS, diagnose = ::diagnostics) {
+            infos(AppScanScheduler.RECONCILE_WORK).all { it.state.isFinished } &&
+                infos(AppScanScheduler.FULL_WORK).all { it.state.isFinished }
+        }
     }
 
     /** Ended: nothing waits or runs; a retry (ENQUEUED again after a run) also ends the wait, and fails after it. */
