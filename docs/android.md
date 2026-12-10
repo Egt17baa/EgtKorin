@@ -808,7 +808,13 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   a esa actividad (`onNewIntent`) y no crea una segunda (un contador de `onCreate`); y dos coincidencias en una
   misma ejecución (`AppAlerts.batch`, el objetivo y la propia APK de pruebas, cuyo hash también se inyecta)
   avisan las dos, sin grupo ni silencio. Cada prueba registra al pasar una línea `EgtKorinE2E`
-  («AppScanEndToEndTest passed <prueba>») y el script exige las ocho (una prueba omitida también da `OK`).
+  («AppScanEndToEndTest passed <prueba>») y el script exige las ocho (una prueba omitida también da `OK`). Los avisos
+  de las apps de la prueba (el objetivo, la APK de pruebas y el resumen) son de la prueba que los publicó: al terminar,
+  los cancela y espera (hasta 10 s, mirando la lista de Android, sin pausas fijas) a que Android ya no muestre
+  ninguno, y la prueba siguiente **comprueba** al empezar que no hay ninguno activo (no los cancela). Si algo falla,
+  el mensaje da cada aviso activo con su `postTime` y su `when` frente a la hora de la limpieza anterior y la del
+  comienzo de la prueba, y logcat (`EgtKorinE2E`) guarda el comienzo, la limpieza y la hora de publicación de cada
+  aviso esperado.
 
 **Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
 VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →

@@ -43,13 +43,17 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -61,9 +65,16 @@ import java.util.concurrent.atomic.AtomicInteger
  * (`e2e-test`, the target's `tracker/` package). No third-party prefix and no real malware. Without the argument, or
  * with the target not installed, every test fails (none is skipped). Each test logs one `EgtKorinE2E` line when it
  * passes, and CI requires all of them (docs/android.md, «Pruebas en el emulador»).
+ *
+ * The alerts of the tests' apps belong to the test that posted them: its teardown cancels them and waits until Android
+ * shows none, and the next test's `@Before` asserts that none is active (it does not cancel). A failure of either names
+ * every active alert with its `postTime` and `when` against the times of the previous teardown and of this start.
  */
 @RunWith(AndroidJUnit4::class)
 class AppScanEndToEndTest {
+    @get:Rule
+    val testName = TestName()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
@@ -78,8 +89,18 @@ class AppScanEndToEndTest {
     private var hashesFile: File? = null
     private var hashesAt: Long? = null
 
+    /** When this test started (wall clock, as `postTime` and `when` are). */
+    private var startedAtMs = 0L
+
     @Before
     fun setUp() {
+        startedAtMs = System.currentTimeMillis()
+        E2e.log("$TEST start ${testName.methodName} at ${stamp(startedAtMs)}")
+        // Nothing of the tests' apps may be active from an earlier test: asserted, never cancelled here.
+        val stale = ownAlerts()
+        if (stale.isNotEmpty()) {
+            fail("alerts of the tests' apps active at the start of ${testName.methodName}:\n${timeline(stale)}")
+        }
         targetSha256 = targetSha256Argument()
         val target =
             try {
@@ -92,14 +113,37 @@ class AppScanEndToEndTest {
         val loaded = KorinNative.loader.ensureLoaded()
         assertTrue("libkorin_jni.so did not load: ${loaded.exceptionOrNull()}", loaded.isSuccess)
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-        cancelAlerts()
     }
 
+    /**
+     * Cancels the tests' alerts and waits, by condition, until Android shows none of them (its own cancel took effect);
+     * fails with the active ones and their post times if it does not. What it saw is kept for the next test's message.
+     */
     @After
     fun tearDown() {
-        cancelAlerts()
-        if (::db.isInitialized) db.close()
-        listFiles.forEach { it.delete() }
+        try {
+            val cancelAt = System.currentTimeMillis()
+            cancelAlerts()
+            var left = emptyList<StatusBarNotification>()
+            try {
+                E2e.waitUntil(
+                    "the cancel of ${testName.methodName}'s alerts to take effect (cancelled at ${stamp(cancelAt)})",
+                    CANCEL_TIMEOUT_MS,
+                    diagnose = { timeline(left) },
+                ) {
+                    left = ownAlerts()
+                    left.isEmpty()
+                }
+            } finally {
+                val doneAt = System.currentTimeMillis()
+                val outcome = if (left.isEmpty()) "none left at ${stamp(doneAt)}" else "still active: ${describe(left)}"
+                lastTeardown = "${testName.methodName}: cancelled at ${stamp(cancelAt)}, $outcome"
+                E2e.log("$TEST teardown $lastTeardown")
+            }
+        } finally {
+            if (::db.isInitialized) db.close()
+            listFiles.forEach { it.delete() }
+        }
     }
 
     @Test
@@ -134,7 +178,7 @@ class AppScanEndToEndTest {
         assertEquals(emptyList<String>(), row.trackerIssues)
         assertEquals(hashesAt, row.hashesListAtUnix)
         SystemClock.sleep(NO_ALERT_GRACE_MS)
-        assertNull("no alert for an app the list does not name", alertOf(TARGET))
+        assertNoAlert("no alert for an app the list does not name", TARGET)
         passed("same_apk_without_hash_is_not_known", "${row.status} ${row.verdict}, trackers ${row.trackers}")
     }
 
@@ -146,7 +190,7 @@ class AppScanEndToEndTest {
         runBlocking { scanner.scanPackages(listOf(TARGET), force = false) }
         val before = row(TARGET)
         assertEquals(AppVerdict.LOW, before.verdict)
-        assertNull("no alert before the new list", alertOf(TARGET))
+        assertNoAlert("no alert before the new list", TARGET)
 
         // A newer list that holds the target's hash: the stored hash is matched again, no APK is read.
         useHashList(otherSha256(), targetSha256)
@@ -342,12 +386,40 @@ class AppScanEndToEndTest {
 
     private fun awaitAlert(tag: String): StatusBarNotification {
         E2e.waitUntil("the alert of $tag", ALERT_TIMEOUT_MS, diagnose = ::activeAlerts) { alertOf(tag) != null }
-        return checkNotNull(alertOf(tag))
+        val alert = checkNotNull(alertOf(tag))
+        // Its post time in logcat: a later stale alert of the same tag is matched against it.
+        E2e.log("$TEST ${testName.methodName} saw ${describe(listOf(alert))}")
+        return alert
     }
 
-    private fun activeAlerts(): String =
-        "active notifications: " +
-            notifications.activeNotifications.joinToString { "${it.tag}/${it.id}/${it.notification.channelId}" }
+    private fun activeAlerts(): String = "active notifications: " + describe(notifications.activeNotifications.toList())
+
+    /** The alerts of the tests' apps (the target and this APK) and the high-risk summary, as Android lists them. */
+    private fun ownAlerts(): List<StatusBarNotification> =
+        notifications.activeNotifications.filter {
+            (it.id == AppAlerts.ID_BASE && (it.tag == TARGET || it.tag == testPackage)) ||
+                (it.id == AppAlerts.SUMMARY_ID && it.tag == null)
+        }
+
+    /** No alert of [tag] now; checked once, with no wait (a failure says when the alert was posted). */
+    private fun assertNoAlert(
+        message: String,
+        tag: String,
+    ) {
+        val alert = alertOf(tag) ?: return
+        fail("$message:\n${timeline(listOf(alert))}")
+    }
+
+    /** [alerts] with their post times, against this test's start and the previous test's teardown. */
+    private fun timeline(alerts: List<StatusBarNotification>): String =
+        "${describe(alerts)}\nnow ${stamp(System.currentTimeMillis())}; ${testName.methodName} started at " +
+            "${stamp(startedAtMs)}; previous teardown: ${lastTeardown ?: "none in this run"}"
+
+    private fun describe(alerts: List<StatusBarNotification>): String =
+        alerts.joinToString(prefix = "[", postfix = "]") {
+            "${it.tag}/${it.id}/${it.notification.channelId} postTime=${stamp(it.postTime)} " +
+                "when=${stamp(it.notification.`when`)} actions=${it.notification.actions?.size ?: 0} key=${it.key}"
+        }
 
     /** Channel `app_alerts`, tag = package, id 0x200000, the fixed title, actions «Desinstalar» and «Ver detalles». */
     private fun assertKnownMalwareAlert(
@@ -494,7 +566,8 @@ class AppScanEndToEndTest {
                 """"category":"analytics","prefixes":["Lio/github/egt17baa/e2etarget/tracker/"]}]}"""
         const val CHANNEL = AppAlerts.CHANNEL
         const val POST_NOTIFICATIONS = Manifest.permission.POST_NOTIFICATIONS
-        const val PASSED = "AppScanEndToEndTest passed"
+        const val TEST = "AppScanEndToEndTest"
+        const val PASSED = "$TEST passed"
         const val LAUNCH_MARK = "io.github.egt17baa.egtkorin.test.E2E_LAUNCH"
         const val LIST_TIME = 1_800_000_000L
         const val KHS1_HEADER = 12
@@ -502,10 +575,18 @@ class AppScanEndToEndTest {
         const val MAX_PATHS = 64
         const val MAX_PATH_BYTES = 4096
         const val ALERT_TIMEOUT_MS = 10_000L
+        const val CANCEL_TIMEOUT_MS = 10_000L
         const val NO_ALERT_GRACE_MS = 1_000L
         const val TAP_TIMEOUT_MS = 10_000L
         const val TAP_SETTLE_MS = 2_000L
         val SHA256_HEX = Regex("[0-9a-f]{64}")
+
+        /** What the last teardown in this process saw (JUnit makes one instance per test; this outlives them). */
+        @Volatile
+        var lastTeardown: String? = null
+
+        /** [ms] of the wall clock as a number and as logcat's time of day (the device's time zone). */
+        fun stamp(ms: Long): String = "$ms (${SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT).format(Date(ms))})"
 
         /** No root hint, whatever the image: the target is a user app and gets the full analysis anyway. */
         val NO_ROOT = RootSignals({ false }, { false }, { null }, { null })
