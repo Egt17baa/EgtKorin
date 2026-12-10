@@ -587,11 +587,11 @@ revise y se añada aquí con su motivo.
 |---|---|---|
 | `INTERNET` | app | Descargar las listas firmadas (`lists-current`) y reenviar las consultas DNS permitidas. |
 | `ACCESS_NETWORK_STATE` | app y WorkManager | Restricciones de red de la actualización (Wi-Fi / cualquier red) y DNS de «Operador». |
-| `FOREGROUND_SERVICE` | app y WorkManager | El servicio VPN en primer plano (y el servicio en primer plano de WorkManager, que la app no usa). |
-| `FOREGROUND_SERVICE_SPECIAL_USE` | app | Tipo del servicio VPN (ver «Filtro DNS»). |
-| `POST_NOTIFICATIONS` | app | Notificación de estado y alertas de phishing/malware (Android 13+ lo pide al usuario). |
+| `FOREGROUND_SERVICE` | app y WorkManager | El servicio VPN en primer plano y el servicio en primer plano de WorkManager, en el que corre la pasada `FULL` del antivirus de apps (ver «Primer plano» en «Antivirus de apps (Plan 5a)»). |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | app | Tipo del servicio VPN (ver «Filtro DNS») y del servicio en primer plano de WorkManager que usa la pasada `FULL` (`foregroundServiceType="specialUse"`, ver «Primer plano»). |
+| `POST_NOTIFICATIONS` | app | Notificación de estado y alertas de phishing/malware del filtro, avisos de apps («Avisos de apps») y notificación de progreso del análisis de apps (Android 13+ lo pide al usuario). |
 | `RECEIVE_BOOT_COMPLETED` | app y WorkManager | Reactivar el filtro tras reiniciar; WorkManager reprograma su trabajo periódico. |
-| `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización. |
+| `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización de listas y el del análisis de apps. |
 | `QUERY_ALL_PACKAGES` | app | Antivirus de apps (Plan 5a): en Android 11+ es la única forma de ver todas las apps instaladas para analizarlas (y los gestores de root de `RootSignals`). La APK se publica solo en GitHub, no en Google Play, cuya política restringe este permiso. La lista de apps, sus hashes y los resultados **no salen del móvil** (spec Plan 5a §3); la política de privacidad lo dirá (Plan 6). |
 | `REQUEST_DELETE_PACKAGES` | app | «Desinstalar» en un aviso de malware conocido (Plan 5a, tarea 12): con targetSdk ≥ 28, `ACTION_DELETE` no abre nada sin él. Solo permite abrir el diálogo de desinstalación del sistema; nada se desinstala sin que el usuario lo confirme ahí. |
 | `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
@@ -828,8 +828,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   de las apps de la prueba (el objetivo, la APK de pruebas y el resumen) son de la prueba que los publicó: al terminar,
   los cancela y mira la lista de Android cada 10 ms hasta que ninguno haya estado activo durante 500 ms seguidos
   (tope de 10 s tras la cancelación; pasado el tope falla con «an alert outlived its cancel»), y registra en logcat
-  si alguno se vio después de cancelarlo y cuántos ms después se vio por última vez (ejecución 48535933146: como mucho
-  37 ms tras la cancelación, en el emulador 37.2; ver «Retirada» en «Avisos de apps»). La prueba
+  si alguno se vio después de cancelarlo y cuántos ms después se vio por última vez (ejecuciones 48535933146 y 48538894307:
+  como mucho 97 ms tras la cancelación, el mayor visto, en el emulador 37.2; ver «Retirada» en «Avisos de apps»). La prueba
   siguiente **comprueba** al empezar que no hay ninguno activo (no los cancela). Si algo falla,
   el mensaje da cada aviso activo con su `postTime` y su `when` frente a la hora de la limpieza anterior y la del
   comienzo de la prueba, y logcat (`EgtKorinE2E`) guarda el comienzo, la limpieza y la hora de publicación de cada
@@ -907,6 +907,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   C0) → el aviso se va (puede verse un instante, nunca se queda).
 - **Notificación de un trabajo parado** (tarea 11, re-revisión 2): pausar o desactivar el módulo con la pasada en
   marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
+- **Toque en un aviso en API 34 y 35** (revisión final, T16 menor 1): `AppScanEndToEndTest.tapOptions()` tiene una
+  rama para API 34 y 35 que ninguna imagen de la CI ejecuta (las imágenes son API 26, 37.0 y 37.2, y desde la 36 se
+  usa la otra rama). Si la matriz de emuladores gana una API 34 o 35, esa rama se ejecuta por primera vez ahí; hasta
+  entonces no está comprobada.
 - **Permiso de notificaciones** (API 33+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
   la pestaña Apps cambia según la respuesta.
@@ -954,7 +958,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Firmas de rastreadores**: `data/trackers.json` viaja en la APK como el asset `trackers.json`, copiado byte a byte
   por la tarea `copyTrackers` (registrada en `onVariants`, como `copyNeverBlock`). `TrackerSignatures` lo lee una sola
   vez (`AppGraph.trackerSignatures`) con `readBounded`, como mucho 1 MiB; si falta o sobra, `IOException`. Su método
-  `names()` da el nombre por id para la ficha de la app.
+  `entries()` da el nombre y la categoría por id; la ficha de la app lo usa (`AppDetailViewModel`).
 - **Validación**: la hace el motor, no Kotlin: `nativeScanOpen` comprueba formato y licencia (`docs/formats.md`) al abrir
   un contexto de análisis. Un `trackers.json` inválido es un error del motor y la app muestra «No se pudo analizar».
 - **Autocomprobación de SHA-256**: cada `NativeScanEngine.open()`, tras comprobar que el motor está cargado y antes de
@@ -980,8 +984,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   y 128 bytes, nunca en el hilo principal). Cada sonda va contenida y no tapa las demás. Una sonda que no responde
   (lanza, o `getprop` agota el tiempo o no arranca) es «desconocida» para su señal, y esa señal conserva la última
   respuesta que dio en este proceso; sin respuesta anterior, no hay señal. Así un fallo suelto no hace que un lote
-  reanalice todas las apps del sistema y vuelva a avisar de ellas. Una sonda que responde «no» es «no». Conjunto vacío = no se dice nada; la app no afirma «no está rooteado». Las imágenes `userdebug` de los
-  emuladores de CI dan `DEBUGGABLE_BUILD` (`ro.debuggable=1`), así que ninguna prueba E2E debe esperar un conjunto
+  reanalice todas las apps del sistema y vuelva a avisar de ellas. Una sonda que responde «no» es «no». Conjunto vacío = no se dice nada; la app no afirma «no está
+  rooteado». Las imágenes `userdebug` de los emuladores de CI dan `DEBUGGABLE_BUILD` (`ro.debuggable=1`), así que ninguna prueba E2E debe esperar un conjunto
   vacío en ellas. Los gestores de root se ven gracias a `QUERY_ALL_PACKAGES` (ver
   «Permisos»): sin él, Android 11+ oculta los paquetes ajenos a `getPackageInfo`. Por eso el manifiesto ya no lleva
   el `<queries>` con los cuatro paquetes que añadió la tarea 6, que sobraba; si algún día se quitara
@@ -1243,10 +1247,12 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     pasa a confiable, falla el análisis) se cancela. `onRemoved` (app desinstalada) cancela también: un botón de
     acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la primera se canceló entre
     medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa. Un aviso cancelado pocos
-    instantes después de publicarse puede verse un momento antes de irse: Android aplica la cancelación después de
-    que la publicación aparezca. Medido en los emuladores de la CI (ejecución 48535933146, la limpieza de
-    `AppScanEndToEndTest`): visto por última vez a lo sumo 37 ms después de la cancelación (37.2: 36, 37 y 2 ms;
-    API 26 y 37.0: 1 ms), y siempre desaparecido dentro de la ventana de 500 ms; nunca comprobado en un móvil.
+    instantes después de publicarse puede verse un momento antes de irse: el aviso puede aparecer y luego irse. Medido
+    en los emuladores de la CI (ejecuciones 48535933146 y 48538894307, la limpieza de `AppScanEndToEndTest`): visto
+    por última vez a lo sumo 97 ms después de la cancelación, el mayor valor medido (37.2; en la primera ejecución:
+    36, 37 y 2 ms en 37.2 y 1 ms en API 26 y 37.0; en la segunda: 97, 1 y 1 ms en 37.2, 16 y 16 ms en 37.0, y ninguno
+    en API 26), y siempre desaparecido dentro de la ventana de 500 ms. Es la cifra más grande vista, no un tope;
+    nunca comprobado en un móvil.
   - **Agrupación y sonido**. El malware conocido no se agrupa ni se silencia nunca: cada uno suena. El riesgo alto va
     en el grupo `app_alerts_high`; dentro de un lote (`AppAlerts.batch`, una ejecución de `AppScanWorker` en cualquier
     modo, porque `RECONCILE` al reactivar el módulo puede encontrar varios) solo suena el primero y los demás se
@@ -1389,8 +1395,14 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     cualquier tienda que instale mediante el diálogo del instalador del sistema en API 30+ (qué tiendas lo hacen **no se
     sabe**: hace falta un dispositivo con cada una). Tras pasar de Android 10 a 11 o posterior, puede que las apps
     instaladas antes figuren como de origen desconocido hasta que se actualicen (**no comprobado**: hace falta un
-    móvil que se haya actualizado así). El origen solo no cambia ningún veredicto; con accesibilidad
-    activa da MEDIO, y con accesibilidad y SMS o un administrador de dispositivo, ALTO. El analizador se equivoca hacia
+    móvil que se haya actualizado así). El origen solo no cambia ningún veredicto: cuenta únicamente junto con otras señales, y lo hace en
+    estas reglas de `RiskScorer` (la primera que se cumple decide; «origen desconocido» es `origin == UNKNOWN`):
+    ALTO con un administrador de dispositivo activo (H2); ALTO con instalar apps y estar oculta del lanzador (H3);
+    ALTO con accesibilidad activa y SMS o acceso a notificaciones activo (H4); MEDIO con accesibilidad activa (M1);
+    MEDIO con superposición (M3); y MEDIO con estar oculta del lanzador y algún dato personal (SMS, llamadas,
+    contactos, ubicación en segundo plano, cámara o micrófono) (M5). En todas ellas el origen desconocido es una de
+    las condiciones. La regla H1 (accesibilidad activa, superposición y SMS) y las reglas M2 y M4 no lo usan.
+    El analizador se equivoca hacia
     el aviso, a propósito.
 - **Puntuación de riesgo (`RiskScorer`)** (spec Plan 5a §5): función pura sobre `AppFacts`; no ve los rastreadores
   (no puntúan) ni las señales de root. Cada señal es un `RiskReason` con su texto `apps_reason_<nombre>` (es y en), que
