@@ -924,8 +924,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Señales de root (`RootSignals`)**: heurística de sospecha, nunca una afirmación. Mira rutas de `su`
   (`SU_PATHS`, solo `File.exists`; `su` no se ejecuta jamás), gestores de root instalados (`ROOT_MANAGERS`),
   `test-keys` en `Build.TAGS` y `ro.debuggable == 1` o `ro.secure == 0` leídos con `/system/bin/getprop` (tope de 1 s
-  y 128 bytes, nunca en el hilo principal). Cada sonda va contenida: si falla, esa señal se descarta y las demás
-  siguen. Conjunto vacío = no se dice nada; la app no afirma «no está rooteado». Las imágenes `userdebug` de los
+  y 128 bytes, nunca en el hilo principal). Cada sonda va contenida y no tapa las demás. Una sonda que no responde
+  (lanza, o `getprop` agota el tiempo o no arranca) es «desconocida» para su señal, y esa señal conserva la última
+  respuesta que dio en este proceso; sin respuesta anterior, no hay señal. Así un fallo suelto no hace que un lote
+  reanalice todas las apps del sistema y vuelva a avisar de ellas. Una sonda que responde «no» es «no». Conjunto vacío = no se dice nada; la app no afirma «no está rooteado». Las imágenes `userdebug` de los
   emuladores de CI dan `DEBUGGABLE_BUILD` (`ro.debuggable=1`), así que ninguna prueba E2E debe esperar un conjunto
   vacío en ellas. Los gestores de root se ven gracias a `QUERY_ALL_PACKAGES` (ver
   «Permisos»): sin él, Android 11+ oculta los paquetes ajenos a `getPackageInfo`. Por eso el manifiesto ya no lleva

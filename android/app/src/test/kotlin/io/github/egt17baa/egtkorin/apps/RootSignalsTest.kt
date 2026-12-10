@@ -91,6 +91,37 @@ class RootSignalsTest {
         assertEquals(setOf(RootSignal.ROOT_MANAGER, RootSignal.TEST_KEYS), partial)
     }
 
+    @Test
+    fun a_probe_that_does_not_answer_keeps_that_signals_last_answer() {
+        var props: Map<String, String?> = mapOf("ro.debuggable" to "1", "ro.secure" to "1")
+        var files: () -> Boolean = { true }
+        val signals =
+            RootSignals(
+                fileExists = { files() },
+                isInstalled = { false },
+                buildTags = { "release-keys" },
+                systemProperty = { props[it] },
+            )
+        val both = setOf(RootSignal.SU_BINARY, RootSignal.DEBUGGABLE_BUILD)
+        assertEquals(both, signals.check())
+
+        // A timeout (null) and a probe that throws are unknown: the last answer stays.
+        props = mapOf("ro.debuggable" to null, "ro.secure" to "1")
+        files = { fail() }
+        assertEquals(both, signals.check())
+
+        // A probe that answers "no" is "no", for each signal on its own.
+        props = mapOf("ro.debuggable" to "0", "ro.secure" to "1")
+        assertEquals(setOf(RootSignal.SU_BINARY), signals.check())
+        files = { false }
+        assertTrue(signals.check().isEmpty())
+
+        // "no" is a last answer too.
+        props = mapOf("ro.debuggable" to null, "ro.secure" to null)
+        files = { fail() }
+        assertTrue(signals.check().isEmpty())
+    }
+
     private fun echo(text: String) = { _: String -> ProcessBuilder("/bin/echo", text).start() }
 
     @Test

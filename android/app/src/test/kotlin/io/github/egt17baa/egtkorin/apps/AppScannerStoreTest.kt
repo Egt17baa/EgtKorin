@@ -136,6 +136,46 @@ class AppScannerStoreTest : AppScannerFixture() {
         }
 
     @Test
+    fun a_root_probe_that_does_not_answer_keeps_the_last_answer() =
+        runTest {
+            // A userdebug ROM whose only hint is DEBUGGABLE_BUILD, and a `getprop` that times out once (R1-2).
+            val debuggable = mapOf("ro.debuggable" to "1", "ro.secure" to "1")
+            apps.install(appFacts("sys", system = true, accessibility = true))
+            val s = scanner(this)
+            props = debuggable
+            s.reconcile()
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("sys").verdict)
+            assertEquals(1, engine.scans.size)
+            assertEquals(1, alerts.size)
+
+            props = mapOf("ro.debuggable" to null, "ro.secure" to null)
+            s.reconcile()
+            props = debuggable
+            s.reconcile()
+
+            assertEquals("no rescan of the system app", 1, engine.scans.size)
+            assertEquals("no alert posted again", 1, alerts.size)
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("sys").verdict)
+            assertEquals(setOf(RootSignal.DEBUGGABLE_BUILD), s.rootSignals.value)
+        }
+
+    @Test
+    fun a_first_root_probe_that_does_not_answer_is_no_signal() =
+        runTest {
+            apps.install(appFacts("sys", system = true, accessibility = true))
+            val s = scanner(this)
+            props = mapOf("ro.debuggable" to null, "ro.secure" to null)
+            s.reconcile()
+            assertFalse(results.rows.getValue("sys").fullAnalysis)
+            assertEquals(emptySet<RootSignal>(), s.rootSignals.value)
+
+            props = mapOf("ro.debuggable" to "1", "ro.secure" to "1")
+            s.reconcile()
+            assertTrue(results.rows.getValue("sys").fullAnalysis)
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("sys").verdict)
+        }
+
+    @Test
     fun self_package_never_scanned() =
         runTest {
             apps.install(appFacts(SELF))

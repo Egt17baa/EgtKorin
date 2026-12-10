@@ -264,12 +264,15 @@ abstract class AppScannerFixture {
     internal val settings = FakeSettingsRepo(Settings(appScanEnabled = true))
     internal val cursor = FakeCursor()
     internal var suBinary = false
+
+    /** What `getprop` answers for each property; null is a probe that did not answer (a timeout). */
+    internal var props: Map<String, String?> = emptyMap()
     internal val root =
         RootSignals(
             fileExists = { suBinary && it == SU_PATHS.first() },
             isInstalled = { false },
             buildTags = { null },
-            systemProperty = { null },
+            systemProperty = { props[it] },
         )
     internal val alerts = mutableListOf<Alert>()
     internal val removed = mutableListOf<String>()

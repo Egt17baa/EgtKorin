@@ -39,8 +39,11 @@ private const val GETPROP_MAX_BYTES = 128
 
 /**
  * Root-suspicion heuristic. The result is a set of hints: empty means "nothing was noticed", never "not rooted".
- * Every probe is contained: one that throws drops its own signal and leaves the others. Probes may block
- * (`getprop`), so call [check] off the main thread.
+ * Every probe is contained. A probe that cannot answer (it throws, or `getprop` timed out or could not run) is
+ * "unknown" for its signal, and that signal keeps the last answer it gave in this instance (one per process, in
+ * `AppGraph`); with no earlier answer it is no signal. So a probe that fails once does not flip the hints between two
+ * batches (a full rescan of every system app, and their alerts again). A probe that answers "no" is "no". Probes may
+ * block (`getprop`), so call [check] off the main thread.
  */
 class RootSignals(
     private val fileExists: (String) -> Boolean,
@@ -48,23 +51,52 @@ class RootSignals(
     private val buildTags: () -> String?,
     private val systemProperty: (String) -> String?,
 ) {
-    fun check(): Set<RootSignal> =
-        buildSet {
-            if (SU_PATHS.any { path -> probe { fileExists(path) } }) add(RootSignal.SU_BINARY)
-            if (ROOT_MANAGERS.any { pkg -> probe { isInstalled(pkg) } }) add(RootSignal.ROOT_MANAGER)
-            if (probe { buildTags()?.contains("test-keys") == true }) add(RootSignal.TEST_KEYS)
-            if (probe { systemProperty("ro.debuggable") == "1" } || probe { systemProperty("ro.secure") == "0" }) {
-                add(RootSignal.DEBUGGABLE_BUILD)
+    /** The last answer of each signal that answered; guarded by this. */
+    private val last = mutableMapOf<RootSignal, Boolean>()
+
+    @Synchronized
+    fun check(): Set<RootSignal> {
+        val answers =
+            mapOf(
+                RootSignal.SU_BINARY to anyOf(SU_PATHS) { fileExists(it) },
+                RootSignal.ROOT_MANAGER to anyOf(ROOT_MANAGERS) { isInstalled(it) },
+                RootSignal.TEST_KEYS to probe { buildTags()?.contains("test-keys") == true },
+                RootSignal.DEBUGGABLE_BUILD to
+                    anyOf(listOf("ro.debuggable" to "1", "ro.secure" to "0")) { (name, hint) ->
+                        systemProperty(name)?.let { it == hint }
+                    },
+            )
+        return buildSet {
+            for ((signal, answer) in answers) {
+                if (answer != null) last[signal] = answer
+                if (answer ?: last[signal] ?: false) add(signal)
             }
         }
+    }
 
-    // A probe is a best-effort read: any failure means "no signal".
+    /** Yes if any probe says yes; no if all say no; otherwise unknown (null). Stops at the first yes. */
+    private fun <T> anyOf(
+        items: List<T>,
+        block: (T) -> Boolean?,
+    ): Boolean? {
+        var unknown = false
+        for (item in items) {
+            when (probe { block(item) }) {
+                true -> return true
+                null -> unknown = true
+                false -> Unit
+            }
+        }
+        return if (unknown) null else false
+    }
+
+    // A probe is a best-effort read: null (it could not answer) or any failure means "unknown".
     @Suppress("TooGenericExceptionCaught")
-    private fun probe(block: () -> Boolean): Boolean =
+    private fun probe(block: () -> Boolean?): Boolean? =
         try {
             block()
         } catch (_: Exception) {
-            false
+            null
         }
 }
 
