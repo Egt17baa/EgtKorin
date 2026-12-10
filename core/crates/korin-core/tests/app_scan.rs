@@ -855,7 +855,7 @@ fn hash_budget_expires_with_time_limit() {
         assert!(!f.known);
         assert_eq!(f.issue, Some(ScanIssue::TimeLimit));
     }
-    // The budget is the caller's, not `max_duration`.
+    // The caller's budget is capped by `max_duration`: a zero cap expires even a 90 s budget.
     let limits = AppLimits {
         max_duration: Duration::ZERO,
         ..AppLimits::default()
