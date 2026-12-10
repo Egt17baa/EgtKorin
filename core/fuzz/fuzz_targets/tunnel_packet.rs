@@ -39,12 +39,18 @@ fuzz_target!(|data: &[u8]| {
     let paused = flags & 16 != 0;
     let action = classify((!paused).then_some(&engine), &categories, packet);
     match action {
-        Action::Reply { packet: reply, blocked } => {
+        Action::Reply {
+            packet: reply,
+            blocked,
+        } => {
             assert!(!paused, "pass-through never answers by itself");
             assert!(!reply.is_empty());
             if let Some(b) = blocked {
                 assert!(categories.is_enabled(b.category));
-                assert_eq!(parse_query(packet).map(|q| q.name().to_owned()), Some(b.domain));
+                assert_eq!(
+                    parse_query(packet).map(|q| q.name().to_owned()),
+                    Some(b.domain)
+                );
             }
         }
         Action::Forward(q) => {

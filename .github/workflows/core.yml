@@ -46,6 +46,13 @@ jobs:
           components: rustfmt, clippy
       - name: fmt
         run: cd core && cargo fmt --check
+      # The fuzz crate is a separate workspace, so the step above does not reach it. Its targets
+      # are built with the fuzz job's dated nightly, so their format is checked with that
+      # nightly's rustfmt (named explicitly: core/rust-toolchain.toml would pick 1.100.1).
+      - name: fmt (fuzz targets)
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt
+          cd core/fuzz && cargo "+$NIGHTLY" fmt --check
       - name: clippy
         run: cd core && cargo clippy --locked --all-targets -- -D warnings
       - name: test
