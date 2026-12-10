@@ -1,38 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 //! On-disk analysis of an installed app: the APK files of one package (base
-//! and splits), read from their paths, never loaded whole.
+//! and splits), never loaded whole.
 //!
-//! Two phases, in this order, so that the tracker phase can never cost a file
-//! its hash:
+//! Two steps, which the app runs and stores one after the other, so that the
+//! tracker step can never cost a file its hash (spec 5b §5.2):
 //!
-//! 1. Every path is opened once (non-blocking on Linux and Android, and only
-//!    a regular file is kept), hashed (SHA-256, streaming, 64 KiB chunks) and
-//!    matched against the known-malware set.
-//! 2. With `detect_trackers`, every hashed file is read as a ZIP through the
-//!    same handle, so the hash and the trackers describe the same file, and
-//!    its top-level `classes*.dex` entries are decompressed one at a time,
-//!    within [`AppLimits`], and matched against the tracker signatures.
-//!    Anything that stops this phase short is reported in
-//!    [`AppScan::tracker_issues`], never in the file's own result.
+//! 1. [`hash_app_files`]: every path is opened once (non-blocking on Linux
+//!    and Android, and only a regular file is kept), hashed (SHA-256,
+//!    streaming, 64 KiB chunks, positional reads) and matched against the
+//!    known-malware set. No file is read as a ZIP.
+//! 2. [`app_trackers`]: over readers (in the app, descriptors read with
+//!    [`PositionalFile`](super::PositionalFile)), each file is read as a
+//!    ZIP and its top-level `classes*.dex` entries are decompressed one at a
+//!    time, within [`AppLimits`], and matched against the tracker
+//!    signatures. Anything that stops it short is reported in
+//!    [`AppTrackers::issues`], never in a file's own result.
+//!
+//! The deadline and the DEX cap of step 2 are the app's ([`AppBudget`]), not
+//! the call's: the caller passes what is left and subtracts what was read.
+//! [`scan_app_files`] runs both steps over the same handles, with one
+//! deadline (kept until the JNI layer moves to the two steps).
 //!
 //! All input is hostile: header values only ever tighten limits, and no
 //! input makes this module panic.
 
 use std::collections::BTreeSet;
-use std::fs::File;
 use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sha2::Digest;
 
-use super::archive::{Limits, Zip64Search, declared_directory_bound};
+use super::archive::{
+    Limits, Zip64Search, declared_directory_bound, entry_names, unicode_path_records,
+};
 use super::dex::dex_type_names;
+use super::positional::PositionalFile;
 use super::rules::is_classes_dex_name;
 use super::trackers::TrackerDb;
 use crate::hashset::{HashSet256, Sha256};
 
-/// Chunk size of the streaming hash; the deadline is checked between chunks.
 const HASH_CHUNK: usize = 64 * 1024;
 /// Minimum ratio-based cap of a DEX: tiny, highly compressible entries must
 /// not trip `max_ratio` (same floor as the archive walker).
@@ -46,7 +53,9 @@ pub struct AppLimits {
     pub max_file_bytes: u64,
     /// Largest uncompressed DEX entry.
     pub max_dex_bytes: u64,
-    /// Uncompressed DEX bytes read across all files of the app.
+    /// Most uncompressed DEX bytes one tracker call reads, across all its
+    /// files; [`AppBudget::dex_bytes`] (what is left of the app's) may
+    /// lower it.
     pub max_total_dex_bytes: u64,
     /// Most central-directory records an APK may declare.
     pub max_entries: u32,
@@ -62,7 +71,9 @@ pub struct AppLimits {
     pub max_searched_directory_bytes: u64,
     /// Largest uncompressed/compressed ratio of a DEX entry.
     pub max_ratio: u64,
-    /// Wall-clock budget of the whole analysis.
+    /// Longest deadline of one call: [`scan_app_files`] uses it, and the
+    /// budgets given to [`hash_app_files`] and [`app_trackers`] (what is
+    /// left of the app's) are capped by it.
     pub max_duration: Duration,
 }
 
@@ -94,16 +105,19 @@ pub enum ScanIssue {
     /// directory larger than `max_directory_bytes`, or one the ZIP reader
     /// would search more than `max_searched_directory_bytes` for.
     ZipLimit,
-    /// The archive repeats an entry name.
+    /// The archive repeats an entry name, or an entry's Unicode Path extra
+    /// field (0x7075) names it differently from its header (Rust M1).
     Ambiguous,
     /// A DEX entry could not be read or is not a well-formed DEX.
     DexInvalid,
-    /// A DEX entry is larger than `max_dex_bytes`, or the app's DEX
-    /// exceeded `max_total_dex_bytes`, or its buffer could not be reserved.
+    /// A DEX entry is larger than `max_dex_bytes`, or the DEX budget of the
+    /// call (`max_total_dex_bytes`, or what is left of the app's) was
+    /// exceeded, or its buffer could not be reserved.
     DexTooLarge,
     /// A DEX entry expands beyond `max_ratio` times its compressed size.
     Ratio,
-    /// `max_duration` elapsed.
+    /// The call's deadline passed (`max_duration`, or what was left of the
+    /// app's budget).
     TimeLimit,
 }
 
@@ -148,7 +162,33 @@ pub struct AppScan {
     pub tracker_issues: Vec<ScanIssue>,
 }
 
-/// One deadline for the whole analysis.
+/// What is left of one app's budget for the tracker step, which the caller
+/// carries across calls (a split may be analysed in another call than its
+/// base): the deadline and the DEX cap are the app's, not each call's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppBudget {
+    /// Time left; the call's deadline is this from its start (capped by
+    /// [`AppLimits::max_duration`]).
+    pub duration: Duration,
+    /// Uncompressed DEX bytes left (capped by
+    /// [`AppLimits::max_total_dex_bytes`]).
+    pub dex_bytes: u64,
+}
+
+/// Result of [`app_trackers`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppTrackers {
+    /// Tracker ids found in any DEX of any file, sorted and unique.
+    pub trackers: Vec<String>,
+    /// Why the step is incomplete, in first-seen order, without repeats.
+    /// Empty means every DEX of every file was analysed.
+    pub issues: Vec<ScanIssue>,
+    /// Uncompressed DEX bytes read by this call, probe bytes included: the
+    /// caller subtracts them from [`AppBudget::dex_bytes`].
+    pub dex_bytes_read: u64,
+}
+
+/// One deadline for a call.
 struct Clock {
     deadline: Option<Instant>,
     /// Tests only: expire after this many more checks.
@@ -178,9 +218,55 @@ impl Clock {
     }
 }
 
-/// Analyses the APK files of one app. With `detect_trackers == false` only
-/// the hashes are computed: no file is opened as a ZIP and no DEX is read,
-/// and `trackers` and `tracker_issues` are empty.
+/// Step 1: the hash of every file of one app, in the order of `paths`.
+/// `budget` is the time left for it (capped by `limits.max_duration`); a
+/// file not hashed by then is [`ScanIssue::TimeLimit`]. No file is read as a
+/// ZIP, so nothing about a file's structure costs it its hash.
+pub fn hash_app_files(
+    paths: &[&Path],
+    hashes: Option<&HashSet256>,
+    limits: &AppLimits,
+    budget: Duration,
+) -> Vec<FileResult> {
+    let clock = Clock::new(budget.min(limits.max_duration));
+    paths
+        .iter()
+        .map(|p| {
+            let hashed =
+                open_positional(p).and_then(|mut f| hash_positional(&mut f, limits, &clock));
+            file_result(hashed, hashes)
+        })
+        .collect()
+}
+
+/// Step 2: the trackers in the top-level DEX of `files` (the APKs of one
+/// app, or some of them), within `limits` and what is left of the app's
+/// `budget`: the deadline is `budget.duration` from now and the DEX cap is
+/// `budget.dex_bytes`, each capped by its limit, for this call. Returns how
+/// many DEX bytes were read, for the caller to subtract.
+pub fn app_trackers<R: Read + Seek>(
+    files: &mut [R],
+    trackers: &TrackerDb,
+    limits: &AppLimits,
+    budget: &AppBudget,
+) -> AppTrackers {
+    let clock = Clock::new(budget.duration.min(limits.max_duration));
+    let dex_bytes = budget.dex_bytes.min(limits.max_total_dex_bytes);
+    trackers_with_clock(
+        files.iter_mut().map(Ok),
+        trackers,
+        limits,
+        dex_bytes,
+        &clock,
+    )
+}
+
+/// Analyses the APK files of one app: [`hash_app_files`] and, with
+/// `detect_trackers`, [`app_trackers`] over the same handles, with one
+/// deadline (`limits.max_duration`) and the DEX cap of `limits`. With
+/// `detect_trackers == false` no file is opened as a ZIP and no DEX is read,
+/// and `trackers` and `tracker_issues` are empty. A file without a hash is
+/// not analysed for trackers either, and its issue is also a tracker issue.
 pub fn scan_app_files(
     paths: &[&Path],
     hashes: Option<&HashSet256>,
@@ -200,71 +286,74 @@ fn scan_with_clock(
     detect_trackers: bool,
     clock: &Clock,
 ) -> AppScan {
-    // Phase 1. The handles stay open (one per path) for phase 2.
-    let hashed: Vec<Result<(File, Sha256, u64), ScanIssue>> = paths
+    // Step 1. The handles stay open (one per path) for step 2.
+    let mut hashed: Vec<Result<(PositionalFile, FileResult), ScanIssue>> = paths
         .iter()
         .map(|p| {
-            let mut file = open_regular(p)?;
-            let (sha, size) = hash_file(&mut file, limits, clock)?;
-            Ok((file, sha, size))
+            let mut file = open_positional(p)?;
+            let (sha, size) = hash_positional(&mut file, limits, clock)?;
+            let result = file_result(Ok((sha, size)), hashes);
+            Ok((file, result))
+        })
+        .collect();
+    let files = hashed
+        .iter()
+        .map(|h| match h {
+            Ok((_, result)) => result.clone(),
+            Err(issue) => file_result(Err(*issue), hashes),
         })
         .collect();
     let mut scan = AppScan {
-        files: hashed
-            .iter()
-            .map(|h| match h {
-                Ok((_, sha, size)) => FileResult {
-                    sha256: Some(*sha),
-                    size: *size,
-                    known: hashes.is_some_and(|set| set.contains(sha)),
-                    issue: None,
-                },
-                Err(issue) => FileResult {
-                    sha256: None,
-                    size: 0,
-                    known: false,
-                    issue: Some(*issue),
-                },
-            })
-            .collect(),
+        files,
         ..AppScan::default()
     };
     if detect_trackers {
-        let mut dex = DexPhase {
-            trackers,
-            limits,
-            clock,
-            read: 0,
-            found: BTreeSet::new(),
-            issues: Vec::new(),
-            stop: false,
-        };
-        for h in &hashed {
-            match h {
-                // A file that was not hashed was not analysed either.
-                Err(issue) => dex.report(*issue),
-                Ok((file, _, size)) if !dex.stop => dex.scan_file(file, *size),
-                Ok(_) => {}
-            }
-        }
-        scan.trackers = dex.found.into_iter().collect();
-        scan.tracker_issues = dex.issues;
+        let readers = hashed
+            .iter_mut()
+            .map(|h| h.as_mut().map(|(file, _)| file).map_err(|issue| *issue));
+        let found =
+            trackers_with_clock(readers, trackers, limits, limits.max_total_dex_bytes, clock);
+        scan.trackers = found.trackers;
+        scan.tracker_issues = found.issues;
     }
     scan
 }
 
+fn file_result(
+    hashed: Result<(Sha256, u64), ScanIssue>,
+    hashes: Option<&HashSet256>,
+) -> FileResult {
+    match hashed {
+        Ok((sha, size)) => FileResult {
+            sha256: Some(sha),
+            size,
+            known: hashes.is_some_and(|set| set.contains(&sha)),
+            issue: None,
+        },
+        Err(issue) => FileResult {
+            sha256: None,
+            size: 0,
+            known: false,
+            issue: Some(issue),
+        },
+    }
+}
+
+/// Opens `path` as a [`PositionalFile`]: only a regular file, checked on
+/// the handle (fstat), so the check and the reads concern the same file.
+fn open_positional(path: &Path) -> Result<PositionalFile, ScanIssue> {
+    PositionalFile::new(open_regular(path)?).map_err(|_| ScanIssue::Unreadable)
+}
+
 /// Opens `path` for reading without blocking (a FIFO would block a plain
-/// open until a writer appears) and keeps it only if the handle is a regular
-/// file (fstat), so the check and the reads concern the same file.
+/// open until a writer appears), then clears `O_NONBLOCK`. Whether it is a
+/// regular file is checked on the handle by [`PositionalFile::new`].
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn open_regular(path: &Path) -> Result<File, ScanIssue> {
+fn open_regular(path: &Path) -> Result<std::fs::File, ScanIssue> {
     use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
     let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
-    let file = File::from(open(path, flags, Mode::empty()).map_err(|_| ScanIssue::Unreadable)?);
-    let meta = file.metadata().map_err(|_| ScanIssue::Unreadable)?;
-    if !meta.is_file() {
-        return Err(ScanIssue::Unreadable);
-    }
+    let file =
+        std::fs::File::from(open(path, flags, Mode::empty()).map_err(|_| ScanIssue::Unreadable)?);
     // Reads of a regular file ignore O_NONBLOCK; clear it all the same.
     let fl = fcntl_getfl(&file).map_err(|_| ScanIssue::Unreadable)?;
     fcntl_setfl(&file, fl - OFlags::NONBLOCK).map_err(|_| ScanIssue::Unreadable)?;
@@ -272,25 +361,25 @@ fn open_regular(path: &Path) -> Result<File, ScanIssue> {
 }
 
 /// Other hosts (the CLI and tests off Linux): a plain open, which a FIFO can
-/// block, then the same regular-file check on the handle.
+/// block.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn open_regular(path: &Path) -> Result<File, ScanIssue> {
-    let file = File::open(path).map_err(|_| ScanIssue::Unreadable)?;
-    let meta = file.metadata().map_err(|_| ScanIssue::Unreadable)?;
-    if !meta.is_file() {
-        return Err(ScanIssue::Unreadable);
-    }
-    Ok(file)
+fn open_regular(path: &Path) -> Result<std::fs::File, ScanIssue> {
+    std::fs::File::open(path).map_err(|_| ScanIssue::Unreadable)
 }
 
-/// SHA-256 and length of an open regular file, read in chunks.
-fn hash_file(
-    file: &mut File,
+/// SHA-256 and length of a file, read in chunks at its own cursor. Reads
+/// go to the real end of the file, not to the length it had when opened:
+/// a file over `max_file_bytes` is [`ScanIssue::TooLarge`] (by that length
+/// or by the bytes read, if it grows), and one whose bytes are not exactly
+/// that length (it shrank or grew while read) is [`ScanIssue::Unreadable`].
+/// So a hash always describes the bytes `0..file.len()` that the tracker
+/// step reads through the same handle.
+fn hash_positional(
+    file: &mut PositionalFile,
     limits: &AppLimits,
     clock: &Clock,
 ) -> Result<(Sha256, u64), ScanIssue> {
-    let meta = file.metadata().map_err(|_| ScanIssue::Unreadable)?;
-    if meta.len() > limits.max_file_bytes {
+    if file.len() > limits.max_file_bytes {
         return Err(ScanIssue::TooLarge);
     }
     let mut hasher = sha2::Sha256::new();
@@ -300,32 +389,71 @@ fn hash_file(
         if clock.expired() {
             return Err(ScanIssue::TimeLimit);
         }
-        let n = match file.read(&mut buf) {
+        let n = match file.read_at(&mut buf, total) {
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(_) => return Err(ScanIssue::Unreadable),
         };
-        // The file may have grown since `metadata`: count what is read.
         total = total.saturating_add(n as u64);
         if total > limits.max_file_bytes {
             return Err(ScanIssue::TooLarge);
         }
         hasher.update(&buf[..n]);
     }
+    if total != file.len() {
+        // Changed while read: the hash would describe neither version.
+        return Err(ScanIssue::Unreadable);
+    }
     Ok((hasher.finalize().into(), total))
 }
 
-/// State of the tracker phase across the files of one app.
+/// The tracker step over `files` in order; a file given as an issue (not
+/// hashed) is not read, and its issue is reported.
+fn trackers_with_clock<'r, R: Read + Seek + 'r>(
+    files: impl IntoIterator<Item = Result<&'r mut R, ScanIssue>>,
+    trackers: &TrackerDb,
+    limits: &AppLimits,
+    dex_bytes: u64,
+    clock: &Clock,
+) -> AppTrackers {
+    let mut dex = DexPhase {
+        trackers,
+        limits,
+        clock,
+        dex_bytes,
+        read: 0,
+        found: BTreeSet::new(),
+        issues: Vec::new(),
+        stop: false,
+    };
+    for file in files {
+        match file {
+            // A file that was not hashed was not analysed either.
+            Err(issue) => dex.report(issue),
+            Ok(reader) if !dex.stop => dex.scan_file(reader),
+            Ok(_) => {}
+        }
+    }
+    AppTrackers {
+        trackers: dex.found.into_iter().collect(),
+        issues: dex.issues,
+        dex_bytes_read: dex.read,
+    }
+}
+
+/// State of the tracker step across the files of one call.
 struct DexPhase<'a> {
     trackers: &'a TrackerDb,
     limits: &'a AppLimits,
     clock: &'a Clock,
+    /// Uncompressed DEX bytes this call may read.
+    dex_bytes: u64,
     /// Uncompressed DEX bytes read so far, probe bytes included.
     read: u64,
     found: BTreeSet<String>,
     issues: Vec<ScanIssue>,
-    /// The deadline or the total DEX budget ended the phase.
+    /// The deadline or the DEX budget ended the step.
     stop: bool,
 }
 
@@ -336,8 +464,8 @@ impl DexPhase<'_> {
         }
     }
 
-    fn scan_file(&mut self, file: &File, hashed: u64) {
-        if let Err(issue) = self.try_scan_file(file, hashed) {
+    fn scan_file<R: Read + Seek + ?Sized>(&mut self, file: &mut R) {
+        if let Err(issue) = self.try_scan_file(file) {
             if issue == ScanIssue::TimeLimit {
                 self.stop = true;
             }
@@ -347,11 +475,10 @@ impl DexPhase<'_> {
 
     /// Returns the issue that ended this file early; per-DEX issues that do
     /// not end it are reported directly.
-    fn try_scan_file(&mut self, file: &File, hashed: u64) -> Result<(), ScanIssue> {
+    fn try_scan_file<R: Read + Seek + ?Sized>(&mut self, file: &mut R) -> Result<(), ScanIssue> {
         if self.clock.expired() {
             return Err(ScanIssue::TimeLimit);
         }
-        // `&File` reads and seeks the handle hashed in phase 1.
         let mut reader = BufReader::new(file);
         // Bound the central directory (records and bytes) before the ZIP
         // reader parses it, which holds all of it in memory, and refuse the
@@ -368,11 +495,12 @@ impl DexPhase<'_> {
         let file_len = reader
             .seek(SeekFrom::End(0))
             .map_err(|_| ScanIssue::Unreadable)?;
-        if file_len != hashed {
-            // Changed since it was hashed: the result would not describe it.
-            return Err(ScanIssue::Unreadable);
-        }
-        let mut archive = zip::ZipArchive::new(reader).map_err(|_| ScanIssue::NotZip)?;
+        // The parsed directory, without the archive's hold on the reader:
+        // entries are read through `reader`, which the record pass below
+        // needs too.
+        let archive = zip::ZipArchive::new(&mut reader)
+            .map_err(|_| ScanIssue::NotZip)?
+            .metadata();
         if archive.len() as u64 > u64::from(self.limits.max_entries) {
             return Err(ScanIssue::ZipLimit);
         }
@@ -380,24 +508,40 @@ impl DexPhase<'_> {
             // The reader keeps one of the copies; Android may use another.
             return Err(ScanIssue::Ambiguous);
         }
+        // Rust M1: the header name of every record with a Unicode Path
+        // field, which the ZIP reader replaces with the field's.
+        let records = (0..archive.len())
+            .filter_map(|i| archive.entry(i).ok().map(|e| e.central_header_start()))
+            .collect();
+        let headers =
+            unicode_path_records(&mut reader, records).map_err(|_| ScanIssue::Unreadable)?;
         // Sum of the compressed sizes claimed by the DEX entries read.
         let mut claimed_total = 0u64;
         for i in 0..archive.len() {
             if self.clock.expired() {
                 return Err(ScanIssue::TimeLimit);
             }
-            let is_dex = match archive.name_for_index(i) {
-                Some(Ok(name)) => is_classes_dex_name(&name),
+            let Ok(entry) = archive.entry(i) else {
+                self.report(ScanIssue::DexInvalid);
+                continue;
+            };
+            let names = match entry.name() {
+                Ok(shown) => entry_names(&shown, headers.get(&entry.central_header_start())),
                 // An unreadable name might be a DEX.
-                _ => {
+                Err(_) => {
                     self.report(ScanIssue::DexInvalid);
                     continue;
                 }
             };
-            if !is_dex {
+            if names.differ {
+                // Readers disagree on the name: Android reads the header's.
+                self.report(ScanIssue::Ambiguous);
+            }
+            if !names.any(is_classes_dex_name) {
                 continue;
             }
-            let Ok(mut entry) = archive.by_index(i) else {
+            let Ok(mut entry) = entry.with_reader(&mut reader, zip::read::ZipReadOptions::new())
+            else {
                 // Encrypted, unsupported method, bad local header...
                 self.report(ScanIssue::DexInvalid);
                 continue;
@@ -415,7 +559,7 @@ impl DexPhase<'_> {
                 self.report(ScanIssue::DexInvalid);
                 continue;
             }
-            let remaining = self.limits.max_total_dex_bytes.saturating_sub(self.read);
+            let remaining = self.dex_bytes.saturating_sub(self.read);
             let ratio_cap = claimed
                 .max(1)
                 .saturating_mul(self.limits.max_ratio)
@@ -441,7 +585,7 @@ impl DexPhase<'_> {
             }
             if data.len() as u64 > cap {
                 if cap == remaining {
-                    // The app's DEX budget is spent: nothing more is read.
+                    // The DEX budget is spent: nothing more is read.
                     self.stop = true;
                     return Err(ScanIssue::DexTooLarge);
                 }
@@ -551,12 +695,12 @@ mod tests {
         assert_eq!(r.files[1].issue, Some(ScanIssue::TimeLimit));
     }
 
-    /// Final review R4 M4: a file that changes between its hash (phase 1)
-    /// and its DEX (phase 2) is refused, since what phase 2 found would
-    /// describe a file other than the one hashed. Both phases use one
-    /// handle, as in `scan_with_clock`.
+    /// Final review R4 M4, now over a positional handle: the tracker step
+    /// reads exactly the bytes the hash step hashed through the same
+    /// handle. Bytes appended after the hash are past its end; a file
+    /// truncated after it is unreadable.
     #[test]
-    fn file_changed_between_hash_and_dex_is_refused() {
+    fn file_changed_between_hash_and_dex() {
         let dir = Tmp(
             std::env::temp_dir().join(format!("korin-app-unit-changed-{}", std::process::id()))
         );
@@ -570,30 +714,77 @@ mod tests {
         .unwrap();
         let limits = AppLimits::default();
         let clock = Clock::new(limits.max_duration);
-        let phase2 = |file: &File, hashed: u64| {
-            let mut dex = DexPhase {
-                trackers: &db,
-                limits: &limits,
-                clock: &clock,
-                read: 0,
-                found: BTreeSet::new(),
-                issues: Vec::new(),
-                stop: false,
-            };
-            dex.scan_file(file, hashed);
-            (dex.found.into_iter().collect::<Vec<_>>(), dex.issues)
+        let step2 = |file: &mut PositionalFile| {
+            let r = trackers_with_clock([Ok(file)], &db, &limits, u64::MAX, &clock);
+            (r.trackers, r.issues)
         };
-        let mut file = open_regular(&path).unwrap();
-        let (_, size) = hash_file(&mut file, &limits, &clock).unwrap();
-        // Unchanged: the DEX of the file hashed is read.
-        assert_eq!(phase2(&file, size), (vec!["fake".to_string()], vec![]));
-        // Appended to after its hash: refused, nothing found.
+        let mut file = open_positional(&path).unwrap();
+        let (_, size) = hash_positional(&mut file, &limits, &clock).unwrap();
+        assert_eq!(size, file.len());
+        assert_eq!(step2(&mut file), (vec!["fake".to_string()], vec![]));
+        // Appended to after its hash: still the bytes hashed.
         std::fs::OpenOptions::new()
             .append(true)
             .open(&path)
             .unwrap()
             .write_all(b"appended after the hash")
             .unwrap();
-        assert_eq!(phase2(&file, size), (vec![], vec![ScanIssue::Unreadable]));
+        file.seek(SeekFrom::Start(0)).unwrap();
+        assert_eq!(step2(&mut file), (vec!["fake".to_string()], vec![]));
+        // Truncated after its hash: refused, nothing found.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(size / 2)
+            .unwrap();
+        assert_eq!(step2(&mut file), (vec![], vec![ScanIssue::Unreadable]));
+    }
+
+    /// A file whose length changes between its open and the end of its
+    /// hash is not hashed: shrunk midway (positional reads hit its end
+    /// early) or grown (more bytes than the length the tracker step reads).
+    #[test]
+    fn file_changed_while_hashed_has_no_hash() {
+        let dir =
+            Tmp(std::env::temp_dir().join(format!("korin-app-unit-hashed-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let path = dir.0.join("a.apk");
+        let limits = AppLimits::default();
+        let clock = Clock::new(limits.max_duration);
+        // Shorter than when it was opened, after one chunk.
+        std::fs::write(&path, vec![1u8; 3 * HASH_CHUNK]).unwrap();
+        let mut file = open_positional(&path).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(HASH_CHUNK as u64 + 10)
+            .unwrap();
+        assert_eq!(
+            hash_positional(&mut file, &limits, &clock),
+            Err(ScanIssue::Unreadable)
+        );
+        // Grows after it was opened.
+        std::fs::write(&path, b"short").unwrap();
+        let mut file = open_positional(&path).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b" and longer")
+            .unwrap();
+        assert_eq!(
+            hash_positional(&mut file, &limits, &clock),
+            Err(ScanIssue::Unreadable)
+        );
+        // Unchanged: hashed, with its length.
+        let mut file = open_positional(&path).unwrap();
+        let (sha, size) = hash_positional(&mut file, &limits, &clock).unwrap();
+        assert_eq!(size, 16);
+        assert_eq!(
+            sha,
+            crate::hashset::sha256_reader(&b"short and longer"[..]).unwrap()
+        );
     }
 }

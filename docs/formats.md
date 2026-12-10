@@ -379,26 +379,48 @@ rastreadores. `TrackerDb::from_json` la rechaza entera si no cumple todas estas 
 
 ## Análisis de una app instalada (`scan::app`)
 
-`korin_core::scan::scan_app_files(paths, hashes, trackers, limits, detect_trackers)` analiza los
-archivos de una app (el APK base y sus splits) **leyéndolos desde su ruta**, sin cargar ninguno
-entero en memoria. Devuelve un `AppScan`:
+El análisis de una app (el APK base y sus splits) son **dos pasos**, que la app ejecuta y guarda uno
+tras otro, para que el de rastreadores nunca cueste el hash de un archivo (spec del Plan 5b, §5.2):
+el veredicto por hash se guarda antes de leer ninguna estructura, y si el segundo paso falla o el
+proceso que lo ejecuta muere, el hash sigue ahí. Ningún archivo se carga entero en memoria.
 
-- `files`: un `FileResult` por ruta, en el orden de `paths`: `sha256` (o ninguno), `size` (bytes
-  hasheados), `known` (el hash está en `hashes`; siempre `false` sin `hashes`) e `issue`.
-- `trackers`: los `id` de trackers.json encontrados en cualquier DEX de cualquier archivo, ordenados y
-  sin repetir.
-- `tracker_issues`: por qué la fase de rastreadores quedó incompleta, en el orden en que aparecen y
-  sin repetir. **Vacía significa que se analizaron todos los DEX de todos los archivos.**
+- `korin_core::scan::hash_app_files(paths, hashes, limits, budget)` es el **paso 1**: devuelve un
+  `FileResult` por ruta, en el orden de `paths`: `sha256` (o ninguno), `size` (bytes hasheados),
+  `known` (el hash está en `hashes`; siempre `false` sin `hashes`) e `issue`. `budget` es el tiempo
+  que le queda (como mucho `max_duration`). **Nunca abre un archivo como ZIP.**
+- `korin_core::scan::app_trackers(files, trackers, limits, budget)` es el **paso 2**, sobre
+  lectores (`Read + Seek`; en la app, descriptores leídos con `PositionalFile`). Devuelve un
+  `AppTrackers`:
+  - `trackers`: los `id` de trackers.json encontrados en cualquier DEX de cualquier archivo,
+    ordenados y sin repetir;
+  - `issues`: por qué el paso quedó incompleto, en el orden en que aparecen y sin repetir. **Vacía
+    significa que se analizaron todos los DEX de todos los archivos;**
+  - `dex_bytes_read`: los bytes de DEX descomprimidos que leyó esta llamada (contando el byte de
+    sondeo), para que la app los reste de su presupuesto.
+- `korin_core::scan::scan_app_files(paths, hashes, trackers, limits, detect_trackers)` hace los dos
+  pasos sobre los mismos descriptores, con un solo plazo (`max_duration`) y el tope de DEX de
+  `limits`, y devuelve un `AppScan` (`files`, `trackers` y `tracker_issues`; un archivo sin hash no
+  se analiza y su motivo pasa también a `tracker_issues`). Con `detect_trackers == false`, para las
+  apps del sistema sin análisis completo, el paso 2 no existe: `trackers` y `tracker_issues` salen
+  vacíos. Sigue mientras la capa JNI no use los dos pasos (Plan 5b, Tarea 2, que la borra).
 
-Dos fases, en este orden, para que la de rastreadores nunca cueste el hash de un archivo:
+**Presupuesto por app, no por llamada** (`AppBudget`; spec del Plan 5b, §5.11). El plazo y el tope de
+DEX son **de la app**: una app de muchos splits puede analizarse en varias llamadas, y entre todas
+tiene 90 s y 512 MiB de DEX, no 90 s y 512 MiB cada una. La app lleva la cuenta de lo que queda y
+lo pasa en cada llamada: `AppBudget { duration, dex_bytes }`. El plazo de la llamada es `duration`
+desde que empieza (como mucho `max_duration`) y su tope de DEX es el menor de `dex_bytes` y
+`max_total_dex_bytes`; la llamada devuelve `dex_bytes_read` y la app resta eso y el tiempo que pasó.
+Con el presupuesto agotado, la llamada no lee nada: `time_limit` (sin tiempo) o `dex_too_large` (sin
+bytes de DEX, tras el byte de sondeo).
 
-1. **Hash.** Cada archivo se lee en trozos de 64 KiB y se calcula su SHA-256. El plazo se comprueba
-   antes de cada trozo. Un archivo que no es un fichero regular o no se puede abrir o leer da
-   `unreadable`; uno de más de `max_file_bytes` (por sus metadatos o por los bytes leídos, si crece)
-   da `too_large`; el plazo da `time_limit`. Los tres dejan el archivo **sin hash**.
-2. **Rastreadores** (solo con `detect_trackers`; con `false`, para las apps del sistema sin análisis
-   completo, esta fase no existe: ningún archivo se abre como ZIP, no se lee ningún DEX y
-   `trackers` y `tracker_issues` salen vacíos). Para cada archivo con hash:
+1. **Hash.** Cada archivo se abre una vez y se lee en trozos de 64 KiB con lecturas posicionales; el
+   plazo se comprueba antes de cada trozo. Un archivo que no es un fichero regular o no se puede
+   abrir o leer da `unreadable`; uno de más de `max_file_bytes` (por su longitud al abrirlo o por los
+   bytes leídos, si crece) da `too_large`; el plazo da `time_limit`. Un archivo cuyos bytes no son
+   exactamente la longitud que tenía al abrirlo (encogió o creció mientras se leía) da `unreadable`.
+   Todos dejan el archivo **sin hash**: un hash siempre describe los bytes `0..longitud` que el paso 2
+   lee con el mismo descriptor.
+2. **Rastreadores.** Para cada archivo:
    - antes de que el lector de ZIP lea nada, se acota el número de registros del directorio central
      con el registro de fin de directorio (la misma comprobación que el recorrido de ZIP hace con los
      archivos anidados, ahora sobre `Read + Seek`); más de `max_entries` da `zip_limit`, y un
@@ -410,21 +432,29 @@ Dos fases, en este orden, para que la de rastreadores nunca cueste el hash de un
      archivo conserva su hash;
    - un archivo que el lector no acepta da `not_zip`; un nombre de entrada repetido, `ambiguous` (el
      lector se queda con una copia y Android puede usar otra), y no se lee ningún DEX de ese archivo;
+   - **campo extra «Unicode Path» (0x7075; Rust M1).** El lector de ZIP (zip 9.9.0) sustituye el
+     nombre de la cabecera por el de ese campo cuando el CRC del campo coincide con el nombre de la
+     cabecera, y Android lo ignora y usa el de la cabecera. Por eso se leen además los registros del
+     directorio central (una pasada más, acotada por el mismo tope de bytes) y, para cada entrada con
+     ese campo, se compara el nombre de la cabecera con el de cada campo, coincida o no su CRC. Si
+     difieren, la regla de `classes*.dex` se aplica a **todos** los nombres (un DEX con cualquiera de
+     ellos se analiza) y el archivo da `ambiguous`, aunque la entrada no sea un DEX con ninguno: los
+     lectores no se ponen de acuerdo en qué contiene el archivo. Un campo que repite el nombre de la
+     cabecera no es ningún problema;
    - solo se descomprimen las entradas `classes.dex` y `classes<N>.dex` **de primer nivel**, una a
      una (un solo DEX en memoria). Cada una se lee hasta su tope más un byte: el menor de
      `max_dex_bytes`, `max_ratio` veces su tamaño comprimido declarado (con un mínimo de 1 MiB) y lo
-     que quede de `max_total_dex_bytes`. El tamaño comprimido declarado solo cuenta si cabe en el
-     archivo y la suma de los de los DEX no lo supera; si no, `dex_invalid`;
+     que quede del tope de DEX de la llamada. El tamaño comprimido declarado solo cuenta si cabe en
+     el archivo y la suma de los de los DEX no lo supera; si no, `dex_invalid`;
    - pasar el tope da `ratio` si mandaba la ratio, `dex_too_large` si mandaba `max_dex_bytes`, y
-     `dex_too_large` también si se agotó `max_total_dex_bytes`, que termina la fase para toda la app;
+     `dex_too_large` también si se agotó el tope de DEX de la llamada, que termina el paso;
    - si no se puede reservar el búfer de un DEX (un espacio de direcciones de 32 bits sin hueco
      contiguo), ese DEX da `dex_too_large` y se sigue con los demás: el proceso no aborta;
    - un DEX que no se puede leer o que no es un DEX válido da `dex_invalid`, y se sigue con los
      demás;
-   - el plazo, que se comprueba antes de cada archivo y de cada entrada DEX, da `time_limit` y
-     termina la fase;
-   - un archivo sin hash de la fase 1 no se analiza y su motivo pasa también a `tracker_issues`.
-   - Un split sin DEX no es ningún problema.
+   - el plazo, que se comprueba antes de cada archivo y de cada entrada, da `time_limit` y termina el
+     paso;
+   - un split sin DEX no es ningún problema.
 
 Ninguna entrada hace entrar en pánico al análisis. Los códigos de `ScanIssue::code` son estables:
 `unreadable`, `too_large`, `not_zip`, `zip_limit`, `ambiguous`, `dex_invalid`, `dex_too_large`,
@@ -436,12 +466,12 @@ Ninguna entrada hace entrar en pánico al análisis. Los códigos de `ScanIssue:
 |-------|-------------------|
 | `max_file_bytes` | 4 GiB por archivo hasheado |
 | `max_dex_bytes` | 64 MiB por DEX descomprimido |
-| `max_total_dex_bytes` | 512 MiB de DEX por llamada de análisis, no por app |
+| `max_total_dex_bytes` | 512 MiB de DEX como mucho por llamada; el presupuesto de la app (`AppBudget::dex_bytes`) lo reparte entre llamadas |
 | `max_entries` | 65 535 registros declarados en el directorio central |
 | `max_directory_bytes` | 32 MiB de directorio central (ver abajo) |
 | `max_searched_directory_bytes` | 256 KiB buscados para encontrar el directorio, sumados sobre los registros de fin (ver abajo) |
 | `max_ratio` | `Limits::default().max_ratio` (100) |
-| `max_duration` | 90 s por llamada, no por app; al vencer, todo archivo sin hash sale con `time_limit` y sin hash |
+| `max_duration` | 90 s como mucho por llamada; el presupuesto de la app (`AppBudget::duration`) lo reparte entre llamadas. Al vencer en el paso 1, todo archivo sin hash sale con `time_limit` y sin hash |
 
 **Divergencia con `scan::Limits`.** `AppLimits` no reutiliza los límites del análisis de ficheros
 (`scan::Limits`: 10 000 entradas, 128 MiB por entrada, 512 MiB en total, tres niveles de
@@ -490,12 +520,21 @@ registro donde dice el localizador. Por eso la comprobación previa **rechaza es
 `korin scan`, en memoria y acotado por el tamaño de la entrada, sí hace esa búsqueda, acotada, para
 contar las entradas.)
 
-**Un solo `open` por archivo.** Cada ruta se abre una vez, en la fase 1. En Linux y Android la
-apertura es no bloqueante (`O_NONBLOCK`, con rustix), así que una FIFO no detiene el análisis; el
-descriptor solo se acepta si `fstat` dice que es un fichero regular, y después se le quita
-`O_NONBLOCK`. La fase 2 lee el ZIP con el mismo descriptor, así que el hash y los rastreadores
-describen el mismo archivo; si su tamaño cambió entre las dos fases, la fase 2 da `unreadable`. En
-otros sistemas (la CLI fuera de Linux) la apertura es la normal, que una FIFO puede bloquear.
+**Lecturas posicionales (`PositionalFile`).** `PositionalFile::new(file)` acepta un `File` solo si
+`fstat` dice que es un fichero regular (si no, `InvalidInput`, que el análisis da como `unreadable`) y
+fija su longitud en ese momento. Lee con `pread` (`FileExt::read_at`) desde un cursor propio: el
+desplazamiento del descriptor, que comparten todas sus copias (en la app, también el otro lado de una
+llamada Binder), **nunca se usa ni se mueve**. Leer más allá de la longitud fijada es fin de archivo,
+así que lo que se añade después no se ve; un archivo que encoge por debajo de ella da un error
+(`UnexpectedEof`), nunca una lectura corta tomada por su final.
+
+**Un solo `open` por archivo.** `hash_app_files` y `scan_app_files` abren cada ruta una vez. En
+Linux y Android la apertura es no bloqueante (`O_NONBLOCK`, con rustix), así que una FIFO no detiene
+el análisis; el descriptor solo se acepta si `fstat` dice que es un fichero regular, y después se le
+quita `O_NONBLOCK`. `scan_app_files` lee el ZIP con el mismo descriptor que hasheó, a través de un
+`PositionalFile`, así que el hash y los rastreadores describen los mismos bytes: lo que se añade
+después del hash no se lee, y si el archivo encoge, el paso 2 da `unreadable`. En otros sistemas (la
+CLI fuera de Linux) la apertura es la normal, que una FIFO puede bloquear.
 
 ## Salida de `korin scan`
 

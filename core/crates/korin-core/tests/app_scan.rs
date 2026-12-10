@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use korin_core::hashset::{HashSet256, Sha256, sha256_reader};
-use korin_core::scan::{AppLimits, AppScan, ScanIssue, TrackerDb, scan_app_files};
+use korin_core::scan::{
+    AppBudget, AppLimits, AppScan, AppTrackers, PositionalFile, ScanIssue, TrackerDb, app_trackers,
+    hash_app_files, scan_app_files,
+};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -777,4 +780,502 @@ fn fifo_is_unreadable_without_blocking() {
         .expect("the scan blocked on the FIFO");
     assert_eq!(r.files[0].issue, Some(ScanIssue::Unreadable));
     assert_eq!(r.tracker_issues, vec![ScanIssue::Unreadable]);
+}
+
+// ---------------------------------------------------------------------------
+// Plan 5b, Task 1: the app scan in two steps. `hash_app_files` (the hash, in
+// the app's process) and `app_trackers` (the trackers, over readers, with a
+// budget that is the app's, not the call's). `scan_app_files` stays as a
+// wrapper over both until Task 2, and is the oracle here [S1].
+// ---------------------------------------------------------------------------
+
+fn budget() -> AppBudget {
+    AppBudget {
+        duration: Duration::from_secs(90),
+        dex_bytes: 512 * 1024 * 1024,
+    }
+}
+
+fn open_all(paths: &[&Path]) -> Vec<PositionalFile> {
+    paths
+        .iter()
+        .map(|p| PositionalFile::new(std::fs::File::open(p).unwrap()).unwrap())
+        .collect()
+}
+
+fn readers_scan(paths: &[&Path], limits: &AppLimits, budget: &AppBudget) -> AppTrackers {
+    let mut files = open_all(paths);
+    app_trackers(&mut files, &trackers(), limits, budget)
+}
+
+/// The hash step never reads a file as a ZIP: a corrupt archive (and a
+/// zip bomb) is only hashed, and nothing about its structure is an issue.
+#[test]
+fn hash_only_never_opens_zip() {
+    let d = dir();
+    let mut corrupt = base_apk();
+    let n = corrupt.len();
+    corrupt[n - 22..n - 18].copy_from_slice(b"XXXX"); // no end record
+    let bomb = zip_of(&[("classes.dex", &vec![0u8; 8 * 1024 * 1024])]);
+    let (pc, pb) = (
+        write(&d, "corrupt.apk", &corrupt),
+        write(&d, "bomb.apk", &bomb),
+    );
+    let set = HashSet256::build([sha(&corrupt)]);
+    let r = hash_app_files(
+        &[&pc, &pb],
+        Some(&set),
+        &AppLimits::default(),
+        budget().duration,
+    );
+    assert_eq!(r.len(), 2);
+    assert_eq!(r[0].sha256, Some(sha(&corrupt)));
+    assert_eq!(r[0].size, corrupt.len() as u64);
+    assert!(r[0].known);
+    assert_eq!(r[0].issue, None);
+    assert_eq!(r[1].sha256, Some(sha(&bomb)));
+    assert!(!r[1].known);
+    assert_eq!(r[1].issue, None);
+    // The tracker step does read it as a ZIP.
+    let t = readers_scan(&[&pc], &AppLimits::default(), &budget());
+    assert_eq!(t.issues, vec![ScanIssue::NotZip]);
+}
+
+#[test]
+fn hash_budget_expires_with_time_limit() {
+    let d = dir();
+    let (a, b) = (
+        write(&d, "a.apk", &base_apk()),
+        write(&d, "b.apk", &base_apk()),
+    );
+    let r = hash_app_files(&[&a, &b], None, &AppLimits::default(), Duration::ZERO);
+    for f in &r {
+        assert_eq!(f.sha256, None);
+        assert_eq!(f.size, 0);
+        assert!(!f.known);
+        assert_eq!(f.issue, Some(ScanIssue::TimeLimit));
+    }
+    // The budget is the caller's, not `max_duration`.
+    let limits = AppLimits {
+        max_duration: Duration::ZERO,
+        ..AppLimits::default()
+    };
+    let r = hash_app_files(&[&a], None, &limits, budget().duration);
+    assert_eq!(r[0].issue, Some(ScanIssue::TimeLimit));
+    let r = hash_app_files(&[&a], None, &AppLimits::default(), budget().duration);
+    assert_eq!(r[0].sha256, Some(sha(&base_apk())));
+}
+
+/// Two top-level entries named `classes.dex` (the second renamed in its
+/// local header and its directory record after writing).
+fn duplicate_dex_apk() -> Vec<u8> {
+    let mut z = zip_with(
+        &[
+            ("classes.dex", &build_dex(&["Lcom/example/Main;"])),
+            ("classes.dey", &build_dex(&[FAKE])),
+        ],
+        CompressionMethod::Stored,
+    );
+    let pat = b"classes.dey";
+    let at: Vec<usize> = (0..=z.len() - pat.len())
+        .filter(|&i| &z[i..i + pat.len()] == pat)
+        .collect();
+    assert_eq!(at.len(), 2);
+    for i in at {
+        z[i + pat.len() - 1] = b'x';
+    }
+    z
+}
+
+/// [S1] The tracker step over readers finds what the path scan found, with
+/// the same issues, over the same fabricated APKs.
+#[test]
+fn trackers_from_readers_equal_previous_path_scan() {
+    let d = dir();
+    let small = AppLimits {
+        max_dex_bytes: 4096,
+        ..AppLimits::default()
+    };
+    let big_dex = build_dex(&[THIRD, &"Lx/".repeat(2000)]);
+    let mut invalid = build_dex(&[OTHER]);
+    invalid[0] = b'X';
+    let sets: Vec<(Vec<Vec<u8>>, AppLimits)> = vec![
+        (vec![base_apk_with(FAKE)], AppLimits::default()),
+        (
+            vec![
+                base_apk_with(FAKE),
+                zip_of(&[
+                    ("classes.dex", &build_dex(&[OTHER])),
+                    ("classes2.dex", &build_dex(&[THIRD, "Lcom/x/Y;"])),
+                    (
+                        "lib/classes3.dex",
+                        &build_dex(&["Lio/github/egt17baa/none/A;"]),
+                    ),
+                ]),
+                zip_of(&[("res/a.xml", b"split")]),
+            ],
+            AppLimits::default(),
+        ),
+        (
+            vec![
+                b"not a zip".to_vec(),
+                zip_of(&[("classes.dex", &invalid)]),
+                base_apk_with(OTHER),
+            ],
+            AppLimits::default(),
+        ),
+        (
+            vec![zip_of(&[("classes.dex", &big_dex)]), base_apk_with(FAKE)],
+            small.clone(),
+        ),
+        (
+            vec![zip_of(&[("classes.dex", &vec![0u8; 4 * 1024 * 1024])])],
+            AppLimits::default(),
+        ),
+        (vec![duplicate_dex_apk()], AppLimits::default()),
+        (
+            vec![base_apk_with(FAKE), base_apk_with(OTHER)],
+            AppLimits {
+                max_total_dex_bytes: build_dex(&[FAKE]).len() as u64 + 10,
+                ..AppLimits::default()
+            },
+        ),
+    ];
+    for (n, (apks, limits)) in sets.iter().enumerate() {
+        let paths: Vec<PathBuf> = apks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| write(&d, &format!("s{n}-{i}.apk"), b))
+            .collect();
+        let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let old = scan_app_files(&refs, None, &trackers(), limits, true);
+        assert!(old.files.iter().all(|f| f.issue.is_none()), "set {n}");
+        let budget = AppBudget {
+            duration: limits.max_duration,
+            dex_bytes: limits.max_total_dex_bytes,
+        };
+        let new = readers_scan(&refs, limits, &budget);
+        assert_eq!(new.trackers, old.trackers, "set {n}");
+        assert_eq!(new.issues, old.tracker_issues, "set {n}");
+        let hashes = hash_app_files(&refs, None, limits, limits.max_duration);
+        assert_eq!(hashes, old.files, "set {n}");
+    }
+}
+
+/// The deadline is the app's: a later call gets what is left, and with
+/// nothing left it reads nothing.
+#[test]
+fn app_budget_spans_calls() {
+    let d = dir();
+    let a = write(&d, "a.apk", &base_apk_with(FAKE));
+    let b = write(&d, "b.apk", &base_apk_with(OTHER));
+    let first = readers_scan(&[&a], &AppLimits::default(), &budget());
+    assert_eq!(first.trackers, vec!["fake"]);
+    assert!(first.issues.is_empty());
+    let rest = AppBudget {
+        duration: Duration::ZERO,
+        dex_bytes: budget().dex_bytes - first.dex_bytes_read,
+    };
+    let second = readers_scan(&[&b], &AppLimits::default(), &rest);
+    assert_eq!(second.issues, vec![ScanIssue::TimeLimit]);
+    assert!(second.trackers.is_empty());
+    assert_eq!(second.dex_bytes_read, 0);
+    // `max_duration` still caps a larger budget.
+    let limits = AppLimits {
+        max_duration: Duration::ZERO,
+        ..AppLimits::default()
+    };
+    let capped = readers_scan(&[&b], &limits, &budget());
+    assert_eq!(capped.issues, vec![ScanIssue::TimeLimit]);
+}
+
+/// The DEX budget is the app's: the bytes read are reported exactly, and a
+/// later call with what is left stops at it.
+#[test]
+fn dex_budget_spans_calls() {
+    let d = dir();
+    let dex_a = build_dex(&[FAKE]);
+    let dex_b = build_dex(&[OTHER, "Lcom/example/Other;"]);
+    let dex_c = build_dex(&[THIRD]);
+    let a = write(
+        &d,
+        "a.apk",
+        &zip_of(&[("classes.dex", &dex_a), ("classes2.dex", &dex_c)]),
+    );
+    let b = write(&d, "b.apk", &zip_of(&[("classes.dex", &dex_b)]));
+    let total = (dex_a.len() + dex_c.len() + dex_b.len()) as u64;
+    let app = AppBudget {
+        duration: budget().duration,
+        dex_bytes: total - 1,
+    };
+    let first = readers_scan(&[&a], &AppLimits::default(), &app);
+    assert_eq!(first.trackers, vec!["fake", "third"]);
+    assert!(first.issues.is_empty());
+    assert_eq!(first.dex_bytes_read, (dex_a.len() + dex_c.len()) as u64);
+    let rest = AppBudget {
+        duration: budget().duration,
+        dex_bytes: app.dex_bytes - first.dex_bytes_read,
+    };
+    let second = readers_scan(&[&b], &AppLimits::default(), &rest);
+    assert_eq!(second.issues, vec![ScanIssue::DexTooLarge]);
+    assert!(second.trackers.is_empty());
+    // Read up to what was left plus the probe byte.
+    assert_eq!(second.dex_bytes_read, rest.dex_bytes + 1);
+    // With one byte more it fits exactly.
+    let enough = AppBudget {
+        dex_bytes: rest.dex_bytes + 1,
+        ..rest
+    };
+    let third = readers_scan(&[&b], &AppLimits::default(), &enough);
+    assert_eq!(third.trackers, vec!["other"]);
+    assert!(third.issues.is_empty());
+    assert_eq!(third.dex_bytes_read, dex_b.len() as u64);
+    // `max_total_dex_bytes` caps a larger budget for this call.
+    let limits = AppLimits {
+        max_total_dex_bytes: dex_b.len() as u64 - 1,
+        ..AppLimits::default()
+    };
+    let capped = readers_scan(&[&b], &limits, &budget());
+    assert_eq!(capped.issues, vec![ScanIssue::DexTooLarge]);
+}
+
+/// CRC-32 (IEEE) of `b`, as the Unicode Path extra field stores it.
+fn crc32(b: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in b {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// An APK whose entries carry an Info-ZIP Unicode Path extra field (0x7075):
+/// `(header name, Unicode Path name or none, CRC matches the header name,
+/// data)`.
+fn zip_with_unicode_paths(entries: &[(&str, Option<&str>, bool, &[u8])]) -> Vec<u8> {
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, upath, crc_ok, data) in entries {
+        let mut opts =
+            zip::write::FullFileOptions::default().compression_method(CompressionMethod::Deflated);
+        if let Some(u) = upath {
+            let crc = if *crc_ok {
+                crc32(name.as_bytes())
+            } else {
+                !crc32(name.as_bytes())
+            };
+            let mut field = vec![1u8];
+            field.extend_from_slice(&crc.to_le_bytes());
+            field.extend_from_slice(u.as_bytes());
+            opts.add_extra_field(0x7075, field, false).unwrap();
+        }
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+/// Rust M1: when the Unicode Path field and the header name disagree, a DEX
+/// under either name is read (Android reads the header name; the ZIP reader
+/// shows the field's), and the file is `ambiguous`.
+#[test]
+fn unicode_path_disagreeing_on_dex_name_is_ambiguous() {
+    let d = dir();
+    let fake = build_dex(&[FAKE]);
+    let other = build_dex(&[OTHER]);
+    let third = build_dex(&[THIRD]);
+    let cases: Vec<(Vec<u8>, Vec<&str>)> = vec![
+        // The header says DEX, the field (applied by the ZIP reader) not.
+        (
+            zip_with_unicode_paths(&[
+                ("classes.dex", None, true, &fake),
+                ("classes2.dex", Some("classes2.bin"), true, &other),
+            ]),
+            vec!["fake", "other"],
+        ),
+        // The field says DEX, the header (what Android reads) not.
+        (
+            zip_with_unicode_paths(&[("assets/a.bin", Some("classes.dex"), true, &third)]),
+            vec!["third"],
+        ),
+        // A field the ZIP reader ignores (bad CRC) still disagrees.
+        (
+            zip_with_unicode_paths(&[("assets/a.bin", Some("classes.dex"), false, &third)]),
+            vec!["third"],
+        ),
+        // A disagreement on a name that is not a DEX either way.
+        (
+            zip_with_unicode_paths(&[
+                ("classes.dex", None, true, &fake),
+                ("res/a.png", Some("res/b.png"), true, b"png"),
+            ]),
+            vec!["fake"],
+        ),
+    ];
+    // Sanity: the ZIP reader shows the field's name where its CRC matches
+    // the header name, and the header name where it does not.
+    let shown = |z: &[u8]| -> Vec<String> {
+        let a = zip::ZipArchive::new(Cursor::new(z)).unwrap();
+        a.file_names().map(|n| n.unwrap().into_owned()).collect()
+    };
+    assert_eq!(shown(&cases[0].0), vec!["classes.dex", "classes2.bin"]);
+    assert_eq!(shown(&cases[1].0), vec!["classes.dex"]);
+    assert_eq!(shown(&cases[2].0), vec!["assets/a.bin"]);
+    for (n, (apk, want)) in cases.iter().enumerate() {
+        let p = write(&d, &format!("u{n}.apk"), apk);
+        let t = readers_scan(&[&p], &AppLimits::default(), &budget());
+        assert_eq!(t.trackers, *want, "case {n}");
+        assert_eq!(t.issues, vec![ScanIssue::Ambiguous], "case {n}");
+        // The path scan (the wrapper) agrees.
+        let old = scan(&[&p], None, &AppLimits::default());
+        assert_eq!(old.trackers, *want, "case {n}");
+        assert_eq!(old.tracker_issues, vec![ScanIssue::Ambiguous], "case {n}");
+    }
+}
+
+#[test]
+fn unicode_path_agreeing_is_not_an_issue() {
+    let d = dir();
+    let apk = zip_with_unicode_paths(&[
+        (
+            "classes.dex",
+            Some("classes.dex"),
+            true,
+            &build_dex(&[FAKE]),
+        ),
+        (
+            "classes2.dex",
+            Some("classes2.dex"),
+            false,
+            &build_dex(&[OTHER]),
+        ),
+        ("res/a.xml", Some("res/a.xml"), true, b"xml"),
+    ]);
+    let p = write(&d, "a.apk", &apk);
+    let t = readers_scan(&[&p], &AppLimits::default(), &budget());
+    assert_eq!(t.trackers, vec!["fake", "other"]);
+    assert!(t.issues.is_empty());
+}
+
+/// The positional reader keeps its own cursor: another reader of the same
+/// descriptor (in the app, the other end of a Binder call) moving the
+/// shared offset between reads changes nothing, and neither do its reads
+/// move that offset.
+#[test]
+fn positional_reader_ignores_shared_offset() {
+    use std::io::{Read, Seek, SeekFrom};
+    let d = dir();
+    let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let p = write(&d, "a.apk", &bytes);
+    let file = std::fs::File::open(&p).unwrap();
+    let mut other = file.try_clone().unwrap(); // same open file description
+    let mut pf = PositionalFile::new(file).unwrap();
+    assert_eq!(pf.len(), bytes.len() as u64);
+    let mut got = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut k = 0u64;
+    loop {
+        other.seek(SeekFrom::Start((k * 7919) % 150_000)).unwrap();
+        let mut junk = [0u8; 13];
+        other.read_exact(&mut junk).unwrap();
+        let before = other.stream_position().unwrap();
+        let n = pf.read(&mut buf).unwrap();
+        assert_eq!(other.stream_position().unwrap(), before);
+        if n == 0 {
+            break;
+        }
+        got.extend_from_slice(&buf[..n]);
+        k += 1;
+    }
+    assert_eq!(got, bytes);
+    // Seeks are its own too, and past the end is end of file.
+    assert_eq!(
+        pf.seek(SeekFrom::End(-10)).unwrap(),
+        bytes.len() as u64 - 10
+    );
+    let mut tail = Vec::new();
+    pf.read_to_end(&mut tail).unwrap();
+    assert_eq!(tail, bytes[bytes.len() - 10..]);
+    assert_eq!(
+        pf.seek(SeekFrom::Current(5)).unwrap(),
+        bytes.len() as u64 + 5
+    );
+    assert_eq!(pf.read(&mut buf).unwrap(), 0);
+    assert!(
+        pf.seek(SeekFrom::Current(-(bytes.len() as i64) - 6))
+            .is_err()
+    );
+    // Bytes appended after it was opened are past its end.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&p)
+        .unwrap()
+        .write_all(b"appended")
+        .unwrap();
+    pf.seek(SeekFrom::Start(0)).unwrap();
+    let mut all = Vec::new();
+    pf.read_to_end(&mut all).unwrap();
+    assert_eq!(all, bytes);
+    // And the tracker step over readers works on it.
+    let apk = write(&d, "b.apk", &base_apk_with(FAKE));
+    let file = std::fs::File::open(&apk).unwrap();
+    let mut shared = file.try_clone().unwrap();
+    shared.seek(SeekFrom::Start(3)).unwrap();
+    let mut files = vec![PositionalFile::new(file).unwrap()];
+    let t = app_trackers(&mut files, &trackers(), &AppLimits::default(), &budget());
+    assert_eq!(t.trackers, vec!["fake"]);
+    assert_eq!(shared.stream_position().unwrap(), 3);
+}
+
+/// A file that shrinks while it is read is an error, never a hash of fewer
+/// bytes than it had when opened.
+#[test]
+fn file_truncated_midway_is_unreadable_never_a_hash() {
+    use std::io::Read;
+    let d = dir();
+    let bytes = vec![7u8; 300_000];
+    let p = write(&d, "a.apk", &bytes);
+    let mut pf = PositionalFile::new(std::fs::File::open(&p).unwrap()).unwrap();
+    let mut first = vec![0u8; 100_000];
+    pf.read_exact(&mut first).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_len(150_000)
+        .unwrap();
+    let err = sha256_reader(&mut pf).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    // The tracker step on a file truncated after it was opened: unreadable.
+    let apk = base_apk_with(FAKE);
+    let q = write(&d, "b.apk", &apk);
+    let mut files = open_all(&[&q]);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&q)
+        .unwrap()
+        .set_len(apk.len() as u64 / 2)
+        .unwrap();
+    let t = app_trackers(&mut files, &trackers(), &AppLimits::default(), &budget());
+    assert!(t.trackers.is_empty());
+    assert_eq!(t.issues, vec![ScanIssue::Unreadable]);
+}
+
+/// Only a regular file is hashed or read: a directory (and on Linux a FIFO,
+/// above) is `unreadable`, without a hash.
+#[test]
+fn non_regular_file_is_unreadable() {
+    let d = dir();
+    let sub = d.join("sub.apk");
+    std::fs::create_dir(&sub).unwrap();
+    let r = hash_app_files(&[&sub], None, &AppLimits::default(), budget().duration);
+    assert_eq!(r[0].sha256, None);
+    assert_eq!(r[0].issue, Some(ScanIssue::Unreadable));
+    let err = PositionalFile::new(std::fs::File::open(&sub).unwrap()).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
 }

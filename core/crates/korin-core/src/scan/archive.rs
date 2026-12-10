@@ -539,6 +539,136 @@ pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
     Ok(Some(max))
 }
 
+/// Info-ZIP Unicode Path extra field (APPNOTE 4.6.9).
+const UNICODE_PATH_ID: u16 = 0x7075;
+/// Version byte and CRC-32 before a Unicode Path field's name.
+const UNICODE_PATH_HEADER: usize = 5;
+
+/// The names one central-directory record gives its entry, read from the
+/// record itself. zip 9.9 replaces the header name with a Unicode Path
+/// field's name when the field's CRC matches the header name, and keeps no
+/// public copy of the header name; Android's reader ignores the field.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HeaderNames {
+    /// The record's own name bytes.
+    pub(crate) header: Vec<u8>,
+    /// The name of every Unicode Path field of the record, in order.
+    pub(crate) unicode_paths: Vec<Vec<u8>>,
+}
+
+/// Every name an entry may go by (Rust M1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EntryNames {
+    /// The name the ZIP reader gives.
+    pub(crate) shown: String,
+    /// The header name, which Android uses (lossy UTF-8).
+    pub(crate) raw: String,
+    /// The names of the Unicode Path fields (lossy UTF-8), which other
+    /// readers may use.
+    pub(crate) unicode: Vec<String>,
+    /// A Unicode Path field names the entry differently from its header:
+    /// readers disagree on what the entry is called.
+    pub(crate) differ: bool,
+}
+
+impl EntryNames {
+    /// Whether `rule` holds for any of the names.
+    pub(crate) fn any(&self, rule: impl Fn(&str) -> bool) -> bool {
+        rule(&self.shown) || rule(&self.raw) || self.unicode.iter().any(|u| rule(u))
+    }
+}
+
+/// The names of an entry the ZIP reader calls `shown`, given what its
+/// central-directory record holds (`None`: no Unicode Path field, so the
+/// header name is the one shown).
+pub(crate) fn entry_names(shown: &str, header: Option<&HeaderNames>) -> EntryNames {
+    let Some(h) = header else {
+        return EntryNames {
+            shown: shown.to_owned(),
+            raw: shown.to_owned(),
+            unicode: Vec::new(),
+            differ: false,
+        };
+    };
+    EntryNames {
+        shown: shown.to_owned(),
+        raw: String::from_utf8_lossy(&h.header).into_owned(),
+        unicode: h
+            .unicode_paths
+            .iter()
+            .map(|u| String::from_utf8_lossy(u).into_owned())
+            .collect(),
+        differ: h.unicode_paths.iter().any(|u| *u != h.header),
+    }
+}
+
+/// Reads the central-directory records at `offsets` (absolute positions in
+/// `r`, as the ZIP reader reports them in `central_header_start`) and
+/// returns, by offset, the names of the records that carry a Unicode Path
+/// field. The offsets are visited in ascending order with forward relative
+/// seeks, so a buffered `r` reads a contiguous directory once. A position
+/// that does not hold a record is [`io::ErrorKind::InvalidData`] (the file
+/// changed since the ZIP reader read it).
+pub(crate) fn unicode_path_records<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    mut offsets: Vec<u64>,
+) -> io::Result<HashMap<u64, HeaderNames>> {
+    offsets.sort_unstable();
+    offsets.dedup();
+    let mut found = HashMap::new();
+    let mut at = r.stream_position()?;
+    for off in offsets {
+        match off.checked_sub(at).and_then(|d| i64::try_from(d).ok()) {
+            Some(delta) => r.seek_relative(delta)?,
+            None => {
+                r.seek(SeekFrom::Start(off))?;
+            }
+        }
+        let mut fixed = [0u8; CDFH_MIN_LEN as usize];
+        r.read_exact(&mut fixed)?;
+        if &fixed[..4] != CDFH_MAGIC {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let field = |o: usize| usize::from(u16::from_le_bytes([fixed[o], fixed[o + 1]]));
+        let (name_len, extra_len, comment_len) = (field(28), field(30), field(32));
+        let mut header = vec![0u8; name_len];
+        r.read_exact(&mut header)?;
+        let mut extra = vec![0u8; extra_len];
+        r.read_exact(&mut extra)?;
+        r.seek_relative(comment_len as i64)?;
+        at = off + CDFH_MIN_LEN + (name_len + extra_len + comment_len) as u64;
+        let unicode_paths = unicode_path_fields(&extra);
+        if !unicode_paths.is_empty() {
+            found.insert(
+                off,
+                HeaderNames {
+                    header,
+                    unicode_paths,
+                },
+            );
+        }
+    }
+    Ok(found)
+}
+
+/// The names of the Unicode Path fields in a record's extra-field bytes.
+/// Stops at the first field whose declared size overruns the bytes.
+fn unicode_path_fields(mut extra: &[u8]) -> Vec<Vec<u8>> {
+    let mut names = Vec::new();
+    while let (Some(id), Some(size)) = (le_u16(extra, 0), le_u16(extra, 2)) {
+        let Some(data) = extra.get(4..4 + size as usize) else {
+            break;
+        };
+        if id == u64::from(UNICODE_PATH_ID)
+            && let Some(name) = data.get(UNICODE_PATH_HEADER..)
+        {
+            names.push(name.to_vec());
+        }
+        extra = &extra[4 + size as usize..];
+    }
+    names
+}
+
 fn walk_level(
     bytes: &[u8],
     prefix: &str,
@@ -840,5 +970,44 @@ mod tests {
         assert!(probes < 100 * 1024, "{probes} probes: no full pass");
         let r = declared_entry_bound(&mut Cursor::new(&inner), Zip64Search::Scan).unwrap();
         assert_eq!(r, Some(0));
+    }
+
+    /// Rust M1: Unicode Path fields are found among others, one too short
+    /// for its version and CRC names nothing, and a field that overruns the
+    /// extra bytes ends the parse.
+    #[test]
+    fn unicode_path_fields_parse_hostile_extra_bytes() {
+        let field = |id: u16, data: &[u8]| {
+            let mut f = id.to_le_bytes().to_vec();
+            f.extend_from_slice(&(data.len() as u16).to_le_bytes());
+            f.extend_from_slice(data);
+            f
+        };
+        let mut extra = field(0x5455, &[1, 2, 3, 4, 5]);
+        extra.extend(field(UNICODE_PATH_ID, b"\x01CRC!classes.dex"));
+        extra.extend(field(UNICODE_PATH_ID, &[1, 0, 0]));
+        extra.extend(field(UNICODE_PATH_ID, b"\x01CRC!b"));
+        assert_eq!(
+            unicode_path_fields(&extra),
+            vec![b"classes.dex".to_vec(), b"b".to_vec()]
+        );
+        let mut overrun = field(UNICODE_PATH_ID, b"\x01CRC!a");
+        overrun.extend_from_slice(&UNICODE_PATH_ID.to_le_bytes());
+        overrun.extend_from_slice(&100u16.to_le_bytes());
+        overrun.extend_from_slice(b"\x01CRC!short");
+        assert_eq!(unicode_path_fields(&overrun), vec![b"a".to_vec()]);
+        assert!(unicode_path_fields(&[0x75]).is_empty());
+        let names = entry_names(
+            "classes2.bin",
+            Some(&HeaderNames {
+                header: b"classes2.dex".to_vec(),
+                unicode_paths: vec![b"classes2.bin".to_vec()],
+            }),
+        );
+        assert!(names.differ);
+        assert!(names.any(|n| n == "classes2.dex"));
+        let same = entry_names("a", None);
+        assert!(!same.differ);
+        assert_eq!((same.shown.as_str(), same.raw.as_str()), ("a", "a"));
     }
 }
