@@ -100,8 +100,8 @@ los IOC de Cisco Talos) ya se descarga, se verifica y se instala con el actualiz
 > veredicto se llama «Malware conocido» y la frase fija termina en «(fuentes: ESET y Cisco Talos)». El código dice
 > «Coincide con malware conocido» (veredicto), «Coincidencia con malware conocido: <app>» (título del aviso) y
 > «(fuentes de la lista: ESET y Cisco Talos)» (`values-es/strings.xml`: `apps_verdict_known_malware`,
-> `apps_alert_malware_title`, `apps_known_malware_match`). Lo decidió la ronda 17c-C (`56d879e`, `director-decisions-8.md`, dictamen legal de
-> 2026-12-09). El resto de este documento no se reescribe.
+> `apps_alert_malware_title`, `apps_known_malware_match`). Lo decidió la ronda 17c-C (`56d879e`,
+> `director-decisions-8.md`, dictamen legal de 2026-12-09). El resto de este documento no se reescribe.
 
 ## 3. No objetivos
 
