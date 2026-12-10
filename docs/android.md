@@ -74,17 +74,17 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
 ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:licensee detekt ktlintCheck
 ```
 
-- `buildRustLibs` (conectada a `preBuild`) ejecuta `cargo ndk` desde `core/`, de modo que se aplican
-  las opciones de enlazado de 16 KB de `core/.cargo/config.toml`, y deja las `.so` en
-  `app/build/generated/jniLibs` (las de release y prueba). `buildRustLibsHeapStats` compila la de la
-  compilación debug (la APK de las pruebas instrumentadas) en `app/build/generated/jniLibsHeapStats` con la
-  función de cargo `heap-stats`: un asignador global que cuenta el montón Rust del motor
-  (`nativeHeapLiveBytes`, `nativeHeapTakePeakBytes`; `FilterSoakTest` lo exige). Ese `unsafe` extra solo existe
-  en esa compilación de pruebas; en release y prueba la función no está y ambas llamadas devuelven `-1`. Las dos
-  tareas comparten el directorio de cargo y nunca corren a la vez (`mustRunAfter`). `-Pegtkorin.abis=x86_64` compila una sola ABI (por defecto,
-  `arm64-v8a,armeabi-v7a,x86_64`). La misma lista fija `abiFilters` del APK: el APK solo lleva las ABI que
-  tienen `libkorin_jni.so` (sin el filtro, una `.so` de una dependencia, como `libandroidx.graphics.path.so`,
-  añadía `lib/x86/` sin el motor, y un dispositivo x86 se quedaba sin él). La CI lo comprueba en ambos APK. Una `RUSTFLAGS` exportada se descarta para no perder esas opciones.
+- `buildRustLibs` (conectada a `preBuild`) ejecuta `cargo ndk` desde `core/`, de modo que se aplican las opciones de
+  enlazado de 16 KB de `core/.cargo/config.toml`, y deja las `.so` en `app/build/generated/jniLibs` (las de release y
+  prueba). `buildRustLibsHeapStats` compila la de la compilación debug (la APK de las pruebas instrumentadas) en
+  `app/build/generated/jniLibsHeapStats` con la función de cargo `heap-stats`: un asignador global que cuenta el montón
+  Rust del motor (`nativeHeapLiveBytes`, `nativeHeapTakePeakBytes`; `FilterSoakTest` lo exige). Ese `unsafe` extra solo
+  existe en esa compilación de pruebas; en release y prueba la función no está y ambas llamadas devuelven `-1`. Las dos
+  tareas comparten el directorio de cargo y nunca corren a la vez (`mustRunAfter`). `-Pegtkorin.abis=x86_64` compila una
+  sola ABI (por defecto, `arm64-v8a,armeabi-v7a,x86_64`). La misma lista fija `abiFilters` del APK: el APK solo lleva
+  las ABI que tienen `libkorin_jni.so` (sin el filtro, una `.so` de una dependencia, como
+  `libandroidx.graphics.path.so`, añadía `lib/x86/` sin el motor, y un dispositivo x86 se quedaba sin él). La CI lo
+  comprueba en ambos APK. Una `RUSTFLAGS` exportada se descarta para no perder esas opciones.
 - Las pruebas JVM compilan antes la `libkorin_jni.so` del equipo (`cargo build -p korin-jni --release
   --locked`, tarea `buildHostKorinJni`) y la cargan: si falta, `KorinNativeHostTest` falla con un mensaje claro.
 - `assembleRelease` genera un APK **sin firmar** con R8; las reglas `-keep` de `app/proguard-rules.pro`
@@ -102,14 +102,14 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
 
 El APK lleva una copia de las listas de la release `lists-current`, verificada antes de empaquetarla.
 
-- La tarea `fetchListsSnapshot` (conectada a las variantes como directorio de assets generado, de modo que
-  `assemble*`, `lint` y compañía dependen de ella) construye el CLI `korin` (`buildKorinCli`) y ejecuta
-  `scripts/fetch_snapshot.py`: descarga `manifest.json`, `manifest.sig` y cada lista de
+- La tarea `fetchListsSnapshot` (conectada a las variantes como directorio de assets generado, de modo que `assemble*`,
+  `lint` y compañía dependen de ella) construye el CLI `korin` (`buildKorinCli`) y ejecuta `scripts/fetch_snapshot.py`:
+  descarga `manifest.json`, `manifest.sig` y cada lista de
   `https://github.com/Egt17baa/EgtKorin/releases/download/lists-current/`, comprueba la firma con
-  `korin manifest verify --public data/keys/lists.pub` y, después, tamaño y SHA-256 de cada lista contra el
-  manifiesto firmado. La tarea elimina de la raíz de assets cualquier resto que no sea `lists/`. Solo si todo pasa se escribe `app/build/generated/assets/lists/lists/` (el APK las
-  incluye en `assets/lists/`); si algo falla, el script sale con 1 y no deja salida parcial. No existe ningún
-  modo para omitir la verificación.
+  `korin manifest verify --public data/keys/lists.pub` y, después, tamaño y SHA-256 de cada lista contra el manifiesto
+  firmado. La tarea elimina de la raíz de assets cualquier resto que no sea `lists/`. Solo si todo pasa se escribe
+  `app/build/generated/assets/lists/lists/` (el APK las incluye en `assets/lists/`); si algo falla, el script sale con 1
+  y no deja salida parcial. No existe ningún modo para omitir la verificación.
 - Suelo (CRY-004): `android/lists-snapshot.lock` (`manifest_sha256` y `generated_at`) es el suelo de la
   instantánea que entra en la APK. `fetch_snapshot.py --lock` acepta el `manifest.json` verificado solo si su
   `generated_at` no es anterior al del lock (con el mismo `generated_at`, solo si tiene ese mismo SHA-256) y no
@@ -218,11 +218,11 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
 - **Acciones de los flujos:** **todas** las líneas `uses: owner/repo@<sha>` fijadas a un commit, en el ecosistema
   «GitHub Actions». OSV no evalúa versiones en ese ecosistema, así que se pide el paquete sin versión (tal como está
   escrito y, si difiere, en minúsculas; los nombres se comparan sin distinguir mayúsculas) y el script compara los
-  rangos de cada aviso. Solo se compara un comentario que empiece por `vX.Y.Z` (tres partes numéricas), y solo
-  contra rangos numéricos o una lista `versions`. **Lo que el script no puede decidir cuenta como afectado**: un
-  rango no numérico, una entrada con algún rango que no se puede comparar (por ejemplo, `GIT`, aunque traiga también una lista
-  `versions` sin nuestra versión), una lista `versions` con algún elemento que no es una versión numérica, una
-  entrada sin rangos ni lista de versiones, una entrada sin paquete o un aviso sin entrada para ese paquete.
+  rangos de cada aviso. Solo se compara un comentario que empiece por `vX.Y.Z` (tres partes numéricas), y solo contra
+  rangos numéricos o una lista `versions`. **Lo que el script no puede decidir cuenta como afectado**: un rango no
+  numérico, una entrada con algún rango que no se puede comparar (por ejemplo, `GIT`, aunque traiga también una lista
+  `versions` sin nuestra versión), una lista `versions` con algún elemento que no es una versión numérica, una entrada
+  sin rangos ni lista de versiones, una entrada sin paquete o un aviso sin entrada para ese paquete.
 - **Lo que el script no puede leer para la ejecución** (sale con código 2, «could not run», con el fichero y la
   línea si es un flujo): sin librería YAML, el script cuenta en el texto completo de cada flujo todas las
   apariciones de la clave (`uses`, una comilla de cierre opcional, espacios o saltos de línea y `:`), estén donde
@@ -256,8 +256,8 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
   (actualizaciones semver pendientes) y la versión de Rust fijada frente a la del canal estable.
 
 Se ejecuta cada miércoles a las 05:43 UTC, a mano (`workflow_dispatch`) y en cada `push` que cambie los metadatos, el
-fichero de excepciones, el script o cualquier flujo de `.github/workflows/` (todo lo que lee el script: un `uses:`
-nuevo o cambiado se comprueba en el mismo `push`). **El cron solo se ejecuta desde `main`** (la rama por defecto): en otra
+fichero de excepciones, el script o cualquier flujo de `.github/workflows/` (todo lo que lee el script: un `uses:` nuevo
+o cambiado se comprueba en el mismo `push`). **El cron solo se ejecuta desde `main`** (la rama por defecto): en otra
 rama no hay ejecución semanal. Aparte, el job semanal `advisories` de `core.yml` pasa `cargo deny check advisories`
 sobre `core/Cargo.toml` y sobre `core/fuzz/Cargo.toml`.
 
@@ -329,21 +329,20 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   programación al día con el ajuste.
 - Descarga (`HttpsListsDownloader`): cliente HTTP de la plataforma, solo
   `https://github.com/Egt17baa/EgtKorin/releases/download/lists-current/` y redirecciones (seguidas a mano) solo a
-  `objects.githubusercontent.com` y `release-assets.githubusercontent.com` por HTTPS y puerto 443; 15 s para
-  conectar, 60 s por lectura y 5 min como máximo por fichero (redirecciones incluidas), para que un servidor
-  que gotea bytes no retenga la ejecución; sin caché ni compresión. Topes: manifiesto 1 MiB, firma 64 bytes, cada lista su
-  `size` firmado y como mucho 64 MiB; nunca se lee más de un byte por encima del tope.
-- Verificación (`ListsUpdater`): firma con `nativeVerifyManifest` y `ListsKeys`; `generated_at` estrictamente
-  posterior al instalado (igual: al día si sus ficheros siguen intactos; menor: `ROLLBACK`) y como mucho 48 h por delante del reloj del móvil
-  (`CLOCK_SKEW`). Firma que no verifica: `BAD_SIGNATURE`; firma válida sobre un JSON que no se puede leer
-  (`invalid manifest JSON`): `BAD_FILE`. Cada lista con nombre `<kind>-<16 hex del sha256>.<kfl|khs>`, tamaño y SHA-256
-  comprobados por ruta (`nativeCheckListFileAt`: el motor lee el fichero a trozos y nunca pasa por el montón de
+  `objects.githubusercontent.com` y `release-assets.githubusercontent.com` por HTTPS y puerto 443; 15 s para conectar,
+  60 s por lectura y 5 min como máximo por fichero (redirecciones incluidas), para que un servidor que gotea bytes no
+  retenga la ejecución; sin caché ni compresión. Topes: manifiesto 1 MiB, firma 64 bytes, cada lista su `size` firmado y
+  como mucho 64 MiB; nunca se lee más de un byte por encima del tope.
+- Verificación (`ListsUpdater`): firma con `nativeVerifyManifest` y `ListsKeys`; `generated_at` estrictamente posterior
+  al instalado (igual: al día si sus ficheros siguen intactos; menor: `ROLLBACK`) y como mucho 48 h por delante del
+  reloj del móvil (`CLOCK_SKEW`). Firma que no verifica: `BAD_SIGNATURE`; firma válida sobre un JSON que no se puede
+  leer (`invalid manifest JSON`): `BAD_FILE`. Cada lista con nombre `<kind>-<16 hex del sha256>.<kfl|khs>`, tamaño y
+  SHA-256 comprobados por ruta (`nativeCheckListFileAt`: el motor lee el fichero a trozos y nunca pasa por el montón de
   Java; un fichero que no puede abrir, `cannot read list …`, o cuya lectura falla a medias, `read error: …`, es
-  `STORAGE` y no `BAD_FILE`) y carga de prueba en el motor (`nativeValidateListFile`) en el directorio de
-  preparación. Una lista activa con el mismo nombre y hash se enlaza (o copia) sin descargarla; si no se puede
-  leer, se descarga de nuevo. Un error inesperado
-  termina la ejecución con `STORAGE` (la cancelación se propaga) y el aviso de cambio (`OnListsChanged`) no
-  puede deshacer ni ocultar una actualización ya hecha.
+  `STORAGE` y no `BAD_FILE`) y carga de prueba en el motor (`nativeValidateListFile`) en el directorio de preparación.
+  Una lista activa con el mismo nombre y hash se enlaza (o copia) sin descargarla; si no se puede leer, se descarga de
+  nuevo. Un error inesperado termina la ejecución con `STORAGE` (la cancelación se propaga) y el aviso de cambio
+  (`OnListsChanged`) no puede deshacer ni ocultar una actualización ya hecha.
 - Generaciones (`FileListsStore`, en `noBackupFilesDir/lists`): `stage-*` (preparación), `gen-*` (generaciones
   inmutables) y el puntero `active` (generación, `generated_at`, listas), que se escribe el último con fichero
   temporal, `fsync`, renombrado atómico y `fsync` del directorio. Ese puntero es el estado anti-retroceso. Un
@@ -376,11 +375,11 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
     almacén); cualquier otro resultado (sin red, una publicación más antigua) es `STORAGE` y no cambia nada, y
     mientras tanto el filtro sigue sin listas instaladas (estado «Parcial», a la vista).
 
-  La recuperación se intenta una vez por proceso cuando reescribe el puntero o reinicia el almacén; en los
-  casos que no cambian nada se repite en cada ejecución. Al volver a verificar tras un cambio de claves, solo un fallo de verificación
-  (`KorinException`, manifiesto o firma ausentes o de tamaño raro) cuenta como clave retirada; un error de lectura
-  deja las listas y el suelo como están y da `STORAGE` (M1). Si una ejecución deja sin generación activa, se avisa
-  al filtro con `onListsChanged(null)` para que deje de usar las listas borradas (I3).
+  La recuperación se intenta una vez por proceso cuando reescribe el puntero o reinicia el almacén; en los casos que no
+  cambian nada se repite en cada ejecución. Al volver a verificar tras un cambio de claves, solo un fallo de
+  verificación (`KorinException`, manifiesto o firma ausentes o de tamaño raro) cuenta como clave retirada; un error de
+  lectura deja las listas y el suelo como están y da `STORAGE` (M1). Si una ejecución deja sin generación activa, se
+  avisa al filtro con `onListsChanged(null)` para que deje de usar las listas borradas (I3).
 - Autoridades de certificación vetadas (revisión final I4, `DistrustedCas`, `PlatformChainCheck`): tras la
   validación TLS normal, la cadena que Android validó (`X509TrustManagerExtensions.checkServerTrusted`) más la que
   envió el servidor se rechaza si algún certificado lleva una de las 113 claves públicas (SHA-256 del SPKI) de
@@ -475,27 +474,25 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   no llega hasta que el túnel está cerrado (si el cierre esperase a `onDestroy`, el túnel no se cerraría nunca).
   `onDestroy` (revocación, sistema) también lo cierra al momento; la parada del hilo Rust (que espera a que
   termine) va al despachador serie, fuera del hilo principal.
-- **Fallos** (`FilterRunner`, `RestartPolicy`): estado `2` del hilo (o un fallo al arrancar) se relanza tras
-  1 s, 10 s y 60 s, hasta 3 veces en 10 min (revisión final I3); el 4.º fallo en esa ventana abandona: con «Bloquear conexiones
-  sin VPN» (`isLockdownEnabled`, Android 10+) arranca el paso directo de reserva (`nativePassthroughStart` sobre
-  un `dup` nuevo, estado `Fallback`, aviso «La protección está detenida por un error; tienes internet sin
-  filtrar»); sin él cierra el túnel (estado `Error`, aviso «La protección se ha detenido por un error») y para
-  el servicio. Mientras se espera el reinicio, un paso directo puente (`nativePassthroughStart`) mantiene la
-  resolución de nombres sin filtrar (política más abajo); el estado es `Retrying` («Sin filtrar, reintentando…»
-  en el escudo y en la notificación, nunca «Estás protegido») mientras el puente responde, y `Starting` si no
-  pudo arrancar o se paró (entonces nada responde). El puente sigue los resolvedores como el paso directo de
-  reserva (un cambio de red con «Operador» lo reinicia con los nuevos, re-revisión N3) y se para antes de
-  arrancar el motor otra vez. Cada reinicio vuelve a leer las listas instaladas (`ListsStore.active()`); si no
-  hay ninguna instalada (almacén reiniciado o puntero ilegible), conserva las que usaba el filtro solo si siguen
-  verificando con las claves actuales (`ActiveLists.stillVerifies`: manifiesto firmado de su generación, misma
-  fecha, mismos ficheros, cada uno íntegro), si no arranca sin ellas (se ve «Parcial»), y en ambos casos pide la
-  instantánea de la APK (`AppGraph.reinstallBundledLists`, que después entrega al filtro lo que haya instalado;
-  re-revisión N6): nunca se quedan listas de una clave retirada. Una lista que el motor no acepta (`nativeValidateListFile`) se deja fuera
-  y el filtro arranca o recarga con las demás: estado `Active` con esa lista en `missing`, en vez de caer en
-  `Error` por una sola lista. Una recarga que falla
-  (`nativeFilterUpdate` lanza) deja el filtro con el motor anterior: ni se para ni se cierra el túnel, y el tic
-  la reintenta con espera creciente (1 s, 2 s, 4 s... hasta 60 s) hasta que el motor la acepta. Una
-  configuración idéntica a la aplicada no se recarga.
+- **Fallos** (`FilterRunner`, `RestartPolicy`): estado `2` del hilo (o un fallo al arrancar) se relanza tras 1 s, 10 s y
+  60 s, hasta 3 veces en 10 min (revisión final I3); el 4.º fallo en esa ventana abandona: con «Bloquear conexiones sin
+  VPN» (`isLockdownEnabled`, Android 10+) arranca el paso directo de reserva (`nativePassthroughStart` sobre un `dup`
+  nuevo, estado `Fallback`, aviso «La protección está detenida por un error; tienes internet sin filtrar»); sin él
+  cierra el túnel (estado `Error`, aviso «La protección se ha detenido por un error») y para el servicio. Mientras se
+  espera el reinicio, un paso directo puente (`nativePassthroughStart`) mantiene la resolución de nombres sin filtrar
+  (política más abajo); el estado es `Retrying` («Sin filtrar, reintentando…» en el escudo y en la notificación, nunca
+  «Estás protegido») mientras el puente responde, y `Starting` si no pudo arrancar o se paró (entonces nada responde).
+  El puente sigue los resolvedores como el paso directo de reserva (un cambio de red con «Operador» lo reinicia con los
+  nuevos, re-revisión N3) y se para antes de arrancar el motor otra vez. Cada reinicio vuelve a leer las listas
+  instaladas (`ListsStore.active()`); si no hay ninguna instalada (almacén reiniciado o puntero ilegible), conserva las
+  que usaba el filtro solo si siguen verificando con las claves actuales (`ActiveLists.stillVerifies`: manifiesto
+  firmado de su generación, misma fecha, mismos ficheros, cada uno íntegro), si no arranca sin ellas (se ve «Parcial»),
+  y en ambos casos pide la instantánea de la APK (`AppGraph.reinstallBundledLists`, que después entrega al filtro lo que
+  haya instalado; re-revisión N6): nunca se quedan listas de una clave retirada. Una lista que el motor no acepta
+  (`nativeValidateListFile`) se deja fuera y el filtro arranca o recarga con las demás: estado `Active` con esa lista en
+  `missing`, en vez de caer en `Error` por una sola lista. Una recarga que falla (`nativeFilterUpdate` lanza) deja el
+  filtro con el motor anterior: ni se para ni se cierra el túnel, y el tic la reintenta con espera creciente (1 s, 2 s,
+  4 s... hasta 60 s) hasta que el motor la acepta. Una configuración idéntica a la aplicada no se recarga.
 - **Política ante fallos del motor (decisión del usuario, 2026-12-08): disponibilidad antes que filtrado,
   acotada y a la vista.** Mientras un reinicio espera (1 s, 10 s y 60 s, como mucho 3 en 10 min, ≈ 71 s en el
   peor caso por incidente), el DNS sigue funcionando **sin filtrar** por el puente, con el estado `Retrying`
@@ -554,18 +551,17 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   y borrado de eventos de más de 7 días una vez al día. La consulta del dueño se hace hasta ≈ 1 s después de la
   pregunta DNS, cuando el socket UDP puede estar ya cerrado: la atribución puede fallar a menudo (se comprueba en
   el E2E de la tarea 11).
-- **Notificaciones** (`FilterNotifications`): canal `filter_status` (prioridad baja; «Pausar 15 min», «Pausar
-  1 h», «Hasta reactivar» y «Reanudar») y canal `filter_alerts` (prioridad alta): avisos de peligro solo para
-  phishing y malware, como mucho uno por dominio cada 10 minutos (como mucho 256 dominios recordados), con
-  «Permitir este dominio». Pantalla de bloqueo (CRY-009): ambos canales y las notificaciones son
-  `VISIBILITY_PRIVATE` y llevan versión pública (solo el nombre de la app y «Alerta de seguridad»: ni dominio, ni
-  app, ni acciones); en Android 12+ «Permitir este dominio» y las tres de pausa exigen desbloquear el móvil
-  (`setAuthenticationRequired`); en Android 8–11, que no lo tienen, el receptor ignora «Permitir este dominio» si
-  el teclado está bloqueado (`AllowActionPolicy`) y la alerta se queda para abrirla en la app. El identificador de
-  cada alerta (y el `requestCode` de su `PendingIntent`) lo asigna un contador por dominio (`DangerIds`, tabla
-  acotada a 256 dominios), no 16 bits del `hashCode` (CRY-014). Todas las acciones son `PendingIntent` explícitos e inmutables hacia un receptor no
-  exportado. Sin el permiso `POST_NOTIFICATIONS` (Android 13+) no se muestran; pedirlo en contexto es de la
-  interfaz.
+- **Notificaciones** (`FilterNotifications`): canal `filter_status` (prioridad baja; «Pausar 15 min», «Pausar 1 h»,
+  «Hasta reactivar» y «Reanudar») y canal `filter_alerts` (prioridad alta): avisos de peligro solo para phishing y
+  malware, como mucho uno por dominio cada 10 minutos (como mucho 256 dominios recordados), con «Permitir este dominio».
+  Pantalla de bloqueo (CRY-009): ambos canales y las notificaciones son `VISIBILITY_PRIVATE` y llevan versión pública
+  (solo el nombre de la app y «Alerta de seguridad»: ni dominio, ni app, ni acciones); en Android 12+ «Permitir este
+  dominio» y las tres de pausa exigen desbloquear el móvil (`setAuthenticationRequired`); en Android 8–11, que no lo
+  tienen, el receptor ignora «Permitir este dominio» si el teclado está bloqueado (`AllowActionPolicy`) y la alerta se
+  queda para abrirla en la app. El identificador de cada alerta (y el `requestCode` de su `PendingIntent`) lo asigna un
+  contador por dominio (`DangerIds`, tabla acotada a 256 dominios), no 16 bits del `hashCode` (CRY-014). Todas las
+  acciones son `PendingIntent` explícitos e inmutables hacia un receptor no exportado. Sin el permiso
+  `POST_NOTIFICATIONS` (Android 13+) no se muestran; pedirlo en contexto es de la interfaz.
 - **Arranque**: `BootReceiver` (`BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`, para que una actualización de la APK
   no deje el filtro apagado) reactiva el servicio solo si el filtro estaba activo y la app conserva el permiso de
   VPN. Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
@@ -674,13 +670,13 @@ versión (SHA-256 `621008af...daf8`, igual al publicado en
 
 ### Prueba instrumentada del motor
 
-`app/src/androidTest/.../EngineSmokeTest.kt` se ejecuta en un dispositivo o emulador: carga la
-`libkorin_jni.so` real del APK de depuración con `NativeLoader`, llama a `nativeVersion()` y exige que
-`BundledLists.verify()` devuelva `Verified` con 5 listas. No tiene modo de omisión: si el motor no carga,
-falla. Dependencias solo de `androidTestImplementation` (no entran en el APK): `androidx.test:runner` 1.7.0 y
-`androidx.test.ext:junit` 1.3.0 (Apache-2.0); esta última arrastra JUnit 4 (EPL-1.0), que solo vive en el APK
-de pruebas, que no se publica (la CI no lo sube como artefacto). La excepción de JUnit («solo en pruebas, nunca en la APK») cubre este APK
-de pruebas, que nunca se publica (decisión del usuario, 2026-12-04).
+`app/src/androidTest/.../EngineSmokeTest.kt` se ejecuta en un dispositivo o emulador: carga la `libkorin_jni.so` real
+del APK de depuración con `NativeLoader`, llama a `nativeVersion()` y exige que `BundledLists.verify()` devuelva
+`Verified` con 5 listas. No tiene modo de omisión: si el motor no carga, falla. Dependencias solo de
+`androidTestImplementation` (no entran en el APK): `androidx.test:runner` 1.7.0 y `androidx.test.ext:junit` 1.3.0
+(Apache-2.0); esta última arrastra JUnit 4 (EPL-1.0), que solo vive en el APK de pruebas, que no se publica (la CI no lo
+sube como artefacto). La excepción de JUnit («solo en pruebas, nunca en la APK») cubre este APK de pruebas, que nunca se
+publica (decisión del usuario, 2026-12-04).
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -709,73 +705,68 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   io.github.egt17baa.egtkorin.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-- **`FilterEndToEndTest`** (servicio VPN real; consentimiento con `appops set <pkg> ACTIVATE_VPN allow`, la
-  actividad en primer plano para poder arrancar el servicio): `ad.doubleclick.net` (de `data/lists/ads.txt`,
-  en la instantánea de la APK; esa lista tiene formato `domains`, nombres exactos, así que sus subdominios
-  **no** se bloquean) queda bloqueado: la prueba es el evento de bloqueo que el filtro guarda en Room para ese
-  nombre, y además `ping` muestra la dirección del sumidero (`0.0.0.0`/`::`, o `127.0.0.1`: ping de iputils
-  cambia un destino sin especificar por su dirección de origen; visto en las API 26 y 37). Tras arrancar el
-  filtro se resuelve un nombre de calentamiento hasta que ping recibe el sumidero y su evento aparece: justo
-  después de levantarse la VPN, Android puede mandar una consulta aún por la red anterior (visto en la API 37:
-  dirección real con la red VPN ya listada). Es una ventana de la puesta en marcha de Android, no del filtro:
-  Android aplica la VPN a las demás apps un instante después de que `establish()` devuelva el túnel; lo que se
-  consulte en ese instante no se filtra (y su respuesta queda en la caché de la red anterior). Por eso el estado
-  no pasa a `Active` hasta que `VpnNetworkWatch` ve la red `TRANSPORT_VPN` de la app (revisión final M3), con
-  un tope de 2 s; si se agota, se publica igual y el registro dice «no VPN network reported within 2000 ms».
-  Esa espera solo se arma en la primera publicación tras un arranque o un reinicio del filtro (N4): una recarga
-  (pausa, categorías, cambio de red) publica en el acto aunque Android no vuelva a avisar de la red VPN, salvo
-  si la espera del arranque sigue pendiente, y entonces solo cambia el estado que se publicará. Los eventos se
-  cuentan desde que se encendió el filtro, no desde cada consulta: Android guarda en caché las respuestas por
-  red y para todas las apps, así que si otra app (Google Play services pide `pagead2.googlesyndication.com`
-  por su cuenta) resolvió el nombre en esa red VPN un
-  momento antes, la consulta de la prueba sale de la caché y el único evento es el de esa app; en ambos casos
-  lo respondió el filtro en una red que es nueva para cada prueba; `example.com` recibe respuesta real o SERVFAIL controlado
-  (sin red); al parar, el estado pasa a `Off`, no queda ninguna red con `TRANSPORT_VPN`
-  (`ConnectivityManager`, que sí la veía con el filtro encendido) y el resolvedor del sistema vuelve a dar la
-  dirección real de un nombre bloqueado (el emulador sale a internet por el runner); apagar y encender al
-  momento (sin esperar a que se vaya la instancia vieja) acaba en `Active` con una red VPN y un nombre
-  bloqueado recibe el sumidero. La app está excluida de
-  su propia VPN, así que las consultas las hace el usuario `shell` con `ping`, que resuelve con el
-  resolvedor de Android e imprime la dirección (en Android 12+ también su stderr). Android guarda en caché
-  las respuestas por red y cada arranque del filtro es una red VPN nueva; dentro de una prueba se usan
-  nombres distintos de esa lista. Si una espera falla, el mensaje incluye el estado del filtro, las redes
-  VPN, `dumpsys activity services` y las líneas VPN de `dumpsys connectivity`.
-  En Android 10+ mide la atribución de `getConnectionOwnerUid` (cuántos eventos guardados tienen UID; se
-  registra en logcat, etiqueta `EgtKorinE2E`, y la CI lo imprime). En Android 9+ comprueba que el DNS
-  privado estricto (`settings put global private_dns_mode hostname`) se refleja como `privateDnsBypass` y
-  restaura el ajuste. Las pruebas de Android 9/10+ se omiten (`Assume`) en la API 26.
+- **`FilterEndToEndTest`** (servicio VPN real; consentimiento con `appops set <pkg> ACTIVATE_VPN allow`, la actividad en
+  primer plano para poder arrancar el servicio): `ad.doubleclick.net` (de `data/lists/ads.txt`, en la instantánea de la
+  APK; esa lista tiene formato `domains`, nombres exactos, así que sus subdominios **no** se bloquean) queda bloqueado:
+  la prueba es el evento de bloqueo que el filtro guarda en Room para ese nombre, y además `ping` muestra la dirección
+  del sumidero (`0.0.0.0`/`::`, o `127.0.0.1`: ping de iputils cambia un destino sin especificar por su dirección de
+  origen; visto en las API 26 y 37). Tras arrancar el filtro se resuelve un nombre de calentamiento hasta que ping
+  recibe el sumidero y su evento aparece: justo después de levantarse la VPN, Android puede mandar una consulta aún por
+  la red anterior (visto en la API 37: dirección real con la red VPN ya listada). Es una ventana de la puesta en marcha
+  de Android, no del filtro: Android aplica la VPN a las demás apps un instante después de que `establish()` devuelva el
+  túnel; lo que se consulte en ese instante no se filtra (y su respuesta queda en la caché de la red anterior). Por eso
+  el estado no pasa a `Active` hasta que `VpnNetworkWatch` ve la red `TRANSPORT_VPN` de la app (revisión final M3), con
+  un tope de 2 s; si se agota, se publica igual y el registro dice «no VPN network reported within 2000 ms». Esa espera
+  solo se arma en la primera publicación tras un arranque o un reinicio del filtro (N4): una recarga (pausa, categorías,
+  cambio de red) publica en el acto aunque Android no vuelva a avisar de la red VPN, salvo si la espera del arranque
+  sigue pendiente, y entonces solo cambia el estado que se publicará. Los eventos se cuentan desde que se encendió el
+  filtro, no desde cada consulta: Android guarda en caché las respuestas por red y para todas las apps, así que si otra
+  app (Google Play services pide `pagead2.googlesyndication.com` por su cuenta) resolvió el nombre en esa red VPN un
+  momento antes, la consulta de la prueba sale de la caché y el único evento es el de esa app; en ambos casos lo
+  respondió el filtro en una red que es nueva para cada prueba; `example.com` recibe respuesta real o SERVFAIL
+  controlado (sin red); al parar, el estado pasa a `Off`, no queda ninguna red con `TRANSPORT_VPN`
+  (`ConnectivityManager`, que sí la veía con el filtro encendido) y el resolvedor del sistema vuelve a dar la dirección
+  real de un nombre bloqueado (el emulador sale a internet por el runner); apagar y encender al momento (sin esperar a
+  que se vaya la instancia vieja) acaba en `Active` con una red VPN y un nombre bloqueado recibe el sumidero. La app
+  está excluida de su propia VPN, así que las consultas las hace el usuario `shell` con `ping`, que resuelve con el
+  resolvedor de Android e imprime la dirección (en Android 12+ también su stderr). Android guarda en caché las
+  respuestas por red y cada arranque del filtro es una red VPN nueva; dentro de una prueba se usan nombres distintos de
+  esa lista. Si una espera falla, el mensaje incluye el estado del filtro, las redes VPN, `dumpsys activity services` y
+  las líneas VPN de `dumpsys connectivity`. En Android 10+ mide la atribución de `getConnectionOwnerUid` (cuántos
+  eventos guardados tienen UID; se registra en logcat, etiqueta `EgtKorinE2E`, y la CI lo imprime). En Android 9+
+  comprueba que el DNS privado estricto (`settings put global private_dns_mode hostname`) se refleja como
+  `privateDnsBypass` y restaura el ajuste. Las pruebas de Android 9/10+ se omiten (`Assume`) en la API 26.
 - **`LargeReplyTest`** (motor real sobre un tun simulado, `FakeTun`: un par `SOCK_SEQPACKET` no
   bloqueante): sin EDNS0, una respuesta de ~990 bytes llega **entera y sin TC** (el motor pide 1232 bytes al
   resolvedor y quita el OPT; no se sirve DNS por TCP en la dirección virtual, así que truncar la perdería) y
   una de más de 1232 llega truncada (TC, ≤ 512 bytes); con EDNS0 llega la respuesta completa hasta el tamaño
   anunciado (4096: 100 registros, ~1630 bytes, también por IPv6). Cada respuesta se lee de forma estricta
   (contadores, longitudes y fin exacto).
-- **`FilterSoakTest`** (estrés): el `FilterRunner` de producción con el motor real sobre `FakeTun` durante
-  60 s; 6 clientes en bucle cerrado (de cada 20: 8 bloqueadas A, 5 permitidas A, 4 nombres inexistentes, una
-  AAAA permitida y una bloqueada por IPv6, una EDNS0 de ~990 bytes) y un goteo de paquetes hostiles cada 5 ms
-  (basura, cabeceras cortadas, respuestas, otro puerto, TCP, fragmentos, etiquetas de 64 bytes). Cada 5 s
-  cambian las entradas (otra generación de listas, la lista de excepciones, la categoría malware) y el motor
-  recarga en caliente; entre los segundos 30 y 45 «cambia la red» (otro juego de resolvedores). Pasa si: el
-  túnel se abre una vez, un solo arranque nativo, sin pass-through, fallback ni error, todas las recargas
-  aceptadas (≥ 10), estado nativo `Running` en cada tic, cada consulta recibe respuesta bien formada (las
-  bloqueadas siempre `0.0.0.0`/`::`, también durante las recargas), SERVFAIL ≤ 1 % de las permitidas,
-  ≥ 3000 consultas, un evento de bloqueo por consulta bloqueada (contando los descartados), la mediana del
-  montón de Java (tras GC) no crece más de 32 MiB entre el primer y el último tercio, y la memoria nativa
-  cumple tres cotas. (1) El montón Rust del motor, medido exacto por su asignador global contador
-  (solo en la APK debug, función `heap-stats`; sin ella la prueba falla) (`nativeHeapLiveBytes`, y cada segundo el máximo de `nativeHeapTakePeakBytes`, recargas incluidas), nunca pasa
-  de su nivel inicial + 4 × el tamaño de las listas + 8 MiB. Durante una recarga conviven la generación nueva y
-  la vieja (2×), y al cargar una lista están a la vez sus bytes de fichero y su tabla (como mucho 1× más); el
-  resto lo acota el diseño: como mucho 512 consultas en vuelo, 1024 eventos, búferes de 64 KiB del tun y del
-  resolvedor, y respuestas escritas lote a lote. (2) Su mediana no crece más de 4 MiB entre el primer y el último
-  tercio (muestras cada 2 s, antes de la recarga de ese segundo). (3) Tras parar el motor, el montón nativo del
-  proceso vuelve a su nivel de antes del arranque (± 16 MiB, máximo de 3 muestras tras GC). El montón nativo del
-  proceso no se acota mientras dura el flood: también cuenta ART y lo nativo de la propia prueba (copias JNI,
-  sockets, hilos), y osciló entre 22 y 360 MB (API 26) y entre 25 y 134 MB (API 37) sin tendencia, volviendo a
-  su nivel tras la parada. Todas las muestras se registran en logcat. Límites de la cobertura: el estrés recorre
-  `FilterRunner` y el motor, no el bucle del propio servicio VPN (`EventPump`, notificaciones, recargas por
-  `PrivateDnsMonitor`), que cubren `FilterEndToEndTest` y las pruebas JVM; y el «cambio de red» simulado solo
-  añade un resolvedor secundario (`10.0.2.3:53`): el principal (el stub) no cambia, así que no se ejerce el
-  cambio del resolvedor activo bajo carga.
+- **`FilterSoakTest`** (estrés): el `FilterRunner` de producción con el motor real sobre `FakeTun` durante 60 s; 6
+  clientes en bucle cerrado (de cada 20: 8 bloqueadas A, 5 permitidas A, 4 nombres inexistentes, una AAAA permitida y
+  una bloqueada por IPv6, una EDNS0 de ~990 bytes) y un goteo de paquetes hostiles cada 5 ms (basura, cabeceras
+  cortadas, respuestas, otro puerto, TCP, fragmentos, etiquetas de 64 bytes). Cada 5 s cambian las entradas (otra
+  generación de listas, la lista de excepciones, la categoría malware) y el motor recarga en caliente; entre los
+  segundos 30 y 45 «cambia la red» (otro juego de resolvedores). Pasa si: el túnel se abre una vez, un solo arranque
+  nativo, sin pass-through, fallback ni error, todas las recargas aceptadas (≥ 10), estado nativo `Running` en cada tic,
+  cada consulta recibe respuesta bien formada (las bloqueadas siempre `0.0.0.0`/`::`, también durante las recargas),
+  SERVFAIL ≤ 1 % de las permitidas, ≥ 3000 consultas, un evento de bloqueo por consulta bloqueada (contando los
+  descartados), la mediana del montón de Java (tras GC) no crece más de 32 MiB entre el primer y el último tercio, y la
+  memoria nativa cumple tres cotas. (1) El montón Rust del motor, medido exacto por su asignador global contador (solo
+  en la APK debug, función `heap-stats`; sin ella la prueba falla) (`nativeHeapLiveBytes`, y cada segundo el máximo de
+  `nativeHeapTakePeakBytes`, recargas incluidas), nunca pasa de su nivel inicial + 4 × el tamaño de las listas + 8 MiB.
+  Durante una recarga conviven la generación nueva y la vieja (2×), y al cargar una lista están a la vez sus bytes de
+  fichero y su tabla (como mucho 1× más); el resto lo acota el diseño: como mucho 512 consultas en vuelo, 1024 eventos,
+  búferes de 64 KiB del tun y del resolvedor, y respuestas escritas lote a lote. (2) Su mediana no crece más de 4 MiB
+  entre el primer y el último tercio (muestras cada 2 s, antes de la recarga de ese segundo). (3) Tras parar el motor,
+  el montón nativo del proceso vuelve a su nivel de antes del arranque (± 16 MiB, máximo de 3 muestras tras GC). El
+  montón nativo del proceso no se acota mientras dura el flood: también cuenta ART y lo nativo de la propia prueba
+  (copias JNI, sockets, hilos), y osciló entre 22 y 360 MB (API 26) y entre 25 y 134 MB (API 37) sin tendencia,
+  volviendo a su nivel tras la parada. Todas las muestras se registran en logcat. Límites de la cobertura: el estrés
+  recorre `FilterRunner` y el motor, no el bucle del propio servicio VPN (`EventPump`, notificaciones, recargas por
+  `PrivateDnsMonitor`), que cubren `FilterEndToEndTest` y las pruebas JVM; y el «cambio de red» simulado solo añade un
+  resolvedor secundario (`10.0.2.3:53`): el principal (el stub) no cambia, así que no se ejerce el cambio del resolvedor
+  activo bajo carga.
 - `LargeReplyTest` y `FilterSoakTest` abren `MainActivity` mientras corren (en Android 15+ una app en segundo
   plano puede quedarse sin red, y los sockets del motor son de este proceso). En Android 17 (API 37) la
   protección de la red local niega (EPERM) los paquetes de la app a direcciones privadas como `10.0.2.2` sin el
@@ -796,44 +787,43 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   al pasar (una prueba saltada también da `OK`). Si falla, el mensaje lleva el estado del permiso, `dumpsys
   netpolicy`, el estado del filtro y las redes VPN, y el script vuelca el logcat y las líneas VPN/DNS de
   `dumpsys connectivity`.
-- **`AppScanEndToEndTest`** (`app/src/androidTest/.../apps/`, Plan 5a tarea 16): el antivirus de apps de principio
-  a fin con el `AppScanner` de producción, el motor real, `PackageManager`, Room (en memoria) y `AppAlerts` (avisos
-  reales). El objetivo es una APK fabricada por el proyecto, sin permisos, componentes ni recursos
-  (`android/e2e-target`, paquete `io.github.egt17baa.egtkorin.e2etarget`, minSdk 26, targetSdk 35), con una clase
-  `io.github.egt17baa.e2etarget.tracker.Probe` que no hace nada. La construye `scripts/build_e2e_target.sh <sdk>
-  <salida>` (javac → d8 → aapt2 link → zipalign → apksigner, con la plataforma y las build-tools fijadas y una clave
-  EC efímera creada con `keytool` y borrada al terminar) y deja `e2e-target.apk` y su SHA-256 en
-  `e2e-target.sha256`. **No entra nunca en la APK de la app**: solo se instala en el emulador (el hash de la APK
-  reproducible no cambia). La CI la instala junto a la app, concede `POST_NOTIFICATIONS` en la API 33+
-  (`pm grant`; sin él Android descarta los avisos) y lanza esta clase sola y antes que las demás con
-  `-e e2eTargetSha256 <sha256>`; la ejecución principal la excluye (`-e notClass`). La prueba escribe en `cacheDir`
-  su propia lista KHS1 (`KHS1`, versión 1, el hash inyectado) y usa una firma de rastreador propia (`e2e-test`,
-  prefijo `Lio/github/egt17baa/e2etarget/tracker/`): ni prefijos de terceros ni malware real. Sin el argumento o
-  sin el objetivo instalado, todas fallan (ninguna se omite). Comprueba: con el hash en la lista, fila
-  `KNOWN_MALWARE` y `COMPLETE` con el hash que calculó el motor sobre la APK instalada y el rastreador `e2e-test`,
-  y un aviso activo en el canal `app_alerts` (etiqueta = paquete, id `0x200000`, título fijo, acciones
-  «Desinstalar» y «Ver detalles» con sus `PendingIntent` exactos; el emulador está en inglés, así que el texto se
-  compara con el recurso y aparte se comprueba que el español es «Desinstalar»); con otra lista, `COMPLETE`,
-  `LOW`, mismo hash, `e2e-test` y ningún aviso; una lista nueva que sí lo contiene: `rematchHashes` la convierte en
-  `KNOWN_MALWARE` sin releer la APK (misma hora de análisis) y avisa; «Desinstalar» resuelve a una actividad del
-  sistema (el diálogo de desinstalación; no se pulsa) y `UninstallFlow` lo permite; rutas hostiles (relativa, con
-  `..`, de más de 4096 bytes, 65 rutas, ninguna, contexto cerrado) lanzan `KorinException`, un archivo inexistente
-  sale como `unreadable` y el proceso y la misma sesión siguen analizando; `sha256SelfCheck(KorinNative)` pasa
-  con la biblioteca de esta APK en cada imagen; con `MainActivity` abierta (arrancada por la instrumentación), el
-  toque simple de una notificación (`AppIntents.openApp`, el mismo para estado, resumen y aviso de peligro) llega
-  a esa actividad (`onNewIntent`) y no crea una segunda (un contador de `onCreate`); y dos coincidencias en una
-  misma ejecución (`AppAlerts.batch`, el objetivo y la propia APK de pruebas, cuyo hash también se inyecta)
-  avisan las dos, sin grupo ni silencio. Cada prueba registra al pasar una línea `EgtKorinE2E`
-  («AppScanEndToEndTest passed <prueba>») y el script exige las ocho (una prueba omitida también da `OK`). Los avisos
-  de las apps de la prueba (el objetivo, la APK de pruebas y el resumen) son de la prueba que los publicó: al terminar,
-  los cancela y mira la lista de Android cada 10 ms hasta que ninguno haya estado activo durante 500 ms seguidos
-  (tope de 10 s tras la cancelación; pasado el tope falla con «an alert outlived its cancel»), y registra en logcat
-  si alguno se vio después de cancelarlo y cuántos ms después se vio por última vez (ejecuciones 48535933146 y 48538894307:
-  como mucho 97 ms tras la cancelación, el mayor visto, en el emulador 37.2; ver «Retirada» en «Avisos de apps»). La prueba
-  siguiente **comprueba** al empezar que no hay ninguno activo (no los cancela). Si algo falla,
-  el mensaje da cada aviso activo con su `postTime` y su `when` frente a la hora de la limpieza anterior y la del
-  comienzo de la prueba, y logcat (`EgtKorinE2E`) guarda el comienzo, la limpieza y la hora de publicación de cada
-  aviso esperado.
+- **`AppScanEndToEndTest`** (`app/src/androidTest/.../apps/`, Plan 5a tarea 16): el antivirus de apps de principio a fin
+  con el `AppScanner` de producción, el motor real, `PackageManager`, Room (en memoria) y `AppAlerts` (avisos reales).
+  El objetivo es una APK fabricada por el proyecto, sin permisos, componentes ni recursos (`android/e2e-target`, paquete
+  `io.github.egt17baa.egtkorin.e2etarget`, minSdk 26, targetSdk 35), con una clase
+  `io.github.egt17baa.e2etarget.tracker.Probe` que no hace nada. La construye
+  `scripts/build_e2e_target.sh <sdk> <salida>` (javac → d8 → aapt2 link → zipalign → apksigner, con la plataforma y las
+  build-tools fijadas y una clave EC efímera creada con `keytool` y borrada al terminar) y deja `e2e-target.apk` y su
+  SHA-256 en `e2e-target.sha256`. **No entra nunca en la APK de la app**: solo se instala en el emulador (el hash de la
+  APK reproducible no cambia). La CI la instala junto a la app, concede `POST_NOTIFICATIONS` en la API 33+ (`pm grant`;
+  sin él Android descarta los avisos) y lanza esta clase sola y antes que las demás con `-e e2eTargetSha256 <sha256>`;
+  la ejecución principal la excluye (`-e notClass`). La prueba escribe en `cacheDir` su propia lista KHS1 (`KHS1`,
+  versión 1, el hash inyectado) y usa una firma de rastreador propia (`e2e-test`, prefijo
+  `Lio/github/egt17baa/e2etarget/tracker/`): ni prefijos de terceros ni malware real. Sin el argumento o sin el objetivo
+  instalado, todas fallan (ninguna se omite). Comprueba: con el hash en la lista, fila `KNOWN_MALWARE` y `COMPLETE` con
+  el hash que calculó el motor sobre la APK instalada y el rastreador `e2e-test`, y un aviso activo en el canal
+  `app_alerts` (etiqueta = paquete, id `0x200000`, título fijo, acciones «Desinstalar» y «Ver detalles» con sus
+  `PendingIntent` exactos; el emulador está en inglés, así que el texto se compara con el recurso y aparte se comprueba
+  que el español es «Desinstalar»); con otra lista, `COMPLETE`, `LOW`, mismo hash, `e2e-test` y ningún aviso; una lista
+  nueva que sí lo contiene: `rematchHashes` la convierte en `KNOWN_MALWARE` sin releer la APK (misma hora de análisis) y
+  avisa; «Desinstalar» resuelve a una actividad del sistema (el diálogo de desinstalación; no se pulsa) y
+  `UninstallFlow` lo permite; rutas hostiles (relativa, con `..`, de más de 4096 bytes, 65 rutas, ninguna, contexto
+  cerrado) lanzan `KorinException`, un archivo inexistente sale como `unreadable` y el proceso y la misma sesión siguen
+  analizando; `sha256SelfCheck(KorinNative)` pasa con la biblioteca de esta APK en cada imagen; con `MainActivity`
+  abierta (arrancada por la instrumentación), el toque simple de una notificación (`AppIntents.openApp`, el mismo para
+  estado, resumen y aviso de peligro) llega a esa actividad (`onNewIntent`) y no crea una segunda (un contador de
+  `onCreate`); y dos coincidencias en una misma ejecución (`AppAlerts.batch`, el objetivo y la propia APK de pruebas,
+  cuyo hash también se inyecta) avisan las dos, sin grupo ni silencio. Cada prueba registra al pasar una línea
+  `EgtKorinE2E` («AppScanEndToEndTest passed <prueba>») y el script exige las ocho (una prueba omitida también da `OK`).
+  Los avisos de las apps de la prueba (el objetivo, la APK de pruebas y el resumen) son de la prueba que los publicó: al
+  terminar, los cancela y mira la lista de Android cada 10 ms hasta que ninguno haya estado activo durante 500 ms
+  seguidos (tope de 10 s tras la cancelación; pasado el tope falla con «an alert outlived its cancel»), y registra en
+  logcat si alguno se vio después de cancelarlo y cuántos ms después se vio por última vez (ejecuciones 48535933146 y
+  48538894307: como mucho 97 ms tras la cancelación, el mayor visto, en el emulador 37.2; ver «Retirada» en «Avisos de
+  apps»). La prueba siguiente **comprueba** al empezar que no hay ninguno activo (no los cancela). Si algo falla, el
+  mensaje da cada aviso activo con su `postTime` y su `when` frente a la hora de la limpieza anterior y la del comienzo
+  de la prueba, y logcat (`EgtKorinE2E`) guarda el comienzo, la limpieza y la hora de publicación de cada aviso
+  esperado.
 - **`AppScanWorkerEndToEndTest`** (`apps/`, revisión final R3 M2): el trabajo del antivirus de apps tal como corre en
   la app, sin dobles: el planificador de la app encola `FULL` («Analizar ahora», `AppGraph.resumeAppScan`) en el
   WorkManager real y `AppScanWorker` lo ejecuta con el grafo real (escáner, Room, motor, listas de la APK) y su
@@ -959,8 +949,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   por la tarea `copyTrackers` (registrada en `onVariants`, como `copyNeverBlock`). `TrackerSignatures` lo lee una sola
   vez (`AppGraph.trackerSignatures`) con `readBounded`, como mucho 1 MiB; si falta o sobra, `IOException`. Su método
   `entries()` da el nombre y la categoría por id; la ficha de la app lo usa (`AppDetailViewModel`).
-- **Validación**: la hace el motor, no Kotlin: `nativeScanOpen` comprueba formato y licencia (`docs/formats.md`) al abrir
-  un contexto de análisis. Un `trackers.json` inválido es un error del motor y la app muestra «No se pudo analizar».
+- **Validación**: la hace el motor, no Kotlin: `nativeScanOpen` comprueba formato y licencia (`docs/formats.md`) al
+  abrir un contexto de análisis. Un `trackers.json` inválido es un error del motor y la app muestra «No se pudo
+  analizar».
 - **Autocomprobación de SHA-256**: cada `NativeScanEngine.open()`, tras comprobar que el motor está cargado y antes de
   buscar la lista `hashes` y de `nativeScanOpen`, pasa por `nativeCheckListFile` el ejemplo de dos bloques de FIPS 180-4
   (los 56 bytes ASCII `abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq`, resumen `248d6a61…19db06c1`): debe
@@ -978,18 +969,18 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Comprobaciones**: `scripts/test_data_files.py` (`test_trackers_json_license_and_ids`: `format` 1, `Apache-2.0`,
   ids únicos `[a-z0-9-]`, prefijos `L…/`) y, en el job `build` del CI, un `unzip -p` de la APK de release comparado con
   `cmp` contra `data/trackers.json`.
-- **Señales de root (`RootSignals`)**: heurística de sospecha, nunca una afirmación. Mira rutas de `su`
-  (`SU_PATHS`, solo `File.exists`; `su` no se ejecuta jamás), gestores de root instalados (`ROOT_MANAGERS`),
-  `test-keys` en `Build.TAGS` y `ro.debuggable == 1` o `ro.secure == 0` leídos con `/system/bin/getprop` (tope de 1 s
-  y 128 bytes, nunca en el hilo principal). Cada sonda va contenida y no tapa las demás. Una sonda que no responde
-  (lanza, o `getprop` agota el tiempo o no arranca) es «desconocida» para su señal, y esa señal conserva la última
-  respuesta que dio en este proceso; sin respuesta anterior, no hay señal. Así un fallo suelto no hace que un lote
-  reanalice todas las apps del sistema y vuelva a avisar de ellas. Una sonda que responde «no» es «no». Conjunto vacío = no se dice nada; la app no afirma «no está
-  rooteado». Las imágenes `userdebug` de los emuladores de CI dan `DEBUGGABLE_BUILD` (`ro.debuggable=1`), así que ninguna prueba E2E debe esperar un conjunto
-  vacío en ellas. Los gestores de root se ven gracias a `QUERY_ALL_PACKAGES` (ver
-  «Permisos»): sin él, Android 11+ oculta los paquetes ajenos a `getPackageInfo`. Por eso el manifiesto ya no lleva
-  el `<queries>` con los cuatro paquetes que añadió la tarea 6, que sobraba; si algún día se quitara
-  `QUERY_ALL_PACKAGES`, habría que volver a ponerlo.
+- **Señales de root (`RootSignals`)**: heurística de sospecha, nunca una afirmación. Mira rutas de `su` (`SU_PATHS`,
+  solo `File.exists`; `su` no se ejecuta jamás), gestores de root instalados (`ROOT_MANAGERS`), `test-keys` en
+  `Build.TAGS` y `ro.debuggable == 1` o `ro.secure == 0` leídos con `/system/bin/getprop` (tope de 1 s y 128 bytes,
+  nunca en el hilo principal). Cada sonda va contenida y no tapa las demás. Una sonda que no responde (lanza, o
+  `getprop` agota el tiempo o no arranca) es «desconocida» para su señal, y esa señal conserva la última respuesta que
+  dio en este proceso; sin respuesta anterior, no hay señal. Así un fallo suelto no hace que un lote reanalice todas las
+  apps del sistema y vuelva a avisar de ellas. Una sonda que responde «no» es «no». Conjunto vacío = no se dice nada; la
+  app no afirma «no está rooteado». Las imágenes `userdebug` de los emuladores de CI dan `DEBUGGABLE_BUILD`
+  (`ro.debuggable=1`), así que ninguna prueba E2E debe esperar un conjunto vacío en ellas. Los gestores de root se ven
+  gracias a `QUERY_ALL_PACKAGES` (ver «Permisos»): sin él, Android 11+ oculta los paquetes ajenos a `getPackageInfo`.
+  Por eso el manifiesto ya no lleva el `<queries>` con los cuatro paquetes que añadió la tarea 6, que sobraba; si algún
+  día se quitara `QUERY_ALL_PACKAGES`, habría que volver a ponerlo.
 - **Procedencia de `ROOT_MANAGERS`** (comprobada el 2026-12-08 en el código del proyecto oficial):
 
   | Paquete | Estado | Fuente |
@@ -1019,21 +1010,22 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     que lee `NotificationManagerCompat`; sin valor = nadie). Cada conjunto ilegible es `null` y la app lo ve como
     desconocido.
   - Origen (CRY-016; regla de `director-decisions-8.md` §1): `KnownStores.originOf(InstallSource, SDK)`, función pura
-    sobre lo que Android registró. `InstallSource` lleva el instalador (`getInstallSourceInfo(pkg).installingPackageName`
-    en API 30+, `getInstallerPackageName` antes), en API 30+ el iniciador (`initiatingPackageName`) y su firmante
-    (`initiatingPackageSigningInfo`), que el sistema fija con el uid que pidió la instalación, y si el paquete
-    instalador es una app del sistema (`FLAG_SYSTEM` o `FLAG_UPDATED_SYSTEM_APP`; un instalador que no está instalado
-    no lo es). Es «tienda conocida» solo si el nombre está en `KnownStores.INSTALLERS`, en API 30+ el iniciador es ese
-    mismo nombre, y el instalador es de fiar como paquete: app del sistema (cualquier API) o, solo en API 30+, firmado
-    con el certificado fijado para ese nombre (`KnownStores.SIGNERS`); si no, «desconocido». Un firmante con varios
-    certificados nunca casa con un pin; con historial de rotación vale cualquier certificado del historial.
-    **Una app del sistema tiene siempre origen «tienda conocida»** (es del fabricante), así no se puntúan como «fuera
-    de tienda» las apps de fábrica cuando hay root o «Analizar también las apps del sistema». Si no se pudo leer la
-    fuente de instalación (la lectura lanzó una excepción), o la regla necesita saber si el instalador es del sistema y
-    esa lectura falló, el origen es `UNREADABLE` («ilegible»), nunca «tienda conocida», y distinto de `UNKNOWN` (se leyó
-    bien y no hay instalador, no es una tienda conocida o no se puede creer): el puntuador no acusa de «fuera de
-    tienda» sin saberlo, así que `UNREADABLE` no puntúa. Una app del sistema sigue siendo «tienda conocida» aunque
-    falle esa lectura. El origen no se guarda: el siguiente `reconcile` vuelve a puntuar, sin migración.
+    sobre lo que Android registró. `InstallSource` lleva el instalador
+    (`getInstallSourceInfo(pkg).installingPackageName` en API 30+, `getInstallerPackageName` antes), en API 30+ el
+    iniciador (`initiatingPackageName`) y su firmante (`initiatingPackageSigningInfo`), que el sistema fija con el uid
+    que pidió la instalación, y si el paquete instalador es una app del sistema (`FLAG_SYSTEM` o
+    `FLAG_UPDATED_SYSTEM_APP`; un instalador que no está instalado no lo es). Es «tienda conocida» solo si el nombre
+    está en `KnownStores.INSTALLERS`, en API 30+ el iniciador es ese mismo nombre, y el instalador es de fiar como
+    paquete: app del sistema (cualquier API) o, solo en API 30+, firmado con el certificado fijado para ese nombre
+    (`KnownStores.SIGNERS`); si no, «desconocido». Un firmante con varios certificados nunca casa con un pin; con
+    historial de rotación vale cualquier certificado del historial. **Una app del sistema tiene siempre origen «tienda
+    conocida»** (es del fabricante), así no se puntúan como «fuera de tienda» las apps de fábrica cuando hay root o
+    «Analizar también las apps del sistema». Si no se pudo leer la fuente de instalación (la lectura lanzó una
+    excepción), o la regla necesita saber si el instalador es del sistema y esa lectura falló, el origen es `UNREADABLE`
+    («ilegible»), nunca «tienda conocida», y distinto de `UNKNOWN` (se leyó bien y no hay instalador, no es una tienda
+    conocida o no se puede creer): el puntuador no acusa de «fuera de tienda» sin saberlo, así que `UNREADABLE` no
+    puntúa. Una app del sistema sigue siendo «tienda conocida» aunque falle esa lectura. El origen no se guarda: el
+    siguiente `reconcile` vuelve a puntuar, sin migración.
   - Oculta del lanzador: sin actividad `MAIN`/`LAUNCHER` y no del sistema (una app del sistema da `false`).
   - `SigningDigest`: identificador del firmante para «Confío en esta app», no una comprobación de certificados.
     API 28+: SHA-256 (hex en minúsculas) del certificado **más antiguo** de `signingCertificateHistory`, que sobrevive
@@ -1053,12 +1045,12 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     (`fullAnalysis`: no es del sistema, o «Analizar también las apps del sistema», o alguna señal de root, con una
     comprobación por lote). Una fila válida sin archivos (celda JSON corrupta, que `ScanConverters` lee como lista
     vacía) o con un hash guardado que no decodifica a 32 bytes se vuelve a analizar.
-  - **Lista `hashes` nueva**: la hora de la lista se lee una vez por lote **antes** de abrir el motor y se graba en
-    cada fila (si la lista cambia a mitad, el sello queda viejo y solo cuesta otra comparación). Una fila sin
-    cambios cuyo sello no es el actual se **vuelve a comparar** con sus hashes guardados (`match`), sin releer los
-    APK, en `scanPackages`, `scanAll`, `reconcile` y `rematchHashes`; solo `force` relee una app sin cambios. `known`
-    se recalcula por archivo; una fila que deja de ser «Coincide con malware conocido» se reanaliza desde los APK en la misma
-    pasada. Sin lista, `rematchHashes` devuelve 0. El actualizador de listas lo llama tras cada generación nueva.
+  - **Lista `hashes` nueva**: la hora de la lista se lee una vez por lote **antes** de abrir el motor y se graba en cada
+    fila (si la lista cambia a mitad, el sello queda viejo y solo cuesta otra comparación). Una fila sin cambios cuyo
+    sello no es el actual se **vuelve a comparar** con sus hashes guardados (`match`), sin releer los APK, en
+    `scanPackages`, `scanAll`, `reconcile` y `rematchHashes`; solo `force` relee una app sin cambios. `known` se
+    recalcula por archivo; una fila que deja de ser «Coincide con malware conocido» se reanaliza desde los APK en la
+    misma pasada. Sin lista, `rematchHashes` devuelve 0. El actualizador de listas lo llama tras cada generación nueva.
   - **Reintentos**: una fila FAILED sin cambios se reintenta con `force`, si el fallo fue `ENGINE_UNAVAILABLE` o
     `NO_HASH_LIST`, o 24 h después de `scannedAtMs`; los fallos duraderos (archivo enorme, límite de tiempo…) no
     vuelven a hashear gigas en cada pasada. **Un fallo nunca borra un resultado válido**: si la app no cambió y su
@@ -1073,41 +1065,40 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     excepción o del primer archivo con `issue`, nunca de los avisos de la fase de rastreadores.
   - **Más de 64 rutas**: llamadas de hasta 64 en orden, uniendo archivos (concatenados), rastreadores y avisos (sin
     repetir). Cada llamada se captura por separado: si una falla, se guardan los archivos de las anteriores con el
-    fallo, así un hash conocido ya encontrado sigue dando «Coincide con malware conocido» (PARTIAL); sin coincidencia, FAILED con
-    el motivo de esa llamada. La cancelación se propaga y se comprueba antes de cada llamada después de la primera: una
-    app cancelada no guarda fila, y «Pausar» espera como mucho una llamada (unos 90 s más un DEX; un archivo que a
-    los 90 s aún se está hasheando sale con `time_limit`, sin hash), no todas. Más de 256 ⇒ FAILED /
-    `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda decide cuántos splits
-    tiene; marcarla ilegible sería una forma de saltarse el hash). **Los límites del motor son
-    por llamada** (decisión del director): una app de 65 a 256 rutas puede usar unos 4 × 90 s y 4 × 512 MiB de DEX
-    leídos (en memoria, un solo DEX de 64 MiB a la vez). No hay presupuesto por app: el motor hashea todos los
-    archivos de una llamada antes de buscar rastreadores, y un presupuesto común dejaría sin hash los archivos de
-    las llamadas siguientes.
+    fallo, así un hash conocido ya encontrado sigue dando «Coincide con malware conocido» (PARTIAL); sin coincidencia,
+    FAILED con el motivo de esa llamada. La cancelación se propaga y se comprueba antes de cada llamada después de la
+    primera: una app cancelada no guarda fila, y «Pausar» espera como mucho una llamada (unos 90 s más un DEX; un
+    archivo que a los 90 s aún se está hasheando sale con `time_limit`, sin hash), no todas. Más de 256 ⇒ FAILED /
+    `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda decide cuántos splits tiene; marcarla
+    ilegible sería una forma de saltarse el hash). **Los límites del motor son por llamada** (decisión del director):
+    una app de 65 a 256 rutas puede usar unos 4 × 90 s y 4 × 512 MiB de DEX leídos (en memoria, un solo DEX de 64 MiB a
+    la vez). No hay presupuesto por app: el motor hashea todos los archivos de una llamada antes de buscar rastreadores,
+    y un presupuesto común dejaría sin hash los archivos de las llamadas siguientes.
   - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
-    acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre
-    los datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis
-    completo que no son FAILED ni «Coincide con malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; no toca
+    acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre los
+    datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis completo que no
+    son FAILED ni «Coincide con malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; no toca
     `scannedAtMs`. **Nunca baja ni reescribe el nivel por no saber**: un motivo guardado se apoya en un hecho
     (`ACCESSIBILITY_ACTIVE` en la accesibilidad activa, `DEVICE_ADMIN_ACTIVE` en el administrador activo,
     `NOTIFICATION_ACCESS_ACTIVE` en el acceso a notificaciones, `OVERLAY` en la superposición de AppOps,
-    `HIDDEN_FROM_LAUNCHER` en si está oculta y `UNKNOWN_SOURCE` en el origen; los demás motivos no se apoyan en nada
-    que pueda ser desconocido) y **se pierde por un hecho desconocido** cuando no está entre los motivos nuevos y su
-    hecho es desconocido ahora (lectura fallida, que el puntuador trata como ausente). Si se pierde alguno y el
-    veredicto nuevo es del mismo nivel o menor, la fila guardada se queda y no se avisa; si es mayor, se escribe (un
-    riesgo mayor no se retiene nunca). Sin motivos perdidos se escribe lo calculado, suba o baje: que otro hecho
-    `*_ACTIVE` sea desconocido ya no retiene nada por sí solo. Una fila PARTIAL sigue PARTIAL. **La misma regla vale
-    al reanalizar** (una app actualizada o un análisis forzado): si la fila guardada es válida y con análisis
-    completo, y el análisis nuevo (no FAILED, completo) la retendría, se guardan los archivos, versión, rutas,
-    rastreadores, estado y hora nuevos pero con el veredicto y los motivos guardados (y un `safeLog`). Solo entran
-    los niveles alto, medio y bajo: «Coincide con malware conocido», a un lado o al otro, no se retiene nunca, ni «Sin analizar» o
-    «Sin valorar». La retención acaba en la primera repuntuación en que el hecho vuelve a leerse. Queda un resto
-    aceptado: tras una subida con un motivo perdido, ese motivo ya no está guardado, y una bajada posterior desde el
-    nivel nuevo no lo ve (guardarlo junto a su gemelo `*_DECLARED` mostraría dos textos contradictorios); el
-    resultado es un nivel de menos hasta que la lectura se recupera. `reconcile()` termina con `rescore()` (salvo las
-    apps que acaba de analizar) y anota `lastFullReconcileMs`. Hay una sola cuenta de progreso por `reconcile()`: tras
-    la pasada se publica N de N (N = apps de la pasada) y la repuntuación final no publica progreso por fila, así que
-    la cuenta nunca retrocede; la cancelación se sigue comprobando antes de cada fila. `rescore(names)` llamado por sí
-    solo informa fila a fila, como siempre.
+    `HIDDEN_FROM_LAUNCHER` en si está oculta y `UNKNOWN_SOURCE` en el origen; los demás motivos no se apoyan en nada que
+    pueda ser desconocido) y **se pierde por un hecho desconocido** cuando no está entre los motivos nuevos y su hecho
+    es desconocido ahora (lectura fallida, que el puntuador trata como ausente). Si se pierde alguno y el veredicto
+    nuevo es del mismo nivel o menor, la fila guardada se queda y no se avisa; si es mayor, se escribe (un riesgo mayor
+    no se retiene nunca). Sin motivos perdidos se escribe lo calculado, suba o baje: que otro hecho `*_ACTIVE` sea
+    desconocido ya no retiene nada por sí solo. Una fila PARTIAL sigue PARTIAL. **La misma regla vale al reanalizar**
+    (una app actualizada o un análisis forzado): si la fila guardada es válida y con análisis completo, y el análisis
+    nuevo (no FAILED, completo) la retendría, se guardan los archivos, versión, rutas, rastreadores, estado y hora
+    nuevos pero con el veredicto y los motivos guardados (y un `safeLog`). Solo entran los niveles alto, medio y bajo:
+    «Coincide con malware conocido», a un lado o al otro, no se retiene nunca, ni «Sin analizar» o «Sin valorar». La
+    retención acaba en la primera repuntuación en que el hecho vuelve a leerse. Queda un resto aceptado: tras una subida
+    con un motivo perdido, ese motivo ya no está guardado, y una bajada posterior desde el nivel nuevo no lo ve
+    (guardarlo junto a su gemelo `*_DECLARED` mostraría dos textos contradictorios); el resultado es un nivel de menos
+    hasta que la lectura se recupera. `reconcile()` termina con `rescore()` (salvo las apps que acaba de analizar) y
+    anota `lastFullReconcileMs`. Hay una sola cuenta de progreso por `reconcile()`: tras la pasada se publica N de N (N
+    = apps de la pasada) y la repuntuación final no publica progreso por fila, así que la cuenta nunca retrocede; la
+    cancelación se sigue comprobando antes de cada fila. `rescore(names)` llamado por sí solo informa fila a fila, como
+    siempre.
   - **Avisos**: tras cada escritura, `AppAlertSink.onResult(anterior, actual, confianza)`; hay confianza solo con fila
     de confianza y la misma firma conocida. Tras cada borrado (`delete`, en trozos de 900), `onRemoved(nombre)` por
     cada nombre. Un sumidero que lanza se registra y la cola sigue. El sumidero es `AppGraph.appAlerts` (ver
@@ -1298,11 +1289,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     Si el diálogo no arranca (`ActivityNotFoundException`, `SecurityException`) se registra y la ficha se muestra
     igual. Nada se desinstala sin el diálogo del sistema.
   - **Permiso de notificaciones** (Android 13+). Esta tarea no lo pide (no tiene pantalla). Lo pide la tarea 13 al
-    activar el antivirus de apps (tarjeta Antivirus o ajustes del módulo), después de escribir el ajuste; nunca al
-    abrir la app ni otra vez tras una negativa en el mismo proceso. Concederlo después **no** publica los avisos
-    pendientes: el escudo y la pestaña Apps ya los muestran. Sin él Android descarta el aviso en silencio y un `SecurityException` se contiene.
-    `AppAlerts.canPost()` dice si un aviso se vería ahora. Coste aceptado: un aviso que no se pudo mostrar no se
-    publica después.
+    activar el antivirus de apps (tarjeta Antivirus o ajustes del módulo), después de escribir el ajuste; nunca al abrir
+    la app ni otra vez tras una negativa en el mismo proceso. Concederlo después **no** publica los avisos pendientes:
+    el escudo y la pestaña Apps ya los muestran. Sin él Android descarta el aviso en silencio y un `SecurityException`
+    se contiene. `AppAlerts.canPost()` dice si un aviso se vería ahora. Coste aceptado: un aviso que no se pudo mostrar
+    no se publica después.
 - **Interfaz (tarea 13)** (`ui/apps/*`, `ui/home/*`). Reglas:
   - **Estado y botones** (`appsModule`, `AppScanControls`): la fase sale del ajuste, del cursor y de si el trabajo
     `FULL` está en marcha (`AppScanScheduler.fullRunning`: `RUNNING`, no `ENQUEUED`). Desactivado ⇒ «Analizar ahora»
@@ -1316,12 +1307,12 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     como «no en marcha» y «sin señales» y se reintenta con la misma espera; no marca el estado como ilegible. El aviso
     de root solo se muestra con el módulo activo.
   - **Escudo** (orden fijo): comprobando ⇒ «Comprobando»; estado ilegible (también el del antivirus de apps) ⇒
-    desconocido; módulo activo con apps de malware conocido ⇒ «Atención: hay apps que coinciden con la lista de malware conocido» (el
-    interruptor de protección y la pausa siguen funcionando, y hay un botón a la lista); después, como en el Plan 4,
-    pero «Estás protegido» exige además el antivirus de apps activo, con el primer análisis hecho y su estado
+    desconocido; módulo activo con apps de malware conocido ⇒ «Atención: hay apps que coinciden con la lista de malware
+    conocido» (el interruptor de protección y la pausa siguen funcionando, y hay un botón a la lista); después, como en
+    el Plan 4, pero «Estás protegido» exige además el antivirus de apps activo, con el primer análisis hecho y su estado
     legible; si no, «Protección parcial» dice qué falta (desactivado, primer análisis pendiente o en pausa). Con el
-    módulo desactivado no hay escudo rojo: la cola no borra filas y la de una app ya desinstalada lo dejaría rojo
-    para siempre.
+    módulo desactivado no hay escudo rojo: la cola no borra filas y la de una app ya desinstalada lo dejaría rojo para
+    siempre.
   - **Ficha: volver a analizar** (`AppDetailViewModel`): solo con el módulo activo y una fila `FAILED` o `PARTIAL`,
     `scanPackages(listOf(paquete), force = true)` (la única llamada forzada de la interfaz; nunca `scanAll(force)`).
     Espera detrás de la cola («En cola o analizando…»), el botón queda deshabilitado y un fallo se muestra. Al volver
@@ -1343,15 +1334,15 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     mucho); el SHA-256, entero. Administradora activa ⇒ explicación y botón a los
     ajustes de seguridad; accesibilidad activa ⇒ botón a sus ajustes; capacidades desconocidas ⇒ ningún bloque.
     `MainActivity` lanza esas pantallas conteniendo `ActivityNotFoundException` y `SecurityException`.
-  - **Lista**: dos apartados. El principal tiene las apps de usuario y las del sistema con malware conocido o
-    riesgo alto (marcadas «Sistema»); «Apps del sistema», al final, el resto. Orden: malware conocido, riesgo alto,
-    sin analizar (y no se pudo analizar), medio, bajo, solo comparada; luego la etiqueta. Con el módulo desactivado
-    se muestran las filas guardadas bajo «Antivirus de apps desactivado: estos resultados pueden estar anticuados».
-    La etiqueta de una app siempre pasa por `AlertPolicy.label`. El origen solo aparece como el motivo
-    «EgtKorin no ha podido comprobar que la instalara una tienda que reconoce»; el nombre del paquete, en «Acerca de»
-    («Paquete: <nombre>», sin limpiar); con un nivel (alto, medio o bajo), una nota fija que dice qué es el nivel («El nivel
-    de riesgo es una estimación de EgtKorin…», no con coincidencia ni sin analizar); los rastreadores, como «SDK de <nombre> (<categoría>)» con la nota de
-    que no indican qué datos se envían ni cambian el riesgo.
+  - **Lista**: dos apartados. El principal tiene las apps de usuario y las del sistema con malware conocido o riesgo
+    alto (marcadas «Sistema»); «Apps del sistema», al final, el resto. Orden: malware conocido, riesgo alto, sin
+    analizar (y no se pudo analizar), medio, bajo, solo comparada; luego la etiqueta. Con el módulo desactivado se
+    muestran las filas guardadas bajo «Antivirus de apps desactivado: estos resultados pueden estar anticuados». La
+    etiqueta de una app siempre pasa por `AlertPolicy.label`. El origen solo aparece como el motivo «EgtKorin no ha
+    podido comprobar que la instalara una tienda que reconoce»; el nombre del paquete, en «Acerca de» («Paquete:
+    <nombre>», sin limpiar); con un nivel (alto, medio o bajo), una nota fija que dice qué es el nivel («El nivel de
+    riesgo es una estimación de EgtKorin…», no con coincidencia ni sin analizar); los rastreadores, como «SDK de
+    <nombre> (<categoría>)» con la nota de que no indican qué datos se envían ni cambian el riesgo.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada, y desde CRY-016 un nombre solo cuenta si el instalador es app del sistema o está fijado, así que
   un nombre falso o suplantado no gana nada); omitir uno marcaría como «fuera de tienda» las apps de esa tienda. Sin
@@ -1394,16 +1385,15 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     Droid-ify, F-Droid Basic), Amazon fuera de los Fire y Play en una ROM donde no es app del sistema, siempre;
     cualquier tienda que instale mediante el diálogo del instalador del sistema en API 30+ (qué tiendas lo hacen **no se
     sabe**: hace falta un dispositivo con cada una). Tras pasar de Android 10 a 11 o posterior, puede que las apps
-    instaladas antes figuren como de origen desconocido hasta que se actualicen (**no comprobado**: hace falta un
-    móvil que se haya actualizado así). El origen solo no cambia ningún veredicto: cuenta únicamente junto con otras señales, y lo hace en
-    estas reglas de `RiskScorer` (la primera que se cumple decide; «origen desconocido» es `origin == UNKNOWN`):
-    ALTO con un administrador de dispositivo activo (H2); ALTO con instalar apps y estar oculta del lanzador (H3);
-    ALTO con accesibilidad activa y SMS o acceso a notificaciones activo (H4); MEDIO con accesibilidad activa (M1);
-    MEDIO con superposición (M3); y MEDIO con estar oculta del lanzador y algún dato personal (SMS, llamadas,
-    contactos, ubicación en segundo plano, cámara o micrófono) (M5). En todas ellas el origen desconocido es una de
-    las condiciones. La regla H1 (accesibilidad activa, superposición y SMS) y las reglas M2 y M4 no lo usan.
-    El analizador se equivoca hacia
-    el aviso, a propósito.
+    instaladas antes figuren como de origen desconocido hasta que se actualicen (**no comprobado**: hace falta un móvil
+    que se haya actualizado así). El origen solo no cambia ningún veredicto: cuenta únicamente junto con otras señales,
+    y lo hace en estas reglas de `RiskScorer` (la primera que se cumple decide; «origen desconocido» es
+    `origin == UNKNOWN`): ALTO con un administrador de dispositivo activo (H2); ALTO con instalar apps y estar oculta
+    del lanzador (H3); ALTO con accesibilidad activa y SMS o acceso a notificaciones activo (H4); MEDIO con
+    accesibilidad activa (M1); MEDIO con superposición (M3); y MEDIO con estar oculta del lanzador y algún dato personal
+    (SMS, llamadas, contactos, ubicación en segundo plano, cámara o micrófono) (M5). En todas ellas el origen
+    desconocido es una de las condiciones. La regla H1 (accesibilidad activa, superposición y SMS) y las reglas M2 y M4
+    no lo usan. El analizador se equivoca hacia el aviso, a propósito.
 - **Puntuación de riesgo (`RiskScorer`)** (spec Plan 5a §5): función pura sobre `AppFacts`; no ve los rastreadores
   (no puntúan) ni las señales de root. Cada señal es un `RiskReason` con su texto `apps_reason_<nombre>` (es y en), que
   explica qué permite, sin acusar. `*_ACTIVE` solo si Android dice que está activa; si la app la declara y está
@@ -1516,17 +1506,16 @@ CI»). `GRADLE_OPTS` reintenta 7 veces con espera creciente las descargas que fa
 flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 429.
 
 - **gradle dependency cache** (`gradle-deps`, no es un check obligatorio): ver la sección siguiente.
-- **build**: checkout SHA-256 manual, validación del wrapper, JDK 21 (Temurin), restauración de la caché de
-  dependencias de Gradle, `scripts/android-sdk.sh` con caché por el hash de `sdk-versions.properties` (y del
-  script), Rust 1.100.1 con `rustup` más los tres targets y `cargo-ndk` fijado; `cargo test --locked -p korin-jni
-  --features jvm-test` con `KORIN_REQUIRE_JVM=1` (sin JVM falla, no se omite); la compilación completa
-  (`assembleDebug`, `assembleRelease` sin firmar con R8, pruebas JVM, `lintDebug`, detekt, ktlint, licensee);
-  la compilación del APK de pruebas instrumentadas; la alineación de 16 KB de ambos APK (`zipalign -c -P 16 -v 4`
-  y, en cada `.so`, `llvm-readelf -lW` con todos los segmentos `LOAD` alineados a 0x4000 o más, y que las ABI
-  empaquetadas sean exactamente `arm64-v8a`, `armeabi-v7a` y `x86_64`, cada una con `libkorin_jni.so`); los
-  permisos y el manifiesto de la APK de release («Permisos»); que `assets/trackers.json` de esa APK sea idéntico a
-  `data/trackers.json` («Antivirus de apps (Plan 5a)»); la reproducibilidad de `verification-metadata.xml`, y la subida del APK de
-  depuración como artefacto (7 días).
+- **build**: checkout SHA-256 manual, validación del wrapper, JDK 21 (Temurin), restauración de la caché de dependencias
+  de Gradle, `scripts/android-sdk.sh` con caché por el hash de `sdk-versions.properties` (y del script), Rust 1.100.1
+  con `rustup` más los tres targets y `cargo-ndk` fijado; `cargo test --locked -p korin-jni --features jvm-test` con
+  `KORIN_REQUIRE_JVM=1` (sin JVM falla, no se omite); la compilación completa (`assembleDebug`, `assembleRelease` sin
+  firmar con R8, pruebas JVM, `lintDebug`, detekt, ktlint, licensee); la compilación del APK de pruebas instrumentadas;
+  la alineación de 16 KB de ambos APK (`zipalign -c -P 16 -v 4` y, en cada `.so`, `llvm-readelf -lW` con todos los
+  segmentos `LOAD` alineados a 0x4000 o más, y que las ABI empaquetadas sean exactamente `arm64-v8a`, `armeabi-v7a` y
+  `x86_64`, cada una con `libkorin_jni.so`); los permisos y el manifiesto de la APK de release («Permisos»); que
+  `assets/trackers.json` de esa APK sea idéntico a `data/trackers.json` («Antivirus de apps (Plan 5a)»); la
+  reproducibilidad de `verification-metadata.xml`, y la subida del APK de depuración como artefacto (7 días).
 - **reproducible**: descarga y verifica una vez la instantánea de listas, copia el árbol con `git archive` a dos
   directorios limpios con rutas de distinta longitud y compila `assembleRelease` en cada uno con
   `--no-build-cache` y `-PlistsSnapshotDir`. Los dos APK sin firmar deben tener el mismo SHA-256; si no, el job
@@ -1618,4 +1607,5 @@ Acciones de terceros, todas fijadas a un commit (herramientas de CI: no se enlaz
 | `reactivecircus/android-emulator-runner` | v2.38.0 | `a421e43855164a8197daf9d8d40fe71c6996bb0d` | Apache-2.0 |
 
 `gradle/actions/setup-gradle` no se usa: su caché por defecto («enhanced») es un componente propietario
-(`gradle-actions-caching`). La caché de Gradle la dan `actions/cache/restore` y `actions/cache/save` (mismo commit que `actions/cache`).
+(`gradle-actions-caching`). La caché de Gradle la dan `actions/cache/restore` y `actions/cache/save` (mismo commit que
+`actions/cache`).

@@ -102,9 +102,9 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
     ejecución principal depende de un estado que nadie documenta como precondición (hoy está en verde en las tres
     imágenes).
 - **Dependencias: ktlint-gradle 15.0.0 en la auditoría previa del Plan 5b.** Disparador fijo (`docs/android.md`,
-  «Revisiones pendientes (disparadores)»): a partir del 2026-12-22 se actualiza el plugin y se quita el ajuste del
-  motor si ya no hace falta. Informe: `director-decisions-2.md` (se aplazó hasta esa fecha) y `final-review-R5.md` (lista #6). Coste abierto:
-  se queda en 14.2.0 hasta entonces.
+  «Revisiones pendientes (disparadores)»): a partir del 2026-12-22 se actualiza el plugin y se quita el ajuste del motor
+  si ya no hace falta. Informe: `director-decisions-2.md` (se aplazó hasta esa fecha) y `final-review-R5.md` (lista #6).
+  Coste abierto: se queda en 14.2.0 hasta entonces.
 
 ## Plan 6 (publicación)
 
