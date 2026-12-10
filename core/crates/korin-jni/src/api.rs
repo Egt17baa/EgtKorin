@@ -588,9 +588,9 @@ pub fn check_list_path(sha256_hex: &str, size: i64, path: &str) -> Result<(), St
 ///
 /// # Errors
 ///
-/// `unknown list kind`, `list path must be absolute`, `list path too long`,
-/// `cannot read list ...`, `list ... is larger than 67108864 bytes`, `invalid
-/// list ...`.
+/// In this order: `unknown list kind`, `list path too long`, `list path must
+/// be absolute`, `cannot read list ...`, `list ... is larger than 67108864
+/// bytes`, `invalid list ...`.
 pub fn validate_list_file(kind: &str, path: &str) -> Result<(), String> {
     let category = match kind {
         "ads" => Some(Category::Ads),
@@ -1143,8 +1143,11 @@ mod scans {
     /// Scans the APK files of one app (base and splits) from their paths
     /// with [`scan_app_files`] and the default [`AppLimits`], and returns
     /// the result as compact JSON. `full_analysis == false` computes only the
-    /// hashes (no ZIP is opened and no DEX is read). Blocking: up to the
-    /// 90 s of [`AppLimits::max_duration`] plus the hashing of the last file.
+    /// hashes (no ZIP is opened and no DEX is read). Blocking: about the 90 s
+    /// of [`AppLimits::max_duration`] plus one DEX. The deadline is checked
+    /// before every 64 KiB of a hash, so a file still being hashed then gets
+    /// `time_limit` and no hash; past it only one ZIP directory and one DEX
+    /// (at most 64 MiB) are still read, and each remaining path is opened.
     ///
     /// # Errors
     ///

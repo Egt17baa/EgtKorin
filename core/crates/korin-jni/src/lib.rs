@@ -631,7 +631,8 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeM
     entry(unowned, |env| {
         non_null(&hashes, "hashes")?;
         let count = hashes.len(env)?;
-        // At most 200 000 elements of exactly 32 bytes are copied (6.4 MB).
+        // At most 200 000 elements of exactly 32 bytes are copied: 6.4 MB here, and as much again
+        // in `api::match_hashes`, a peak of about 12.8 MB.
         api::check_hash_count(count)?;
         let bytes_class = element_class(env, jni_str!("[B"))?;
         let mut parsed: Vec<[u8; 32]> = Vec::with_capacity(count);

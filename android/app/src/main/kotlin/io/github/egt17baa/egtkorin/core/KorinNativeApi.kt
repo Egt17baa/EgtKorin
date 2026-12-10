@@ -132,7 +132,8 @@ interface KorinNativeApi {
      * "trackers":["id"],"tracker_issues":["<code>"]}`, `files` in the order of [paths]. With
      * [fullAnalysis] false only the hashes are computed (no DEX is read): `trackers` and
      * `tracker_issues` are empty. A file that cannot be read is reported in `files`, not thrown.
-     * Blocks for up to 90 s plus the hashing of the last file (several GB for some games): call it
+     * Blocks for at most about 90 s plus one DEX: the deadline is checked before every 64 KiB of a
+     * hash, so a file still being hashed at 90 s is reported with `time_limit` and no hash. Call it
      * off the main thread.
      */
     fun nativeScanApp(

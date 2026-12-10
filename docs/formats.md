@@ -750,18 +750,19 @@ la llamada anterior.
 
 `nativeValidateListFile(kind, path)` carga el fichero (ruta absoluta, como mucho 64 MiB) igual que
 el filtro (`ads|trackers|phishing|malware`: KFL2 con `load_engine`) o como conjunto KHS1
-(`hashes`) y lo descarta. Errores: `unknown list kind`, `list path must be absolute`, `cannot read
-list …`, `list … is larger than 67108864 bytes`, `invalid list …`.
+(`hashes`) y lo descarta. Errores, por este orden: `unknown list kind`, `list path too long`, `list
+path must be absolute`, `cannot read list …`, `list … is larger than 67108864 bytes`, `invalid list
+…`.
 
 `nativeCheckListFileAt(sha256Hex, size, path)` hace la misma comprobación que
 `nativeCheckListFile`, con el mismo orden y los mismos mensajes, pero el código nativo lee el
 fichero **desde su ruta** en trozos de 64 KiB: la lista nunca pasa por el montón de Java (pendiente
-M7 del Plan 4). Antes de abrir nada comprueba `sha256Hex`, `size` (`negative size`, `list file
-larger than 64 MiB`) y la ruta (absoluta y como mucho 4096 bytes: `list path must be absolute`,
-`list path too long`). El fichero tiene que ser un fichero regular (se mira en la ruta antes de
-abrirlo, para no bloquearse con una FIFO, y otra vez en el descriptor abierto); si no lo es o no
-se puede abrir, `cannot read list …`, y si falla una lectura, `read error: …`. Se leen como mucho
-`size + 1` bytes.
+M7 del Plan 4). Antes de abrir nada comprueba, por este orden, `sha256Hex`, `size` (`negative
+size`, `list file larger than 64 MiB`) y la ruta (como mucho 4096 bytes y absoluta: `list path too
+long`, `list path must be absolute`). El fichero tiene que ser un fichero regular (se mira en la
+ruta antes de abrirlo, para no bloquearse con una FIFO, y otra vez en el descriptor abierto); si no
+lo es o no se puede abrir, `cannot read list …`, y si falla una lectura, `read error: …`. Se leen
+como mucho `size + 1` bytes.
 
 ### Análisis de apps
 
@@ -778,8 +779,11 @@ MiB`; `too many scan contexts`; `invalid trackers: <detalle>` (el texto de `Trac
 `scan_app_files` y los `AppLimits` por defecto (ver «Análisis de una app instalada»). El código
 nativo **lee cada archivo desde su ruta**: ningún byte de los APK pasa por Java. `fullAnalysis =
 false` llega como `detect_trackers = false`: solo se calculan los hashes, no se abre ningún ZIP ni
-se lee ningún DEX, y `trackers` y `tracker_issues` salen vacíos. Puede tardar hasta los 90 s del
-plazo más el hash del último archivo: siempre fuera del hilo principal. Resultado, compacto:
+se lee ningún DEX, y `trackers` y `tracker_issues` salen vacíos. Una llamada acaba a los 90 s del
+plazo más, como mucho, un DEX: el plazo se comprueba antes de cada trozo del hash, así que un
+archivo que aún se está hasheando entonces sale con `time_limit` y **sin hash** (ver «Análisis de
+una app instalada»), y pasado el plazo solo se lee un directorio ZIP y un DEX (como mucho 64 MiB) y
+se abre cada ruta restante. Siempre fuera del hilo principal. Resultado, compacto:
 
 ```json
 {"hashes":true,"files":[{"sha256":"<64 hex>","size":1234,"known":false,"issue":null},

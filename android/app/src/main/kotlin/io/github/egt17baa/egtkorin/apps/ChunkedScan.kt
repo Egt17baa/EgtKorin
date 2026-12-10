@@ -24,7 +24,8 @@ internal suspend fun scanInChunks(
     val parts = mutableListOf<NativeScan>()
     var error: Throwable? = null
     for (chunk in paths.chunked(MAX_PATHS_PER_CALL)) {
-        // «Pausar» waits for at most one call (90 s plus one file), not for every call of a large app.
+        // «Pausar» waits for at most one call (about 90 s plus one DEX), not for every call of a large
+        // app (up to 4 calls, about 4 × 90 s).
         if (parts.isNotEmpty()) currentCoroutineContext().ensureActive()
         try {
             parts += session().scan(chunk, full)

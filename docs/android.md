@@ -1013,10 +1013,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     repetir). Cada llamada se captura por separado: si una falla, se guardan los archivos de las anteriores con el
     fallo, así un hash conocido ya encontrado sigue dando «Coincide con malware conocido» (PARTIAL); sin coincidencia, FAILED con
     el motivo de esa llamada. La cancelación se propaga y se comprueba antes de cada llamada después de la primera: una
-    app cancelada no guarda fila, y «Pausar» espera como mucho una llamada (90 s más un archivo), no todas. Más de
-    256 ⇒ FAILED / `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda decide cuántos splits
+    app cancelada no guarda fila, y «Pausar» espera como mucho una llamada (unos 90 s más un DEX; un archivo que a
+    los 90 s aún se está hasheando sale con `time_limit`, sin hash), no todas. Más de 256 ⇒ FAILED /
+    `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda decide cuántos splits
     tiene; marcarla ilegible sería una forma de saltarse el hash). **Los límites del motor son
-    por llamada** (decisión del director): una app de 65 a 256 rutas puede usar hasta 4 × 90 s y 4 × 512 MiB de DEX
+    por llamada** (decisión del director): una app de 65 a 256 rutas puede usar unos 4 × 90 s y 4 × 512 MiB de DEX
     leídos (en memoria, un solo DEX de 64 MiB a la vez). No hay presupuesto por app: el motor hashea todos los
     archivos de una llamada antes de buscar rastreadores, y un presupuesto común dejaría sin hash los archivos de
     las llamadas siguientes.
