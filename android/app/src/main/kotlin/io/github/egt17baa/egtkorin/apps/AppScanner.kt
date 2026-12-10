@@ -54,7 +54,10 @@ fun interface AppAlertSink {
  * itself ([selfPackage]) is never scanned.
  */
 @Suppress(
-    "LongParameterList", // The constructor takes the queue's collaborators, as Task 10 defines them.
+    // The constructor takes the queue's collaborators, as Task 10 defines them; failed() takes what ScanRows.failed
+    // needs plus the batch, and each caller knows a different part of it. Annotating the constructor alone would
+    // re-indent the whole class.
+    "LongParameterList",
     // The functions left here are the steps that share the private Batch, the serial lock and the writes; the pure
     // decisions live in HashRematch.kt, Rescore.kt, ScanRows.kt and ChunkedScan.kt.
     "TooManyFunctions",
@@ -594,7 +597,7 @@ class AppScanner(
     }
 
     /** Trusted only with a trust row and the same known signer; a trust row that cannot be read is no trust. */
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught") // A trust row that cannot be read is no trust; cancellation is rethrown.
     private suspend fun isTrusted(row: AppScanResultEntity): Boolean =
         try {
             val trust = trusted.get(row.packageName)

@@ -29,12 +29,6 @@ class TrackerSignatures(
      */
     fun json(): String = text
 
-    /** Display name by tracker id, for the app's detail screen. Throws [IOException] if the document is malformed. */
-    fun names(): Map<String, String> {
-        val name = { tracker: Map<*, *> -> tracker["name"] as? String ?: throw JsonException("name") }
-        return trackers { tracker, id -> id to name(tracker) }
-    }
-
     /** Name and category by tracker id. Throws [IOException] if the document is malformed. */
     fun entries(): Map<String, TrackerInfo> =
         trackers { tracker, id ->

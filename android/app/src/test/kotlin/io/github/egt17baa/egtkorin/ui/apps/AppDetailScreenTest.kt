@@ -374,7 +374,6 @@ class AppDetailScreenTest {
         val name = "com.my_app.x1"
         val row = scanRow(name, label = "Banco Famoso")
         val state = AppDetailState(packageName = name, loaded = true, row = row, enabled = true)
-        assertEquals(name, state.row?.packageName)
         rule.setContent { AuroraTheme { AppDetailScreen(state, name, AppDetailActions()) } }
 
         text("Paquete: $name")

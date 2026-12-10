@@ -23,7 +23,7 @@ import org.junit.Test
  * `KNOWN_STORE` on every API), visible, nothing granted and no capability active.
  * [requested] is added to [granted] (a granted permission is always requested).
  */
-@Suppress("LongParameterList")
+@Suppress("LongParameterList") // Each case names only what it changes.
 internal fun facts(
     packageName: String = "com.example.app",
     system: Boolean = false,

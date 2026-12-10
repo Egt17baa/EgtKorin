@@ -207,7 +207,7 @@ private fun summaryOf(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             info.longVersionCode
         } else {
-            @Suppress("DEPRECATION")
+            @Suppress("DEPRECATION") // versionCode: the only one before API 28
             info.versionCode.toLong()
         }
     return AppSummary(
@@ -225,7 +225,7 @@ private fun AccessibilityServiceInfo.packageNameOrNull(): String? =
     resolveInfo?.serviceInfo?.packageName ?: ComponentName.unflattenFromString(id.orEmpty())?.packageName
 
 /** One contained read: any failure is logged and gives null ("unknown"). */
-@Suppress("TooGenericExceptionCaught")
+@Suppress("TooGenericExceptionCaught") // Any failure of one read is logged and gives "unknown" (null).
 private inline fun <T> read(
     what: String,
     block: () -> T?,
@@ -260,7 +260,7 @@ private fun PackageManager.installSourceOf(packageName: String): InstallSource =
             }
         InstallSource(installer, info.initiatingPackageName, signer, installerIsSystem = isSystemApp(installer))
     } else {
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION") // getInstallerPackageName: the only source before API 30
         val installer = getInstallerPackageName(packageName)
         InstallSource(installer, initiator = null, initiatorSigner = null, installerIsSystem = isSystemApp(installer))
     }
@@ -290,7 +290,7 @@ private fun PackageManager.hasLauncherActivity(packageName: String): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0L)).isNotEmpty()
     } else {
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION") // The int-flags overload: the only one before API 33
         queryIntentActivities(launcher, 0).isNotEmpty()
     }
 }
@@ -302,7 +302,7 @@ private fun PackageManager.packageInfoCompat(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
     } else {
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION") // The int-flags overload: the only one before API 33
         getPackageInfo(packageName, flags)
     }
 
@@ -310,7 +310,7 @@ private fun PackageManager.installedPackagesCompat(): List<PackageInfo> =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
     } else {
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION") // The int-flags overload: the only one before API 33
         getInstalledPackages(0)
     }
 

@@ -29,7 +29,7 @@ class TrackerSignaturesTest {
         val first = signatures.json()
         assertEquals(sample, first)
         assertSame(first, signatures.json())
-        signatures.names()
+        signatures.entries()
         assertEquals(1, opens)
     }
 
@@ -48,21 +48,7 @@ class TrackerSignaturesTest {
         val signatures = TrackerSignatures { throw FileNotFoundException("trackers.json") }
 
         assertThrows(IOException::class.java) { signatures.json() }
-        assertThrows(IOException::class.java) { signatures.names() }
-    }
-
-    @Test
-    fun `names_maps_ids - id to display name`() {
-        val names = TrackerSignatures { ByteArrayInputStream(sample.toByteArray()) }.names()
-
-        assertEquals(mapOf("admob" to "Google AdMob", "sentry" to "Sentry"), names)
-    }
-
-    @Test
-    fun `names_maps_ids - a document without a trackers array is refused`() {
-        val signatures = TrackerSignatures { ByteArrayInputStream("""{"format":1}""".toByteArray()) }
-
-        assertThrows(IOException::class.java) { signatures.names() }
+        assertThrows(IOException::class.java) { signatures.entries() }
     }
 
     @Test
@@ -73,6 +59,13 @@ class TrackerSignaturesTest {
             mapOf("admob" to TrackerInfo("Google AdMob", "ads"), "sentry" to TrackerInfo("Sentry", "crash")),
             entries,
         )
+    }
+
+    @Test
+    fun `entries_maps_ids_to_name_and_category - a document without a trackers array is refused`() {
+        val signatures = TrackerSignatures { ByteArrayInputStream("""{"format":1}""".toByteArray()) }
+
+        assertThrows(IOException::class.java) { signatures.entries() }
     }
 
     @Test

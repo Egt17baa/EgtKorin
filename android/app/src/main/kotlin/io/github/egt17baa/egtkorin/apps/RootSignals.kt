@@ -91,7 +91,6 @@ class RootSignals(
     }
 
     // A probe is a best-effort read: null (it could not answer) or any failure means "unknown".
-    @Suppress("TooGenericExceptionCaught")
     private fun probe(block: () -> Boolean?): Boolean? =
         try {
             block()
@@ -122,7 +121,7 @@ fun androidRootSignals(context: Context): RootSignals {
  * (`System.getProperty` does not see Android system properties, hence the process.)
  * [onMainThread] and [start] are seams for the tests.
  */
-@Suppress("TooGenericExceptionCaught", "ReturnCount")
+@Suppress("ReturnCount") // The main thread and a timeout each return null at once; nesting would read worse.
 internal fun readSystemProperty(
     name: String,
     onMainThread: () -> Boolean = { Looper.getMainLooper()?.thread === Thread.currentThread() },
@@ -151,7 +150,6 @@ internal fun readSystemProperty(
     }
 }
 
-@Suppress("TooGenericExceptionCaught", "SwallowedException")
 private fun closeQuietly(stream: Closeable) {
     try {
         stream.close()

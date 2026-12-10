@@ -35,7 +35,7 @@ object SigningDigest {
                 else -> oldest(signing.signingCertificateHistory?.map { it.toByteArray() })
             }
         } else {
-            @Suppress("DEPRECATION")
+            @Suppress("DEPRECATION") // PackageInfo.signatures: the only source before API 28
             joined(info.signatures?.map { it.toByteArray() })
         }
 
