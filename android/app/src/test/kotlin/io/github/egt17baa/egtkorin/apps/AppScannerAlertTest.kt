@@ -3,11 +3,13 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -16,6 +18,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.coroutines.cancellation.CancellationException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppScannerAlertTest : AppScannerFixture() {
@@ -108,5 +111,85 @@ class AppScannerAlertTest : AppScannerFixture() {
             alertError = IllegalStateException("notification refused")
             assertEquals(0, s.reconcile())
             assertEquals(setOf("kept"), results.rows.keys)
+        }
+    // ---- a cancellation during a write (R1-1) ----
+
+    /** Runs [call] in a job, cancels it while [gate] holds it, then opens [gate]: what was stored and told stays. */
+    private fun TestScope.cancelAt(
+        gate: CompletableDeferred<Unit>,
+        call: suspend () -> Unit,
+    ) {
+        val job = launch { call() }
+        runCurrent()
+        assertTrue("the call is held at the gate", job.isActive)
+        job.cancel(CancellationException("Pausar"))
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(job.isCancelled)
+    }
+
+    @Test
+    fun a_cancel_during_the_row_write_still_tells_the_sink() =
+        runTest {
+            apps.install(appFacts("a"))
+            engine.malware += hashOf("/data/app/a/base.apk")
+            val gate = CompletableDeferred<Unit>()
+            results.afterUpsert = { gate.await() }
+            val s = scanner(this)
+
+            cancelAt(gate) { s.scanPackages(listOf("a")) }
+
+            val stored = results.rows.getValue("a")
+            assertEquals(AppVerdict.KNOWN_MALWARE, stored.verdict)
+            assertEquals(listOf(Alert(null, stored, false)), alerts)
+        }
+
+    @Test
+    fun a_cancel_during_the_trust_read_stores_nothing() =
+        runTest {
+            apps.install(appFacts("a"))
+            engine.malware += hashOf("/data/app/a/base.apk")
+            val gate = CompletableDeferred<Unit>()
+            trusted.beforeGet = { gate.await() }
+            val s = scanner(this)
+
+            cancelAt(gate) { s.scanPackages(listOf("a")) }
+
+            assertTrue(results.upserts.isEmpty())
+            assertNull(results.rows["a"])
+            assertTrue(alerts.isEmpty())
+        }
+
+    @Test
+    fun a_cancel_during_the_delete_of_a_gone_app_still_tells_the_sink() =
+        runTest {
+            store(row("gone", verdict = AppVerdict.KNOWN_MALWARE))
+            val gate = CompletableDeferred<Unit>()
+            results.afterDelete = { gate.await() }
+            val s = scanner(this)
+
+            cancelAt(gate) { s.scanPackages(listOf("gone")) }
+
+            assertNull(results.rows["gone"])
+            assertEquals(listOf("gone"), removed)
+        }
+
+    @Test
+    fun a_cancel_during_the_delete_of_a_pass_still_tells_the_sink() =
+        runTest {
+            apps.install(appFacts("kept", version = 2))
+            store(row("kept"))
+            store(row("gone", verdict = AppVerdict.KNOWN_MALWARE))
+            val gate = CompletableDeferred<Unit>()
+            results.afterDelete = { gate.await() }
+            val s = scanner(this)
+
+            cancelAt(gate) { s.reconcile() }
+
+            assertNull(results.rows["gone"])
+            assertEquals(listOf("gone"), removed)
+            // Cancellation is still checked before the next app: the changed "kept" was not scanned.
+            assertTrue(engine.scans.isEmpty())
+            assertTrue(results.upserts.isEmpty())
         }
 }

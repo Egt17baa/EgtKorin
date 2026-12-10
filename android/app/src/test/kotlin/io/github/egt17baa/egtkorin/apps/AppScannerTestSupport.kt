@@ -166,6 +166,12 @@ internal class FakeResults : AppScanDao {
     val upserts = mutableListOf<AppScanResultEntity>()
     var failNextGet = false
 
+    /** Runs after a row is stored, inside `upsert`: like Room, a cancellation here finds the row already written. */
+    var afterUpsert: suspend () -> Unit = {}
+
+    /** Runs after the rows are deleted, inside `delete`; the same as [afterUpsert]. */
+    var afterDelete: suspend () -> Unit = {}
+
     override fun observeAll(): Flow<List<AppScanResultEntity>> = MutableStateFlow(rows.values.toList())
 
     override fun observe(packageName: String): Flow<AppScanResultEntity?> = MutableStateFlow(rows[packageName])
@@ -183,11 +189,13 @@ internal class FakeResults : AppScanDao {
     override suspend fun upsert(r: AppScanResultEntity) {
         upserts += r
         rows[r.packageName] = r
+        afterUpsert()
     }
 
     override suspend fun delete(packageNames: List<String>) {
         deletes += packageNames
         packageNames.forEach { rows.remove(it) }
+        afterDelete()
     }
 }
 
@@ -195,9 +203,13 @@ internal class FakeTrusted : TrustedAppDao {
     val rows = mutableMapOf<String, TrustedAppEntity>()
     var failGet = false
 
+    /** Runs at the start of `get`: lets a test suspend the trust read. */
+    var beforeGet: suspend () -> Unit = {}
+
     override fun observeAll(): Flow<List<TrustedAppEntity>> = MutableStateFlow(rows.values.toList())
 
     override suspend fun get(packageName: String): TrustedAppEntity? {
+        beforeGet()
         if (failGet) throw IOException("disk I/O error")
         return rows[packageName]
     }

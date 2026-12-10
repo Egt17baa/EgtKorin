@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -547,14 +548,20 @@ class AppScanner(
 
     // ---- Room and the alert sink ----
 
-    /** Writes [row] (one statement) and tells the alert sink; a failing sink is logged and the queue goes on. */
+    /**
+     * Writes [row] (one statement) and tells the alert sink; a failing sink is logged and the queue goes on. The trust
+     * is read first; once the write starts, "write and tell" runs to the end even if the call is cancelled, so a stored
+     * row never misses its alert (the alert policy only posts on a change, so a lost one would never come back).
+     */
     private suspend fun write(
         previous: AppScanResultEntity?,
         row: AppScanResultEntity,
     ): AppScanResultEntity {
-        results.upsert(row)
         val isTrusted = isTrusted(row)
-        tellAlerts("app scan: alert failed") { alerts.onResult(previous, row, isTrusted) }
+        withContext(NonCancellable) {
+            results.upsert(row)
+            tellAlerts("app scan: alert failed") { alerts.onResult(previous, row, isTrusted) }
+        }
         return row
     }
 
@@ -597,12 +604,15 @@ class AppScanner(
 
     /**
      * Deletes in statements of at most 900 names (SQLite's 999 bound variables before 3.32, API 26–29), then tells the
-     * alert sink about each name of the statement; a failing sink is logged and the queue goes on.
+     * alert sink about each name of the statement; a failing sink is logged and the queue goes on. Like [write], each
+     * "delete and tell" runs to the end once started, even if the call is cancelled.
      */
     private suspend fun delete(names: List<String>) {
         names.chunked(MAX_DELETE_NAMES).forEach { chunk ->
-            results.delete(chunk)
-            chunk.forEach { name -> tellAlerts("app scan: alert removal failed") { alerts.onRemoved(name) } }
+            withContext(NonCancellable) {
+                results.delete(chunk)
+                chunk.forEach { name -> tellAlerts("app scan: alert removal failed") { alerts.onRemoved(name) } }
+            }
         }
     }
 
