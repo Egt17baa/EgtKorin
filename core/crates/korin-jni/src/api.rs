@@ -930,21 +930,24 @@ mod registry {
             filter_update(id, &config_json()).expect("update");
             let after_update = take_releases();
             assert_eq!(after_update.len(), 1, "one release per update");
-            // Until the loop applies the update, polls release nothing; then the replaced engine.
-            let start = Instant::now();
-            let mut polls = 0;
-            let mut freed = 0;
-            while freed == 0 && start.elapsed() < Duration::from_secs(5) {
+            // `update` wakes the loop before it reads `retired`, so the loop may already have
+            // applied the update and the replaced engine left with `filter_update` itself.
+            // Otherwise polls release nothing until the loop publishes it in `retired`.
+            let poll = || {
                 filter_poll_events(id, 10).expect("poll");
-                polls += 1;
                 let r = take_releases();
                 assert_eq!(r.len(), 1, "one release per poll");
-                freed += r.iter().map(|&(n, _)| n).sum::<usize>();
                 assert!(r.iter().all(|&(_, free)| free), "released outside the lock");
+                r.iter().map(|&(n, _)| n).sum::<usize>()
+            };
+            let start = Instant::now();
+            let mut freed = after_update.iter().map(|&(n, _)| n).sum::<usize>();
+            while freed == 0 && start.elapsed() < Duration::from_secs(5) {
+                freed += poll();
                 std::thread::sleep(Duration::from_millis(5));
             }
-            assert!(polls >= 1);
-            assert_eq!(freed, 1, "the replaced engine reaches `release`");
+            assert_eq!(freed, 1, "the replaced engine reaches `release`, once");
+            assert_eq!(poll(), 0, "nothing more to release");
             assert!(
                 after_update.iter().all(|&(_, free)| free),
                 "update: outside the lock"
