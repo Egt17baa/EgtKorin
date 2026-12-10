@@ -249,7 +249,8 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
   (actualizaciones semver pendientes) y la versión de Rust fijada frente a la del canal estable.
 
 Se ejecuta cada miércoles a las 05:43 UTC, a mano (`workflow_dispatch`) y en cada `push` que cambie los metadatos, el
-fichero de excepciones, el script o el flujo. **El cron solo se ejecuta desde `main`** (la rama por defecto): en otra
+fichero de excepciones, el script o cualquier flujo de `.github/workflows/` (todo lo que lee el script: un `uses:`
+nuevo o cambiado se comprueba en el mismo `push`). **El cron solo se ejecuta desde `main`** (la rama por defecto): en otra
 rama no hay ejecución semanal. Aparte, el job semanal `advisories` de `core.yml` pasa `cargo deny check advisories`
 sobre `core/Cargo.toml` y sobre `core/fuzz/Cargo.toml`.
 

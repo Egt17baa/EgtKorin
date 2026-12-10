@@ -58,9 +58,16 @@ jobs:
       - name: test
         run: cd core && cargo test --locked
       # Wall-clock guard of TrackerDb::detect (sorted prefix table): ignored in debug builds,
-      # meaningful only optimised.
+      # meaningful only optimised. A renamed or moved test would leave "0 passed; N filtered out"
+      # and exit 0: the step requires the one test to have run and passed.
       - name: tracker detection timing (release)
-        run: cd core && cargo test --locked --release -p korin-core --test trackers -- --ignored --exact detect_100_sigs_65535_names_under_50ms
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test trackers -- --ignored --exact detect_100_sigs_65535_names_under_50ms \
+            2>&1 | tee "$RUNNER_TEMP/tracker-timing.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/tracker-timing.log" \
+            || { echo "::error::detect_100_sigs_65535_names_under_50ms did not run (no test matched the name)"; exit 1; }
       # The heap counter (a cargo feature, a global allocator that counts every
       # allocation) is for the debug APK's own library only. Rust cannot tell a release build
       # from the debug APK's (both are `--release`), so this checks the build definitions: the
@@ -128,16 +135,26 @@ jobs:
           grep -m1 '^Features' /proc/cpuinfo || true
       - name: test (SHA-2 backend selected at run time)
         run: |
+          set -euo pipefail
           cd core
           cargo test --locked -p korin-core -p korin-jni
-          cargo test --locked -p korin-core --test hashset sha256_backend_gives_the_fips_vectors -- --exact --nocapture
+          # A renamed or moved test would leave "0 passed; N filtered out" and exit 0: require that it ran.
+          cargo test --locked -p korin-core --test hashset sha256_backend_gives_the_fips_vectors -- --exact --nocapture \
+            2>&1 | tee "$RUNNER_TEMP/fips-vectors.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/fips-vectors.log" \
+            || { echo "::error::sha256_backend_gives_the_fips_vectors did not run (no test matched the name)"; exit 1; }
       - name: test (software SHA-2 backend)
         env:
           RUSTFLAGS: --cfg sha2_backend="soft"
         run: |
+          set -euo pipefail
           cd core
           cargo test --locked -p korin-core -p korin-jni
-          cargo test --locked -p korin-core --test hashset sha256_backend_gives_the_fips_vectors -- --exact --nocapture
+          # A renamed or moved test would leave "0 passed; N filtered out" and exit 0: require that it ran.
+          cargo test --locked -p korin-core --test hashset sha256_backend_gives_the_fips_vectors -- --exact --nocapture \
+            2>&1 | tee "$RUNNER_TEMP/fips-vectors.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/fips-vectors.log" \
+            || { echo "::error::sha256_backend_gives_the_fips_vectors did not run (no test matched the name)"; exit 1; }
   scripts:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
