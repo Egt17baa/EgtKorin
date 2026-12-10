@@ -234,6 +234,10 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
   seguido de `:` (la palabra sola sí). También la detiene una respuesta de OSV que no sea un único documento JSON con la
   forma esperada (claves repetidas incluidas), un `withdrawn` que no sea una fecha RFC 3339 pasada y una
   paginación que repite un token o pasa de 100 páginas.
+- **Límite del lector de flujos:** el script lee las claves `uses` escritas como texto, que son todas las formas que
+  produce una edición honesta, pero no ve una clave a la que solo se llega por un ancla y un alias de YAML o por una
+  clave explícita (por ejemplo `{*k:actions/checkout@v4}`), porque lee líneas y no es un analizador de YAML. No
+  defiende contra un paso escondido a propósito: cualquier cambio en `.github/` tiene que leerlo una persona.
 - **Versión no comparable:** una acción cuyo comentario no empieza por `vX.Y.Z` (`# v4`, `# 4.1.0`,
   `# v4.1.0-beta`, o sin versión, como `dtolnay/rust-toolchain`, fijada a la cabeza de su rama `stable`) se consulta
   igualmente, pero **cualquier aviso de OSV para ese paquete cuenta**; sale una nota por línea. Su texto de versión

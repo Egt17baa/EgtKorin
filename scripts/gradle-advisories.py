@@ -18,7 +18,11 @@ whitespace or line break, `:`), wherever it is (comment, quoted value, flow mapp
 on a line read in full as one plain `uses: <ref> # comment`, or the check stops with the file and line. The
 keys found and the keys read are printed and must be equal. A `\\x`, `\\u` or `\\U` escape (the only way to
 spell the key without its letters), an explicit key, an alias used as a key, a docker or local action and a
-character YAML and this reader would split lines on differently stop the check too. OSV does not evaluate versions for that ecosystem (a version query returns
+character YAML and this reader would split lines on differently stop the check too.
+Boundary: this reads `uses` keys written as text, every form an honest edit produces. A key reached only
+through a YAML anchor and alias, or an explicit key (`{*k:...}`, `{?"u\\<newline>ses":...}`), is not seen.
+It is a line reader, not a YAML parser, and no defence against a step hidden on purpose: changes under
+.github/ are for a person to review. OSV does not evaluate versions for that ecosystem (a version query returns
 nothing even inside an affected range), so the package is queried without a version (as written and in
 lower case) and each advisory's ranges are compared here. Only a pin comment that starts with `vX.Y.Z`
 (three numeric parts) is compared, and only against numeric ranges or a `versions` list; whatever cannot
