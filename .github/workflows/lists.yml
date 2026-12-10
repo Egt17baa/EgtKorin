@@ -65,8 +65,21 @@ jobs:
           git log --oneline -1
       # Only sources approved in docs/legal/fuentes-de-datos.md may be built:
       # this check runs here too, so a failing core.yml cannot be bypassed.
+      # It also fails when no test ran (an empty or renamed module): unittest
+      # writes «Ran N tests» to stderr, so the output is kept with 2>&1 and
+      # must show N >= 1, whatever the runner's Python version does with zero.
       - name: check data files (approved sources only)
-        run: python3 -m unittest scripts/test_data_files.py
+        run: |
+          set -eu
+          log="$RUNNER_TEMP/test_data_files.log"
+          status=0
+          python3 -m unittest scripts/test_data_files.py >"$log" 2>&1 || status=$?
+          cat "$log"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          if ! grep -Eq '^Ran [1-9][0-9]* tests?' "$log"; then
+            echo "::error::scripts/test_data_files.py ran no test"
+            exit 1
+          fi
       # Plain rustup (preinstalled on ubuntu-latest): no third-party action.
       - name: rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --no-self-update && rustup default 1.100.1

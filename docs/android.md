@@ -92,10 +92,14 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
 - Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa, o exporte
   `GRADLE_OPTS="-Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500"`
   (lo que hace el job `gradle-deps` de la CI) para que Gradle reintente. No hay espejos configurados en el repositorio.
-- ktlint: el plugin `ktlintGradle` 14.2.0 se queda en su versión, pero el motor ktlint está fijado a 1.8.0
-  (`ktlint` en `android/gradle/libs.versions.toml`, `version.set` en el bloque `ktlint { }`): el motor por defecto
-  del plugin (1.5.0) arrastra una versión de logback-core con avisos de seguridad y 1.8.0 usa la 1.3.16. Se
-  quitará el ajuste cuando el motor por defecto del plugin sea ≥ 1.8.0.
+- ktlint: el plugin `ktlintGradle` está en 15.0.0 (Plan 5b, tarea 0) y el motor ktlint sigue fijado a 1.8.0
+  (`ktlint` en `android/gradle/libs.versions.toml`, `version.set` en el bloque `ktlint { }`): el motor 1.5.0
+  arrastra una versión de logback-core con avisos de seguridad y 1.8.0 usa la 1.3.16. En 15.0.0 la extensión dice
+  1.8.0, pero el plugin la sustituye por la versión de `ktlint-plugins.properties` y, si ese fichero no existe (es
+  nuestro caso), por 1.5.0 (`KtlintBasePlugin.kt`, `orElse("1.5.0")`, también en el JAR publicado). Se quitará el
+  ajuste cuando el motor efectivo por defecto sea ≥ 1.8.0. El JAR de 15.0.0 lleva dentro, sin reubicar, la
+  biblioteca estándar de Kotlin 2.4.0, kotlinx-serialization-core y `org.jetbrains:annotations` 13.0 (Apache-2.0);
+  no son artefactos de Maven aparte, así que no tienen entrada propia en `verification-metadata.xml`.
 - Compose 2026.12.00 (1.13) exige `compileSdk` 37.1 o superior; por eso la plataforma es `android-37.2`.
 
 ### Instantánea de listas incluida
@@ -294,8 +298,10 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
 
 - AGP 9.6.0 estable: se borran los dos bloques de restricciones de D3b (`buildscript` en `android/build.gradle.kts` y
   `androidLintTool` en `android/app/build.gradle.kts`) y se regenera `verification-metadata.xml`.
-- ktlint-gradle 15.0.0, a partir del 2026-12-22: se actualiza el plugin y se quita el ajuste del motor si ya no hace
-  falta.
+- ktlint-gradle: el plugin pasó a 15.0.0 el 2026-12-10 (Plan 5b, tarea 0); el ajuste del motor sigue porque el
+  motor efectivo por defecto es 1.5.0 (arriba). La comprobación se repite **el 2026-12-22 o después** (Plan 5b,
+  tarea 29): versión estable más reciente (15.0.1 tenía etiqueta en GitHub y no estaba en el Gradle Plugin Portal el
+  2026-12-10) y su motor efectivo por defecto.
 - Cada fecha de caducidad de `android/advisory-exceptions.txt`.
 - En cada actualización de Room: si `room-compiler` ya resuelve Guava 33.7.2 o posterior, se borra la restricción de
   Guava del bucket `ksp`.
@@ -855,6 +861,9 @@ falla repetidamente, pasa a «Fallback» con aviso en vez de dejar el móvil sin
 cubren las pruebas JVM de `FilterRunner`.
 
 #### Comprobaciones manuales pendientes
+
+Revisada al empezar el Plan 5b (2026-12-10, tarea 0): ninguna fila tiene resultado (no hay móvil). Una fila que
+llegue con un defecto antes de cerrar el plan se añade como paso, con su prueba, a la tarea dueña del código.
 
 Lo que ni la CI ni este entorno pueden ver: no hay más dispositivos que los emuladores x86_64 de la CI, a los que
 solo llegan `am instrument` y el script del job, y una cifra de batería o de CPU de un emulador no dice nada de un
