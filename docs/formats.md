@@ -361,8 +361,10 @@ rastreadores. `TrackerDb::from_json` la rechaza entera si no cumple todas estas 
 - `format`: entero, exactamente `1`.
 - `license`: obligatorio y exactamente `"Apache-2.0"`, la licencia del proyecto; así una lista de
   firmas con otra licencia no se puede cargar por error.
-- `id`: no vacío, solo `[a-z0-9-]`, único en el fichero. Es lo que aparece en `apk.trackers` del
-  informe de `korin scan`.
+- `id`: no vacío, de como mucho 64 bytes, solo `[a-z0-9-]`, único en el fichero. Es lo que aparece en
+  `apk.trackers` del informe de `korin scan`.
+- Como mucho **256** firmas. Los dos topes son los de la respuesta del analizador (ver «Respuesta del
+  analizador»): una firma fuera de ellos haría fallar la respuesta de toda app que la contenga.
 - `name`: nombre para la interfaz, no vacío.
 - `category`: una de `ads`, `analytics`, `crash`, `marketing`.
 - `prefixes`: al menos uno. Cada prefijo es ASCII, de 3 bytes o más, empieza por `L` y acaba en `/`:

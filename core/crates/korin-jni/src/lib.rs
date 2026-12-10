@@ -657,9 +657,13 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeA
             // them open until the call returns. The borrow is only ever
             // duplicated (`try_clone_to_owned`, fcntl F_DUPFD_CLOEXEC) and the
             // duplicate read; nothing here closes, reads or seeks the
-            // borrowed descriptor itself. A number that is not an open
-            // descriptor makes the duplication fail (EBADF), which is
-            // reported as `unreadable`.
+            // borrowed descriptor itself. Soundness rests on that contract
+            // alone; nothing here can check it. A caller bug that passes a
+            // number not open in this process gets EBADF from the
+            // duplication, reported as `unreadable`; one that passes a number
+            // the caller does not own but that is open elsewhere in the
+            // process (another component's descriptor, or a reused number)
+            // is duplicated and, if it is a regular file, read.
             .map(|&fd| unsafe { BorrowedFd::borrow_raw(fd) })
             .collect();
         let reply = api::analyze_app_fds(scan, &borrowed, budget_ms, dex_budget_bytes)?;

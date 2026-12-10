@@ -192,24 +192,40 @@ class DomainFiles(unittest.TestCase):
         for n, line in domains(path):
             self.assertRegex(line, r"^[0-9a-f]{64}$", f"hashes-allow.txt:{n}")
 
-    def test_trackers_json_license_and_ids(self):
+    def check_trackers_doc(self, doc):
         # Same rules the engine applies when it opens a scan context (docs/formats.md).
-        doc = json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8"))
         self.assertEqual(set(doc), {"format", "license", "trackers"})
         self.assertEqual(doc["format"], 1)
         self.assertEqual(doc["license"], "Apache-2.0")
         self.assertTrue(doc["trackers"])
+        # The analyzer's reply names at most 256 ids of at most 64 bytes (docs/formats.md,
+        # «Respuesta del analizador»): a signature past either limit fails every app holding it.
+        self.assertLessEqual(len(doc["trackers"]), 256)
         ids = set()
         for t in doc["trackers"]:
-            self.assertRegex(t["id"], r"^[a-z0-9-]+$")
+            self.assertRegex(t["id"], r"^[a-z0-9-]{1,64}$")
             self.assertNotIn(t["id"], ids, f"{t['id']} duplicate")
             ids.add(t["id"])
             self.assertTrue(t["name"].strip(), t["id"])
             self.assertTrue(t["prefixes"], t["id"])
             for prefix in t["prefixes"]:
                 self.assertRegex(prefix, r"^L[^;]+/$", f"{t['id']}: {prefix}")
+
+    def test_trackers_json_license_and_ids(self):
+        self.check_trackers_doc(json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8")))
         # The APK asset is read with a 1 MiB cap (TrackerSignatures).
         self.assertLessEqual((ROOT / "data" / "trackers.json").stat().st_size, 1 << 20)
+
+    def test_trackers_doc_limits_match_the_reply(self):
+        def doc(ids):
+            return {"format": 1, "license": "Apache-2.0", "trackers": [
+                {"id": i, "name": "N", "category": "ads", "prefixes": [f"Lp{n}/"]}
+                for n, i in enumerate(ids)]}
+        self.check_trackers_doc(doc(["a" * 64]))
+        self.check_trackers_doc(doc([f"t{n}" for n in range(256)]))
+        for bad in (doc(["a" * 65]), doc([f"t{n}" for n in range(257)])):
+            with self.assertRaises(AssertionError):
+                self.check_trackers_doc(bad)
 
     def test_every_id_has_provenance(self):
         # Opinion docs/legal/dictamenes/2026-12-08-firmas-de-rastreadores.md, condition 4: each

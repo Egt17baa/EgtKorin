@@ -57,6 +57,11 @@ jobs:
         run: cd core && cargo clippy --locked --all-targets -- -D warnings
       - name: test
         run: cd core && cargo test --locked
+      # The analyzer's crash and hang hooks are compiled only with their feature, which no step above
+      # turns on: without this, a broken hook would first fail in the debug APK's build. Only a check, never a
+      # build; the guard below allows exactly this line.
+      - name: check with the test hooks
+        run: cd core && cargo check --locked --all-targets -p korin-core -p korin-jni --features test-hooks
       # Wall-clock guard of TrackerDb::detect (sorted prefix table): ignored in debug builds,
       # meaningful only optimised. A renamed or moved test would leave "0 passed; N filtered out"
       # and exit 0: the step requires the one test to have run and passed.
@@ -91,7 +96,8 @@ jobs:
           echo "ok"
       # [S3] Same rule for the crash and hang hooks of the analyzer (Plan 5b): a cargo feature that only the
       # debug APK's library may have (built together with the heap counter). The Gradle file names it at most
-      # once, on the line of buildRustLibsHeapStats; no workflow builds with it; in every Cargo.toml (core/fuzz
+      # once, on the line of buildRustLibsHeapStats; no workflow builds with it (the one exception is the
+      # `cargo check` step above, which builds nothing that ships); in every Cargo.toml (core/fuzz
       # included) it appears only as its two definitions, korin-core's and korin-jni's forwarding one, so no
       # crate enables it by default or for a dependency. The pattern is split so that this file does not match
       # itself.
@@ -106,7 +112,9 @@ jobs:
             printf '%s\n' "$lines" | grep -q "registerRustLibs(\"buildRustLibsHeapStats\"" \
               || { echo "the feature must only feed buildRustLibsHeapStats" >&2; exit 1; }
           fi
-          if grep -rnE -- "--features?[ =]['\"]?[^ ]*$pat" .github/workflows/*.yml; then
+          check_line="run: cd core && cargo check --locked --all-targets -p korin-core -p korin-jni --features $pat"
+          if grep -rnE -- "--features?[ =]['\"]?[^ ]*$pat" .github/workflows/*.yml \
+            | grep -vxE "\.github/workflows/core\.yml:[0-9]+:[[:space:]]+$check_line"; then
             echo "a workflow builds with the test hooks feature" >&2; exit 1
           fi
           bad=$(grep -rn --include=Cargo.toml --exclude-dir=target "$pat" core \

@@ -365,6 +365,39 @@ fn from_json_rejections() {
     }
 }
 
+/// The reply of the isolated analyzer refuses an id over 64 bytes and more
+/// than 256 trackers (`scan::reply`), so the signature file must not hold
+/// either: one such entry would make every app containing it fail its reply.
+#[test]
+fn from_json_enforces_the_reply_limits_on_ids_and_count() {
+    fn doc(ids: &[String]) -> String {
+        let sigs: Vec<String> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                format!(r#"{{"id":"{id}","name":"N","category":"ads","prefixes":["Lp{i}/"]}}"#)
+            })
+            .collect();
+        format!(
+            r#"{{"format":1,"license":"Apache-2.0","trackers":[{}]}}"#,
+            sigs.join(",")
+        )
+    }
+    let id64 = "a".repeat(64);
+    let id65 = "a".repeat(65);
+    assert!(TrackerDb::from_json(&doc(&[id64])).is_ok());
+    assert_eq!(
+        TrackerDb::from_json(&doc(std::slice::from_ref(&id65))).err(),
+        Some(TrackerDbError::InvalidId(id65))
+    );
+    let ids = |n: usize| (0..n).map(|i| format!("t{i}")).collect::<Vec<_>>();
+    assert!(TrackerDb::from_json(&doc(&ids(256))).is_ok());
+    assert_eq!(
+        TrackerDb::from_json(&doc(&ids(257))).err(),
+        Some(TrackerDbError::TooManyTrackers(257))
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
     #[test]

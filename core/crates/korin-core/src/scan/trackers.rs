@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project-owned tracker SDK signature list matched against DEX descriptors.
 
+use super::reply::{MAX_TRACKER_ID_BYTES, MAX_TRACKERS};
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -34,9 +35,13 @@ pub enum TrackerDbError {
     UnsupportedFormat(u32),
     #[error("unexpected license {0:?}")]
     UnexpectedLicense(String),
-    /// An id that is empty or not made of `[a-z0-9-]`.
+    /// An id that is empty, longer than 64 bytes or not made of `[a-z0-9-]`
+    /// (the ids the analyzer's reply accepts).
     #[error("invalid id {0:?}")]
     InvalidId(String),
+    /// More signatures than an analyzer reply can name (256).
+    #[error("too many trackers: {0}")]
+    TooManyTrackers(usize),
     #[error("{0}: empty name")]
     EmptyName(String),
     #[error("{id}: unknown category {category:?}")]
@@ -62,6 +67,7 @@ pub struct TrackerDb {
 fn validate(t: &TrackerSig) -> Result<(), TrackerDbError> {
     let id = &t.id;
     if id.is_empty()
+        || id.len() > MAX_TRACKER_ID_BYTES
         || !id
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
@@ -100,6 +106,9 @@ impl TrackerDb {
         }
         if f.license != "Apache-2.0" {
             return Err(TrackerDbError::UnexpectedLicense(f.license));
+        }
+        if f.trackers.len() > MAX_TRACKERS {
+            return Err(TrackerDbError::TooManyTrackers(f.trackers.len()));
         }
         let mut seen = HashSet::new();
         for t in &f.trackers {
