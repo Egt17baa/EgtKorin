@@ -1131,13 +1131,18 @@ fn replaced_engine_is_not_dropped_on_filter_thread() {
     let back = h
         .update(engine(&["new.example.com"], &[], &[]), config(fake.addr))
         .expect("valid update");
-    assert!(back.is_empty(), "nothing replaced yet");
-    // Once a query shows the new engine, the old one waits for the caller in `retired`.
+    // The loop may take the update before `update` reads `retired` (the replaced engine is then
+    // in `back`) or after. A reply decided by the new engine shows it has taken it, and it hands
+    // the old engine to `retired` before reading that packet: only then is `retired` read here.
     peer.send(&query_v4("new.example.com", TYPE_A, 0x0d01, CLIENT_PORT))
         .unwrap();
     let r = recv_reply(&peer, PROMPT);
     assert_eq!((r.id(), r.tail(4)), (0x0d01, &[0u8, 0, 0, 0][..]));
-    assert_eq!(h.take_retired().len(), 1, "the replaced engine comes back");
+    assert_eq!(
+        back.len() + h.take_retired().len(),
+        1,
+        "the replaced engine comes back, once"
+    );
     assert_eq!(h.take_retired().len(), 0, "taken, not copied");
     h.stop();
 
@@ -1147,11 +1152,16 @@ fn replaced_engine_is_not_dropped_on_filter_thread() {
     let back = h
         .update(engine(&[], &[], &[]), config(fake.addr))
         .expect("valid update");
-    assert!(back.is_empty());
+    // The same order: the loop takes the update before it reads the next packet, so once that
+    // packet is answered the ignored update is in `back` or in `retired`.
     peer.send(&query_v4("a.example.net", TYPE_A, 0x0d02, CLIENT_PORT))
         .unwrap();
     assert_forwarded_answer(&recv_reply(&peer, PROMPT), 0x0d02);
-    assert_eq!(h.take_retired().len(), 1, "the ignored update comes back");
+    assert_eq!(
+        back.len() + h.take_retired().len(),
+        1,
+        "the ignored update comes back, once"
+    );
     assert_eq!(h.take_retired().len(), 0);
     h.stop();
 }
@@ -1163,20 +1173,33 @@ fn second_update_returns_the_first_engine() {
     let first = h
         .update(engine(&["two.example.com"], &[], &[]), config(fake.addr))
         .expect("valid update");
-    assert!(first.is_empty());
+    // A reply decided by the first update's engine shows the loop has taken that update, and
+    // with it handed the engine the filter started with to `retired` (unless `update` had
+    // already read `retired` after the loop took it: then that engine is in `first`).
     peer.send(&query_v4("two.example.com", TYPE_A, 0x0e01, CLIENT_PORT))
         .unwrap();
     assert_eq!(recv_reply(&peer, PROMPT).tail(4), &[0, 0, 0, 0]);
-    // The engine the filter started with was replaced by the first update: the second update
-    // returns it.
+    assert!(first.len() <= 1);
+    // So the second update returns the starting engine if `first` did not. It may also return
+    // the first update's engine, if the loop takes this update before `update` reads `retired`.
     let second = h
         .update(engine(&["three.example.com"], &[], &[]), config(fake.addr))
         .expect("valid update");
-    assert_eq!(second.len(), 1);
-    drop(second);
+    let by_second = first.len() + second.len();
+    assert!(
+        (1..=2).contains(&by_second),
+        "the starting engine is back by the second update: {by_second}"
+    );
+    drop((first, second));
     peer.send(&query_v4("three.example.com", TYPE_A, 0x0e02, CLIENT_PORT))
         .unwrap();
     assert_eq!(recv_reply(&peer, PROMPT).tail(4), &[0, 0, 0, 0]);
-    assert_eq!(h.take_retired().len(), 1, "the first update's engine");
+    // The loop has taken the second update too: both replaced engines are back, each once.
+    assert_eq!(
+        by_second + h.take_retired().len(),
+        2,
+        "the first update's engine, if the second update did not return it"
+    );
+    assert_eq!(h.take_retired().len(), 0);
     h.stop();
 }

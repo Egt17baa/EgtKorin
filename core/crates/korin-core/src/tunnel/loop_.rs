@@ -165,9 +165,12 @@ impl FilterHandle {
     /// [`FilterStatus::Failed`], so it is never lost silently.
     ///
     /// Returns, for the caller to drop outside any lock, the engines replaced so far: those the
-    /// loop has swapped out since the last [`FilterHandle::take_retired`] (the one this update
-    /// replaces only comes back later, once the loop applies it) and an earlier update the loop
-    /// had not picked up yet, which this one supersedes.
+    /// loop has swapped out since the last [`FilterHandle::take_retired`] and an earlier update
+    /// the loop had not picked up yet, which this one supersedes. This call publishes the update
+    /// and wakes the loop before it reads what the loop swapped out, so the engine this update
+    /// replaces may already be among them: the loop can apply the update in between. If it does
+    /// not, that engine comes back from a later `take_retired` or `update`. Either way each
+    /// replaced engine comes back exactly once.
     ///
     /// # Errors
     /// [`TunnelError::InvalidConfig`] if `cfg` fails [`FilterConfig::validate`]; nothing is
