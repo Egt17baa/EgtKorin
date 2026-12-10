@@ -33,11 +33,16 @@ Consecuencia: se sube `ktlintGradle` a `15.0.0` y **se mantiene** `ktlint = "1.8
 | `ktlint-gradle-15.0.0.module` | `67840a4a5898318327f4a6f25824e8f9ecca9084ad4824668271fcb52c94f73b` | sha1 del Portal `f51e55e4…dba8` coincide |
 | `org.jlleitschuh.gradle.ktlint.gradle.plugin-15.0.0.pom` | `6e025da16fe310443fbffe7bb44d34b5f916289da65d47e31b7212a07a4e7412` | sha1 del Portal `5cfa9321…b2` coincide |
 
+Esas segundas fuentes salen del mismo origen (el Portal). La comprobación independiente de los tres sha256 es la
+regeneración de `verification-metadata.xml` en la CI (`verification-metadata.yml`, en un runner limpio): el
+controlador confirma que fija exactamente estos valores antes de confirmar el fichero.
+
 (Comprobación del método: el JAR de 14.2.0 bajado del Portal da el sha256 ya fijado en el fichero,
 `58cc481b…78dc`.) Las entradas de 14.2.0 desaparecerán al regenerar.
 
 **Licencias.** ktlint-gradle: MIT (`LICENSE.txt` de la etiqueta). El `.module` no declara dependencias: el JAR va
-«shadowed». Lo que lleva dentro y no llevaba 14.2.0: biblioteca estándar de Kotlin 2.4.0 (sin reubicar),
+«shadowed». Lo que lleva dentro y no llevaba 14.2.0: biblioteca estándar de Kotlin 2.1.10 (sin reubicar;
+`kotlin/KotlinVersionCurrentValue` construye `KotlinVersion(2, 1, 10)`),
 kotlinx-serialization-core y `org.jetbrains:annotations` 13.0 (su POM: Apache-2.0); las tres Apache-2.0 y solo de
 compilación (no llegan a la APK). Lo que ya llevaba 14.2.0 sigue en las mismas versiones (JGit 5.13.3, commons-io 2.17.0,
 JavaEWAH 1.1.13, slf4j-api 1.7.30 y semver). No son artefactos de Maven aparte, así que no tienen entrada propia en
@@ -50,8 +55,10 @@ fuera de las tres de la tabla; cualquier otra se contrasta con su repositorio an
 
 **Requisitos de 15.0.0:** Gradle ≥ 8.5 (el wrapper es 9.9.3) y Java ≥ 17 en el daemon (la CI usa Temurin 21).
 
-**Riesgo a vigilar en la CI:** la biblioteca estándar de Kotlin 2.4.0 sin reubicar dentro del JAR comparte el
-classpath de plugins con KGP 2.5.0. Si `ktlintCheck` o la configuración fallan con `NoSuchMethodError` o
+**Riesgo a vigilar en la CI:** la biblioteca estándar de Kotlin 2.1.10 sin reubicar dentro del JAR comparte el
+classpath de plugins con KGP 2.5.0. Esa copia es **más antigua** que la de KGP 2.5.0, así que una API que solo
+existe desde Kotlin 2.2 puede resolverse contra una clase de 2.1.10: un `NoSuchMethodError` o `LinkageError` es más
+probable que si fuera más nueva. Si `ktlintCheck` o la configuración fallan con `NoSuchMethodError` o
 `LinkageError` en clases `kotlin.*`, se vuelve a 14.2.0 y se espera a una versión que la reubique.
 
 **Repetición:** la comprobación (versión estable más reciente y su motor efectivo por defecto) se repite **el

@@ -98,7 +98,7 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
   1.8.0, pero el plugin la sustituye por la versión de `ktlint-plugins.properties` y, si ese fichero no existe (es
   nuestro caso), por 1.5.0 (`KtlintBasePlugin.kt`, `orElse("1.5.0")`, también en el JAR publicado). Se quitará el
   ajuste cuando el motor efectivo por defecto sea ≥ 1.8.0. El JAR de 15.0.0 lleva dentro, sin reubicar, la
-  biblioteca estándar de Kotlin 2.4.0, kotlinx-serialization-core y `org.jetbrains:annotations` 13.0 (Apache-2.0);
+  biblioteca estándar de Kotlin 2.1.10, kotlinx-serialization-core y `org.jetbrains:annotations` 13.0 (Apache-2.0);
   no son artefactos de Maven aparte, así que no tienen entrada propia en `verification-metadata.xml`.
 - Compose 2026.12.00 (1.13) exige `compileSdk` 37.1 o superior; por eso la plataforma es `android-37.2`.
 
