@@ -812,8 +812,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   de las apps de la prueba (el objetivo, la APK de pruebas y el resumen) son de la prueba que los publicó: al terminar,
   los cancela y mira la lista de Android cada 10 ms hasta que ninguno haya estado activo durante 500 ms seguidos
   (tope de 10 s tras la cancelación; pasado el tope falla con «an alert outlived its cancel»), y registra en logcat
-  si alguno se vio después de cancelarlo y cuántos ms después se vio por última vez (en el emulador 37.2 un aviso
-  publicado justo antes de cancelarlo apareció 10 ms después de que la lista ya estuviera vacía). La prueba
+  si alguno se vio después de cancelarlo y cuántos ms después se vio por última vez (ejecución 48535933146: como mucho
+  37 ms tras la cancelación, en el emulador 37.2; ver «Retirada» en «Avisos de apps»). La prueba
   siguiente **comprueba** al empezar que no hay ninguno activo (no los cancela). Si algo falla,
   el mensaje da cada aviso activo con su `postTime` y su `when` frente a la hora de la limpieza anterior y la del
   comienzo de la prueba, y logcat (`EgtKorinE2E`) guarda el comienzo, la limpieza y la hora de publicación de cada
@@ -887,6 +887,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   «Reanudar» → la app no se cierra y el filtro sigue «Activo»; instalar una app con el filtro encendido → su fila
   aparece sin esperar al periódico. La CI cubre la pasada hasta el final y la instalación en los emuladores
   (`AppScanWorkerEndToEndTest`), no «Pausar» y «Reanudar» ni un móvil real.
+- **Confiar en una app, o desinstalarla, justo cuando aparece su aviso** (decisión del director sobre la causa de
+  C0) → el aviso se va (puede verse un instante, nunca se queda).
 - **Notificación de un trabajo parado** (tarea 11, re-revisión 2): pausar o desactivar el módulo con la pasada en
   marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
 - **Permiso de notificaciones** (API 33+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
@@ -1224,7 +1226,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Retirada**. Si la fila anterior era `KNOWN_MALWARE` o `HIGH` y la actual ya no merece aviso (baja de nivel,
     pasa a confiable, falla el análisis) se cancela. `onRemoved` (app desinstalada) cancela también: un botón de
     acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la primera se canceló entre
-    medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa.
+    medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa. Un aviso cancelado pocos
+    instantes después de publicarse puede verse un momento antes de irse: Android aplica la cancelación después de
+    que la publicación aparezca. Medido en los emuladores de la CI (ejecución 48535933146, la limpieza de
+    `AppScanEndToEndTest`): visto por última vez a lo sumo 37 ms después de la cancelación (37.2: 36, 37 y 2 ms;
+    API 26 y 37.0: 1 ms), y siempre desaparecido dentro de la ventana de 500 ms; nunca comprobado en un móvil.
   - **Agrupación y sonido**. El malware conocido no se agrupa ni se silencia nunca: cada uno suena. El riesgo alto va
     en el grupo `app_alerts_high`; dentro de un lote (`AppAlerts.batch`, una ejecución de `AppScanWorker` en cualquier
     modo, porque `RECONCILE` al reactivar el módulo puede encontrar varios) solo suena el primero y los demás se
