@@ -1456,7 +1456,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   comprueban que el analizador queda desenlazado sin esperar a la llamada.
 - **Argumentos y descriptores, antes de enlazar**: el cliente comprueba los mismos límites que el servicio (1 a 64
   descriptores, `budgetMs` de 1 a 600 000, `dexBudgetBytes` de 0 a 512 MiB) y que cada descriptor sea **de solo
-  lectura** (`fcntl(F_GETFL)` con `O_ACCMODE == O_RDONLY`; uno que no se puede consultar cuenta como que no). Si algo
+  lectura** (`flags & O_ACCMODE == O_RDONLY`: desde API 30 con `fcntl(F_GETFL)`, que antes de API 30 no es API
+  pública; en API 26 a 29 leyendo el campo `flags:` en octal de `/proc/self/fdinfo/<fd>`, fuera del hilo de quien
+  llama). La comprobación falla cerrada: un descriptor que no se puede consultar cuenta como que no. Si algo
   falla, no enlaza, contesta `Unavailable` y lo registra: es un fallo de quien llama, y no cuenta para la pausa. Así
   un analizador comprometido nunca recibe un descriptor con el que pueda escribir en un archivo del usuario.
   Cualquier cosa que lance la llamada Binder en su hilo, también un `Error`, es `Unavailable`: nada escapa del hilo

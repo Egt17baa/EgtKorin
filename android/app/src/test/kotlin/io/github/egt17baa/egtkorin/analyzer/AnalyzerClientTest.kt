@@ -470,6 +470,25 @@ class AnalyzerClientTest {
         }
 
     @Test
+    @Config(sdk = [26])
+    fun `api_26_real_check_refuses_a_writable_descriptor - before binding, not counted (M2)`() =
+        runBlocking {
+            val f = File.createTempFile("analyzer", ".apk").also { files += it }
+            val writable = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE)
+            synchronized(opened) { opened += writable }
+            val binder = FakeBinder { FakeService(answer = { byteArrayOf(1) }) }
+            val client = AnalyzerClient(binder) // The production check: /proc/self/fdinfo below API 30.
+
+            repeat(AnalyzerClient.UNAVAILABLE_STREAK + 1) {
+                assertSame(AnalyzerOutcome.Unavailable, client.analyzeAppFiles(listOf(writable), 1_000, 0))
+            }
+            assertEquals(0, binder.binds.get())
+
+            assertTrue(client.analyzeAppFiles(listOf(pfd()), 1_000, 0) is AnalyzerOutcome.Reply)
+            assertEquals(1, binder.binds.get())
+        }
+
+    @Test
     fun `error_on_the_call_thread_is_unavailable - never a crash, never a wait for the budget (M3)`() =
         runBlocking {
             val uncaught = AtomicReference<Throwable?>()

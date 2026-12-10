@@ -10,15 +10,14 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.os.SystemClock
-import android.system.ErrnoException
-import android.system.Os
-import android.system.OsConstants
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -62,7 +61,7 @@ interface AnalyzerBinder {
  *   [AnalyzerOutcome.Unavailable] (nothing analysed, not counted towards the pause) and the analyzer is unbound.
  * - Arguments the service would refuse (descriptor count, budgets, a descriptor that is not read-only) are refused
  *   here, before binding, as [AnalyzerOutcome.Unavailable]: a caller bug never binds and never counts towards the
- *   pause. [isReadOnly] is a seam for tests; it is `fcntl(F_GETFL)` on the device.
+ *   pause. [isReadOnly] is a seam for tests; on the device it is [isReadOnlyDescriptor] (fails closed).
  */
 class AnalyzerClient(
     private val binder: AnalyzerBinder,
@@ -93,7 +92,9 @@ class AnalyzerClient(
         fd: ParcelFileDescriptor,
         budgetMs: Long,
     ): AnalyzerOutcome {
-        if (!argumentsValid(listOf(fd), budgetMs, 0, isReadOnly)) return AnalyzerOutcome.Unavailable
+        // Off the caller's thread: before API 30 the read-only check reads /proc.
+        val valid = withContext(Dispatchers.IO) { argumentsValid(listOf(fd), budgetMs, 0, isReadOnly) }
+        if (!valid) return AnalyzerOutcome.Unavailable
         return call(budgetMs) { it.analyzeFile(fd, budgetMs) }
     }
 
@@ -102,7 +103,8 @@ class AnalyzerClient(
         budgetMs: Long,
         dexBudgetBytes: Long,
     ): AnalyzerOutcome {
-        if (!argumentsValid(fds, budgetMs, dexBudgetBytes, isReadOnly)) return AnalyzerOutcome.Unavailable
+        val valid = withContext(Dispatchers.IO) { argumentsValid(fds, budgetMs, dexBudgetBytes, isReadOnly) }
+        if (!valid) return AnalyzerOutcome.Unavailable
         val array = fds.toTypedArray()
         return call(budgetMs) { it.analyzeAppFiles(array, budgetMs, dexBudgetBytes) }
     }
@@ -324,14 +326,6 @@ private fun <T> runBinderCall(op: () -> T): CallResult<T> =
     } catch (e: Throwable) {
         safeLog("analyzer: call refused", e)
         CallResult(outcome = AnalyzerOutcome.Unavailable)
-    }
-
-/** Whether [fd] was opened read-only (`fcntl(F_GETFL)`); a descriptor that cannot be asked counts as not. */
-private fun isReadOnlyDescriptor(fd: ParcelFileDescriptor): Boolean =
-    try {
-        (Os.fcntlInt(fd.fileDescriptor, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE) == OsConstants.O_RDONLY
-    } catch (_: ErrnoException) {
-        false
     }
 
 /** The production [AnalyzerBinder]: `bindService` on [FileAnalyzerService], the app's own isolated process. */
