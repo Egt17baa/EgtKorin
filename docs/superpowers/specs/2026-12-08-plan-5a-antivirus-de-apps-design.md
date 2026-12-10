@@ -96,6 +96,13 @@ los IOC de Cisco Talos) ya se descarga, se verifica y se instala con el actualiz
      tendrá la lista de apps.
    - M6 sigue **aceptado** y no se toca.
 
+> **Nota (2026-12-10): los textos de una coincidencia cambiaron.** En este documento (§2, §4 y §11 bis) el veredicto
+> se llama «Malware conocido» y la frase fija termina en «(fuentes: ESET y Cisco Talos)». El código dice «Coincide con
+> malware conocido» (veredicto), «Coincidencia con malware conocido: <app>» (título del aviso) y «(fuentes de la lista:
+> ESET y Cisco Talos)» (`values-es/strings.xml`: `apps_verdict_known_malware`, `apps_alert_malware_title`,
+> `apps_known_malware_match`). Lo decidió la ronda 17c-C (`56d879e`, `director-decisions-8.md`, dictamen legal de
+> 2026-12-09). El resto de este documento no se reescribe.
+
 ## 3. No objetivos
 
 - **Archivos**, cuarentena, permiso de almacenamiento, APK sin instalar y comprimidos: van en el

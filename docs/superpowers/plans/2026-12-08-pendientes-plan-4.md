@@ -5,6 +5,37 @@ Hallazgos de las auditorías de la Tarea 12 (`docs/superpowers/handoff/sdd-plan-
 (CRY-007, 008, 009, 010, 012, 014, 015; I1, M1, M3, M4, M9 de Rust) no figuran aquí. Una línea por hallazgo:
 ID, qué es, motivo del aplazamiento, plan de destino.
 
+## Estado tras el Plan 5a
+
+Lo que figura abajo como «Plan 5» se repartió así. El Plan 5 son ahora el 5a, el 5b y el 5c; lo que el 5a cerró lleva
+su commit, y lo que queda tiene un plan en `docs/superpowers/plans/2026-12-09-pendientes-plan-5a.md`.
+
+**Cerrado en el Plan 5a:**
+
+- **Rust M2, M5, M7, M8 y M10 de la auditoría, y M8 de la revisión final** (el motor sustituido se libera fuera del
+  bloqueo del registro): Tarea 14, `81ab0cf` y su ronda de arreglos `0deca83` (tope de 16 sockets retirados, reintento
+  sin OPT, pruebas de caracterización de los nombres fuera de `[a-z0-9-_.]`, el objetivo `forwarder_ops`, el bucle sin
+  reservas por turno y las frases de `docs/formats.md`).
+- **M7 de la revisión final** (el actualizador cargaba cada lista entera en el montón de Java): 15c-1, `e6e23f6`
+  (comprobación de las listas por ruta, sin pasar por el montón de Java).
+- **N4** (`Starting` se volvía a mostrar en cada recarga sin devolución de llamada de red): 15c-2, `298af56`.
+- **Rondas 2 y 3, `PrivateDnsMonitor`** (orden de publicación, `start()`, coste, pruebas y documentación): 15c-3,
+  `0ce14c6`. Sigue abierto «Dos redes físicas del mismo transporte» (una heurística, sin API pública de redes
+  subyacentes).
+- **M11, caché de etiquetas de `EventPump`**: `EgtKorinVpnService` olvida las etiquetas al cambiar un paquete
+  (`forgetLabels`, Tarea 9, `d96f964`).
+
+**Con plan:**
+
+- **M9** (Room sin esquema exportado): el primer cambio de esquema ya ocurrió en el Plan 5a (`AppDatabase` versión 2,
+  `exportSchema = false`, migración escrita a mano `MIGRATION_1_2`,
+  `eed3202`); la especificación y el plan lo decidieron
+  así a sabiendas (especificación §12 y el plan). El esquema sigue sin exportarse: **Plan 6**, junto a `exportSchema`.
+- **Restos de M10 de la revisión final** (la marca `revoked`, el modelo de un hilo de `RestartRaceTest`, el
+  relanzamiento): **Plan 5b**.
+- **Restos de M11** (el aviso de DNS privado estricto que se queda viejo sin red, `Unknown` en lugar de
+  `Fallback`/`Error`, la redacción «en este proceso»): **Plan 5b**; la especificación del 5a (§2.7) solo toma una parte.
+
 ## Plan 5 (motor)
 
 - **M2** — `core/crates/korin-core/src/tunnel/upstream.rs` (`alloc_slot`, `send_on`): los sockets retirados de un
@@ -87,15 +118,16 @@ Aplazados, con su motivo y destino:
 - **M8** — el motor sustituido se libera con el bloqueo del registro tomado (`korin-jni/src/api.rs`, `update`). Motivo:
   latencia, no seguridad; va con M10 de la auditoría Rust. Plan 5.
 - **M9** — Room sin esquema exportado ni estrategia de migración (`data/AppDatabase.kt`). Motivo: sin efecto en la
-  versión 1; debe estar antes del primer cambio de esquema. Plan 6, junto a `exportSchema`.
+  versión 1; el primer cambio de esquema ya ocurrió en el Plan 5a, con migración a mano y sin exportar el esquema
+  (ver «Estado tras el Plan 5a»). Plan 6, junto a `exportSchema`.
 - **M10** — restos de la re-revisión 2 de la Tarea 11: la marca `revoked` descarta un arranque posterior de «VPN siempre
   activa»; al modelo de `RestartRaceTest` le falta concurrencia real (la cola serie de I1 reduce lo que puede
   intercalarse, pero el modelo sigue siendo de un hilo); el relanzamiento depende del desvinculado. Motivo: pulido, sin
-  riesgo de seguridad. Plan 5/6; la comprobación manual de «siempre activa» y del bloqueo sin VPN en un móvil va en el
+  riesgo de seguridad. Plan 5b; la comprobación manual de «siempre activa» y del bloqueo sin VPN en un móvil va en el
   Plan 6.
 - **M11** — cosméticos de las Tareas 9 y 10: caché de etiquetas sin invalidar al actualizarse una app (`EventPump`),
   aviso de DNS privado estricto que se queda viejo sin red (`PrivateDnsMonitor`), `Unknown` en lugar de
-  `Fallback`/`Error` cuando solo fallan los ajustes, redacción «en este proceso». Motivo: pulido. Plan 5/6.
+  `Fallback`/`Error` cuando solo fallan los ajustes, redacción «en este proceso». Motivo: pulido. Plan 5b.
 - **Registro (7)** — ensayo de `release.yml` con push a una rama antes de la primera etiqueta `v*` (los pasos nuevos
   solo se ejercitan en una ejecución real del flujo). Motivo: exige crear una rama y ejecutar el flujo de publicación,
   fuera de esta ronda. Plan 6, antes de la primera `v*`.

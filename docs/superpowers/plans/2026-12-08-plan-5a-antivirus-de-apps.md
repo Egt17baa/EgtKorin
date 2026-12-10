@@ -50,6 +50,13 @@ también la sección de la spec que cita.
   coincide con una muestra de la lista de malware conocido (fuentes: ESET y Cisco Talos)» / «One of its
   files matches a sample in the known-malware list (sources: ESET and Cisco Talos)». Nunca una familia.
   Nunca «tu móvil no está rooteado». El abogado digital revisa los textos (Tarea 17) antes de cerrar.
+
+> **Nota (2026-12-10): los textos fijos cambiaron.** El código dice «Coincidencia con malware conocido: <app>» y
+> «Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET y Cisco
+> Talos)» (`values-es/strings.xml`: `apps_alert_malware_title`, `apps_known_malware_match`; el inglés, en
+> `values/strings.xml`: «(list sources: ESET and Cisco Talos)»), no «Malware conocido» ni «(fuentes: ESET y Cisco
+> Talos)». Lo decidió la ronda 17c-C (`56d879e`, `director-decisions-8.md`, dictamen legal de 2026-12-09).
+
 - **Commits:** mensaje en inglés **sin ninguna línea de atribución** (ni `Co-Authored-By` ni
   `Claude-Session`). Nunca reescribir lo subido (`--amend`, rebase, `--force`).
 - **Quien implementa nunca hace push**; lo hace el controlador. Ninguna PR sin que el usuario la pida.
@@ -384,6 +391,11 @@ interface InstalledApps {
 class AndroidInstalledApps(context: Context) : InstalledApps
 object KnownStores { val INSTALLERS: Set<String>; fun originOf(installer: String?): InstallOrigin }
 ```
+
+> **Nota (2026-12-10): la firma cambió.** El código tiene `originOf(source: InstallSource, sdk: Int)`, no
+> `originOf(installer: String?)`: una tienda cuenta como origen solo si el sistema registró quién instaló (regla
+> CRY-016, `director-decisions-8.md` §1, `830de53`, ronda 17c-B).
+
 Fuentes fijadas: `getPackageInfo(GET_PERMISSIONS | GET_SERVICES | GET_RECEIVERS)` y
 `requestedPermissionsFlags` (concedidos); servicios con permiso `BIND_ACCESSIBILITY_SERVICE` o
 `BIND_NOTIFICATION_LISTENER_SERVICE`, receptor con `BIND_DEVICE_ADMIN`; accesibilidad activa con
@@ -712,6 +724,10 @@ el extra del paquete; la Tarea 13 los recibe y navega a `Route.AppDetail`. Nada 
 diálogo del sistema. Orden de ejecución: la Tarea 11 antes que la 12 (comparten `MainActivity.kt`,
 `AppGraph.kt` y textos).
 
+> **Nota (2026-12-10): el título de la alerta cambió.** El código usa «Coincidencia con malware conocido: <app>»
+> (`apps_alert_malware_title`, `values-es/strings.xml`), no «Malware conocido: <app>»; la ronda 17c-C (`56d879e`,
+> `director-decisions-8.md`, dictamen legal de 2026-12-09) redactó cada texto como lo que EgtKorin observó.
+
 - [ ] **Paso 1: Pruebas que fallan:** `malware_alerts_on_transition_only`, `malware_ignores_trust`,
   `new_known_file_alerts_again`, `high_alerts_on_transition_only`, `trusted_high_is_silent`,
   (`trust_lost_when_signer_changes` está en la Tarea 10: el cálculo de `trusted` es suyo),
@@ -904,6 +920,10 @@ Como la Tarea 12 del Plan 4: auditorías de solo lectura en paralelo, informes e
 
 Después de la Tarea 17: revisión final de la rama, una ola de correcciones, re-revisión,
 `superpowers:finishing-a-development-branch` y **preguntar al usuario** si quiere PR.
+
+> **Nota (2026-12-10): paso sustituido.** Este paso ya no se hace: por orden del usuario del 2026-12-09, no hay menú
+> de ramas ni PR hasta que la V1 esté completa (orden: 5a, 5b, 5c, Plan 6), y la PR a `main` es lo último de la V1
+> (`director-decisions-9.md` §3). `finishing-a-development-branch` no se ejecuta al cerrar el Plan 5a.
 
 **Orden (en serie, un implementador a la vez):** 1 → 2 → 3; después 5, 6, 7 (en serie); 8 tras 7; 9 tras
 3, 5 y 8; 10 tras 5–9; 4 (puerta legal) tras 3, en cualquier hueco; 11 tras 10; 12 tras 11; 13 tras 11
