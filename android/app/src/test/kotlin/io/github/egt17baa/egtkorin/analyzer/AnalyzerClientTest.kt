@@ -50,11 +50,23 @@ class AnalyzerClientTest {
         return fd
     }
 
+    /** Waits for the client to bind [count] times; a client that never binds fails here instead of hanging. */
+    private fun awaitBinds(
+        binder: FakeBinder,
+        count: Int,
+    ) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (binder.binds.get() < count) {
+            assertTrue("the client never bound (binds = ${binder.binds.get()})", System.nanoTime() < deadline)
+            Thread.sleep(1)
+        }
+    }
+
     @Test
     fun `version_mismatch_is_unavailable - and the binding is dropped`() =
         runBlocking {
             val binder = FakeBinder { FakeService(version = ANALYZER_PROTOCOL + 1) }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
             assertSame(AnalyzerOutcome.Unavailable, client.analyzeAppFiles(listOf(pfd()), 1_000, 0))
             assertEquals(
@@ -72,7 +84,7 @@ class AnalyzerClientTest {
         runBlocking {
             var now = 1_000_000L
             val binder = FakeBinder(refuse = true) { FakeService() }
-            val client = AnalyzerClient(binder, nowMs = { now })
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY, nowMs = { now })
 
             repeat(3) { assertSame(AnalyzerOutcome.Unavailable, client.analyzeAppFiles(listOf(pfd()), 1_000, 0)) }
             assertEquals(3, binder.binds.get())
@@ -96,7 +108,7 @@ class AnalyzerClientTest {
     fun `connection_that_never_arrives_is_unavailable - within the connect timeout`() =
         runBlocking {
             val binder = FakeBinder(connect = false) { FakeService() }
-            val client = AnalyzerClient(binder, connectTimeoutMs = 50)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY, connectTimeoutMs = 50)
 
             assertSame(AnalyzerOutcome.Unavailable, client.analyzeAppFiles(listOf(pfd()), 1_000, 0))
             assertEquals(1, binder.unbinds.get())
@@ -106,7 +118,7 @@ class AnalyzerClientTest {
     fun `service_exception_is_unavailable - and the next call binds again`() =
         runBlocking {
             val binder = FakeBinder { FakeService(answer = { throw IllegalStateException("engine not available") }) }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
             assertSame(AnalyzerOutcome.Unavailable, client.analyzeAppFiles(listOf(pfd()), 1_000, 0))
             assertSame(AnalyzerOutcome.Unavailable, client.analyzeAppFiles(listOf(pfd()), 1_000, 0))
@@ -117,7 +129,7 @@ class AnalyzerClientTest {
     fun `reply_keeps_the_binding - version checked once per binding`() =
         runBlocking {
             val binder = FakeBinder { FakeService(answer = { byteArrayOf(1, 2, 3) }) }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
             val first = client.analyzeAppFiles(listOf(pfd(), pfd()), 1_000, 7)
             val second = client.analyzeAppFiles(listOf(pfd()), 1_000, 7)
@@ -152,7 +164,7 @@ class AnalyzerClientTest {
                         byteArrayOf()
                     })
                 }
-            val client = AnalyzerClient(binder, marginMs = 100)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY, marginMs = 100)
 
             val start = System.nanoTime()
             val outcome = client.analyzeAppFiles(listOf(pfd()), 200, 0)
@@ -174,7 +186,7 @@ class AnalyzerClientTest {
                         if (calls.incrementAndGet() == 1) throw DeadObjectException() else byteArrayOf(9)
                     })
                 }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
             assertSame(AnalyzerOutcome.Died, client.analyzeAppFiles(listOf(pfd()), 1_000, 0))
             assertEquals(1, binder.unbinds.get())
@@ -196,7 +208,7 @@ class AnalyzerClientTest {
                         byteArrayOf()
                     })
                 }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
             val outcome =
                 withContext(Dispatchers.Default) {
@@ -224,7 +236,7 @@ class AnalyzerClientTest {
                         byteArrayOf()
                     })
                 }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
             val outcome =
                 withContext(Dispatchers.Default) {
@@ -242,7 +254,7 @@ class AnalyzerClientTest {
     fun `death_while_idle_is_not_the_next_calls_death - it binds again`() =
         runBlocking {
             val binder = FakeBinder { FakeService(answer = { byteArrayOf(1) }) }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
             assertTrue(client.analyzeAppFiles(listOf(pfd()), 1_000, 0) is AnalyzerOutcome.Reply)
 
             binder.die()
@@ -265,7 +277,7 @@ class AnalyzerClientTest {
                         byteArrayOf()
                     })
                 }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
             withContext(Dispatchers.Default) {
                 (1..6).map { async { client.analyzeAppFiles(listOf(pfd()), 1_000, 0) } }.forEach { it.await() }
@@ -295,7 +307,7 @@ class AnalyzerClientTest {
                         },
                     )
                 }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
             assertSame(Looper.getMainLooper().thread, Thread.currentThread())
             client.analyzeAppFiles(listOf(pfd()), 1_000, 0)
@@ -317,7 +329,7 @@ class AnalyzerClientTest {
                         byteArrayOf()
                     })
                 }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
             withContext(Dispatchers.Default) {
                 val call = async { client.analyzeAppFiles(listOf(pfd()), 60_000, 0) }
@@ -337,11 +349,11 @@ class AnalyzerClientTest {
     fun `cancellation_while_connecting_unbinds - no binding is left behind`() =
         runBlocking {
             val binder = FakeBinder(connect = false) { FakeService() }
-            val client = AnalyzerClient(binder, connectTimeoutMs = 60_000)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY, connectTimeoutMs = 60_000)
 
             withContext(Dispatchers.Default) {
                 val call = async { client.analyzeAppFiles(listOf(pfd()), 1_000, 0) }
-                while (binder.binds.get() == 0) Thread.sleep(1)
+                awaitBinds(binder, 1)
                 call.cancel()
                 withTimeout(5_000) { call.join() }
             }
@@ -351,32 +363,131 @@ class AnalyzerClientTest {
         }
 
     @Test
-    fun `release_during_a_call_waits_for_it - then unbinds`() =
+    fun `pause_during_a_call_unbinds_at_once - release never waits for the budget (I1)`() =
         runBlocking {
             val inCall = CountDownLatch(1)
-            val finish = CountDownLatch(1)
+            val hang = CountDownLatch(1)
             val binder =
                 FakeBinder {
                     FakeService(answer = {
                         inCall.countDown()
-                        finish.await()
+                        hang.await()
                         byteArrayOf(5)
                     })
                 }
-            val client = AnalyzerClient(binder)
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
 
-            val outcome =
+            val (outcome, tookMs) =
                 withContext(Dispatchers.Default) {
-                    val call = async { client.analyzeAppFiles(listOf(pfd()), 60_000, 0) }
+                    val call = async { client.analyzeAppFiles(listOf(pfd()), 600_000, 0) }
                     assertTrue(inCall.await(5, TimeUnit.SECONDS))
+                    val start = System.nanoTime()
                     client.release()
-                    assertEquals("not cut short", 0, binder.unbinds.get())
-                    finish.countDown()
-                    withTimeout(5_000) { call.await() }
+                    val outcome = withTimeout(5_000) { call.await() }
+                    outcome to (System.nanoTime() - start) / 1_000_000
                 }
 
-            assertTrue(outcome is AnalyzerOutcome.Reply)
+            assertSame("the released call analysed nothing", AnalyzerOutcome.Unavailable, outcome)
+            assertTrue("released in $tookMs ms, not after the budget", tookMs < 5_000)
+            assertEquals("unbound once", 1, binder.unbinds.get())
+            assertEquals("the hung Binder call is still running", 1L, hang.count)
+            hang.countDown()
+        }
+
+    @Test
+    fun `pause_is_not_the_analyzers_failure - released calls never close binding for 10 minutes`() =
+        runBlocking {
+            val binder = FakeBinder(connect = false) { FakeService() }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY, connectTimeoutMs = 60_000)
+
+            repeat(5) {
+                withContext(Dispatchers.Default) {
+                    val call = async { client.analyzeAppFiles(listOf(pfd()), 1_000, 0) }
+                    awaitBinds(binder, it + 1)
+                    client.release()
+                    assertSame(AnalyzerOutcome.Unavailable, withTimeout(5_000) { call.await() })
+                }
+            }
+
+            assertEquals("each released call unbound its binding", 5, binder.unbinds.get())
+            binder.connectNow = true
+            assertTrue(client.analyzeAppFiles(listOf(pfd()), 1_000, 0) is AnalyzerOutcome.Reply)
+            assertEquals(6, binder.binds.get())
+        }
+
+    @Test
+    fun `release_when_idle_unbinds - the next call binds again`() =
+        runBlocking {
+            val binder = FakeBinder { FakeService(answer = { byteArrayOf(5) }) }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+            assertTrue(client.analyzeAppFiles(listOf(pfd()), 1_000, 0) is AnalyzerOutcome.Reply)
+
+            client.release()
+            client.release()
+
             assertEquals(1, binder.unbinds.get())
+            assertTrue(client.analyzeAppFiles(listOf(pfd()), 1_000, 0) is AnalyzerOutcome.Reply)
+            assertEquals(2, binder.binds.get())
+        }
+
+    @Test
+    fun `caller_bug_is_refused_before_binding - and never counts towards the pause (M1)`() =
+        runBlocking {
+            val binder = FakeBinder { FakeService(answer = { byteArrayOf(1) }) }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+            val bad =
+                listOf<suspend () -> AnalyzerOutcome>(
+                    { client.analyzeAppFiles(emptyList(), 1_000, 0) },
+                    { client.analyzeAppFiles(List(65) { pfd() }, 1_000, 0) },
+                    { client.analyzeAppFiles(listOf(pfd()), 0, 0) },
+                    { client.analyzeAppFiles(listOf(pfd()), 600_001, 0) },
+                    { client.analyzeAppFiles(listOf(pfd()), Long.MAX_VALUE, 0) },
+                    { client.analyzeAppFiles(listOf(pfd()), 1_000, -1) },
+                    { client.analyzeAppFiles(listOf(pfd()), 1_000, 512L * 1024 * 1024 + 1) },
+                    { client.analyzeFile(pfd(), 0) },
+                    { client.analyzeFile(pfd(), 600_001) },
+                )
+
+            bad.forEach { assertSame(AnalyzerOutcome.Unavailable, it()) }
+
+            assertEquals("never bound", 0, binder.binds.get())
+            assertTrue(client.analyzeAppFiles(List(64) { pfd() }, 600_000, 512L * 1024 * 1024) is AnalyzerOutcome.Reply)
+            assertEquals(1, binder.binds.get())
+        }
+
+    @Test
+    fun `writable_descriptor_is_refused_before_binding - only read-only ones reach the analyzer (M2)`() =
+        runBlocking {
+            val writable = pfd()
+            val binder = FakeBinder { FakeService(answer = { byteArrayOf(1) }) }
+            val client = AnalyzerClient(binder, isReadOnly = { it !== writable })
+
+            assertSame(AnalyzerOutcome.Unavailable, client.analyzeAppFiles(listOf(pfd(), writable), 1_000, 0))
+            assertSame(AnalyzerOutcome.Unavailable, client.analyzeFile(writable, 1_000))
+            assertEquals(0, binder.binds.get())
+
+            assertTrue(client.analyzeAppFiles(listOf(pfd()), 1_000, 0) is AnalyzerOutcome.Reply)
+        }
+
+    @Test
+    fun `error_on_the_call_thread_is_unavailable - never a crash, never a wait for the budget (M3)`() =
+        runBlocking {
+            val uncaught = AtomicReference<Throwable?>()
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught.set(e) }
+            try {
+                val binder = FakeBinder { FakeService(answer = { throw OutOfMemoryError("reply too big") }) }
+                val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+
+                val start = System.nanoTime()
+                val outcome = client.analyzeAppFiles(listOf(pfd()), 10_000, 0)
+
+                assertSame(AnalyzerOutcome.Unavailable, outcome)
+                assertTrue((System.nanoTime() - start) / 1_000_000 < 5_000)
+                assertEquals(null, uncaught.get())
+            } finally {
+                Thread.setDefaultUncaughtExceptionHandler(previous)
+            }
         }
 
     @Test
@@ -384,7 +495,8 @@ class AnalyzerClientTest {
         runBlocking {
             val binder = FakeBinder { FakeService(answer = { null }) }
 
-            assertSame(AnalyzerOutcome.Unavailable, AnalyzerClient(binder).analyzeAppFiles(listOf(pfd()), 1_000, 0))
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+            assertSame(AnalyzerOutcome.Unavailable, client.analyzeAppFiles(listOf(pfd()), 1_000, 0))
         }
 
     @Test
@@ -393,7 +505,8 @@ class AnalyzerClientTest {
             val binder =
                 FakeBinder { FakeService(fileAnswer = { error("analyzeFile is not supported yet") }) }
 
-            assertSame(AnalyzerOutcome.Unavailable, AnalyzerClient(binder).analyzeFile(pfd(), 60_000))
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+            assertSame(AnalyzerOutcome.Unavailable, client.analyzeFile(pfd(), 60_000))
             assertEquals(
                 1,
                 binder.services
@@ -410,6 +523,9 @@ class AnalyzerClientTest {
         assertEquals(60_000L + 30_000L, AnalyzerWatchdog().limitMs(60_000))
     }
 }
+
+/** Every descriptor counts as read-only (Robolectric has no `fcntl`; the device check is Task 7's). */
+private val READ_ONLY: (ParcelFileDescriptor) -> Boolean = { true }
 
 /**
  * The analyzer service as a test sees it. [answer] serves `analyzeAppFiles` and [fileAnswer] `analyzeFile`; both run
@@ -463,6 +579,9 @@ private class FakeBinder(
     private val connect: Boolean = true,
     private val newService: () -> FakeService,
 ) : AnalyzerBinder {
+    /** Overrides [connect] from now on. */
+    @Volatile var connectNow: Boolean = false
+
     val binds = AtomicInteger()
     val unbinds = AtomicInteger()
     val services: MutableList<FakeService> = Collections.synchronizedList(mutableListOf())
@@ -477,7 +596,7 @@ private class FakeBinder(
         val service = newService().also { services += it }
         val binder = DeathBinder(service).also { service.binder = it }
         current.set(binder to onLost)
-        if (connect) onConnected(binder)
+        if (connect || connectNow) onConnected(binder)
         return true
     }
 

@@ -21,7 +21,9 @@ sealed interface AnalyzerOutcome {
 
     /**
      * The analyzer could not be used: the binding was refused or never connected, the protocol differs, the service
-     * refused the call, or three such failures in a row closed binding for a while. Nothing was analysed.
+     * refused the call, three such failures in a row closed binding for a while, the arguments were out of range or a
+     * descriptor was not read-only (refused before binding), or [Analyzer.release] stopped the call. Nothing was
+     * analysed.
      */
     data object Unavailable : AnalyzerOutcome
 }
@@ -46,8 +48,10 @@ interface Analyzer {
     ): AnalyzerOutcome
 
     /**
-     * Unbinds the analyzer, which ends its process (the queue when it goes idle, and «Pausar»). A call in progress is
-     * not cut short: the unbinding happens when it ends. The next call binds again.
+     * Unbinds the analyzer now, which ends its process: the queue calls it when it goes idle, and «Pausar» calls it
+     * (spec §5.11, §6: «Pausar» no espera a una llamada). It never waits for a call: a call in progress returns at once
+     * as [AnalyzerOutcome.Unavailable], which means "not analysed, because of the release" (the caller that released
+     * knows it, and re-queues the item; it is not counted against the analyzer). The next call binds again.
      */
     fun release()
 }

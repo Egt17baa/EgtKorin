@@ -10,6 +10,9 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -55,12 +58,18 @@ interface AnalyzerBinder {
  *   [UNAVAILABLE_PAUSE_MS] and answers Unavailable at once (no rebinding loop).
  * - Only a [AnalyzerOutcome.Reply] keeps the binding; after anything else the next call binds again.
  * - A cancelled call unbinds at once and does not wait for the Binder call to return.
+ * - [release] («Pausar», and the queue when idle) never waits for a call: a call in progress ends at once as
+ *   [AnalyzerOutcome.Unavailable] (nothing analysed, not counted towards the pause) and the analyzer is unbound.
+ * - Arguments the service would refuse (descriptor count, budgets, a descriptor that is not read-only) are refused
+ *   here, before binding, as [AnalyzerOutcome.Unavailable]: a caller bug never binds and never counts towards the
+ *   pause. [isReadOnly] is a seam for tests; it is `fcntl(F_GETFL)` on the device.
  */
 class AnalyzerClient(
     private val binder: AnalyzerBinder,
     private val marginMs: Long = ANALYZER_MARGIN_MS,
     private val connectTimeoutMs: Long = CONNECT_TIMEOUT_MS,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
+    private val isReadOnly: (ParcelFileDescriptor) -> Boolean = ::isReadOnlyDescriptor,
 ) : Analyzer {
     private val mutex = Mutex()
 
@@ -76,28 +85,37 @@ class AnalyzerClient(
     @Volatile
     private var releaseRequested = false
 
+    /** Completed by [release] to stop the call in progress; null between calls. */
+    @Volatile
+    private var stopCurrent: CompletableDeferred<Unit>? = null
+
     override suspend fun analyzeFile(
         fd: ParcelFileDescriptor,
         budgetMs: Long,
-    ): AnalyzerOutcome = call(budgetMs) { it.analyzeFile(fd, budgetMs) }
+    ): AnalyzerOutcome {
+        if (!argumentsValid(listOf(fd), budgetMs, 0, isReadOnly)) return AnalyzerOutcome.Unavailable
+        return call(budgetMs) { it.analyzeFile(fd, budgetMs) }
+    }
 
     override suspend fun analyzeAppFiles(
         fds: List<ParcelFileDescriptor>,
         budgetMs: Long,
         dexBudgetBytes: Long,
     ): AnalyzerOutcome {
+        if (!argumentsValid(fds, budgetMs, dexBudgetBytes, isReadOnly)) return AnalyzerOutcome.Unavailable
         val array = fds.toTypedArray()
         return call(budgetMs) { it.analyzeAppFiles(array, budgetMs, dexBudgetBytes) }
     }
 
     override fun release() {
         releaseRequested = true
+        stopCurrent?.complete(Unit)
         drainRelease()
     }
 
     /**
-     * Unbinds if [release] asked for it and no call holds the mutex. Run by [release] and after every call, so a
-     * release that finds a call running happens when that call ends, whatever the interleaving.
+     * Unbinds if [release] asked for it and no call holds the mutex. Run by [release] and after every call: a call in
+     * progress has already been stopped by [release] and unbinds as it ends, so nothing waits for a Binder call.
      */
     private fun drainRelease() {
         while (releaseRequested && mutex.tryLock()) {
@@ -118,18 +136,23 @@ class AnalyzerClient(
     ): AnalyzerOutcome =
         try {
             mutex.withLock {
+                val stop = CompletableDeferred<Unit>()
+                stopCurrent = stop
+                if (releaseRequested) stop.complete(Unit) // A release that came before this call could be stopped.
                 try {
-                    val outcome = callLocked(budgetMs, op)
+                    val outcome = if (stop.isCompleted) AnalyzerOutcome.Unavailable else callLocked(budgetMs, stop, op)
                     if (outcome is AnalyzerOutcome.Reply) {
                         unavailableStreak = 0
                     } else {
                         disconnect()
-                        count(outcome)
+                        if (!stop.isCompleted) count(outcome) // A released call is not the analyzer's failure.
                     }
                     outcome
                 } catch (e: CancellationException) {
                     disconnect()
                     throw e
+                } finally {
+                    stopCurrent = null
                 }
             }
         } finally {
@@ -139,26 +162,27 @@ class AnalyzerClient(
     @Suppress("ReturnCount") // One early exit per outcome reads clearer than nesting.
     private suspend fun callLocked(
         budgetMs: Long,
+        stop: CompletableDeferred<Unit>,
         op: (IFileAnalyzer) -> ByteArray,
     ): AnalyzerOutcome {
         if (nowMs() < pausedUntil) return AnalyzerOutcome.Unavailable
         // A binding whose process died while idle is not this call's death: bind again.
         if (connection?.lost?.isCompleted == true) disconnect()
-        val conn = connection ?: connect() ?: return AnalyzerOutcome.Unavailable
+        val conn = connection ?: connect(stop) ?: return AnalyzerOutcome.Unavailable
         val service = IFileAnalyzer.Stub.asInterface(conn.binder)
         if (!conn.versionChecked) {
-            val version = invoke(conn, connectTimeoutMs) { service.protocolVersion() }
+            val version = invoke(conn, stop, connectTimeoutMs) { service.protocolVersion() }
             if (version.outcome != null || version.value != ANALYZER_PROTOCOL) return AnalyzerOutcome.Unavailable
             conn.versionChecked = true
         }
-        val result = invoke(conn, budgetMs + marginMs) { op(service) }
+        val result = invoke(conn, stop, budgetMs + marginMs) { op(service) }
         result.outcome?.let { return it }
         return result.value?.let { AnalyzerOutcome.Reply(it) } ?: AnalyzerOutcome.Unavailable
     }
 
-    /** Binds and waits for the service; null (and nothing left bound) if it is refused, lost or late. */
+    /** Binds and waits for the service; null (and nothing left bound) if it is refused, lost, late or [stop]ped. */
     @Suppress("ReturnCount") // A refused and a failed binding each end it at once.
-    private suspend fun connect(): Connection? {
+    private suspend fun connect(stop: CompletableDeferred<Unit>): Connection? {
         val connected = CompletableDeferred<IBinder>()
         val lost = CompletableDeferred<Unit>()
         val bound =
@@ -176,6 +200,7 @@ class AnalyzerClient(
                     select<IBinder?> {
                         connected.onAwait { it }
                         lost.onAwait { null }
+                        stop.onAwait { null }
                     }
                 }
             } catch (e: CancellationException) {
@@ -202,6 +227,7 @@ class AnalyzerClient(
      */
     private suspend fun <T> invoke(
         conn: Connection,
+        stop: CompletableDeferred<Unit>,
         timeoutMs: Long,
         op: () -> T,
     ): CallResult<T> {
@@ -211,6 +237,7 @@ class AnalyzerClient(
             select {
                 done.onAwait { it }
                 conn.lost.onAwait { CallResult(outcome = AnalyzerOutcome.Died) }
+                stop.onAwait { CallResult(outcome = AnalyzerOutcome.Unavailable) }
             }
         } ?: CallResult(outcome = AnalyzerOutcome.TimedOut)
     }
@@ -257,16 +284,54 @@ private class CallResult<T>(
     val outcome: AnalyzerOutcome? = null,
 )
 
-/** Runs one Binder call: a dead process is [AnalyzerOutcome.Died], anything else it throws a refusal. */
-@Suppress("TooGenericExceptionCaught") // Whatever the service throws is a refusal, never the caller's failure.
+private const val MAX_FDS = 64
+private const val MAX_BUDGET_MS = 600_000L
+private const val MAX_DEX_BUDGET_BYTES = 512L * 1024 * 1024
+
+/**
+ * The service's own limits (FileAnalyzerService) and read-only descriptors, checked before binding. A refusal is
+ * logged: it is a bug of the caller.
+ */
+private fun argumentsValid(
+    fds: List<ParcelFileDescriptor>,
+    budgetMs: Long,
+    dexBudgetBytes: Long,
+    isReadOnly: (ParcelFileDescriptor) -> Boolean,
+): Boolean {
+    val problem =
+        when {
+            fds.size !in 1..MAX_FDS -> "need 1 to $MAX_FDS fds"
+            budgetMs !in 1..MAX_BUDGET_MS -> "budget out of range"
+            dexBudgetBytes !in 0..MAX_DEX_BUDGET_BYTES -> "dex budget out of range"
+            !fds.all(isReadOnly) -> "descriptor is not read-only"
+            else -> null
+        }
+    problem?.let { safeLog("analyzer: call not made: $it") }
+    return problem == null
+}
+
+/**
+ * Runs one Binder call on an `analyzer-call` thread: a dead process is [AnalyzerOutcome.Died], anything else thrown,
+ * an [Error] included (an out-of-memory unparcelling a reply), is [AnalyzerOutcome.Unavailable]. Nothing escapes the
+ * thread: an uncaught throwable there would kill the app's process, the filter with it.
+ */
+@Suppress("TooGenericExceptionCaught") // Whatever the call throws is a refusal, never the app's crash.
 private fun <T> runBinderCall(op: () -> T): CallResult<T> =
     try {
         CallResult(value = op())
     } catch (_: DeadObjectException) {
         CallResult(outcome = AnalyzerOutcome.Died)
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
         safeLog("analyzer: call refused", e)
         CallResult(outcome = AnalyzerOutcome.Unavailable)
+    }
+
+/** Whether [fd] was opened read-only (`fcntl(F_GETFL)`); a descriptor that cannot be asked counts as not. */
+private fun isReadOnlyDescriptor(fd: ParcelFileDescriptor): Boolean =
+    try {
+        (Os.fcntlInt(fd.fileDescriptor, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE) == OsConstants.O_RDONLY
+    } catch (_: ErrnoException) {
+        false
     }
 
 /** The production [AnalyzerBinder]: `bindService` on [FileAnalyzerService], the app's own isolated process. */

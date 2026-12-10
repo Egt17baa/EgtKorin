@@ -242,11 +242,20 @@ class FileAnalyzerServiceTest {
 
     @Test
     fun `application_does_nothing_in_the_isolated_process - and the graph cannot be built there`() {
-        EgtKorinApplication.analyzerProcessCheck = { true }
+        var asked = 0
+        EgtKorinApplication.analyzerProcessCheck = {
+            asked++
+            true
+        }
+        // Never attached to a context: any start-up work (the graph, WorkManager, Room, assets, the alert sweep of a
+        // later task) needs one, or the graph, and would throw here. So onCreate returning normally means it did
+        // nothing; a task that adds start-up work keeps this test green only by leaving the isolated process out.
         val app = EgtKorinApplication()
+        assertEquals(null, app.baseContext)
 
         app.onCreate()
 
+        assertEquals("onCreate asked which process it is in", 1, asked)
         val e = assertThrows(IllegalStateException::class.java) { app.graph }
         assertEquals("no app graph in the isolated analyzer process", e.message)
     }

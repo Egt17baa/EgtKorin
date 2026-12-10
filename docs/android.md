@@ -1450,7 +1450,17 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   **tres seguidos** no vuelve a enlazar durante 10 minutos y contesta `Unavailable` al momento (nunca un bucle de
   enlaces). Solo una respuesta mantiene el enlace; tras cualquier otra cosa, la siguiente llamada vuelve a enlazar.
   Cancelar una llamada desenlaza al momento sin esperar a que vuelva la llamada Binder. `release()` (la cola al quedar
-  ociosa y «Pausar») desenlaza, pero nunca corta una llamada en curso: lo hace cuando esta termina.
+  ociosa y «Pausar») desenlaza al momento y **nunca espera a una llamada** (spec §5.11 y §6): la que esté en curso
+  vuelve enseguida como `Unavailable` («no analizado»; quien pausa la vuelve a poner en cola), que no cuenta para la
+  pausa de 10 minutos. Las colas (tareas 6, 16 y 19) llaman a `release()` para «Pausar», y sus pruebas de «Pausar»
+  comprueban que el analizador queda desenlazado sin esperar a la llamada.
+- **Argumentos y descriptores, antes de enlazar**: el cliente comprueba los mismos límites que el servicio (1 a 64
+  descriptores, `budgetMs` de 1 a 600 000, `dexBudgetBytes` de 0 a 512 MiB) y que cada descriptor sea **de solo
+  lectura** (`fcntl(F_GETFL)` con `O_ACCMODE == O_RDONLY`; uno que no se puede consultar cuenta como que no). Si algo
+  falla, no enlaza, contesta `Unavailable` y lo registra: es un fallo de quien llama, y no cuenta para la pausa. Así
+  un analizador comprometido nunca recibe un descriptor con el que pueda escribir en un archivo del usuario.
+  Cualquier cosa que lance la llamada Binder en su hilo, también un `Error`, es `Unavailable`: nada escapa del hilo
+  `analyzer-call`, porque en Android eso mataría el proceso de la app y el filtro con él.
 - **El vigilante** (`AnalyzerWatchdog`, dentro del proceso aislado) [B1]: si una llamada dura `budgetMs + 15 s + 15 s`
   (30 s tras el presupuesto), el proceso se mata a sí mismo (`Process.killProcess(myPid())`). Siempre después de que el
   cliente desenlace: desenlazar es la primera muerte, y la que hay que comprobar en el emulador; el vigilante es la
