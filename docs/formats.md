@@ -436,12 +436,12 @@ Ninguna entrada hace entrar en pánico al análisis. Los códigos de `ScanIssue:
 |-------|-------------------|
 | `max_file_bytes` | 4 GiB por archivo hasheado |
 | `max_dex_bytes` | 64 MiB por DEX descomprimido |
-| `max_total_dex_bytes` | 512 MiB de DEX por app |
+| `max_total_dex_bytes` | 512 MiB de DEX por llamada de análisis, no por app |
 | `max_entries` | 65 535 registros declarados en el directorio central |
 | `max_directory_bytes` | 32 MiB de directorio central (ver abajo) |
 | `max_searched_directory_bytes` | 256 KiB buscados para encontrar el directorio, sumados sobre los registros de fin (ver abajo) |
 | `max_ratio` | `Limits::default().max_ratio` (100) |
-| `max_duration` | 90 s por llamada de análisis (no por app: una app con más de 64 archivos usa varias llamadas); un archivo que aún se está hasheando al vencer sale con `time_limit` y sin hash |
+| `max_duration` | 90 s por llamada, no por app; al vencer, todo archivo sin hash sale con `time_limit` y sin hash |
 
 **Divergencia con `scan::Limits`.** `AppLimits` no reutiliza los límites del análisis de ficheros
 (`scan::Limits`: 10 000 entradas, 128 MiB por entrada, 512 MiB en total, tres niveles de

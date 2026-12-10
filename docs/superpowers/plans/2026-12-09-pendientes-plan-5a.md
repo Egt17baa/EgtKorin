@@ -66,7 +66,7 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   usa una llamada por cada 64 archivos: unos 4 × 90 s y 4 × 512 MiB para una app con 256 archivos. Informe:
   `director-decisions-4.md` («reconsiderar … para el Plan 5b, que toca los límites del análisis») y
   `final-review-R5.md` (F1b). Coste abierto: una app hostil con 256 archivos retiene la cola unos 6 minutos en cada
-  reintento diario, y «Pausar» espera como mucho una llamada; está dicho en el informe al usuario.
+  reintento diario, y «Pausar» espera como mucho una llamada; se dirá en el informe de cierre al usuario.
 - **Capacidades desconocidas, mostradas en la ficha.** Cuando falla la lectura de una capacidad (accesibilidad,
   administrador de dispositivo, acceso a notificaciones), el análisis la trata como apagada y la pantalla no dice
   nada («capacidades desconocidas ⇒ ningún bloque», `docs/android.md`). Propuesta: una línea neutra en la ficha, del
@@ -85,8 +85,8 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
 - **`lists.yml` depende de Python 3.12 para fallar cuando no corre ninguna prueba.** El paso
   `python3 -m unittest scripts/test_data_files.py` falla sin pruebas solo porque `unittest` de Python 3.12 o posterior
   sale con el código 5 («NO TESTS RAN»); el Python del ejecutor no está fijado. Arreglo: exigir `Ran [1-9]` en la
-  salida o fijar Python. Informe: `task-WD-review.md` (hallazgo 3 de la ronda 1) y `task-WD-report.md`. Coste abierto:
-  ninguno con la imagen actual de `ubuntu-latest`.
+  salida o fijar Python. Informe: `task-WD-review.md` (las preocupaciones del implementador, punto 3) y
+  `task-WD-report.md`. Coste abierto: ninguno con la imagen actual de `ubuntu-latest`.
 - **Restos de la revisión de la ronda del trabajador (W-C), `task-WC-review.md`:**
   - **N2**: la primera prueba de `AppScanWorkerEndToEndTest` espera a que acabe el `FULL` propio del módulo, pero no
     comprueba que terminó en `SUCCEEDED`; si ese `FULL` falla, la prueba pasa igual. Arreglo opcional: exigir
@@ -111,9 +111,9 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
 - **DEP-5a-04: `verify-signatures=false`** en `android/gradle/verification-metadata.xml` (los pins son TOFU). Ya
   estaba decidido como obligatorio antes de la primera `v*` (DEP-12-02 y DEP-001). Informe: `dependencias.md`. Coste
   abierto: un pin nuevo se fía de la primera descarga; en el Plan 5a los 76 pins nuevos se contrastaron con una
-  segunda fuente. **Es la única pregunta que el cierre del Plan 5a deja al usuario:** si quiere activar esta
-  verificación de firmas en el Plan 6 (más protección, más mantenimiento; esta entrada ya la daba por obligatoria
-  antes de la primera `v*`).
+  segunda fuente. **Es una de las dos preguntas que el cierre del Plan 5a deja al usuario para el Plan
+  6:** si quiere activar esta verificación de firmas (más protección, más mantenimiento; esta entrada ya la daba por
+  obligatoria antes de la primera `v*`). La otra: el analizador YAML y la revisión obligatoria de `.github/`, abajo.
 - **DEP-5a-06: `EmbarkStudios/cargo-deny-action` descarga `cargo-deny` sin comprobar ningún hash** (y hace `apk add`
   sin fijar versiones). Arreglo opcional: instalar con `cargo install --locked --version`, como ya se hace con
   cargo-fuzz. Informe: `dependencias.md`. Coste abierto: un asset de release sustituido ejecutaría código en el job

@@ -23,14 +23,14 @@ su commit, y lo que queda tiene un plan en `docs/superpowers/plans/2026-12-09-pe
   `0ce14c6`. Sigue abierto «Dos redes físicas del mismo transporte» (una heurística, sin API pública de redes
   subyacentes).
 - **M11, caché de etiquetas de `EventPump`**: `EgtKorinVpnService` olvida las etiquetas al cambiar un paquete
-  (`forgetLabels`, Tarea 9, `d96f964`).
+  (`forgetLabels`, Plan 5a, Tarea 11, `d96f964`).
 
 **Con plan:**
 
 - **M9** (Room sin esquema exportado): el primer cambio de esquema ya ocurrió en el Plan 5a (`AppDatabase` versión 2,
-  `exportSchema = false`, migración escrita a mano `MIGRATION_1_2`,
-  `eed3202`); la especificación y el plan lo decidieron
-  así a sabiendas (especificación §12 y el plan). El esquema sigue sin exportarse: **Plan 6**, junto a `exportSchema`.
+  `exportSchema = false`, migración escrita a mano `MIGRATION_1_2`, `eed3202`);
+  la especificación y el plan lo decidieron así a sabiendas (especificación §12 y el plan). El esquema sigue sin
+  exportarse: **Plan 6**, junto a `exportSchema`.
 - **Restos de M10 de la revisión final** (la marca `revoked`, el modelo de un hilo de `RestartRaceTest`, el
   relanzamiento): **Plan 5b**.
 - **Restos de M11** (el aviso de DNS privado estricto que se queda viejo sin red, `Unknown` en lugar de
