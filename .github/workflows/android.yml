@@ -409,7 +409,9 @@ jobs:
   # hostile inputs; the filter/ tests run the DNS filter end to end (VPN service,
   # large replies, a 60 s soak) against scripts/e2e_dns_stub.py on the runner.
   # apps/AppScanEndToEndTest runs the app scan end to end against a fabricated
-  # APK built here (scripts/build_e2e_target.sh) and installed beside the app.
+  # APK built here (scripts/build_e2e_target.sh) and installed beside the app;
+  # apps/AppScanWorkerEndToEndTest runs the FULL app scan through WorkManager as
+  # foreground work, also with the filter on (final review R3 M2).
   # docs/android.md, "Pruebas en el emulador".
   emulator:
     # Explicit name: adding the page-size key to the matrix must not change the
@@ -560,6 +562,7 @@ jobs:
           pkg=io.github.egt17baa.egtkorin
           runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
           apps_test="$pkg.apps.AppScanEndToEndTest"
+          worker_test="$pkg.apps.AppScanWorkerEndToEndTest"
           sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
           # Android 13+: the app alerts need POST_NOTIFICATIONS (the tests check it is granted).
           if [[ "$sdk" =~ ^[0-9]+$ ]] && [ "$sdk" -ge 33 ]; then
@@ -601,9 +604,27 @@ jobs:
             fi
           done
           adb logcat -c || true
+          # Final review R3 M2: the FULL run through WorkManager as foreground work, alone and second, then with the
+          # filter Active, and the target installed again while it is (from the APK pushed here, readable by the
+          # shell user). Each FULL run reads every app again (rooted-looking images: full analysis of every app).
+          target_on_device=/data/local/tmp/egtkorin-e2e-target.apk
+          adb push "$RUNNER_TEMP/e2e-target/e2e-target.apk" "$target_on_device"
+          out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" \
+            -e class "$worker_test" "$runner" 2>&1 || true)"
+          check_run "app scan worker end to end (final review R3 M2)" "$out"
+          passed="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          for t in full_scan_runs_as_foreground_work_to_the_end \
+            full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end \
+            install_while_the_filter_is_active_is_scanned_at_once; do
+            if ! grep -q "AppScanWorkerEndToEndTest passed $t:" <<<"$passed"; then
+              echo "::error::AppScanWorkerEndToEndTest.$t did not log that it passed (skipped or not run)"
+              exit 1
+            fi
+          done
+          adb logcat -c || true
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
-            -e notClass "$apps_test" "$runner" 2>&1 || true)"
+            -e notClass "$apps_test,$worker_test" "$runner" 2>&1 || true)"
           check_run "instrumented tests" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
           # prueba builds do not declare. Revoking kills the app's process, so it happens here, between two

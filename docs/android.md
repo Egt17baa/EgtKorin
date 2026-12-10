@@ -815,6 +815,28 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   el mensaje da cada aviso activo con su `postTime` y su `when` frente a la hora de la limpieza anterior y la del
   comienzo de la prueba, y logcat (`EgtKorinE2E`) guarda el comienzo, la limpieza y la hora de publicación de cada
   aviso esperado.
+- **`AppScanWorkerEndToEndTest`** (`apps/`, revisión final R3 M2): el trabajo del antivirus de apps tal como corre en
+  la app, sin dobles: el planificador de la app encola `FULL` («Analizar ahora», `AppGraph.resumeAppScan`) en el
+  WorkManager real y `AppScanWorker` lo ejecuta con el grafo real (escáner, Room, motor, listas de la APK) y su
+  servicio en primer plano (`SystemForegroundService`, tipo `specialUse` en la API 34+). Con `MainActivity` abierta
+  (como cuando el usuario activa el módulo) enciende el módulo, borra las filas del análisis (así la pasada relee
+  todas las apps y dura lo bastante para verse; las imágenes parecen rooteadas, `ro.debuggable=1`, y las apps del
+  sistema reciben el análisis completo) y espera a que el trabajo termine. Comprueba: que acabó en `SUCCEEDED` (un
+  reintento o un trabajo cancelado fallan), que mientras estaba `RUNNING` hubo una notificación activa con id 3 en el
+  canal `app_scan` y marcada como de servicio en primer plano (`FLAG_FOREGROUND_SERVICE`), que hubo una conciliación
+  posterior al comienzo, la primera pasada consta como hecha y se escribieron filas, y que el proceso de la app
+  (`pidof`) es el mismo del comienzo. Lo mismo con el filtro DNS «Activo» (como en `FilterEndToEndTest`:
+  `appops … ACTIVATE_VPN allow` y `graph.filter.start()`), y además que el filtro no salió de «Activo» en ningún
+  momento de la pasada. Y con el filtro «Activo», tras dejar terminar lo que el módulo encoló al encenderse (y la
+  primera vuelta del periódico): desinstalar el objetivo de `AppScanEndToEndTest` (su fila desaparece) e
+  instalarlo otra vez (`pm install` de la APK que la CI copia a `/data/local/tmp`, `-e e2eTargetApk`) → su fila
+  aparece en menos de 60 s, sin que haya corrido el periódico (mismo id y misma próxima ejecución) ni ningún
+  trabajo único (`FULL`, `RECONCILE`): la trae el receptor de paquetes que registra el servicio VPN. Al terminar
+  vuelve a dejar el módulo como estaba (apagado: sin trabajos), para el filtro, reinstala el objetivo si falta y
+  cancela los avisos que el análisis real haya publicado (los registra en logcat). La CI la lanza sola, después de
+  `AppScanEndToEndTest`, y la ejecución principal excluye las dos; el script exige las tres líneas
+  «AppScanWorkerEndToEndTest passed <prueba>». Un cierre del proceso en esta prueba es un hallazgo del producto.
+  No cubre «Pausar» y «Reanudar» ni un móvil real (ver la lista siguiente).
 
 **Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
 VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →
@@ -858,6 +880,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   sigue desde donde iba, sin volver a cero.
 - **«Analizar ahora» con una pasada en marcha** → no aparece una segunda notificación de progreso.
 - **Fin de una pasada `FULL`** → la notificación de progreso desaparece.
+- **Filtro encendido, API 34+** (revisión final R3 M2): primera pasada `FULL` hasta el final, y otra con «Pausar» y
+  «Reanudar» → la app no se cierra y el filtro sigue «Activo»; instalar una app con el filtro encendido → su fila
+  aparece sin esperar al periódico. La CI cubre la pasada hasta el final y la instalación en los emuladores
+  (`AppScanWorkerEndToEndTest`), no «Pausar» y «Reanudar» ni un móvil real.
 - **Notificación de un trabajo parado** (tarea 11, re-revisión 2): pausar o desactivar el módulo con la pasada en
   marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
 - **Permiso de notificaciones** (API 33+, con el permiso sin conceder): activar el antivirus desde la tarjeta de

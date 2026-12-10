@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
+import android.os.Process
+import android.service.notification.StatusBarNotification
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import io.github.egt17baa.egtkorin.AppGraph
+import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.filter.E2e
+import io.github.egt17baa.egtkorin.filter.FilterState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The app scan's worker on the emulator (final review R3 M2): the app's own scheduler enqueues the `FULL` run
+ * («Analizar ahora», `AppGraph.resumeAppScan`) through the real WorkManager, and [AppScanWorker] runs it with the
+ * real graph: the scanner, Room, the engine, the lists bundled in the APK and its foreground service
+ * (`SystemForegroundService`, type `specialUse` on API 34+). Each test waits for the work to end and asserts that it
+ * succeeded, that its foreground notification (id [AppScanWorker.NOTIFICATION_ID], channel [AppScanWorker.CHANNEL],
+ * a foreground service's) was posted while it ran, and that the app's process is the one it started in. Then the same
+ * with the DNS filter Active (the means of `FilterEndToEndTest`), and, while it is Active, the fabricated target of
+ * `AppScanEndToEndTest` installed again: its row appears from the package receiver the VPN service registered,
+ * without the periodic run.
+ *
+ * `MainActivity` stays open, as when the user turns the module on: the work may start its foreground service on every
+ * API level. The module is turned on for each test and set back afterwards; the rows of the app scan are deleted
+ * before each `FULL` run, so the run reads every app again and lasts long enough to be seen. CI pushes the target's
+ * APK and passes its path (`-e e2eTargetApk`); without it every test fails. Each test logs one `EgtKorinE2E` line when
+ * it passes, and CI requires all of them (docs/android.md, «Pruebas en el emulador»).
+ */
+@RunWith(AndroidJUnit4::class)
+class AppScanWorkerEndToEndTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val graph: AppGraph = (context.applicationContext as EgtKorinApplication).graph
+    private val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
+    private val work = WorkManager.getInstance(context)
+    private val pid = Process.myPid()
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private var moduleBefore: Boolean? = null
+    private var filterStarted = false
+    private lateinit var targetApk: String
+
+    @Before
+    fun setUp() {
+        targetApk = targetApkArgument()
+        requireNotificationsAllowed()
+        assertEquals("the app's process at the start", listOf(pid.toString()), pidsOfApp())
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        moduleBefore =
+            runBlocking {
+                graph.settings.settings
+                    .first()
+                    .appScanEnabled
+            }
+        runBlocking { graph.settings.update { it.copy(appScanEnabled = true) } }
+        // The app's observer (started by MainActivity) follows the setting: the periodic work is always enqueued.
+        E2e.waitUntil("the module's periodic work", STEP_TIMEOUT_MS, diagnose = ::diagnostics) {
+            infos(AppScanScheduler.PERIODIC_WORK).any { !it.state.isFinished }
+        }
+    }
+
+    @After
+    fun tearDown() {
+        try {
+            if (filterStarted) {
+                graph.filter.stop()
+                waitForFilter("filter off") { it == FilterState.Off }
+            }
+            moduleBefore?.let { before ->
+                runBlocking { graph.settings.update { it.copy(appScanEnabled = before) } }
+                if (!before) {
+                    val what = "no app scan work left after the module went off"
+                    E2e.waitUntil(what, STEP_TIMEOUT_MS, diagnose = ::diagnostics) {
+                        ALL_WORK.all { name -> infos(name).all { it.state.isFinished } }
+                    }
+                }
+            }
+            if (!targetInstalled()) install()
+        } finally {
+            cancelScanAlerts()
+            scenario?.close()
+        }
+    }
+
+    @Test
+    fun full_scan_runs_as_foreground_work_to_the_end() {
+        val run = runFull()
+        assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
+        passed("full_scan_runs_as_foreground_work_to_the_end", "$run, pid $pid")
+    }
+
+    @Test
+    fun full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end() {
+        startFilter()
+        val left = mutableSetOf<String>()
+        val run = runFull { state -> if (state !is FilterState.Active) left += state.toString() }
+        assertTrue("the filter left Active during the FULL run: $left", left.isEmpty())
+        assertFilterActive()
+        assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
+        passed("full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end", "$run, filter Active, pid $pid")
+    }
+
+    @Test
+    fun install_while_the_filter_is_active_is_scanned_at_once() {
+        startFilter()
+        if (!targetInstalled()) install()
+        // Whatever the module scheduled when it went on (its FULL or RECONCILE, the periodic run's first pass) ends
+        // first: any of them would scan the target by itself.
+        awaitQuiet()
+        val periodic = periodicInfo()
+        val oneTime = oneTimeWork()
+
+        val removed = E2e.shell("pm uninstall $TARGET").trim()
+        assertEquals("pm uninstall $TARGET", "Success", removed)
+        E2e.waitUntil("the target's row deleted after its removal", ROW_TIMEOUT_MS, diagnose = ::diagnostics) {
+            row(TARGET) == null
+        }
+        val installAt = System.currentTimeMillis()
+        install()
+        var row = row(TARGET)
+        E2e.waitUntil("the target's row after its install", ROW_TIMEOUT_MS, diagnose = ::diagnostics) {
+            row = row(TARGET)
+            row.let { it != null && it.scannedAtMs >= installAt }
+        }
+        val waitedMs = checkNotNull(row).scannedAtMs - installAt
+
+        val periodicAfter = periodicInfo()
+        assertEquals("the periodic work ran meanwhile", periodic.id, periodicAfter.id)
+        val ranMeanwhile = "the periodic work ran meanwhile"
+        assertEquals(ranMeanwhile, periodic.nextScheduleTimeMillis, periodicAfter.nextScheduleTimeMillis)
+        assertEquals("the periodic work ran meanwhile", WorkInfo.State.ENQUEUED, periodicAfter.state)
+        assertEquals("a one-time app scan work ran meanwhile", oneTime, oneTimeWork())
+        assertFilterActive()
+        assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
+        passed(
+            "install_while_the_filter_is_active_is_scanned_at_once",
+            "row ${waitedMs}ms after the install, no periodic or one-time run, filter Active, pid $pid",
+        )
+    }
+
+    // ---- the FULL run ----
+
+    /**
+     * Deletes every row of the app scan, starts `FULL` as «Analizar ahora» does and waits for it to end, watching for
+     * its foreground notification; [during] sees the filter's state at each look. Returns what the run's passed line
+     * says.
+     */
+    private fun runFull(during: (FilterState) -> Unit = {}): String {
+        // A RECONCILE the module scheduled (first scan done) would fill the rows again while the FULL run waits.
+        E2e.waitUntil("no RECONCILE work pending", FULL_TIMEOUT_MS, diagnose = ::diagnostics) {
+            infos(AppScanScheduler.RECONCILE_WORK).all { it.state.isFinished }
+        }
+        runBlocking {
+            val dao = graph.db.appScans()
+            dao
+                .all()
+                .map { it.packageName }
+                .chunked(DELETE_CHUNK)
+                .forEach { dao.delete(it) }
+        }
+        // This run's work is the one whose id is new (one the module enqueued is replaced, and ends CANCELLED).
+        val earlier = infos(AppScanScheduler.FULL_WORK).map { it.id }.toSet()
+        val startAt = System.currentTimeMillis()
+        assertTrue("«Analizar ahora» did not start the FULL run", runBlocking { graph.resumeAppScan() })
+        var last = emptyList<WorkInfo>()
+        var foreground: StatusBarNotification? = null
+        var seenRunning = false
+        E2e.waitUntil("the FULL work to end", FULL_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
+            "FULL work: ${describe(last)}\n${diagnostics()}"
+        }) {
+            last = infos(AppScanScheduler.FULL_WORK).filter { it.id !in earlier }
+            if (last.any { it.state == WorkInfo.State.RUNNING }) {
+                seenRunning = true
+                if (foreground == null) foreground = foregroundNotification()
+            }
+            during(graph.filterStatus.state.value)
+            ended(last)
+        }
+        val tookMs = System.currentTimeMillis() - startAt
+        val mine = last.filter { it.state != WorkInfo.State.CANCELLED }
+        assertEquals("one FULL work of this run that was not replaced: ${describe(last)}", 1, mine.size)
+        val end = mine.single().state
+        assertEquals("the FULL work's end: ${describe(last)}\n${diagnostics()}", WorkInfo.State.SUCCEEDED, end)
+        assertTrue("the FULL work was never seen RUNNING: ${describe(last)}", seenRunning)
+        val shown =
+            foreground
+                ?: throw AssertionError(
+                    "no notification id ${AppScanWorker.NOTIFICATION_ID} while the FULL work ran " +
+                        "(foreground refused?)\n" +
+                        diagnostics(),
+                )
+        assertEquals(AppScanWorker.CHANNEL, shown.notification.channelId)
+        assertTrue(
+            "not a foreground service's notification: flags 0x${Integer.toHexString(shown.notification.flags)}",
+            shown.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0,
+        )
+        // The pass ran: a reconcile ended after the start, the first scan is done and this run wrote rows.
+        val cursor = runBlocking { graph.scanCursor.cursor.first() }
+        assertTrue("no reconcile since the start: $cursor", (cursor.lastFullReconcileMs ?: 0) >= startAt)
+        assertNotNull("the first scan is not done: $cursor", cursor.initialScanDoneMs)
+        val rows = runBlocking { graph.db.appScans().all() }.count { it.scannedAtMs >= startAt }
+        assertTrue("no row written by the FULL run", rows > 0)
+        return "FULL SUCCEEDED in ${tookMs}ms, foreground notification ${AppScanWorker.NOTIFICATION_ID} on " +
+            "${AppScanWorker.CHANNEL}, $rows rows"
+    }
+
+    /** Ended: nothing waits or runs; a retry (ENQUEUED again after a run) also ends the wait, and fails after it. */
+    private fun ended(infos: List<WorkInfo>): Boolean =
+        // A work the module enqueued may show up here only as CANCELLED (replaced): this run's own must be there too.
+        infos.any { it.state != WorkInfo.State.CANCELLED } &&
+            infos.none {
+                it.state == WorkInfo.State.RUNNING ||
+                    it.state == WorkInfo.State.BLOCKED ||
+                    (it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 0)
+            }
+
+    private fun foregroundNotification(): StatusBarNotification? =
+        notifications.activeNotifications.firstOrNull { it.id == AppScanWorker.NOTIFICATION_ID && it.tag == null }
+
+    // ---- the work ----
+
+    private fun infos(name: String): List<WorkInfo> = runBlocking { work.getWorkInfosForUniqueWorkFlow(name).first() }
+
+    /** The ids and states of the one-time works (`FULL`, `RECONCILE`). */
+    private fun oneTimeWork(): Map<String, List<Pair<String, WorkInfo.State>>> =
+        listOf(AppScanScheduler.FULL_WORK, AppScanScheduler.RECONCILE_WORK).associateWith { name ->
+            infos(name).map { it.id.toString() to it.state }
+        }
+
+    /** The periodic work, waiting for its next run (exactly one). */
+    private fun periodicInfo(): WorkInfo {
+        val live = infos(AppScanScheduler.PERIODIC_WORK).filter { !it.state.isFinished }
+        assertEquals("one periodic work: ${describe(live)}", 1, live.size)
+        return live.single()
+    }
+
+    /**
+     * The one-time works ended and the periodic one ENQUEUED with its next run at least [PERIODIC_MARGIN_MS] away (its
+     * first run, at once after the enqueue, is over).
+     */
+    private fun awaitQuiet() {
+        val what = "the module's work to settle"
+        E2e.waitUntil(what, FULL_TIMEOUT_MS, pollMs = QUIET_POLL_MS, diagnose = ::diagnostics) {
+            val oneTimeEnded =
+                listOf(AppScanScheduler.FULL_WORK, AppScanScheduler.RECONCILE_WORK).all { name ->
+                    infos(name).all { it.state.isFinished }
+                }
+            val periodic = infos(AppScanScheduler.PERIODIC_WORK).filter { !it.state.isFinished }
+            oneTimeEnded &&
+                periodic.size == 1 &&
+                periodic.single().state == WorkInfo.State.ENQUEUED &&
+                periodic.single().nextScheduleTimeMillis > System.currentTimeMillis() + PERIODIC_MARGIN_MS
+        }
+    }
+
+    private fun describe(infos: List<WorkInfo>): String =
+        infos.joinToString(prefix = "[", postfix = "]") {
+            "${it.id} ${it.state} attempts=${it.runAttemptCount} next=${it.nextScheduleTimeMillis} tags=${it.tags}"
+        }
+
+    // ---- the filter ----
+
+    private fun startFilter() {
+        E2e.shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+        assertNull("VPN consent still needed after appops", VpnService.prepare(context))
+        filterStarted = true
+        graph.filter.start()
+        waitForFilter("filter active", FILTER_TIMEOUT_MS) { it is FilterState.Active }
+    }
+
+    private fun assertFilterActive() {
+        val state = graph.filterStatus.state.value
+        assertTrue("the filter left Active: $state", state is FilterState.Active)
+    }
+
+    private fun waitForFilter(
+        what: String,
+        timeoutMs: Long = STEP_TIMEOUT_MS,
+        condition: (FilterState) -> Boolean,
+    ) = E2e.waitUntil(what, timeoutMs, diagnose = ::diagnostics) { condition(graph.filterStatus.state.value) }
+
+    // ---- the target, the rows and the process ----
+
+    private fun targetInstalled(): Boolean =
+        try {
+            context.packageManager.getApplicationInfo(TARGET, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+
+    private fun install() {
+        val out = E2e.shell("pm install -r $targetApk").trim()
+        assertTrue("pm install $targetApk: $out", out.endsWith("Success"))
+    }
+
+    private fun row(name: String) = runBlocking { graph.db.appScans().get(name) }
+
+    /** The pids of the app's process as the shell sees them. */
+    private fun pidsOfApp(): List<String> =
+        E2e
+            .shell("pidof ${context.packageName}")
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+
+    /** Cancels what the real scan alerted on this image (app_alerts), so later runs start without it; logged. */
+    private fun cancelScanAlerts() {
+        val alerts = notifications.activeNotifications.filter { it.notification.channelId == AppAlerts.CHANNEL }
+        if (alerts.isNotEmpty()) E2e.log("$TEST alerts of the real scan: ${alerts.map { it.tag ?: "summary" }}")
+        alerts.forEach { notifications.cancel(it.tag, it.id) }
+    }
+
+    /** Android 13+: CI grants POST_NOTIFICATIONS with `pm grant` (the foreground notification is checked). */
+    private fun requireNotificationsAllowed() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            assertEquals(
+                "POST_NOTIFICATIONS not granted: `adb shell pm grant ${context.packageName} $POST_NOTIFICATIONS`",
+                PackageManager.PERMISSION_GRANTED,
+                context.checkSelfPermission(POST_NOTIFICATIONS),
+            )
+        }
+        assertTrue("notifications are turned off for the app", notifications.areNotificationsEnabled())
+    }
+
+    /** The module's works, the filter, the active notifications and the app's own log lines. */
+    private fun diagnostics(): String {
+        val works = ALL_WORK.joinToString("\n") { "$it: ${describe(infos(it))}" }
+        val active =
+            notifications.activeNotifications.joinToString { "${it.tag}/${it.id}/${it.notification.channelId}" }
+        val log =
+            E2e
+                .shell("logcat -d -s EgtKorin:W AndroidRuntime:E")
+                .lineSequence()
+                .toList()
+                .takeLast(DIAGNOSTIC_LINES)
+                .joinToString("\n")
+        return "$works\nfilter=${graph.filterStatus.state.value}\nactive notifications: $active\nlogcat:\n$log"
+    }
+
+    private companion object {
+        const val TARGET = "io.github.egt17baa.egtkorin.e2etarget"
+
+        /** Instrumentation argument: where CI pushed the target's APK (`adb push`, readable by the shell user). */
+        const val TARGET_APK_ARGUMENT = "e2eTargetApk"
+        const val TEST = "AppScanWorkerEndToEndTest"
+        const val PASSED = "$TEST passed"
+        const val POST_NOTIFICATIONS = Manifest.permission.POST_NOTIFICATIONS
+        const val STEP_TIMEOUT_MS = 60_000L
+        const val FILTER_TIMEOUT_MS = 60_000L
+        const val ROW_TIMEOUT_MS = 60_000L
+
+        /** A first pass with the full analysis of every app (the images look rooted: `ro.debuggable=1`). */
+        const val FULL_TIMEOUT_MS = 15 * 60_000L
+        const val POLL_MS = 50L
+        const val QUIET_POLL_MS = 500L
+        const val PERIODIC_MARGIN_MS = 5 * 60_000L
+        const val DELETE_CHUNK = 500
+        const val DIAGNOSTIC_LINES = 40
+        val ALL_WORK =
+            listOf(AppScanScheduler.PERIODIC_WORK, AppScanScheduler.FULL_WORK, AppScanScheduler.RECONCILE_WORK)
+
+        fun targetApkArgument(): String {
+            val value = InstrumentationRegistry.getArguments().getString(TARGET_APK_ARGUMENT).orEmpty()
+            if (!value.startsWith("/") || !value.endsWith(".apk") || ' ' in value) {
+                fail("run with `-e $TARGET_APK_ARGUMENT <device path of the e2e target APK>`, got '$value'")
+            }
+            return value
+        }
+
+        fun passed(
+            test: String,
+            detail: String,
+        ) {
+            E2e.log("$PASSED $test: $detail (API ${Build.VERSION.SDK_INT})")
+        }
+    }
+}
