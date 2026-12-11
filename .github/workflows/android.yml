@@ -628,65 +628,80 @@ jobs:
             adb shell dumpsys connectivity | grep -iE 'vpn|dns' | head -n 60 || true
             echo "--- e2e DNS stub log"
             tail -n 50 "$RUNNER_TEMP/e2e-stub.log" || true
+            # Director decisions 6 §4.1: the kernel log (low-memory kills on API 26), read-only diagnostics here.
+            echo "--- kernel log (su 0 dmesg, last 300 lines)"
+            adb shell su 0 dmesg 2>&1 | tail -n 300 || echo "(su 0 dmesg not available on this image)"
           }
-          # Task 6d review 2 I1: how a stress run ended is read from the logs it added. log_snapshot keeps the main,
-          # system, crash and events buffers in a file ($1); new_log_lines prints the lines of the later snapshot ($2)
-          # not in the earlier one ($1) (API 26 cannot clear main, and a buffer may rotate: counts would not do).
-          pkgre="${pkg//./\\.}"
+          # Director decisions 6 §4 (Task 6d): how each emulator test step ended is also read from the logs it added.
+          # Before a step: the log buffers are set to 16 MiB and read back (review 2 m-f: a buffer that rotates within
+          # a step loses lines), and the main, system, crash and events buffers are kept in a file (in the stress,
+          # with the kernel log). After it, scripts/e2e_faults.py reads the lines the step added: a crash, fatal
+          # signal, tombstone or ANR of the app or of :analyzer is red even if the tests passed, unless a test
+          # declared exactly that fault (E2e.declareFault). In the stress, a death is «killed» only with low-memory
+          # kill evidence naming the main process (logcat, or the kernel log through su 0 dmesg); a death with no
+          # evidence, or on an image without su 0 dmesg, is red. The classifier's own tests: scripts/test_e2e_faults.py.
+          stress="${FOREGROUND_STRESS:-false}"
+          kernel_ok=0
+          if [ "$stress" = "true" ]; then
+            if [ -n "$(adb shell su 0 dmesg 2>/dev/null | head -n 1 || true)" ]; then
+              kernel_ok=1
+              echo "kernel log readable with su 0 dmesg on API $sdk"
+            else
+              echo "::warning::su 0 dmesg is not available on API $sdk: every death in this stress is red"
+            fi
+          fi
           log_snapshot() {
             adb logcat -d -b main -b system -b crash -b events > "$1" 2>/dev/null || true
           }
-          new_log_lines() {
-            grep -vxFf "$1" "$2" || true
+          # Sets every buffer to 16 MiB and reads the sizes back; false when one did not take.
+          set_log_buffers() {
+            local b sizes
+            for b in main system crash events; do
+              adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true
+            done
+            sizes="$(for b in main system crash events; do adb logcat -b "$b" -g 2>&1 || true; done)"
+            python3 scripts/e2e_faults.py buffers --want-bytes 16777216 --names main,system,crash,events <<<"$sizes"
           }
-          # The pids of the app's processes (the app and :analyzer) that the snapshot ($1) saw start, as `a|b|c`.
-          app_pids() {
-            local pids
-            pids="$({ grep -oE "Start proc [0-9]+:$pkgre(:[A-Za-z0-9_.]+)?/" "$1" || true; } \
-              | sed -E 's/^Start proc ([0-9]+):.*/\1/' | sort -u | paste -sd'|' -)"
-            printf '%s\n' "${pids:-no-pid}"
+          # Before a step: the buffers (buffers_ok), then the snapshot $1 (and $1.kernel in the stress).
+          buffers_ok=1
+          prepare_step() {
+            buffers_ok=1
+            set_log_buffers || buffers_ok=0
+            if [ "$buffers_ok" -eq 0 ]; then
+              if [ "$stress" = "true" ]; then
+                echo "::error::log buffers below 16 MiB on API $sdk (sizes above): this stress run is red"
+              else
+                echo "::warning::log buffers below 16 MiB on API $sdk (sizes above): fault lines may be lost"
+              fi
+            fi
+            log_snapshot "$1"
+            if [ "$kernel_ok" -eq 1 ]; then
+              adb shell su 0 dmesg > "$1.kernel" 2>/dev/null || true
+            fi
           }
-          # A fault of the app's or the engine's own, in the new lines ($1) with the app's pids ($2): a crash-buffer
-          # line, a «Fatal signal», an ANR or a tombstone, of the app or of :analyzer. Never a system kill.
-          fault_lines() {
-            grep -E ">>> $pkgre(:[A-Za-z0-9_.]+)? <<<|Process: $pkgre(:[A-Za-z0-9_.]+)?, PID|ANR in $pkgre|Fatal signal .*(\($pkgre(:[A-Za-z0-9_.]+)?\)|pid ($2) )|(tombstoned|DEBUG|crash_dump(32|64)?) *: .*pid:? ($2)\b" \
-              <<<"$1" || true
-          }
-          # Positive evidence that the system killed one of the app's processes for memory, in the new lines ($1)
-          # with the app's pids ($2): an lmkd or low-memory-killer line naming the app or one of its pids, or an
-          # ActivityManager or am_kill line naming one with a low-memory reason.
-          kill_lines() {
-            grep -E "(lowmemorykiller|lmkd) *: .*('$pkgre(:[A-Za-z0-9_.]+)?'|\(($2)\))|ActivityManager *: Killing ($2):$pkgre.*([Ll]ow ?[Mm]em|lmk)|am_kill *: \[[0-9]+,($2),$pkgre[^,]*,.*([Ll]ow ?[Mm]em|lmk)" \
-              <<<"$1" || true
-          }
-          # How a run ended, in $verdict: «red» on any fault line (passed or not); «killed» when the instrumentation
-          # reports a crash, there is no fault line and there is kill evidence; «red» when it did not pass otherwise;
-          # «green» else. $1 the snapshot before, $2 the run's output. Prints the lines it decided on.
+          # After a step: $verdict (green, red or killed) from the snapshot before ($1), the step's output ($2) and
+          # the mode ($3: push, or stress for the worker runs of the stress). The classifier prints what it read.
           verdict=green
-          classify_run() {
-            local after news pids faults kills
+          faults_verdict() {
+            local after rc=0 passed=0 died=0 kernel=()
             after="$(mktemp)"
             log_snapshot "$after"
-            news="$(new_log_lines "$1" "$after")"
-            pids="$(app_pids "$after")"
-            rm -f "$after"
-            faults="$(fault_lines "$news" "$pids")"
-            kills="$(kill_lines "$news" "$pids")"
-            if [ -n "$faults" ]; then
+            if [ "$3" = "stress" ] && [ "$kernel_ok" -eq 1 ]; then
+              adb shell su 0 dmesg > "$after.kernel" 2>/dev/null || true
+              kernel=(--kernel-before "$1.kernel" --kernel-after "$after.kernel")
+            fi
+            if run_passed "$2"; then passed=1; fi
+            if grep -qF 'Process crashed' <<<"$2"; then died=1; fi
+            python3 scripts/e2e_faults.py classify --package "$pkg" --mode "$3" --before "$1" --after "$after" \
+              --passed "$passed" --died "$died" "${kernel[@]}" || rc=$?
+            rm -f "$after" "$after.kernel"
+            case "$rc" in
+              0) verdict=green ;;
+              3) verdict=killed ;;
+              *) verdict=red ;;
+            esac
+            if [ "$3" = "stress" ] && [ "$buffers_ok" -eq 0 ]; then
               verdict=red
-              echo "--- fault lines of the app or :analyzer (pids $pids)"
-              printf '%s\n' "$faults" | tail -n 200
-            elif ! run_passed "$2" && grep -qF 'Process crashed' <<<"$2" && [ -n "$kills" ]; then
-              verdict=killed
-              echo "--- system kill evidence (pids $pids)"
-              printf '%s\n' "$kills" | tail -n 200
-            elif ! run_passed "$2"; then
-              verdict=red
-              echo "--- no fault line and no kill evidence (pids $pids); low-memory and death lines:"
-              grep -E ' (lowmemorykiller|lmkd) *: |ActivityManager *: (Kill|Low|Process .* has died)' <<<"$news" \
-                | tail -n 200 || true
-            else
-              verdict=green
             fi
           }
           # True when an `am instrument` output ($1) is a pass.
@@ -706,12 +721,26 @@ jobs:
               exit 1
             fi
           }
+          # check_run, then the fault lines of the step (director decisions 6 §4.2): red even if its tests passed.
+          # $1 the step's name, $2 the snapshot before it, $3 its output.
+          check_step() {
+            check_run "$1" "$3"
+            faults_verdict "$2" "$3" push
+            if [ "$verdict" != "green" ] || { [ "$stress" = "true" ] && [ "$buffers_ok" -eq 0 ]; }; then
+              echo "::error::$1: a crash, fatal signal, tombstone or ANR of the app or :analyzer not declared by a test" \
+                "(or a declared one missing, or short log buffers in the stress); lines above"
+              dump_failure
+              exit 1
+            fi
+          }
+          step_before="$RUNNER_TEMP/step-before.log"
           # Plan 5a Task 16: the app scan end to end, alone and first, with the target's SHA-256 (CI computed it;
           # the test injects it into a hash list of its own). A test skipped by an assumption also reports OK:
           # require the line each test logs when it passed.
+          prepare_step "$step_before"
           out="$(timeout 600 adb shell am instrument -w -e e2eTargetSha256 "$target_sha" \
             -e class "$apps_test" "$runner" 2>&1 || true)"
-          check_run "app scan end to end (Plan 5a Task 16)" "$out"
+          check_step "app scan end to end (Plan 5a Task 16)" "$step_before" "$out"
           passed="$(adb logcat -d -s EgtKorinE2E:I || true)"
           for t in fabricated_apk_with_injected_hash_is_known_malware_and_alerts same_apk_without_hash_is_not_known \
             new_hash_list_rematch_turns_known_and_alerts uninstall_intent_resolves_to_system_dialog \
@@ -728,7 +757,6 @@ jobs:
           # shell user). Each FULL run reads every app again (rooted-looking images: full analysis of every app).
           target_on_device=/data/local/tmp/egtkorin-e2e-target.apk
           adb push "$RUNNER_TEMP/e2e-target/e2e-target.apk" "$target_on_device"
-          stress="${FOREGROUND_STRESS:-false}"
           # Task 6d round 3 (review m3): the stress counts are whole numbers, with at least one class run.
           if [ "$stress" = "true" ]; then
             if ! [[ "$FOREGROUND_STRESS_RUNS" =~ ^[0-9]+$ && "$FOREGROUND_REPLACE_RUNS" =~ ^[0-9]+$ ]] \
@@ -739,19 +767,19 @@ jobs:
             fi
           fi
           first_before="$RUNNER_TEMP/first-run-before.log"
-          log_snapshot "$first_before"
+          prepare_step "$first_before"
           out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" \
             -e class "$worker_test" "$runner" 2>&1 || true)"
           # Task 6d: the app's app-ops warning (InstalledApps reads another app's overlay op), counted in every run,
           # green or red, so the count can be compared between them.
           echo "EgtKorin warnings naming UPDATE_APP_OPS_STATS: $(adb logcat -d -s EgtKorin:W | grep -c UPDATE_APP_OPS_STATS || true)"
           # Task 6d round 3 (review m2): in the manual stress, a red run here is recorded and the stress loop still
-          # runs (the job fails at its end); on push and pull_request it fails the job at once, as before. In the
-          # stress, a fault line of the app or :analyzer makes it red even when it passed (review 2 I1).
+          # runs (the job fails at its end); on push and pull_request it fails the job at once, as before. A fault
+          # line of the app or :analyzer makes it red even when it passed (review 2 I1; director decisions 6 §4).
           first_red=0
           first_killed=0
           if [ "$stress" = "true" ]; then
-            classify_run "$first_before" "$out"
+            faults_verdict "$first_before" "$out" stress
           fi
           if [ "$stress" = "true" ] && [ "$verdict" != "green" ]; then
             printf '%s\n' "$out"
@@ -765,7 +793,7 @@ jobs:
             fi
             dump_failure
           else
-            check_run "app scan worker end to end (final review R3 M2)" "$out"
+            check_step "app scan worker end to end (final review R3 M2)" "$first_before" "$out"
             passed="$(adb logcat -d -s EgtKorinE2E:I || true)"
             for t in full_scan_runs_as_foreground_work_to_the_end \
               full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end \
@@ -782,10 +810,11 @@ jobs:
           # times. Each run is tagged (-e e2eRunTag); its foreground shapes are counted (2 per class run, one per FULL
           # test; 1 per replace run: review m7) and its memory lines kept. A red run does not stop the loop: its
           # output, timelines and the system's view are printed, and the job fails at the end. A run with a fault line
-          # of the app or :analyzer (crash, «Fatal signal», ANR, tombstone) is red even when it passed. A run whose
-          # process the system killed (a reported crash, no fault line, and lmkd or ActivityManager low-memory kill
-          # evidence naming the app; director decisions 6 §3.5, review 2 I1) is counted apart and does not fail the
-          # job. A crash without either is red.
+          # of the app or :analyzer (crash, «Fatal signal», ANR, tombstone) not declared by a test is red even when it
+          # passed. A run whose main process the system killed (a reported crash, no fault line, and low-memory kill
+          # evidence naming the main process, from logcat or su 0 dmesg; director decisions 6 §4.1) is counted apart:
+          # not red, but a dispatch with any killed run goes to the director before it closes. A death without that
+          # evidence, or on an image without su 0 dmesg, is red; so is a run whose log buffers stayed below 16 MiB.
           if [ "$stress" = "true" ]; then
             shapes="$RUNNER_TEMP/foreground-shapes.txt"
             memory="$RUNNER_TEMP/foreground-memory.txt"
@@ -798,14 +827,14 @@ jobs:
               shift 3
               adb logcat -c || true
               before="$RUNNER_TEMP/stress-before.log"
-              log_snapshot "$before"
+              prepare_step "$before"
               out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" -e e2eRunTag "$tag" \
                 "$@" "$runner" 2>&1 || true)"
               lines="$(adb logcat -d -s EgtKorinE2E:I | grep -F "[$tag]" || true)"
               { grep -F " shape [$tag] " <<<"$lines" || true; } | sed "s/.* shape \[[^]]*\] /$kind /" >> "$shapes"
               { grep -F " memory [$tag] " <<<"$lines" || true; } >> "$memory"
               count="$({ grep -F " shape [$tag] " <<<"$lines" || true; } | grep -c . || true)"
-              classify_run "$before" "$out"
+              faults_verdict "$before" "$out" stress
               if [ "$verdict" = "killed" ]; then
                 killed=$((killed + 1))
                 echo "::warning::foreground stress run $tag ($kind): the system killed the app's process (evidence above)"
@@ -840,6 +869,10 @@ jobs:
               "$killed runs killed by the system"
             total=$((1 + FOREGROUND_STRESS_RUNS + FOREGROUND_REPLACE_RUNS))
             echo "foreground stress on API $sdk: $red red, $killed killed, of $total runs (the first, unstressed, included)"
+            if [ "$killed" -ne 0 ]; then
+              echo "::warning::foreground stress: $killed runs killed by the system on API $sdk: to the director before" \
+                "the dispatch closes (director decisions 6 §4.1)"
+            fi
             if [ "$red" -ne 0 ]; then
               echo "::error::foreground stress: $red red of $total runs on API $sdk"
               exit 1
@@ -847,9 +880,10 @@ jobs:
           fi
           adb logcat -c || true
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
+          prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
             -e notClass "$apps_test,$worker_test" "$runner" 2>&1 || true)"
-          check_run "instrumented tests" "$out"
+          check_step "instrumented tests" "$step_before" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
           # prueba builds do not declare. Revoking kills the app's process, so it happens here, between two
           # runs; the test itself fails if the permission is still granted.
@@ -858,10 +892,11 @@ jobs:
               || echo "::warning::pm revoke of ACCESS_LOCAL_NETWORK failed (the test reports the permission state)"
             adb shell dumpsys package "$pkg" | grep -A1 ACCESS_LOCAL_NETWORK | head -n 6 || true
             adb logcat -c || true
+            prepare_step "$step_before"
             out="$(timeout 300 adb shell am instrument -w -e e2eLocalNetworkRevoked true \
               -e class "$pkg.filter.FilterEndToEndTest#operator_dns_works_without_local_network_permission" \
               "$runner" 2>&1 || true)"
-            check_run "operator DNS without ACCESS_LOCAL_NETWORK (final review I5)" "$out"
+            check_step "operator DNS without ACCESS_LOCAL_NETWORK (final review I5)" "$step_before" "$out"
             # A test skipped by an assumption also reports OK: require the line it logs when it passed.
             if ! adb logcat -d -s EgtKorinE2E:I | grep -q 'operator mode without ACCESS_LOCAL_NETWORK'; then
               echo "::error::the operator DNS test (final review I5) was skipped instead of run"

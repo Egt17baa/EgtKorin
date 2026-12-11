@@ -220,6 +220,7 @@ class AppScanWorkerEndToEndTest {
             "foreground fault after $REPLACES replacements: $faults\n${timelineText(timeline, startAt)}",
             faults.isEmpty(),
         )
+        assertMemoryRead(memory)
         assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
         passed(test, "$REPLACES replaced, last SUCCEEDED, foreground timeline $shape, ${memory.summary()}, pid $pid")
     }
@@ -325,6 +326,7 @@ class AppScanWorkerEndToEndTest {
             violations.isEmpty(),
         )
         assertEquals("the id-3 notification's channel", setOf(AppScanWorker.CHANNEL), channels)
+        assertMemoryRead(memory)
         // The pass ran: a reconcile ended after the start, the first scan is done and this run wrote rows.
         val cursor = runBlocking { graph.scanCursor.cursor.first() }
         assertTrue("no reconcile since the start: $cursor", (cursor.lastFullReconcileMs ?: 0) >= startAt)
@@ -427,7 +429,13 @@ class AppScanWorkerEndToEndTest {
     ) {
         E2e.log("$TEST memory [${runTag()}] $test: ${memory.line()} (API ${Build.VERSION.SDK_INT})")
         memory.unreadExcerpt?.let { E2e.log("$TEST memory-unread [${runTag()}] $test: $it") }
-        // Review 2 m-c: a `ps -A` the sampler cannot read fails the run, never reads as «the analyzer did not run».
+    }
+
+    /**
+     * Review 2 m-c: a `ps -A` the sampler cannot read fails the run, never reads as «the analyzer did not run». Called
+     * after the foreground asserts (review 2 m-i), so that it cannot hide the foreground verdict.
+     */
+    private fun assertMemoryRead(memory: MemorySampler) {
         assertEquals("`ps -A` not read by the memory sampler: ${memory.unreadExcerpt}", 0, memory.psUnknown)
     }
 

@@ -71,6 +71,23 @@ object E2e {
         Log.i(TAG, message)
     }
 
+    /**
+     * Director decisions 6 §4.2: a test that makes one of the app's processes crash or die on purpose declares it
+     * before it does, here. CI (scripts/e2e_faults.py) reads every crash, fatal signal, tombstone or ANR of the app
+     * (`main`) or of its `analyzer` process in the step's logs, and accepts exactly the declared ones: per process,
+     * the number of process instances that faulted must equal the sum of [count]. An undeclared fault is red, and so
+     * is a declared one that does not happen.
+     */
+    fun declareFault(
+        process: String,
+        count: Int,
+        what: String,
+    ) {
+        require(process.matches(Regex("[a-z][a-z0-9_]*"))) { "process: main, analyzer or another suffix" }
+        require(count > 0) { "count > 0" }
+        log("e2e-declared-fault process=$process count=$count what=$what")
+    }
+
     /** `ip` of the stub resolver, from `am instrument -e e2eStubResolver <ip>`; fails without it. */
     fun stubResolver(): String {
         val ip = InstrumentationRegistry.getArguments().getString(STUB_ARGUMENT)
