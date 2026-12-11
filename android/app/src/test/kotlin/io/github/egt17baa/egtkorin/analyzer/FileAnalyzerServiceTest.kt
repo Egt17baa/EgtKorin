@@ -220,24 +220,15 @@ class FileAnalyzerServiceTest {
     }
 
     @Test
-    fun `isolated_uid_check_accepts_secondary_users - N16`() {
-        assertTrue(isIsolatedUid(1_099_005)) // user 10, isolated app id 99005
-        assertTrue(isIsolatedUid(99_000))
-        assertTrue(isIsolatedUid(99_999))
-        assertTrue(isIsolatedUid(1_099_999))
-        assertFalse(isIsolatedUid(10_123)) // an app's own uid
-        assertFalse(isIsolatedUid(1_010_123))
-        assertFalse(isIsolatedUid(98_999))
-        assertFalse(isIsolatedUid(100_000))
-    }
-
-    @Test
-    @Config(sdk = [26])
-    fun `isolated_uid_check_on_26 - the uid decides before API 28`() {
-        ShadowProcess.setUid(1_099_005)
-        assertTrue(isAnalyzerProcess())
-        ShadowProcess.setUid(1_010_123)
-        assertFalse(isAnalyzerProcess())
+    fun `isolated_process_check_accepts_secondary_users - N16, through Process isIsolated`() {
+        for (uid in listOf(1_099_005, 99_000, 99_999, 1_099_999)) { // 1_099_005: user 10, isolated app id 99005
+            ShadowProcess.setUid(uid)
+            assertTrue("$uid", isAnalyzerProcess())
+        }
+        for (uid in listOf(10_123, 1_010_123, 1_000, 100_000)) { // 10_123: an app's own uid; 1_000: system
+            ShadowProcess.setUid(uid)
+            assertFalse("$uid", isAnalyzerProcess())
+        }
     }
 
     @Test

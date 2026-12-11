@@ -118,6 +118,12 @@ android {
         unitTests.isIncludeAndroidResources = true // Robolectric needs the merged resources and manifest
     }
 
+    // Android 14 (API 34) is the lowest supported version (minSdk): a version check that is always true or always
+    // false there is an error, so no branch for an older version can come back.
+    lint {
+        error += "ObsoleteSdkInt"
+    }
+
     // F-Droid rejects the signed dependency-metadata blob AGP adds by default.
     dependenciesInfo {
         includeInApk = false
@@ -243,12 +249,11 @@ val buildHostKorinJni =
 
 // Robolectric would download its android-all jars with its own resolver, outside Gradle's sha256
 // verification. Resolve them through Gradle instead (covered by verification-metadata.xml) and run offline.
-// Keep this list in step with the SDK levels used in @Config(sdk = ...) in the tests (26 and 35).
-// One configuration per SDK level: both artifacts share group and name, so one configuration would keep only
-// the newer version.
+// Keep this list in step with the SDK levels used in @Config(sdk = ...) in the tests (35).
+// One configuration per SDK level: the artifacts of every level share group and name, so one configuration would
+// keep only the newest version.
 val robolectricSdks =
     mapOf(
-        "Sdk26" to "org.robolectric:android-all-instrumented:8.0.0_r4-robolectric-r1-i7",
         "Sdk35" to "org.robolectric:android-all-instrumented:15-robolectric-14663667-2-i7",
     )
 val robolectricRuntimes =

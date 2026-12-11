@@ -6,7 +6,6 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.flow.StateFlow
 import java.net.InetAddress
@@ -233,11 +232,11 @@ class PrivateDnsMonitor(
     }
 
     private fun read(lp: LinkProperties): DefaultNetwork =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            DefaultNetwork.of(lp.dnsServers, lp.isPrivateDnsActive, lp.privateDnsServerName)
-        } else {
-            DefaultNetwork.of(lp.dnsServers, privateDnsActive = false, privateDnsServerName = null)
-        }
+        DefaultNetwork.of(
+            dnsServers = lp.dnsServers,
+            privateDnsActive = lp.isPrivateDnsActive,
+            privateDnsServerName = lp.privateDnsServerName,
+        )
 
     // A bug or a platform quirk here must never take the VPN service down with it.
     @Suppress("TooGenericExceptionCaught")

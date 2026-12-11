@@ -9,8 +9,8 @@ private const val BUFFER_BYTES = 8 * 1024
 
 /**
  * Reads [input] to its end, at most [maxBytes] bytes. Throws [IOException] as soon as one byte more
- * than [maxBytes] has been read (never buffers more than that). Written with plain `read(buf, off, len)`
- * on purpose: `InputStream.readNBytes(int)` only exists from API 33 and minSdk is 26.
+ * than [maxBytes] has been read (never buffers more than that), with plain `read(buf, off, len)` calls that
+ * ask for at most one byte beyond the limit.
  */
 internal fun readBounded(
     input: InputStream,

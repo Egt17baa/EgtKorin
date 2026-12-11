@@ -458,13 +458,13 @@ private const val NOTIFICATIONS_HINT =
         "lo que encuentre mientras tanto se verá solo aquí."
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26])
-class HomeScreenLegacyApiTest {
+@Config(sdk = [35])
+class HomeScreenEnglishTest {
     @get:Rule
     val rule = createComposeRule()
 
     @Test
-    fun `renders on API 26 without blur and shows Partial protection in English`() {
+    fun `shows Partial protection in English`() {
         val state =
             HomeState(
                 EngineStatus.Ready("0.1.0"),

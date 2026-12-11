@@ -551,14 +551,12 @@ class AnalyzerClientTest {
         }
 
     @Test
-    @Config(sdk = [26])
-    fun `api_26_real_check_refuses_a_writable_descriptor - before binding, not counted (M2)`() =
+    fun `refused_writable_descriptor_is_not_counted - no streak, then the analyzer binds (M2)`() =
         runBlocking {
-            val f = File.createTempFile("analyzer", ".apk").also { files += it }
-            val writable = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE)
-            synchronized(opened) { opened += writable }
+            val writable = pfd()
             val binder = FakeBinder { FakeService(answer = { byteArrayOf(1) }) }
-            val client = AnalyzerClient(binder) // The production check: /proc/self/fdinfo below API 30.
+            // The production check (fcntl) runs on the emulator: ReadOnlyDescriptorDeviceTest.
+            val client = AnalyzerClient(binder, isReadOnly = { it !== writable })
 
             repeat(AnalyzerClient.UNAVAILABLE_STREAK + 1) {
                 assertSame(AnalyzerOutcome.Unavailable, client.analyzeAppFiles(listOf(writable), 1_000, 0))

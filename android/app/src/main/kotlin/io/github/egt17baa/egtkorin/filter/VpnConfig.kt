@@ -24,7 +24,7 @@ interface TunBuilder {
 
     fun addDisallowedApplication(packageName: String)
 
-    /** Ignored before Android 10 (API 29), where a VPN is never treated as metered by default. */
+    /** Whether the VPN network counts as metered (`VpnService.Builder.setMetered`). */
     fun setMetered(metered: Boolean)
 }
 

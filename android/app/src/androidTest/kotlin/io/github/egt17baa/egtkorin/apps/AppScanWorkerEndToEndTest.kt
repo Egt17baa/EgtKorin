@@ -577,15 +577,13 @@ class AppScanWorkerEndToEndTest {
         alerts.forEach { notifications.cancel(it.tag, it.id) }
     }
 
-    /** Android 13+: CI grants POST_NOTIFICATIONS with `pm grant` (the foreground notification is checked). */
+    /** CI grants POST_NOTIFICATIONS with `pm grant` (the foreground notification is checked). */
     private fun requireNotificationsAllowed() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            assertEquals(
-                "POST_NOTIFICATIONS not granted: `adb shell pm grant ${context.packageName} $POST_NOTIFICATIONS`",
-                PackageManager.PERMISSION_GRANTED,
-                context.checkSelfPermission(POST_NOTIFICATIONS),
-            )
-        }
+        assertEquals(
+            "POST_NOTIFICATIONS not granted: `adb shell pm grant ${context.packageName} $POST_NOTIFICATIONS`",
+            PackageManager.PERMISSION_GRANTED,
+            context.checkSelfPermission(POST_NOTIFICATIONS),
+        )
         assertTrue("notifications are turned off for the app", notifications.areNotificationsEnabled())
     }
 

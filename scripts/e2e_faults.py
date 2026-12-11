@@ -72,7 +72,7 @@ class Patterns:
 
 
 def new_lines(before, after):
-    """The lines of `after` that are not in `before`, in order (a buffer may rotate, and API 26 cannot clear main)."""
+    """The lines of `after` that are not in `before`, in order (a buffer may rotate, and a clear may fail)."""
     seen = set(before)
     return [line for line in after if line not in seen]
 

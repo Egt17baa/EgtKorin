@@ -72,9 +72,7 @@ class CalibrationCases {
     fun default_fixture_origin_is_what_the_rule_gives_play() {
         // The fixture's default origin is not assumed: it is what the installer-name rule gives a system Play.
         val play = InstallSource(PLAY, PLAY, null, installerIsSystem = true)
-        for (sdk in listOf(API_26, API_35)) {
-            assertEquals("$sdk", facts().origin, KnownStores.originOf(play, sdk))
-        }
+        assertEquals(facts().origin, KnownStores.originOf(play))
         assertEquals(PLAY, facts().installerPackage)
     }
 
@@ -87,16 +85,25 @@ class CalibrationCases {
 
     @Test
     fun keyboard_from_fdroid_is_low() {
-        // The origin as the installer-name rule gives it (CRY-016): F-Droid is an ordinary app; on API 30+ the
-        // system recorded its pinned signer, on API 29 nothing, so there it is "outside a known store".
+        // The origin as the installer-name rule gives it (CRY-016): F-Droid is an ordinary app whose pinned signer
+        // the system recorded; a client without a pin (Droid-ify) is "outside a known store". Both are LOW.
         val fdroid = "org.fdroid.fdroid"
         val signer = InstallerSigner(KnownStores.SIGNERS.getValue(fdroid), multipleSigners = false)
-        val source = InstallSource(fdroid, fdroid, signer, installerIsSystem = false)
-        for (sdk in listOf(API_29, API_35)) {
-            val keyboard =
-                facts(granted = setOf(RECORD_AUDIO), origin = KnownStores.originOf(source, sdk), installer = fdroid)
+        val droidify = "com.looker.droidify"
+        val sources =
+            listOf(
+                InstallSource(fdroid, fdroid, signer, installerIsSystem = false),
+                InstallSource(droidify, droidify, InstallerSigner(setOf("aa".repeat(32)), false), false),
+            )
+        assertEquals(
+            listOf(InstallOrigin.KNOWN_STORE, InstallOrigin.UNKNOWN),
+            sources.map { KnownStores.originOf(it) },
+        )
+        for (source in sources) {
+            val origin = KnownStores.originOf(source)
+            val keyboard = facts(granted = setOf(RECORD_AUDIO), origin = origin, installer = source.installer)
 
-            assertEquals("$sdk", RiskLevel.LOW, level(keyboard))
+            assertEquals("${source.installer}", RiskLevel.LOW, level(keyboard))
         }
     }
 
@@ -279,8 +286,5 @@ class CalibrationCases {
 
     private companion object {
         const val PLAY = "com.android.vending"
-        const val API_26 = 26
-        const val API_29 = 29
-        const val API_35 = 35
     }
 }

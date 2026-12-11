@@ -36,8 +36,7 @@ class FakeTun : Closeable {
     private val reader = Thread(::readLoop, "fake-tun-reader")
 
     init {
-        // SOCK_NONBLOCK in the type is O_NONBLOCK on Linux; OsConstants.SOCK_NONBLOCK only exists from API 29.
-        Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_SEQPACKET or OsConstants.O_NONBLOCK, 0, ours, theirs)
+        Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_SEQPACKET or OsConstants.SOCK_NONBLOCK, 0, ours, theirs)
         reader.isDaemon = true
         reader.start()
     }

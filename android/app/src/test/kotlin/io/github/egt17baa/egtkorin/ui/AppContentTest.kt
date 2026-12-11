@@ -96,7 +96,7 @@ class AppContentTest {
             )
         rule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                AppContent(models, ProtectionSwitch(34, gate, {}, {}), {}, requests, launch = {})
+                AppContent(models, ProtectionSwitch(gate, {}, {}), {}, requests, launch = {})
             }
         }
         rule.waitForIdle()

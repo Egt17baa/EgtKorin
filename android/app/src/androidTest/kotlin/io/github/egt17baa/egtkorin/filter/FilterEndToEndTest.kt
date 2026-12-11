@@ -78,9 +78,7 @@ class FilterEndToEndTest {
         assertFalse("$ALLOWED was sinkholed:\n$out", SINKHOLE.containsMatchIn(out))
         val answered = ANSWERED.find(out)
         // Without network on the emulator the engine answers SERVFAIL after its upstream timeout.
-        // Before Android 12 only stdout is read: a name ping cannot resolve prints nothing there.
-        val silent = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && out.isEmpty()
-        val failedCleanly = UNRESOLVED.containsMatchIn(out) || silent
+        val failedCleanly = UNRESOLVED.containsMatchIn(out)
         assertTrue("$ALLOWED neither resolved nor failed cleanly:\n$out", answered != null || failedCleanly)
         E2e.log("allowed $ALLOWED: ${answered?.groupValues?.get(1) ?: "SERVFAIL/no answer"}")
         val state = graph.filterStatus.state.value
@@ -135,12 +133,11 @@ class FilterEndToEndTest {
     }
 
     /**
-     * Task 9 Minor 4: how often `getConnectionOwnerUid` names the app behind a blocked query (Android 10+).
+     * Task 9 Minor 4: how often `getConnectionOwnerUid` names the app behind a blocked query.
      * Measured and logged, not required: the event must be stored either way.
      */
     @Test
     fun blocked_queries_are_stored_and_attribution_is_measured() {
-        assumeTrue("app attribution needs Android 10", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         startFilter()
         // Distinct names; and events since the filter's start, not since the queries: Android caches answers
         // per network, for every app on it, so a name another app (e.g. Google Play services, which asks for
@@ -164,10 +161,9 @@ class FilterEndToEndTest {
         E2e.log("attribution: $attributed of ${rows.size} block events (API ${Build.VERSION.SDK_INT}), owners=$owners")
     }
 
-    /** Android 9+: strict private DNS bypasses the filter; the service must say so (privateDnsBypass). */
+    /** Strict private DNS bypasses the filter; the service must say so (privateDnsBypass). */
     @Test
     fun strict_private_dns_is_reported_as_bypass() {
-        assumeTrue("private DNS needs Android 9", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
         startFilter()
         val mode = E2e.shell("settings get global private_dns_mode").trim()
         val specifier = E2e.shell("settings get global private_dns_specifier").trim()

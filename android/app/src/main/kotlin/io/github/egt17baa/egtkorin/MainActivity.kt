@@ -5,7 +5,6 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -44,7 +43,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The only activity: the four screens, plus the permissions behind the protection switch ([PermissionGate]): VPN
- * consent through `VpnService.prepare`, and POST_NOTIFICATIONS on Android 13+ when protection is turned on. It also
+ * consent through `VpnService.prepare`, and POST_NOTIFICATIONS when protection is turned on. It also
  * receives the app alerts' requests ([AppIntents.requestOf], Task 12) and hands them to [AlertRequestHandler]; it
  * does not navigate (`AppContent` collects `AppGraph.appDetailRequests`, Task 13).
  */
@@ -129,7 +128,6 @@ class MainActivity :
         graph.startListsMaintenance()
         protection =
             ProtectionSwitch(
-                Build.VERSION.SDK_INT,
                 this,
                 start = { home.start() },
                 stop = { home.stop() },
@@ -185,13 +183,10 @@ class MainActivity :
     }
 
     override fun notificationsGranted(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     override fun requestNotifications() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     /** The app scanner's state for the screens (decisions C3); nothing here is read on the main thread. */

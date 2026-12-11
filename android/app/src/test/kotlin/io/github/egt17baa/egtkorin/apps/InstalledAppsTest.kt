@@ -15,7 +15,6 @@ import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
-import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import org.junit.Assert.assertEquals
@@ -64,7 +63,7 @@ class InstalledAppsTest {
             PackageInfo().apply {
                 packageName = name
                 versionName = "1.2"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode = 7L
+                longVersionCode = 7L
                 lastUpdateTime = 1_000L
                 applicationInfo =
                     ApplicationInfo().apply {
@@ -463,32 +462,6 @@ class InstalledAppsTest {
         } catch (e: SecurityException) {
             assertEquals("no access", e.message)
         }
-    }
-
-    @Test
-    @Config(sdk = [26])
-    @Suppress("DEPRECATION") // the pre-28/pre-30 sources are the point of this test
-    fun api_26_uses_legacy_installer_signatures_and_version_code() {
-        install("com.example.legacy", permissions = mapOf("android.permission.SEND_SMS" to true)) {
-            versionCode = 9
-            signatures = arrayOf(Signature(byteArrayOf(4, 5, 6)), Signature(byteArrayOf(7)))
-        }
-        install(FDROID) // an ordinary app: before API 30 nothing records its signer
-        context.packageManager.setInstallerPackageName("com.example.legacy", FDROID)
-        addLauncher("com.example.legacy")
-        install(PLAY, flags = ApplicationInfo.FLAG_SYSTEM)
-        install("com.example.legacyplay")
-        context.packageManager.setInstallerPackageName("com.example.legacyplay", PLAY)
-
-        val facts = checkNotNull(apps().facts("com.example.legacy", noCaps))
-
-        assertEquals(9L, facts.summary.versionCode)
-        assertEquals(FDROID, facts.installerPackage)
-        assertEquals(InstallOrigin.UNKNOWN, facts.origin)
-        assertEquals(InstallOrigin.KNOWN_STORE, checkNotNull(apps().facts("com.example.legacyplay", noCaps)).origin)
-        assertEquals(joinedDigests(byteArrayOf(4, 5, 6), byteArrayOf(7)), facts.signingDigest)
-        assertEquals(setOf(SensitivePermission.SEND_SMS), facts.granted)
-        assertEquals(false, facts.hiddenFromLauncher)
     }
 
     @Test

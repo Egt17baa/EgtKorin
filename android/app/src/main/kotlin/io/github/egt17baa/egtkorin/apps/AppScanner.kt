@@ -873,7 +873,7 @@ class AppScanner(
     }
 
     /**
-     * Deletes in statements of at most 900 names (SQLite's 999 bound variables before 3.32, API 26–29). Each name's
+     * Deletes in statements of at most 900 names (below SQLite's oldest limit of 999 bound variables). Each name's
      * alert is retired first, then the rows are deleted (spec Plan 5b §5.2 point 5: a process that dies in between
      * leaves a row without an alert, never an alert without a row); a failing sink is logged and the queue goes on.
      * Like [write], each "retire and delete" runs to the end once started, even if the call is cancelled.

@@ -17,7 +17,7 @@ interface PermissionGate {
 
     fun notificationsGranted(): Boolean
 
-    /** Asks for POST_NOTIFICATIONS (API 33+); the answer arrives through [ProtectionSwitch.onNotificationsResult]. */
+    /** Asks for POST_NOTIFICATIONS; the answer arrives through [ProtectionSwitch.onNotificationsResult]. */
     fun requestNotifications()
 }
 
@@ -38,14 +38,13 @@ class SwitchMemory : ViewModel() {
 }
 
 /**
- * Turning protection on: VPN consent first (without it nothing can filter), then start, then, on Android 13+ and
- * only now (in context, never at launch), the notification permission ([askNotificationsIfNeeded], also used when the
+ * Turning protection on: VPN consent first (without it nothing can filter), then start, then, only now (in context,
+ * never at launch), the notification permission ([askNotificationsIfNeeded], also used when the
  * app scanner is switched on). A refused notification permission never
  * blocks the filter: the screen only shows a hint that danger alerts are hidden ([notificationsMissing]).
  * Whatever the gate throws is logged and contained.
  */
 class ProtectionSwitch(
-    private val sdkInt: Int,
     private val gate: PermissionGate,
     private val start: () -> Unit,
     private val stop: () -> Unit,
@@ -57,7 +56,7 @@ class ProtectionSwitch(
 
     val notice: StateFlow<SwitchNotice?> = mutableNotice.asStateFlow()
 
-    /** Android 13+ and notifications not allowed: danger alerts cannot be shown. */
+    /** Notifications not allowed: danger alerts cannot be shown. */
     val notificationsMissing: StateFlow<Boolean> = mutableMissing.asStateFlow()
 
     fun toggle(on: Boolean) {
@@ -91,7 +90,7 @@ class ProtectionSwitch(
     }
 
     /**
-     * Asks for POST_NOTIFICATIONS on Android 13+ if it is missing and was not refused in this process. Called after
+     * Asks for POST_NOTIFICATIONS if it is missing and was not refused in this process. Called after
      * protection starts and after the app scanner is switched on (the setting already written), never at launch. A
      * refusal never blocks either; a gate that throws is logged.
      */
@@ -109,8 +108,10 @@ class ProtectionSwitch(
         mutableNotice.value = SwitchNotice.VPN_DENIED
     }
 
-    private fun needsNotificationPermission(): Boolean =
-        sdkInt >= NOTIFICATIONS_PERMISSION_SDK && !contained("notification check", true) { gate.notificationsGranted() }
+    private fun needsNotificationPermission(): Boolean {
+        val granted = contained("notification check", true) { gate.notificationsGranted() }
+        return !granted
+    }
 
     @Suppress("TooGenericExceptionCaught") // The gate talks to the framework; nothing it throws may crash the app.
     private inline fun <T> contained(
@@ -124,8 +125,4 @@ class ProtectionSwitch(
             log("$what failed", e)
             fallback
         }
-
-    private companion object {
-        const val NOTIFICATIONS_PERMISSION_SDK = 33 // Build.VERSION_CODES.TIRAMISU
-    }
 }

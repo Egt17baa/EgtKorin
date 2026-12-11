@@ -227,12 +227,8 @@ object E2e {
         return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().toString(Charsets.UTF_8) }
     }
 
-    /**
-     * Like [shell], with stderr after stdout on Android 12+ (`executeShellCommandRwe`); before that only
-     * stdout is available (`ping` then prints nothing for a name it cannot resolve).
-     */
+    /** Like [shell], with stderr after stdout (`executeShellCommandRwe`). */
     fun shellWithErrors(command: String): String {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return shell(command)
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val (out, input, err) = automation.executeShellCommandRwe(command)
         input.close()

@@ -96,7 +96,7 @@ class AnalyzerClient(
         fd: ParcelFileDescriptor,
         budgetMs: Long,
     ): AnalyzerOutcome {
-        // Off the caller's thread: before API 30 the read-only check reads /proc.
+        // Off the caller's thread: the read-only check is a system call on the descriptor.
         val valid = withContext(Dispatchers.IO) { argumentsValid(listOf(fd), budgetMs, 0, isReadOnly) }
         if (!valid) return AnalyzerOutcome.Unavailable
         return call({ budgetMs }) { service, ms -> service.analyzeFile(fd, ms) }

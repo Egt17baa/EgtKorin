@@ -11,7 +11,6 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import io.github.egt17baa.egtkorin.safeLog
@@ -75,7 +74,7 @@ class AndroidInstalledApps internal constructor(
     private val self: String = app.packageName
 
     override fun summaries(): List<AppSummary> =
-        pm.installedPackagesCompat().mapNotNull { info ->
+        pm.allInstalledPackages().mapNotNull { info ->
             val appInfo = info.applicationInfo
             if (info.packageName == self || appInfo == null) null else summaryOf(info, appInfo)
         }
@@ -112,7 +111,7 @@ class AndroidInstalledApps internal constructor(
     ): AppFacts? {
         val info =
             try {
-                pm.packageInfoCompat(packageName, FACT_FLAGS or SigningDigest.FLAG)
+                pm.packageInfoOf(packageName, FACT_FLAGS or SigningDigest.FLAG)
             } catch (_: PackageManager.NameNotFoundException) {
                 return null
             }
@@ -167,7 +166,7 @@ class AndroidInstalledApps internal constructor(
                 when {
                     summary.system -> InstallOrigin.KNOWN_STORE
                     source == null -> InstallOrigin.UNREADABLE
-                    else -> KnownStores.originOf(source, Build.VERSION.SDK_INT)
+                    else -> KnownStores.originOf(source)
                 },
             installerPackage = source?.installer,
             hiddenFromLauncher =
@@ -202,22 +201,14 @@ class AndroidInstalledApps internal constructor(
 private fun summaryOf(
     info: PackageInfo,
     appInfo: ApplicationInfo,
-): AppSummary {
-    val versionCode =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.longVersionCode
-        } else {
-            @Suppress("DEPRECATION") // versionCode: the only one before API 28
-            info.versionCode.toLong()
-        }
-    return AppSummary(
+): AppSummary =
+    AppSummary(
         packageName = info.packageName,
-        versionCode = versionCode,
+        versionCode = info.longVersionCode,
         lastUpdateTime = info.lastUpdateTime,
         apkPaths = listOfNotNull(appInfo.sourceDir) + appInfo.splitSourceDirs.orEmpty().filterNotNull(),
         system = appInfo.flags and SYSTEM_FLAGS != 0,
     )
-}
 
 private const val SYSTEM_FLAGS = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
 
@@ -238,32 +229,26 @@ private inline fun <T> read(
     }
 
 /**
- * Who installed [packageName], as [KnownStores.originOf] needs it. On API 30+ one `getInstallSourceInfo`, whose
- * initiator and its signer the system records itself; before, only the name the installer gave. A failure of that
- * read propagates (the caller makes it UNREADABLE); the installer's own flags are a separate contained read.
+ * Who installed [packageName], as [KnownStores.originOf] needs it: one `getInstallSourceInfo`, whose initiator and its
+ * signer the system records itself. A failure of that read propagates (the caller makes it UNREADABLE); the
+ * installer's own flags are a separate contained read.
  */
-private fun PackageManager.installSourceOf(packageName: String): InstallSource =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val info = getInstallSourceInfo(packageName)
-        val installer = info.installingPackageName
-        // Read here, inside the API 30 check, so that Lint sees the guard of the API 28 SigningInfo calls. One
-        // signer: its whole rotation history; several: the signers (never pinned).
-        val signing = info.initiatingPackageSigningInfo
-        val signer =
-            if (signing == null) {
-                null
-            } else {
-                val multiple = signing.hasMultipleSigners()
-                val certificates = if (multiple) signing.apkContentsSigners else signing.signingCertificateHistory
-                val digests = certificates.orEmpty().map { SigningDigest.sha256Hex(it.toByteArray()) }
-                InstallerSigner(digests.toSet(), multiple)
-            }
-        InstallSource(installer, info.initiatingPackageName, signer, installerIsSystem = isSystemApp(installer))
-    } else {
-        @Suppress("DEPRECATION") // getInstallerPackageName: the only source before API 30
-        val installer = getInstallerPackageName(packageName)
-        InstallSource(installer, initiator = null, initiatorSigner = null, installerIsSystem = isSystemApp(installer))
-    }
+private fun PackageManager.installSourceOf(packageName: String): InstallSource {
+    val info = getInstallSourceInfo(packageName)
+    val installer = info.installingPackageName
+    // One signer: its whole rotation history; several: the signers (never pinned).
+    val signing = info.initiatingPackageSigningInfo
+    val signer =
+        if (signing == null) {
+            null
+        } else {
+            val multiple = signing.hasMultipleSigners()
+            val certificates = if (multiple) signing.apkContentsSigners else signing.signingCertificateHistory
+            val digests = certificates.orEmpty().map { SigningDigest.sha256Hex(it.toByteArray()) }
+            InstallerSigner(digests.toSet(), multiple)
+        }
+    return InstallSource(installer, info.initiatingPackageName, signer, installerIsSystem = isSystemApp(installer))
+}
 
 /** No installer, or one that is not installed: not a system app. Null only when the read failed. */
 private fun PackageManager.isSystemApp(packageName: String?): Boolean? =
@@ -272,12 +257,7 @@ private fun PackageManager.isSystemApp(packageName: String?): Boolean? =
     } else {
         read("installer flags") {
             try {
-                val info =
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
-                    } else {
-                        getApplicationInfo(packageName, 0)
-                    }
+                val info = getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
                 info.flags and SYSTEM_FLAGS != 0
             } catch (_: PackageManager.NameNotFoundException) {
                 false
@@ -287,32 +267,18 @@ private fun PackageManager.isSystemApp(packageName: String?): Boolean? =
 
 private fun PackageManager.hasLauncherActivity(packageName: String): Boolean {
     val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName)
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0L)).isNotEmpty()
-    } else {
-        @Suppress("DEPRECATION") // The int-flags overload: the only one before API 33
-        queryIntentActivities(launcher, 0).isNotEmpty()
-    }
+    return queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0L)).isNotEmpty()
 }
 
-private fun PackageManager.packageInfoCompat(
+private fun PackageManager.packageInfoOf(
     packageName: String,
     flags: Int,
-): PackageInfo =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
-    } else {
-        @Suppress("DEPRECATION") // The int-flags overload: the only one before API 33
-        getPackageInfo(packageName, flags)
-    }
+): PackageInfo = getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
 
-private fun PackageManager.installedPackagesCompat(): List<PackageInfo> =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
-    } else {
-        @Suppress("DEPRECATION") // The int-flags overload: the only one before API 33
-        getInstalledPackages(0)
-    }
+private fun PackageManager.allInstalledPackages(): List<PackageInfo> {
+    val noFlags = PackageManager.PackageInfoFlags.of(0L)
+    return getInstalledPackages(noFlags)
+}
 
 private fun appOpsOverlayMode(context: Context): (Int, String) -> Int =
     { uid, packageName ->

@@ -14,9 +14,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.UnknownHostException
 
-/** Finds the app (UID) that sent a DNS query: `ConnectivityManager.getConnectionOwnerUid` on Android 10+. */
+/** Finds the app (UID) that sent a DNS query: `ConnectivityManager.getConnectionOwnerUid`. */
 fun interface UidLookup {
-    /** The owner's UID, or null if unknown. Only called on API 29+. */
+    /** The owner's UID, or null if unknown. */
     fun ownerUid(
         src: InetSocketAddress,
         dst: InetSocketAddress,
@@ -24,12 +24,11 @@ fun interface UidLookup {
 }
 
 /**
- * Best-effort attribution of an event to an app: never on Android 8–9 ([sdkInt] < 29, «app desconocida»).
+ * Best-effort attribution of an event to an app («app desconocida» when the owner is unknown).
  * Labels are cached per UID (at most [MAX_LABELS], least recently used dropped first): a burst of events
  * from one app costs one package lookup, not one per event. The owner UID itself is looked up per query.
  */
 class Attribution(
-    private val sdkInt: Int,
     private val lookup: UidLookup,
     private val label: (Int) -> String?,
 ) {
@@ -43,7 +42,6 @@ class Attribution(
         src: String,
         dst: String,
     ): Pair<Int?, String?> {
-        if (sdkInt < API_29) return null to null
         val from = parseEndpoint(src)
         val to = parseEndpoint(dst)
         val uid = if (from != null && to != null) lookup.ownerUid(from, to) else null
@@ -61,7 +59,6 @@ class Attribution(
     }
 
     private companion object {
-        const val API_29 = 29
         const val MAX_LABELS = 64
         const val LOAD_FACTOR = 0.75f
     }

@@ -31,14 +31,13 @@ class ProtectionSwitchTest {
 
     private fun switch(
         gate: PermissionGate,
-        sdk: Int = 34,
         memory: SwitchMemory = SwitchMemory(),
-    ) = ProtectionSwitch(sdk, gate, start = { calls += "start" }, stop = { calls += "stop" }, memory = memory)
+    ) = ProtectionSwitch(gate, start = { calls += "start" }, stop = { calls += "stop" }, memory = memory)
 
     @Test
     fun `a refused notification permission is not asked again on the next start`() {
         val gate = FakeGate()
-        val s = switch(gate, sdk = 33)
+        val s = switch(gate)
         s.toggle(true)
         s.onNotificationsResult(granted = false)
         s.toggle(false)
@@ -53,13 +52,13 @@ class ProtectionSwitchTest {
     @Test
     fun `the notice and the refusal survive a new activity (rotation)`() {
         val memory = SwitchMemory()
-        val first = switch(FakeGate(vpnGranted = false), sdk = 33, memory = memory)
+        val first = switch(FakeGate(vpnGranted = false), memory = memory)
         first.toggle(true)
         first.onVpnResult(granted = false)
         first.onNotificationsResult(granted = false)
 
         val gate = FakeGate()
-        val second = switch(gate, sdk = 33, memory = memory)
+        val second = switch(gate, memory = memory)
 
         assertEquals(SwitchNotice.VPN_DENIED, second.notice.value)
         assertTrue(second.notificationsMissing.value)
@@ -105,9 +104,9 @@ class ProtectionSwitchTest {
     }
 
     @Test
-    fun `notification_permission_requested_on_api33_plus - after the start, never before 33`() {
+    fun `notification_permission_requested - after the start, only when missing`() {
         val modern = FakeGate()
-        val s = switch(modern, sdk = 33)
+        val s = switch(modern)
         s.toggle(true)
         assertEquals(listOf("start"), calls) // never blocks turning protection on
         assertEquals(listOf("notifications"), modern.requests)
@@ -115,26 +114,21 @@ class ProtectionSwitchTest {
         s.onNotificationsResult(granted = false)
         assertTrue(s.notificationsMissing.value)
 
-        val legacy = FakeGate()
-        switch(legacy, sdk = 32).toggle(true)
-        assertTrue(legacy.requests.isEmpty())
-
         val granted = FakeGate(notificationsGranted = true)
-        switch(granted, sdk = 34).toggle(true)
+        switch(granted).toggle(true)
         assertTrue(granted.requests.isEmpty())
     }
 
     @Test
     fun `refresh follows the permission granted later in the system settings`() {
         val gate = FakeGate()
-        val s = switch(gate, sdk = 34)
+        val s = switch(gate)
         s.refresh()
         assertTrue(s.notificationsMissing.value)
 
         gate.notificationsGranted = true
         s.refresh()
         assertFalse(s.notificationsMissing.value)
-        assertFalse(switch(FakeGate(), sdk = 30).also { it.refresh() }.notificationsMissing.value)
     }
 
     @Test
@@ -156,9 +150,9 @@ class ProtectionSwitchTest {
     }
 
     @Test
-    fun ask_notifications_only_on_api_33_when_missing_and_not_refused() {
+    fun ask_notifications_only_when_missing_and_not_refused() {
         val modern = FakeGate()
-        val s = switch(modern, sdk = 33)
+        val s = switch(modern)
         s.askNotificationsIfNeeded()
         assertEquals(listOf("notifications"), modern.requests)
         assertTrue("asking starts nothing", calls.isEmpty())
@@ -168,12 +162,8 @@ class ProtectionSwitchTest {
         s.toggle(true)
         assertEquals("never again after a refusal", listOf("notifications"), modern.requests)
 
-        val legacy = FakeGate()
-        switch(legacy, sdk = 32).askNotificationsIfNeeded()
-        assertTrue(legacy.requests.isEmpty())
-
         val granted = FakeGate(notificationsGranted = true)
-        switch(granted, sdk = 34).askNotificationsIfNeeded()
+        switch(granted).askNotificationsIfNeeded()
         assertTrue(granted.requests.isEmpty())
 
         val broken =
@@ -184,13 +174,13 @@ class ProtectionSwitchTest {
 
                 override fun requestNotifications() = error("no activity")
             }
-        switch(broken, sdk = 34).askNotificationsIfNeeded() // contained
+        switch(broken).askNotificationsIfNeeded() // contained
     }
 
     @Test
     fun refresh_never_asks() {
         val gate = FakeGate()
-        switch(gate, sdk = 34).refresh()
+        switch(gate).refresh()
         assertTrue("never asked at launch", gate.requests.isEmpty())
     }
 }

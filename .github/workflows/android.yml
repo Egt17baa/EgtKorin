@@ -586,10 +586,8 @@ jobs:
           apps_test="$pkg.apps.AppScanEndToEndTest"
           worker_test="$pkg.apps.AppScanWorkerEndToEndTest"
           sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
-          # Android 13+: the app alerts need POST_NOTIFICATIONS (the tests check it is granted).
-          if [[ "$sdk" =~ ^[0-9]+$ ]] && [ "$sdk" -ge 33 ]; then
-            adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
-          fi
+          # The app alerts need POST_NOTIFICATIONS (the tests check it is granted).
+          adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
           # What a failed run leaves to read: the app's own warnings, crashes, the VPN, the system's view of the
           # app's services and notifications (ActivityManager, NotificationService, WorkManager's WM-* tags; Task 6d),
           # the low-memory killer and the memory left (Task 6d round 3: a run killed for memory, not by a fault, must

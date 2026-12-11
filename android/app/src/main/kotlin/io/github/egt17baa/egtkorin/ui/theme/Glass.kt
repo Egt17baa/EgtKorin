@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,14 +20,11 @@ import dev.chrisbanes.haze.blur.hazeBlur
 /** The state Haze samples the backdrop through; set by [AuroraTheme]. */
 val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
-/** Blur is only drawn on Android 12 (API 31) and later, where `RenderEffect` exists. */
-val blurSupported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
 private val GLASS_EDGE = Color.White.copy(alpha = 0.14f)
 
 /**
- * Frosted glass: with Haze blur on API 31+, translucency only below. Must be used under
- * [AuroraTheme] (without it the blur is skipped and the veil alone is drawn).
+ * Frosted glass: Haze blur under a translucent veil. Must be used under [AuroraTheme] (without it the blur is skipped
+ * and the stronger veil alone is drawn).
  */
 @Composable
 fun Modifier.glass(
@@ -37,7 +33,7 @@ fun Modifier.glass(
     colors: AuroraColors = LocalAuroraColors.current,
 ): Modifier {
     val hazeState = LocalHazeState.current
-    val blurred = blurSupported && hazeState != null
+    val blurred = hazeState != null
     val base = clip(shape)
     val input = remember(hazeState) { hazeState?.let { HazeInput.Sources(it) } }
     val style = remember(level) { HazeBlurStyle { blurRadius(level.blurRadius) } }

@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The installer-name rule of director decisions 8, §1 (CRY-016): a pure function of the install source and the API. */
+/** The installer-name rule of director decisions 8, §1 (CRY-016): a pure function of the install source. */
 class KnownStoresTest {
     private val play = "com.android.vending"
     private val fdroid = "org.fdroid.fdroid"
@@ -30,18 +30,13 @@ class KnownStoresTest {
         installerIsSystem = false,
     )
 
-    private fun origin(
-        source: InstallSource,
-        sdk: Int,
-    ) = KnownStores.originOf(source, sdk)
+    private fun origin(source: InstallSource) = KnownStores.originOf(source)
 
     @Test
     fun known_store_installers_are_known_origin() {
         // Every name of the table, not a copy of it: a name added later is checked too.
         for (installer in KnownStores.INSTALLERS) {
-            for (sdk in listOf(API_26, API_29, API_30, API_35)) {
-                assertEquals("$installer $sdk", InstallOrigin.KNOWN_STORE, origin(systemStore(installer), sdk))
-            }
+            assertEquals(installer, InstallOrigin.KNOWN_STORE, origin(systemStore(installer)))
         }
     }
 
@@ -62,33 +57,26 @@ class KnownStoresTest {
         for (installer in unknown) {
             // Even a system app that installed it itself, and whatever it is signed with.
             val source = InstallSource(installer, installer, InstallerSigner(setOf(fdroidPin), false), true)
-            for (sdk in listOf(API_26, API_35)) {
-                assertEquals("$installer $sdk", InstallOrigin.UNKNOWN, origin(source, sdk))
-            }
+            assertEquals("$installer", InstallOrigin.UNKNOWN, origin(source))
         }
     }
 
     @Test
-    fun copied_installer_extra_on_api_30_is_unknown() {
+    fun copied_installer_extra_is_unknown() {
         // Way 1 of the audit: EXTRA_INSTALLER_PACKAGE_NAME through the system installer. The system records the
         // system installer as the initiator, and Play is a system app.
         val copied = InstallSource(play, packageInstaller, null, installerIsSystem = true)
 
-        assertEquals(InstallOrigin.UNKNOWN, origin(copied, API_30))
-        assertEquals(InstallOrigin.UNKNOWN, origin(copied, API_35))
+        assertEquals(InstallOrigin.UNKNOWN, origin(copied))
         // No initiator recorded at all is not the store either.
-        assertEquals(InstallOrigin.UNKNOWN, origin(copied.copy(initiator = null), API_30))
-        // The residual accepted in §1: API 26-29 records nothing of its own.
-        assertEquals(InstallOrigin.KNOWN_STORE, origin(copied, API_29))
+        assertEquals(InstallOrigin.UNKNOWN, origin(copied.copy(initiator = null)))
     }
 
     @Test
     fun non_system_package_with_a_store_name_is_unknown() {
         // Way 2: a dropper named like a store that is not on the phone installs the payload itself.
         for (name in listOf(play, "com.sec.android.app.samsungapps", "com.huawei.appmarket", "com.looker.droidify")) {
-            for (sdk in listOf(API_26, API_29, API_30, API_35)) {
-                assertEquals("$name $sdk", InstallOrigin.UNKNOWN, origin(userStore(name, otherSigner), sdk))
-            }
+            assertEquals(name, InstallOrigin.UNKNOWN, origin(userStore(name, otherSigner)))
         }
     }
 
@@ -97,50 +85,38 @@ class KnownStoresTest {
         // Way 3: `adb shell pm install -i com.android.vending`: the shell is the initiator.
         val adb = InstallSource(play, "com.android.shell", null, installerIsSystem = true)
 
-        assertEquals(InstallOrigin.UNKNOWN, origin(adb, API_30))
-        assertEquals(InstallOrigin.UNKNOWN, origin(adb, API_35))
+        assertEquals(InstallOrigin.UNKNOWN, origin(adb))
     }
 
     @Test
-    fun play_as_system_app_is_known_on_api_26_and_30_plus() {
-        for (sdk in listOf(API_26, API_29, API_30, API_35)) {
-            assertEquals("$sdk", InstallOrigin.KNOWN_STORE, origin(systemStore(play), sdk))
-        }
+    fun play_as_system_app_is_known() {
+        assertEquals(InstallOrigin.KNOWN_STORE, origin(systemStore(play)))
         // An updated system app counts the same: the read gives "system" for either flag.
-        assertEquals(InstallOrigin.KNOWN_STORE, origin(systemStore(play).copy(initiatorSigner = null), API_30))
+        assertEquals(InstallOrigin.KNOWN_STORE, origin(systemStore(play).copy(initiatorSigner = null)))
     }
 
     @Test
     fun maker_store_as_system_app_is_known() {
         for (name in listOf("com.sec.android.app.samsungapps", "com.huawei.appmarket", "com.xiaomi.mipicks")) {
-            assertEquals(name, InstallOrigin.KNOWN_STORE, origin(systemStore(name), API_26))
-            assertEquals(name, InstallOrigin.KNOWN_STORE, origin(systemStore(name), API_35))
+            assertEquals(name, InstallOrigin.KNOWN_STORE, origin(systemStore(name)))
         }
     }
 
     @Test
-    fun fdroid_not_system_on_api_29_is_unknown() {
-        // Before API 30 nothing records the installer's signer: the pin cannot count.
-        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(fdroid, fdroidPin), API_29))
-        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(fdroid, fdroidPin), API_26))
-    }
-
-    @Test
     fun pinned_store_with_its_signer_is_known() {
-        assertEquals(InstallOrigin.KNOWN_STORE, origin(userStore(fdroid, fdroidPin), API_30))
-        assertEquals(InstallOrigin.KNOWN_STORE, origin(userStore(fdroid, fdroidPin), API_35))
+        assertEquals(InstallOrigin.KNOWN_STORE, origin(userStore(fdroid, fdroidPin)))
     }
 
     @Test
     fun pinned_store_with_another_signer_is_unknown() {
-        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(fdroid, otherSigner), API_35))
-        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(fdroid), API_35)) // no signer recorded
+        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(fdroid, otherSigner)))
+        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(fdroid))) // no signer recorded
         // The pin belongs to its name: another store, or a store with no pin, signed with it, is not trusted.
-        assertEquals(InstallOrigin.UNKNOWN, origin(userStore("org.fdroid.basic", fdroidPin), API_35))
-        assertEquals(InstallOrigin.UNKNOWN, origin(userStore("com.looker.droidify", fdroidPin), API_35))
+        assertEquals(InstallOrigin.UNKNOWN, origin(userStore("org.fdroid.basic", fdroidPin)))
+        assertEquals(InstallOrigin.UNKNOWN, origin(userStore("com.looker.droidify", fdroidPin)))
         // Signed right, but the system says someone else asked for the install.
         val copied = userStore(fdroid, fdroidPin).copy(initiator = packageInstaller)
-        assertEquals(InstallOrigin.UNKNOWN, origin(copied, API_35))
+        assertEquals(InstallOrigin.UNKNOWN, origin(copied))
     }
 
     @Test
@@ -148,15 +124,15 @@ class KnownStoresTest {
         val several = userStore(fdroid, fdroidPin, otherSigner, multiple = true)
         val severalOnlyThePin = userStore(fdroid, fdroidPin, multiple = true)
 
-        assertEquals(InstallOrigin.UNKNOWN, origin(several, API_35))
-        assertEquals(InstallOrigin.UNKNOWN, origin(severalOnlyThePin, API_35))
+        assertEquals(InstallOrigin.UNKNOWN, origin(several))
+        assertEquals(InstallOrigin.UNKNOWN, origin(severalOnlyThePin))
     }
 
     @Test
     fun rotated_history_that_contains_the_pin_is_known() {
         // One signer with a rotation history: any certificate of the history may match.
-        assertEquals(InstallOrigin.KNOWN_STORE, origin(userStore(fdroid, fdroidPin, otherSigner), API_30))
-        assertEquals(InstallOrigin.KNOWN_STORE, origin(userStore(fdroid, otherSigner, fdroidPin), API_35))
+        assertEquals(InstallOrigin.KNOWN_STORE, origin(userStore(fdroid, fdroidPin, otherSigner)))
+        assertEquals(InstallOrigin.KNOWN_STORE, origin(userStore(fdroid, otherSigner, fdroidPin)))
     }
 
     @Test
@@ -164,15 +140,15 @@ class KnownStoresTest {
         // The store's own flags could not be read: neither "known" nor "unknown".
         val unread = InstallSource(play, play, null, installerIsSystem = null)
 
-        assertEquals(InstallOrigin.UNREADABLE, origin(unread, API_26))
-        assertEquals(InstallOrigin.UNREADABLE, origin(unread, API_35))
+        assertEquals(InstallOrigin.UNREADABLE, origin(unread))
         // Unread flags change nothing when the name or the initiator already says "unknown".
-        assertEquals(InstallOrigin.UNKNOWN, origin(unread.copy(installer = "com.android.chrome"), API_35))
-        assertEquals(InstallOrigin.UNKNOWN, origin(unread.copy(initiator = packageInstaller), API_35))
+        assertEquals(InstallOrigin.UNKNOWN, origin(unread.copy(installer = "com.android.chrome")))
+        assertEquals(InstallOrigin.UNKNOWN, origin(unread.copy(initiator = packageInstaller)))
         // A pinned signer that matches is enough on its own.
         val pinnedUnread = userStore(fdroid, fdroidPin).copy(installerIsSystem = null)
-        assertEquals(InstallOrigin.KNOWN_STORE, origin(pinnedUnread, API_35))
-        assertEquals(InstallOrigin.UNREADABLE, origin(pinnedUnread, API_29))
+        assertEquals(InstallOrigin.KNOWN_STORE, origin(pinnedUnread))
+        // Unread flags and another signer: the decision needs the flags, so it is unreadable, not unknown.
+        assertEquals(InstallOrigin.UNREADABLE, origin(userStore(fdroid, otherSigner).copy(installerIsSystem = null)))
     }
 
     @Test
@@ -213,12 +189,5 @@ class KnownStoresTest {
             ),
             KnownStores.INSTALLERS,
         )
-    }
-
-    private companion object {
-        const val API_26 = 26
-        const val API_29 = 29
-        const val API_30 = 30
-        const val API_35 = 35
     }
 }

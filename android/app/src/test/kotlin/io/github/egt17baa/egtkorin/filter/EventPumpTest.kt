@@ -19,14 +19,14 @@ class EventPumpTest {
     private var notifierThrows = false
     private var labelCalls = 0
 
-    private fun pump(sdkInt: Int = 35): EventPump {
+    private fun pump(owner: Int? = 10_123): EventPump {
         val lookup =
             UidLookup { src, dst ->
                 lookups += src to dst
-                10_123
+                owner
             }
         val attribution =
-            Attribution(sdkInt, lookup) { uid ->
+            Attribution(lookup) { uid ->
                 labelCalls++
                 "app$uid"
             }
@@ -55,21 +55,22 @@ class EventPumpTest {
         }
 
     @Test
-    fun `event_pump_attributes_uid_on_api29_only - UID and label on API 29, unknown on API 28`() =
+    fun `event_pump_attributes_uid - UID and label when the owner is known, unknown otherwise`() =
         runBlocking {
             native.events = eventsJson(eventJson("x.ads.example", "ads"))
-            pump(sdkInt = 29).pump(1, clock.now)
+            pump().pump(1, clock.now)
             native.events = eventsJson(eventJson("y.ads.example", "ads"))
-            pump(sdkInt = 28).pump(1, clock.now)
+            pump(owner = null).pump(1, clock.now)
 
-            val (on29, on28) = dao.inserted.map { it.single() }
-            assertEquals(10_123, on29.appUid)
-            assertEquals("app10123", on29.appLabel)
-            assertNull(on28.appUid)
-            assertNull(on28.appLabel)
-            assertEquals(1, lookups.size) // never asked below API 29
-            assertEquals(InetSocketAddress("10.111.222.2", 40000), lookups.single().first)
-            assertEquals(InetSocketAddress("10.111.222.1", 53), lookups.single().second)
+            val (known, unknown) = dao.inserted.map { it.single() }
+            assertEquals(10_123, known.appUid)
+            assertEquals("app10123", known.appLabel)
+            assertNull(unknown.appUid)
+            assertNull(unknown.appLabel)
+            assertEquals(1, labelCalls) // no label asked for an unknown owner
+            assertEquals(2, lookups.size)
+            assertEquals(InetSocketAddress("10.111.222.2", 40000), lookups.first().first)
+            assertEquals(InetSocketAddress("10.111.222.1", 53), lookups.first().second)
         }
 
     @Test
@@ -77,7 +78,7 @@ class EventPumpTest {
         runBlocking {
             var label = "Old name"
             val attribution =
-                Attribution(35, { _, _ -> 10_123 }) { _ ->
+                Attribution({ _, _ -> 10_123 }) { _ ->
                     labelCalls++
                     label
                 }

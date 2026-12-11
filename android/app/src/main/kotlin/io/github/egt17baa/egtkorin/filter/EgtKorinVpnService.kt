@@ -9,7 +9,6 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.VpnService
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.system.OsConstants
@@ -188,14 +187,10 @@ class EgtKorinVpnService :
         val cm = getSystemService(ConnectivityManager::class.java)
         val lookup =
             UidLookup { src, dst ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val uid = cm?.getConnectionOwnerUid(OsConstants.IPPROTO_UDP, src, dst)
-                    uid?.takeIf { it != Process.INVALID_UID }
-                } else {
-                    null
-                }
+                val uid = cm?.getConnectionOwnerUid(OsConstants.IPPROTO_UDP, src, dst)
+                uid?.takeIf { it != Process.INVALID_UID }
             }
-        val attribution = Attribution(Build.VERSION.SDK_INT, lookup) { uid -> appLabel(pm, uid) }
+        val attribution = Attribution(lookup) { uid -> appLabel(pm, uid) }
         // Without the database (it cannot fail in practice) the ticks that restart the filter still run.
         val pump =
             contained("event pump") {
@@ -256,11 +251,7 @@ class EgtKorinVpnService :
     private fun enterForeground() {
         val n = notifications.status(graph.filterStatus.state.value, bypass = false)
         contained("startForeground") {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(FilterNotifications.ID_STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            } else {
-                startForeground(FilterNotifications.ID_STATUS, n)
-            }
+            startForeground(FilterNotifications.ID_STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         }
     }
 
@@ -299,7 +290,7 @@ class EgtKorinVpnService :
 
     override fun vpnNetworkReady(): Boolean = vpnNetwork.ready
 
-    override fun isLockdown(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isLockdownEnabled
+    override fun isLockdown(): Boolean = isLockdownEnabled
 
     override fun scheduleResume(atMs: Long) {
         contained("resume alarm") {
@@ -375,13 +366,7 @@ class EgtKorinVpnService :
         ): String? {
             val pkg = pm.getPackagesForUid(uid)?.firstOrNull() ?: return null
             return try {
-                val info =
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        pm.getApplicationInfo(pkg, 0)
-                    }
+                val info = pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
                 pm.getApplicationLabel(info).toString()
             } catch (_: PackageManager.NameNotFoundException) {
                 pkg
@@ -425,6 +410,6 @@ private class AndroidTunBuilder(
     }
 
     override fun setMetered(metered: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(metered)
+        b.setMetered(metered)
     }
 }

@@ -7,7 +7,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.graphics.drawable.Icon
-import android.os.Build
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
@@ -252,15 +251,16 @@ class AppAlerts internal constructor(
     private fun Notification.Builder.body(text: String): Notification.Builder =
         setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
 
-    /** Both actions need the phone unlocked on Android 12+ (CRY-009). */
+    /** Both actions need the phone unlocked (CRY-009): the system asks for it before sending the intent. */
     private fun action(
         title: Int,
         intent: PendingIntent,
     ): Notification.Action {
         val icon = Icon.createWithResource(ctx, R.drawable.ic_notification)
-        val builder = Notification.Action.Builder(icon, ctx.getString(title), intent)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAuthenticationRequired(true)
-        return builder.build()
+        return Notification.Action
+            .Builder(icon, ctx.getString(title), intent)
+            .setAuthenticationRequired(true)
+            .build()
     }
 
     /** The summary's tap: the app, with no action (Task 13 may open the app list). */

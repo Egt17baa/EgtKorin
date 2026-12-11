@@ -505,15 +505,13 @@ class AppScanEndToEndTest {
         notifications.cancel(null, AppAlerts.SUMMARY_ID)
     }
 
-    /** Android 13+: CI grants POST_NOTIFICATIONS with `pm grant` (without it Android drops every alert). */
+    /** CI grants POST_NOTIFICATIONS with `pm grant` (without it Android drops every alert). */
     private fun requireNotificationsAllowed() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            assertEquals(
-                "POST_NOTIFICATIONS not granted: `adb shell pm grant ${context.packageName} $POST_NOTIFICATIONS`",
-                PackageManager.PERMISSION_GRANTED,
-                context.checkSelfPermission(POST_NOTIFICATIONS),
-            )
-        }
+        assertEquals(
+            "POST_NOTIFICATIONS not granted: `adb shell pm grant ${context.packageName} $POST_NOTIFICATIONS`",
+            PackageManager.PERMISSION_GRANTED,
+            context.checkSelfPermission(POST_NOTIFICATIONS),
+        )
         assertTrue("notifications are turned off for the app", notifications.areNotificationsEnabled())
     }
 
@@ -538,24 +536,16 @@ class AppScanEndToEndTest {
 
     /**
      * What the system's notification shade passes when it sends a tap: the sender lets the start through (Android
-     * 14+ asks the sender to say so). The activity is in the foreground anyway.
+     * asks the sender to say so). The activity is in the foreground anyway.
      */
-    private fun tapOptions(): Bundle? =
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA -> {
-                val always = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
-                ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(always).toBundle()
-            }
-
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
-                @Suppress("DEPRECATION") // replaced by ALLOW_ALWAYS in API 36, used above from there
-                val allowed = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(allowed).toBundle()
-            }
-
-            else -> {
-                null
-            }
+    private fun tapOptions(): Bundle =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            val always = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+            ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(always).toBundle()
+        } else {
+            @Suppress("DEPRECATION") // replaced by ALLOW_ALWAYS in API 36, used above from there
+            val allowed = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(allowed).toBundle()
         }
 
     /** Counts `onCreate` of [MainActivity]; every other callback is ignored. */

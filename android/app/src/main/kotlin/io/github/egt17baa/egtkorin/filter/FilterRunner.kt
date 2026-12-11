@@ -39,7 +39,7 @@ interface FilterHost {
     /** Closes a descriptor from [openTunFd] that never reached the native side. */
     fun closeFd(fd: Int)
 
-    /** "Block connections without VPN" is on (always false before Android 10). */
+    /** "Block connections without VPN" is on. */
     fun isLockdown(): Boolean
 
     fun scheduleResume(atMs: Long)

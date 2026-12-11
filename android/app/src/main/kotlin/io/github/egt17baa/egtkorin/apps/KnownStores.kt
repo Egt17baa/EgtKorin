@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.apps
 
-import android.os.Build
-
 /**
- * What Android recorded about who installed an app (CRY-016). [installer] is `installingPackageName` (API 30+) or
- * `getInstallerPackageName`; the app that asked for the install can set it. [initiator] and [initiatorSigner] are
- * recorded by the system from the caller's uid (API 30+ only; null before, or when none was recorded).
+ * What Android recorded about who installed an app (CRY-016). [installer] is `installingPackageName`; the app that
+ * asked for the install can set it. [initiator] and [initiatorSigner] are recorded by the system from the caller's uid
+ * (null when none was recorded).
  * [installerIsSystem] says whether the installer package is a system app (`FLAG_SYSTEM` or
  * `FLAG_UPDATED_SYSTEM_APP`): false when there is no installer or it is not installed, null when that read failed.
  */
@@ -60,22 +58,18 @@ object KnownStores {
         )
 
     /**
-     * `KNOWN_STORE` only when the name is a known store, on API 30+ the system recorded that same name as the
-     * initiator, and the installer is trusted as a package: a system app, or (API 30+) signed by its pinned
-     * certificate. A failed read that the decision needs gives `UNREADABLE`, never `KNOWN_STORE`. A system app is
-     * the device maker's and is decided before this (InstalledApps).
+     * `KNOWN_STORE` only when the name is a known store, the system recorded that same name as the initiator, and the
+     * installer is trusted as a package: a system app, or signed by its pinned certificate. A failed read that the
+     * decision needs gives `UNREADABLE`, never `KNOWN_STORE`. A system app is the device maker's and is decided before
+     * this (InstalledApps).
      */
-    fun originOf(
-        source: InstallSource,
-        sdk: Int,
-    ): InstallOrigin {
+    fun originOf(source: InstallSource): InstallOrigin {
         val name = source.installer
-        val recorded = sdk >= Build.VERSION_CODES.R
         return when {
             name == null || name !in INSTALLERS -> InstallOrigin.UNKNOWN
-            recorded && source.initiator != name -> InstallOrigin.UNKNOWN
+            source.initiator != name -> InstallOrigin.UNKNOWN
             source.installerIsSystem == true -> InstallOrigin.KNOWN_STORE
-            recorded && signedByPin(name, source.initiatorSigner) -> InstallOrigin.KNOWN_STORE
+            signedByPin(name, source.initiatorSigner) -> InstallOrigin.KNOWN_STORE
             source.installerIsSystem == null -> InstallOrigin.UNREADABLE
             else -> InstallOrigin.UNKNOWN
         }
