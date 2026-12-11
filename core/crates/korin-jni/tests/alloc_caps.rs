@@ -411,8 +411,8 @@ fn unreservable_dex_buffer_is_dex_too_large() {
 
 /// Task 17 A2 (Rust M3): a hash list whose parsed copy cannot be reserved
 /// (after its bytes were read, which is the first large request) is an
-/// error, not a process abort. No `HashSetError` variant is an I/O error,
-/// so it is reported as an invalid list, with the message of `TooLarge`.
+/// error, not a process abort: `HashSetError::OutOfMemory`, reported as an
+/// invalid list (before, with the message of `TooLarge`).
 #[test]
 fn unreservable_hash_list_is_an_error() {
     let _m = measuring();
@@ -435,6 +435,6 @@ fn unreservable_hash_list_is_an_error() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
         r.expect_err("no memory for the list"),
-        format!("invalid list {path:?}: set has more than u32::MAX hashes")
+        format!("invalid list {path:?}: not enough memory for the hash list")
     );
 }

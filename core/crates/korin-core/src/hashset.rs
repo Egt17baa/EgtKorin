@@ -44,11 +44,13 @@ pub enum HashSetError {
     ReservedNonZero,
     #[error("set contains the SHA-256 of the empty file")]
     EmptyFileHash,
-    /// The set cannot be serialised (`KHS1` stores the count as a u32), or
-    /// a parsed set cannot be held in the memory left (the message, pinned
-    /// by a test, names only the first cause).
+    /// The set cannot be serialised: `KHS1` stores the count as a u32.
     #[error("set has more than u32::MAX hashes")]
     TooLarge,
+    /// The memory for the parsed hashes could not be reserved (reported,
+    /// never a process abort).
+    #[error("not enough memory for the hash list")]
+    OutOfMemory,
 }
 
 /// SHA-256 of zero bytes. Never a valid malware hash: every empty file would
@@ -105,9 +107,22 @@ impl HashSet256 {
 
     /// Parses a `KHS1` blob: the reserved field must be zero, length must be
     /// exactly `12 + 32 * count`, hashes strictly ascending and the empty-file
-    /// hash absent. [`HashSetError::TooLarge`] if the hashes cannot be
+    /// hash absent. [`HashSetError::OutOfMemory`] if the hashes cannot be
     /// copied for lack of memory.
     pub fn from_bytes(b: &[u8]) -> Result<HashSet256, HashSetError> {
+        HashSet256::from_bytes_with_reserve(b, |v, n| v.try_reserve_exact(n))
+    }
+
+    /// [`HashSet256::from_bytes`] with the reservation of the hash copy as a
+    /// parameter: `reserve(vec, n)` must make room for `n` hashes.
+    ///
+    /// **For tests only** (a reservation that fails on demand); production
+    /// code uses [`HashSet256::from_bytes`].
+    #[doc(hidden)]
+    pub fn from_bytes_with_reserve(
+        b: &[u8],
+        reserve: impl FnOnce(&mut Vec<Sha256>, usize) -> Result<(), std::collections::TryReserveError>,
+    ) -> Result<HashSet256, HashSetError> {
         let header = b.get(..HEADER).ok_or(HashSetError::Truncated)?;
         if header.get(..4) != Some(MAGIC.as_slice()) {
             return Err(HashSetError::BadMagic);
@@ -131,9 +146,7 @@ impl HashSet256 {
         // Fallible: a list too large for the memory left is an error, never
         // a process abort.
         let mut hashes: Vec<Sha256> = Vec::new();
-        hashes
-            .try_reserve_exact(entries.len())
-            .map_err(|_| HashSetError::TooLarge)?;
+        reserve(&mut hashes, entries.len()).map_err(|_| HashSetError::OutOfMemory)?;
         hashes.extend_from_slice(entries);
         if hashes.windows(2).any(|w| w[0] >= w[1]) {
             return Err(HashSetError::NotSorted);

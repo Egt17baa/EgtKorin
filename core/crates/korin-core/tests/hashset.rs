@@ -548,3 +548,32 @@ fn csv_errors_have_messages() {
         assert!(!e.to_string().is_empty());
     }
 }
+
+/// A failed reservation of the hash copy is `OutOfMemory` (its own text), never `TooLarge`, which
+/// stays for a set over `u32::MAX` hashes (spec 5b §6).
+#[test]
+fn hash_list_reserve_failure_is_out_of_memory_not_too_large() {
+    let good = HashSet256::build([[7u8; 32], [9u8; 32]])
+        .to_bytes()
+        .unwrap();
+    let refuse = |_: &mut Vec<Sha256>, _: usize| Vec::<u8>::new().try_reserve(usize::MAX);
+    assert_eq!(
+        HashSet256::from_bytes_with_reserve(&good, refuse),
+        Err(HashSetError::OutOfMemory)
+    );
+    assert_eq!(
+        HashSetError::OutOfMemory.to_string(),
+        "not enough memory for the hash list"
+    );
+    // Header and length are still checked before any reservation.
+    assert_eq!(
+        HashSet256::from_bytes_with_reserve(b"KHS0", refuse),
+        Err(HashSetError::Truncated)
+    );
+    // The seam with a reservation that succeeds is `from_bytes`.
+    let ok = |v: &mut Vec<Sha256>, n: usize| v.try_reserve_exact(n);
+    assert_eq!(
+        HashSet256::from_bytes_with_reserve(&good, ok),
+        HashSet256::from_bytes(&good)
+    );
+}
