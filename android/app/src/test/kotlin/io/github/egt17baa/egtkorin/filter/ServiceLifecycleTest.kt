@@ -65,13 +65,18 @@ class ServiceLifecycleTest {
         runBlocking {
             val graph = (RuntimeEnvironment.getApplication() as EgtKorinApplication).graph
             graph.settings.update { it.copy(filterEnabled = true) }
-            val service = Robolectric.buildService(EgtKorinVpnService::class.java).create().get()
+            val service =
+                Robolectric
+                    .buildService(EgtKorinVpnService::class.java)
+                    .create()
+                    .get()
 
             service.onRevoke()
             // A command queued after the revoke runs after its write (the queue is FIFO).
             withTimeout(TIMEOUT_MS) { graph.filter.launch { }.join() }
 
-            assertFalse(graph.settings.settings.first().filterEnabled)
+            val stored = graph.settings.settings.first()
+            assertFalse(stored.filterEnabled)
         }
 
     @Test
