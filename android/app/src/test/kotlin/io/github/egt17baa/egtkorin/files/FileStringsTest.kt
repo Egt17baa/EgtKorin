@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import io.github.egt17baa.egtkorin.data.MoveFailure
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
+/**
+ * Spec Plan 5b §2 and §8, and the legal opinion 2026-12-11: the file texts never accuse and never reassure, say
+ * what could not be done, and exist in English and Spanish.
+ */
+class FileStringsTest {
+    private val languages = listOf("values", "values-es")
+
+    /** Whole words and phrases; «Sin coincidencias» and «Antimalware» are allowed. */
+    private val forbidden =
+        Regex(
+            """\b(virus|malicios[ao]s?|malicious|limpi[ao]s?|clean|segur[ao]s?|safe""" +
+                """|es malware|is malware|sin peligro)\b""",
+            setOf(RegexOption.IGNORE_CASE),
+        )
+
+    private val prefixes = listOf("files_", "quarantine_", "watch_")
+
+    /** Every string of one `res/values*` directory, by name (the DOM keeps the `\'` of aapt). */
+    private fun all(dir: String): Map<String, String> {
+        // Gradle runs unit tests in the module directory (android/app).
+        val file = File("src/main/res/$dir/strings.xml")
+        assertTrue("missing ${file.absolutePath}", file.isFile)
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        val strings =
+            factory
+                .newDocumentBuilder()
+                .parse(file)
+                .documentElement
+                .getElementsByTagName("string")
+        return (0 until strings.length)
+            .map { strings.item(it) as Element }
+            .associate { it.getAttribute("name") to it.textContent.replace("\\'", "'") }
+    }
+
+    private fun fileStrings(dir: String) = all(dir).filterKeys { name -> prefixes.any { name.startsWith(it) } }
+
+    /**
+     * The codes of docs/formats.md («Respuesta del analizador») and of the app queue. Task 11 adds
+     * `AnalyzerCodes` (ISSUES, FINDINGS, APP_QUEUE); this list is its copy for the texts until then.
+     */
+    private val issues =
+        listOf(
+            "structure_too_large",
+            "hash_only_format",
+            "depth",
+            "entries",
+            "total",
+            "entry_size",
+            "ratio",
+            "directory",
+            "zip64_locator",
+            "unicode_path",
+            "duplicate_names",
+            "name_too_long",
+            "dex_invalid",
+            "dex_too_large",
+            "manifest",
+            "launcher_unknown",
+            "unreadable",
+            "time_limit",
+            "findings_cap",
+            "result_limit",
+            "too_large",
+            "analyzer_died",
+            "analyzer_timeout",
+            "analyzer_unavailable",
+            "invalid_reply",
+            "no_hash_list",
+            "engine_unavailable",
+        )
+    private val findings =
+        listOf(
+            "office_macro",
+            "embedded_apk",
+            "embedded_executable",
+            "pdf_javascript",
+            "double_extension",
+            "misleading_name",
+            "apk_high_risk",
+        )
+
+    @Test
+    fun file_strings_never_accuse_or_reassure() {
+        for (dir in languages) {
+            val strings = fileStrings(dir)
+            assertTrue("$dir: no file strings", strings.size >= MIN_STRINGS)
+            for ((name, text) in strings) {
+                val found = forbidden.find(text)
+                assertTrue("$dir/$name says «${found?.value}»: $text", found == null)
+            }
+        }
+    }
+
+    @Test
+    fun forbidden_words_match_whole_words_only() {
+        val allowed = listOf("Sin coincidencias", "Antimalware de archivos", "No matches", "unsafety", "cleaner")
+        val refused =
+            listOf(
+                "Este archivo es seguro",
+                "limpio",
+                "Clean",
+                "it is safe",
+                "esto es malware",
+                "This is malware",
+                "sin peligro",
+            )
+
+        allowed.forEach { assertTrue(it, forbidden.find(it) == null) }
+        refused.forEach { assertTrue(it, forbidden.find(it) != null) }
+    }
+
+    @Test
+    fun every_file_string_has_both_languages() {
+        val english = fileStrings("values")
+        val spanish = fileStrings("values-es")
+
+        assertEquals(english.keys.sorted(), spanish.keys.sorted())
+        val every = english + spanish.mapKeys { "es:${it.key}" }
+        every.forEach { (name, text) -> assertTrue("$name is blank", text.isNotBlank()) }
+    }
+
+    @Test
+    fun every_finding_issue_and_move_failure_has_a_text() {
+        val expected =
+            findings.map { "files_finding_$it" } +
+                issues.map { "files_issue_$it" } +
+                MoveFailure.entries.map { "files_not_moved_${it.name.lowercase()}" } +
+                "files_reason_apk_no_store"
+        for (dir in languages) {
+            val strings = fileStrings(dir)
+            expected.forEach { assertTrue("$dir: missing $it", it in strings) }
+        }
+    }
+
+    /** Spec §5.4 [S14]: a stopped watch names which of the two ways still works. */
+    @Test
+    fun stopped_card_names_what_still_works() {
+        assertTrue("15 minutos" in fileStrings("values-es").getValue("files_watch_stopped_periodic_on"))
+        assertTrue("15 minutes" in fileStrings("values").getValue("files_watch_stopped_periodic_on"))
+        assertEquals("Revisión cada 15 minutos", fileStrings("values-es")["files_watch_periodic"])
+        assertEquals("Check every 15 minutes", fileStrings("values")["files_watch_periodic"])
+    }
+
+    @Test
+    fun every_s23_text_exists() {
+        val names =
+            listOf(
+                "files_picked_count",
+                "files_picked_delete_from_source",
+                "files_picked_restore_may_not_return",
+                "files_picked_not_stored",
+                "files_gap_no_access",
+                "files_gap_first_full_pending",
+                "files_full_channel_name",
+                "files_full_progress_title",
+                "files_full_progress_text",
+                "files_full_cancel",
+                "files_card_off",
+                "files_card_realtime",
+                "files_card_periodic",
+                "files_card_no_access",
+                "files_card_first_full_pending",
+                "files_verdict_known_match",
+                "files_known_match_sentence",
+                "files_verdict_risk",
+                "files_verdict_no_match",
+                "files_verdict_partial",
+                "files_verdict_unscanned",
+                "files_hash_only_format",
+                "files_alert_moved_title",
+                "files_alert_not_moved_title",
+                "files_alert_risk_title",
+                "files_alert_risk_summary",
+                "files_alert_public",
+                "files_honest_limit",
+                "quarantine_honest_limit",
+                "quarantine_confirm_restore_match",
+                "quarantine_confirm_delete",
+                "files_access_explainer",
+                "watch_notification_text",
+                "watch_filter_notification_suffix",
+                "files_watch_realtime",
+                "files_watch_periodic",
+                "files_watch_stopped",
+                "files_watch_stopped_periodic_on",
+                "files_restored_name_suffix",
+            )
+        for (dir in languages) {
+            val strings = all(dir)
+            names.forEach { assertTrue("$dir: missing $it", it in strings) }
+            assertTrue("$dir: missing system_screen_not_found", "system_screen_not_found" in strings)
+        }
+    }
+
+    /** Legal opinion 2026-12-11, §4: the sentence and the verdict are fixed, in both languages. */
+    @Test
+    fun verdict_sentence_and_limits_are_the_opinions_text() {
+        val english = all("values")
+        val spanish = all("values-es")
+        assertEquals("Matches known malware", english["files_verdict_known_match"])
+        assertEquals("Coincide con malware conocido", spanish["files_verdict_known_match"])
+        assertEquals("No matches", english["files_verdict_no_match"])
+        assertEquals("Sin coincidencias", spanish["files_verdict_no_match"])
+        assertEquals(
+            "This file matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)",
+            english["files_known_match_sentence"],
+        )
+        assertEquals(
+            "Este archivo coincide con una muestra de la lista de malware conocido " +
+                "(fuentes de la lista: ESET, Cisco Talos y Echap)",
+            spanish["files_known_match_sentence"],
+        )
+        assertEquals("Aviso de EgtKorin sobre un archivo", spanish["files_alert_public"])
+        assertEquals("¿Restaurar este archivo?", spanish["quarantine_confirm_restore_title"])
+        assertEquals("¿Borrar este archivo?", spanish["quarantine_confirm_delete_title"])
+        assertEquals("restaurado", spanish["files_restored_name_suffix"])
+        assertEquals("restored", english["files_restored_name_suffix"])
+        val limit = spanish.getValue("files_honest_limit")
+        assertTrue("Un archivo nuevo puede ser peligroso aunque aquí no aparezca." in limit)
+    }
+
+    /** Only the exact hash match and what is built on it may say «malware». */
+    @Test
+    fun only_the_hash_match_says_malware() {
+        for (dir in languages) {
+            val saying = fileStrings(dir).filterValues { it.contains("malware", ignoreCase = true) }.keys
+            assertEquals(dir, MAY_SAY_MALWARE, saying)
+        }
+    }
+
+    /** The confirmations ask the question; they never start with «¿Seguro…?». */
+    @Test
+    fun confirmations_do_not_ask_are_you_sure() {
+        for (dir in languages) {
+            val strings = fileStrings(dir).filterKeys { it.startsWith("quarantine_confirm_") }
+            assertTrue(dir, strings.isNotEmpty())
+            val asking = Regex("""seguro|are you sure""", RegexOption.IGNORE_CASE)
+            strings.forEach { (name, text) -> assertTrue("$dir/$name: $text", !asking.containsMatchIn(text)) }
+        }
+    }
+
+    private companion object {
+        const val MIN_STRINGS = 100
+
+        val MAY_SAY_MALWARE =
+            setOf(
+                "files_verdict_known_match",
+                "files_known_match_sentence",
+                "files_alert_moved_title",
+                "files_alert_not_moved_title",
+                "files_honest_limit",
+                "files_access_explainer",
+                "files_no_match_note",
+                "files_module_title",
+                "quarantine_confirm_restore_match",
+            )
+    }
+}

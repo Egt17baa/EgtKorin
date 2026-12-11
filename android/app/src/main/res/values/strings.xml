@@ -49,9 +49,9 @@
     <string name="action_pause_until">Until resumed</string>
     <string name="action_resume">Resume</string>
     <string name="action_allow_domain">Allow this domain</string>
-    <string name="danger_title_phishing">Phishing site blocked</string>
-    <string name="danger_title_malware">Malware site blocked</string>
-    <string name="danger_text">We blocked a dangerous site: %1$s</string>
+    <string name="danger_title_phishing">Site blocked: it is in a phishing list</string>
+    <string name="danger_title_malware">Site blocked: it is in a known-malware list</string>
+    <string name="danger_text">Blocked because it is in one of EgtKorin\'s lists: %1$s</string>
     <string name="danger_from_app">%1$s (app: %2$s)</string>
 
     <!-- Protection controls, block log, exceptions and settings (Plan 4 task 10). -->
@@ -258,4 +258,123 @@
     <string name="licenses_title">Licences</string>
     <string name="licenses_intro">The full NOTICE of EgtKorin: the notices and licences of the code it uses and of the data sources of its lists, with their attribution. You can select and copy the text.</string>
     <string name="licenses_unreadable">The licences notice could not be read.</string>
+    <!-- Archivos (Plan 5b, tarea 12): veredictos. Solo un hash exacto dice «malware conocido»; lo demás es «riesgo»; sin hallazgos es «Sin coincidencias». -->
+    <string name="files_verdict_known_match">Matches known malware</string>
+    <string name="files_known_match_sentence">This file matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)</string>
+    <string name="files_verdict_risk">Risk</string>
+    <string name="files_risk_note">EgtKorin\'s rules found something in this file that deserves attention. It is an estimate: it does not mean that the file causes any harm.</string>
+    <string name="files_verdict_no_match">No matches</string>
+    <string name="files_no_match_note">EgtKorin did not find this file in its known-malware list and saw nothing in it that its rules flag. That guarantees nothing about the file.</string>
+    <string name="files_verdict_partial">Partial analysis</string>
+    <string name="files_verdict_unscanned">Could not be analysed</string>
+    <string name="files_hash_only_format">This format is only compared by its hash</string>
+    <string name="files_reason_apk_no_store">It is an APK file that is not installed: EgtKorin cannot tell which store it came from</string>
+    <!-- Archivos: lo que vieron las reglas. Describen el contenido; nunca acusan al archivo ni a su autor. -->
+    <string name="files_finding_office_macro">Contains Office macros (code that can run when the document is opened)</string>
+    <string name="files_finding_embedded_apk">Contains an Android app (APK) inside</string>
+    <string name="files_finding_embedded_executable">Contains a file in an executable program format inside</string>
+    <string name="files_finding_pdf_javascript">This PDF includes JavaScript (code that can run when it is opened)</string>
+    <string name="files_finding_double_extension">The name ends in two extensions, like “invoice.pdf.apk”; it can make the file look like another type</string>
+    <string name="files_finding_misleading_name">The name includes characters that change the order in which it is read; they can hide the real extension</string>
+    <string name="files_finding_apk_high_risk">EgtKorin estimates high risk for this APK from the permissions and components it declares; it does not mean that it misuses them</string>
+    <!-- Archivos: lo que no se pudo hacer. Un análisis incompleto nunca se muestra como «Sin coincidencias». -->
+    <string name="files_issue_structure_too_large">The file is too large to examine its structure; only its hash was compared</string>
+    <string name="files_issue_hash_only_format">This format is only compared by its hash</string>
+    <string name="files_issue_depth">It has compressed files inside others beyond the limit of 3 levels; the deepest part was not examined</string>
+    <string name="files_issue_entries">It has more than 10,000 files inside; not all were examined</string>
+    <string name="files_issue_total">Its unpacked content exceeds the 512 MiB limit; the examination stopped</string>
+    <string name="files_issue_entry_size">One of the files inside is too large; it was not examined</string>
+    <string name="files_issue_ratio">One of the files inside would unpack to a disproportionate size (more than 100 times); it was not examined</string>
+    <string name="files_issue_directory">The index of the compressed file is too large or could not be read; not everything was examined</string>
+    <string name="files_issue_zip64_locator">The structure of the compressed file is of a kind that EgtKorin cannot read with certainty; not everything was examined</string>
+    <string name="files_issue_unicode_path">One of the names inside is written in two different ways; that entry was not examined</string>
+    <string name="files_issue_duplicate_names">It has two entries with the same name; EgtKorin cannot tell which one would be used</string>
+    <string name="files_issue_name_too_long">A name inside is too long; that entry was not examined</string>
+    <string name="files_issue_dex_invalid">A code file (DEX) inside could not be read</string>
+    <string name="files_issue_dex_too_large">A code file (DEX) inside is too large; it was not examined</string>
+    <string name="files_issue_manifest">The manifest of the APK\'s app could not be read</string>
+    <string name="files_issue_launcher_unknown">EgtKorin could not read whether the APK\'s app has an icon in the app list</string>
+    <string name="files_issue_unreadable">The whole file could not be read</string>
+    <string name="files_issue_time_limit">The examination took longer than the time allowed and was stopped</string>
+    <string name="files_issue_findings_cap">There are so many findings that only the first ones are shown</string>
+    <string name="files_issue_result_limit">The result was too long and part of the list of what is inside is missing</string>
+    <string name="files_issue_too_large">The file is over 4 GiB and its hash could not be calculated</string>
+    <string name="files_issue_analyzer_died">The analyser stopped unexpectedly while examining this file</string>
+    <string name="files_issue_analyzer_timeout">The analyser did not answer in time</string>
+    <string name="files_issue_analyzer_unavailable">The analyser is not available now</string>
+    <string name="files_issue_invalid_reply">The analyser\'s answer was not valid and was discarded</string>
+    <string name="files_issue_no_hash_list">There is no list of samples to compare with yet</string>
+    <string name="files_issue_engine_unavailable">The analysis engine is not available</string>
+    <!-- Archivos: avisos. Una coincidencia suena; la pantalla de bloqueo solo dice «Aviso de EgtKorin sobre un archivo». -->
+    <string name="files_alert_channel">File alerts</string>
+    <string name="files_alert_moved_title">Known-malware match, moved to quarantine: %1$s</string>
+    <string name="files_alert_moved_text">EgtKorin has set the file aside in its quarantine. You can restore it or delete it.</string>
+    <string name="files_alert_not_moved_title">Known-malware match; it could not be moved: %1$s</string>
+    <string name="files_alert_risk_title">Risk in a file: %1$s</string>
+    <string name="files_alert_risk_text">EgtKorin\'s rules saw something that deserves attention. Nothing was moved: you decide.</string>
+    <string name="files_alert_risk_summary">%1$d files with risk</string>
+    <string name="files_alert_public">EgtKorin alert about a file</string>
+    <string name="files_alert_restore">Restore</string>
+    <string name="files_alert_delete">Delete</string>
+    <string name="files_alert_details">See details</string>
+    <string name="files_alert_quarantine">Move to quarantine</string>
+    <!-- Archivos: por qué no se pudo mover (siempre con motivo; el archivo sigue en su sitio). -->
+    <string name="files_not_moved_sd_read_only">The SD card does not allow writing to it. The file is still where it was.</string>
+    <string name="files_not_moved_no_permission">The “All files access” permission is missing. The file is still where it was.</string>
+    <string name="files_not_moved_provider_refused_delete">The app the file comes from does not allow deleting it, so it could not be moved. You can delete it from that app.</string>
+    <string name="files_not_moved_no_space">There is not enough space on the phone to move it. The file is still where it was.</string>
+    <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
+    <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. It cannot see inside the private folders of other apps, and some formats (RAR, 7z, tar, gzip and old Office documents) are only compared by their hash.</string>
+    <string name="files_pdf_limit">In a PDF, EgtKorin only looks for JavaScript outside the compressed parts of the file.</string>
+    <string name="files_access_explainer">To watch your downloads and examine your files, Android asks for the “All files access” permission. EgtKorin uses it only to read the files and, if one matches the known-malware list, to move it to its quarantine by itself; you can restore it. It never deletes a file of yours without your confirmation. Everything happens on your phone: no file, name or result leaves it. You can withdraw the permission at any time in Android\'s settings. Without it you can only use “Analyse file” with the files you choose.</string>
+    <string name="files_tab">Files</string>
+    <string name="files_module_title">File antimalware</string>
+    <string name="files_action_analyze">Analyse file</string>
+    <string name="files_action_full">Full scan</string>
+    <string name="files_action_quarantine_open">Quarantine</string>
+    <string name="files_restored_name_suffix">restored</string>
+    <!-- Cuarentena: límite honesto y confirmaciones (sin «¿Seguro…?»). -->
+    <string name="quarantine_honest_limit">The quarantine keeps files only on this phone, in EgtKorin\'s private storage, set apart from your folders. If you uninstall EgtKorin or clear its data, Android deletes them for good. Setting a file aside does not repair it or analyse it again.</string>
+    <string name="quarantine_confirm_restore_title">Restore this file?</string>
+    <string name="quarantine_confirm_restore_match">This file matches the known-malware list. If you restore it, it goes back to its folder and EgtKorin will not move it again by itself; it will keep showing as a match and the protection status will take it into account while it stays on your phone. Opening or installing it may harm your phone or your data. Restore it only if you know what it is. A file that already exists with that name is not overwritten.</string>
+    <string name="quarantine_confirm_restore">It goes back to its folder. A file that already exists with that name is not overwritten.</string>
+    <string name="quarantine_confirm_delete_title">Delete this file?</string>
+    <string name="quarantine_confirm_delete">It will be deleted from the quarantine for good and cannot be recovered. EgtKorin only deletes files that are already in its quarantine, and only if you confirm.</string>
+    <string name="quarantine_action_restore">Restore</string>
+    <string name="quarantine_action_delete">Delete</string>
+    <!-- Vigilancia y tarjeta del inicio. Nunca se dice «tiempo real» si no lo hay, y una vigilancia detenida dice qué sigue funcionando. -->
+    <string name="watch_channel_name">File watch</string>
+    <string name="watch_notification_title">File watch</string>
+    <string name="watch_notification_text">Examining new files in Downloads and in messaging folders</string>
+    <string name="watch_filter_notification_suffix">It also examines new files</string>
+    <string name="files_watch_realtime">Real-time watching</string>
+    <string name="files_watch_periodic">Check every 15 minutes</string>
+    <string name="files_watch_stopped">Real-time watching stopped</string>
+    <string name="files_watch_stopped_periodic_on">Real-time watching stopped by Android; the check every 15 minutes is still running</string>
+    <string name="files_card_off">Off</string>
+    <string name="files_card_realtime">On: real-time watching</string>
+    <string name="files_card_periodic">On: check every 15 minutes</string>
+    <string name="files_card_no_access">The “All files access” permission is missing</string>
+    <string name="files_card_first_full_pending">The first full scan is still pending</string>
+    <string name="files_gap_no_access">Without the “All files access” permission there is no file watching or full file scan</string>
+    <string name="files_gap_first_full_pending">The first full file scan has not finished</string>
+    <!-- Análisis completo manual: canal y notificación de progreso. -->
+    <string name="files_full_channel_name">Full file scan</string>
+    <string name="files_full_progress_title">Examining your files</string>
+    <string name="files_full_progress_text">%1$d files examined</string>
+    <string name="files_full_cancel">Cancel</string>
+    <!-- «Analizar archivo» y «Compartir con EgtKorin»: resultados de una sola vez. -->
+    <string name="files_picked_count">%1$d of %2$d files analysed</string>
+    <string name="files_picked_delete_from_source">EgtKorin cannot delete this file. If you want to delete it, do it from the app you chose or received it from.</string>
+    <string name="files_picked_restore_may_not_return">Without the “All files access” permission, restoring it may not put it back in its folder and you will have to choose where to save it.</string>
+    <string name="files_picked_not_stored">This result is one-off: EgtKorin does not keep the file\'s path or track it, and it does not count towards the protection status.</string>
+    <!-- Sistema y ajustes (tareas 25 y 26). -->
+    <string name="system_screen_not_found">The settings screen that is needed was not found on this phone. Nothing was opened.</string>
+    <string name="settings_update_status_until_close">This status is forgotten when you close the app.</string>
+    <!-- Antivirus de apps (Plan 5b, tareas 12 y 13): etiqueta con alfabetos mezclados, capacidades que no se pudieron leer y análisis de rastreadores parado. -->
+    <string name="apps_label_mixed_scripts">This name mixes letters from different alphabets within a word. It can be done to make it look like another name, although there are legitimate names that do it too. Check the package.</string>
+    <string name="apps_capability_unknown_accessibility">EgtKorin could not read whether this app\'s accessibility service is switched on.</string>
+    <string name="apps_capability_unknown_notification_access">EgtKorin could not read whether this app has access to your notifications switched on.</string>
+    <string name="apps_capability_unknown_device_admin">EgtKorin could not read whether this app is a device admin app.</string>
+    <string name="apps_tracker_step_stopped">The tracker analysis has stopped. It will be tried again on the next pass.</string>
 </resources>

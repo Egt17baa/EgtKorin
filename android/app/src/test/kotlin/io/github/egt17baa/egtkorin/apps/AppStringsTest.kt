@@ -227,6 +227,43 @@ class AppStringsTest {
         }
     }
 
+    /** Task 12 (Plan 5b): mixed-script label, unreadable capabilities and the stopped tracker step. */
+    @Test
+    fun plan_5b_apps_texts_exist_and_say_only_what_is_known() {
+        val spanish = appsStrings("values-es")
+        val english = appsStrings("values")
+        val names =
+            listOf(
+                "apps_label_mixed_scripts",
+                "apps_capability_unknown_accessibility",
+                "apps_capability_unknown_notification_access",
+                "apps_capability_unknown_device_admin",
+                "apps_tracker_step_stopped",
+            )
+        names.forEach {
+            assertTrue("missing $it", it in english && it in spanish)
+        }
+        // «puede»: a mixed-script name is a flag, not a finding (opinion 2026-12-11).
+        assertTrue("Puede hacerse" in spanish.getValue("apps_label_mixed_scripts"))
+        assertTrue("can be done" in english.getValue("apps_label_mixed_scripts"))
+        listOf("apps_capability_unknown_accessibility", "apps_capability_unknown_device_admin").forEach {
+            assertTrue(spanish.getValue(it), spanish.getValue(it).startsWith("EgtKorin no pudo leer si"))
+            assertTrue(english.getValue(it), english.getValue(it).startsWith("EgtKorin could not read whether"))
+        }
+        // D5-M8: the stopped tracker step names no cause (a slow connection with the analyser counts as a failure too).
+        val cause =
+            Regex(
+                """conexi|red\b|lent[ao]|network|connection|slow|memoria|memory|plazo|timeout""",
+                RegexOption.IGNORE_CASE,
+            )
+        listOf(spanish, english).forEach {
+            val text = it.getValue("apps_tracker_step_stopped")
+            assertTrue(text, cause.find(text) == null)
+        }
+        assertTrue("siguiente pasada" in spanish.getValue("apps_tracker_step_stopped"))
+        assertTrue("next pass" in english.getValue("apps_tracker_step_stopped"))
+    }
+
     private companion object {
         /** channel, two titles, summary, public version, two actions. */
         const val ALERT_STRINGS = 7
