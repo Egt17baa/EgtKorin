@@ -66,16 +66,19 @@ import java.io.File
  * «Another app» writes as the `shell` user: a script fed to `sh` through `UiAutomation.executeShellCommandRw`
  * (`printf … > /sdcard/Download/<name>`). The debug build's flags ([io.github.egt17baa.egtkorin.TestHooks.flag])
  * leave one trigger alone (`watch-only-file-observer`, `watch-only-media-store`; read when the watch's host is made)
- * or force «no real time» (`force-no-realtime`; read when the process makes its watch coordinator, so CI arms it
- * with `run-as` before the run).
+ * or force «no real time» (`force-no-realtime`), or allow real time on an SDK that [RealtimeSupport] does not list
+ * yet (`force-realtime`, so that it can be measured; director decisions 6 §14). Both are read when the process makes
+ * its watch coordinator, so CI arms them with `run-as` before the run; `force-no-realtime` wins.
  *
  * CI gives the app «Acceso a todos los archivos» and `POST_NOTIFICATIONS` before the runs and installs the decoy
  * (`e2e-decoy.apk`, scripts/build_e2e_target.sh). The run without `-e e2eWatchPhase` holds the trigger measurements,
  * the version check, the notifications of each owner, the periodic check and the decoy; every other test runs only in
  * its own CI step, with its phase: `no-realtime`, `no-access` (after `appops … deny`), `db5a-a` / `db5a-b` (`appops …
- * default` before b: a fresh install has no access), `weekly`, `boot-prepare` / `boot-check` (an `adb reboot` between
+ * deny` before b: a fresh install has no access), `weekly`, `boot-prepare` / `boot-check` (an `adb reboot` between
  * them; CI reads whether `FileWatchService` runs before the check, which `am instrument` would stop, and passes it as
- * `-e e2eBootService running|absent`). Each test logs one `WatchEndToEndTest passed <name>:` line, which CI requires.
+ * `-e e2eBootService running|absent`), and `sticky-check` (CI killed the main process while `FileWatchService` ran,
+ * declared as a fault, and passes whether the service came back as `-e e2eStickyService running|absent`). Each test
+ * logs one `WatchEndToEndTest passed <name>:` line, which CI requires.
  */
 @RunWith(AndroidJUnit4::class)
 class WatchEndToEndTest {
@@ -122,34 +125,81 @@ class WatchEndToEndTest {
 
     // ---- what each trigger sees of another app's write (measurements) ----
 
-    /** `FileObserver` alone: the shell's write in `Download` reaches the queue within 30 s, or not (logged). */
+    /**
+     * `FileObserver` alone: the shell's write in `Download` reaches the queue within 30 s (logged either way). On an
+     * SDK in [RealtimeSupport.MEASURED_SDKS] it must; on any other the measurement is logged and the SDK must not be
+     * listed (director decisions 6 §14, I5).
+     */
     @Test
     fun shell_write_seen_by_file_observer_within_30s() {
+        assumeTrue("the run without a phase", phase() == null)
         val m = measure(FILE_OBSERVER)
-        passed("shell_write_seen_by_file_observer_within_30s", m.line())
+        assertSeenWhereListed(m)
+        passed("shell_write_seen_by_file_observer_within_30s", "${m.line()} listed=${listed()}")
     }
 
     /** The MediaStore observer alone (a recovery scan on its change): as above. */
     @Test
     fun shell_write_seen_by_media_store_within_30s() {
+        assumeTrue("the run without a phase", phase() == null)
         val m = measure(MEDIA_STORE)
-        passed("shell_write_seen_by_media_store_within_30s", m.line())
+        assertSeenWhereListed(m)
+        passed("shell_write_seen_by_media_store_within_30s", "${m.line()} listed=${listed()}")
+    }
+
+    private fun listed(): Boolean = Build.VERSION.SDK_INT in RealtimeSupport.MEASURED_SDKS
+
+    private fun assertSeenWhereListed(m: Measurement) {
+        val sdk = Build.VERSION.SDK_INT
+        if (listed()) {
+            assertTrue(
+                "SDK $sdk is listed for «Tiempo real» but ${m.trigger} did not see the write: ${m.line()}",
+                m.seen,
+            )
+        } else {
+            assertFalse("SDK $sdk is listed", sdk in RealtimeSupport.MEASURED_SDKS)
+        }
     }
 
     /**
-     * Spec §5.4 «Nunca se dice Tiempo real si no lo hay»: [RealtimeSupport.UNSUPPORTED_SDKS] holds this SDK exactly
-     * when neither trigger saw the write. Fails with the SDK to add, or to take out.
+     * Spec §5.4 «Nunca se dice Tiempo real si no lo hay», director decisions 6 §14 (I4, I5): [RealtimeSupport.MEASURED_SDKS]
+     * holds this SDK exactly when **both** triggers saw the write. Fails both ways: listed but a trigger did not see
+     * it (take it out), and both saw it but it is not listed (add it). One of two seen: not listed, logged for the
+     * director.
      */
     @Test
     fun unsupported_versions_match_measurements() {
+        assumeTrue("the run without a phase", phase() == null)
         val sdk = Build.VERSION.SDK_INT
-        // A listed SDK has no real-time watch to measure through: the measurement then fails with that message.
-        val listed = sdk in RealtimeSupport.UNSUPPORTED_SDKS
         val seen = listOf(measure(FILE_OBSERVER), measure(MEDIA_STORE))
-        val any = seen.any { it.seen }
-        if (!any && !listed) fail("neither trigger saw another app's write on SDK $sdk: add $sdk to UNSUPPORTED_SDKS")
-        if (any && listed) fail("SDK $sdk is in UNSUPPORTED_SDKS but a trigger saw the write: take it out ($seen)")
-        passed("unsupported_versions_match_measurements", "sdk=$sdk listed=$listed ${seen.joinToString { it.line() }}")
+        val both = seen.all { it.seen }
+        val lines = seen.joinToString { it.line() }
+        if (listed() && !both) {
+            fail("SDK $sdk is in MEASURED_SDKS but a trigger did not see the write: take it out ($lines)")
+        }
+        if (both && !listed()) {
+            fail("both triggers saw another app's write on SDK $sdk: add $sdk to MEASURED_SDKS ($lines)")
+        }
+        if (!both && seen.any { it.seen }) E2e.log("$TEST one trigger of two on SDK $sdk: not listed, to the director")
+        passed("unsupported_versions_match_measurements", "sdk=$sdk listed=${listed()} $lines")
+    }
+
+    /**
+     * Task 17+18 (director decisions 6 §14): on shared storage (FUSE), a file given a known modification time reads it
+     * back through the watch's own `stat` ([FileStamps.read]: `st_mtim` to the millisecond), and its size.
+     */
+    @Test
+    fun stat_reads_back_a_known_mtime_on_shared_storage() {
+        assumeTrue("the run without a phase", phase() == null)
+        requireAccess()
+        val file = File(downloads, "egtkorin-e2e-mtime-${System.nanoTime()}.txt").also { written += it }
+        val bytes = "EgtKorin e2e mtime\n".toByteArray()
+        file.writeBytes(bytes)
+        assertTrue("setLastModified($KNOWN_MTIME_MS) on ${file.path}", file.setLastModified(KNOWN_MTIME_MS))
+        val stamp = checkNotNull(FileStamps.read(file)) { "stat of ${file.path} failed" }
+        assertEquals("st_mtim read back to the millisecond", KNOWN_MTIME_MS, stamp.mtimeMs)
+        assertEquals("st_size", bytes.size.toLong(), stamp.size)
+        passed("stat_reads_back_a_known_mtime_on_shared_storage", "mtimeMs=${stamp.mtimeMs} size=${stamp.size}")
     }
 
     // ---- the notifications of each owner, and the watch without real time ----
@@ -337,12 +387,11 @@ class WatchEndToEndTest {
             val secondStart = SystemClock.elapsedRealtime()
             plugIn()
             awaitWeeklyRunning()
-            assertEquals("the same pass goes on", started, cursor().passStartedMs ?: started)
-            E2e.waitUntil("the pass done", WEEKLY_TIMEOUT_MS, pollMs = POLL_MS) { cursor().passStartedMs == null }
+            val on = awaitResumedPassDone(started, stopped)
             val secondMs = SystemClock.elapsedRealtime() - secondStart
             val done = cursor()
             assertTrue("the pass reached its end: $done", done.lastDoneMs != null)
-            assertTrue("the resumed pass did not start again: $stopped then $done", done.examined >= stopped.examined)
+            assertTrue("the resumed pass kept its count: $stopped then $done", done.examined >= on.examined)
             val perSecond = done.examined * MS_PER_S / (firstMs + secondMs).coerceAtLeast(1)
             val sdk = Build.VERSION.SDK_INT
             E2e.log("$TEST files_per_second=$perSecond sdk=$sdk examined=${done.examined}")
@@ -396,6 +445,22 @@ class WatchEndToEndTest {
         passed("boot_starts_watch_service_on_this_sdk", "FileWatchService running ${after}s after boot_completed")
     }
 
+    /**
+     * Phase `sticky-check` (Task 19, director decisions 6 §14): CI started the app with the module on, real time and
+     * the filter off (`boot-prepare`'s settings), saw `FileWatchService` in the foreground, declared a `kill` of `main`
+     * and killed the main process (`kill -9`), then read whether the service came back in a new process before this
+     * run (`-e e2eStickyService running|absent`, `-e e2eStickySeconds`).
+     */
+    @Test
+    fun sticky_restart_brings_the_watch_service_back() {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_STICKY_CHECK` only", phase() == PHASE_STICKY_CHECK)
+        moduleTurnedOn = true
+        val seen = InstrumentationRegistry.getArguments().getString(STICKY_ARGUMENT)
+        val after = InstrumentationRegistry.getArguments().getString(STICKY_SECONDS_ARGUMENT)
+        assertEquals("FileWatchService after the kill of the main process (CI read it first)", "running", seen)
+        passed("sticky_restart_brings_the_watch_service_back", "FileWatchService back ${after}s after the kill")
+    }
+
     // ---- CRY-017 ----
 
     /** Every system screen the app opens resolves to a system app, never to the decoy that declares the same filter. */
@@ -444,6 +509,10 @@ class WatchEndToEndTest {
     private fun measure(trigger: String): Measurement =
         MEASURED[trigger] ?: run {
             requireAccess()
+            assertTrue(
+                "SDK ${Build.VERSION.SDK_INT} is not listed: CI arms $FORCE_REALTIME before the run to measure it",
+                listed() || hookFile(FORCE_REALTIME).isFile,
+            )
             launchApp()
             // A new host reads the flags: real time off and on again makes one.
             runBlocking { graph.settings.update { it.copy(filesEnabled = true, realtimeWatch = false) } }
@@ -516,6 +585,30 @@ class WatchEndToEndTest {
         }.firstOrNull()?.state
 
     private fun cursor(): FullScanCursor = runBlocking { graph.fullScanCursor.read() }
+
+    /**
+     * Review I3: waits for the resumed pass to end. A pass that started again would write a new start and count from
+     * 0: every look until the end must keep the start of the pass ([started]) and the count at or above where it
+     * stopped, and the pass must be seen going on past that point. Returns the first look past it.
+     */
+    private fun awaitResumedPassDone(
+        started: Long,
+        stopped: FullScanCursor,
+    ): FullScanCursor {
+        var lowest = Int.MAX_VALUE
+        var goneOn: FullScanCursor? = null
+        E2e.waitUntil("the pass done", WEEKLY_TIMEOUT_MS, pollMs = WEEKLY_POLL_MS) {
+            val c = cursor()
+            if (c.passStartedMs != null) {
+                lowest = minOf(lowest, c.examined)
+                assertEquals("the same pass goes on (its start): $stopped then $c", started, c.passStartedMs)
+                if (goneOn == null && c.examined > stopped.examined) goneOn = c
+            }
+            c.passStartedMs == null
+        }
+        assertTrue("the resumed pass counted again from below $stopped: lowest $lowest", lowest >= stopped.examined)
+        return checkNotNull(goneOn) { "the resumed pass was never seen going on past $stopped" }
+    }
 
     /** Charging and idle: the weekly work's constraints. */
     private fun plugIn() {
@@ -664,6 +757,14 @@ class WatchEndToEndTest {
         const val PHASE_BOOT_CHECK = "boot-check"
         const val BOOT_ARGUMENT = "e2eBootService"
         const val BOOT_MS_ARGUMENT = "e2eBootSeconds"
+        const val PHASE_STICKY_CHECK = "sticky-check"
+        const val STICKY_ARGUMENT = "e2eStickyService"
+        const val STICKY_SECONDS_ARGUMENT = "e2eStickySeconds"
+        const val FORCE_REALTIME = "force-realtime"
+
+        /** 2023-11-14 22:13:20.123 UTC: a time with a millisecond part. */
+        const val KNOWN_MTIME_MS = 1_700_000_000_123L
+        const val WEEKLY_POLL_MS = 50L
         const val HOOKS_DIR = "test-hooks"
         const val ONLY_FILE_OBSERVER = "watch-only-file-observer"
         const val ONLY_MEDIA_STORE = "watch-only-media-store"

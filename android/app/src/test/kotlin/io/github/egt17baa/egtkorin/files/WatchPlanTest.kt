@@ -52,9 +52,13 @@ class WatchPlanTest {
     }
 
     @Test
-    fun realtime_supported_on_every_version_until_measured() {
-        assertTrue(RealtimeSupport.UNSUPPORTED_SDKS.isEmpty())
-        for (sdk in 34..37) assertTrue("$sdk", RealtimeSupport.supported(sdk))
-        assertFalse(RealtimeSupport.supported(sdk = 35, unsupported = setOf(35)))
+    fun realtime_only_on_measured_versions() {
+        // Director decisions 6 §14 (I4): an allow-list; an SDK not measured, future ones included, has no real time.
+        for (sdk in 34..40) {
+            assertEquals("$sdk", sdk in RealtimeSupport.MEASURED_SDKS, RealtimeSupport.supported(sdk))
+        }
+        assertTrue(RealtimeSupport.supported(sdk = 35, measured = setOf(35)))
+        assertFalse(RealtimeSupport.supported(sdk = 36, measured = setOf(35)))
+        assertFalse(RealtimeSupport.supported(sdk = 99, measured = setOf(34, 35)))
     }
 }

@@ -405,9 +405,11 @@ class AppGraph(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + failures("file watch")),
             settings = settings.stored,
             access = storageAccess,
-            // `force-no-realtime`: a debug-only flag for the emulator test of the periodic-only watch (Task 28).
+            // Debug-only flags of the emulator tests (Task 28): `force-realtime` lets an SDK not yet listed be measured
+            // (director decisions 6 §14), `force-no-realtime` tests the periodic-only watch and wins.
             realtimeSupported =
-                RealtimeSupport.supported(Build.VERSION.SDK_INT) && !TestHooks.flag("force-no-realtime"),
+                (RealtimeSupport.supported(Build.VERSION.SDK_INT) || TestHooks.flag("force-realtime")) &&
+                    !TestHooks.flag("force-no-realtime"),
             newRun = ::newWatchHost,
             startService = { FileWatchService.start(appContext) },
             periodic =

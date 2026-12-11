@@ -55,6 +55,11 @@ class FileWatchServiceTest {
 
     @Before
     fun setUp() {
+        // No SDK has real time until CI measured it (RealtimeSupport, director decisions 6 §14): the service is tested
+        // with the debug build's `force-realtime` flag (the unit tests run on the debug variant), read when the graph
+        // makes its watch.
+        realtimeFlag.parentFile?.mkdirs()
+        realtimeFlag.createNewFile()
         FileWorkerDouble.reset()
         TestWorkManager.ensure(app, FileWorkerDouble.Factory())
         work.cancelAllWork().result.get()
@@ -64,7 +69,10 @@ class FileWatchServiceTest {
     @After
     fun tearDown() {
         work.cancelAllWork().result.get()
+        realtimeFlag.delete()
     }
+
+    private val realtimeFlag get() = File(File(app.filesDir, "test-hooks"), "force-realtime")
 
     /** The file module on with «Acceso a todos los archivos»: with the filter off, the watch's owner is the service. */
     private fun moduleOnWithAccess() {

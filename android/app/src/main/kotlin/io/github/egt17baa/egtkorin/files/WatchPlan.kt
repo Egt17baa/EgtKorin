@@ -42,18 +42,18 @@ object WatchPlan {
 }
 
 /**
- * The Android versions where neither trigger of the watch sees what another app writes (spec §5.4: «Nunca se dice
- * Tiempo real si no lo hay»). Measured by the CI's emulator test (spec §5.13, Task 28:
- * `WatchEndToEndTest.unsupported_versions_match_measurements` fails on an image where this set and the measurement
- * disagree), never guessed. Empty until the three images of the CI (API 34, 37.0, 37.2) have been measured; the
- * results are in docs/android.md («Pruebas en el emulador», «Vigilancia»).
- * On such a version the watch is the 15-minute check only and there is no second ongoing notification.
+ * The Android versions where the watch is «Tiempo real» (spec §5.4: «Nunca se dice Tiempo real si no lo hay»;
+ * director decisions 6 §14, I4): an allow-list of the SDKs on which the CI's emulator measured **both** triggers seeing
+ * another app's write (`WatchEndToEndTest`'s trigger tests; `unsupported_versions_match_measurements` fails when this
+ * set and the measurement disagree). Every other SDK, future ones included, gets «Revisión cada 15 minutos» and no
+ * second ongoing notification. Filled from CI measurements only, never guessed; the results are in docs/android.md
+ * («Pruebas en el emulador», «Vigilancia»).
  */
 object RealtimeSupport {
-    val UNSUPPORTED_SDKS: Set<Int> = emptySet()
+    val MEASURED_SDKS: Set<Int> = emptySet()
 
     fun supported(
         sdk: Int,
-        unsupported: Set<Int> = UNSUPPORTED_SDKS,
-    ): Boolean = sdk !in unsupported
+        measured: Set<Int> = MEASURED_SDKS,
+    ): Boolean = sdk in measured
 }

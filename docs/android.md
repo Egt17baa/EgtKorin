@@ -1023,13 +1023,21 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   app» escribe como el usuario `shell`: un guion que se pasa a `sh` por `UiAutomation.executeShellCommandRw`
   (`printf … > /sdcard/Download/<nombre>`). Banderas de depuración (`TestHooks.flag`, ver abajo):
   `watch-only-file-observer` y `watch-only-media-store` dejan un solo disparador (se leen al crear el anfitrión de la
-  vigilancia; la prueba apaga y enciende el tiempo real para crear uno nuevo), y `force-no-realtime` fuerza «sin tiempo
-  real» (se lee al crear el coordinador, así que la CI la arma con `run-as` antes de su ejecución). La ejecución sin
-  fase comprueba:
-  - `shell_write_seen_by_file_observer_within_30s` y `shell_write_seen_by_media_store_within_30s`: medidas, no
-    puertas; cada una registra `trigger=<nombre> sdk=<n> seen=<bool> ms=<n>` (la fila llega a Room en 30 s o no);
-  - `unsupported_versions_match_measurements`: falla, con el SDK que añadir o quitar, si ningún disparador vio la
-    escritura y el SDK no está en `RealtimeSupport.UNSUPPORTED_SDKS`, o al revés;
+  vigilancia; la prueba apaga y enciende el tiempo real para crear uno nuevo), `force-no-realtime` fuerza «sin tiempo
+  real» y `force-realtime` permite el tiempo real en un SDK que `RealtimeSupport` aún no lista, para poder medirlo
+  (decisiones del director 6 §14). Las dos se leen al crear el coordinador, así que la CI las arma con `run-as` antes de
+  las ejecuciones (`force-realtime` desde el principio, en todas las imágenes); `force-no-realtime` gana. La ejecución
+  sin fase comprueba:
+  - `shell_write_seen_by_file_observer_within_30s` y `shell_write_seen_by_media_store_within_30s`: cada una registra
+    `trigger=<nombre> sdk=<n> seen=<bool> ms=<n>` (la fila llega a Room en 30 s o no); en un SDK de
+    `RealtimeSupport.MEASURED_SDKS` fallan si no la vio; en otro, solo registran la medida y comprueban que no está en
+    la lista (§14, I5);
+  - `unsupported_versions_match_measurements`: falla en los dos sentidos, con el SDK que añadir o quitar: listado y
+    algún disparador no vio la escritura, o los dos la vieron y no está listado; uno de dos: no se lista y va al
+    director;
+  - `stat_reads_back_a_known_mtime_on_shared_storage` (tareas 17 y 18): un archivo de `Download` con una hora de
+    modificación conocida (con milisegundos, `setLastModified`) la devuelve por el mismo `stat` de la vigilancia
+    (`FileStamps.read`, `st_mtim`), y su tamaño;
   - `filter_on_one_ongoing_notification` (el filtro aloja la vigilancia: una sola notificación continua, nunca la de
     `FileWatchService`), `filter_off_watch_service_notification` (`FileWatchService` con su notificación en
     `file_watch`, la única), `realtime_off_no_ongoing_and_periodic_finds_new_file` (ninguna continua; la comprobación
@@ -1050,18 +1058,36 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `files_per_second=<n> sdk=<n>` [S7], `cursor_write_ms=` (media de 200 escrituras del cursor en un almacén propio) y
   `unlisted=`/`truncated=`; falla si una carpeta del almacenamiento compartido no se pudo listar, que dejaría todas las
   pasadas incompletas, tarea 20) y `boot_starts_watch_service_on_this_sdk` (`boot-prepare` deja el módulo encendido
-  con tiempo real y el filtro apagado; `adb reboot` y `wait-for-device`; la CI lee si `FileWatchService` corre antes de
-  `boot-check`, porque `am instrument` para la app, y lo pasa con `-e e2eBootService`). Sin biblioteca de pruebas de
-  WorkManager. El script exige la línea «WatchEndToEndTest passed <prueba>» de las doce e imprime las medidas por API.
+  con tiempo real y el filtro apagado; `adb reboot` y `wait-for-device`; la CI lee si `FileWatchService` corre en
+  primer plano antes de `boot-check`, porque `am instrument` para la app, y lo pasa con `-e e2eBootService`) y
+  `sticky_restart_brings_the_watch_service_back` (`sticky-check`, tarea 19, §14: la CI abre la app con esos ajustes, ve
+  `FileWatchService` en primer plano, manda la app al fondo, declara un `kill` de `main` y mata el proceso principal con
+  `su 0 kill -9`; espera hasta 180 s a que el servicio vuelva en primer plano en un proceso nuevo y lo pasa con
+  `-e e2eStickyService`). La pasada semanal comprueba que sigue de verdad: en cada mirada hasta el final la cuenta no
+  baja de donde se paró y el inicio de la pasada es el mismo, y se la ve seguir más allá de ese punto (revisión I3).
+  Sin biblioteca de pruebas de WorkManager. El script exige la línea «WatchEndToEndTest passed <prueba>» de las
+  catorce e imprime las medidas por API.
+- **`AppScanWorkerEndToEndTest.full_scan_replaced_in_the_background_enters_the_foreground_or_logs_refused`**
+  (decisiones del director 6 §11 y §14, I2; su propio paso, `-e e2eBackgroundReplace true`): un `FULL` en primer plano,
+  la app al fondo (HOME, 15 s para que pase el margen tras dejar la pantalla), el filtro apagado y «Analizar ahora»
+  otra vez, que reemplaza el trabajo en marcha. El nuevo trabajo entra en primer plano (su propia muestra FG3, id 3) o
+  registra la línea «foreground refused» del worker, y acaba `SUCCEEDED`; registra `background_replace
+  outcome=<foreground|refused> sdk=<n>`. Ni lo uno ni lo otro: Importante, al director, sin repetir.
 - **Medidas por API (de la CI; pendientes hasta la primera ejecución con estas pruebas).** Se anotan aquí tras cada
-  ejecución, y `RealtimeSupport.UNSUPPORTED_SDKS` se fija con ellas (vacía si los dos disparadores ven la escritura en
-  las tres imágenes). **Ninguna versión se da por «Tiempo real» sin esta medida.**
+  ejecución. `RealtimeSupport.MEASURED_SDKS` es una lista de permitidos (§14, I4): un SDK entra solo si **los dos**
+  disparadores vieron la escritura en su imagen de la CI; cualquier otro, también los futuros, tiene «Revisión cada 15
+  minutos». Hoy está vacía. Además de los tres emuladores obligatorios, dos jobs de solo medida, `emulator (35,
+  google_apis)` y `emulator (36, google_apis)`, corren las dos pruebas de disparadores con la comprobación de fallos
+  (nombres de check nuevos, fuera del conjunto obligatorio de `main`). **Ninguna versión se da por «Tiempo real» sin
+  esta medida.**
 
-  | API | `FileObserver` (`seen`, ms) | MediaStore (`seen`, ms) | `FileWatchService` tras reiniciar | archivos/s semanal | escritura del cursor (ms) | `unlisted` |
-  |---|---|---|---|---|---|---|
-  | 34 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
-  | 37.0 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
-  | 37.2 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
+  | API | `FileObserver` (`seen`, ms) | MediaStore (`seen`, ms) | `FileWatchService` tras reiniciar | tras matar el proceso | reemplazo en segundo plano | archivos/s semanal | escritura del cursor (ms) | `unlisted` |
+  |---|---|---|---|---|---|---|---|---|
+  | 34 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
+  | 35 (solo medida) | pendiente | pendiente | — | — | — | — | — | — |
+  | 36 (solo medida) | pendiente | pendiente | — | — | — | — | — | — |
+  | 37.0 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
+  | 37.2 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
 - **Puntos de fallo de la app (`TestHooks`)**: `TestHooks.point(name)` existe en los tres tipos de compilación
   (`src/debug`, `src/release`, `src/prueba`). En release y prueba está vacío; en debug, si existe
   `filesDir/test-hooks/<name>`, lo borra (se dispara una vez) y hace `Process.killProcess(myPid())`. Es inerte hasta que
@@ -1071,7 +1097,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `mid-move-after-q`, en `Quarantine.moveLocked()` con `<id>.q` completo y el original aún en su sitio (tarea 27).
   `TestHooks.flag(name)` (tarea 28) es un interruptor: activo mientras exista el fichero, nunca se gasta ni mata; en
   release y prueba siempre es falso. Banderas: `watch-only-file-observer` y `watch-only-media-store`
-  (`AppGraph.newWatchHost`) y `force-no-realtime` (`AppGraph.fileWatch`). El job **build** comprueba que la cadena `test-hooks` está en algún `classes*.dex` de la APK debug (si no, la
+  (`AppGraph.newWatchHost`), y `force-realtime` y `force-no-realtime` (`AppGraph.fileWatch`). Las pruebas JVM de
+  `FileWatchServiceTest` arman `force-realtime` (corren en la variante debug). El job **build** comprueba que la cadena `test-hooks` está en algún `classes*.dex` de la APK debug (si no, la
   comprobación estaría ciega) y en ninguno de la de release, y el job de la APK de prueba, en ninguno de la suya.
 
 #### Comprobación de fallos de cada paso y estrés de primer plano
@@ -1093,7 +1120,11 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   `crash` (Java), `signal` (señal fatal, tombstone, informe de debuggerd), `anr` y `kill` (una instancia de proceso que
   murió sin ninguno de los otros tres, sin que la matara ActivityManager —`Killing <pid>:` o `am_kill`, como al
   desenlazar un proceso aislado o al terminar `am instrument`— y sin rastro del matador por falta de memoria: así acaba
-  un proceso que se mata a sí mismo o al que mata su vigilante). Los patrones van anclados al nombre del paquete. Se
+  un proceso que se mata a sí mismo o al que mata su vigilante). Una muerte por ActivityManager solo se explica por un
+  motivo de la lista (menor m5 de la tarea 7, §14): de falta de memoria (`low mem…`, `lmk`) o uno del propio sistema
+  (`isolated not needed`, `stop <paquete>…`, `finished inst`, `remove task`, permisos revocados, `empty #n`,
+  `cached #n`, `trim empty`, `too many cached`); con otro (`excessive cpu`…) la muerte es un fallo `kill` y el informe
+  muestra la línea de ActivityManager. Los patrones van anclados al nombre del paquete. Se
   cuentan instancias de proceso (pids) por proceso y tipo.
 - **Declaraciones:** una prueba que hace fallar un proceso a propósito lo declara **antes** con `E2e.declareFault(process,
   kind, count, what)`, que registra `e2e-declared-fault process=<main|analyzer> kind=<crash|signal|anr|kill>
@@ -1110,9 +1141,15 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   proceso** si no es ni principio ni final de ninguno (no cuenta, aunque su pid fuera nuestro: el bucle de caídas del
   HAL de UWB de la imagen 37.2, ejecución 48846651633). Una línea sin nombre legible, o con uno que no se distingue
   del nuestro (un principio cortado como `io.github.egt17`, que comparte la app de prueba, o un final de menos de
-  8 caracteres), sigue la regla del pid: un pid reutilizado cuenta como de la app y el paso es rojo. Única excepción:
-  una línea sin nombre de un pid cuyas líneas con nombre de la misma ventana nombran todas a otro proceso (y ninguna
-  al nuestro) es de esa caída.
+  8 caracteres), sigue la regla del pid: un pid reutilizado cuenta como de la app y el paso es rojo, aunque otras
+  líneas del mismo pid nombren a otro proceso (sin excepción; revisión de 27+28 m1). No es nombre legible (revisión
+  I1): un marcador (`<unknown>` de bionic, `>>> <unknown> <<<` de debuggerd, `<pre-initialized>`), el de un zygote o
+  de un proceso aún sin especializar (`zygote`, `zygote64`, `usap64`, `app_process64`, `main`), uno vacío o un texto
+  que no es nombre de proceso (espacios, paréntesis): justo lo que imprime una caída nuestra antes o durante la
+  especialización, o con la memoria rota. Una línea que nombra uno de nuestros procesos se etiqueta con ese nombre, no
+  con lo que fue su pid (m2). Tras `adb reboot` la CI escribe en el registro continuo la línea
+  `e2e-faults: device rebooted, pid map reset`, y las líneas que siguen se leen solo con los procesos arrancados
+  después (m3: los demonios del arranque reutilizan los pids de la app).
 - **Estrés de primer plano** (solo a mano: `workflow_dispatch` con `foreground_stress`, más `foreground_stress_runs`,
   50 por defecto, y `foreground_replace_runs`, 10): tras la ejecución normal de `AppScanWorkerEndToEndTest`, la clase
   corre `foreground_stress_runs` veces y su reproducción dirigida (un `FULL` reemplazado mientras corre,
@@ -1223,8 +1260,12 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Archivos en un móvil real** (tareas 19, 24 y 11; Plan 5b): (1) con el filtro apagado y el módulo encendido,
   reiniciar → `FileWatchService` arranca en la ventana del arranque (Android 14, 15 y 16+, `specialUse`); (2) un
   `startForeground` que falla (p. ej. sin permiso de notificaciones y con la app en segundo plano) seguido de
-  `stopSelf` no produce el cierre «did not call startForeground»; (3) matar el proceso con `FileWatchService` en
-  marcha → el sistema lo vuelve a arrancar (sticky) desde segundo plano; (4) compartir un archivo desde otra app real
+  `stopSelf` no produce el cierre «did not call startForeground» (en la JVM lo cubre
+  `FileWatchServiceTest.foreground_refused_reports_stopped_with_periodic_enqueued`; en el emulador no se puede forzar);
+  (3) con el filtro en marcha alojando la vigilancia, pararlo con la app en segundo plano → `FileWatchService` toma el
+  relevo o el aviso «refused» queda en el registro (el caso automático más cercano es el reemplazo en segundo plano de
+  `AppScanWorkerEndToEndTest`); el reinicio sticky tras matar el proceso lo comprueba el emulador
+  (`sticky_restart_brings_the_watch_service_back`); (4) compartir un archivo desde otra app real
   (Archivos, un navegador) → se analiza; compartir un `file://` → no se abre; (5) «Mover a cuarentena» de un documento
   compartido solo con lectura → la copia queda y se pide borrarlo en su app (`SecurityException` del proveedor); (6) un
   proveedor real que no acepta `"wt"` al «Guardar como» → se escribe con `"w"`; (7) una APK de más de 256 MiB → «No se
@@ -2019,8 +2060,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     (`Quarantine.restoreTargets`), la cola no la analiza, así que nunca la vuelve a mover a cuarentena.
 - **Vigilancia de archivos (tarea 19, spec §5.4, §5.7):** `WatchCoordinator` (`graph.fileWatch`, en su propio
   despachador serie) decide quién vigila con `WatchPlan.owner`: módulo apagado o sin acceso ⇒ nadie; interruptor de
-  tiempo real apagado o versión sin soporte (`RealtimeSupport.UNSUPPORTED_SDKS`, vacío hasta medirlo en la tarea 28)
-  ⇒ solo la revisión de 15 min; filtro en marcha y no atascado ⇒ el servicio del filtro; si no, el servicio propio
+  tiempo real apagado o versión que no está en la lista de permitidos medida por la CI
+  (`RealtimeSupport.MEASURED_SDKS`, vacía hasta que la CI la mida; tarea 28, decisiones del director 6 §14) ⇒ solo la
+  revisión de 15 min; filtro en marcha y no atascado ⇒ el servicio del filtro; si no, el servicio propio
   `FileWatchService`. Cada cambio de dueño es un `FileWatchHost` nuevo (vigilante, `DownloadsObserver`, antirrebote y
   revisión de recuperación, tras leer otra vez el acceso), así que cada traspaso hace una revisión de recuperación; el
   paso a «solo 15 min» hace la suya. `files-periodic` (`FileScanWorker`, modo `PERIODIC`, cada 15 min, política
@@ -2307,8 +2349,11 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   lanza esa clase sola, primero, con su SHA-256; exige la línea `EgtKorinE2E` de cada una de sus ocho pruebas. Después
   corren `AnalyzerEndToEndTest` (con las dos variantes del objetivo), sus dos fases y la prueba del permiso, cada una en
   su paso, y `AppScanWorkerEndToEndTest` (tope de 900 s); al final, `FileScanEndToEndTest` y `WatchEndToEndTest` (Plan
-  5b, tareas 27 y 28), cada fase en su paso, con el señuelo `e2e-decoy.apk` instalado y un `adb reboot` (el lector del
-  registro continuo se arranca de nuevo tras él); la ejecución principal excluye las cinco clases. Antes de cada
+  5b, tareas 27 y 28), cada fase en su paso, con el señuelo `e2e-decoy.apk` instalado, el reemplazo en segundo plano
+  del escaneo de apps, el reinicio sticky (`su 0 kill -9`) y un `adb reboot` (el lector del registro continuo se pone
+  al día, se para y se arranca de nuevo tras él, detrás de la marca de reinicio); la ejecución principal excluye las
+  cinco clases. Dos patas más de la matriz, API 35 y 36 (`measure-only`), solo miden los disparadores de
+  `WatchEndToEndTest` y no son checks obligatorios. Antes de cada
   `adb logcat -c` entre pasos, el registro continuo se pone al día (`clear_log`, menor m2 de la tarea 7). Cada paso
   pasa además la comprobación de fallos de «Comprobación de fallos de cada paso y estrés de primer plano». El
   nombre del job se fija con `name:` para que la clave nueva no cambie

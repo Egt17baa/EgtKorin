@@ -552,6 +552,17 @@ jobs:
           - api-level: "37.2"
             target: google_apis_ps16k
             page-size: "16384"
+          # Director decisions 6 §14 (I4): Android 15 and 16 measured for «Tiempo real» (the two trigger tests of
+          # WatchEndToEndTest only, with the fault check). New check names, not required by main's ruleset; what they
+          # log decides RealtimeSupport.MEASURED_SDKS (both triggers seen ⇒ listed).
+          - api-level: "35"
+            target: google_apis
+            page-size: "4096"
+            measure-only: "true"
+          - api-level: "36"
+            target: google_apis
+            page-size: "4096"
+            measure-only: "true"
     steps:
       # The repository uses git's SHA-256 object format, which actions/checkout
       # cannot fetch (it initialises a SHA-1 repository). Check out manually.
@@ -681,6 +692,11 @@ jobs:
           # Plan 5b Task 27: «Acceso a todos los archivos» (an app op; Android 14+ only, so no pm grant of the old
           # storage permissions). The file tests check it; the no-access and 5a-install runs deny it for their run.
           adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
+          # Director decisions 6 §14 (I4): «Tiempo real» only on the SDKs RealtimeSupport lists, from these jobs'
+          # measurements. The debug build's flag force-realtime (read when the app's process makes its watch, so armed
+          # before any run; never used up) lets every image measure the triggers and run the watch's own tests; the
+          # trigger tests and the version check then hold the list to the measurement.
+          adb shell "run-as $pkg sh -c 'mkdir -p files/test-hooks && touch files/test-hooks/force-realtime'"
           # What a failed run leaves to read: the app's own warnings, crashes, the VPN, the system's view of the
           # app's services and notifications (ActivityManager, NotificationService, WorkManager's WM-* tags; Task 6d),
           # the low-memory killer and the memory left (Task 6d round 3: a run killed for memory, not by a fault, must
@@ -862,6 +878,45 @@ jobs:
             fi
           }
           step_before="$RUNNER_TEMP/step-before.log"
+          # True when FileWatchService runs in the foreground (its ServiceRecord says isForeground=true; a record that
+          # only waits for its restart does not). Not a pipe: with pipefail, an early stop would read as absent.
+          watch_service_up() {
+            local dump
+            dump="$(adb shell dumpsys activity services "$pkg" 2>/dev/null || true)"
+            awk '/\* ServiceRecord\{/ { inside = ($0 ~ /FileWatchService/) } inside && /isForeground=true/ { up = 1 }
+              END { exit !up }' <<<"$dump"
+          }
+          # Director decisions 6 §14 (I4): the measurement-only jobs (SDK 35, 36) run the two trigger tests of
+          # WatchEndToEndTest, with the fault check of their window and of the lines after it, and end.
+          if [ "${MEASURE_ONLY:-false}" = "true" ]; then
+            watch_test="$pkg.files.WatchEndToEndTest"
+            adb logcat -c || true
+            prepare_step "$step_before"
+            out="$(timeout 600 adb shell am instrument -w -e class \
+              "$watch_test#shell_write_seen_by_file_observer_within_30s,$watch_test#shell_write_seen_by_media_store_within_30s" \
+              "$runner" 2>&1 || true)"
+            check_step "file watch triggers, measurement (Plan 5b Task 28)" "$step_before" "$out"
+            logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+            for t in shell_write_seen_by_file_observer_within_30s shell_write_seen_by_media_store_within_30s; do
+              if ! grep -q "WatchEndToEndTest passed $t:" <<<"$logged"; then
+                echo "::error::WatchEndToEndTest.$t did not log that it passed (skipped or not run)"
+                exit 1
+              fi
+            done
+            triggers="$({ grep -oE 'trigger=[a-z_]+ sdk=[0-9]+ seen=[a-z]+ ms=-?[0-9]+' <<<"$logged" || true; } \
+              | sort -u | tr '\n' ' ')"
+            echo "file watch triggers on API $sdk: $triggers"
+            echo "- file watch triggers, API $sdk (measurement only): $triggers" >> "$GITHUB_STEP_SUMMARY"
+            step_t0="$(now_ms)"
+            prep_ms=0
+            faults_verdict "$step_before" "" push
+            if [ "$verdict" != "green" ]; then
+              echo "::error::a fault of the app or :analyzer after the measurement (lines above)"
+              dump_failure
+              exit 1
+            fi
+            exit 0
+          fi
           # Plan 5a Task 16: the app scan end to end, alone and first, with the target's SHA-256 (CI computed it;
           # the test injects it into a hash list of its own). A test skipped by an assumption also reports OK:
           # require the line each test logs when it passed.
@@ -1204,7 +1259,8 @@ jobs:
           require_passed WatchEndToEndTest shell_write_seen_by_file_observer_within_30s \
             shell_write_seen_by_media_store_within_30s unsupported_versions_match_measurements \
             filter_on_one_ongoing_notification filter_off_watch_service_notification \
-            realtime_off_no_ongoing_and_periodic_finds_new_file system_intents_never_reach_the_decoy
+            realtime_off_no_ongoing_and_periodic_finds_new_file system_intents_never_reach_the_decoy \
+            stat_reads_back_a_known_mtime_on_shared_storage
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           echo "file watch triggers on API $sdk: $({ grep -oE 'trigger=[a-z_]+ sdk=[0-9]+ seen=[a-z]+ ms=-?[0-9]+' \
             <<<"$logged" || true; } | sort -u | tr '\n' ' ')"
@@ -1238,12 +1294,80 @@ jobs:
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           echo "full file pass on API $sdk: $({ grep -oE '(files_per_second|cursor_write_ms)=[0-9.]+|unlisted=[a-z]+' \
             <<<"$logged" || true; } | tr '\n' ' ')"
+          # Director decisions 6 §11, §14 (I2): a FULL app scan replaced while the app is in the back and the filter
+          # off enters the foreground (id 3) or logs the worker's «refused» line; the outcome is logged. Neither ⇒
+          # Important, to the director.
+          e2e_run "app scan replaced in the background (Plan 5b Task 28, director §11)" \
+            "$worker_test#full_scan_replaced_in_the_background_enters_the_foreground_or_logs_refused" \
+            -e e2eBackgroundReplace true -e e2eTargetApk "$target_on_device"
+          require_passed AppScanWorkerEndToEndTest \
+            full_scan_replaced_in_the_background_enters_the_foreground_or_logs_refused
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          echo "app scan replaced in the background on API $sdk: $({ grep -oE 'background_replace outcome=[a-z+]+' \
+            <<<"$logged" || true; } | tail -n 1)"
+          # Task 28 (Task 19's device items): the module on, real time, the filter off (boot-prepare's settings), for
+          # the sticky restart and then the boot.
+          e2e_run "boot, prepare (Plan 5b Task 28)" "$watch_test#boot_prepare" -e e2eWatchPhase boot-prepare
+          # Director decisions 6 §14: the sticky restart. The app opened (am instrument stopped it), FileWatchService
+          # in the foreground, the app sent to the back; the main process killed (kill -9, declared as a kill of main
+          # first); whether the service comes back in a new process is read here, then checked by its run.
+          clear_log
+          prepare_step "$step_before"
+          adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
+          sticky_up=0
+          for _ in $(seq 1 60); do
+            if watch_service_up; then sticky_up=1; break; fi
+            sleep 1
+          done
+          if [ "$sticky_up" -ne 1 ]; then
+            echo "::error::FileWatchService not in the foreground after the app opened (API $sdk)"
+            dump_failure
+            exit 1
+          fi
+          adb shell input keyevent KEYCODE_HOME
+          main_pid="$(adb shell pidof "$pkg" | tr -d '\r')"
+          if ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
+            echo "::error::the app's main process is not one pid: '$main_pid'"
+            exit 1
+          fi
+          adb shell log -t EgtKorinE2E \
+            "e2e-declared-fault process=main kind=kill count=1 what=sticky restart: kill -9 of the main process"
+          if ! adb shell su 0 kill -9 "$main_pid"; then
+            echo "::error::su 0 kill -9 failed on API $sdk: the sticky restart cannot be checked"
+            exit 1
+          fi
+          sticky_service=absent
+          sticky_seconds=none
+          for i in $(seq 1 180); do
+            now_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
+            if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && watch_service_up; then
+              sticky_service=running
+              sticky_seconds="$i"
+              break
+            fi
+            sleep 1
+          done
+          echo "file watch after a kill of the main process on API $sdk: FileWatchService $sticky_service" \
+            "(${sticky_seconds}s after the kill)"
+          adb shell dumpsys activity services "$pkg" | head -n 40 || true
+          faults_verdict "$step_before" "" push
+          if [ "$verdict" != "green" ]; then
+            echo "::error::sticky restart: the death was not the declared kill of the main process alone (lines above)"
+            dump_failure
+            exit 1
+          fi
+          e2e_run "sticky restart, check (Plan 5b Task 28)" "$watch_test#sticky_restart_brings_the_watch_service_back" \
+            -e e2eWatchPhase sticky-check -e e2eStickyService "$sticky_service" -e e2eStickySeconds "$sticky_seconds"
+          require_passed WatchEndToEndTest sticky_restart_brings_the_watch_service_back
           # Task 28 (Task 19's device items): after a reboot the boot receiver starts FileWatchService in the boot
           # window. am instrument stops the app first, so whether it runs is read here, before the check's run. The
-          # streamed log ends with the device's adb connection: a new reader appends to the same file after the boot,
-          # and the next window starts there (the boot's own lines are read with it).
-          e2e_run "boot, prepare (Plan 5b Task 28)" "$watch_test#boot_prepare" -e e2eWatchPhase boot-prepare
+          # streamed log ends with the device's adb connection: the reader is synced first (its lines up to here are
+          # read by the next window), then a new reader appends to the same file after the boot, after the reboot
+          # mark that starts e2e_faults.py's pid map again (review m3: boot daemons reuse the app's old pids).
+          e2e_run "boot, prepare again (Plan 5b Task 28)" "$watch_test#boot_prepare" -e e2eWatchPhase boot-prepare
+          sync_stream || echo "::warning::the streamed log lags before the reboot (its lines up to here may be lost)"
           kill "$stream_pid" 2>/dev/null || true
+          wait "$stream_pid" 2>/dev/null || true
           adb reboot
           timeout 300 adb wait-for-device
           booted=0
@@ -1258,14 +1382,15 @@ jobs:
             echo "::error::the emulator did not finish booting after adb reboot (API $sdk)"
             exit 1
           fi
-          window_start="$(stat -c %s "$stream")"
+          # A partial last line of the old reader stays its own; the mark is a line of its own.
+          printf '\n%s\n' "e2e-faults: device rebooted, pid map reset" >> "$stream"
           adb logcat -b main -b system -b crash -b events >> "$stream" 2>/dev/null &
           stream_pid=$!
           trap 'sudo -n kill "$stub" 2>/dev/null || true; kill "$stream_pid" 2>/dev/null || true' EXIT
           boot_service=absent
           boot_seconds=none
           for i in $(seq 1 60); do
-            if adb shell dumpsys activity services "$pkg" | grep -q FileWatchService; then
+            if watch_service_up; then
               boot_service=running
               boot_seconds="$i"
               break
@@ -1303,6 +1428,8 @@ jobs:
       - name: engine smoke test (API ${{ matrix.api-level }}, ${{ matrix.target }}, x86_64)
         env:
           EXPECTED_PAGE_SIZE: ${{ matrix.page-size }}
+          # Director decisions 6 §14 (I4): the measurement-only entries (SDK 35, 36).
+          MEASURE_ONLY: ${{ matrix.measure-only || 'false' }}
           # Task 6d: the manual foreground stress (empty inputs on push and pull_request: off).
           FOREGROUND_STRESS: ${{ inputs.foreground_stress && 'true' || 'false' }}
           # format(): a number input of 0 is falsy, and «|| 50» would turn it into 50; its string «0» is not.
