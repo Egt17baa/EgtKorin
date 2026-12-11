@@ -517,9 +517,16 @@ abstract class MergeDebugTrackers : DefaultTask() {
         check(added["format"] == doc["format"] && added["license"] == doc["license"]) {
             "android/e2e-target/tracker.json: format or license differs from data/trackers.json"
         }
+        // The merge writes only the keys it knows: any other key fails the build, never silently dropped.
+        for ((file, d) in listOf("data/trackers.json" to doc, "android/e2e-target/tracker.json" to added)) {
+            check(d.keys == DOC_KEYS) { "$file: keys ${d.keys} differ from $DOC_KEYS" }
+        }
 
         @Suppress("UNCHECKED_CAST")
         val trackers = (doc["trackers"] as List<Map<String, Any?>>) + (added["trackers"] as List<Map<String, Any?>>)
+        for (t in trackers) {
+            check(t.keys == TRACKER_KEYS) { "tracker ${t["id"]}: keys ${t.keys} differ from $TRACKER_KEYS" }
+        }
         val ids = trackers.map { it["id"] as String }
         check(ids.toSet().size == ids.size) { "duplicate tracker id in the debug trackers.json: $ids" }
 
@@ -537,6 +544,11 @@ abstract class MergeDebugTrackers : DefaultTask() {
         val out = outputDir.get().asFile
         out.listFiles()?.forEach { it.deleteRecursively() }
         out.resolve("trackers.json").writeText(text, Charsets.UTF_8)
+    }
+
+    private companion object {
+        val DOC_KEYS = setOf("format", "license", "trackers")
+        val TRACKER_KEYS = setOf("id", "name", "category", "prefixes")
     }
 }
 

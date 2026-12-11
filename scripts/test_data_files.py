@@ -229,6 +229,9 @@ class DomainFiles(unittest.TestCase):
         self.assertEqual(extra["prefixes"], ["Lio/github/egt17baa/e2etarget/tracker/"])
         self.assertIn(extra["category"], {"ads", "analytics", "crash", "marketing"})
         self.assertNotIn(extra["id"], {t["id"] for t in doc["trackers"]})
+        # mergeDebugTrackers writes only these keys and fails the build on any other (Task 7c carry).
+        for t in doc["trackers"] + extra_doc["trackers"]:
+            self.assertEqual(set(t), {"id", "name", "category", "prefixes"}, t["id"])
         doc["trackers"] = sorted(doc["trackers"] + [extra], key=lambda t: t["id"])
         self.check_trackers_doc(doc)
 
