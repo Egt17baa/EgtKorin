@@ -488,6 +488,26 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+class BarePlatformDomainsTests(unittest.TestCase):
+    """7c review m1: lists.yml's bare-domain guard reads each line the way korin's domains parser does."""
+
+    def test_korin_normalisation(self):
+        text = ("# header\n"
+                "firebaseio.com.\n"
+                "  AppSpot.COM   # comment\n"
+                "sub.firebaseio.com\n"
+                "example.org\n")
+        self.assertEqual(pl.bare_platform_domains(text), ["appspot.com", "firebaseio.com"])
+
+    def test_clean_file(self):
+        self.assertEqual(pl.bare_platform_domains("x.appspot.com\nfoo.firebaseio.com\n#appspot.com\n"), [])
+
+    def test_domain_line(self):
+        self.assertEqual(pl.korin_domain(" A.Example. # x"), "a.example")
+        self.assertEqual(pl.korin_domain("# only a comment"), "")
+        self.assertEqual(pl.korin_domain("a.example.."), "a.example.")
+
+
 class ReleaseStateTests(unittest.TestCase):
     """Classification lists.yml uses to choose --previous (final review I2)."""
 

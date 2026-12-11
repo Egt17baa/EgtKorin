@@ -9,7 +9,7 @@
 
 use korin_core::filter::{DomainSet, MatchKind};
 use korin_core::hashset::{
-    HashSet256, Sha256, parse_hash_csv_column, parse_hash_lines, sha256_reader,
+    EMPTY_SHA256, HashSet256, Sha256, parse_hash_csv_column, parse_hash_lines, sha256_reader,
 };
 use korin_core::lists::{ListFormat, parse_list};
 use korin_core::manifest::{ListEntry, ListKind, Manifest, SourceInfo, validate_manifest_json};
@@ -760,6 +760,11 @@ fn collect_inputs(
                     })?,
                     None => parse_hash_lines(&text),
                 };
+                // The empty-file SHA-256 is never an entry (7c review m5): a source whose only
+                // valid row is that hash has no valid entries. Counted as skipped, here and for the kind.
+                let total = h.len();
+                let h: Vec<Sha256> = h.into_iter().filter(|x| *x != EMPTY_SHA256).collect();
+                let skipped = skipped + (total - h.len());
                 acc.skipped += skipped;
                 let n = h.len();
                 acc.hashes.extend(h);

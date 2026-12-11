@@ -107,10 +107,19 @@ class HomeScreenTest {
     }
 
     @Test
-    fun `failed settings show an unknown status, never protected`() {
-        show(state().copy(settingsFailed = true))
+    fun `an unreadable filter state shows an unknown status, never protected`() {
+        show(state().copy(filterFailed = true))
         rule.onNodeWithText("Estado de la protección desconocido").assertExists()
         rule.onNodeWithText("Estás protegido").assertDoesNotExist()
+    }
+
+    // Spec 5b §6 M11: settings that cannot be read do not hide the filter state, which is known.
+    @Test
+    fun `unreadable settings show the filter state with a note`() {
+        show(state(FilterState.Fallback).copy(settingsFailed = true))
+        rule.onNodeWithText("La protección está detenida por un error; tienes internet sin filtrar").assertExists()
+        rule.onNodeWithText("No se pudieron leer o guardar los ajustes.").assertExists()
+        rule.onNodeWithText("Estado de la protección desconocido").assertDoesNotExist()
     }
 
     @Test

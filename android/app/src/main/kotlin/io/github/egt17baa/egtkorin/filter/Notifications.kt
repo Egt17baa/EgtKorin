@@ -156,7 +156,8 @@ class FilterNotifications(
         appLabel: String?,
     ) {
         val id = dangerIds.idFor(domain)
-        // The text is the spec's sentence, verbatim; the category goes in the title.
+        // The Task 12 texts (opinion 2026-12-11, I1): the block is attributed to a list, never asserted by EgtKorin;
+        // the title names the list's category (phishing or known malware), never a source or stalkerware.
         val title =
             if (category == FilterCategory.PHISHING) R.string.danger_title_phishing else R.string.danger_title_malware
         val what = ctx.getString(R.string.danger_text, domain)

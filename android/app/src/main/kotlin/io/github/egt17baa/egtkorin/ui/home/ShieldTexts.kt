@@ -55,7 +55,9 @@ internal fun shieldDetails(state: HomeState): List<String> {
         }
     val running = state.filter is FilterState.Active || state.filter is FilterState.Paused
     val operator = if (running && state.operatorFallback) stringResource(R.string.operator_fallback) else null
-    return main + listOfNotNull(operator)
+    val checking = state.shield == Shield.Checking
+    val settings = if (state.settingsUnreadable && !checking) stringResource(R.string.settings_failed) else null
+    return main + listOfNotNull(operator, settings)
 }
 
 private fun simpleDetail(shield: Shield): Int =

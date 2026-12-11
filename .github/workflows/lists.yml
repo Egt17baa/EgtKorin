@@ -253,6 +253,8 @@ jobs:
             data/sources.json <<'PY'
           import json, re, sys
           from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from publish_lists import bare_platform_domains
           PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
           manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           out = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
@@ -278,7 +280,7 @@ jobs:
                       print("::warning::%s: %s CSV rows skipped (shape drift upstream?)" % (s["id"], line[0].group(3)))
               if s["kind"] == "malware":
                   text = (downloads / s["id"]).read_text(encoding="utf-8", errors="replace")
-                  bare = sorted({l.strip().lower() for l in text.splitlines()} & {"appspot.com", "firebaseio.com"})
+                  bare = bare_platform_domains(text)  # each line as korin reads it (7c review m1)
                   if bare:
                       errors.append("%s lists the bare platform domain(s) %s" % (s["id"], ", ".join(bare)))
           for e in errors:

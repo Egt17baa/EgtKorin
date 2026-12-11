@@ -441,6 +441,71 @@ class ListsRecoveryTest {
         assertEquals(2, generations())
     }
 
+    // Task 8 review (fail-open): a manifest check that fails for storage or memory says nothing about the
+    // generation; only a content refusal (a bad signature, a bad JSON) may count it as untrusted and reset the store.
+
+    /** [engine], except that verifying any manifest throws [failure]. */
+    private fun failingVerify(failure: KorinException) =
+        object : KorinNativeApi by engine {
+            override fun nativeVerifyManifest(
+                publicKeysHex: Array<String>,
+                sig: ByteArray,
+                manifest: ByteArray,
+            ): String = throw failure
+        }
+
+    @Test
+    fun recovery_transient_manifest_errors_never_reset() {
+        twoGenerations()
+        corruptPointer("garbage")
+
+        for (kind in listOf(KorinErrorKind.IO, KorinErrorKind.MEMORY)) {
+            val outcome = store.recoverPointer(failingVerify(KorinException("no", kind)), ListsKeys.PUBLIC_KEYS_HEX)
+            assertEquals("$kind is not a bad signature", PointerRecovery.Inconclusive, outcome)
+            assertEquals("$kind: nothing deleted", 2, generations())
+        }
+
+        val content = failingVerify(KorinException("bad signature", KorinErrorKind.CONTENT))
+        assertEquals(PointerRecovery.Reset, store.recoverPointer(content, ListsKeys.PUBLIC_KEYS_HEX))
+    }
+
+    // Fix round 1 (I1): only a content refusal (or a limit, a property of the file) is a verdict on a generation. A
+    // panic, a JNI failure, an unknown code or a bad argument says nothing about the lists: the store, its
+    // generations and its anti-rollback floor stay untouched, and the run reports an error.
+    @Test
+    fun recovery_internal_or_argument_errors_never_reset() {
+        twoGenerations()
+        val newest = checkNotNull(store.active()).files.getValue("ads")
+        corruptPointer("garbage")
+        val pointer = File(root, "active").readBytes()
+
+        for (kind in listOf(KorinErrorKind.INTERNAL, KorinErrorKind.ARGUMENT)) {
+            val verify = failingVerify(KorinException("JNI error: x", kind))
+            assertEquals("$kind on every manifest", PointerRecovery.Inconclusive, store.recoverPointer(verify, keys()))
+            val check = failingCheck(newest, KorinException("internal error (panic in native code)", kind))
+            assertEquals("$kind on a list", PointerRecovery.Inconclusive, store.recoverPointer(check, keys()))
+            assertEquals("$kind: nothing deleted", 2, generations())
+            assertArrayEquals("$kind: the pointer (and its floor) untouched", pointer, File(root, "active").readBytes())
+        }
+        val limit = failingVerify(KorinException("manifest larger than 1 MiB", KorinErrorKind.LIMIT))
+        assertEquals("a limit is a verdict on the file", PointerRecovery.Reset, store.recoverPointer(limit, keys()))
+    }
+
+    private fun keys() = ListsKeys.PUBLIC_KEYS_HEX
+
+    @Test
+    fun recovery_list_check_out_of_memory_is_not_a_broken_list() {
+        twoGenerations()
+        val newest = checkNotNull(store.active()).files.getValue("ads")
+        corruptPointer("garbage")
+
+        val memory = failingCheck(newest, KorinException("out of memory", KorinErrorKind.MEMORY))
+        val outcome = store.recoverPointer(memory, ListsKeys.PUBLIC_KEYS_HEX)
+
+        assertEquals(PointerRecovery.Inconclusive, outcome)
+        assertEquals(2, generations())
+    }
+
     /** Fixture #15 (pendientes 5a): a list with the signed size and another SHA-256 reaches the engine's hash check. */
     @Test
     fun recovery_with_right_size_wrong_hash_is_bad_file() {

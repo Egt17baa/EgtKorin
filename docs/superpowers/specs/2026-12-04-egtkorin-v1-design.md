@@ -309,6 +309,10 @@ activos, y si no, "Protección parcial" con lo que falta.
   notificación de bloqueo de phishing.
 - Notificación al bloquear phishing/malware ("Hemos bloqueado una web
   peligrosa: dominio"). Anuncios y rastreadores se bloquean en silencio.
+  *Nota (2026-12-11, Tarea 26):* los textos actuales salen de la Tarea 12 (dictamen
+  `docs/legal/dictamenes/2026-12-11-textos-del-antimalware-de-archivos.md`, I1): el título nombra la lista
+  («Web bloqueada: figura en una lista de phishing» o «… de malware conocido») y el cuerpo es «Bloqueada porque
+  figura en una lista de EgtKorin: dominio». La frase de arriba ya no se usa.
 
 **Limitaciones conocidas (se documentan en la app):** apps/navegadores con
 DNS cifrado propio (DoH) o "DNS privado" estricto del sistema pueden saltarse

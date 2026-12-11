@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -142,7 +143,7 @@ class FilterRunnerTest {
     }
 
     @Test
-    fun `revoke_sets_off_and_disables - filter stopped, tunnel closed, Off, filterEnabled false`() =
+    fun `revoke_stops_the_filter - filter stopped, tunnel closed, Off (the setting goes through the queue)`() =
         runBlocking {
             val settings = FakeSettings()
             runner.apply(inputs())
@@ -152,7 +153,8 @@ class FilterRunnerTest {
             assertEquals(listOf(1L), native.stops)
             assertEquals(1, host.closes)
             assertEquals(FilterState.Off, status.state.value)
-            assertFalse(settings.state.value.filterEnabled)
+            // Fix round 1 (I2): onRevoke queues the write on the app's command queue, not the teardown.
+            assertTrue(settings.state.value.filterEnabled)
             runner.apply(inputs()) // a late input after the revoke starts nothing
             assertEquals(1, native.starts.size)
         }
@@ -385,6 +387,74 @@ class FilterRunnerTest {
         assertEquals(2, native.starts.size) // the full start failed, the one without phishing ran
         assertFalse("\"kind\":\"phishing\"" in native.starts.last().second)
         assertEquals(0, host.errors)
+    }
+
+    // Task 8 review (fail-open), fix round 1 (C1): a list the engine cannot read or hold right now says nothing about
+    // the list. The filter starts at once without it (its category shown missing, never Retrying or Error), and the
+    // list is tried again with a bounded backoff, reloaded in place when it loads: the tunnel is not restarted.
+    @Test
+    fun `transient_list_error_keeps_the_rest_filtering - the category is missing until the list loads`() {
+        for (kind in listOf(KorinErrorKind.IO, KorinErrorKind.MEMORY, KorinErrorKind.INTERNAL)) {
+            val native = FakeFilterNative()
+            val host = FakeHost()
+            val status = FilterStatus()
+            val runner = FilterRunner(native, host, status, clock).also { it.claim() }
+            native.badLists = setOf("phishing")
+            native.badListKind = kind
+
+            runner.apply(inputs())
+
+            assertEquals("$kind", FilterState.Active(setOf(FilterCategory.PHISHING)), status.state.value)
+            assertEquals("$kind: the full start, then the one without phishing", 2, native.starts.size)
+            // Persistent: ten minutes of ticks, still filtering the rest, never the bridge, a bounded number of tries.
+            val before = native.validations.size
+            repeat(600) {
+                clock.now += 1_000
+                runner.tick()
+                assertEquals("$kind", FilterState.Active(setOf(FilterCategory.PHISHING)), status.state.value)
+            }
+            val tries = native.validations.size - before
+            assertTrue("$kind: retried ($tries)", tries in 5..30)
+            assertEquals("$kind: no restart", 2, native.starts.size)
+            assertTrue("$kind: no bridge", native.passthroughs.isEmpty())
+            assertEquals(0, host.errors)
+
+            native.badLists = emptySet() // the storage or memory came back
+            clock.now += 60_000
+            runner.tick()
+
+            assertEquals("$kind: every category filters", FilterState.Active(emptySet()), status.state.value)
+            assertTrue("$kind: reloaded with phishing", "\"kind\":\"phishing\"" in native.updates.last().second)
+            assertEquals("$kind: in place, the tunnel kept", 2, native.starts.size)
+            assertTrue(native.passthroughs.isEmpty())
+        }
+    }
+
+    @Test
+    fun `transient_then_content - a deferred list the engine then refuses for its content stays out`() {
+        native.badLists = setOf("phishing")
+        native.badListKind = KorinErrorKind.IO
+        runner.apply(inputs())
+        native.badListKind = KorinErrorKind.CONTENT
+        val before = native.validations.size
+
+        repeat(600) {
+            clock.now += 1_000
+            runner.tick()
+        }
+
+        assertEquals(FilterState.Active(setOf(FilterCategory.PHISHING)), status.state.value)
+        assertEquals("checked once more, then left out", 1, native.validations.size - before)
+    }
+
+    @Test
+    fun `content_list_error_still_drops_its_category - only content is a bad list`() {
+        native.badLists = setOf("phishing")
+        native.badListKind = KorinErrorKind.CONTENT
+
+        runner.apply(inputs())
+
+        assertEquals(FilterState.Active(setOf(FilterCategory.PHISHING)), status.state.value)
     }
 
     @Test

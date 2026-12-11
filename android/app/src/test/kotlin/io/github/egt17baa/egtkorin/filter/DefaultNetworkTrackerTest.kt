@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.filter
 import android.net.NetworkCapabilities.TRANSPORT_CELLULAR
 import android.net.NetworkCapabilities.TRANSPORT_WIFI
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,6 +96,22 @@ class DefaultNetworkTrackerTest {
         tracker.onPhysicalChange { null }
 
         assertEquals(listOf("192.168.1.1:53"), tracker.value.operatorDns)
+    }
+
+    // Spec 5b §6 M11.
+
+    @Test
+    fun `default network lost under our VPN - the strict warning goes and a physical change does not bring it back`() {
+        val tracker = DefaultNetworkTracker()
+        tracker.onDefault(tunnelStrict, getter = null, vpn = true, underlying = wifiDns)
+
+        val lost = tracker.onDefaultLost()
+        val after = tracker.onPhysicalChange { cellDns }
+
+        assertFalse(lost.privateDnsStrict)
+        assertEquals(listOf("192.168.1.1:53"), lost.operatorDns)
+        assertFalse(after?.privateDnsStrict == true)
+        assertEquals(listOf("10.177.0.34:53"), after?.operatorDns)
     }
 
     // Follow-up 3 re-review, Minors A, C and D.

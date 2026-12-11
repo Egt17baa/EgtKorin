@@ -979,7 +979,8 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   - **(d) cerrada** (dictamen `docs/legal/dictamenes/2026-12-11-textos-del-antimalware-de-archivos.md`, §5.1).
     Como las listas no guardan la fuente de cada entrada, no hay mensaje por fuente ni por categoría: en «Apps» y en
     «Archivos» vale la frase conjunta («fuentes de la lista: ESET, Cisco Talos y Echap») y, en el filtro, un título
-    neutro que atribuye el bloqueo a «una lista» sin nombrar la categoría. No se enlaza el recurso para víctimas en la
+    neutro que atribuye el bloqueo a «una lista» de su categoría («de phishing» o «de malware conocido»), sin
+    nombrar la fuente ni el *stalkerware*. No se enlaza el recurso para víctimas en la
     ficha de la app ni del archivo. Nunca se nombra una conducta ni a una persona.
   - (e) El cauce «App marcada por error» (§4.7 de `fuentes-de-datos.md`) añade Echap a las fuentes
     a las que se remite al desarrollador (*issues* de GitHub o `contact AT echap.eu.org`).

@@ -7,6 +7,8 @@ import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,6 +80,25 @@ class PrivateDnsMonitorTest {
         tracker.onDefault(moved, getter = null, vpn = false, underlying = null)
 
         assertEquals(moved, monitor.network.value)
+    }
+
+    // Spec 5b §6 M11: the strict private DNS warning used to stay after the default network was lost, so the
+    // screen said that Android sends DNS elsewhere while there was no network at all.
+    @Test
+    fun `strict_private_dns_warning_cleared_when_default_network_lost - the operator's DNS stays`() {
+        val tracker = DefaultNetworkTracker()
+        val monitor = PrivateDnsMonitor(cm, tracker)
+        monitor.start()
+        val strict = DefaultNetwork(listOf("192.0.2.53:53"), privateDnsStrict = true)
+        tracker.onDefault(strict, getter = null, vpn = false, underlying = null)
+        assertTrue(monitor.network.value.privateDnsStrict)
+
+        val network = checkNotNull(cm.activeNetwork)
+        shadowOf(cm).networkCallbacks.forEach { it.onLost(network) }
+
+        assertFalse("no network, no bypass", monitor.network.value.privateDnsStrict)
+        val dns = monitor.network.value.operatorDns
+        assertEquals("one reload per network switch, as before", listOf("192.0.2.53:53"), dns)
     }
 }
 

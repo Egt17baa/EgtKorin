@@ -8,7 +8,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,7 +24,7 @@ class ServiceLifecycleTest {
     @Test
     fun `revoke_is_never_followed_by_a_restart - even while the settings write is still pending`() =
         runBlocking {
-            val settings = GatedSettings()
+            val settings = FakeSettings()
             runner.apply(inputs())
             val end =
                 FilterTeardown(runner, settings, status) {
@@ -33,16 +32,16 @@ class ServiceLifecycleTest {
                     true
                 }
 
-            // onRevoke, then onDestroy: both queued on the same serial dispatcher.
+            // onRevoke, then onDestroy: both queued on the same serial dispatcher. The revoke's write of the setting
+            // is on the app's command queue (fix round 1, I2) and has not run: the stale settings still say enabled.
             val revoke = launch { end.revoke() }
             val destroy = launch { end.destroyed() }
-            destroy.join() // the write in revoke() is suspended: the stale settings still say enabled
-            settings.gate.complete(Unit)
+            destroy.join()
             revoke.join()
 
             assertEquals(0, restarts)
             assertEquals(FilterState.Off, status.state.value)
-            assertFalse(settings.state.value.filterEnabled)
+            assertTrue(settings.state.value.filterEnabled)
         }
 
     @Test

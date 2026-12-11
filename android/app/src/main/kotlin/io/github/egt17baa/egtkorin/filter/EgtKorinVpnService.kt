@@ -91,6 +91,7 @@ class EgtKorinVpnService :
     ): Int {
         enterForeground()
         val fromSystem = intent?.action == VpnService.SERVICE_INTERFACE // «VPN siempre activa» started us
+        if (fromSystem) end.systemStarting() // before its write is queued: it outlasts an earlier revoke (M10)
         // The system's "on" is written when its request arrives, in order with the user's own requests, so
         // an off the user asks for afterwards always wins (final review I1).
         val enable = if (fromSystem) contained("enable") { graph.filter.launch { it.enableBySystem() } } else null
@@ -119,6 +120,9 @@ class EgtKorinVpnService :
 
     override fun onRevoke() {
         end.markRevoked() // before onDestroy queues its step: no restart after a revoke
+        // The filter goes off through the app's command queue, the one «VPN siempre activa»'s on goes through: a
+        // system start that comes after this revoke, in this instance or a new one, always lands after it (I2).
+        contained("revoke setting") { graph.filter.launch { it.disableByRevoke() } }
         val e = end
         teardown.launch { e.revoke() }
         shutdown()

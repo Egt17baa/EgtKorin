@@ -68,6 +68,19 @@ class DefaultNetworkTracker {
     }
 
     /**
+     * The default network was lost and none replaced it yet: the strict private DNS warning goes (there is no network
+     * whose DNS Android could send elsewhere, spec 5b §6 M11), the operator's DNS servers stay. Without a network no
+     * query leaves the phone, and the next network's report replaces them: one filter reload per switch, not two
+     * (one to the Quad9 stand-in, one to the new DNS).
+     */
+    @Synchronized
+    fun onDefaultLost(): DefaultNetwork {
+        reported = reported?.copy(privateDnsStrict = false)
+        published.value = published.value.copy(privateDnsStrict = false)
+        return published.value
+    }
+
+    /**
      * Null, changing nothing, unless the last reported default network is our VPN. Only then is [underlying]
      * called (it walks every network, follow-up 3, Minor C), under this tracker's lock: it must not call the
      * tracker. Callbacks are already serial on the connectivity thread.

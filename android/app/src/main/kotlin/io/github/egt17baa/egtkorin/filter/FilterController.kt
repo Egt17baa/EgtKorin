@@ -45,6 +45,13 @@ class FilterCommands(
     /** «VPN siempre activa» started the service: the filter is on (a pause the user chose stays). */
     suspend fun enableBySystem() = settings.update { it.copy(filterEnabled = true) }
 
+    /**
+     * Android revoked the VPN (another VPN took over, the user disconnected it): the filter is off (a pause stays).
+     * Queued from `onRevoke` on this same queue as [enableBySystem], so a later start from the system always lands
+     * after it, whichever service instance it reaches (Task 26 fix round 1, I2).
+     */
+    suspend fun disableByRevoke() = settings.update { it.copy(filterEnabled = false) }
+
     suspend fun pause(untilMs: Long) = settings.update { it.copy(pausedUntilMs = untilMs.coerceAtLeast(0)) }
 
     /** Pauses for [durationMs] from now; a negative duration pauses until the user resumes. */

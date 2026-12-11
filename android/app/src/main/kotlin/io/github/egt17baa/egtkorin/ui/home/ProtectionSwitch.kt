@@ -33,7 +33,10 @@ class SwitchMemory : ViewModel() {
     internal val notice = MutableStateFlow<SwitchNotice?>(null)
     internal val notificationsMissing = MutableStateFlow(false)
 
-    /** The user refused POST_NOTIFICATIONS in this process: do not ask again (the hint stays). */
+    /**
+     * The user refused POST_NOTIFICATIONS while this activity lives (kept across rotation, not across a new
+     * activity): do not ask again (the hint stays).
+     */
     @Volatile internal var notificationsRefused = false
 }
 
@@ -90,9 +93,9 @@ class ProtectionSwitch(
     }
 
     /**
-     * Asks for POST_NOTIFICATIONS if it is missing and was not refused in this process. Called after
-     * protection starts and after the app scanner is switched on (the setting already written), never at launch. A
-     * refusal never blocks either; a gate that throws is logged.
+     * Asks for POST_NOTIFICATIONS if it is missing and was not refused while this activity lives ([SwitchMemory]).
+     * Called after protection starts and after the app scanner is switched on (the setting already written), never at
+     * launch. A refusal never blocks either; a gate that throws is logged.
      */
     fun askNotificationsIfNeeded() {
         if (memory.notificationsRefused || !needsNotificationPermission()) return

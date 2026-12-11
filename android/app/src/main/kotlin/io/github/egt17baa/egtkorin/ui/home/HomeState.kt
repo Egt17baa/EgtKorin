@@ -60,7 +60,10 @@ sealed interface Shield {
     /** The engine cannot run on this device. */
     data object Unavailable : Shield
 
-    /** The filter state or the settings could not be read: never shown as protected. */
+    /**
+     * The filter state or the app scanner's state could not be read: never shown as protected. Settings that
+     * cannot be read alone do not make it unknown ([HomeState.settingsUnreadable]).
+     */
     data object Unknown : Shield
 
     data object Off : Shield
@@ -134,8 +137,19 @@ data class HomeState(
     /** The last scan control call failed (shown until dismissed). */
     val appScanFailed: ScanAction? = null,
 ) {
-    /** Part of the state is unknown: the shield and the modules then claim nothing (fail-safe). */
+    /** Part of the state is unknown: the module cards then claim nothing (fail-safe). */
     val failed: Boolean get() = settingsFailed || filterFailed || apps.unreadable
+
+    /**
+     * Only the settings could not be read (spec 5b §6 M11): the filter state is known, so the shield shows it, with
+     * a note that the settings could not be read. Whether it claims protection never rests on the settings: the
+     * filter's [FilterState.Active.missing] already counts a category that is switched off. Only the split of a
+     * partial shield into switched-off and not-ready categories uses the last settings read.
+     */
+    val settingsUnreadable: Boolean get() = settingsFailed && !stateUnknown
+
+    /** What the shield claims cannot be known: [Shield.Unknown]. */
+    private val stateUnknown: Boolean get() = filterFailed || apps.unreadable
 
     val listsStale: Boolean get() = ListsAge.isStale(listsInstalledAtUnix, nowMs)
 
@@ -144,7 +158,7 @@ data class HomeState(
             when {
                 checking -> Shield.Checking
 
-                failed -> Shield.Unknown
+                stateUnknown -> Shield.Unknown
 
                 // The red shield needs the module on: with it off the queue deletes nothing, and the row of an app
                 // uninstalled since would keep it red for ever.

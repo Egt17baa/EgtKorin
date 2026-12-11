@@ -27,6 +27,10 @@ etiqueta `v*` ni versión publicada en este plan (eso sigue siendo el Plan 6, co
    - notificación permanente con **pausa** (15 min, 1 h, hasta reactivar) y pausa también en la app;
    - notificación al bloquear **phishing o malware** («Hemos bloqueado una web peligrosa: dominio»)
      con acción **«Permitir este dominio»**; anuncios y rastreadores en silencio;
+     *Nota (2026-12-11, Tarea 26 del Plan 5b):* los textos actuales salen de la Tarea 12 (dictamen
+     `docs/legal/dictamenes/2026-12-11-textos-del-antimalware-de-archivos.md`, I1): título «Web bloqueada: figura en
+     una lista de phishing» o «… de malware conocido» y cuerpo «Bloqueada porque figura en una lista de EgtKorin:
+     dominio»; la frase de arriba ya no se usa;
    - **registro** de bloqueos con la app que hizo la consulta (Android 10+) y «Permitir» desde ahí;
    - **excepciones**: lista de dominios permitidos, que se pueden quitar;
    - **ajustes**: DNS de salida (Quad9, Cloudflare, el del operador), actualización (solo Wi-Fi /

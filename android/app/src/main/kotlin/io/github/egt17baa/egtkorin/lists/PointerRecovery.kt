@@ -142,7 +142,13 @@ private fun checkedGeneration(
     return CheckedGeneration(dir, manifest, intact)
 }
 
-/** [dir]'s manifest if it is there and its signature verifies with [publicKeys]; null if not. */
+/**
+ * [dir]'s manifest if it is there and its signature verifies with [publicKeys]; null if not. Only a refusal of the
+ * manifest itself ([KorinErrorKind.judgesInput]: content or a limit) is a bad signature. Any other failure (storage,
+ * memory, a panic, a bad argument, an unknown code) says nothing about the generation: it is thrown as an
+ * [IOException], the recovery is then inconclusive, and the store, its generations and its floor stay untouched
+ * (Task 8 review; Task 26 fix round 1, I1).
+ */
 private fun verifiedManifest(
     native: KorinNativeApi,
     publicKeys: List<String>,
@@ -157,14 +163,18 @@ private fun verifiedManifest(
         val sig = read(sigFile, SIGNATURE_BYTES)
         val bytes = read(manifestFile, MAX_MANIFEST_BYTES)
         SignedManifest.parse(native.nativeVerifyManifest(publicKeys.toTypedArray(), sig, bytes))
-    } catch (_: KorinException) {
+    } catch (e: KorinException) {
+        if (e.transient) throw IOException("manifest check did not finish")
         null
     } catch (_: JsonException) {
         null
     }
 }
 
-/** Whether [file] matches [list]; throws [IOException] if it cannot be read ([checkListAt]). */
+/**
+ * Whether [file] matches [list]; throws [IOException] if it cannot be read ([checkListAt]) or the check failed for any
+ * reason that is not a verdict on the file ([KorinErrorKind.judgesInput]): it may still match.
+ */
 private fun KorinNativeApi.checks(
     list: SignedList,
     file: File,
@@ -172,9 +182,14 @@ private fun KorinNativeApi.checks(
     try {
         checkListAt(list, file)
         true
-    } catch (_: KorinException) {
+    } catch (e: KorinException) {
+        if (e.transient) throw IOException("list check did not finish")
         false
     }
+
+/** Not a verdict on the file (storage, memory, a panic, a bad argument, an unknown code): worth another try. */
+private val KorinException.transient: Boolean
+    get() = !kind.judgesInput
 
 /**
  * Checks [file] against the signed size and SHA-256 of [list] by its path: the engine reads it in chunks, never

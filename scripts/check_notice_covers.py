@@ -4,7 +4,7 @@
 
 For each lists[].sources[] entry whose `license` is in ATTRIBUTION_LICENCES, NOTICE must contain the source's
 repository URL (https://github.com/<owner>/<repo>, worked out from its download URL). A source whose repository
-cannot be worked out fails too. Exit 0 if every such source is covered, 1 otherwise (director ruling N15, Plan 5b
+cannot be worked out fails too, and so does one whose licence is a CC BY licence spelt another way. Exit 0 if every such source is covered, 1 otherwise (director ruling N15, Plan 5b
 Task 7c: android.yml runs it on the lists snapshot the APK ships). Standard library only.
 """
 import argparse
@@ -16,6 +16,15 @@ from pathlib import Path
 
 # The one place where the licences that require attribution are listed.
 ATTRIBUTION_LICENCES = frozenset({"CC-BY-4.0"})
+# Any spelling of a Creative Commons Attribution licence ("CC BY 4.0", "cc-by-4.0", "CC-BY-SA-4.0"...). One that is
+# not written exactly as a key of ATTRIBUTION_LICENCES is an error, never a source that needs no attribution
+# (7c review m4).
+_CC_BY_LIKE = re.compile(r"(?<![a-z0-9])cc[\s_-]*by(?![a-z])", re.IGNORECASE)
+
+
+def looks_like_cc_by(licence):
+    """Whether `licence` names a Creative Commons Attribution licence, however it is spelt."""
+    return isinstance(licence, str) and _CC_BY_LIKE.search(licence) is not None
 
 _NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 _MAX_BYTES = 1 << 20
@@ -62,7 +71,13 @@ def missing(manifest, notice):
     out, seen = [], set()
     for s in _sources(manifest):
         key = (s["name"], s["url"], s["license"])
-        if s["license"] not in ATTRIBUTION_LICENCES or key in seen:
+        if key in seen:
+            continue
+        if s["license"] not in ATTRIBUTION_LICENCES:
+            if looks_like_cc_by(s["license"]):
+                seen.add(key)
+                out.append("%s (%r): a CC BY licence that is not the canonical %s"
+                           % (s["name"], s["license"], " or ".join(sorted(ATTRIBUTION_LICENCES))))
             continue
         seen.add(key)
         try:

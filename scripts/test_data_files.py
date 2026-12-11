@@ -142,6 +142,15 @@ class SourcesJson(unittest.TestCase):
             self.assertTrue(s["legal"].startswith(prefix), sid)
             self.assertIn(s["legal"][len(prefix):], anchors, sid)
 
+    def test_cc_by_licences_use_the_canonical_key(self):
+        # 7c review m4: every CC BY-like licence is written exactly as the attribution checks expect it.
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import check_notice_covers as cnc
+        for s in self.doc["sources"]:
+            if cnc.looks_like_cc_by(s["license"]):
+                self.assertIn(s["license"], cnc.ATTRIBUTION_LICENCES, s["id"])
+
     def test_matches_legal_document(self):
         rows, names = legal_tables()
         self.assertEqual(set(rows), APPROVED | EXCLUDE_ONLY)

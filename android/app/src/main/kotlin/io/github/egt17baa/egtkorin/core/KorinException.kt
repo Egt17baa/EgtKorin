@@ -28,6 +28,13 @@ enum class KorinErrorKind(
     INTERNAL("internal"),
     ;
 
+    /**
+     * The engine judged the input itself: its content or format ([CONTENT]) or a limit of it ([LIMIT]). Any other
+     * kind (storage, memory, a bad argument, a panic, an unknown code) says nothing about the input: a caller never
+     * drops or distrusts data for it (Task 26 fix round 1).
+     */
+    val judgesInput: Boolean get() = this == CONTENT || this == LIMIT
+
     companion object {
         /** The kind of [code]; an unknown code (a newer engine, say) is [INTERNAL]. */
         fun ofCode(code: String): KorinErrorKind = entries.firstOrNull { it.code == code } ?: INTERNAL
