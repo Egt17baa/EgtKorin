@@ -60,7 +60,7 @@ interface AnalyzerBinder {
  *   [UNAVAILABLE_PAUSE_MS] and answers Unavailable at once (no rebinding loop).
  * - Only a [AnalyzerOutcome.Reply] keeps the binding; after anything else the next call binds again.
  * - A cancelled call unbinds at once and does not wait for the Binder call to return.
- * - [release] («Pausar», and the queue when idle) never waits for a call: a call in progress ends at once as
+ * - [release] («Pausar») never waits for a call: a call in progress ends at once as
  *   [AnalyzerOutcome.Unavailable] (nothing analysed, not counted towards the pause) and the analyzer is unbound.
  * - Arguments the service would refuse (descriptor count, budgets, a descriptor that is not read-only) are refused
  *   here, before binding, as [AnalyzerOutcome.Unavailable]: a caller bug never binds and never counts towards the
@@ -129,6 +129,16 @@ class AnalyzerClient(
         releaseRequested = true
         stopCurrent?.complete(Unit)
         drainRelease()
+    }
+
+    /** Unbinds when no call holds the mutex; a call in progress (or waiting for it) keeps the binding. */
+    override fun releaseIfIdle() {
+        if (!mutex.tryLock()) return
+        try {
+            disconnect()
+        } finally {
+            mutex.unlock()
+        }
     }
 
     /**

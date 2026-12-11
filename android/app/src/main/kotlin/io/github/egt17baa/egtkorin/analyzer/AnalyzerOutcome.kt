@@ -62,10 +62,17 @@ interface Analyzer {
     }
 
     /**
-     * Unbinds the analyzer now, which ends its process: the queue calls it when it goes idle, and «Pausar» calls it
+     * Unbinds the analyzer now, which ends its process: «Pausar» calls it
      * (spec §5.11, §6: «Pausar» no espera a una llamada). It never waits for a call: a call in progress returns at once
      * as [AnalyzerOutcome.Unavailable], which means "not analysed, because of the release" (the caller that released
      * knows it, and re-queues the item; it is not counted against the analyzer). The next call binds again.
      */
     fun release()
+
+    /**
+     * Unbinds the analyzer only if no call is in progress, and never stops one (Task 16 (2), carried in Task 19): the
+     * file queue calls it when it goes idle, so a call of the app queue that shares the analyzer goes on. The next
+     * call binds again on demand.
+     */
+    fun releaseIfIdle() = Unit
 }

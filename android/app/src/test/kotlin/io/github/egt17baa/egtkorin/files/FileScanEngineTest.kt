@@ -182,7 +182,12 @@ class FileScanEngineTest {
             ): AnalyzerOutcome = error("not used")
 
             override fun release() = Unit
+
+            override fun releaseIfIdle() {
+                idleReleases++
+            }
         }
+    private var idleReleases = 0
 
     // --- The opening double ---
 
@@ -322,6 +327,16 @@ class FileScanEngineTest {
     }
 
     // --- Tests ---
+
+    /** Task 16 (2), carried in Task 19: the queue going idle lets the analyzer go too, if no call uses it. */
+    @Test
+    fun release_context_lets_an_idle_analyzer_go() {
+        val e = engine()
+
+        e.releaseContext()
+
+        assertEquals(1, idleReleases)
+    }
 
     @Test
     fun plain_jpeg_goes_to_analyzer_and_is_complete() {

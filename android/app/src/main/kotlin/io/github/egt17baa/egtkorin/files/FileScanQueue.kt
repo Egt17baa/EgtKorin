@@ -64,8 +64,8 @@ import java.nio.file.Paths
  * - Alerts (spec §5.2 point 3): the row is stored, then [alerts] is told, then the mark is written; each of those runs
  *   to its end once started, alone with [sweeper]'s sweeps. [sweeper] sweeps at the start of every pass.
  * - When it goes idle (nothing offered is waiting), the engine's scan context is let go
- *   ([FileScanEngine.releaseContext]). The analyzer is not released here: releasing it would stop a call of the app
- *   queue that shares it.
+ *   ([FileScanEngine.releaseContext]), and with it the isolated analyzer if no call uses it (`releaseIfIdle`: a call of
+ *   the app queue that shares it is never stopped); the next call binds it again.
  *
  * A Room write that fails ends the call with its exception; what was stored stays.
  */

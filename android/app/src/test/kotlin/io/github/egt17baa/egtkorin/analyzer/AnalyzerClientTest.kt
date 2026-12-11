@@ -511,6 +511,43 @@ class AnalyzerClientTest {
             assertEquals(2, binder.binds.get())
         }
 
+    /**
+     * Task 16 (2), carried in Task 19: the file queue lets the analyzer go when it is idle, without stopping a call of
+     * the app queue that shares it. Idle: unbound at once, and the next call binds again on demand.
+     */
+    @Test
+    fun `release_if_idle_unbinds_only_without_a_call - a call in progress goes on`() =
+        runBlocking {
+            val inCall = CountDownLatch(1)
+            val go = CountDownLatch(1)
+            val binder =
+                FakeBinder {
+                    FakeService(answer = {
+                        inCall.countDown()
+                        go.await()
+                        byteArrayOf(5)
+                    })
+                }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+
+            val outcome =
+                withContext(Dispatchers.Default) {
+                    val call = async { client.analyzeAppFiles(listOf(pfd()), 600_000, 0) }
+                    assertTrue(inCall.await(5, TimeUnit.SECONDS))
+                    client.releaseIfIdle()
+                    go.countDown()
+                    withTimeout(5_000) { call.await() }
+                }
+
+            assertTrue("the app queue's call was cut", outcome is AnalyzerOutcome.Reply)
+            assertEquals("a busy analyzer is kept", 0, binder.unbinds.get())
+
+            client.releaseIfIdle()
+            assertEquals("an idle analyzer goes", 1, binder.unbinds.get())
+            assertTrue(client.analyzeAppFiles(listOf(pfd()), 1_000, 0) is AnalyzerOutcome.Reply)
+            assertEquals("bound again on demand", 2, binder.binds.get())
+        }
+
     @Test
     fun `caller_bug_is_refused_before_binding - and never counts towards the pause (M1)`() =
         runBlocking {

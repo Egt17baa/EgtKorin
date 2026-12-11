@@ -747,6 +747,8 @@ class NativeFileScanEngine internal constructor(
      */
     override fun releaseContext() {
         synchronized(contextLock) { current?.let(::retireLocked) }
+        // The isolated analyzer goes too, unless a call (of the app queue, which shares it) is in progress.
+        analyzer.releaseIfIdle()
     }
 
     @Suppress("TooGenericExceptionCaught") // Closing must never mask a result.
