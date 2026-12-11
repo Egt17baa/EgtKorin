@@ -415,10 +415,13 @@ Con el presupuesto agotado, la llamada no lee nada: `time_limit` (sin tiempo) o 
 bytes de DEX, tras el byte de sondeo).
 
 1. **Hash.** Cada archivo se abre una vez y se lee en trozos de 64 KiB con lecturas posicionales; el
-   plazo se comprueba antes de cada trozo. Un archivo que no es un fichero regular o no se puede
-   abrir o leer da `unreadable`; uno de más de `max_file_bytes` (por su longitud al abrirlo o por los
-   bytes leídos, si crece) da `too_large`; el plazo da `time_limit`. Un archivo cuyos bytes no son
-   exactamente la longitud que tenía al abrirlo (encogió o creció mientras se leía) da `unreadable`.
+   plazo se comprueba antes de cada trozo. **Se lee hasta la longitud que tenía al abrirlo y no más**
+   (más una sola lectura de sondeo de un trozo justo después): un archivo que no deja de crecer no
+   alarga la lectura ni se come el plazo de los archivos que van detrás (T1-M2). Un archivo que no es
+   un fichero regular o no se puede abrir o leer da `unreadable`; uno de más de `max_file_bytes` (por
+   su longitud al abrirlo o por los bytes que el sondeo encuentra detrás, si crece) da `too_large`;
+   el plazo da `time_limit`. Un archivo cuyos bytes no son exactamente la longitud que tenía al
+   abrirlo (encogió, o el sondeo encuentra más) da `unreadable`.
    Todos dejan el archivo **sin hash**: un hash siempre describe los bytes `0..longitud` que el paso 2
    lee con el mismo descriptor.
 2. **Rastreadores.** Para cada archivo:
@@ -436,7 +439,8 @@ bytes de DEX, tras el byte de sondeo).
    - **campo extra «Unicode Path» (0x7075; Rust M1).** El lector de ZIP (zip 9.9.0) sustituye el
      nombre de la cabecera por el de ese campo cuando el CRC del campo coincide con el nombre de la
      cabecera, y Android lo ignora y usa el de la cabecera. Por eso se leen además los registros del
-     directorio central (una pasada más, acotada por el mismo tope de bytes) y, para cada entrada con
+     directorio central (una pasada más, acotada por el mismo tope de bytes, que comprueba el plazo
+     antes de cada registro, T1-M4) y, para cada entrada con
      ese campo, se compara el nombre de la cabecera con el de cada campo, coincida o no su CRC. Si
      difieren, la regla de `classes*.dex` se aplica a **todos** los nombres (un DEX con cualquiera de
      ellos se analiza) y el archivo da `ambiguous`, aunque la entrada no sea un DEX con ninguno: los
@@ -453,8 +457,10 @@ bytes de DEX, tras el byte de sondeo).
      contiguo), ese DEX da `dex_too_large` y se sigue con los demás: el proceso no aborta;
    - un DEX que no se puede leer o que no es un DEX válido da `dex_invalid`, y se sigue con los
      demás;
-   - el plazo, que se comprueba antes de cada archivo y de cada entrada, da `time_limit` y termina el
-     paso;
+   - el plazo, que se comprueba antes de cada archivo, de cada registro de la pasada «Unicode Path» y
+     de cada entrada, da `time_limit` y termina el paso. Lo único que no lo comprueba es el análisis
+     del directorio central dentro del lector de ZIP, que está acotado por `max_directory_bytes` y
+     `max_searched_directory_bytes` antes de empezar;
    - un split sin DEX no es ningún problema.
 
 Ninguna entrada hace entrar en pánico al análisis. Los códigos de `ScanIssue::code` son estables:
@@ -508,7 +514,7 @@ que el lector puede probar, de los bytes que buscaría** (de `cd_offset` al regi
 dos registros comparten cuenta dos veces, lo que solo sobreestima. Un directorio pegado a su registro
 de fin no es una búsqueda (el lector lo encuentra con una sola lectura) y no cuenta: todo APK firmado
 con el esquema v2 o posterior lo tiene así. Con el tope por defecto, el peor archivo que se deja
-abrir tarda unos 0,1 s (medido en x86_64). **Coste conocido:** un archivo que necesita una búsqueda
+abrir tarda entre 152 y 197 ms medidos en x86_64. **Coste conocido:** un archivo que necesita una búsqueda
 larga (datos antepuestos, desplazamientos erróneos) sale `zip_limit`, es decir, análisis incompleto,
 con su hash comprobado igualmente; Android no instalaría la mayoría de esos archivos.
 
@@ -517,9 +523,8 @@ de ZIP (zip 9.9.0) recorre el archivo entero buscando uno: guarda la posición d
 `PK\x06\x06` que encuentra y hace dos `seek` por cada una, sin plazo y sin tope de memoria (medido:
 unos 40 MB y 0,4 s por MiB de firmas). Un APK bien formado nunca lo necesita, porque Android lee el
 registro donde dice el localizador. Por eso la comprobación previa **rechaza ese archivo con
-`not_zip` antes de que el lector lo abra**, sin recorrerlo. (El recorrido de ZIP anidados de
-`korin scan`, en memoria y acotado por el tamaño de la entrada, sí hace esa búsqueda, acotada, para
-contar las entradas.)
+`not_zip` antes de que el lector lo abra**, sin recorrerlo. El recorrido de ZIP hace lo mismo en
+todos los niveles, también en los anidados (`zip64_locator`; ver «Recorrido de ZIP»).
 
 **Lecturas posicionales (`PositionalFile`).** `PositionalFile::new(file)` acepta un `File` solo si
 `fstat` dice que es un fichero regular (si no, `InvalidInput`, que el análisis da como `unreadable`) y
@@ -538,6 +543,67 @@ dentro de una llamada, lo que se añade después de abrirlos no se lee, y si un 
 archivo da `unreadable`. Los dos pasos abren el archivo por separado (la app lo vuelve a abrir para
 el analizador), así que un archivo cambiado entre los dos puede tener rastreadores de otra versión
 que su hash; el veredicto por hash no depende de ellos.
+
+## Recorrido de ZIP (`scan::archive`)
+
+`korin_core::scan::walk_zip_reader(r, nombre, limits, top, deadline, visit)` recorre un ZIP desde un
+lector (`Read + Seek`; el nivel superior se lee con búfer a través de él, **sin cargarlo entero**) y
+los ZIP anidados en memoria. `walk_zip(bytes, nombre, limits, visit)` es el mismo recorrido sobre un
+archivo en memoria, para `korin scan` (ver abajo lo que cambia). Ninguna entrada hace entrar en
+pánico al recorrido. Devuelve un `Walk`:
+
+- `entries`: las entradas leídas enteras, con su ruta `exterior!/interior!/nombre`, su tamaño real y
+  su SHA-256; `unrecorded`: las de nombre o ruta demasiado largos (hasheadas, no visitadas);
+- `issues`: **por qué el recorrido quedó incompleto**, sin repetir; `incomplete` es siempre
+  `!issues.is_empty()`: toda causa tiene su motivo y ningún límite deja un «completo» en silencio.
+
+`visit` recibe cada entrada registrada, su contenido y sus nombres (`EntryNames`: `shown`, el que da el
+lector de ZIP y el de la ruta; `raw`, el de la cabecera, que usa Android; `unicode`, los de los campos
+«Unicode Path»; `differ`, si alguno difiere del de la cabecera).
+
+**Límites.** `Limits` (profundidad, entradas, total descomprimido, tamaño de entrada anidada, ratio) y
+`TopLevel` (spec del Plan 5b, N4): `max_entry` es el tope de una entrada de **primer nivel**;
+`Limits::max_entry_size` es el de las anidadas, nunca más de 32 MiB. `max_directory_bytes` y
+`max_searched_directory_bytes` acotan el directorio central **antes de que el lector de ZIP lo
+analice**, con la misma cuenta que el análisis de apps (ver «Tope del directorio central» y «Tope de
+la búsqueda del directorio»), en **todos los niveles**: en los anidados, como mucho 32 MiB y 256 KiB.
+`TopLevel::default()` es 128 MiB por entrada, 32 MiB de directorio y 256 KiB de búsqueda.
+
+**Plazo.** `deadline` (el trait `Deadline`; el reloj de `scan::app` lo implementa) se comprueba antes
+de cada nivel, antes de cada registro de la pasada «Unicode Path», antes de cada entrada y antes de
+cada bloque de 64 KiB que se descomprime de una entrada. Al vencer, el recorrido **para** y da
+`time_limit`; lo ya recorrido se conserva. El análisis del directorio dentro del lector de ZIP no
+comprueba el plazo: está acotado antes por los dos topes del directorio.
+
+**Motivos** (`WalkIssue`, con su `code()` estable):
+
+| Motivo | Código | Causa |
+|--------|--------|-------|
+| `Depth` | `depth` | Un ZIP anidado más hondo que `max_depth`. |
+| `Entries` | `entries` | Más entradas que `max_entries` (el recorrido para), o un ZIP anidado cuyo directorio declara más de las que quedan (no se abre). |
+| `Total` | `total` | Se agotó `max_total_uncompressed`; el recorrido para. |
+| `EntrySize` | `entry_size` | Una entrada mayor que su tope (`TopLevel::max_entry` arriba, `max_entry_size` y 32 MiB anidada). |
+| `Ratio` | `ratio` | Una entrada que pasa `max_ratio` veces su tamaño comprimido (mínimo 1 MiB). |
+| `Directory` | `directory` | Un directorio central por encima de su tope de bytes o de búsqueda. |
+| `Zip64Locator` | `zip64_locator` | Un localizador ZIP64 que no apunta a su registro, en cualquier nivel. |
+| `Unreadable` | `unreadable` | No es un ZIP que el lector acepte, o una entrada no se puede leer: cifrada, método no admitido, cabecera o nombre ilegibles, tamaños declarados fuera del archivo, error de lectura. |
+| `TimeLimit` | `time_limit` | Venció el plazo; el recorrido para. |
+| `UnicodePath` | `unicode_path` | Un campo «Unicode Path» nombra la entrada de otro modo que su cabecera (Rust M1). |
+| `Duplicates` | `duplicates` | Un ZIP repite un nombre de entrada (en el primer nivel, además, `top_level_duplicates`). |
+| `NameTooLong` | `name_too_long` | Un nombre o una ruta demasiado largos para registrarlos (van a `unrecorded`). |
+
+**«Unicode Path» en el recorrido.** Como en el análisis de apps, se leen los registros del directorio
+central de cada nivel y se comparan los nombres. Si difieren, la entrada se recorre igual, el visitante
+recibe los dos nombres y el recorrido da `unicode_path`. En `scan_bytes` (y `korin scan`), las reglas de
+nombre (doble extensión, `.apk`, `classes*.dex` de primer nivel, `vbaProject.bin`) se aplican a
+**todos** los nombres; el hallazgo lleva la ruta del nombre que da el lector.
+
+**`walk_zip` y `korin scan`.** `walk_zip` no tiene plazo, su tope de entrada de primer nivel es
+`Limits::max_entry_size` (128 MiB por defecto, como siempre en `korin scan`) y **no acota los bytes ni
+la búsqueda del directorio del nivel superior**, que es el propio búfer del llamante, como antes; los
+niveles anidados sí tienen esos topes. El localizador ZIP64 desplazado se rechaza en todos los niveles,
+también arriba (antes el lector lo buscaba arriba sin tope y el recorrido lo buscaba, acotado, en los
+anidados).
 
 ## Salida de `korin scan`
 
