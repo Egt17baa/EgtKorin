@@ -276,4 +276,40 @@ class RiskScorerTest {
         assertEquals(RiskLevel.LOW, risk.level)
         assertFalse(HIDDEN_FROM_LAUNCHER in risk.reasons)
     }
+
+    /**
+     * Plan 5b I9c and Task 11 review I1: in an APK file a launcher the manifest leaves to the device
+     * (`hiddenFromLauncher == null`) is unknown. It never counts in the score, neither as hidden nor as not hidden,
+     * and is listed in [Risk.unknown]: the `launcher_unknown` issue already makes the file's result partial.
+     */
+    @Test
+    fun apk_file_unknown_launcher_is_unknown_not_high() {
+        val f = facts(hiddenFromLauncher = null, origin = sideloaded, requested = setOf(REQUEST_INSTALL_PACKAGES))
+
+        val risk = RiskScorer.scoreApkFile(f)
+
+        assertEquals(RiskLevel.LOW, risk.level)
+        assertNull(risk.rule)
+        assertFalse(HIDDEN_FROM_LAUNCHER in risk.reasons)
+        assertEquals(listOf(INSTALLS_APPS, UNKNOWN_SOURCE), risk.reasons)
+        assertEquals(listOf(HIDDEN_FROM_LAUNCHER), risk.unknown)
+        assertEquals(RiskScorer.score(f).copy(unknown = listOf(HIDDEN_FROM_LAUNCHER)), risk)
+        // Nor M5 (hidden, sideloaded and personal data).
+        val personal = facts(hiddenFromLauncher = null, origin = sideloaded, granted = setOf(SEND_SMS))
+        assertEquals(RiskLevel.LOW, RiskScorer.scoreApkFile(personal).level)
+    }
+
+    @Test
+    fun apk_file_known_launcher_scores_as_an_app() {
+        val alone = facts(hiddenFromLauncher = null, origin = sideloaded)
+        assertEquals(RiskLevel.LOW, RiskScorer.scoreApkFile(alone).level)
+        assertEquals(listOf(HIDDEN_FROM_LAUNCHER), RiskScorer.scoreApkFile(alone).unknown)
+        assertEquals(listOf(UNKNOWN_SOURCE), RiskScorer.scoreApkFile(alone).reasons)
+
+        for (hidden in listOf(true, false)) {
+            val f = facts(hiddenFromLauncher = hidden, origin = sideloaded, requested = setOf(REQUEST_INSTALL_PACKAGES))
+            assertEquals(RiskScorer.score(f), RiskScorer.scoreApkFile(f))
+            assertTrue(RiskScorer.scoreApkFile(f).unknown.isEmpty())
+        }
+    }
 }

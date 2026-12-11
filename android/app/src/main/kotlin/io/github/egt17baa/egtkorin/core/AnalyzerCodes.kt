@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.core
+
+/**
+ * The app's copy of the code tables of docs/formats.md («Códigos de `issues`» and «Códigos de hallazgos»), whole and in
+ * their order [S16]: what the analyzer may answer, what `nativeHashFd` adds and what the app's queue adds. Every code
+ * here has a text (`files_issue_<code>`, `files_finding_<code>`); `AnalyzerCodesTest` compares this with the file and
+ * `FileStringsTest` asks for the texts, so a new code fails until both exist. The engine validates the codes of a
+ * reply ([KorinNativeApi.nativeParseAnalysis]); the app never invents another.
+ */
+object AnalyzerCodes {
+    /** Why a file's analysis is incomplete: the whole table, in its order. */
+    val ISSUES: Set<String> =
+        linkedSetOf(
+            "structure_too_large",
+            "hash_only_format",
+            "depth",
+            "entries",
+            "total",
+            "entry_size",
+            "ratio",
+            "directory",
+            "zip64_locator",
+            "unicode_path",
+            "duplicate_names",
+            "name_too_long",
+            "dex_invalid",
+            "dex_too_large",
+            "manifest",
+            "launcher_unknown",
+            "unreadable",
+            "time_limit",
+            "findings_cap",
+            "result_limit",
+            "too_large",
+            "analyzer_died",
+            "analyzer_timeout",
+            "analyzer_unavailable",
+            "invalid_reply",
+            "no_hash_list",
+            "engine_unavailable",
+        )
+
+    /** What the rules found: the analyzer's codes, then `apk_high_risk`, which the app adds from `RiskScorer`. */
+    val FINDINGS: Set<String> =
+        linkedSetOf(
+            "office_macro",
+            "embedded_apk",
+            "embedded_executable",
+            "pdf_javascript",
+            "double_extension",
+            "misleading_name",
+            "apk_high_risk",
+        )
+
+    /** The [ISSUES] that never come in a reply: the hash step's (`nativeHashFd`) and the app queue's. */
+    val APP_QUEUE: Set<String> =
+        linkedSetOf(
+            "too_large",
+            "analyzer_died",
+            "analyzer_timeout",
+            "analyzer_unavailable",
+            "invalid_reply",
+            "no_hash_list",
+            "engine_unavailable",
+        )
+}

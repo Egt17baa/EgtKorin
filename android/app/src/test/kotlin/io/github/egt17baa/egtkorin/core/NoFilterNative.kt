@@ -74,6 +74,20 @@ abstract class NoFilterNative : KorinNativeApi {
         dexBudgetBytes: Long,
     ): ByteArray = unused()
 
+    override fun nativeHashFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): String = unused()
+
+    override fun nativeAnalyzeFileFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): ByteArray = unused()
+
+    override fun nativeNameFindings(name: String): Int = unused()
+
     override fun nativeParseAnalysis(
         reply: ByteArray,
         kind: String,

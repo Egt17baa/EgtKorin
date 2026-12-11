@@ -12,6 +12,7 @@ pub mod reply;
 pub mod rules;
 pub mod trackers;
 
+pub use app::hash_file;
 pub use app::{
     AppBudget, AppLimits, AppTrackers, FileResult, ScanIssue, app_trackers, hash_app_files,
 };
@@ -27,8 +28,8 @@ pub use file::{
 pub use names::{NameFindings, name_findings};
 pub use positional::PositionalFile;
 pub use reply::{
-    ANALYZER_VERSION, AppReply, PROTOCOL_VERSION, Reply, ReplyError, ReplyKind, encode_app_reply,
-    parse_reply,
+    ANALYZER_VERSION, AppReply, FileReply, PROTOCOL_VERSION, Reply, ReplyApk, ReplyEntry,
+    ReplyError, ReplyFinding, ReplyKind, encode_app_reply, encode_file_reply, parse_reply,
 };
 pub use rules::{ApkReport, Finding, ScanContext, ScanReport, Verdict, scan_bytes, scan_path};
 pub use trackers::{TrackerDb, TrackerDbError, TrackerSig};

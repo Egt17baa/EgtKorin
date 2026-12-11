@@ -3,7 +3,9 @@
 //! to the app, and its validation in the app's process (spec 5b §5.1, «El
 //! resultado es no fiable»; `docs/formats.md`, «Respuesta del analizador»).
 //!
-//! The analyzer encodes its result with [`encode_app_reply`]. The app never
+//! The analyzer encodes its result with [`encode_app_reply`] or
+//! [`encode_file_reply`] (at most 256 KiB: what does not fit is dropped and
+//! `result_limit` says so). The app never
 //! trusts those bytes: [`parse_reply`] checks them against a strict schema
 //! (exact fields, the expected kind, both versions, bounded lists of known
 //! values, no repeats) before anything reads them, and a reply that does not
@@ -18,6 +20,7 @@ use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use super::app::{AppTrackers, ScanIssue};
+use super::file::{FileAnalysis, FileFormat, FileIssue};
 
 /// Version of the reply's shape and of the AIDL contract of the isolated
 /// process. A reply with another `v` is refused.
@@ -35,6 +38,22 @@ pub const MAX_TRACKERS: usize = 256;
 pub const MAX_TRACKER_ID_BYTES: usize = 64;
 /// Most issue codes in an app reply.
 pub const MAX_APP_ISSUES: usize = 16;
+/// Most issue codes in a file reply.
+pub const MAX_FILE_ISSUES: usize = 32;
+/// Most findings in a file reply (`scan::file` keeps at most 1000).
+pub const MAX_FILE_FINDINGS: usize = 1000;
+/// Most entries in a file reply (`scan::file` reads at most 10 000).
+pub const MAX_FILE_ENTRIES: usize = 10_000;
+/// Longest internal path of a finding or an entry, in bytes (the walk's
+/// own cap on a full path).
+pub const MAX_REPLY_PATH_BYTES: usize = 4096;
+/// Most permissions of an APK in a file reply (the AXML parser keeps at
+/// most 1024).
+pub const MAX_PERMISSIONS: usize = 1024;
+/// Longest permission name in a file reply, in bytes.
+pub const MAX_PERMISSION_BYTES: usize = 256;
+/// Longest package name in a file reply, in bytes.
+pub const MAX_PACKAGE_BYTES: usize = 256;
 /// Largest `dex_bytes` of an app reply: the 512 MiB DEX budget of one app,
 /// plus the one probe byte the tracker step may read past it.
 pub const MAX_REPLY_DEX_BYTES: u64 = 512 * 1024 * 1024 + 1;
@@ -83,7 +102,7 @@ pub const FINDING_CODES: &[&str] = &[
 ];
 
 /// What a reply answers: the tracker step of an app, or the analysis of one
-/// file (Plan 5b Task 11; refused until then).
+/// file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReplyKind {
@@ -119,10 +138,58 @@ pub struct AppReply {
     pub dex_bytes: u64,
 }
 
+/// A finding of a file reply: a code of [`FINDING_CODES`] and the internal
+/// path (`""`: the file itself).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyFinding {
+    pub code: String,
+    pub path: String,
+}
+
+/// An entry of a file reply: its internal path and the SHA-256 of its
+/// bytes (64 lowercase hex characters).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyEntry {
+    pub path: String,
+    pub sha256: String,
+}
+
+/// The facts of a top-level APK in a file reply ([`ApkFacts`](super::ApkFacts)).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReplyApk {
+    /// At most [`MAX_PACKAGE_BYTES`].
+    pub package: Option<String>,
+    /// Each 1 to [`MAX_PERMISSION_BYTES`] bytes, without repeats.
+    pub permissions: Vec<String>,
+    pub accessibility_service: bool,
+    pub notification_listener: bool,
+    pub device_admin: bool,
+    /// `None` is unknown, never "not hidden".
+    pub launcher: Option<bool>,
+    /// Tracker ids, `[a-z0-9-]{1,64}`, without repeats.
+    pub trackers: Vec<String>,
+}
+
+/// A validated reply to the analysis of one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileReply {
+    /// A [`FileFormat`] code.
+    pub format: String,
+    pub findings: Vec<ReplyFinding>,
+    pub entries: Vec<ReplyEntry>,
+    pub apk: Option<ReplyApk>,
+    /// Codes of [`ISSUE_CODES`] (and, with `test-hooks`, the `probe_*`
+    /// codes), without repeats: empty means the analysis is complete.
+    pub issues: Vec<String>,
+}
+
 /// A validated reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     App(AppReply),
+    File(FileReply),
 }
 
 impl Reply {
@@ -131,6 +198,7 @@ impl Reply {
     pub fn to_json(&self) -> String {
         match self {
             Reply::App(r) => app_json(&r.trackers, &r.issues, r.dex_bytes),
+            Reply::File(r) => file_json(r),
         }
     }
 }
@@ -148,8 +216,6 @@ pub enum ReplyError {
     Analyzer,
     #[error("wrong reply kind")]
     WrongKind,
-    #[error("file replies are not supported yet")]
-    FileUnsupported,
     #[error("invalid tracker id")]
     TrackerId,
     #[error("duplicate tracker")]
@@ -160,6 +226,25 @@ pub enum ReplyError {
     DuplicateIssue,
     #[error("dex_bytes out of range")]
     DexBytes,
+    #[error("unknown file format")]
+    UnknownFormat,
+    #[error("unknown finding code")]
+    UnknownFinding,
+    #[error("path too long")]
+    PathTooLong,
+    #[error("invalid entry hash")]
+    EntryHash,
+    #[error("package too long")]
+    PackageTooLong,
+    #[error("invalid permission")]
+    Permission,
+    #[error("duplicate permission")]
+    DuplicatePermission,
+    /// Fields of a file reply that disagree: `apk` facts without the `apk`
+    /// format or the reverse, or an unknown `launcher` without the issue
+    /// that says why (`launcher_unknown` or `manifest`).
+    #[error("inconsistent reply")]
+    Inconsistent,
 }
 
 /// The size gate of a reply, usable before its bytes are copied.
@@ -203,36 +288,384 @@ fn app_json(trackers: &[impl AsRef<str>], issues: &[impl AsRef<str>], dex_bytes:
     serde_json::to_string(&out).unwrap_or_default()
 }
 
+/// A file reply as it is written, field by field.
+#[derive(Serialize)]
+struct FileOut<'a> {
+    v: u32,
+    kind: ReplyKind,
+    analyzer: u32,
+    format: &'a str,
+    findings: &'a [ReplyFinding],
+    entries: &'a [ReplyEntry],
+    apk: Option<&'a ReplyApk>,
+    issues: &'a [String],
+}
+
+impl<'a> FileOut<'a> {
+    fn of(r: &'a FileReply) -> FileOut<'a> {
+        FileOut {
+            v: PROTOCOL_VERSION,
+            kind: ReplyKind::File,
+            analyzer: ANALYZER_VERSION,
+            format: &r.format,
+            findings: &r.findings,
+            entries: &r.entries,
+            apk: r.apk.as_ref(),
+            issues: &r.issues,
+        }
+    }
+}
+
+fn file_json(r: &FileReply) -> String {
+    // Strings, booleans, integers and a unit enum: serialising cannot fail.
+    serde_json::to_string(&FileOut::of(r)).unwrap_or_default()
+}
+
+/// Bytes `value` takes as compact JSON, counted without building it.
+fn json_len(value: &impl Serialize) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut c = Count(0);
+    // Writing to a counter cannot fail; a failure would count as too large.
+    match serde_json::to_writer(&mut c, value) {
+        Ok(()) => c.0,
+        Err(_) => usize::MAX,
+    }
+}
+
+/// The issue the encoder adds when it leaves something out.
+const RESULT_LIMIT: &str = "result_limit";
+
+/// The reply of the analysis of one file (`nativeAnalyzeFileFd`): compact
+/// JSON `{"v":1,"kind":"file","analyzer":1,"format":…,"findings":[…],
+/// "entries":[…],"apk":…,"issues":[…]}`, never over [`MAX_REPLY_BYTES`],
+/// always one that [`parse_reply`] accepts.
+///
+/// What the reply's limits refuse is left out and `result_limit` is added
+/// to `issues` (the result is then partial, never complete):
+/// - a finding or entry path over [`MAX_REPLY_PATH_BYTES`], findings past
+///   [`MAX_FILE_FINDINGS`], entries past [`MAX_FILE_ENTRIES`];
+/// - a package over [`MAX_PACKAGE_BYTES`] (sent as `null`), a permission
+///   that is empty or over [`MAX_PERMISSION_BYTES`] (repeats are dropped
+///   silently), a tracker id that is not `[a-z0-9-]{1,64}`;
+/// - if the reply is over 256 KiB: entries from the end; if it still does
+///   not fit, findings from the end (the first one is always kept, so a
+///   file with findings still has one); if it still does not fit, the
+///   APK's permissions, those named `android.permission.*` (the only ones
+///   the risk score reads) kept first.
+pub fn encode_file_reply(a: &FileAnalysis) -> Vec<u8> {
+    let (mut r, limited) = FileReply::from_analysis(a);
+    if limited {
+        r.mark_limited();
+    }
+    if json_len(&FileOut::of(&r)) > MAX_REPLY_BYTES {
+        r.mark_limited();
+        r.fit();
+    }
+    file_json(&r).into_bytes()
+}
+
+impl FileReply {
+    /// The reply of `a`, and whether a reply limit left something out.
+    fn from_analysis(a: &FileAnalysis) -> (FileReply, bool) {
+        let mut limited = false;
+        let mut findings = Vec::with_capacity(a.findings.len().min(MAX_FILE_FINDINGS));
+        for f in &a.findings {
+            if f.path.len() > MAX_REPLY_PATH_BYTES || findings.len() == MAX_FILE_FINDINGS {
+                limited = true;
+                continue;
+            }
+            findings.push(ReplyFinding {
+                code: f.code.code().to_string(),
+                path: f.path.clone(),
+            });
+        }
+        let mut entries = Vec::with_capacity(a.entries.len().min(MAX_FILE_ENTRIES));
+        for (path, sha) in &a.entries {
+            if path.len() > MAX_REPLY_PATH_BYTES || entries.len() == MAX_FILE_ENTRIES {
+                limited = true;
+                continue;
+            }
+            entries.push(ReplyEntry {
+                path: path.clone(),
+                sha256: hex::encode(sha),
+            });
+        }
+        let apk = a.apk.as_ref().map(|f| {
+            let package = f.package.clone().filter(|p| p.len() <= MAX_PACKAGE_BYTES);
+            limited |= package.is_none() && f.package.is_some();
+            let mut seen = BTreeSet::new();
+            let mut permissions = Vec::new();
+            for p in &f.permissions {
+                if p.is_empty()
+                    || p.len() > MAX_PERMISSION_BYTES
+                    || permissions.len() == MAX_PERMISSIONS
+                {
+                    limited = true;
+                } else if seen.insert(p.as_str()) {
+                    permissions.push(p.clone());
+                }
+            }
+            let mut seen = BTreeSet::new();
+            let mut trackers = Vec::new();
+            for t in &f.trackers {
+                if !is_tracker_id(t) || trackers.len() == MAX_TRACKERS {
+                    limited = true;
+                } else if seen.insert(t.as_str()) {
+                    trackers.push(t.clone());
+                }
+            }
+            ReplyApk {
+                package,
+                permissions,
+                accessibility_service: f.accessibility_service,
+                notification_listener: f.notification_listener,
+                device_admin: f.device_admin,
+                launcher: f.launcher,
+                trackers,
+            }
+        });
+        let mut issues: Vec<String> = Vec::new();
+        for i in &a.issues {
+            if issues.contains(i) {
+                continue;
+            }
+            // One place is kept for `result_limit`.
+            if issues.len() == MAX_FILE_ISSUES - 1 {
+                limited = true;
+            } else {
+                issues.push(i.clone());
+            }
+        }
+        let r = FileReply {
+            format: a.format.code().to_string(),
+            findings,
+            entries,
+            apk,
+            issues,
+        };
+        (r, limited)
+    }
+
+    /// Adds `result_limit` once (there is always room: the issues were cut
+    /// one short of their cap).
+    fn mark_limited(&mut self) {
+        if !self.issues.iter().any(|i| i == RESULT_LIMIT) {
+            self.issues.push(RESULT_LIMIT.to_string());
+        }
+    }
+
+    /// Leaves out what does not fit in [`MAX_REPLY_BYTES`], in the order of
+    /// [`encode_file_reply`].
+    fn fit(&mut self) {
+        let entries = std::mem::take(&mut self.entries);
+        let keep = fitting(json_len(&FileOut::of(self)), entries.iter().map(json_len));
+        if let Some(n) = keep {
+            self.entries = entries;
+            self.entries.truncate(n);
+            return;
+        }
+        let findings = std::mem::take(&mut self.findings);
+        let keep = fitting(json_len(&FileOut::of(self)), findings.iter().map(json_len));
+        if let Some(n) = keep {
+            self.findings = findings;
+            self.findings.truncate(n);
+            return;
+        }
+        // The permissions do not fit even alone: keep the first finding and
+        // the permissions the risk score reads first.
+        self.findings = findings.into_iter().take(1).collect();
+        if let Some(apk) = self.apk.as_mut() {
+            let mut permissions = std::mem::take(&mut apk.permissions);
+            permissions.sort_by_key(|p| !is_platform_permission(p));
+            let base = json_len(&FileOut::of(self));
+            let n = fitting(base, permissions.iter().map(json_len)).unwrap_or(0);
+            permissions.truncate(n);
+            if let Some(apk) = self.apk.as_mut() {
+                apk.permissions = permissions;
+            }
+        }
+        if json_len(&FileOut::of(self)) > MAX_REPLY_BYTES {
+            // Unreachable with the caps above (a finding, a package and 256
+            // tracker ids are under 40 KiB); never send more than the cap.
+            self.findings.truncate(1);
+            self.apk = None;
+        }
+    }
+}
+
+/// How many of the items whose JSON lengths are `costs` fit, in order, in a
+/// list of a reply whose length with that list empty is `base`; `None` if
+/// the reply does not fit even with the list empty.
+fn fitting(base: usize, costs: impl Iterator<Item = usize>) -> Option<usize> {
+    if base > MAX_REPLY_BYTES {
+        return None;
+    }
+    let mut total = base;
+    let mut n = 0;
+    for c in costs {
+        let add = c.saturating_add(usize::from(n > 0));
+        if total.saturating_add(add) > MAX_REPLY_BYTES {
+            break;
+        }
+        total += add;
+        n += 1;
+    }
+    Some(n)
+}
+
+/// A permission of the platform (`android.permission.*`, short), the only
+/// kind the app's risk score reads.
+fn is_platform_permission(p: &str) -> bool {
+    p.starts_with("android.permission.") && p.len() <= 64
+}
+
 /// Validates a reply of the `expected` kind.
 ///
 /// # Errors
 ///
 /// In this order: [`ReplyError::TooLarge`] (from the length alone);
 /// [`ReplyError::Json`] for anything the schema refuses (not JSON, a missing,
-/// repeated or unknown field, a wrong type, a list over its cap: 256
-/// trackers, 16 issues); [`ReplyError::Protocol`], [`ReplyError::Analyzer`],
-/// [`ReplyError::WrongKind`], [`ReplyError::FileUnsupported`]; then, for an
-/// app reply, [`ReplyError::TrackerId`], [`ReplyError::DuplicateTracker`],
+/// repeated or unknown field of its kind, checked only when the reply says it
+/// is of the `expected` kind, a wrong type, a list over its cap:
+/// 256 trackers, 16 issues of an app and 32 of a file, 1000 findings,
+/// 10 000 entries, 1024 permissions); [`ReplyError::Protocol`],
+/// [`ReplyError::Analyzer`], [`ReplyError::WrongKind`]; then, for an app
+/// reply, [`ReplyError::TrackerId`], [`ReplyError::DuplicateTracker`],
 /// [`ReplyError::UnknownIssue`], [`ReplyError::DuplicateIssue`] and
-/// [`ReplyError::DexBytes`].
+/// [`ReplyError::DexBytes`]; for a file reply,
+/// [`ReplyError::UnknownFormat`], [`ReplyError::UnknownFinding`] and
+/// [`ReplyError::PathTooLong`] (findings), [`ReplyError::PathTooLong`] and
+/// [`ReplyError::EntryHash`] (entries), [`ReplyError::PackageTooLong`],
+/// [`ReplyError::Permission`], [`ReplyError::DuplicatePermission`],
+/// [`ReplyError::TrackerId`], [`ReplyError::DuplicateTracker`] (APK),
+/// [`ReplyError::UnknownIssue`], [`ReplyError::DuplicateIssue`], and last
+/// [`ReplyError::Inconsistent`].
 pub fn parse_reply(bytes: &[u8], expected: ReplyKind) -> Result<Reply, ReplyError> {
     check_reply_len(bytes.len())?;
-    let raw: RawReply = serde_json::from_slice(bytes)
-        .map_err(|e| ReplyError::Json(e.to_string().chars().take(MAX_DETAIL_CHARS).collect()))?;
+    let mut raw: RawReply =
+        serde_json::from_slice(bytes).map_err(|e| json_error(&e.to_string()))?;
+    // The fields are judged by the kind the reply declares, and only for
+    // the kind expected: a reply of the other kind is `wrong reply kind`.
+    let shape = if raw.kind == expected {
+        Some(raw.shape()?)
+    } else {
+        None
+    };
     if raw.v != PROTOCOL_VERSION {
         return Err(ReplyError::Protocol);
     }
     if raw.analyzer != ANALYZER_VERSION {
         return Err(ReplyError::Analyzer);
     }
-    if raw.kind != expected {
+    let Some(shape) = shape else {
         return Err(ReplyError::WrongKind);
+    };
+    match shape {
+        Shape::App {
+            trackers,
+            dex_bytes,
+        } => {
+            check_trackers(&trackers)?;
+            let mut seen = BTreeSet::new();
+            for code in &raw.issues.0 {
+                let issue = ScanIssue::from_code(code).ok_or(ReplyError::UnknownIssue)?;
+                if !seen.insert(issue.code()) {
+                    return Err(ReplyError::DuplicateIssue);
+                }
+            }
+            if dex_bytes > MAX_REPLY_DEX_BYTES {
+                return Err(ReplyError::DexBytes);
+            }
+            Ok(Reply::App(AppReply {
+                trackers,
+                issues: raw.issues.0,
+                dex_bytes,
+            }))
+        }
+        Shape::File {
+            format,
+            findings,
+            entries,
+            apk,
+        } => {
+            if !FileFormat::ALL.iter().any(|f| f.code() == format) {
+                return Err(ReplyError::UnknownFormat);
+            }
+            for f in &findings {
+                if !FINDING_CODES.contains(&f.code.as_str()) {
+                    return Err(ReplyError::UnknownFinding);
+                }
+                if f.path.len() > MAX_REPLY_PATH_BYTES {
+                    return Err(ReplyError::PathTooLong);
+                }
+            }
+            for e in &entries {
+                if e.path.len() > MAX_REPLY_PATH_BYTES {
+                    return Err(ReplyError::PathTooLong);
+                }
+                if !is_lower_sha256(&e.sha256) {
+                    return Err(ReplyError::EntryHash);
+                }
+            }
+            let apk = apk.map(RawApk::check).transpose()?;
+            let mut seen = BTreeSet::new();
+            for code in &raw.issues.0 {
+                if !is_file_issue(code) {
+                    return Err(ReplyError::UnknownIssue);
+                }
+                if !seen.insert(code.as_str()) {
+                    return Err(ReplyError::DuplicateIssue);
+                }
+            }
+            check_consistent(&format, apk.as_ref(), &seen)?;
+            Ok(Reply::File(FileReply {
+                format,
+                findings,
+                entries,
+                apk,
+                issues: raw.issues.0,
+            }))
+        }
     }
-    if raw.kind == ReplyKind::File {
-        return Err(ReplyError::FileUnsupported);
+}
+
+/// The fields of a file reply agree (Task 11 review I1 and m1): `apk` facts
+/// come with the `apk` format and only with it, and an unknown `launcher`
+/// comes with the issue that says why, so a reply that carries an unknown
+/// fact is never a complete result, even from a lying analyzer.
+fn check_consistent(
+    format: &str,
+    apk: Option<&ReplyApk>,
+    issues: &BTreeSet<&str>,
+) -> Result<(), ReplyError> {
+    if apk.is_some() != (format == FileFormat::Apk.code()) {
+        return Err(ReplyError::Inconsistent);
     }
+    let explained = issues.contains(FileIssue::LauncherUnknown.code())
+        || issues.contains(FileIssue::Manifest.code());
+    if apk.is_some_and(|a| a.launcher.is_none()) && !explained {
+        return Err(ReplyError::Inconsistent);
+    }
+    Ok(())
+}
+
+fn json_error(detail: &str) -> ReplyError {
+    ReplyError::Json(detail.chars().take(MAX_DETAIL_CHARS).collect())
+}
+
+/// Each id `[a-z0-9-]{1,64}`, without repeats.
+fn check_trackers(trackers: &[String]) -> Result<(), ReplyError> {
     let mut seen = BTreeSet::new();
-    for id in &raw.trackers.0 {
+    for id in trackers {
         if !is_tracker_id(id) {
             return Err(ReplyError::TrackerId);
         }
@@ -240,21 +673,38 @@ pub fn parse_reply(bytes: &[u8], expected: ReplyKind) -> Result<Reply, ReplyErro
             return Err(ReplyError::DuplicateTracker);
         }
     }
-    let mut seen = BTreeSet::new();
-    for code in &raw.issues.0 {
-        let issue = ScanIssue::from_code(code).ok_or(ReplyError::UnknownIssue)?;
-        if !seen.insert(issue.code()) {
-            return Err(ReplyError::DuplicateIssue);
-        }
-    }
-    if raw.dex_bytes > MAX_REPLY_DEX_BYTES {
-        return Err(ReplyError::DexBytes);
-    }
-    Ok(Reply::App(AppReply {
-        trackers: raw.trackers.0,
-        issues: raw.issues.0,
-        dex_bytes: raw.dex_bytes,
-    }))
+    Ok(())
+}
+
+/// A code a file reply may carry: one of [`ISSUE_CODES`], or, only with the
+/// `test-hooks` feature, a `probe_*` code of the test hook.
+fn is_file_issue(code: &str) -> bool {
+    ISSUE_CODES.contains(&code) || is_probe_code(code)
+}
+
+#[cfg(feature = "test-hooks")]
+fn is_probe_code(code: &str) -> bool {
+    matches!(
+        code,
+        "probe_files_denied"
+            | "probe_files_open"
+            | "probe_quarantine_denied"
+            | "probe_quarantine_open"
+            | "probe_net_denied"
+            | "probe_net_open"
+    )
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn is_probe_code(_code: &str) -> bool {
+    false
+}
+
+/// 64 lowercase hex characters.
+fn is_lower_sha256(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// `[a-z0-9-]{1,64}`, the tracker ids of `trackers.json`.
@@ -265,45 +715,176 @@ fn is_tracker_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// The reply as the schema reads it. Every field is required, unknown and
-/// repeated fields are errors (`serde` refuses a repeated field of a
-/// struct), and each list stops at its cap while it is read.
+/// The reply as the schema reads it: the fields of both kinds, each list
+/// stopping at its cap while it is read. Unknown and repeated fields are
+/// errors (`serde` refuses a repeated field of a struct); which fields a
+/// kind must have, and may not have, is checked by [`RawReply::shape`].
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawReply {
     v: u32,
     kind: ReplyKind,
     analyzer: u32,
-    trackers: Bounded<MAX_TRACKERS>,
-    issues: Bounded<MAX_APP_ISSUES>,
-    dex_bytes: u64,
+    issues: Bounded<String, MAX_FILE_ISSUES>,
+    trackers: Option<Bounded<String, MAX_TRACKERS>>,
+    dex_bytes: Option<u64>,
+    format: Option<String>,
+    findings: Option<Bounded<ReplyFinding, MAX_FILE_FINDINGS>>,
+    entries: Option<Bounded<ReplyEntry, MAX_FILE_ENTRIES>>,
+    /// `None`: absent; `Some(None)`: `null`.
+    #[serde(default, deserialize_with = "present")]
+    apk: Option<Option<RawApk>>,
 }
 
-/// A list of strings of at most `MAX` elements: the element past the cap is
-/// an error as soon as it is read, so a hostile reply cannot grow the list.
-struct Bounded<const MAX: usize>(Vec<String>);
+/// The fields of one kind of reply.
+enum Shape {
+    App {
+        trackers: Vec<String>,
+        dex_bytes: u64,
+    },
+    File {
+        format: String,
+        findings: Vec<ReplyFinding>,
+        entries: Vec<ReplyEntry>,
+        apk: Option<RawApk>,
+    },
+}
 
-impl<'de, const MAX: usize> Deserialize<'de> for Bounded<MAX> {
+impl RawReply {
+    /// The fields of its own kind, all of them and no other: a field of the
+    /// other kind is unknown, a missing one is missing (both
+    /// [`ReplyError::Json`], as `serde` words them).
+    fn shape(&mut self) -> Result<Shape, ReplyError> {
+        fn missing(name: &str) -> ReplyError {
+            json_error(&format!("missing field `{name}`"))
+        }
+        fn unknown(name: &str) -> ReplyError {
+            json_error(&format!("unknown field `{name}`"))
+        }
+        match self.kind {
+            ReplyKind::App => {
+                for (name, there) in [
+                    ("format", self.format.is_some()),
+                    ("findings", self.findings.is_some()),
+                    ("entries", self.entries.is_some()),
+                    ("apk", self.apk.is_some()),
+                ] {
+                    if there {
+                        return Err(unknown(name));
+                    }
+                }
+                let trackers = self.trackers.take().ok_or_else(|| missing("trackers"))?;
+                let dex_bytes = self.dex_bytes.ok_or_else(|| missing("dex_bytes"))?;
+                if self.issues.0.len() > MAX_APP_ISSUES {
+                    return Err(json_error(&format!("more than {MAX_APP_ISSUES} elements")));
+                }
+                Ok(Shape::App {
+                    trackers: trackers.0,
+                    dex_bytes,
+                })
+            }
+            ReplyKind::File => {
+                for (name, there) in [
+                    ("trackers", self.trackers.is_some()),
+                    ("dex_bytes", self.dex_bytes.is_some()),
+                ] {
+                    if there {
+                        return Err(unknown(name));
+                    }
+                }
+                let format = self.format.take().ok_or_else(|| missing("format"))?;
+                let findings = self.findings.take().ok_or_else(|| missing("findings"))?;
+                let entries = self.entries.take().ok_or_else(|| missing("entries"))?;
+                let apk = self.apk.take().ok_or_else(|| missing("apk"))?;
+                Ok(Shape::File {
+                    format,
+                    findings: findings.0,
+                    entries: entries.0,
+                    apk,
+                })
+            }
+        }
+    }
+}
+
+/// A field that is there, `null` or not.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+/// The `apk` object as the schema reads it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawApk {
+    /// Required, and may be `null`.
+    #[serde(deserialize_with = "present")]
+    package: Option<Option<String>>,
+    permissions: Bounded<String, MAX_PERMISSIONS>,
+    accessibility_service: bool,
+    notification_listener: bool,
+    device_admin: bool,
+    /// Required, and may be `null`.
+    #[serde(deserialize_with = "present")]
+    launcher: Option<Option<bool>>,
+    trackers: Bounded<String, MAX_TRACKERS>,
+}
+
+impl RawApk {
+    fn check(self) -> Result<ReplyApk, ReplyError> {
+        let package = self.package.flatten();
+        if package
+            .as_ref()
+            .is_some_and(|p| p.len() > MAX_PACKAGE_BYTES)
+        {
+            return Err(ReplyError::PackageTooLong);
+        }
+        let mut seen = BTreeSet::new();
+        for p in &self.permissions.0 {
+            if p.is_empty() || p.len() > MAX_PERMISSION_BYTES {
+                return Err(ReplyError::Permission);
+            }
+            if !seen.insert(p.as_str()) {
+                return Err(ReplyError::DuplicatePermission);
+            }
+        }
+        check_trackers(&self.trackers.0)?;
+        Ok(ReplyApk {
+            package,
+            permissions: self.permissions.0,
+            accessibility_service: self.accessibility_service,
+            notification_listener: self.notification_listener,
+            device_admin: self.device_admin,
+            launcher: self.launcher.flatten(),
+            trackers: self.trackers.0,
+        })
+    }
+}
+
+/// A list of at most `MAX` elements: the element past the cap is an error
+/// as soon as it is read, so a hostile reply cannot grow the list.
+struct Bounded<T, const MAX: usize>(Vec<T>);
+
+impl<'de, T: Deserialize<'de>, const MAX: usize> Deserialize<'de> for Bounded<T, MAX> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V<const MAX: usize>;
-        impl<'de, const MAX: usize> Visitor<'de> for V<MAX> {
-            type Value = Bounded<MAX>;
+        struct V<T, const MAX: usize>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>, const MAX: usize> Visitor<'de> for V<T, MAX> {
+            type Value = Bounded<T, MAX>;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, "a list of at most {MAX} strings")
+                write!(f, "a list of at most {MAX} elements")
             }
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut out = Vec::new();
-                while let Some(s) = seq.next_element::<String>()? {
+                while let Some(item) = seq.next_element::<T>()? {
                     if out.len() == MAX {
                         return Err(de::Error::custom(format!("more than {MAX} elements")));
                     }
-                    out.push(s);
+                    out.push(item);
                 }
                 Ok(Bounded(out))
             }
         }
-        d.deserialize_seq(V::<MAX>)
+        d.deserialize_seq(V::<T, MAX>(std::marker::PhantomData))
     }
 }

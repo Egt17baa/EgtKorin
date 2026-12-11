@@ -40,6 +40,12 @@ public final class KorinNative {
 
     public native byte[] nativeAnalyzeAppFds(long scan, int[] fds, long budgetMs, long dexBudgetBytes);
 
+    public native String nativeHashFd(long scan, int fd, long budgetMs);
+
+    public native byte[] nativeAnalyzeFileFd(long scan, int fd, long budgetMs);
+
+    public native int nativeNameFindings(String name);
+
     public native String nativeParseAnalysis(byte[] reply, String kind);
 
     public native int nativeAnalyzerVersion();

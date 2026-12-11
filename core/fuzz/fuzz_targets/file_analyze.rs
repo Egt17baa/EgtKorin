@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #![no_main]
 //! `scan::file::analyze_file` over arbitrary bytes, through a reader, with
-//! small limits and a deadline taken from the input (spec 5b §5.13).
+//! small limits and a deadline taken from the input (spec 5b §5.13); and
+//! the reply the analyzer would send for it (`encode_file_reply`), which
+//! the app's validator must always accept, with the same values (Plan 5b
+//! Task 11).
+use korin_core::scan::reply::MAX_REPLY_BYTES;
 use korin_core::scan::reply::{FINDING_CODES, ISSUE_CODES};
 use korin_core::scan::{
-    Deadline, FileAnalysis, FileLimits, Limits, TopLevel, TrackerDb, analyze_file,
+    Deadline, FileAnalysis, FileFormat, FileLimits, Limits, Reply, ReplyKind, TopLevel, TrackerDb,
+    analyze_file, encode_file_reply, parse_reply,
 };
 use libfuzzer_sys::fuzz_target;
 use std::cell::Cell;
@@ -85,6 +90,8 @@ fn check(a: &FileAnalysis) {
     for (p, _) in &a.entries {
         assert!(p.len() <= 4096);
     }
+    // APK facts come with the `apk` format and only with it.
+    assert_eq!(a.apk.is_some(), a.format == FileFormat::Apk);
     if let Some(apk) = &a.apk {
         // A manifest that was not read gives no facts; a manifest read whole
         // may still leave the launcher unknown (an unresolved `enabled`), but
@@ -98,6 +105,25 @@ fn check(a: &FileAnalysis) {
             assert!(has("manifest") || has("launcher_unknown"));
         }
     }
+    // The reply: at most 256 KiB, always valid, the same values (these
+    // small limits never fill it), and a launcher that stays unknown.
+    let bytes = encode_file_reply(a);
+    assert!(bytes.len() <= MAX_REPLY_BYTES);
+    let Ok(Reply::File(r)) = parse_reply(&bytes, ReplyKind::File) else {
+        panic!("the encoder wrote a reply the app refuses");
+    };
+    assert_eq!(r.format, a.format.code());
+    assert_eq!(r.findings.len(), a.findings.len());
+    assert_eq!(r.entries.len(), a.entries.len());
+    assert_eq!(
+        r.apk.as_ref().map(|x| x.launcher),
+        a.apk.as_ref().map(|x| x.launcher)
+    );
+    let limited = r.issues.iter().any(|i| i == "result_limit");
+    assert_eq!(
+        &r.issues[..r.issues.len() - usize::from(limited)],
+        &a.issues[..]
+    );
 }
 
 fuzz_target!(|data: &[u8]| {

@@ -211,6 +211,14 @@ impl Clock {
             checks_left: std::cell::Cell::new(None),
         }
     }
+
+    /// Time left until the deadline (`Duration::MAX` without one).
+    #[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(dead_code))]
+    fn remaining(&self) -> Duration {
+        self.deadline.map_or(Duration::MAX, |d| {
+            d.saturating_duration_since(Instant::now())
+        })
+    }
 }
 
 impl Deadline for Clock {
@@ -245,6 +253,108 @@ pub fn hash_app_files(
             file_result(hashed, hashes)
         })
         .collect()
+}
+
+/// The hash step of one file the app opened (`nativeHashFd`, Plan 5b Task
+/// 11), from a handle (a duplicate of the app's descriptor): the SHA-256 of
+/// the whole file, matched against `hashes`, within `budget` (capped by
+/// `limits.max_duration`) and `limits.max_file_bytes`.
+///
+/// - A regular file is read with positional reads from offset 0
+///   ([`PositionalFile`]): the descriptor's own offset, shared with every
+///   copy of it, is never used nor moved [S5]. It is checked as in
+///   [`hash_app_files`]: a file over the cap is [`ScanIssue::TooLarge`]
+///   from its length alone, without reading anything.
+/// - A pipe or FIFO (a provider that streams the file) is read in order
+///   with `read`, waiting for data at most until the deadline (`poll`), so
+///   a writer that stalls ends in [`ScanIssue::TimeLimit`], never a hang;
+///   more than `max_file_bytes` is [`ScanIssue::TooLarge`].
+/// - Anything else (a directory, a socket, a device) is
+///   [`ScanIssue::Unreadable`].
+///
+/// Never a hash of part of a file: a hash describes every byte, or there is
+/// none and the issue says why.
+pub fn hash_file(
+    file: std::fs::File,
+    hashes: Option<&HashSet256>,
+    limits: &AppLimits,
+    budget: Duration,
+) -> FileResult {
+    let clock = Clock::new(budget.min(limits.max_duration));
+    let hashed = match file.metadata() {
+        Ok(m) if m.is_file() => PositionalFile::new(file)
+            .map_err(|_| ScanIssue::Unreadable)
+            .and_then(|mut f| hash_positional(&mut f, limits, &clock)),
+        Ok(m) if is_fifo(&m) => hash_stream(&file, limits, &clock),
+        _ => Err(ScanIssue::Unreadable),
+    };
+    file_result(hashed, hashes)
+}
+
+#[cfg(unix)]
+fn is_fifo(m: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::FileTypeExt::is_fifo(&m.file_type())
+}
+
+#[cfg(not(unix))]
+fn is_fifo(_m: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// SHA-256 and length of a stream read in order to its end, in chunks of
+/// [`HASH_CHUNK`], waiting for each chunk at most until the deadline.
+fn hash_stream(
+    file: &std::fs::File,
+    limits: &AppLimits,
+    clock: &Clock,
+) -> Result<(Sha256, u64), ScanIssue> {
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = vec![0u8; HASH_CHUNK];
+    let mut total = 0u64;
+    loop {
+        if clock.expired() {
+            return Err(ScanIssue::TimeLimit);
+        }
+        if !wait_readable(file, clock)? {
+            continue;
+        }
+        let n = match (&*file).read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock) => {
+                continue;
+            }
+            Err(_) => return Err(ScanIssue::Unreadable),
+        };
+        total = total.saturating_add(n as u64);
+        if total > limits.max_file_bytes {
+            return Err(ScanIssue::TooLarge);
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok((hasher.finalize().into(), total))
+}
+
+/// Waits until `file` can be read (data, or its end) for at most one second
+/// and what is left of the deadline: `Ok(false)` if it cannot yet.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn wait_readable(file: &std::fs::File, clock: &Clock) -> Result<bool, ScanIssue> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let wait = clock.remaining().min(Duration::from_secs(1));
+    let timeout = Timespec::try_from(wait).ok();
+    let mut fds = [PollFd::new(file, PollFlags::IN)];
+    match poll(&mut fds, timeout.as_ref()) {
+        Ok(0) => Ok(false),
+        Ok(_) => Ok(true),
+        Err(rustix::io::Errno::INTR) => Ok(false),
+        Err(_) => Err(ScanIssue::Unreadable),
+    }
+}
+
+/// Other hosts (the CLI off Linux): a blocking read.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn wait_readable(_file: &std::fs::File, _clock: &Clock) -> Result<bool, ScanIssue> {
+    Ok(true)
 }
 
 /// Step 2: the trackers in the top-level DEX of `files` (the APKs of one

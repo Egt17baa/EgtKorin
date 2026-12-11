@@ -109,6 +109,32 @@ public final class JvmHarness {
         }
     }
 
+    public static String hashFd(long scan, int fd, long budgetMs) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeHashFd(scan, fd, budgetMs);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    /** The reply bytes as UTF-8 text (the reply is JSON). */
+    public static String analyzeFileFd(long scan, int fd, long budgetMs) {
+        try {
+            byte[] reply = KorinNative.INSTANCE.nativeAnalyzeFileFd(scan, fd, budgetMs);
+            return "OK " + new String(reply, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String nameFindings(String name) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeNameFindings(name);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
     public static String parseAnalysis(byte[] reply, String kind) {
         try {
             return "OK " + KorinNative.INSTANCE.nativeParseAnalysis(reply, kind);

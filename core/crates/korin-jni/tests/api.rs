@@ -18,10 +18,10 @@ use korin_jni::api::{
     passthrough_start, validate_list_file, verify_manifest, version,
 };
 use korin_jni::api::{
-    MAX_APP_FDS, MAX_BUDGET_MS, MAX_DEX_BUDGET_BYTES, MAX_MATCH_HASHES, MAX_PATH_BYTES,
-    MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS, MAX_TRACKERS_JSON_BYTES, analyze_app_fds, analyzer_version,
-    check_list_path, check_raw_fds, check_reply_len, hash_app, match_hashes, parse_analysis,
-    scan_close, scan_open,
+    MAX_APP_FDS, MAX_BUDGET_MS, MAX_DEX_BUDGET_BYTES, MAX_MATCH_HASHES, MAX_NAME_UNITS,
+    MAX_PATH_BYTES, MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS, MAX_TRACKERS_JSON_BYTES, analyze_app_fds,
+    analyze_file_fd, analyzer_version, check_list_path, check_raw_fds, check_reply_len, hash_app,
+    hash_fd, match_hashes, name_findings, parse_analysis, scan_close, scan_open,
 };
 use std::os::fd::{AsFd, BorrowedFd};
 
@@ -1195,10 +1195,18 @@ fn parse_rejects_wrong_kind() {
     );
     let e = parse_err(&app_reply(&[("kind", r#""apk""#)]));
     assert!(e.starts_with("invalid reply JSON: unknown variant"), "{e}");
-    // File replies arrive with Task 11.
+    // An app reply that says it is a file is not a file reply: its fields are the app's.
+    let e = parse_reply(&app_reply(&[("kind", r#""file""#)]), ReplyKind::File)
+        .expect_err("refused")
+        .to_string();
+    assert!(
+        e.starts_with("invalid reply JSON: unknown field `trackers`"),
+        "{e}"
+    );
+    // A file reply where an app reply is expected.
     assert_eq!(
-        parse_reply(&app_reply(&[("kind", r#""file""#)]), ReplyKind::File),
-        Err(ReplyError::FileUnsupported)
+        parse_reply(&file_reply(&[]), ReplyKind::App),
+        Err(ReplyError::WrongKind)
     );
     assert_eq!(
         parse_analysis(&app_reply(&[]), "file").unwrap_err(),
@@ -1960,6 +1968,42 @@ fn every_api_error_has_its_kind() {
             Content,
             "wrong reply kind",
         ),
+        (
+            e(parse_analysis(&file_reply(&[("format", r#""x""#)]), "file")),
+            Content,
+            "unknown file format",
+        ),
+        (
+            e(parse_analysis(
+                &file_reply(&[("entries", r#"[{"path":"","sha256":"x"}]"#)]),
+                "file",
+            )),
+            Content,
+            "invalid entry hash",
+        ),
+        (
+            e(parse_analysis(&file_reply(&[("issues", "[]")]), "file")),
+            Content,
+            "inconsistent reply",
+        ),
+        // One file.
+        (e(hash_fd(scan, one_fd[0], 0)), Limit, "budget out of range"),
+        (
+            e(hash_fd(0, one_fd[0], HASH_BUDGET_MS)),
+            Argument,
+            "unknown scan handle",
+        ),
+        (
+            e(analyze_file_fd(scan, one_fd[0], 0)),
+            Limit,
+            "budget out of range",
+        ),
+        (
+            e(analyze_file_fd(0, one_fd[0], FILE_BUDGET_MS)),
+            Argument,
+            "unknown scan handle",
+        ),
+        (e(name_findings(&"a".repeat(1025))), Limit, "name too long"),
     ];
     let failures: Vec<String> = table
         .iter()
@@ -1971,4 +2015,667 @@ fn every_api_error_has_its_kind() {
     filter_stop(filter).expect("stop");
     filter_stop(pass).expect("stop");
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+// ---------------------------------------------------------------------------
+// One file (Plan 5b Task 11): `nativeHashFd`, `nativeAnalyzeFileFd`,
+// `nativeNameFindings` and the file reply
+// ---------------------------------------------------------------------------
+
+/// The 120 s of the hash of one file in the app's process [N6].
+const HASH_BUDGET_MS: i64 = 120_000;
+const FILE_BUDGET_MS: i64 = 60_000;
+
+fn hash_json(id: i64, fd: BorrowedFd<'_>, budget_ms: i64) -> serde_json::Value {
+    serde_json::from_str(&hash_fd(id, fd, budget_ms).expect("hash")).expect("json")
+}
+
+/// A valid file reply with `fields` replaced or added (JSON fragments).
+fn file_reply(fields: &[(&str, &str)]) -> Vec<u8> {
+    let sha = "ab".repeat(32);
+    let entries = format!(r#"[{{"path":"a.zip!/b","sha256":"{sha}"}}]"#);
+    let mut all: Vec<(String, String)> = [
+        ("v", "1"),
+        ("kind", r#""file""#),
+        ("analyzer", "1"),
+        ("format", r#""apk""#),
+        ("findings", r#"[{"code":"embedded_executable","path":"a.zip!/b"},{"code":"double_extension","path":""}]"#),
+        ("entries", entries.as_str()),
+        (
+            "apk",
+            r#"{"package":"com.example","permissions":["android.permission.SEND_SMS"],"accessibility_service":true,"notification_listener":false,"device_admin":false,"launcher":null,"trackers":["fake"]}"#,
+        ),
+        ("issues", r#"["launcher_unknown"]"#),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect();
+    for (k, v) in fields {
+        match all.iter_mut().find(|(name, _)| name == k) {
+            Some(slot) => slot.1 = (*v).to_owned(),
+            None => all.push(((*k).to_owned(), (*v).to_owned())),
+        }
+    }
+    let body: Vec<String> = all.iter().map(|(k, v)| format!(r#""{k}":{v}"#)).collect();
+    format!("{{{}}}", body.join(",")).into_bytes()
+}
+
+fn parse_file_err(bytes: &[u8]) -> String {
+    parse_reply(bytes, ReplyKind::File)
+        .expect_err("refused")
+        .to_string()
+}
+
+#[test]
+fn hash_fd_matches_path_hash() {
+    let _g = scan_lock();
+    let (dir, path, bytes) = tracker_apk("fd-hash");
+    let hashes = dir.write("h.khs", &khs(&[&bytes]));
+    let id = scan_open(&apk::trackers_json(), Some(&hashes)).expect("open");
+    let by_path: serde_json::Value =
+        serde_json::from_str(&hash_app(id, &[&path], BUDGET_MS).expect("hash")).expect("json");
+    let file = std::fs::File::open(&path).expect("open");
+    let json = hash_fd(id, file.as_fd(), HASH_BUDGET_MS).expect("hash");
+    assert_eq!(
+        json,
+        format!(
+            r#"{{"hashes":true,"sha256":"{}","size":{},"known":true,"issue":null}}"#,
+            hex::encode(sha_of(&bytes)),
+            bytes.len()
+        )
+    );
+    let v: serde_json::Value = serde_json::from_str(&json).expect("json");
+    assert_eq!(v["sha256"], by_path["files"][0]["sha256"]);
+    assert_eq!(v["size"], by_path["files"][0]["size"]);
+    // Without a list: hashed, never known.
+    let no_list = scan_open(&apk::trackers_json(), None).expect("open");
+    let v = hash_json(no_list, file.as_fd(), HASH_BUDGET_MS);
+    assert_eq!(v["hashes"], false);
+    assert_eq!(v["known"], false);
+    assert_eq!(v["sha256"], by_path["files"][0]["sha256"]);
+    // Errors, in order: the budget, then the handle.
+    for bad in [0, -1, MAX_BUDGET_MS + 1, i64::MIN] {
+        assert_eq!(
+            hash_fd(id, file.as_fd(), bad).unwrap_err(),
+            "budget out of range"
+        );
+    }
+    assert_eq!(
+        hash_fd(0, file.as_fd(), 0).unwrap_err(),
+        "budget out of range"
+    );
+    assert_eq!(
+        hash_fd(0, file.as_fd(), HASH_BUDGET_MS).unwrap_err(),
+        "unknown scan handle"
+    );
+    scan_close(id).expect("close");
+    scan_close(no_list).expect("close");
+    // A directory is neither a regular file nor a pipe.
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let d = std::fs::File::open(&dir.0).expect("dir");
+    assert_eq!(
+        hash_fd(id, d.as_fd(), HASH_BUDGET_MS).expect("hash"),
+        r#"{"hashes":false,"sha256":null,"size":0,"known":false,"issue":"unreadable"}"#
+    );
+    scan_close(id).expect("close");
+}
+
+/// [S5] A pipe (a SAF provider that streams) is read in order; its bytes
+/// hash like the file's.
+#[test]
+fn hash_fd_reads_a_pipe() {
+    use std::io::Write;
+    let _g = scan_lock();
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (reader, mut writer) = std::io::pipe().expect("pipe");
+    let sent = bytes.clone();
+    let t = std::thread::spawn(move || {
+        for chunk in sent.chunks(7_000) {
+            writer.write_all(chunk).expect("write");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Dropping the writer ends the stream.
+    });
+    let v = hash_json(id, reader.as_fd(), HASH_BUDGET_MS);
+    t.join().expect("writer");
+    assert_eq!(v["sha256"], hex::encode(sha_of(&bytes)));
+    assert_eq!(v["size"], bytes.len());
+    assert_eq!(v["issue"], serde_json::Value::Null);
+    // An empty pipe whose writer is gone is an empty file.
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(writer);
+    let v = hash_json(id, reader.as_fd(), HASH_BUDGET_MS);
+    assert_eq!(v["sha256"], hex::encode(sha_of(b"")));
+    assert_eq!(v["size"], 0);
+    scan_close(id).expect("close");
+}
+
+/// A pipe that never ends cannot hold the hash past its budget: no hash,
+/// `time_limit`.
+#[test]
+fn hash_fd_budget_is_time_limit() {
+    use std::io::Write;
+    let _g = scan_lock();
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (reader, mut writer) = std::io::pipe().expect("pipe");
+    writer
+        .write_all(b"some bytes, then nothing")
+        .expect("write");
+    let started = std::time::Instant::now();
+    let v = hash_json(id, reader.as_fd(), 200);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(
+        v,
+        serde_json::json!({"hashes":false,"sha256":null,"size":0,"known":false,"issue":"time_limit"})
+    );
+    drop(writer);
+    scan_close(id).expect("close");
+}
+
+/// Over 4 GiB (a sparse file: nothing is written or read): `too_large`,
+/// without a hash.
+#[test]
+fn hash_fd_over_4gib_is_too_large_without_hash() {
+    let _g = scan_lock();
+    let dir = TempDir::new("fd-4g");
+    let big = dir.0.join("big.bin");
+    let file = std::fs::File::create(&big).expect("create");
+    file.set_len((4u64 << 30) + 1).expect("sparse");
+    drop(file);
+    let file = std::fs::File::open(&big).expect("open");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let started = std::time::Instant::now();
+    assert_eq!(
+        hash_fd(id, file.as_fd(), HASH_BUDGET_MS).expect("hash"),
+        r#"{"hashes":false,"sha256":null,"size":0,"known":false,"issue":"too_large"}"#
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "nothing read"
+    );
+    scan_close(id).expect("close");
+}
+
+/// [S5] A regular file is read with `pread` from 0: the descriptor's own
+/// offset (shared with the app's `ParcelFileDescriptor` after `dup`) is
+/// neither used nor moved, and the descriptor stays open.
+#[test]
+fn hash_fd_leaves_caller_offset_unchanged() {
+    use std::io::{Read, Seek, SeekFrom};
+    let _g = scan_lock();
+    let (_dir, path, bytes) = tracker_apk("fd-offset");
+    let mut file = std::fs::File::open(&path).expect("open");
+    file.seek(SeekFrom::Start(7)).expect("seek");
+    let before = rustix_lseek_cur(&file);
+    assert_eq!(before, 7);
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let v = hash_json(id, file.as_fd(), HASH_BUDGET_MS);
+    assert_eq!(v["sha256"], hex::encode(sha_of(&bytes)), "hashed from 0");
+    let reply = analyze_file_fd(id, file.as_fd(), FILE_BUDGET_MS).expect("analyze");
+    assert!(parse_reply(&reply, ReplyKind::File).is_ok());
+    assert_eq!(rustix_lseek_cur(&file), before);
+    let mut rest = Vec::new();
+    file.read_to_end(&mut rest).expect("still open");
+    assert_eq!(rest, bytes[7..]);
+    scan_close(id).expect("close");
+}
+
+/// `lseek(fd, 0, SEEK_CUR)` of the descriptor itself (std's
+/// `stream_position` is exactly that call on a `File`).
+fn rustix_lseek_cur(file: &std::fs::File) -> u64 {
+    use std::io::Seek;
+    let mut f = file;
+    f.stream_position().expect("lseek")
+}
+
+/// `nativeAnalyzeFileFd` reads only a regular file: a pipe gets a reply
+/// whose only issue is `unreadable`.
+#[test]
+fn analyze_fd_of_pipe_is_unreadable() {
+    let _g = scan_lock();
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (reader, _writer) = std::io::pipe().expect("pipe");
+    let reply = analyze_file_fd(id, reader.as_fd(), FILE_BUDGET_MS).expect("analyze");
+    assert_eq!(
+        String::from_utf8(reply.clone()).expect("utf-8"),
+        r#"{"v":1,"kind":"file","analyzer":1,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
+    );
+    let Ok(Reply::File(r)) = parse_reply(&reply, ReplyKind::File) else {
+        panic!("{}", String::from_utf8_lossy(&reply));
+    };
+    assert_eq!(r.issues, vec!["unreadable"]);
+    // A real file: the APK's facts and its trackers.
+    let (_dir, path, _) = tracker_apk("fd-analyze");
+    let file = std::fs::File::open(&path).expect("open");
+    let reply = analyze_file_fd(id, file.as_fd(), FILE_BUDGET_MS).expect("analyze");
+    let Ok(Reply::File(r)) = parse_reply(&reply, ReplyKind::File) else {
+        panic!("{}", String::from_utf8_lossy(&reply));
+    };
+    assert_eq!(r.format, "apk");
+    assert_eq!(
+        r.apk.as_ref().map(|a| a.trackers.clone()),
+        Some(vec!["fake".to_string()])
+    );
+    assert_eq!(
+        parse_analysis(&reply, "file"),
+        Ok(String::from_utf8(reply).expect("utf-8"))
+    );
+    // Errors, in order: the budget, then the handle.
+    for bad in [0, -1, MAX_BUDGET_MS + 1] {
+        assert_eq!(
+            analyze_file_fd(id, file.as_fd(), bad).unwrap_err(),
+            "budget out of range"
+        );
+    }
+    assert_eq!(
+        analyze_file_fd(0, file.as_fd(), FILE_BUDGET_MS).unwrap_err(),
+        "unknown scan handle"
+    );
+    scan_close(id).expect("close");
+}
+
+#[test]
+fn name_findings_bits() {
+    assert_eq!(name_findings("factura.pdf"), Ok(0));
+    assert_eq!(name_findings("factura.pdf.apk"), Ok(1));
+    assert_eq!(name_findings("factura\u{202E}fdp.apk"), Ok(2));
+    assert_eq!(name_findings("a\u{2066}.pdf.exe"), Ok(3));
+    assert_eq!(name_findings(""), Ok(0));
+    // Only the first 255 bytes are read (spec 5b §5.3).
+    let late = format!("{}.pdf.apk", "a".repeat(300));
+    assert_eq!(name_findings(&late), Ok(0));
+}
+
+#[test]
+fn name_too_long_is_limit() {
+    use korin_jni::api::ErrorKind;
+    assert_eq!(MAX_NAME_UNITS, 1024);
+    assert_eq!(name_findings(&"a".repeat(MAX_NAME_UNITS)), Ok(0));
+    // UTF-16 units, not bytes: 1024 three-byte chars are 1024 units.
+    assert_eq!(name_findings(&"\u{2066}".repeat(MAX_NAME_UNITS)), Ok(2));
+    let e = name_findings(&"a".repeat(MAX_NAME_UNITS + 1)).unwrap_err();
+    assert_eq!(e, "name too long");
+    assert_eq!(e.kind, ErrorKind::Limit);
+    // A char outside the BMP is two units.
+    let e = name_findings(&"\u{1F600}".repeat(MAX_NAME_UNITS / 2 + 1)).unwrap_err();
+    assert_eq!(e, "name too long");
+}
+
+/// The encoder never sends more than 256 KiB: entries are dropped from the
+/// end and `result_limit` says so; what is left validates.
+#[test]
+fn file_reply_over_256k_drops_entries_and_says_result_limit() {
+    use korin_core::scan::{FileAnalysis, FileFinding, FileFormat, FindingCode, encode_file_reply};
+    let entries: Vec<(String, [u8; 32])> = (0..10_000u32)
+        .map(|i| {
+            (
+                format!("dir/{i:05}/{}", "n".repeat(200)),
+                sha_of(&i.to_le_bytes()),
+            )
+        })
+        .collect();
+    let a = FileAnalysis {
+        format: FileFormat::Zip,
+        findings: vec![FileFinding {
+            code: FindingCode::EmbeddedApk,
+            path: "dir/x.apk".into(),
+        }],
+        entries: entries.clone(),
+        apk: None,
+        issues: vec!["ratio".into()],
+    };
+    let bytes = encode_file_reply(&a);
+    assert!(bytes.len() <= MAX_REPLY_BYTES, "{}", bytes.len());
+    let Ok(Reply::File(r)) = parse_reply(&bytes, ReplyKind::File) else {
+        panic!("{}", String::from_utf8_lossy(&bytes[..200]));
+    };
+    assert_eq!(r.issues, vec!["ratio", "result_limit"]);
+    assert_eq!(r.findings.len(), 1);
+    assert!(!r.entries.is_empty() && r.entries.len() < entries.len());
+    for (got, want) in r.entries.iter().zip(&entries) {
+        assert_eq!(got.path, want.0);
+        assert_eq!(got.sha256, hex::encode(want.1));
+    }
+    // Close to the cap: one more entry would not have fitted.
+    assert!(bytes.len() > MAX_REPLY_BYTES - 400, "{}", bytes.len());
+    // A reply that fits is sent whole, without `result_limit`.
+    let small = FileAnalysis {
+        entries: entries[..10].to_vec(),
+        ..a.clone()
+    };
+    let Ok(Reply::File(r)) = parse_reply(&encode_file_reply(&small), ReplyKind::File) else {
+        panic!("small");
+    };
+    assert_eq!(r.entries.len(), 10);
+    assert_eq!(r.issues, vec!["ratio"]);
+}
+
+#[test]
+fn parse_file_accepts_a_valid_reply() {
+    let r = parse_reply(&file_reply(&[]), ReplyKind::File).expect("valid");
+    let Reply::File(f) = &r else {
+        panic!("{r:?}");
+    };
+    assert_eq!(f.format, "apk");
+    assert_eq!(f.findings.len(), 2);
+    assert_eq!(f.findings[1].path, "");
+    assert_eq!(f.entries[0].sha256, "ab".repeat(32));
+    let apk = f.apk.as_ref().expect("apk");
+    assert_eq!(apk.package.as_deref(), Some("com.example"));
+    assert_eq!(apk.launcher, None);
+    assert!(apk.accessibility_service);
+    assert_eq!(f.issues, vec!["launcher_unknown"]);
+    assert_eq!(r.to_json().into_bytes(), file_reply(&[]));
+    assert_eq!(
+        parse_analysis(&file_reply(&[]), "file"),
+        Ok(String::from_utf8(file_reply(&[])).expect("utf-8"))
+    );
+    // `apk` null (with any other format), an empty package, and the launcher known.
+    assert!(
+        parse_reply(
+            &file_reply(&[("format", r#""zip""#), ("apk", "null")]),
+            ReplyKind::File
+        )
+        .is_ok()
+    );
+    let apk = r#"{"package":null,"permissions":[],"accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":false,"trackers":[]}"#;
+    assert!(parse_reply(&file_reply(&[("apk", apk)]), ReplyKind::File).is_ok());
+    assert!(
+        parse_reply(
+            &file_reply(&[("apk", apk), ("issues", "[]")]),
+            ReplyKind::File
+        )
+        .is_ok()
+    );
+    // Every format, finding and issue code.
+    for format in [
+        "zip",
+        "officeopenxml",
+        "pdf",
+        "elf",
+        "pe",
+        "rar",
+        "sevenzip",
+        "gzip",
+        "tar",
+        "ole2",
+        "other",
+    ] {
+        let f = format!(r#""{format}""#);
+        assert!(
+            parse_reply(
+                &file_reply(&[("format", &f), ("apk", "null")]),
+                ReplyKind::File
+            )
+            .is_ok(),
+            "{format}"
+        );
+    }
+    let codes = |list: &[&str]| {
+        let v: Vec<String> = list.iter().map(|c| format!(r#""{c}""#)).collect();
+        format!("[{}]", v.join(","))
+    };
+    let issues = codes(korin_core::scan::reply::ISSUE_CODES);
+    assert!(parse_reply(&file_reply(&[("issues", &issues)]), ReplyKind::File).is_ok());
+    let findings: Vec<String> = korin_core::scan::reply::FINDING_CODES
+        .iter()
+        .map(|c| format!(r#"{{"code":"{c}","path":"x"}}"#))
+        .collect();
+    let findings = format!("[{}]", findings.join(","));
+    assert!(parse_reply(&file_reply(&[("findings", &findings)]), ReplyKind::File).is_ok());
+}
+
+/// Review I1 (Task 11): an unknown launcher is never a complete result. A
+/// reply whose `apk.launcher` is null must say why (`launcher_unknown`, or
+/// `manifest` when the manifest was not read), so the file stays partial
+/// even if the analyzer lies.
+#[test]
+fn parse_file_rejects_unknown_launcher_without_its_issue() {
+    for issues in [r#"[]"#, r#"["ratio"]"#, r#"["result_limit"]"#] {
+        assert_eq!(
+            parse_file_err(&file_reply(&[("issues", issues)])),
+            "inconsistent reply",
+            "{issues}"
+        );
+    }
+    for issues in [
+        r#"["launcher_unknown"]"#,
+        r#"["manifest"]"#,
+        r#"["ratio","launcher_unknown"]"#,
+    ] {
+        assert!(
+            parse_reply(&file_reply(&[("issues", issues)]), ReplyKind::File).is_ok(),
+            "{issues}"
+        );
+    }
+}
+
+/// Review m1 (Task 11): the fields of a reply agree. `apk` comes with the
+/// `apk` format and only with it.
+#[test]
+fn parse_file_rejects_fields_that_disagree() {
+    for format in ["zip", "pdf", "pe", "other", "officeopenxml", "rar"] {
+        let f = format!(r#""{format}""#);
+        assert_eq!(
+            parse_file_err(&file_reply(&[("format", &f)])),
+            "inconsistent reply",
+            "{format} with apk facts"
+        );
+    }
+    assert_eq!(
+        parse_file_err(&file_reply(&[("apk", "null")])),
+        "inconsistent reply",
+        "apk format without apk facts"
+    );
+}
+
+#[test]
+fn parse_file_rejects_bad_hex() {
+    for sha in [
+        "AB".repeat(32),
+        "ab".repeat(31),
+        "ab".repeat(33),
+        format!("{}g", "a".repeat(63)),
+        String::new(),
+    ] {
+        let entries = format!(r#"[{{"path":"x","sha256":"{sha}"}}]"#);
+        assert_eq!(
+            parse_file_err(&file_reply(&[("entries", &entries)])),
+            "invalid entry hash",
+            "{sha}"
+        );
+    }
+}
+
+#[test]
+fn parse_file_rejects_unknown_code() {
+    for codes in [
+        r#"["pending"]"#,
+        r#"["not_zip"]"#,
+        r#"["RATIO"]"#,
+        r#"[""]"#,
+        r#"["analyzer_died"]"#,
+        r#"["too_large"]"#,
+    ] {
+        assert_eq!(
+            parse_file_err(&file_reply(&[("issues", codes)])),
+            "unknown issue code",
+            "{codes}"
+        );
+    }
+    #[cfg(not(feature = "test-hooks"))]
+    assert_eq!(
+        parse_file_err(&file_reply(&[("issues", r#"["probe_net_open"]"#)])),
+        "unknown issue code"
+    );
+    #[cfg(feature = "test-hooks")]
+    assert!(
+        parse_reply(
+            // As the test hook answers: no format read, no APK facts.
+            &file_reply(&[
+                ("format", r#""other""#),
+                ("apk", "null"),
+                (
+                    "issues",
+                    r#"["probe_files_denied","probe_quarantine_denied","probe_net_open"]"#
+                ),
+            ]),
+            ReplyKind::File
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        parse_file_err(&file_reply(&[("issues", r#"["ratio","depth","ratio"]"#)])),
+        "duplicate issue"
+    );
+    for finding in [
+        r#"[{"code":"apk_high_risk","path":""}]"#,
+        r#"[{"code":"Office_macro","path":""}]"#,
+        r#"[{"code":"","path":""}]"#,
+    ] {
+        assert_eq!(
+            parse_file_err(&file_reply(&[("findings", finding)])),
+            "unknown finding code",
+            "{finding}"
+        );
+    }
+    assert_eq!(
+        parse_file_err(&file_reply(&[("format", r#""docx""#)])),
+        "unknown file format"
+    );
+    // The apk's trackers and permissions.
+    let apk = |perms: &str, trackers: &str| {
+        format!(
+            r#"{{"package":"p","permissions":{perms},"accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":true,"trackers":{trackers}}}"#
+        )
+    };
+    let e = |a: String| parse_file_err(&file_reply(&[("apk", &a)]));
+    assert_eq!(e(apk("[]", r#"["Fake"]"#)), "invalid tracker id");
+    assert_eq!(e(apk("[]", r#"["fake","fake"]"#)), "duplicate tracker");
+    assert_eq!(e(apk(r#"[""]"#, "[]")), "invalid permission");
+    let long = format!(r#"["{}"]"#, "p".repeat(257));
+    assert_eq!(e(apk(&long, "[]")), "invalid permission");
+    let longest = format!(r#"["{}"]"#, "p".repeat(256));
+    assert!(
+        parse_reply(
+            &file_reply(&[("apk", &apk(&longest, "[]"))]),
+            ReplyKind::File
+        )
+        .is_ok()
+    );
+    assert_eq!(e(apk(r#"["a","a"]"#, "[]")), "duplicate permission");
+    let pkg = |p: &str| {
+        format!(
+            r#"{{"package":"{p}","permissions":[],"accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":true,"trackers":[]}}"#
+        )
+    };
+    assert_eq!(e(pkg(&"p".repeat(257))), "package too long");
+    assert!(
+        parse_reply(
+            &file_reply(&[("apk", &pkg(&"p".repeat(256)))]),
+            ReplyKind::File
+        )
+        .is_ok()
+    );
+    // Paths: at most 4096 bytes.
+    let at = |n: usize| format!(r#"[{{"code":"office_macro","path":"{}"}}]"#, "p".repeat(n));
+    assert!(parse_reply(&file_reply(&[("findings", &at(4096))]), ReplyKind::File).is_ok());
+    assert_eq!(
+        parse_file_err(&file_reply(&[("findings", &at(4097))])),
+        "path too long"
+    );
+    let entry = format!(
+        r#"[{{"path":"{}","sha256":"{}"}}]"#,
+        "p".repeat(4097),
+        "ab".repeat(32)
+    );
+    assert_eq!(
+        parse_file_err(&file_reply(&[("entries", &entry)])),
+        "path too long"
+    );
+    // The schema: unknown, missing and wrong fields.
+    for (k, v) in [
+        ("verdict", r#""clean""#),
+        ("trackers", "[]"),
+        ("dex_bytes", "1"),
+        ("format", "1"),
+        ("apk", r#"{"package":null}"#),
+        (
+            "findings",
+            r#"[{"code":"office_macro","path":"","extra":1}]"#,
+        ),
+        ("entries", r#"[{"path":"x"}]"#),
+        ("issues", "null"),
+    ] {
+        let e = parse_file_err(&file_reply(&[(k, v)]));
+        assert!(e.starts_with("invalid reply JSON: "), "{k}={v}: {e}");
+    }
+    let e = parse_file_err(
+        br#"{"v":1,"kind":"file","analyzer":1,"findings":[],"entries":[],"apk":null,"issues":[]}"#,
+    );
+    assert!(e.contains("missing field `format`"), "{e}");
+    let e = parse_file_err(
+        br#"{"v":1,"kind":"file","analyzer":1,"format":"zip","findings":[],"entries":[],"issues":[]}"#,
+    );
+    assert!(e.contains("missing field `apk`"), "{e}");
+    // An app reply may not carry file fields.
+    let e = parse_err(&app_reply(&[("format", r#""zip""#)]));
+    assert!(
+        e.starts_with("invalid reply JSON: unknown field `format`"),
+        "{e}"
+    );
+}
+
+#[test]
+fn parse_file_rejects_10001_entries() {
+    let entries = |n: usize| {
+        let one = format!(r#"{{"path":"","sha256":"{}"}}"#, "0".repeat(64));
+        format!("[{}]", vec![one; n].join(","))
+    };
+    assert!(parse_reply(&file_reply(&[("entries", &entries(1000))]), ReplyKind::File).is_ok());
+    let e = parse_file_err(&file_reply(&[("entries", &entries(10_001))]));
+    // Over 256 KiB too; the cap on the list is checked first at a smaller entry size.
+    assert!(
+        e == "reply too large" || e.contains("more than 10000 elements"),
+        "{e}"
+    );
+    let tiny = |n: usize| format!("[{}]", vec!["{\"path\":\"\",\"sha256\":\"\"}"; n].join(","));
+    let e = parse_file_err(&file_reply(&[("entries", &tiny(10_001))]));
+    assert!(e.contains("more than 10000 elements"), "{e}");
+    let findings = |n: usize| {
+        format!(
+            "[{}]",
+            vec![r#"{"code":"office_macro","path":""}"#; n].join(",")
+        )
+    };
+    assert!(
+        parse_reply(
+            &file_reply(&[("findings", &findings(1000))]),
+            ReplyKind::File
+        )
+        .is_ok()
+    );
+    let e = parse_file_err(&file_reply(&[("findings", &findings(1001))]));
+    assert!(e.contains("more than 1000 elements"), "{e}");
+    let codes: Vec<String> = (0..33).map(|_| r#""ratio""#.to_string()).collect();
+    let e = parse_file_err(&file_reply(&[(
+        "issues",
+        &format!("[{}]", codes.join(",")),
+    )]));
+    assert!(e.contains("more than 32 elements"), "{e}");
+    let perms: Vec<String> = (0..1025).map(|i| format!(r#""p{i}""#)).collect();
+    let apk = format!(
+        r#"{{"package":"p","permissions":[{}],"accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":true,"trackers":[]}}"#,
+        perms.join(",")
+    );
+    let e = parse_file_err(&file_reply(&[("apk", &apk)]));
+    assert!(e.contains("more than 1024 elements"), "{e}");
+    let trackers: Vec<String> = (0..257).map(|i| format!(r#""t{i}""#)).collect();
+    let apk = format!(
+        r#"{{"package":"p","permissions":[],"accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":true,"trackers":[{}]}}"#,
+        trackers.join(",")
+    );
+    let e = parse_file_err(&file_reply(&[("apk", &apk)]));
+    assert!(e.contains("more than 256 elements"), "{e}");
 }

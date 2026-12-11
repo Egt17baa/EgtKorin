@@ -601,7 +601,7 @@ class AnalyzerClientTest {
     fun `analyze_file_reaches_the_service - and its refusal is unavailable`() =
         runBlocking {
             val binder =
-                FakeBinder { FakeService(fileAnswer = { error("analyzeFile is not supported yet") }) }
+                FakeBinder { FakeService(fileAnswer = { error("analysis failed: unreadable") }) }
 
             val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
             assertSame(AnalyzerOutcome.Unavailable, client.analyzeFile(pfd(), 60_000))

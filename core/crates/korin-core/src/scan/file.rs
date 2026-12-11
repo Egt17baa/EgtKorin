@@ -110,6 +110,22 @@ pub enum FileFormat {
 }
 
 impl FileFormat {
+    /// Every format, in declaration order.
+    pub const ALL: [FileFormat; 12] = [
+        FileFormat::Zip,
+        FileFormat::Apk,
+        FileFormat::OfficeOpenXml,
+        FileFormat::Pdf,
+        FileFormat::Elf,
+        FileFormat::Pe,
+        FileFormat::Rar,
+        FileFormat::SevenZip,
+        FileFormat::Gzip,
+        FileFormat::Tar,
+        FileFormat::Ole2,
+        FileFormat::Other,
+    ];
+
     /// Stable code: the name in lowercase.
     pub fn code(self) -> &'static str {
         match self {
@@ -593,10 +609,13 @@ impl Analysis {
             self.issue(FileIssue::of_walk(issue));
         }
         let is_apk = manifest_seen > 0;
-        if matches!(self.format, FileFormat::Zip | FileFormat::Other) {
-            self.format = if is_apk {
-                FileFormat::Apk
-            } else if office {
+        // A ZIP with a top-level manifest is an APK whatever comes before it
+        // (the installer finds the ZIP by its end record): its facts come
+        // with the `apk` format and only with it (Task 11 review m1).
+        if is_apk {
+            self.format = FileFormat::Apk;
+        } else if matches!(self.format, FileFormat::Zip | FileFormat::Other) {
+            self.format = if office {
                 FileFormat::OfficeOpenXml
             } else {
                 FileFormat::Zip

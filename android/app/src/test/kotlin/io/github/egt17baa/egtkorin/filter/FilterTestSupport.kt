@@ -88,6 +88,20 @@ internal class FakeFilterNative : KorinNativeApi {
         dexBudgetBytes: Long,
     ): ByteArray = error("not used")
 
+    override fun nativeHashFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): String = error("not used")
+
+    override fun nativeAnalyzeFileFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): ByteArray = error("not used")
+
+    override fun nativeNameFindings(name: String): Int = error("not used")
+
     override fun nativeParseAnalysis(
         reply: ByteArray,
         kind: String,

@@ -89,7 +89,7 @@ class FileAnalyzerServiceTest {
         assertThrows(SecurityException::class.java) { service.analyzeAppFiles(fds, 1_000, 0) }
         assertThrows(SecurityException::class.java) { service.analyzeFile(fd, 1_000) }
 
-        assertTrue(native.analyses.isEmpty())
+        assertTrue(native.analyses.isEmpty() && native.fileAnalyses.isEmpty())
         assertTrue(fd.isClosed() && fds.single()!!.isClosed())
     }
 
@@ -171,14 +171,41 @@ class FileAnalyzerServiceTest {
     }
 
     @Test
-    fun `service_analyze_file_refuses_until_native_exists - S13`() {
-        val native = FakeAnalyzerNative()
+    fun `service_analyze_file_calls_native - S13, with the context, raw fd and budget, under the watchdog`() {
+        var now = 0L
+        var kills = 0
+        val watchdog = AnalyzerWatchdog(nowMs = { now }, kill = { kills++ })
+        val native = FakeAnalyzerNative(onAnalyze = { now += 1_000_000 })
+        val service = endpoint(native, watchdog = watchdog)
         val fd = pfd()
+        val raw = fd.fd
 
-        assertThrows(IllegalStateException::class.java) { endpoint(native).analyzeFile(fd, 60_000) }
-        assertThrows(IllegalArgumentException::class.java) { endpoint(native).analyzeFile(null, 60_000) }
-        assertTrue(fd.isClosed())
+        val reply = service.analyzeFile(fd, 60_000)
+        watchdog.check()
+
+        assertArrayEquals(FILE_REPLY, reply)
+        assertEquals(listOf(raw to 60_000L), native.fileAnalyses)
+        assertTrue("the descriptor is closed after the call", fd.isClosed())
+        assertEquals("a finished call is never killed", 0, kills)
         assertTrue(native.analyses.isEmpty())
+    }
+
+    @Test
+    fun `service_analyze_file_checks_before_the_engine - and engine errors are illegal states`() {
+        val native = FakeAnalyzerNative()
+        assertThrows(IllegalArgumentException::class.java) { endpoint(native).analyzeFile(null, 60_000) }
+        val fd = pfd()
+        assertThrows(IllegalArgumentException::class.java) { endpoint(native).analyzeFile(fd, 600_001) }
+        assertTrue(fd.isClosed())
+        assertTrue(native.fileAnalyses.isEmpty())
+
+        val unavailable = FakeAnalyzerNative(sha256Works = false)
+        assertThrows(IllegalStateException::class.java) { endpoint(unavailable).analyzeFile(pfd(), 60_000) }
+        assertTrue(unavailable.fileAnalyses.isEmpty())
+
+        val failing = FakeAnalyzerNative(analysisFails = true)
+        val e = assertThrows(IllegalStateException::class.java) { endpoint(failing).analyzeFile(pfd(), 60_000) }
+        assertTrue(e.message!!.contains("budget out of range"))
     }
 
     @Test
@@ -262,6 +289,7 @@ class FileAnalyzerServiceTest {
         const val APP_UID = 10_123
         const val TRACKERS = """{"format":1,"license":"Apache-2.0","trackers":[]}"""
         val REPLY = byteArrayOf(42)
+        val FILE_REPLY = byteArrayOf(43)
     }
 }
 
@@ -279,6 +307,7 @@ private class FakeAnalyzerNative(
     val openedWithTrackers = mutableListOf<String>()
     val openedWithHashes = mutableListOf<String?>()
     val analyses = mutableListOf<Triple<List<Int>, Long, Long>>()
+    val fileAnalyses = mutableListOf<Pair<Int, Long>>()
 
     override fun isEngineAvailable(): Boolean = loaded
 
@@ -322,5 +351,17 @@ private class FakeAnalyzerNative(
         if (analysisFails) throw KorinException("budget out of range")
         analyses += Triple(fds.toList(), budgetMs, dexBudgetBytes)
         return byteArrayOf(42)
+    }
+
+    override fun nativeAnalyzeFileFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): ByteArray {
+        check(scan == 7L)
+        onAnalyze()
+        if (analysisFails) throw KorinException("budget out of range")
+        fileAnalyses += fd to budgetMs
+        return byteArrayOf(43)
     }
 }

@@ -29,9 +29,9 @@ use std::os::fd::AsFd;
 use korin_core::scan::reply::MAX_REPLY_BYTES;
 use korin_core::scan::{ReplyKind, parse_reply};
 use korin_jni::api::{
-    ErrorKind, MAX_LIST_BYTES, MAX_MANIFEST_BYTES, analyze_app_fds, check_list_reader,
-    check_list_size, hash_app, parse_analysis, scan_close, scan_open, validate_list_file,
-    verify_manifest,
+    ErrorKind, MAX_LIST_BYTES, MAX_MANIFEST_BYTES, analyze_app_fds, analyze_file_fd,
+    check_list_reader, check_list_size, hash_app, hash_fd, parse_analysis, scan_close, scan_open,
+    validate_list_file, verify_manifest,
 };
 
 /// The whole budget of one app.
@@ -448,4 +448,340 @@ fn unreservable_hash_list_is_an_error() {
     let err = read.expect_err("no memory for the bytes");
     assert!(err.message.starts_with("cannot read list"), "{err}");
     assert_eq!(err.kind, ErrorKind::Memory);
+}
+
+// ---------------------------------------------------------------------------
+// One file (Plan 5b Task 11, S17, N18)
+// ---------------------------------------------------------------------------
+
+const MIB: u64 = 1024 * 1024;
+
+/// CRC-32 (IEEE) of `len` zero bytes after `crc` (a running, not yet
+/// inverted, value), with a table: the sparse files below have tens of MiB
+/// of zeros.
+fn crc_update(mut c: u32, data: impl IntoIterator<Item = u8>) -> u32 {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    let t = TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for (i, slot) in t.iter_mut().enumerate() {
+            let mut c = i as u32;
+            for _ in 0..8 {
+                c = if c & 1 == 0 {
+                    c >> 1
+                } else {
+                    (c >> 1) ^ 0xEDB8_8320
+                };
+            }
+            *slot = c;
+        }
+        t
+    });
+    for b in data {
+        c = t[((c ^ u32::from(b)) & 0xff) as usize] ^ (c >> 8);
+    }
+    c
+}
+
+/// A stored entry of a sparse ZIP: its name and its content, made of bytes
+/// that are written and runs of zeros that are holes.
+enum Part {
+    Bytes(Vec<u8>),
+    Zeros(u64),
+}
+
+impl Part {
+    fn len(&self) -> u64 {
+        match self {
+            Part::Bytes(b) => b.len() as u64,
+            Part::Zeros(n) => *n,
+        }
+    }
+}
+
+/// A stored ZIP as parts (local headers and the directory as bytes, entry
+/// contents as parts), so that a file of many MiB of zeros is written as
+/// holes. Each entry is `(name, its parts)`.
+fn sparse_zip(entries: Vec<(&str, Vec<Part>)>) -> Vec<Part> {
+    fn le16(o: &mut Vec<u8>, v: u64) {
+        o.extend_from_slice(&u16::try_from(v).expect("u16").to_le_bytes());
+    }
+    fn le32(o: &mut Vec<u8>, v: u64) {
+        o.extend_from_slice(&u32::try_from(v).expect("u32").to_le_bytes());
+    }
+    let mut out: Vec<Part> = Vec::new();
+    let mut offset = 0u64;
+    let mut cd = Vec::new();
+    let count = entries.len() as u64;
+    for (name, parts) in entries {
+        let size: u64 = parts.iter().map(Part::len).sum();
+        let mut crc = !0u32;
+        for p in &parts {
+            crc = match p {
+                Part::Bytes(b) => crc_update(crc, b.iter().copied()),
+                Part::Zeros(n) => crc_update(crc, std::iter::repeat_n(0u8, *n as usize)),
+            };
+        }
+        let crc = u64::from(!crc);
+        let mut h = Vec::new();
+        le32(&mut h, 0x0403_4b50);
+        le16(&mut h, 10);
+        le16(&mut h, 0);
+        le16(&mut h, 0);
+        le16(&mut h, 0);
+        le16(&mut h, 0);
+        le32(&mut h, crc);
+        le32(&mut h, size);
+        le32(&mut h, size);
+        le16(&mut h, name.len() as u64);
+        le16(&mut h, 0);
+        h.extend_from_slice(name.as_bytes());
+        le32(&mut cd, 0x0201_4b50);
+        le16(&mut cd, 20);
+        le16(&mut cd, 10);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0);
+        le32(&mut cd, crc);
+        le32(&mut cd, size);
+        le32(&mut cd, size);
+        le16(&mut cd, name.len() as u64);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0);
+        le32(&mut cd, 0);
+        le32(&mut cd, offset);
+        cd.extend_from_slice(name.as_bytes());
+        offset += h.len() as u64 + size;
+        out.push(Part::Bytes(h));
+        out.extend(parts);
+    }
+    let mut end = Vec::new();
+    le32(&mut end, 0x0605_4b50);
+    le16(&mut end, 0);
+    le16(&mut end, 0);
+    le16(&mut end, count);
+    le16(&mut end, count);
+    le32(&mut end, cd.len() as u64);
+    le32(&mut end, offset);
+    le16(&mut end, 0);
+    cd.extend_from_slice(&end);
+    out.push(Part::Bytes(cd));
+    out
+}
+
+/// Writes `parts` to `path`, the zeros as holes.
+fn write_sparse(path: &std::path::Path, parts: &[Part]) {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut f = std::fs::File::create(path).expect("create");
+    let mut len = 0u64;
+    for p in parts {
+        match p {
+            Part::Bytes(b) => f.write_all(b).expect("write"),
+            Part::Zeros(n) => {
+                f.seek(SeekFrom::Current(i64::try_from(*n).expect("i64")))
+                    .expect("seek");
+            }
+        }
+        len += p.len();
+    }
+    f.set_len(len).expect("length");
+}
+
+/// The hex SHA-256 of `n` zero bytes.
+fn zeros_sha(n: u64) -> String {
+    use std::io::Read;
+    hex::encode(korin_core::hashset::sha256_reader(std::io::repeat(0).take(n)).expect("hash"))
+}
+
+/// The analysis of the file at `path` (`nativeAnalyzeFileFd`), as JSON.
+fn analyze_file_json(id: i64, path: &std::path::Path) -> serde_json::Value {
+    let file = std::fs::File::open(path).expect("open");
+    let reply = analyze_file_fd(id, file.as_fd(), 60_000).expect("analyze");
+    serde_json::from_slice(&reply).expect("json")
+}
+
+/// [S17] A sparse ZIP whose top-level entry is a stored 64 MiB archive
+/// holding two stored entries of almost 32 MiB: the walk holds the top
+/// entry and one nested entry at once, so the peak stays under 96 MiB plus
+/// 4 MiB of margin; and both nested entries were read (they have their
+/// hash).
+#[test]
+fn analyze_fd_sparse_zip_with_64mib_entry_peak_bounded() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let nested = 32 * MIB - 4096;
+    let inner = sparse_zip(vec![
+        ("a.bin", vec![Part::Zeros(nested)]),
+        ("b.bin", vec![Part::Zeros(nested)]),
+    ]);
+    let inner_len: u64 = inner.iter().map(Part::len).sum();
+    assert!(inner_len <= 64 * MIB, "{inner_len}");
+    let outer = sparse_zip(vec![("inner.zip", inner)]);
+    let path = dir.join("big.zip");
+    write_sparse(&path, &outer);
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (v, peak) = peak_above_start(|| analyze_file_json(id, &path));
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(v["issues"], serde_json::json!([]), "{v}");
+    let entries = v["entries"].as_array().expect("entries");
+    let sha = zeros_sha(nested);
+    for name in ["inner.zip!/a.bin", "inner.zip!/b.bin"] {
+        assert!(
+            entries
+                .iter()
+                .any(|e| e["path"] == name && e["sha256"] == sha.as_str()),
+            "{name} not read: {v}"
+        );
+    }
+    assert!(entries.iter().any(|e| e["path"] == "inner.zip"), "{v}");
+    let bound = (96 * MIB + 4 * MIB) as usize;
+    assert!(peak < bound, "peak {peak} bytes");
+}
+
+/// Task 10 carry: the worst chain of the walk, a 64 MiB top-level archive
+/// holding a 32 MiB archive holding a 32 MiB entry, peaks near 128 MiB
+/// (measured 128.1 MiB): the analyzer process must be able to hold 256 MiB
+/// (`docs/formats.md`, «Memoria del analizador»).
+#[test]
+fn analyze_fd_nested_chain_peak_under_256mib() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-chain-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let deepest = 32 * MIB - 4096;
+    let middle = sparse_zip(vec![("c.bin", vec![Part::Zeros(deepest)])]);
+    let middle_len: u64 = middle.iter().map(Part::len).sum();
+    let mut top_parts = vec![];
+    // The middle archive, then padding up to 64 MiB in the same top entry.
+    let pad = 64 * MIB - 4096 - middle_len;
+    let top = sparse_zip(vec![
+        ("m.zip", middle),
+        ("pad.bin", vec![Part::Zeros(pad - 200)]),
+    ]);
+    top_parts.extend(top);
+    let outer = sparse_zip(vec![("t.zip", top_parts)]);
+    let path = dir.join("chain.zip");
+    write_sparse(&path, &outer);
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (v, peak) = peak_above_start(|| analyze_file_json(id, &path));
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    let entries = v["entries"].as_array().expect("entries");
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["path"] == "t.zip!/m.zip!/c.bin"
+                && e["sha256"] == zeros_sha(deepest).as_str()),
+        "{v}"
+    );
+    assert!(peak < (256 * MIB) as usize, "peak {peak} bytes");
+}
+
+/// Over 256 MiB the structure is not read at all: `structure_too_large`,
+/// under 1 MiB of heap.
+#[test]
+fn analyze_fd_300mib_reads_nothing_peak_under_1mib() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-300-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("big.zip");
+    std::fs::File::create(&path)
+        .and_then(|f| f.set_len(LARGE_FILE))
+        .expect("sparse file");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (v, peak) = peak_above_start(|| analyze_file_json(id, &path));
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        v["issues"],
+        serde_json::json!(["structure_too_large"]),
+        "{v}"
+    );
+    assert_eq!(v["entries"], serde_json::json!([]), "{v}");
+    assert!(peak < MIB as usize, "peak {peak} bytes");
+}
+
+/// `nativeHashFd` hashes with constant memory (one 64 KiB buffer).
+#[test]
+fn hash_fd_constant_memory() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-hfd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("big.bin");
+    let size = 64 * MIB;
+    std::fs::File::create(&path)
+        .and_then(|f| f.set_len(size))
+        .expect("sparse file");
+    let file = std::fs::File::open(&path).expect("open");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (json, peak) = peak_above_start(|| hash_fd(id, file.as_fd(), 120_000));
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    let v: serde_json::Value = serde_json::from_str(&json.expect("hash")).expect("json");
+    assert_eq!(v["sha256"], zeros_sha(size).as_str(), "{v}");
+    assert_eq!(v["size"], size);
+    assert!(peak < MIB as usize, "peak {peak} bytes");
+}
+
+/// [N18] Validating a 256 KiB file reply (the cap), valid or not, stays
+/// under 4 MiB.
+#[test]
+fn parse_256k_file_reply_peak_under_4mib() {
+    let _m = measuring();
+    let head = br#"{"v":1,"kind":"file","analyzer":1,"format":"zip","findings":[],"apk":null,"issues":[],"entries":["#;
+    // Valid: as many entries with an empty path as fit.
+    let one = format!(r#"{{"path":"","sha256":"{}"}}"#, "0".repeat(64));
+    let mut valid = head.to_vec();
+    let mut n = 0;
+    while valid.len() + one.len() + 3 < MAX_REPLY_BYTES && n < 10_000 {
+        if n > 0 {
+            valid.push(b',');
+        }
+        valid.extend_from_slice(one.as_bytes());
+        n += 1;
+    }
+    valid.extend_from_slice(b"]}");
+    // Valid: one entry with a 4096-byte path, padded with spaces to the cap.
+    let mut padded = head.to_vec();
+    padded.extend_from_slice(
+        format!(
+            r#"{{"path":"{}","sha256":"{}"}}]}}"#,
+            "p".repeat(4096),
+            "0".repeat(64)
+        )
+        .as_bytes(),
+    );
+    padded.resize(MAX_REPLY_BYTES, b' ');
+    // Invalid: one path of almost 256 KiB.
+    let mut long = head.to_vec();
+    long.extend_from_slice(br#"{"path":""#);
+    long.resize(MAX_REPLY_BYTES - 80, b'a');
+    long.extend_from_slice(format!(r#"","sha256":"{}"}}]}}"#, "0".repeat(64)).as_bytes());
+    // Invalid: as many tiny entries as fit (the list stops at 10 001).
+    let mut many = head.to_vec();
+    let tiny = br#"{"path":"","sha256":""}"#;
+    while many.len() + tiny.len() + 3 < MAX_REPLY_BYTES {
+        if many.len() > head.len() {
+            many.push(b',');
+        }
+        many.extend_from_slice(tiny);
+    }
+    many.extend_from_slice(b"]}");
+    for (name, bytes, ok) in [
+        ("valid", &valid, true),
+        ("padded", &padded, true),
+        ("long", &long, false),
+        ("many", &many, false),
+    ] {
+        assert!(bytes.len() <= MAX_REPLY_BYTES, "{name}: {}", bytes.len());
+        let (r, peak) = peak_above_start(|| parse_analysis(bytes, "file"));
+        assert_eq!(r.is_ok(), ok, "{name}: {r:?}");
+        assert!(peak < PARSE_MEMORY, "{name}: peak {peak} bytes");
+        let (r, peak) = peak_above_start(|| parse_reply(bytes, ReplyKind::File));
+        assert_eq!(r.is_ok(), ok, "{name}");
+        assert!(peak < PARSE_MEMORY, "{name}: peak {peak} bytes");
+    }
 }

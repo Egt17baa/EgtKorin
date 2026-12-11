@@ -986,6 +986,26 @@ fn prepended_zip_is_walked() {
     }
 }
 
+/// Task 11 review m1: an APK behind other data (a PE, a PDF) is an APK: its
+/// facts come with the `apk` format and only with it, and the encoded reply
+/// validates.
+#[test]
+fn apk_behind_other_data_is_an_apk() {
+    use korin_core::scan::{ReplyKind, encode_file_reply, parse_reply};
+    let z = apk(&small_manifest(), &[]);
+    for head in [pe(), b"%PDF-1.7\n".to_vec()] {
+        let mut polyglot = head;
+        polyglot.extend_from_slice(&z);
+        let a = analyze(&polyglot);
+        assert_eq!(a.format, FileFormat::Apk, "{:?}", a.issues);
+        assert!(a.apk.is_some());
+        assert!(parse_reply(&encode_file_reply(&a), ReplyKind::File).is_ok());
+    }
+    // And no APK facts without the format.
+    let a = analyze(&stored(&[("a.txt", b"x")]));
+    assert_eq!((a.format, a.apk.is_none()), (FileFormat::Zip, true));
+}
+
 /// o3: bytes that end like a ZIP whose end record points at a directory
 /// record are tried, and when they are not a ZIP the analysis is
 /// incomplete, never a complete result.
@@ -1172,8 +1192,10 @@ fn issue_codes_match_formats_table() {
     ] {
         assert!(all.contains(c), "{c}");
     }
+    // `apk_high_risk` is the app's (Task 14): never in a reply.
     let findings: Vec<String> = table("#### Códigos de hallazgos")
         .into_iter()
+        .filter(|(_, origin)| origin.contains("scan::file"))
         .map(|(c, _)| c)
         .collect();
     assert_eq!(findings, FINDING_CODES);

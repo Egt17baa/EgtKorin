@@ -83,6 +83,20 @@ object KorinNative : KorinNativeApi {
         dexBudgetBytes: Long,
     ): ByteArray
 
+    external override fun nativeHashFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): String
+
+    external override fun nativeAnalyzeFileFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): ByteArray
+
+    external override fun nativeNameFindings(name: String): Int
+
     external override fun nativeParseAnalysis(
         reply: ByteArray,
         kind: String,
