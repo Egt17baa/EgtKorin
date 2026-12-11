@@ -12,8 +12,11 @@ import android.system.OsConstants
 import io.github.egt17baa.egtkorin.safeLog
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
+import java.io.SyncFailedException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
@@ -26,6 +29,7 @@ import java.security.MessageDigest
  * them ([Quarantine.recover] must then leave exactly one copy of the file). Failures that say why are a
  * [QuarantineFsException]; [createExclusive] on a name that exists throws [FileAlreadyExistsException].
  */
+@Suppress("TooManyFunctions") // One function per file system step of the quarantine.
 interface QuarantineFs {
     /**
      * Copies every byte of [from] to [part] (created or truncated) with positional reads from offset 0, whatever
@@ -66,6 +70,18 @@ interface QuarantineFs {
 
     /** [f]'s SHA-256 in lowercase hex; null if it does not exist or cannot be read. */
     fun hash(f: File): String?
+
+    /**
+     * Writes [from] into the «Guardar como» document [uri] (truncating it), syncs it and closes it, failing if any of
+     * that fails: a provider may commit only on close.
+     */
+    fun writeDocument(
+        uri: Uri,
+        from: File,
+    )
+
+    /** The SHA-256 of the document [uri] read back through its provider; null if it cannot be read. */
+    fun hashDocument(uri: Uri): String?
 }
 
 /** Why a [QuarantineFs] operation failed, as far as it matters to the user (spec Plan 5b §5.6, §5.12). */
@@ -139,6 +155,41 @@ class AndroidQuarantineFs(
         }
 
     override fun hash(f: File): String? = sha256Of(f)
+
+    override fun writeDocument(
+        uri: Uri,
+        from: File,
+    ) = guarded("save") {
+        val pfd =
+            resolver.openFileDescriptor(uri, "wt")
+                ?: throw QuarantineFsException(FsFailure.OTHER, "document not opened")
+        // Closing the descriptor commits the document; a failure there throws and the copy stays held.
+        pfd.use { p ->
+            // Not closed: it does not own the descriptor on Android, and `use` above closes it.
+            val out = FileOutputStream(p.fileDescriptor)
+            FileInputStream(from).use { it.copyTo(out) }
+            out.flush()
+            try {
+                p.fileDescriptor.sync()
+            } catch (e: SyncFailedException) {
+                // A pipe cannot be synced; reading the document back (hashDocument) checks what was kept.
+                safeLog("quarantine: document not synced", e)
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything; every failure is «unreadable».
+    override fun hashDocument(uri: Uri): String? =
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                digestAll(input, digest)
+                digest.digest().joinToString("") { "%02x".format(it) }
+            }
+        } catch (e: Exception) {
+            safeLog("quarantine: document not read back", e)
+            null
+        }
 
     /** Best effort: a folder that cannot be synced still has the rename, which a crash may only undo. */
     private fun syncFolder(dir: File?) {
@@ -218,7 +269,7 @@ class AndroidQuarantineFs(
         }
 
         private fun digestAll(
-            input: FileInputStream,
+            input: InputStream,
             digest: MessageDigest,
         ) {
             val buffer = ByteArray(BUFFER)

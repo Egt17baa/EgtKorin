@@ -10,6 +10,8 @@ import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -33,6 +35,13 @@ class Cutter {
 
     /** Cuts after the first step named so, if set. */
     var cutAt: String? = null
+
+    /** Throws an ordinary exception (not an I/O one), once, after the step named so: a bug or a full database. */
+    var failAt: String? = null
+
+    /** Suspends at the step named so, after signalling [paused]: lets a test cancel the caller there. */
+    var pauseAt: String? = null
+    val paused = CompletableDeferred<Unit>()
     var count = 0
         private set
     val steps = mutableListOf<String>()
@@ -40,13 +49,30 @@ class Cutter {
     fun step(name: String) {
         count++
         steps += name
-        if (count == cutAfter) throw Cut(name)
-        if (name == cutAt) throw Cut(name)
+        if (count == cutAfter || name == cutAt) throw Cut(name)
+        if (name == failAt) {
+            failAt = null
+            error("simulated failure after $name")
+        }
+    }
+
+    /** A DAO write's suspension point: pauses there when [pauseAt] names it. */
+    suspend fun suspendAt(name: String) {
+        if (name == pauseAt) {
+            pauseAt = null
+            paused.complete(Unit)
+            delay(PAUSE_MS)
+        }
+    }
+
+    private companion object {
+        const val PAUSE_MS = 300L
     }
 
     fun disarm() {
         cutAfter = null
         cutAt = null
+        failAt = null
     }
 }
 
@@ -64,6 +90,15 @@ class FakeQuarantineFs(
     val unmakeable = mutableSetOf<String>()
     var deleteDocumentSupported = true
     val documents = mutableSetOf<Uri>()
+
+    /** «Guardar como» documents: each uri's bytes live in a file. */
+    val documentFiles = mutableMapOf<Uri, File>()
+
+    /** The failure of writing or committing a document, if any (after part of it was written). */
+    var documentWriteFailure: FsFailure? = null
+
+    /** What reading a document back gives, if not its file's real hash. */
+    var documentReadBack: ((Uri) -> String?)? = null
 
     /** Runs before [createExclusive] creates its file: another writer can take the name here. */
     var beforeCreate: (File) -> Unit = {}
@@ -136,6 +171,26 @@ class FakeQuarantineFs(
         return ok
     }
 
+    override fun writeDocument(
+        uri: Uri,
+        from: File,
+    ) {
+        val doc = documentFiles.getValue(uri)
+        val failure = documentWriteFailure
+        if (failure != null) {
+            doc.writeBytes(from.readBytes().copyOf(PARTIAL_BYTES))
+            throw QuarantineFsException(failure, "document not committed")
+        }
+        from.copyTo(doc, overwrite = true)
+        cutter.step("writeDocument")
+    }
+
+    override fun hashDocument(uri: Uri): String? {
+        val h = documentReadBack?.invoke(uri) ?: AndroidQuarantineFs.sha256Of(documentFiles.getValue(uri))
+        cutter.step("hashDocument")
+        return h
+    }
+
     override fun hash(f: File): String? {
         val h = AndroidQuarantineFs.sha256Of(f)
         cutter.step("hash")
@@ -177,6 +232,7 @@ class FakeQuarantineDao(
     }
 
     override suspend fun upsert(e: QuarantineEntity) {
+        cutter.suspendAt("row ${e.state}")
         rows.value = rows.value + (e.id to e)
         cutter.step("row ${e.state}")
     }

@@ -10,8 +10,11 @@ enum class FileVerdict { KNOWN_MALWARE, RISK, NO_MATCH, UNSCANNED }
 /** How far the analysis of one file got. [HASHED]: the hash verdict is stored, the structure not yet analysed. */
 enum class FileStatus { COMPLETE, PARTIAL, FAILED, HASHED }
 
-/** Why a file that should have gone to quarantine stayed where it was. */
-enum class MoveFailure { SD_READ_ONLY, NO_PERMISSION, PROVIDER_REFUSED_DELETE, NO_SPACE }
+/**
+ * Why a file that should have gone to quarantine stayed where it was. [OTHER]: a failure EgtKorin cannot name (an I/O
+ * error, its own folder not created); its text names no cause (`files_move_failed_other`).
+ */
+enum class MoveFailure { SD_READ_ONLY, NO_PERMISSION, PROVIDER_REFUSED_DELETE, NO_SPACE, OTHER }
 
 /**
  * One rule finding. [code]: `office_macro`, `embedded_apk`, `embedded_executable`, `pdf_javascript`,

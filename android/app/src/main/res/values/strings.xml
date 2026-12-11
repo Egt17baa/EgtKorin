@@ -323,6 +323,7 @@
     <string name="files_not_moved_no_permission">The “All files access” permission is missing. The file is still where it was.</string>
     <string name="files_not_moved_provider_refused_delete">The app the file comes from does not allow deleting it, so it could not be moved. You can delete it from that app.</string>
     <string name="files_not_moved_no_space">There is not enough space on the phone to move it. The file is still where it was.</string>
+    <string name="files_move_failed_other">It could not be moved. The file is still where it was.</string>
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
     <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. It cannot see inside the private folders of other apps, and some formats (RAR, 7z, tar, gzip and old Office documents) are only compared by their hash.</string>
     <string name="files_pdf_limit">In a PDF, EgtKorin only looks for JavaScript outside the compressed parts of the file.</string>

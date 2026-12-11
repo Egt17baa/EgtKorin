@@ -11,6 +11,8 @@ import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -26,7 +28,6 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.nio.file.Files
@@ -557,9 +558,9 @@ class QuarantineTest {
             assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
             assertEquals(CONTENT, stored(row).readText())
 
-            val out = ByteArrayOutputStream()
-            assertTrue(quarantine().restoreTo(id, out) is RestoreResult.Restored)
-            assertEquals(CONTENT, out.toString(Charsets.UTF_8.name()))
+            val doc = document()
+            assertTrue(quarantine().restoreTo(id, doc) is RestoreResult.Restored)
+            assertEquals(CONTENT, fs.documentFiles.getValue(doc).readText())
             assertNothingInQuarantine()
             // §5.6: a document saved where the user chose has no known path: not recorded, not in the shield.
             assertTrue(restored.rows.isEmpty())
@@ -623,6 +624,179 @@ class QuarantineTest {
             quarantine().recover()
             assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
             assertEquals("damaged", stored(row).readText())
+        }
+
+    /** A «Guardar como» document the user just created: empty. */
+    private fun document(): Uri {
+        val uri = Uri.parse("content://cloud/document/saved$round")
+        fs.documentFiles[uri] = File(tmp.root, "saved$round").apply { writeText("") }
+        return uri
+    }
+
+    // --- Fix round 1 (review C1, I1, I2, I3) ---
+
+    @Test
+    fun `save_as_cut_after_each_step_recovers - the copy goes only once the document reads back whole`() =
+        runBlocking {
+            var n = 1
+            while (true) {
+                fresh()
+                val id = (movePicked().first as MoveResult.Moved).id
+                val doc = document()
+                cutter.cutAfter = cutter.count + n
+                val done =
+                    try {
+                        assertTrue(quarantine().restoreTo(id, doc) is RestoreResult.Restored)
+                        true
+                    } catch (_: Cut) {
+                        false
+                    }
+                cutter.disarm()
+                quarantine().recover()
+                assertSettled()
+                val saved = if (fs.documentFiles.getValue(doc).readText() == CONTENT) 1 else 0
+                assertTrue("cut after save-as step $n", saved + copiesInQuarantine() >= 1)
+                if (copiesInQuarantine() == 0) assertEquals(1, saved)
+                if (done) {
+                    assertNothingInQuarantine()
+                    break
+                }
+                n++
+            }
+            assertTrue("steps: $n", n >= 4)
+        }
+
+    @Test
+    fun `save_as_whose_commit_fails_keeps_the_copy_held`() =
+        runBlocking {
+            val id = (movePicked().first as MoveResult.Moved).id
+            val doc = document()
+            fs.documentWriteFailure = FsFailure.OTHER
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), quarantine().restoreTo(id, doc))
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertEquals(CONTENT, stored(dao.get(id)!!).readText())
+        }
+
+    @Test
+    fun `save_as_that_reads_back_otherwise_keeps_the_copy_held`() =
+        runBlocking {
+            val id = (movePicked().first as MoveResult.Moved).id
+            val doc = document()
+            fs.documentReadBack = { sha("what the provider kept") }
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH), quarantine().restoreTo(id, doc))
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertEquals(CONTENT, stored(dao.get(id)!!).readText())
+        }
+
+    @Test
+    fun `restored_file_edited_after_a_cut_is_never_deleted`() =
+        runBlocking {
+            for (cut in listOf("restored put", "result upsert", "delete id1.q")) {
+                fresh()
+                nextId = 0
+                val f = file("Download/evil.apk")
+                val id = (movePath(f) as MoveResult.Moved).id
+                cutter.cutAt = cut
+                try {
+                    quarantine().restore(id)
+                    error("not cut at $cut")
+                } catch (_: Cut) {
+                    cutter.disarm()
+                }
+                f.appendText(" and the user's edits")
+                quarantine().recover()
+                assertEquals(cut, "$CONTENT and the user's edits", f.readText())
+                assertNothingInQuarantine()
+                assertEquals(cut, sha(CONTENT), restored.get(f.path)!!.sha256)
+            }
+        }
+
+    @Test
+    fun `restore_whose_copy_cannot_be_deleted_never_touches_the_restored_file`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            val q = stored(dao.get(id)!!)
+            fs.deleteFailures[q.path] = FsFailure.OTHER
+            assertEquals(RestoreResult.Restored(f.path), quarantine().restore(id))
+            f.appendText(" edited")
+            quarantine().recover()
+            assertEquals("$CONTENT edited", f.readText())
+            fs.deleteFailures.clear()
+            quarantine().recover()
+            assertEquals("$CONTENT edited", f.readText())
+            assertNothingInQuarantine()
+        }
+
+    @Test
+    fun `unknown_failure_names_no_cause`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            fs.copyFailure = FsFailure.OTHER
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), movePath(f))
+            fs.copyFailure = null
+            fs.deleteFailures[f.path] = FsFailure.OTHER
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), movePath(f))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+
+            fs.deleteFailures.clear()
+            val id = (movePath(f) as MoveResult.Moved).id
+            fs.createFailures[f.path] = FsFailure.OTHER
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), quarantine().restore(id))
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+        }
+
+    @Test
+    fun `non_io_failure_after_the_original_is_deleted_ends_held_in_line`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            cutter.failAt = "row HELD"
+            val r = movePath(f)
+            val id = (r as MoveResult.Moved).id
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertFalse(f.exists())
+            assertEquals(CONTENT, stored(dao.get(id)!!).readText())
+        }
+
+    @Test
+    fun `non_io_failure_before_the_original_goes_leaves_nothing_pending`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            cutter.failAt = "copyToPart"
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), movePath(f))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+        }
+
+    @Test
+    fun `non_io_failure_mid_restore_is_settled_in_line`() =
+        runBlocking {
+            for (step in listOf("row RESTORING", "restored put")) {
+                fresh()
+                val f = file("Download/evil.apk")
+                val id = (movePath(f) as MoveResult.Moved).id
+                cutter.failAt = step
+                val r = quarantine().restore(id)
+                assertTrue("$step: $r", r is RestoreResult.Restored || r is RestoreResult.Kept)
+                assertSettled()
+                assertEquals(step, 1, (if (f.exists() && f.readText() == CONTENT) 1 else 0) + copiesInQuarantine())
+            }
+        }
+
+    @Test
+    fun `cancelled_caller_never_leaves_a_pending_row`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val q = quarantine()
+            cutter.pauseAt = "row HELD"
+            val job = async(start = CoroutineStart.DEFAULT) { movePath(f, q = q) }
+            cutter.paused.await()
+            job.cancel()
+            assertTrue(runCatching { job.await() }.isFailure)
+            q.delete("none") // waits for the move's lock
+            assertSettled()
+            assertEquals(1, (if (f.exists()) 1 else 0) + copiesInQuarantine())
         }
 
     /** A HELD row written directly (names and folders no move would store), with its `.q`. */

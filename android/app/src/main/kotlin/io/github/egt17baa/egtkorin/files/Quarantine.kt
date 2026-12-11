@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.files
 
+import android.net.Uri
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
@@ -17,6 +18,7 @@ import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -67,6 +69,9 @@ sealed interface RestoreResult {
 
             /** Not a held file (gone, or busy), or [Quarantine.restoreTo] was asked for a file with a folder. */
             const val NOT_HELD = "not_held"
+
+            /** A failure EgtKorin cannot name; its text names no cause. */
+            const val OTHER = "other"
         }
     }
 }
@@ -129,13 +134,22 @@ class Quarantine(
      * a picked document through its provider (refused: [MoveFailure.PROVIDER_REFUSED_DELETE]); row `HELD`. Any
      * failure before the original goes deletes the copy and the row and leaves the file where it was.
      */
+    @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
     suspend fun move(
         file: OpenedFile,
         source: FileSource,
         sha256: String,
         reason: QuarantineReason,
         findings: List<FileFinding>,
-    ): MoveResult = withContext(dispatcher) { lock.withLock { moveLocked(file, source, sha256, reason, findings) } }
+    ): MoveResult =
+        guardedOperation {
+            val id = ids()
+            try {
+                moveLocked(id, file, source, sha256, reason, findings)
+            } catch (e: Exception) {
+                settled(e) { settleMove(id) }
+            }
+        }
 
     /**
      * Restores the held file [id] to its folder (confirmed by the user beforehand): [RestoreResult.NeedsSaveAs] for a
@@ -143,51 +157,137 @@ class Quarantine(
      * if it is gone (if it cannot be, the file stays: [RestoreResult.Kept]); the name is the first free one of
      * [RestoreNames.candidate] (0 to 999), created exclusively. The row is `RESTORING` with the target before the file
      * is created and with the created file's identity before the first byte is copied [S8]. Then the restored file's
-     * hash is checked, its path is recorded in `restored_files` and its result row written [S10], and the copy and the
+     * hash is checked; the row turns `DELETING` (the restore is committed: from then on the restored file is never
+     * touched again), its path is recorded in `restored_files` and its result row written [S10], and the copy and the
      * row are deleted.
      */
-    suspend fun restore(id: String): RestoreResult = withContext(dispatcher) { lock.withLock { restoreLocked(id) } }
+    @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
+    suspend fun restore(id: String): RestoreResult =
+        guardedOperation {
+            try {
+                restoreLocked(id)
+            } catch (e: Exception) {
+                settled(e) { settleRestore(id) }
+            }
+        }
 
     /**
-     * Restores the held picked file [id] into [out], a document the user created with «Guardar como»
-     * (`ACTION_CREATE_DOCUMENT`); the caller closes [out], and deletes that document if this does not return
-     * [RestoreResult.Restored]. Not recorded in `restored_files` and no result row: it has no path EgtKorin knows (spec
-     * §5.6, §5.8).
+     * Restores the held picked file [id] into [document], one the user created with «Guardar como»
+     * (`ACTION_CREATE_DOCUMENT`, so it may be read back): written, synced and closed, then read back; the copy goes
+     * only once the document has the held hash. Otherwise the file stays held and the caller deletes that document. Not
+     * recorded in `restored_files` and no result row: it has no path EgtKorin knows (spec §5.6, §5.8).
      */
+    @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
     suspend fun restoreTo(
         id: String,
-        out: OutputStream,
-    ): RestoreResult = withContext(dispatcher) { lock.withLock { restoreToLocked(id, out) } }
+        document: Uri,
+    ): RestoreResult =
+        guardedOperation {
+            try {
+                restoreToLocked(id, document)
+            } catch (e: Exception) {
+                settled(e) { settleRestore(id) }
+            }
+        }
 
     /**
      * Deletes the held file [id] for good: call only after the user confirmed (spec §5.6, «Borrar»). Row `DELETING`,
      * then the copy, then the row. False if [id] is not a held file or its copy could not be deleted (then it stays
      * held).
      */
-    suspend fun delete(id: String): Boolean = withContext(dispatcher) { lock.withLock { deleteLocked(id) } }
+    @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
+    suspend fun delete(id: String): Boolean =
+        guardedOperation {
+            try {
+                deleteLocked(id)
+            } catch (e: Exception) {
+                settled(e) { settleDelete(id) }
+            }
+        }
 
     /**
      * At start-up, in the app's process: finishes or undoes every `MOVING`, `RESTORING` and `DELETING` row (spec §5.6)
      * and deletes every `.part` without a `MOVING` row. Returns how many rows and files it settled. A row whose files
      * cannot be read now is left for the next start.
      */
-    suspend fun recover(): Int = withContext(dispatcher) { lock.withLock { recoverLocked() } }
+    suspend fun recover(): Int = guardedOperation { recoverLocked() }
+
+    /**
+     * One operation: on [dispatcher], alone ([lock]), and never cancelled half way (review I3): a caller that goes away
+     * does not leave a pending row behind; it may only miss the result.
+     */
+    private suspend fun <T> guardedOperation(block: suspend () -> T): T =
+        withContext(dispatcher) { lock.withLock { withContext(NonCancellable) { block() } } }
+
+    /**
+     * After an exception that is not an I/O failure (review I3: a bug, a full database), settles the row in line with
+     * the start-up rules ([settle]) and returns what that left; rethrows [e] if the row is still pending.
+     */
+    @Suppress("TooGenericExceptionCaught") // Settling must never hide the first failure.
+    private suspend fun <T> settled(
+        e: Exception,
+        settle: suspend () -> T?,
+    ): T {
+        val result =
+            try {
+                settle()
+            } catch (again: Exception) {
+                e.addSuppressed(again)
+                null
+            }
+        safeLog("quarantine: operation failed, settled in line", e)
+        return result ?: throw e
+    }
+
+    private suspend fun settleMove(id: String): MoveResult? {
+        dao.get(id)?.takeIf { it.state == QuarantineState.MOVING }?.let { recoverMove(it) }
+        val row = dao.get(id)
+        return when (row?.state) {
+            null -> MoveResult.NotMoved(MoveFailure.OTHER)
+            QuarantineState.HELD -> MoveResult.Moved(id)
+            else -> null
+        }
+    }
+
+    private suspend fun settleRestore(id: String): RestoreResult? {
+        val before = dao.get(id) ?: return null
+        when (before.state) {
+            QuarantineState.RESTORING -> recoverRestore(before)
+            QuarantineState.DELETING -> recoverDelete(before)
+            else -> Unit
+        }
+        val after = dao.get(id)
+        return when (after?.state) {
+            null -> RestoreResult.Restored(before.restoreTarget.orEmpty())
+            QuarantineState.HELD -> kept(RestoreResult.Kept.OTHER)
+            else -> null
+        }
+    }
+
+    private suspend fun settleDelete(id: String): Boolean? {
+        dao.get(id)?.takeIf { it.state == QuarantineState.DELETING }?.let { recoverDelete(it) }
+        return when (dao.get(id)?.state) {
+            null -> true
+            QuarantineState.HELD -> false
+            else -> null
+        }
+    }
 
     // --- Moving ---
 
     @Suppress("ReturnCount") // One early exit per step of §5.6 that ends the move.
     private suspend fun moveLocked(
+        id: String,
         file: OpenedFile,
         source: FileSource,
         sha256: String,
         reason: QuarantineReason,
         findings: List<FileFinding>,
     ): MoveResult {
-        val id = ids()
         val part = File(dir, id + PART)
         val q = File(dir, id + STORED)
         val size = file.identity?.size ?: file.pfd.statSize
-        if (!fs.mkdirs(dir)) return MoveResult.NotMoved(moveFailureOf(FsFailure.OTHER))
+        if (!fs.mkdirs(dir)) return MoveResult.NotMoved(MoveFailure.OTHER)
         val row = movingRow(id, file, source, sha256, reason, findings, size)
         dao.upsert(row)
         val copied: Long
@@ -326,21 +426,23 @@ class Quarantine(
         target: File,
         out: OutputStream,
     ): RestoreResult {
-        val created = fs.identity(target)
-        if (created == null) {
-            // Without its identity the file could never be told apart from another one: it stays, empty [S8].
-            quietly("quarantine: restore target not closed") { out.close() }
-            backToHeld(restoring)
-            return kept(RestoreResult.Kept.FOLDER_UNAVAILABLE)
-        }
-        val owned = restoring.copy(restoreDev = created.dev, restoreIno = created.ino)
-        dao.upsert(owned) // [S8] before the first byte
+        val owned: QuarantineEntity
         try {
+            val created = fs.identity(target)
+            if (created == null) {
+                // Without its identity the file could never be told apart from another one: it stays, empty [S8].
+                backToHeld(restoring)
+                return kept(RestoreResult.Kept.OTHER)
+            }
+            owned = restoring.copy(restoreDev = created.dev, restoreIno = created.ino)
+            dao.upsert(owned) // [S8] before the first byte
             out.use { o -> FileInputStream(stored(owned)).use { it.copyTo(o) } }
             fs.sync(target)
         } catch (e: IOException) {
-            undoRestore(owned, target)
+            dao.get(restoring.id)?.let { undoRestore(it, target) }
             return kept(keptReasonOf(e))
+        } finally {
+            quietly("quarantine: restore target not closed") { out.close() }
         }
         if (!sameHash(fs.hash(target), owned.sha256)) {
             undoRestore(owned, target)
@@ -373,17 +475,34 @@ class Quarantine(
         return folder.takeIf { inside }
     }
 
-    /** Writes what the restore of [row] to [target] leaves, then deletes the copy and the row. Idempotent. */
+    /**
+     * Commits the restore of [row] to [target], whose hash was just checked: the row turns `DELETING` with its target
+     * (review I1: from here on nothing ever touches [target], whatever the user does with it), then [completeRestored].
+     */
     private suspend fun finishRestore(
         row: QuarantineEntity,
         target: File,
     ) {
+        val committed = row.copy(state = QuarantineState.DELETING)
+        dao.upsert(committed)
+        completeRestored(committed, target, verified = true)
+    }
+
+    /**
+     * What a committed restore leaves: `restored_files`, the result row (only while [target] still has the held hash;
+     * an edited file is the queue's to scan), then the copy and the row go. Idempotent; never touches [target].
+     */
+    private suspend fun completeRestored(
+        row: QuarantineEntity,
+        target: File,
+        verified: Boolean,
+    ) {
         restored.put(RestoredFileEntity(target.path, row.sha256, clock()))
-        results.upsert(restoredResult(row, target))
+        if (verified || sameHash(fs.hash(target), row.sha256)) results.upsert(restoredResult(row, target))
         try {
             fs.delete(stored(row))
         } catch (e: IOException) {
-            // The file is back; the row stays RESTORING and the next start finishes it.
+            // The file is back; the row stays DELETING and the next start deletes the copy.
             safeLog("quarantine: restored copy not deleted", e)
             return
         }
@@ -424,10 +543,17 @@ class Quarantine(
         row: QuarantineEntity,
         target: File,
     ) {
-        val now = fs.identity(target)
-        val ours = row.restoreDev != null && now != null && now.dev == row.restoreDev && now.ino == row.restoreIno
-        if (ours) quietly("quarantine: partial restore not deleted") { fs.delete(target) }
+        if (isOurs(row, target)) quietly("quarantine: partial restore not deleted") { fs.delete(target) }
         backToHeld(row)
+    }
+
+    /** Whether [target] is the file this restore created: its stored device and inode [S8]. */
+    private fun isOurs(
+        row: QuarantineEntity,
+        target: File,
+    ): Boolean {
+        val now = fs.identity(target)
+        return row.restoreDev != null && now != null && now.dev == row.restoreDev && now.ino == row.restoreIno
     }
 
     private suspend fun backToHeld(row: QuarantineEntity) {
@@ -437,7 +563,7 @@ class Quarantine(
     @Suppress("ReturnCount") // One early exit per check that keeps the file in the quarantine.
     private suspend fun restoreToLocked(
         id: String,
-        out: OutputStream,
+        document: Uri,
     ): RestoreResult {
         val row =
             dao.get(id)?.takeIf {
@@ -445,20 +571,15 @@ class Quarantine(
             } ?: return kept(RestoreResult.Kept.NOT_HELD)
         if (!sameHash(fs.hash(stored(row)), row.sha256)) return kept(RestoreResult.Kept.HASH_MISMATCH)
         try {
-            FileInputStream(stored(row)).use { it.copyTo(out) }
-            out.flush()
+            fs.writeDocument(document, stored(row))
         } catch (e: IOException) {
             return kept(keptReasonOf(e))
         }
-        // Saved where the user chose: the copy goes as a delete does, which the next start finishes if cut.
+        // Review C1: the copy goes only once the document, closed and committed, reads back whole.
+        if (!sameHash(fs.hashDocument(document), row.sha256)) return kept(RestoreResult.Kept.HASH_MISMATCH)
         dao.upsert(row.copy(state = QuarantineState.DELETING))
-        try {
-            fs.delete(stored(row))
-        } catch (e: IOException) {
-            safeLog("quarantine: saved copy not deleted", e)
-            return RestoreResult.Restored("")
-        }
-        dao.delete(row.id)
+        // A copy that cannot be deleted now stays DELETING: the next start deletes it; the document is saved.
+        quietly("quarantine: saved copy not deleted") { recoverDelete(row) }
         return RestoreResult.Restored("")
     }
 
@@ -466,8 +587,7 @@ class Quarantine(
 
     @Suppress("ReturnCount") // A row that is not held, or a copy that stays, ends it.
     private suspend fun deleteLocked(id: String): Boolean {
-        val row = dao.get(id) ?: return false
-        if (row.state != QuarantineState.HELD && row.state != QuarantineState.DELETING) return false
+        val row = dao.get(id)?.takeIf { it.state == QuarantineState.HELD } ?: return false
         dao.upsert(row.copy(state = QuarantineState.DELETING))
         try {
             fs.delete(stored(row))
@@ -549,7 +669,7 @@ class Quarantine(
      */
     private suspend fun recoverRestore(row: QuarantineEntity): Boolean {
         val target = row.restoreTarget?.let(::File)
-        if (target != null && sameHash(fs.hash(target), row.sha256)) {
+        if (target != null && isOurs(row, target) && sameHash(fs.hash(target), row.sha256)) {
             finishRestore(row, target)
         } else if (target != null) {
             undoRestore(row, target)
@@ -559,8 +679,16 @@ class Quarantine(
         return true
     }
 
-    /** A `DELETING` row: the user confirmed it, so the copy and then the row go. */
+    /**
+     * A `DELETING` row: the user confirmed a delete, or a restore committed (its [QuarantineEntity.restoreTarget] is
+     * set, and is finished by [completeRestored] without touching it); the copy and then the row go.
+     */
     private suspend fun recoverDelete(row: QuarantineEntity): Boolean {
+        val target = row.restoreTarget
+        if (target != null) {
+            completeRestored(row, File(target), verified = false)
+            return true
+        }
         fs.delete(stored(row))
         dao.delete(row.id)
         return true
@@ -586,14 +714,15 @@ class Quarantine(
         b: String,
     ) = a != null && a.equals(b, ignoreCase = true)
 
-    /** Runs [block] for one row of [recover]; an I/O failure leaves the row for the next start. */
+    /** Runs [block] for one row of [recover]; a failure leaves the row for the next start. */
+    @Suppress("TooGenericExceptionCaught") // One row that cannot be settled must not stop the others.
     private inline fun contained(
         what: String,
         block: () -> Boolean,
     ): Boolean =
         try {
             block()
-        } catch (e: IOException) {
+        } catch (e: Exception) {
             safeLog("quarantine: recovery of a $what row postponed", e)
             false
         }
@@ -623,12 +752,13 @@ class Quarantine(
         const val RESTORED_MATCH_MARK = "NOT_MOVED"
         const val RESTORED_RISK_MARK = "RISK"
 
-        /** What the user is told when a move fails; a failure with no better name is a permission one. */
+        /** What the user is told when a move fails; a failure EgtKorin cannot name names no cause (review I2). */
         fun moveFailureOf(f: FsFailure): MoveFailure =
             when (f) {
                 FsFailure.NO_SPACE -> MoveFailure.NO_SPACE
                 FsFailure.READ_ONLY -> MoveFailure.SD_READ_ONLY
-                FsFailure.NO_PERMISSION, FsFailure.OTHER -> MoveFailure.NO_PERMISSION
+                FsFailure.NO_PERMISSION -> MoveFailure.NO_PERMISSION
+                FsFailure.OTHER -> MoveFailure.OTHER
             }
 
         fun moveFailureOf(e: IOException): MoveFailure {
@@ -639,7 +769,8 @@ class Quarantine(
         fun keptReasonOf(e: IOException): String =
             when ((e as? QuarantineFsException)?.failure) {
                 FsFailure.NO_PERMISSION -> RestoreResult.Kept.NO_PERMISSION
-                else -> RestoreResult.Kept.FOLDER_UNAVAILABLE
+                FsFailure.READ_ONLY -> RestoreResult.Kept.FOLDER_UNAVAILABLE
+                else -> RestoreResult.Kept.OTHER
             }
     }
 }

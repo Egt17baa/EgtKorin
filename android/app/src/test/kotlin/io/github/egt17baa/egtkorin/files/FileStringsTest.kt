@@ -136,13 +136,27 @@ class FileStringsTest {
         val expected =
             findings.map { "files_finding_$it" } +
                 issues.map { "files_issue_$it" } +
-                MoveFailure.entries.map { "files_not_moved_${it.name.lowercase()}" } +
+                MoveFailure.entries.map { moveFailureText(it) } +
                 "files_reason_apk_no_store"
         for (dir in languages) {
             val strings = fileStrings(dir)
             expected.forEach { assertTrue("$dir: missing $it", it in strings) }
         }
     }
+
+    /** Legal opinion 2026-12-11, §10 (A6): a failure EgtKorin cannot name has a text that names no cause. */
+    @Test
+    fun unknown_move_failure_names_no_cause() {
+        assertEquals(
+            "No se pudo mover. El archivo sigue donde estaba.",
+            all("values-es")["files_move_failed_other"],
+        )
+        assertEquals("It could not be moved. The file is still where it was.", all("values")["files_move_failed_other"])
+    }
+
+    /** The key of [f]'s text: `files_not_moved_*`, and `files_move_failed_other` for [MoveFailure.OTHER] (§10, A6). */
+    private fun moveFailureText(f: MoveFailure): String =
+        if (f == MoveFailure.OTHER) "files_move_failed_other" else "files_not_moved_${f.name.lowercase()}"
 
     /** Spec §5.4 [S14]: a stopped watch names which of the two ways still works. */
     @Test
