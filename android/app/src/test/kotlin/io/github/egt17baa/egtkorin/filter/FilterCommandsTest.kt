@@ -116,6 +116,17 @@ class FilterCommandsTest {
         }
 
     @Test
+    fun `disable_by_revoke - the filter is off and a pause the user chose stays`() =
+        runBlocking {
+            commands.pause(clock.now + 60_000)
+
+            commands.disableByRevoke()
+
+            assertFalse(settings.state.value.filterEnabled)
+            assertEquals(clock.now + 60_000, settings.state.value.pausedUntilMs)
+        }
+
+    @Test
     fun `set_category_and_disable - categories toggle, disable clears the pause and ends follow`() =
         runBlocking {
             commands.setCategory(FilterCategory.ADS, enabled = false)

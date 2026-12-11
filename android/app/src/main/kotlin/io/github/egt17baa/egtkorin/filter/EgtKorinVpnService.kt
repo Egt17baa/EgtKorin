@@ -120,6 +120,9 @@ class EgtKorinVpnService :
 
     override fun onRevoke() {
         end.markRevoked() // before onDestroy queues its step: no restart after a revoke
+        // The filter goes off through the app's command queue, the one «VPN siempre activa»'s on goes through: a
+        // system start that comes after this revoke, in this instance or a new one, always lands after it (I2).
+        contained("revoke setting") { graph.filter.launch { it.disableByRevoke() } }
         val e = end
         teardown.launch { e.revoke() }
         shutdown()

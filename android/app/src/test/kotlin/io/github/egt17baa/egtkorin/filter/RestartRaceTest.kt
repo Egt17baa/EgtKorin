@@ -3,10 +3,10 @@ package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +22,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import kotlin.concurrent.thread
 
@@ -203,9 +204,13 @@ class RestartRaceTest {
             starts.shutdown()?.let { android.stopSelf(it) }
         }
 
-        /** As `EgtKorinVpnService.onRevoke`: no restart after it, the revoke step queued, then the stop. */
+        /**
+         * As `EgtKorinVpnService.onRevoke`: no restart after it, the setting's write on the app's command queue (in
+         * order with the system's writes, fix round 1 I2), the revoke step queued, then the stop.
+         */
         fun onRevoke() {
             end.markRevoked()
+            android.commands.submit { settings.update { it.copy(filterEnabled = false) } }
             android.scope.launch { end.revoke() }
             shutdown()
         }
@@ -654,36 +659,49 @@ class RestartRaceTest {
                 start == ServiceStarts.Start.STOP_AFTER_TEARDOWN || stopId == 2,
             )
 
-            // onRevoke queued its step; «VPN siempre activa» starts the service again on the main thread while
-            // the revoke step runs on the serial dispatcher and the system's write on another thread.
-            val settings = SerialSettings(Settings(filterEnabled = true))
-            val status = FilterStatus()
-            val runner = FilterRunner(FakeFilterNative(), FakeHost(), status, clock).also { it.claim() }
-            var relaunched = 0
-            val end =
-                FilterTeardown(runner, settings, status) {
-                    relaunched++
-                    true
-                }
-            end.markRevoked()
-            val enable = CompletableDeferred<Unit>()
-            together(
-                {
-                    end.systemStarting()
-                    thread {
-                        runBlocking { settings.update { it.copy(filterEnabled = true) } }
-                        enable.complete(Unit)
-                    }
-                },
-                { runBlocking { end.revoke() } },
-            )
-            runBlocking {
-                withTimeout(JOIN_MS) { enable.await() }
-                end.destroyed()
-            }
-            assertTrue("round $round: the setting stays on", settings.state.value.filterEnabled)
-            assertEquals("round $round: relaunched once", 1, relaunched)
+            // Fix round 1 (I2): instance A is revoked and its teardown step is held on A's serial dispatcher;
+            // «VPN siempre activa» starts instance B at once. The main thread queues A's write and then B's on the
+            // app's command queue, whose worker threads run them; A's step runs on its own thread when released.
+            revokeThenSystemStartInANewInstance(round)
         }
+    }
+
+    /** One round of the cross-instance revoke race; see `restart_race_with_real_threads`. */
+    private fun revokeThenSystemStartInANewInstance(round: Int) {
+        val settings = SerialSettings(Settings(filterEnabled = true))
+        val status = FilterStatus()
+        val queueScope = CoroutineScope(Dispatchers.IO + Job())
+        val queue = SerialCommands(queueScope)
+        val runnerA = FilterRunner(FakeFilterNative(), FakeHost(), status, clock).also { it.claim() }
+        var relaunched = 0
+        val a =
+            FilterTeardown(runnerA, settings, status) {
+                relaunched++
+                true
+            }
+        val releaseA = CountDownLatch(1)
+        val written = ArrayList<Job>()
+        together(
+            {
+                // Main thread: A.onRevoke, then B.onStartCommand from the system.
+                a.markRevoked()
+                written += queue.submit { settings.update { it.copy(filterEnabled = false) } }
+                releaseA.countDown()
+                written += queue.submit { settings.update { it.copy(filterEnabled = true) } }
+            },
+            {
+                // A's serial dispatcher: the revoke step and then the destroy step.
+                releaseA.await()
+                runBlocking {
+                    a.revoke()
+                    a.destroyed()
+                }
+            },
+        )
+        runBlocking { withTimeout(JOIN_MS) { written.forEach { it.join() } } }
+        queueScope.cancel()
+        assertTrue("round $round: B's start wins, the setting stays on", settings.state.value.filterEnabled)
+        assertEquals("round $round: A relaunches nothing", 0, relaunched)
     }
 
     private companion object {

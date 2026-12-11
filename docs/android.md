@@ -376,8 +376,9 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   exactamente:
   - si alguna generación no se puede leer (error de almacenamiento: su fecha es desconocida), no se toca nada y
     la ejecución falla como `STORAGE` (se reintenta en la siguiente); lo mismo si el motor no termina la
-    comprobación del manifiesto o de una lista por un error `IO` o `MEMORY` (un fallo pasajero nunca cuenta como
-    firma mala ni lleva a `reset()`, revisión de la Tarea 8);
+    comprobación del manifiesto o de una lista por un error que no juzga el fichero (todo lo que no es `CONTENT`
+    ni `LIMIT`: `IO`, `MEMORY`, `INTERNAL`, `ARGUMENT`): nunca cuenta como firma mala ni lleva a `reset()`, y el
+    almacén, sus generaciones y su suelo no se tocan (revisión de la Tarea 8; arreglo 1 de la Tarea 26, I1);
   - si ningún manifiesto verifica (nada en disco es de confianza con las claves actuales, p. ej. tras retirar
     una clave), `reset()` y se instala la instantánea de la APK (el suelo era del conjunto de claves retirado);
   - si la generación íntegra más reciente alcanza el suelo, el puntero se reescribe a ella, de forma atómica y
@@ -503,9 +504,11 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   y en ambos casos pide la instantánea de la APK (`AppGraph.reinstallBundledLists`, que después entrega al filtro lo que
   haya instalado; re-revisión N6): nunca se quedan listas de una clave retirada. Una lista que el motor no acepta
   (`nativeValidateListFile`) se deja fuera y el filtro arranca o recarga con las demás: estado `Active` con esa lista en
-  `missing`, en vez de caer en `Error` por una sola lista. Solo cuenta un rechazo por el contenido: si el motor no
-  pudo leer la lista o no tuvo memoria (`KorinErrorKind.IO` o `MEMORY`), no se sabe nada de ella, su categoría no se
-  quita y el arranque se reintenta como tras cualquier otro fallo (revisión de la Tarea 8). Una recarga que falla (`nativeFilterUpdate` lanza) deja el
+  `missing`, en vez de caer en `Error` por una sola lista. Si el motor la rechaza por su contenido o un límite
+  (`KorinErrorKind.CONTENT`, `LIMIT`) queda fuera hasta que cambie. Si no la pudo comprobar ahora (`IO`, `MEMORY` o
+  cualquier otro tipo, que no dice nada de la lista), el filtro arranca igual sin ella (su categoría sale como
+  ausente, nunca «protegido» por ella) y la vuelve a comprobar con espera creciente (2 s hasta 60 s); cuando carga,
+  se recarga en el filtro en marcha, sin reiniciar el túnel (revisión de la Tarea 8; arreglo 1 de la Tarea 26, C1). Una recarga que falla (`nativeFilterUpdate` lanza) deja el
   filtro con el motor anterior: ni se para ni se cierra el túnel, y el tic la reintenta con espera creciente (1 s, 2 s,
   4 s... hasta 60 s) hasta que el motor la acepta. Una configuración idéntica a la aplicada no se recarga.
 - **Política ante fallos del motor (decisión del usuario, 2026-12-08): disponibilidad antes que filtrado,
@@ -583,12 +586,13 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   no deje el filtro apagado) reactiva el servicio solo si el filtro estaba activo y la app conserva el permiso de
   VPN. Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
   filtro como activo. `onRevoke` (otra VPN o el usuario) ⇒ `Off` y `filterEnabled = false`, y la instancia no
-  se vuelve a arrancar aunque la escritura de los ajustes aún no haya terminado (`FilterTeardown`). Salvo si
-  después de la revocación llega un arranque **del sistema** («VPN siempre activa», `FilterTeardown.systemStarting`,
-  llamado en `onStartCommand` antes de poner en cola la escritura del sistema): entonces la revocación ya no
-  escribe `false` si aún no lo había hecho (lo decide dentro de la propia escritura) y la instancia se relanza como
-  tras cualquier otro arranque tardío; un «apagar» del usuario posterior sigue ganando (spec 5b §6 M10). La prueba
-  con hilos de verdad (`RestartRaceTest`, 1 000 vueltas) cubre esta carrera y la de un arranque contra la parada.
+  se vuelve a arrancar aunque la escritura de los ajustes aún no haya terminado (`FilterTeardown`). `onRevoke`
+  pone esa escritura (`FilterCommands.disableByRevoke`) en la cola de órdenes de la app, la misma que usa el
+  «encender» del sistema: un arranque **del sistema** («VPN siempre activa») que llega después de la revocación,
+  a esta instancia o a una nueva, escribe siempre después y gana. Si llega a la instancia revocada
+  (`FilterTeardown.systemStarting`), esta se relanza como tras cualquier otro arranque tardío; un «apagar» del
+  usuario posterior sigue ganando (spec 5b §6 M10). La prueba con hilos de verdad (`RestartRaceTest`, 1 000 vueltas)
+  cubre la carrera entre instancias y la de un arranque contra la parada.
 - Permisos que añade: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS` y
   `RECEIVE_BOOT_COMPLETED`; el servicio exige `BIND_VPN_SERVICE` (solo el sistema puede enlazarlo).
   `ManifestTest` falla si aparece cualquier otro permiso.
