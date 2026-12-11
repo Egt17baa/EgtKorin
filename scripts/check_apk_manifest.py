@@ -8,9 +8,11 @@ Reads the APK's merged (final) manifest with the pinned build-tools aapt2 and pa
   so the release and the `prueba` APK (another id) share it. Any permission a library merges in
   must be listed there, so a new one fails until it is reviewed (docs/android.md, "Permisos").
 - the <application> element has android:allowBackup=false;
-- every activity, activity-alias, service, receiver and provider is not exported, except the ones in
-  EXPORTED below, each with exactly the permission that guards it (None: the launcher activity).
-  A component without android:exported counts as exported if it has an intent filter.
+- every activity, activity-alias, service, receiver and provider is not exported, except the ones listed in
+  the --exported file (android/expected-exported.txt), each with exactly the permission that guards it
+  (`-`: none, the launcher activity). A component without android:exported counts as exported if it has
+  an intent filter. A provider is never allowed to be exported, even if listed.
+  EgtKorin has no door for other apps or the network: this file is reviewed line by line.
 Exit 0 on success, 1 on any failure (reasons on stderr). Standard library only.
 """
 import argparse
@@ -22,18 +24,9 @@ PLACEHOLDER = "${applicationId}"
 ANDROID_NS = "http://schemas.android.com/apk/res/android:"
 COMPONENTS = ("activity", "activity-alias", "service", "receiver", "provider")
 
-# Exported components that must stay exported, and the permission that guards each one. Only the
-# system holds BIND_JOB_SERVICE and DUMP, so these are reachable by the system (and adb) only.
-EXPORTED = {
-    # The launcher entry point.
-    ("activity", "io.github.egt17baa.egtkorin.MainActivity"): None,
-    # WorkManager: the JobScheduler binds it (list updates).
-    ("service", "androidx.work.impl.background.systemjob.SystemJobService"): "android.permission.BIND_JOB_SERVICE",
-    # WorkManager diagnostics, `adb shell am broadcast` only.
-    ("receiver", "androidx.work.impl.diagnostics.DiagnosticsReceiver"): "android.permission.DUMP",
-    # Baseline profile installation (Compose), `adb`/Play only.
-    ("receiver", "androidx.profileinstaller.ProfileInstallReceiver"): "android.permission.DUMP",
-}
+# The reviewed exported components live in android/expected-exported.txt: `kind name permission`, one
+# per line, `-` when no permission guards it; `#` comments and blank lines are ignored.
+EXPORTED_KINDS = ("activity", "activity-alias", "service", "receiver")
 
 ELEMENT_RE = re.compile(r"^( *)E: (\S+) \(line=\d+\)$")
 ATTR_RE = re.compile(r"^( *)A: (\S+?)(?:\(0x[0-9a-f]+\))?=(.*)$")
@@ -43,6 +36,24 @@ STRING_RE = re.compile(r'^"(.*)" \(Raw: ".*"\)$')
 def expected_lines(text):
     """The non-blank, non-comment lines of the expected-permissions file, stripped."""
     return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+
+
+def parse_exported(text):
+    """The reviewed exported components: {(kind, name): permission or None}. Raises ValueError."""
+    out = {}
+    for line in expected_lines(text):
+        parts = line.split()
+        if len(parts) != 3:
+            raise ValueError("expected-exported line needs `kind name permission|-`: %r" % line)
+        kind, name, perm = parts
+        if kind == "provider":
+            raise ValueError("a provider is never allowed to be exported: %r" % line)
+        if kind not in EXPORTED_KINDS:
+            raise ValueError("unknown component kind in expected-exported: %r" % line)
+        if (kind, name) in out:
+            raise ValueError("duplicate expected-exported entry: %r" % line)
+        out[(kind, name)] = None if perm == "-" else perm
+    return out
 
 
 def normalised_permissions(dump, package):
@@ -119,7 +130,7 @@ def find(elements, tag):
         yield from find(el["children"], tag)
 
 
-def check_manifest(xmltree):
+def check_manifest(xmltree, exported_ok):
     """Problems in the manifest tree: allowBackup and exported components."""
     roots = parse_xmltree(xmltree)
     apps = list(find(roots, "application"))
@@ -142,10 +153,13 @@ def check_manifest(xmltree):
         if not exported:
             continue
         key = (el["tag"], name)
-        if key not in EXPORTED:
+        if el["tag"] == "provider":
+            errors.append("provider %s is exported: a provider must never be exported" % name)
+            continue
+        if key not in exported_ok:
             errors.append("%s %s is exported and not in the reviewed list" % key)
             continue
-        want = EXPORTED[key]
+        want = exported_ok[key]
         got = el["attrs"].get("android:permission")
         if got != want:
             errors.append("%s %s is exported with permission %s, expected %s" % (key + (got, want)))
@@ -163,19 +177,22 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--aapt2", required=True, help="path to the pinned build-tools aapt2")
     ap.add_argument("--expected", required=True, help="expected `aapt2 dump permissions` lines")
+    ap.add_argument("--exported", required=True, help="reviewed exported components (expected-exported.txt)")
     ap.add_argument("--package", required=True, help="the APK's application id")
     ap.add_argument("apk")
     args = ap.parse_args(argv)
     try:
         with open(args.expected, encoding="utf-8") as f:
             expected = expected_lines(f.read())
+        with open(args.exported, encoding="utf-8") as f:
+            exported_ok = parse_exported(f.read())
         dump = run(args.aapt2, "permissions", args.apk)
         tree = run(args.aapt2, "xmltree", "--file", "AndroidManifest.xml", args.apk)
-    except (OSError, RuntimeError) as e:
+    except (OSError, RuntimeError, ValueError) as e:
         print("error: %s" % e, file=sys.stderr)
         return 1
     print(dump, end="")
-    errors = compare_permissions(normalised_permissions(dump, args.package), expected) + check_manifest(tree)
+    errors = compare_permissions(normalised_permissions(dump, args.package), expected) + check_manifest(tree, exported_ok)
     if errors:
         for e in errors:
             print("error: %s: %s" % (args.apk, e), file=sys.stderr)

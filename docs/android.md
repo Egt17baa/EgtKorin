@@ -631,6 +631,15 @@ usan `ConfirmedButton`: `Modifier.rejectObscuredTouches()` descarta, antes que e
 una confirmación cuyo botón hace lo mismo. La activación por accesibilidad o teclado no pasa por ahí. Falta la prueba
 con una superposición real (lista manual).
 
+### Seguridad: sin puerta de gestión
+
+EgtKorin no tiene interfaz de gestión: no abre ningún puerto en escucha, no acepta órdenes de otras apps ni de la red
+(todo lo que cambia la protección se hace solo en sus propias pantallas) y no guarda claves privadas en el teléfono.
+Dos guardas de CI lo imponen: `scripts/check_apk_manifest.py` falla si la APK exporta (explícitamente o por un
+`intent-filter`) un componente que no esté en `android/expected-exported.txt`, y nunca admite un `provider` exportado;
+`scripts/check_no_listeners.py` falla ante `ServerSocket`, `TcpListener`, servidores HTTP o un `UdpSocket::bind` sin
+`connect` (excepción revisada: `// no-listener-ok: <motivo>`).
+
 ### Interfaz y pruebas de interfaz
 
 - Desenfoque de cristal: Haze (`haze` + `haze-blur`, Apache-2.0), siempre (Android 14+ es el mínimo, desde 2026-12-11; la

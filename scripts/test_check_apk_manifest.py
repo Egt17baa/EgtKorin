@@ -15,6 +15,7 @@ import check_apk_manifest as cm  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent / "check_apk_manifest.py"
 EXPECTED_FILE = Path(__file__).resolve().parent.parent / "android" / "expected-permissions.txt"
+EXPORTED_FILE = Path(__file__).resolve().parent.parent / "android" / "expected-exported.txt"
 PKG = "io.github.egt17baa.egtkorin"
 NS = "http://schemas.android.com/apk/res/android:"
 
@@ -130,32 +131,36 @@ class PermissionsTest(unittest.TestCase):
         self.assertEqual(cm.expected_lines("# c\n\n  a  \n#d\nb\n"), ["a", "b"])
 
 
+def check(xmltree):
+    return cm.check_manifest(xmltree, cm.parse_exported(EXPORTED_FILE.read_text(encoding="utf-8")))
+
+
 class ManifestTest(unittest.TestCase):
     def test_reviewed_manifest_passes(self):
-        self.assertEqual(cm.check_manifest(tree()), [])
+        self.assertEqual(check(tree()), [])
 
     def test_allow_backup_must_be_false(self):
-        self.assertEqual(len(cm.check_manifest(tree(allow_backup="true"))), 1)
-        self.assertEqual(len(cm.check_manifest(tree(allow_backup=None))), 1, "absent means true")
+        self.assertEqual(len(check(tree(allow_backup="true"))), 1)
+        self.assertEqual(len(check(tree(allow_backup=None))), 1, "absent means true")
 
     def test_old_aapt2_boolean_format(self):
         old = tree().replace("=false", "=(type 0x12)0x0").replace("=true", "=(type 0x12)0xffffffff")
-        self.assertEqual(cm.check_manifest(old), [])
+        self.assertEqual(check(old), [])
         bad = tree(allow_backup="(type 0x12)0xffffffff")
-        self.assertEqual(len(cm.check_manifest(bad)), 1)
+        self.assertEqual(len(check(bad)), 1)
 
     def test_an_unreviewed_exported_component_fails(self):
         extra = component("receiver", PKG + ".Leak", "true")
-        errors = cm.check_manifest(tree(extra=[extra]))
+        errors = check(tree(extra=[extra]))
         self.assertEqual(errors, ["receiver %s.Leak is exported and not in the reviewed list" % PKG])
 
     def test_implicit_export_through_an_intent_filter_fails(self):
         extra = component("service", PKG + ".Implicit", intent_filter=True)
-        self.assertEqual(len(cm.check_manifest(tree(extra=[extra]))), 1)
+        self.assertEqual(len(check(tree(extra=[extra]))), 1)
 
     def test_reviewed_component_with_the_wrong_permission_fails(self):
         extra = component("receiver", "androidx.profileinstaller.ProfileInstallReceiver", "true")
-        errors = cm.check_manifest(tree(extra=[extra]))
+        errors = check(tree(extra=[extra]))
         self.assertEqual(len(errors), 1)
         self.assertIn("android.permission.DUMP", errors[0])
 
@@ -163,12 +168,47 @@ class ManifestTest(unittest.TestCase):
         t = tree().replace(
             '%sexported(0x01010010)=false\n              E: intent-filter' % NS,
             '%sexported(0x01010010)=true\n              E: intent-filter' % NS, 1)
-        errors = cm.check_manifest(t)
+        errors = check(t)
         self.assertEqual(errors, ["service %s.filter.EgtKorinVpnService is exported and not in the reviewed list" % PKG])
+
+    def test_an_exported_provider_fails_even_if_listed(self):
+        extra = component("provider", PKG + ".Files", "true")
+        errors = check(tree(extra=[extra]))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("must never be exported", errors[0])
+        with self.assertRaises(ValueError):
+            cm.parse_exported("provider %s.Files -\n" % PKG)
+
+    def test_a_provider_with_an_intent_filter_and_no_exported_fails(self):
+        extra = component("provider", PKG + ".Files", intent_filter=True)
+        self.assertEqual(len(check(tree(extra=[extra]))), 1)
+
+    def test_an_exported_receiver_not_listed_fails(self):
+        extra = component("receiver", PKG + ".Remote", "true", "android.permission.DUMP")
+        self.assertEqual(check(tree(extra=[extra])),
+                         ["receiver %s.Remote is exported and not in the reviewed list" % PKG])
+
+    def test_a_listed_service_must_keep_its_permission(self):
+        t = tree().replace(
+            s("permission", "android.permission.BIND_JOB_SERVICE"), "")
+        errors = check(t)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("BIND_JOB_SERVICE", errors[0])
+
+    def test_the_exported_file_lists_only_the_known_doors(self):
+        listed = cm.parse_exported(EXPORTED_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(listed[("activity", PKG + ".MainActivity")], None)
+        self.assertNotIn(("service", PKG + ".filter.EgtKorinVpnService"), listed)
+        self.assertFalse([k for k in listed if k[0] == "provider"])
+
+    def test_bad_exported_file_lines_are_rejected(self):
+        for bad in ("activity only-two\n", "widget a -\n", "activity a -\nactivity a -\n"):
+            with self.assertRaises(ValueError, msg=bad):
+                cm.parse_exported(bad)
 
     def test_a_resource_reference_for_exported_fails(self):
         extra = component("service", PKG + ".Ref", "@0x7f050001")
-        errors = cm.check_manifest(tree(extra=[extra]))
+        errors = check(tree(extra=[extra]))
         self.assertEqual(len(errors), 1)
         self.assertIn("not a literal boolean", errors[0])
 
@@ -190,7 +230,7 @@ class MainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             aapt2 = self.fake_aapt2(Path(t), permissions, xmltree or tree(), fail)
             return subprocess.run(
-                [sys.executable, str(SCRIPT), "--aapt2", str(aapt2), "--expected", str(EXPECTED_FILE),
+                [sys.executable, str(SCRIPT), "--aapt2", str(aapt2), "--expected", str(EXPECTED_FILE), "--exported", str(EXPORTED_FILE),
                  "--package", PKG, "app.apk"], capture_output=True, text=True, env=dict(os.environ))
 
     def test_passes(self):
