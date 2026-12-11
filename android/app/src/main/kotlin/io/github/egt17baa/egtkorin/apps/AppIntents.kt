@@ -22,8 +22,11 @@ import kotlinx.coroutines.withContext
 /**
  * The intents of the app alerts (Task 12). The alerts deliver [ACTION_APP_DETAILS] and [ACTION_APP_UNINSTALL] to
  * `MainActivity` with the package in [EXTRA_PACKAGE] and in `data = package:<name>`; `MainActivity` is exported, so
- * [requestOf] trusts neither until they agree, and [UninstallFlow] decides what an uninstall request may do.
+ * [requestOf] trusts neither until they agree, and [UninstallFlow] decides what an uninstall request may do. The
+ * system intents built here are implicit: they are only ever launched through `SystemScreens`, which resolves each to
+ * a system app's explicit component (CRY-017).
  */
+@Suppress("TooManyFunctions") // Every intent of the alerts and of the details screen, built in one place.
 object AppIntents {
     const val ACTION_APP_DETAILS = "io.github.egt17baa.egtkorin.apps.DETAILS"
     const val ACTION_APP_UNINSTALL = "io.github.egt17baa.egtkorin.apps.UNINSTALL"
@@ -51,6 +54,10 @@ object AppIntents {
 
     /** The security settings: there is no public action for the list of device admin apps. */
     fun deviceAdminSettings(): Intent = Intent(Settings.ACTION_SECURITY_SETTINGS)
+
+    /** This app's notification settings («Avisos» hints). */
+    fun notificationSettings(packageName: String): Intent =
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
 
     /**
      * A notification's plain tap (the filter's notifications, the high risk summary, the full scan's notification) and
