@@ -1103,7 +1103,7 @@ fn skip_virtual_entries<R: Read + Seek + ?Sized>(
             return Ok(at);
         }
         *budget = budget.checked_sub(1).ok_or(io::ErrorKind::QuotaExceeded)?;
-        if *budget % 256 == 0 && deadline.expired() {
+        if budget.is_multiple_of(256) && deadline.expired() {
             return Err(io::ErrorKind::TimedOut.into());
         }
         let extra = u64::from(u16::from_le_bytes([h[28], h[29]]));
