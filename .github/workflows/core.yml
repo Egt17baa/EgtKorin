@@ -219,6 +219,9 @@ jobs:
         env:
           KORIN_BIN: ${{ github.workspace }}/core/target/debug/korin
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      # No listening socket in product code (no door for other apps or the network): docs/android.md, "Seguridad".
+      - name: no listening sockets
+        run: python3 scripts/check_no_listeners.py
   fuzz-smoke:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
