@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.job.JobScheduler
 import android.content.ContentValues
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -127,61 +128,50 @@ class WatchEndToEndTest {
 
     /**
      * `FileObserver` alone: the shell's write in `Download` reaches the queue within 30 s (logged either way). On an
-     * SDK in [RealtimeSupport.MEASURED_SDKS] it must; on any other the measurement is logged and the SDK must not be
-     * listed (director decisions 6 §14, I5).
+     * SDK in [RealtimeSupport.MEASURED_SDKS] it must, on every run (director decisions 6 §15: a hard assertion, one
+     * miss is red); on any other the measurement is logged.
      */
     @Test
     fun shell_write_seen_by_file_observer_within_30s() {
         assumeTrue("the run without a phase", phase() == null)
         val m = measure(FILE_OBSERVER)
-        assertSeenWhereListed(m)
+        if (listed()) {
+            assertTrue(
+                "SDK ${Build.VERSION.SDK_INT} is listed for «Tiempo real» but FileObserver did not see the write: " +
+                    m.line(),
+                m.seen,
+            )
+        }
         passed("shell_write_seen_by_file_observer_within_30s", "${m.line()} listed=${listed()}")
     }
 
-    /** The MediaStore observer alone (a recovery scan on its change): as above. */
+    /**
+     * The MediaStore observer alone (a recovery scan on its change), on the shell's write: a measurement, logged and
+     * never asserted (director decisions 6 §15: a shell write does not go through MediaStore, so this times the
+     * indexer, not our observer; it gates nothing and says nothing of «Tiempo real»).
+     */
     @Test
-    fun shell_write_seen_by_media_store_within_30s() {
+    fun shell_write_media_store_measured() {
         assumeTrue("the run without a phase", phase() == null)
         val m = measure(MEDIA_STORE)
-        assertSeenWhereListed(m)
-        passed("shell_write_seen_by_media_store_within_30s", "${m.line()} listed=${listed()}")
+        passed("shell_write_media_store_measured", "${m.line()} listed=${listed()}")
     }
 
     private fun listed(): Boolean = Build.VERSION.SDK_INT in RealtimeSupport.MEASURED_SDKS
 
-    private fun assertSeenWhereListed(m: Measurement) {
-        val sdk = Build.VERSION.SDK_INT
-        if (listed()) {
-            assertTrue(
-                "SDK $sdk is listed for «Tiempo real» but ${m.trigger} did not see the write: ${m.line()}",
-                m.seen,
-            )
-        } else {
-            assertFalse("SDK $sdk is listed", sdk in RealtimeSupport.MEASURED_SDKS)
-        }
-    }
-
     /**
-     * Spec §5.4 «Nunca se dice Tiempo real si no lo hay», director decisions 6 §14 (I4, I5): [RealtimeSupport.MEASURED_SDKS]
-     * holds this SDK exactly when **both** triggers saw the write. Fails both ways: listed but a trigger did not see
-     * it (take it out), and both saw it but it is not listed (add it). One of two seen: not listed, logged for the
-     * director.
+     * Spec §5.4 «Nunca se dice Tiempo real si no lo hay», director decisions 6 §14 (I4, I5) and §15:
+     * [RealtimeSupport.MEASURED_SDKS] holds this SDK exactly when the `FileObserver` trigger saw the write. Fails both
+     * ways: listed but not seen (to the director), and seen but not listed (the SDK to add, from several runs).
      */
     @Test
     fun unsupported_versions_match_measurements() {
         assumeTrue("the run without a phase", phase() == null)
         val sdk = Build.VERSION.SDK_INT
-        val seen = listOf(measure(FILE_OBSERVER), measure(MEDIA_STORE))
-        val both = seen.all { it.seen }
-        val lines = seen.joinToString { it.line() }
-        if (listed() && !both) {
-            fail("SDK $sdk is in MEASURED_SDKS but a trigger did not see the write: take it out ($lines)")
-        }
-        if (both && !listed()) {
-            fail("both triggers saw another app's write on SDK $sdk: add $sdk to MEASURED_SDKS ($lines)")
-        }
-        if (!both && seen.any { it.seen }) E2e.log("$TEST one trigger of two on SDK $sdk: not listed, to the director")
-        passed("unsupported_versions_match_measurements", "sdk=$sdk listed=${listed()} $lines")
+        val m = measure(FILE_OBSERVER)
+        if (listed() && !m.seen) fail("SDK $sdk is listed but FileObserver did not see the write (${m.line()})")
+        if (m.seen && !listed()) fail("FileObserver saw another app's write on SDK $sdk, not listed (${m.line()})")
+        passed("unsupported_versions_match_measurements", "sdk=$sdk listed=${listed()} ${m.line()}")
     }
 
     /**
@@ -355,8 +345,10 @@ class WatchEndToEndTest {
     // ---- the weekly pass ----
 
     /**
-     * Phase `weekly`: the `files-weekly` work runs when the phone is charging and idle (`dumpsys battery set ac 1`,
-     * `cmd activity idle-maintenance`; `cmd jobscheduler run -f` if the job scheduler waits), is stopped half way
+     * Phase `weekly`: the `files-weekly` work runs when the phone is charging and idle (`dumpsys battery set ac 1`, the
+     * screen off with `KEYCODE_SLEEP`, then `cmd activity idle-maintenance`, which makes the job scheduler's idle
+     * tracker idle only while the screen is off; if the job scheduler still waits, the product's own job is run with
+     * `cmd jobscheduler run -f -n <WorkManager's namespace>`, its id read from [JobScheduler]), is stopped half way
      * when it unplugs, and goes on from its cursor (the same pass) once charging and idle again, to the end of the
      * pass. Logs `files_per_second=<n> sdk=<n>` [S7] (a number, not a gate), the cost of a cursor write, and whether
      * a shared-storage folder could not be listed (`unlisted`, Task 20: one that always fails would keep every pass
@@ -379,7 +371,9 @@ class WatchEndToEndTest {
             E2e.waitUntil("the pass under way", WEEKLY_TIMEOUT_MS) { cursor().examined >= WEEKLY_INTERRUPT_AT }
             val started = checkNotNull(cursor().passStartedMs) { "no pass started" }
             E2e.shell("dumpsys battery unplug")
-            E2e.waitUntil("the work stopped by the unplug", STEP_TIMEOUT_MS) { weeklyState() != WorkInfo.State.RUNNING }
+            E2e.waitUntil("the work stopped by the unplug", STEP_TIMEOUT_MS, diagnose = ::weeklyJobDiagnostics) {
+                weeklyState() != WorkInfo.State.RUNNING
+            }
             val firstMs = SystemClock.elapsedRealtime() - firstStart
             val stopped = cursor()
             assertEquals("the pass is kept", started, stopped.passStartedMs)
@@ -409,6 +403,7 @@ class WatchEndToEndTest {
             )
         } finally {
             E2e.shell("dumpsys battery reset")
+            E2e.shell("input keyevent KEYCODE_WAKEUP")
             FileScanScheduler.disable(context)
             runBlocking {
                 val rows = graph.db.fileScans().under(dir.path)
@@ -576,13 +571,7 @@ class WatchEndToEndTest {
 
     private fun periodicEnqueued(): Boolean = periodicInfo() != null
 
-    private fun weeklyState(): WorkInfo.State? =
-        runBlocking {
-            WorkManager
-                .getInstance(context)
-                .getWorkInfosForUniqueWorkFlow(FileScanScheduler.WEEKLY_WORK)
-                .first()
-        }.firstOrNull()?.state
+    private fun weeklyState(): WorkInfo.State? = weeklyInfo()?.state
 
     private fun cursor(): FullScanCursor = runBlocking { graph.fullScanCursor.read() }
 
@@ -610,36 +599,74 @@ class WatchEndToEndTest {
         return checkNotNull(goneOn) { "the resumed pass was never seen going on past $stopped" }
     }
 
-    /** Charging and idle: the weekly work's constraints. */
+    /** Charging, the screen off, and the job scheduler's idle trigger (it makes the device idle only with it off). */
     private fun plugIn() {
         E2e.shell("dumpsys battery set ac 1")
         E2e.shell("dumpsys battery set status 2")
+        E2e.shell("input keyevent KEYCODE_SLEEP")
+        SystemClock.sleep(SETTLE_MS)
         E2e.shell("cmd activity idle-maintenance")
     }
 
-    /** Waits for `files-weekly` RUNNING; if the job scheduler has not run it in a minute, runs its jobs with `-f`. */
+    /**
+     * Waits for `files-weekly` RUNNING. If the job scheduler has not started it in a minute, the job WorkManager
+     * scheduled for it ([weeklyJobId]) is run with `-f` in WorkManager's namespace (CI cycle 6: on API 34 and later
+     * WorkManager 2.12 schedules in `androidx.work.systemjobscheduler`, so a `run -f` without `-n` and an id parsed
+     * from `dumpsys` without the namespace found nothing to run).
+     */
     private fun awaitWeeklyRunning() {
         val deadline = SystemClock.elapsedRealtime() + STEP_TIMEOUT_MS
         while (weeklyState() != WorkInfo.State.RUNNING && SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(POLL_MS)
         }
-        if (weeklyState() != WorkInfo.State.RUNNING) {
-            val jobs = jobIds()
-            E2e.log("$TEST weekly not started by its constraints in ${STEP_TIMEOUT_MS} ms: forcing jobs $jobs")
-            jobs.forEach { E2e.shell("cmd jobscheduler run -f ${context.packageName} $it") }
-            E2e.waitUntil("files-weekly running", STEP_TIMEOUT_MS) { weeklyState() == WorkInfo.State.RUNNING }
+        if (weeklyState() == WorkInfo.State.RUNNING) {
+            E2e.log("$TEST weekly started by its constraints (charging and idle)")
+            return
+        }
+        val id = weeklyJobId()
+        E2e.log("$TEST weekly not started by its constraints in $STEP_TIMEOUT_MS ms: ${weeklyJobDiagnostics()}")
+        assertNotNull("no job of WorkManager's namespace for files-weekly: ${weeklyJobDiagnostics()}", id)
+        val ran = E2e.shellWithErrors("cmd jobscheduler run -f -n $WM_NAMESPACE ${context.packageName} $id")
+        E2e.log("$TEST weekly forced: job $id in $WM_NAMESPACE: ${ran.trim()}")
+        E2e.waitUntil("files-weekly running", STEP_TIMEOUT_MS, diagnose = ::weeklyJobDiagnostics) {
+            weeklyState() == WorkInfo.State.RUNNING
         }
     }
 
-    /** The app's jobs that wait for an idle device (WorkManager's `files-weekly`), from `dumpsys jobscheduler`. */
-    private fun jobIds(): List<String> {
-        val dump = E2e.shell("dumpsys jobscheduler")
-        val job = Regex("""JOB #u\d+a?\d*/(\d+): \S+ ${Regex.escape(context.packageName)}/""")
-        return dump
-            .split(Regex("\n(?=\\s*JOB #)"))
-            .filter { "IDLE" in it && context.packageName in it }
-            .mapNotNull { job.find(it)?.groupValues?.get(1) }
-            .distinct()
+    /** The id of the job WorkManager scheduled for `files-weekly` (its extra names the work), from [JobScheduler]. */
+    private fun weeklyJobId(): Int? {
+        val workId = weeklyInfo()?.id?.toString() ?: return null
+        val jobs = checkNotNull(context.getSystemService(JobScheduler::class.java)).forNamespace(WM_NAMESPACE)
+        return jobs.allPendingJobs.firstOrNull { it.extras.getString(WM_EXTRA_WORK_SPEC_ID) == workId }?.id
+    }
+
+    private fun weeklyInfo(): WorkInfo? =
+        runBlocking {
+            WorkManager
+                .getInstance(context)
+                .getWorkInfosForUniqueWorkFlow(FileScanScheduler.WEEKLY_WORK)
+                .first()
+        }.firstOrNull()
+
+    /** The work's state, its job's id, the screen and the job scheduler's lines for that job. */
+    private fun weeklyJobDiagnostics(): String {
+        val id = weeklyJobId()
+        val power =
+            E2e
+                .shell("dumpsys power")
+                .lineSequence()
+                .filter { "mWakefulness=" in it || "mIsPowered=" in it }
+                .joinToString(" ") { it.trim() }
+        // The app's sections whose header names the id (the header's form varies), else the app's first few.
+        val sections =
+            E2e
+                .shell("dumpsys jobscheduler")
+                .split(Regex("\\n(?=\\s*JOB #)"))
+                .filter { it.trimStart().startsWith("JOB #") && context.packageName in it.lineSequence().first() }
+        val mine = sections.filter { id != null && Regex("\\b$id\\b").containsMatchIn(it.lineSequence().first()) }
+        val shown = mine.ifEmpty { sections.take(JOB_SECTIONS) }
+        val job = shown.joinToString("\n") { it.lineSequence().take(JOB_LINES).joinToString("\n") }
+        return "work=${weeklyInfo()?.state} job=$id power=[$power]\n${job.ifEmpty { "(no dumpsys section)" }}"
     }
 
     /** The average time of a full-scan cursor write (the pass writes one per file), on a store of its own. */
@@ -779,6 +806,10 @@ class WatchEndToEndTest {
         const val WEEKLY_INTERRUPT_AT = 50
         const val WEEKLY_TIMEOUT_MS = 600_000L
         const val STEP_TIMEOUT_MS = 60_000L
+        const val WM_NAMESPACE = "androidx.work.systemjobscheduler"
+        const val WM_EXTRA_WORK_SPEC_ID = "EXTRA_WORK_SPEC_ID"
+        const val JOB_LINES = 40
+        const val JOB_SECTIONS = 3
         const val TRIGGER_WINDOW_MS = 30_000L
         const val SETTLE_MS = 3_000L
         const val POLL_MS = 250L

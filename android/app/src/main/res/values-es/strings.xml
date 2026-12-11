@@ -362,7 +362,7 @@
     <!-- Vigilancia y tarjeta del inicio. Nunca se dice «tiempo real» si no lo hay, y una vigilancia detenida dice qué sigue funcionando. -->
     <string name="watch_channel_name">Vigilancia de archivos</string>
     <string name="watch_notification_title">Vigilancia de archivos</string>
-    <string name="watch_notification_text">Revisando los archivos nuevos de Descargas y de las carpetas de mensajería</string>
+    <string name="watch_notification_text">Revisando los archivos nuevos de Descargas</string>
     <string name="watch_filter_notification_suffix">También revisa los archivos nuevos</string>
     <string name="files_watch_realtime">Vigilancia en tiempo real</string>
     <string name="files_watch_periodic">Revisión cada 15 minutos</string>

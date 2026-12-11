@@ -361,7 +361,7 @@
     <!-- Vigilancia y tarjeta del inicio. Nunca se dice «tiempo real» si no lo hay, y una vigilancia detenida dice qué sigue funcionando. -->
     <string name="watch_channel_name">File watch</string>
     <string name="watch_notification_title">File watch</string>
-    <string name="watch_notification_text">Examining new files in Downloads and in messaging folders</string>
+    <string name="watch_notification_text">Examining new files in Downloads</string>
     <string name="watch_filter_notification_suffix">It also examines new files</string>
     <string name="files_watch_realtime">Real-time watching</string>
     <string name="files_watch_periodic">Check every 15 minutes</string>

@@ -558,7 +558,8 @@ jobs:
             page-size: "16384"
           # Director decisions 6 §14 (I4): Android 15 and 16 measured for «Tiempo real» (the two trigger tests of
           # WatchEndToEndTest only, with the fault check). New check names, not required by main's ruleset; what they
-          # log decides RealtimeSupport.MEASURED_SDKS (both triggers seen ⇒ listed).
+          # log decides RealtimeSupport.MEASURED_SDKS (§15: FileObserver seen ⇒ listed; both are listed now, and the
+          # FileObserver test is a hard assertion here too).
           - api-level: "35"
             target: google_apis
             page-size: "4096"
@@ -901,18 +902,19 @@ jobs:
               id = match($0, /ServiceRecord\{[0-9a-f]+/) ? substr($0, RSTART + 14, RLENGTH - 14) : "?" }
               inside && /[Aa]llow|[Rr]eason/ { gsub(/^[ \t]+|\r/, ""); print "record " id ": " $0 }' <<<"$dump"
           }
-          # Director decisions 6 §14 (I4): the measurement-only jobs (SDK 35, 36) run the two trigger tests of
-          # WatchEndToEndTest, with the fault check of their window and of the lines after it, and end.
+          # Director decisions 6 §14 (I4), §15: the jobs for SDK 35 and 36 run the two trigger tests of
+          # WatchEndToEndTest, with the fault check of their window and of the lines after it, and end. Both SDKs are
+          # listed since §15, so the FileObserver test is a hard assertion there too; MediaStore is measured only.
           if [ "${MEASURE_ONLY:-false}" = "true" ]; then
             watch_test="$pkg.files.WatchEndToEndTest"
             clear_log
             prepare_step "$step_before"
             out="$(timeout 600 adb shell am instrument -w -e class \
-              "$watch_test#shell_write_seen_by_file_observer_within_30s,$watch_test#shell_write_seen_by_media_store_within_30s" \
+              "$watch_test#shell_write_seen_by_file_observer_within_30s,$watch_test#shell_write_media_store_measured" \
               "$runner" 2>&1 || true)"
             check_step "file watch triggers, measurement (Plan 5b Task 28)" "$step_before" "$out"
             logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
-            for t in shell_write_seen_by_file_observer_within_30s shell_write_seen_by_media_store_within_30s; do
+            for t in shell_write_seen_by_file_observer_within_30s shell_write_media_store_measured; do
               if ! grep -q "WatchEndToEndTest passed $t:" <<<"$logged"; then
                 echo "::error::WatchEndToEndTest.$t did not log that it passed (skipped or not run)"
                 exit 1
@@ -1272,7 +1274,7 @@ jobs:
           # it, the notifications of each owner, the periodic check without real time and CRY-017's decoy.
           e2e_run "file watch end to end (Plan 5b Task 28)" "$watch_test"
           require_passed WatchEndToEndTest shell_write_seen_by_file_observer_within_30s \
-            shell_write_seen_by_media_store_within_30s unsupported_versions_match_measurements \
+            shell_write_media_store_measured unsupported_versions_match_measurements \
             filter_on_one_ongoing_notification filter_off_watch_service_notification \
             realtime_off_no_ongoing_and_periodic_finds_new_file system_intents_never_reach_the_decoy \
             stat_reads_back_a_known_mtime_on_shared_storage

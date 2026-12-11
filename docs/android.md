@@ -625,7 +625,7 @@ revise y se añada aquí con su motivo.
 | `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización de listas y el del análisis de apps. |
 | `QUERY_ALL_PACKAGES` | app | Antivirus de apps (Plan 5a): en Android 11+ es la única forma de ver todas las apps instaladas para analizarlas (y los gestores de root de `RootSignals`). La APK se publica solo en GitHub, no en Google Play, cuya política restringe este permiso. La lista de apps, sus hashes y los resultados **no salen del móvil** (spec Plan 5a §3); la política de privacidad lo dirá (Plan 6). |
 | `REQUEST_DELETE_PACKAGES` | app | «Desinstalar» en un aviso de malware conocido (Plan 5a, tarea 12): con targetSdk ≥ 28, `ACTION_DELETE` no abre nada sin él. Solo permite abrir el diálogo de desinstalación del sistema; nada se desinstala sin que el usuario lo confirme ahí. |
-| `MANAGE_EXTERNAL_STORAGE` | app | «Acceso a todos los archivos» del antimalware de archivos (Plan 5b, spec §5.9; tarea 21): vigilar Descargas y las carpetas de mensajería, el análisis completo y mover a la cuarentena (y devolver lo que se restaura). El módulo llega apagado; el permiso se pide solo después de que el usuario lo encienda, con `files_access_explainer` delante (dictamen 2026-12-11, C3), en la pantalla del sistema `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` resuelta a una app del sistema (CRY-017). Sin él solo quedan «Analizar archivo» y «Compartir con EgtKorin». Se lee al abrir la app, al arrancar cada servicio y en cada pasada (`StorageAccessMonitor`); retirado, se para la vigilancia sin notificación. Android 14+ (2026-12-11): **no** se piden `READ_`/`WRITE_EXTERNAL_STORAGE` (ni con `maxSdkVersion="29"`) ni se declara `requestLegacyExternalStorage`; lo fijan `ManifestTest` y `test_check_apk_manifest.py`. `tools:ignore="ScopedStorage"`: la APK no va a Google Play. Ningún archivo, nombre ni resultado sale del móvil. |
+| `MANAGE_EXTERNAL_STORAGE` | app | «Acceso a todos los archivos» del antimalware de archivos (Plan 5b, spec §5.9; tarea 21): vigilar Descargas (y las carpetas de mensajería cuya ruta fije una fuente primaria: hoy ninguna), el análisis completo y mover a la cuarentena (y devolver lo que se restaura). El módulo llega apagado; el permiso se pide solo después de que el usuario lo encienda, con `files_access_explainer` delante (dictamen 2026-12-11, C3), en la pantalla del sistema `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` resuelta a una app del sistema (CRY-017). Sin él solo quedan «Analizar archivo» y «Compartir con EgtKorin». Se lee al abrir la app, al arrancar cada servicio y en cada pasada (`StorageAccessMonitor`); retirado, se para la vigilancia sin notificación. Android 14+ (2026-12-11): **no** se piden `READ_`/`WRITE_EXTERNAL_STORAGE` (ni con `maxSdkVersion="29"`) ni se declara `requestLegacyExternalStorage`; lo fijan `ManifestTest` y `test_check_apk_manifest.py`. `tools:ignore="ScopedStorage"`: la APK no va a Google Play. Ningún archivo, nombre ni resultado sale del móvil. |
 | `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
 
 El mismo script exige `android:allowBackup="false"` y que ningún componente (actividad, servicio, receptor,
@@ -1057,13 +1057,14 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   (decisiones del director 6 §14). Las dos se leen al crear el coordinador, así que la CI las arma con `run-as` antes de
   las ejecuciones (`force-realtime` desde el principio, en todas las imágenes); `force-no-realtime` gana. La ejecución
   sin fase comprueba:
-  - `shell_write_seen_by_file_observer_within_30s` y `shell_write_seen_by_media_store_within_30s`: cada una registra
-    `trigger=<nombre> sdk=<n> seen=<bool> ms=<n>` (la fila llega a Room en 30 s o no); en un SDK de
-    `RealtimeSupport.MEASURED_SDKS` fallan si no la vio; en otro, solo registran la medida y comprueban que no está en
-    la lista (§14, I5);
-  - `unsupported_versions_match_measurements`: falla en los dos sentidos, con el SDK que añadir o quitar: listado y
-    algún disparador no vio la escritura, o los dos la vieron y no está listado; uno de dos: no se lista y va al
-    director;
+  - `shell_write_seen_by_file_observer_within_30s` y `shell_write_media_store_measured`: cada una registra
+    `trigger=<nombre> sdk=<n> seen=<bool> ms=<n>` (la fila llega a Room en 30 s o no). La de `FileObserver` es una
+    aserción dura en cada SDK de `RealtimeSupport.MEASURED_SDKS`, en cada push: un fallo es rojo y va al director,
+    sin repetir (decisiones del director 6 §15). La de MediaStore es solo una medida: una escritura del shell no pasa
+    por MediaStore, así que mide al indexador y no a nuestro observador; no comprueba nada ni dice nada de «Tiempo
+    real» (§15);
+  - `unsupported_versions_match_measurements`: falla en los dos sentidos con `FileObserver`: listado y no vio la
+    escritura, o la vio y el SDK no está listado (§15; la regla de «los dos disparadores» de §14 queda retirada);
   - `stat_reads_back_a_known_mtime_on_shared_storage` (tareas 17 y 18): un archivo de `Download` con una hora de
     modificación conocida (con milisegundos, `setLastModified`) la devuelve por el mismo `stat` de la vigilancia
     (`FileStamps.read`, `st_mtim`), y su tamaño;
@@ -1082,8 +1083,13 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   EICAR en `Download`; la CI deniega el acceso, como una instalación nueva; `db5a-b`: migrada y conservada, escudo como
   en el 5a, EICAR en su sitio, nada analizado ni movido, ninguna pantalla de permiso abierta),
   `weekly_pass_runs_interrupted_and_resumes` (`weekly`: 600 archivos; `files-weekly` corre al cargar y estar inactivo,
-  con `dumpsys battery set ac 1` y `cmd activity idle-maintenance` —y `cmd jobscheduler run -f` si el planificador
-  espera—, se para al desenchufar y sigue desde el cursor en la misma pasada hasta el final; registra
+  con `dumpsys battery set ac 1`, la pantalla apagada (`KEYCODE_SLEEP`: el disparador de inactividad del planificador
+  solo vale con ella apagada) y `cmd activity idle-maintenance` —y, si el planificador espera un minuto, el trabajo
+  que la app programó, con `cmd jobscheduler run -f -n androidx.work.systemjobscheduler <paquete> <id>`: desde API 34
+  WorkManager 2.12 programa en ese espacio de nombres, y el id sale de `JobScheduler.forNamespace(…).allPendingJobs`
+  por el `EXTRA_WORK_SPEC_ID` de `files-weekly` (ciclo 6 de la CI: el id leído de `dumpsys` sin espacio de nombres no
+  encontraba nada y nada se forzaba); el diagnóstico imprime el estado del trabajo, su id, `mWakefulness` y las
+  líneas del planificador para ese trabajo—, se para al desenchufar y sigue desde el cursor en la misma pasada hasta el final; registra
   `files_per_second=<n> sdk=<n>` [S7], `cursor_write_ms=` (media de 200 escrituras del cursor en un almacén propio) y
   `unlisted=`/`truncated=`; falla si una carpeta del almacenamiento compartido no se pudo listar, que dejaría todas las
   pasadas incompletas, tarea 20) y `boot_starts_watch_service_on_this_sdk` (`boot-prepare` deja el módulo encendido
@@ -1132,21 +1138,33 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     primer plano y «refused» a la vez; ningún código leído del volcado; un código de exención que no es de la app
     (`INSTR`, `SHELL`, listas de permitidos, `TEMP`) o una lista temporal; o la comprobación de fallos de su ventana
     no es verde. Un código distinto de `PROC_STATE_TOP` y `DENIED` sale como aviso, al director, hasta revisarlo.
-- **Medidas por API (de la CI; pendientes hasta la primera ejecución con estas pruebas).** Se anotan aquí tras cada
-  ejecución. `RealtimeSupport.MEASURED_SDKS` es una lista de permitidos (§14, I4): un SDK entra solo si **los dos**
-  disparadores vieron la escritura en su imagen de la CI; cualquier otro, también los futuros, tiene «Revisión cada 15
-  minutos». Hoy está vacía. Además de los tres emuladores obligatorios, dos jobs de solo medida, `emulator (35,
-  google_apis)` y `emulator (36, google_apis)`, corren las dos pruebas de disparadores con la comprobación de fallos
-  (nombres de check nuevos, fuera del conjunto obligatorio de `main`). **Ninguna versión se da por «Tiempo real» sin
-  esta medida.**
+- **Medidas por API (de la CI).** Se anotan aquí tras cada ejecución. `RealtimeSupport.MEASURED_SDKS` es una lista
+  de permitidos (§14, I4; §15): **34, 35, 36 y 37**, porque `FileObserver` vio la escritura de otra app en `Download`
+  en cada ejecución medida de cada imagen (de 6,0 a 6,5 s). Cualquier otro SDK, también los futuros, tiene «Revisión
+  cada 15 minutos». «Tiempo real» se promete solo para las carpetas que vigila el `FileObserver`: `Download` y dos
+  niveles debajo (`WatchedFolders`; ninguna carpeta de mensajería tiene hoy fuente primaria, así que ninguna se vigila
+  y la notificación de la vigilancia dice solo «Descargas»). MediaStore es la vía de respaldo y aquí solo se mide.
+  Además de los tres emuladores obligatorios, dos jobs, `emulator (35, google_apis)` y `emulator (36, google_apis)`,
+  corren las dos pruebas de disparadores con la comprobación de fallos (nombres de check nuevos, fuera del conjunto
+  obligatorio de `main`); desde §15 la de `FileObserver` también es aserción dura en ellos. **Ninguna versión se da
+  por «Tiempo real» sin esta medida.** Ejecuciones (seen, ms):
 
-  | API | `FileObserver` (`seen`, ms) | MediaStore (`seen`, ms) | `FileWatchService` tras reiniciar | tras matar el proceso | reemplazo en segundo plano | archivos/s semanal | escritura del cursor (ms) | `unlisted` |
-  |---|---|---|---|---|---|---|---|---|
-  | 34 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
-  | 35 (solo medida) | pendiente | pendiente | — | — | — | — | — | — |
-  | 36 (solo medida) | pendiente | pendiente | — | — | — | — | — | — |
-  | 37.0 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
-  | 37.2 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
+  | API | `FileObserver` ciclo 3 | ciclo 5 | ciclo 6 | MediaStore ciclo 3 | ciclo 5 | ciclo 6 |
+  |---|---|---|---|---|---|---|
+  | 34 | — | — | sí, 6072 | — | — | no |
+  | 35 (solo medida) | sí, 6453 | sí, 6363 | sí, 6524 | sí, 1296 | no | no |
+  | 36 (solo medida) | sí, 6188 | sí, 6484 | sí, 6220 | sí, 4345 | sí, 4092 | no |
+  | 37.0 | — | — | sí, 6041 | — | — | no |
+  | 37.2 | — | — | sí, 6061 | — | — | no |
+
+  «—»: la ejecución no llegó a ese paso (la tarea 27 estaba en rojo antes); el controlador midió las tres ejecuciones
+  con `FileObserver` visto en todas las imágenes (decisiones del director 6 §15). El resto de medidas:
+
+  | API | `FileWatchService` tras reiniciar | tras matar el proceso | reemplazo en segundo plano | archivos/s semanal | escritura del cursor (ms) | `unlisted` |
+  |---|---|---|---|---|---|---|
+  | 34 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
+  | 37.0 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
+  | 37.2 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
 - **Puntos de fallo de la app (`TestHooks`)**: `TestHooks.point(name)` existe en los tres tipos de compilación
   (`src/debug`, `src/release`, `src/prueba`). En release y prueba está vacío; en debug, si existe
   `filesDir/test-hooks/<name>`, lo borra (se dispara una vez) y hace `Process.killProcess(myPid())`. Es inerte hasta que
@@ -2124,7 +2142,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Vigilancia de archivos (tarea 19, spec §5.4, §5.7):** `WatchCoordinator` (`graph.fileWatch`, en su propio
   despachador serie) decide quién vigila con `WatchPlan.owner`: módulo apagado o sin acceso ⇒ nadie; interruptor de
   tiempo real apagado o versión que no está en la lista de permitidos medida por la CI
-  (`RealtimeSupport.MEASURED_SDKS`, vacía hasta que la CI la mida; tarea 28, decisiones del director 6 §14) ⇒ solo la
+  (`RealtimeSupport.MEASURED_SDKS`: 34, 35, 36 y 37, por `FileObserver`; tarea 28, decisiones del director 6 §14 y
+  §15) ⇒ solo la
   revisión de 15 min; filtro en marcha y no atascado ⇒ el servicio del filtro; si no, el servicio propio
   `FileWatchService`. Cada cambio de dueño es un `FileWatchHost` nuevo (vigilante, `DownloadsObserver`, antirrebote y
   revisión de recuperación, tras leer otra vez el acceso), así que cada traspaso hace una revisión de recuperación; el
