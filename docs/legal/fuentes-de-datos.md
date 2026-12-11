@@ -1,6 +1,8 @@
 # Dictamen sobre las fuentes de datos de EgtKorin
 
 - **Proyecto:** EgtKorin (Apache-2.0). Titular y desarrollador: el seudónimo **Egt17baa**.
+  *[Nota 2026-12-11, decisión del titular: código GPL-3.0-only desde el 2026-12-11; datos propios Apache-2.0
+  (`LICENSES/Apache-2.0.txt`). Dictamen: `dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`.]*
 - **Emisor:** abogado digital del proyecto (borrador profesional; no sustituye la firma de un
   abogado colegiado en la jurisdicción correspondiente).
 - **Fecha de referencia del análisis y de todas las consultas:** 4 de diciembre de 2026.
@@ -26,6 +28,11 @@
    vigente: §5 del diseño v1; condiciones y lista de control: dictamen
    `dictamenes/2026-12-10-ampliacion-licencias-de-datos.md`. Lo anterior de este punto se
    conserva como historia; donde contradiga la ampliación, manda la ampliación.
+   **Adenda del 2026-12-11 (decisión 6 del titular):** con el código ya GPL-3.0-only, se admiten
+   también CC-BY-SA-4.0, GPL-3.0-only, GPL-3.0-or-later, LGPL-3.0 y MPL-2.0, con las condiciones del
+   dictamen `dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`, §6 (y el §5 del diseño). Condición
+   previa: `publish_lists.py` adjunta la fuente de cada lista compilada; hasta entonces ninguna de esas
+   fuentes entra en `data/sources.json`, y cada una necesita además la aprobación del titular.
    Una fuente que **incorpora** una excluida
    queda también excluida: su licencia no puede conceder sobre los datos ajenos más derechos de
    los que tiene (*nemo dat quod non habet*).

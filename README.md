@@ -1,5 +1,5 @@
 # EgtKorin
-Anti
+App antimalware para Android.
 
 La app Android (Kotlin/Compose sobre el motor Rust) está en [android/](android/); cómo compilarla: [docs/android.md](docs/android.md#compilar).
 
@@ -43,3 +43,34 @@ tienda instaló cada app. Esa comprobación tiene límites:
 - **El origen, por sí solo, no cambia el nivel de riesgo.** Solo cuenta junto con otras
   señales, como la accesibilidad activa. La coincidencia con malware conocido **no depende** del
   origen.
+
+## Proyecto sin ánimo de lucro / Non-profit project
+
+EgtKorin es, en principio, un proyecto gratuito y sin ánimo de lucro: sin publicidad y sin donaciones.
+
+*EgtKorin is, in principle, a free, non-profit project: no advertising and no donations.*
+
+## Licencia
+
+EgtKorin es software libre: puedes redistribuirlo y modificarlo según la Licencia Pública General de
+GNU **versión 3 únicamente** (`GPL-3.0-only`), publicada por la Free Software Foundation. Se distribuye
+**sin ninguna garantía** (secciones 15 a 17 de [`LICENSE`](LICENSE)). Los términos adicionales del
+artículo 7 de la GPLv3 y los avisos de terceros están en [`NOTICE`](NOTICE).
+
+- El código fuente de cada APK publicada es el de su etiqueta `vX.Y.Z` y el archivo de fuentes adjunto a
+  esa *release*.
+- Las versiones anteriores al 11 de diciembre de 2026 (hasta el *commit*
+  `bcb89e110c0800fb78c78894eea5e7210205d1a2ff1d67da559957f1c60990e4`, etiqueta `apache-2.0-final`) se
+  publicaron con licencia Apache-2.0 y siguen disponibles con ella.
+- Los ficheros de datos propios (`data/lists/`, `data/never-block.txt`, `data/hashes-allow.txt`,
+  `data/trackers.json`) siguen con licencia Apache-2.0 ([`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt)).
+  Las listas de terceros conservan su licencia: ver `NOTICE` y
+  [fuentes-de-datos.md](docs/legal/fuentes-de-datos.md).
+- Los textos completos de las licencias del código de terceros que lleva la app están en
+  [`LICENSES/`](LICENSES/) y en la app (Ajustes ⇒ «Licencias»).
+- La GPL no da derechos sobre el nombre «EgtKorin». Una versión modificada debe indicar que lo es.
+
+El código de EgtKorin se escribe con ayuda de IA (Claude, de Anthropic), bajo la dirección y la revisión del
+titular, Egt17baa.
+
+Por ahora no se aceptan contribuciones externas (*pull requests* de terceros).
