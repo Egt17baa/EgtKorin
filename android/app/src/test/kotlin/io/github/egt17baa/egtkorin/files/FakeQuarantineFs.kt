@@ -300,6 +300,19 @@ class FakeFileScanDao(
         return rows.value.values.filter { it.path.startsWith(prefix) }
     }
 
+    override suspend fun notComparedWith(at: Long): List<FileScanResultEntity> =
+        rows.value.values.filter { it.sha256 != null && it.hashesListAtUnix != at }
+
+    override suspend fun setHashesListAt(
+        path: String,
+        sha256: String,
+        at: Long,
+    ) {
+        val row = rows.value[path]
+        if (row != null && row.sha256 == sha256) rows.value = rows.value + (path to row.copy(hashesListAtUnix = at))
+        cutter.step("result list stamp")
+    }
+
     override suspend fun upsert(r: FileScanResultEntity) {
         rows.value = rows.value + (r.path to r)
         cutter.step("result upsert")

@@ -35,6 +35,27 @@ interface FileScanDao {
     )
     suspend fun under(dir: String): List<FileScanResultEntity>
 
+    /**
+     * The rows with a hash that were not compared with the `hashes` list of [at] (`generated_at`): compared with
+     * another list, or with none. A new list is matched with them (Task 16 review C1).
+     */
+    @Query(
+        "SELECT * FROM file_scan_results WHERE sha256 IS NOT NULL " +
+            "AND (hashesListAtUnix IS NULL OR hashesListAtUnix != :at)",
+    )
+    suspend fun notComparedWith(at: Long): List<FileScanResultEntity>
+
+    /**
+     * Records that [path]'s stored hash [sha256] was compared with the list of [at] and is not in it; only while the
+     * row still has that hash. No other column (the mark included) and no other row changes.
+     */
+    @Query("UPDATE file_scan_results SET hashesListAtUnix = :at WHERE path = :path AND sha256 = :sha256")
+    suspend fun setHashesListAt(
+        path: String,
+        sha256: String,
+        at: Long,
+    )
+
     /** Inserts or replaces the row of [r]'s path. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(r: FileScanResultEntity)

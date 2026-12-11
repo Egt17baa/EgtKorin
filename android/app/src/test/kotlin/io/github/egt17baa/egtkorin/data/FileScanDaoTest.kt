@@ -112,6 +112,25 @@ class FileScanDaoTest {
         }
 
     @Test
+    fun `not_compared_with_and_list_stamp - stale rows listed, the stamp needs the same hash and keeps the mark`() =
+        runBlocking {
+            val dao = db.fileScans()
+            dao.upsert(fileRow("/a"))
+            dao.upsert(fileRow("/b").copy(hashesListAtUnix = null, alertedKind = "RISK"))
+            dao.upsert(fileRow("/c").copy(hashesListAtUnix = 200))
+            dao.upsert(fileRow("/d").copy(sha256 = null, hashesListAtUnix = null))
+
+            assertEquals(listOf("/a", "/b"), dao.notComparedWith(200).map { it.path }.sorted())
+
+            dao.setHashesListAt("/b", "cd".repeat(32), 200) // Another hash: not stamped.
+            assertEquals(null, dao.get("/b")?.hashesListAtUnix)
+            dao.setHashesListAt("/b", "ab".repeat(32), 200)
+            assertEquals(200L, dao.get("/b")?.hashesListAtUnix)
+            assertEquals("RISK", dao.get("/b")?.alertedKind)
+            assertEquals(listOf("/a"), dao.notComparedWith(200).map { it.path })
+        }
+
+    @Test
     fun `delete_removes_only_named - the other paths stay`() =
         runBlocking {
             val dao = db.fileScans()
