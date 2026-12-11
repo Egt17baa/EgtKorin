@@ -195,7 +195,154 @@ class ForegroundRulesTest {
         assertEquals(emptyList<String>(), v)
     }
 
+    // ---- the window's start and R6 (director decisions 6 §5) ----
+
+    /**
+     * The first look (stamped at 20, before its query) returns a notification posted at 87; the service is NOTFG until
+     * then. The window opens at the post: the NOTFG samples before it do not count.
+     */
+    @Test
+    fun not_foreground_before_the_post_is_green() {
+        val v =
+            violations(
+                service = { at -> if (at < 87) "NOTFG" else FG },
+                notification = { flagged(87) },
+            )
+        assertEquals(emptyList<String>(), v)
+    }
+
+    /** The same NOTFG samples, after a notification posted at 20: R1. */
+    @Test
+    fun not_foreground_after_the_post_is_red() {
+        val v =
+            violations(
+                service = { at -> if (at < 87) "NOTFG" else FG },
+                notification = { flagged(20) },
+            )
+        assertRules(v, "R1")
+    }
+
+    /** R6: the first notification 2.5 s after the first RUNNING look (at 20). */
+    @Test
+    fun first_notification_late_is_red() {
+        val v =
+            violations(
+                service = { at -> if (at < 2_520) "ABSENT" else FG },
+                notification = { at -> flagged(2_520).takeIf { at >= 2_520 } },
+            )
+        assertRules(v, "R6")
+    }
+
+    @Test
+    fun no_notification_at_all_is_red() {
+        val v = violations(service = { FG }, notification = { null })
+        assertRules(v, "R1", "R2")
+    }
+
+    /**
+     * Push run 48719401178, API 26, `full_scan_runs_as_foreground_work_to_the_end` (offsets from the enqueue, job log
+     * L1513-1529): first look +10 returns PLAIN posted +87, ABSENT samples +6, +31, +62, FG3 from +89 to +7188, last
+     * RUNNING look +7170, ABSENT from +7223, SUCCEEDED +7242, end seen +7248. Red by R1 before §5, green now.
+     */
+    @Test
+    fun measured_api_26_full_scan_is_green() {
+        val v =
+            measured(
+                firstLookMs = 10,
+                posts =
+                    listOf(
+                        10L to plain(87),
+                        166L to flagged(115),
+                        1_150L to flagged(1_129),
+                        2_153L to flagged(2_141),
+                        3_142L to flagged(3_141),
+                        4_145L to flagged(4_149),
+                        5_162L to flagged(5_155),
+                        6_152L to flagged(6_163),
+                        7_170L to flagged(7_174),
+                    ),
+                lastRunningMs = 7_170,
+                succeededMs = 7_242,
+                endSeenMs = 7_248,
+                notForeground = listOf(6L to "ABSENT", 31L to "ABSENT", 62L to "ABSENT"),
+                foreground = 89L..7_172L,
+                absentFromMs = 7_223,
+            )
+        assertEquals(emptyList<String>(), v)
+    }
+
+    /**
+     * Push run 48719401178, API 26, `full_scan_with_the_filter_active_…` (job log L1586-1603): first look +4 returns
+     * FG posted +67, ABSENT +1 and +20, NOTFG +48, FG3 from +72 to +7296, last RUNNING look +7216, ABSENT from +7307,
+     * SUCCEEDED +7275, end seen +7324. Red by R1 before §5, green now.
+     */
+    @Test
+    fun measured_api_26_filter_active_is_green() {
+        val v =
+            measured(
+                firstLookMs = 4,
+                posts =
+                    listOf(
+                        4L to flagged(67),
+                        196L to flagged(151),
+                        1_194L to flagged(1_164),
+                        2_177L to flagged(2_167),
+                        3_212L to flagged(3_174),
+                        4_197L to flagged(4_180),
+                        5_188L to flagged(5_192),
+                        6_192L to flagged(6_210),
+                        7_216L to flagged(7_211),
+                    ),
+                lastRunningMs = 7_216,
+                succeededMs = 7_275,
+                endSeenMs = 7_324,
+                notForeground = listOf(1L to "ABSENT", 20L to "ABSENT", 48L to "NOTFG"),
+                foreground = 72L..7_286L,
+                absentFromMs = 7_307,
+            )
+        assertEquals(emptyList<String>(), v)
+    }
+
     // ---- the made-up timelines ----
+
+    /**
+     * A measured timeline: looks every [LOOK_MS] from [firstLookMs] (plus each look of [posts]) RUNNING until
+     * [lastRunningMs], each seeing the notification of the latest [posts] entry at or before it; SUCCEEDED from
+     * [succeededMs] with no notification, until the tail after [endSeenMs]. Samples: [notForeground] (start, state),
+     * then FG3 every sampler cycle over [foreground], then ABSENT from [absentFromMs].
+     */
+    @Suppress("LongParameterList")
+    private fun measured(
+        firstLookMs: Long,
+        posts: List<Pair<Long, NotifSeen>>,
+        lastRunningMs: Long,
+        succeededMs: Long,
+        endSeenMs: Long,
+        notForeground: List<Pair<Long, String>>,
+        foreground: LongRange,
+        absentFromMs: Long,
+    ): List<String> {
+        val running =
+            (
+                generateSequence(firstLookMs) { it + LOOK_MS }.takeWhile { it < lastRunningMs }.toList() +
+                    posts.map { it.first } + lastRunningMs
+            ).distinct().sorted()
+        val polls =
+            running.map { at ->
+                TimelinePoll(at, listOf(WorkSeen("w1", "RUNNING")), posts.last { it.first <= at }.second)
+            } +
+                generateSequence(succeededMs) { it + LOOK_MS }.takeWhile { it < endSeenMs + RULED_TAIL_MS }.map {
+                    TimelinePoll(it, listOf(WorkSeen("w1", "SUCCEEDED")), null)
+                } + TimelinePoll(endSeenMs + RULED_TAIL_MS, listOf(WorkSeen("w1", "SUCCEEDED")), null)
+        val cycle = SAMPLE_MS + REST_MS
+        val samples =
+            notForeground.map { (at, category) -> ServiceSample(at, at + SAMPLE_MS, state(category), false) } +
+                foreground.step(cycle).map { ServiceSample(it, it + SAMPLE_MS, state(FG), false) } +
+                generateSequence(absentFromMs) { it + cycle }.takeWhile { it < endSeenMs + RULED_TAIL_MS }.map {
+                    ServiceSample(it, it + SAMPLE_MS, ServiceState.Absent, false)
+                }
+        return ForegroundRules.check(RecordedTimeline(polls, samples, mapOf("w1" to firstLookMs), endSeenMs))
+    }
 
     private fun assertGreen(
         fgFrom: Long,

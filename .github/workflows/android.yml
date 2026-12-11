@@ -664,10 +664,14 @@ jobs:
           }
           # Before a step: the buffers (buffers_ok), then the snapshot $1 (and $1.kernel in the stress).
           buffers_ok=1
+          buffers_steps=0
+          buffers_short=0
           prepare_step() {
             buffers_ok=1
             set_log_buffers || buffers_ok=0
+            buffers_steps=$((buffers_steps + 1))
             if [ "$buffers_ok" -eq 0 ]; then
+              buffers_short=$((buffers_short + 1))
               if [ "$stress" = "true" ]; then
                 echo "::error::log buffers below 16 MiB on API $sdk (sizes above): this stress run is red"
               else
@@ -869,6 +873,10 @@ jobs:
               "$killed runs killed by the system"
             total=$((1 + FOREGROUND_STRESS_RUNS + FOREGROUND_REPLACE_RUNS))
             echo "foreground stress on API $sdk: $red red, $killed killed, of $total runs (the first, unstressed, included)"
+            # Director decisions 6 §5: whether the two log sources worked on this image.
+            echo "foreground stress on API $sdk: su 0 dmesg $([ "$kernel_ok" -eq 1 ] && echo "worked (non-empty kernel log)" \
+              || echo "did NOT work (every death red)"); logcat -G 16M read back at 16 MiB in" \
+              "$((buffers_steps - buffers_short)) of $buffers_steps steps"
             if [ "$killed" -ne 0 ]; then
               echo "::warning::foreground stress: $killed runs killed by the system on API $sdk: to the director before" \
                 "the dispatch closes (director decisions 6 §4.1)"

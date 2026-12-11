@@ -213,9 +213,9 @@ class AppScanWorkerEndToEndTest {
         val mine = last.filter { it.state != WorkInfo.State.CANCELLED }
         assertEquals("one FULL work not replaced: ${describe(last)}", 1, mine.size)
         assertEquals("the last FULL work's end: ${describe(last)}", WorkInfo.State.SUCCEEDED, mine.single().state)
-        // Rules 1 and 5 (director decisions 6 §3.2) over every work; rules 2-4 are the class tests' (a replaced run
-        // may be cancelled before its flagged notification is seen).
-        val faults = timeline.violations().filter { it.startsWith("R1") || it.startsWith("R5") }
+        // Rules 1, 5 and 6 (director decisions 6 §3.2, §5) over every work; rules 2-4 are the class tests' (a replaced
+        // run may be cancelled before its flagged notification is seen).
+        val faults = timeline.violations().filter { it.take(2) in setOf("R1", "R5", "R6") }
         assertTrue(
             "foreground fault after $REPLACES replacements: $faults\n${timelineText(timeline, startAt)}",
             faults.isEmpty(),

@@ -284,12 +284,12 @@ internal object ForegroundShapes {
         val samples = timeline.samples
         val end = timeline.endMs
         val windows = timeline.windows()
-        val inWindow = { at: Long -> windows.any { at >= it.fromMs && at <= it.toMs } }
-        val firstFrom = windows.firstOrNull()?.fromMs ?: end
+        val inWindow = { at: Long -> windows.any { it.holds(at) } }
+        val firstFrom = windows.firstOrNull()?.looksFromMs ?: end
         val during = polls.filter { it.atMs < end && inWindow(it.atMs) }
         val gaps = polls.filter { it.atMs in firstFrom until end && !inWindow(it.atMs) }
         val after = polls.filter { it.atMs >= end }
-        val fitted = samples.filter { s -> windows.any { s.startMs >= it.fromMs && s.endMs <= it.toMs } }
+        val fitted = samples.filter { s -> windows.any { it.fits(s) } }
         return ForegroundShape(
             labels = labels(windows.isEmpty(), during, gaps, after, fitted),
             notifInWindows = runs(during.map { it.notifState.name }),

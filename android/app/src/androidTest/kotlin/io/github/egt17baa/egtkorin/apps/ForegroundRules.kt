@@ -16,8 +16,13 @@ internal data class RecordedTimeline(
     val endMs: Long get() = endSeenAtMs ?: (polls.lastOrNull()?.atMs ?: 0L)
 
     /**
-     * The window of each work: from the first look at which it is RUNNING with an id-3 notification posted since the
-     * work was enqueued, to the last look (stamped before its query) at which it is RUNNING. Sorted by start.
+     * The window of each work (director decisions 6 §5): it opens at the later of the stamp of the first look that saw
+     * the work RUNNING and the post time of its first id-3 notification (posted since the work was first seen), and
+     * closes at the last look (stamped before its query) at which it is RUNNING. A look is stamped before its query,
+     * and the first one can return a notification posted 60-90 ms after its stamp (API 26), so the stamp alone would
+     * open the window before the work entered the foreground; R6 bounds how late that notification may come. Sorted
+     * by start. All times are the device's wall clock (`System.currentTimeMillis()`, and
+     * `StatusBarNotification.postTime`, which system_server takes from the same clock).
      */
     fun windows(): List<WorkWindow> =
         polls
@@ -26,19 +31,34 @@ internal data class RecordedTimeline(
             .groupBy({ it.first }, { it.second })
             .mapNotNull { (id, running) ->
                 val since = firstSeen[id] ?: return@mapNotNull null
-                val from =
-                    running.firstOrNull { poll -> poll.notification.let { it != null && it.postTimeMs >= since } }
-                        ?: return@mapNotNull null
-                WorkWindow(id, from.atMs, running.last().atMs)
+                val own = running.filter { poll -> poll.notification.let { it != null && it.postTimeMs >= since } }
+                val firstLook = own.firstOrNull() ?: return@mapNotNull null
+                val firstPost = own.minOf { checkNotNull(it.notification).postTimeMs }
+                val firstRunning = running.first().atMs
+                WorkWindow(
+                    workId = id,
+                    fromMs = maxOf(firstRunning, firstPost),
+                    toMs = running.last().atMs,
+                    looksFromMs = firstLook.atMs,
+                    firstRunningMs = firstRunning,
+                    firstPostMs = firstPost,
+                )
             }.sortedBy { it.fromMs }
 }
 
+/**
+ * A work's window. [fromMs]..[toMs] bounds the service samples (R1). The looks that count for R2-R4 are those from
+ * the first look that saw the work's own notification ([looksFromMs]) to [toMs], as before decisions 6 §5.
+ */
 internal data class WorkWindow(
     val workId: String,
     val fromMs: Long,
     val toMs: Long,
+    val looksFromMs: Long = fromMs,
+    val firstRunningMs: Long = fromMs,
+    val firstPostMs: Long = fromMs,
 ) {
-    fun holds(atMs: Long): Boolean = atMs in fromMs..toMs
+    fun holds(atMs: Long): Boolean = atMs in looksFromMs..toMs
 
     fun fits(sample: ServiceSample): Boolean = sample.startMs >= fromMs && sample.endMs <= toMs
 }
@@ -55,10 +75,13 @@ internal data class WorkWindow(
  *    platform posts the plain update before the system's own foreground post, director decisions 6 §3.1).
  * 4. After the first flagged one, no plain id-3 notification until the work ends.
  * 5. No id-3 notification at the last look, which is at least [TAIL_MS] after the end.
+ * 6. (Decisions 6 §5) A work's first id-3 notification is posted at most [PROMPT_MS] after the first look that saw it
+ *    RUNNING: the window opens at that post, so a late foreground cannot hide before it.
  */
 internal object ForegroundRules {
     const val PLAIN_MAX_MS = 2_000L
     const val TAIL_MS = 5_000L
+    const val PROMPT_MS = 2_000L
     private const val LISTED = 5
 
     fun check(timeline: RecordedTimeline): List<String> {
@@ -71,6 +94,7 @@ internal object ForegroundRules {
             }
             windows.forEach { addAll(plainRules(timeline, it)) }
             addAll(tailRule(timeline))
+            windows.forEach { addAll(promptRule(it)) }
         }
     }
 
@@ -132,6 +156,16 @@ internal object ForegroundRules {
                     )
                 }
             }
+        }
+    }
+
+    private fun promptRule(window: WorkWindow): List<String> {
+        val lateMs = window.firstPostMs - window.firstRunningMs
+        return if (lateMs > PROMPT_MS) {
+            val late = "first id-3 notification posted ${lateMs}ms after RUNNING (> $PROMPT_MS ms)"
+            listOf("R6: work ${window.workId}: $late")
+        } else {
+            emptyList()
         }
     }
 
