@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
@@ -108,6 +109,11 @@ class FakeQuarantineFs(
     /** The failure of writing or committing a document, if any (after part of it was written). */
     var documentWriteFailure: FsFailure? = null
 
+    /** Set: writing a document blocks on it; [documentWriteEntered] is released once per write that blocks. */
+    @Volatile
+    var documentWriteHang: java.util.concurrent.CountDownLatch? = null
+    val documentWriteEntered = java.util.concurrent.Semaphore(0)
+
     /** What reading a document back gives, if not its file's real hash. */
     var documentReadBack: ((Uri) -> String?)? = null
 
@@ -179,7 +185,13 @@ class FakeQuarantineFs(
     override fun writeDocument(
         uri: Uri,
         from: File,
+        signal: CancellationSignal,
     ) {
+        documentWriteHang?.let { hang ->
+            // Another app's provider that never answers: the thread blocks for real.
+            documentWriteEntered.release()
+            hang.await()
+        }
         val doc = documentFiles.getValue(uri)
         val failure = documentWriteFailure
         if (failure != null) {
@@ -190,7 +202,10 @@ class FakeQuarantineFs(
         cutter.step("writeDocument")
     }
 
-    override fun hashDocument(uri: Uri): String? {
+    override fun hashDocument(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): String? {
         val h = documentReadBack?.invoke(uri) ?: AndroidQuarantineFs.sha256Of(documentFiles.getValue(uri))
         cutter.step("hashDocument")
         return h

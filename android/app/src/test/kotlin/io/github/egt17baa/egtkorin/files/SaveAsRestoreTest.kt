@@ -8,13 +8,17 @@ import android.content.Context
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.ui.SAVE_AS
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,6 +34,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * «Guardar como» of a picked file (Plan 5b Task 24; Task 15 M-a and M-c): the document the user creates gets the held
@@ -55,7 +61,13 @@ class SaveAsRestoreTest {
         opened.forEach { it.close() }
     }
 
-    private val quarantine by lazy {
+    private var current: Quarantine? = null
+
+    /** This process's quarantine (made once the temporary folder exists). */
+    private val quarantine: Quarantine get() = current ?: newQuarantine().also { current = it }
+
+    /** A process's quarantine; «Guardar como» documents get [SAVE_BUDGET_MS] to be written. */
+    private fun newQuarantine() =
         Quarantine(
             dir = File(tmp.root, "nobackup/quarantine"),
             dao = dao,
@@ -66,9 +78,16 @@ class SaveAsRestoreTest {
             hashesListAt = { 1L },
             sharedRoots = { listOf(tmp.root) },
             clock = { 1_000L },
-            ids = { ID },
+            // The held picked file is ID; another capture taken meanwhile gets its own id.
+            ids = { if (ID in dao.rows.value) "capture" else ID },
             restoredSuffix = { "restaurado" },
+            saveBudgetMs = SAVE_BUDGET_MS,
         )
+
+    /** The next process: its quarantine, whose start-up recovery runs first (`recoverQuarantine`). */
+    private fun nextProcess() {
+        current = newQuarantine()
+        runBlocking { quarantine.recover() }
     }
 
     /** The provider side of «Guardar como»: what was deleted, and what can be. */
@@ -77,7 +96,11 @@ class SaveAsRestoreTest {
             val deleted = mutableListOf<Uri>()
             var refuse = false
 
+            @Volatile
+            var hang: CountDownLatch? = null
+
             override fun delete(uri: Uri): Boolean {
+                hang?.await()
                 if (refuse) return false
                 deleted += uri
                 fs.documentFiles[uri]?.delete()
@@ -88,7 +111,10 @@ class SaveAsRestoreTest {
         }
 
     /** A new process's «Guardar como»: the same journal, nothing remembered. */
-    private fun saveAs() = SaveAsRestore(journal, quarantine::row, quarantine::restoreTo, documents)
+    private fun saveAs(): SaveAsRestore {
+        val q = quarantine
+        return SaveAsRestore(journal, q::row, q::restoreTo, documents, callBudgetMs = SAVE_BUDGET_MS)
+    }
 
     /** A held picked match, as «Mover a cuarentena» leaves it. */
     private fun heldPicked() =
@@ -178,14 +204,17 @@ class SaveAsRestoreTest {
         }
         cutter.disarm()
         assertEquals(
-            "never committed",
-            QuarantineState.HELD,
+            "never committed: claimed, without a target",
+            QuarantineState.RESTORING,
             dao.rows.value
                 .getValue(ID)
                 .state,
         )
+        assertTrue("before the recovery: left for later", runBlocking { saveAs().settle() }.isEmpty())
+        assertTrue(documents.deleted.isEmpty())
 
-        // The next process, before anything else: the document is not the restored file and goes.
+        // The next process: its recovery returns the row to HELD; the document is not the restored file and goes.
+        nextProcess()
         val left = runBlocking { saveAs().settle() }
 
         assertTrue(left.isEmpty())
@@ -208,6 +237,7 @@ class SaveAsRestoreTest {
         cutter.cutAt = "writeDocument"
         cutRestore(document)
         cutter.disarm()
+        nextProcess()
         documents.refuse = true
 
         assertEquals(listOf("saved.apk"), runBlocking { saveAs().settle() })
@@ -221,6 +251,7 @@ class SaveAsRestoreTest {
         cutter.cutAt = "row DELETING"
         cutRestore(document)
         cutter.disarm()
+        nextProcess()
 
         val left = runBlocking { saveAs().settle() }
 
@@ -258,6 +289,79 @@ class SaveAsRestoreTest {
     }
 
     @Test
+    fun a_hung_document_provider_never_holds_the_quarantine() =
+        runBlocking {
+            heldPicked()
+            val document = created()
+            val hang = CountDownLatch(1)
+            fs.documentWriteHang = hang
+            try {
+                val save = async(Dispatchers.Default) { saveAs().restore(ID, document) }
+                assertTrue("the write blocked", fs.documentWriteEntered.tryAcquire(10, TimeUnit.SECONDS))
+
+                // The quarantine's lock is free while the user's provider holds its write.
+                val other = withTimeout(10_000) { capture() }
+                assertTrue("another capture is not held up: $other", other is MoveResult.Moved)
+                withTimeout(10_000) { quarantine.recover() }
+                assertEquals(
+                    "this process's own save is not a dead process's restore",
+                    QuarantineState.RESTORING,
+                    dao.rows.value
+                        .getValue(ID)
+                        .state,
+                )
+                assertTrue("the write is still blocked", save.isActive)
+
+                val outcome = withTimeout(10_000) { save.await() }
+                assertEquals(
+                    "a write that did not answer is never a restore",
+                    RestoreResult.Kept(RestoreResult.Kept.OTHER),
+                    outcome.result,
+                )
+                assertEquals(
+                    "the copy is held again",
+                    QuarantineState.HELD,
+                    dao.rows.value
+                        .getValue(ID)
+                        .state,
+                )
+                assertEquals("its document is not the restored file: it goes", listOf(document), documents.deleted)
+                assertTrue(journal.listFiles().orEmpty().isEmpty())
+            } finally {
+                hang.countDown()
+            }
+        }
+
+    @Test
+    fun a_document_whose_provider_never_deletes_it_is_reported_in_time() =
+        runBlocking {
+            heldPicked()
+            fs.documentReadBack = { "0".repeat(64) }
+            val hang = CountDownLatch(1)
+            documents.hang = hang
+            try {
+                val outcome = withTimeout(10_000) { saveAs().restore(ID, created()) }
+                assertEquals(RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH), outcome.result)
+                assertEquals("said, not waited for", listOf("saved.apk"), outcome.leftBehind)
+            } finally {
+                hang.countDown()
+            }
+        }
+
+    /** Another capture, as the file queue's: a path moved to the quarantine, which takes its lock. */
+    private suspend fun capture(): MoveResult {
+        val f = File(tmp.root, "Download/capture.apk").apply { parentFile!!.mkdirs() }.also { it.writeText("capture") }
+        val file =
+            OpenedFile(
+                ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY),
+                FakeQuarantineFs.identityOf(f),
+                f.name,
+                null,
+            ).also { opened += it }
+        return quarantine.move(file, FileSource.Path(f), sha("capture"), QuarantineReason.KNOWN_MALWARE, emptyList())
+    }
+
+    @Test
     fun save_falls_back_to_mode_w_where_wt_is_refused() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         Robolectric.setupContentProvider(NoTruncateProvider::class.java, "notruncate")
@@ -266,7 +370,7 @@ class SaveAsRestoreTest {
         val from = File(tmp.root, "held.q").apply { writeText(CONTENT) }
         val uri = Uri.parse("content://notruncate/document/1")
 
-        AndroidQuarantineFs(context.contentResolver).writeDocument(uri, from)
+        AndroidQuarantineFs(context.contentResolver).writeDocument(uri, from, CancellationSignal())
 
         assertEquals(listOf("wt", "w"), NoTruncateProvider.modes)
         assertEquals(CONTENT, NoTruncateProvider.target.readText())
@@ -278,6 +382,7 @@ class SaveAsRestoreTest {
     private companion object {
         const val ID = "123e4567-e89b-12d3-a456-426614174000"
         const val CONTENT = "the held file"
+        const val SAVE_BUDGET_MS = 500L
     }
 
     /** Runs a restore that the [cutter] kills: the process dies wherever it is armed. */

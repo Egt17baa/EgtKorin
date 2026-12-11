@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -80,12 +81,16 @@ class AndroidSaveAsDocuments(
  *
  * [row] reads a quarantine row (`Quarantine.row`), [restoreTo] is `Quarantine.restoreTo`.
  */
+@Suppress("LongParameterList") // The plan's collaborators and the bounded calls into the document's provider.
 class SaveAsRestore(
     private val journal: File,
     private val row: suspend (String) -> QuarantineEntity?,
     private val restoreTo: suspend (String, Uri) -> RestoreResult,
     private val documents: SaveAsDocuments,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** The document's provider is another app's: its calls run here, with a deadline (review of Task 24, I1). */
+    private val calls: BoundedCalls = BoundedCalls(CALL_THREADS, "egtkorin-save-as-documents"),
+    private val callBudgetMs: Long = CALL_BUDGET_MS,
 ) {
     private val lock = Mutex()
     private var settledOnce = false
@@ -100,13 +105,13 @@ class SaveAsRestore(
             val left = settleLocked().toMutableList()
             if (!SAFE_ID.matches(id)) {
                 // Never a path: the id names a journal entry. Not a quarantine id, so nothing is restored.
-                if (!documents.delete(document)) left += documents.name(document).orEmpty()
+                if (!deleteDocument(document)) left += nameOf(document).orEmpty()
                 return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.NOT_HELD), null, left)
             }
             val entry = File(journal, id)
             val recorded =
                 try {
-                    record(entry, document, documents.name(document).orEmpty())
+                    record(entry, document, nameOf(document).orEmpty())
                     true
                 } catch (e: IOException) {
                     safeLog("save as: journal not written", e)
@@ -114,7 +119,7 @@ class SaveAsRestore(
                 }
             if (!recorded) {
                 // Nothing is written that a dead process could leave unrecorded; the empty document goes now.
-                if (!documents.delete(document)) left += documents.name(document).orEmpty()
+                if (!deleteDocument(document)) left += nameOf(document).orEmpty()
                 return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.OTHER), null, left)
             }
             val result =
@@ -128,7 +133,7 @@ class SaveAsRestore(
                     settledOnce = false
                     return@guarded SaveAsOutcome(null, null, left)
                 }
-            val name = documents.name(document)
+            val name = nameOf(document)
             when (result) {
                 is RestoreResult.Restored -> {
                     forget(entry)
@@ -136,7 +141,7 @@ class SaveAsRestore(
 
                 is RestoreResult.Kept, RestoreResult.NeedsSaveAs -> {
                     // Not the restored file, whatever it holds: it goes (or the user is told it is there).
-                    if (!documents.delete(document)) left += name.orEmpty()
+                    if (!deleteDocument(document)) left += name.orEmpty()
                     forget(entry)
                 }
             }
@@ -188,12 +193,13 @@ class SaveAsRestore(
 
             // Never committed: whatever is in the document is not the restored file.
             QuarantineState.HELD -> {
-                if (!documents.delete(document)) left += name
+                if (!deleteDocument(document)) left += name
                 forget(entry)
                 true
             }
 
-            // A picked row is never MOVING or RESTORING here; left for the quarantine's own recovery.
+            // `RESTORING`: a dead process's «Guardar como» the quarantine's start-up recovery has not returned to
+            // `HELD` yet (this process's own one never overlaps: [lock]). Left for later.
             else -> {
                 false
             }
@@ -231,7 +237,39 @@ class SaveAsRestore(
         if (!entry.delete() && entry.exists()) safeLog("save as: journal entry not deleted", null)
     }
 
+    /** [SaveAsDocuments.delete] within its deadline: false if refused, failed or unanswered (then it is said). */
+    @Suppress("TooGenericExceptionCaught") // Whatever the provider does but a delete keeps the document.
+    private suspend fun deleteDocument(uri: Uri): Boolean =
+        try {
+            calls.call(callBudgetMs) { documents.delete(uri) }
+        } catch (e: TimeoutCancellationException) {
+            safeLog("save as: the document's provider did not delete it in time", e)
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("save as: document not deleted", e)
+            false
+        }
+
+    /** [SaveAsDocuments.name] within its deadline; null if the provider gives none in time. */
+    @Suppress("TooGenericExceptionCaught") // A provider may do anything: then it has no name.
+    private suspend fun nameOf(uri: Uri): String? =
+        try {
+            calls.call(callBudgetMs) { documents.name(uri) }
+        } catch (e: TimeoutCancellationException) {
+            safeLog("save as: the document's provider gave no name in time", e)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("save as: document name unreadable", e)
+            null
+        }
+
     private companion object {
+        const val CALL_THREADS = 2
+        const val CALL_BUDGET_MS = 30_000L
         const val TEMP = ".tmp"
         val SAFE_ID = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
     }

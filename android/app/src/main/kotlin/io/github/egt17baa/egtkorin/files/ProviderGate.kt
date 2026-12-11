@@ -9,27 +9,17 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import io.github.egt17baa.egtkorin.safeLog
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeout
 import java.io.Closeable
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.SynchronousQueue
-import java.util.concurrent.ThreadFactory
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /** What a provider says of a document before it is read: its name and the size it declares (either may be null). */
 data class DocumentFacts(
@@ -163,25 +153,14 @@ class ProviderGate internal constructor(
     constructor(resolver: ContentResolver, cacheDir: File) :
         this(AndroidDocumentCalls(resolver), File(cacheDir, STAGING_DIR))
 
-    private val threadCount = AtomicInteger()
-    private val executor =
-        ThreadPoolExecutor(
-            0,
-            maxThreads,
-            KEEP_ALIVE_S,
-            TimeUnit.SECONDS,
-            SynchronousQueue(),
-            ThreadFactory { r ->
-                Thread(r, "egtkorin-provider-${threadCount.incrementAndGet()}").apply { isDaemon = true }
-            },
-        )
+    private val bounded = BoundedCalls(maxThreads, "egtkorin-provider")
     private val analyses = Semaphore(maxAnalyses)
     private val inFlight = AtomicLong()
     private val stagingLock = Any()
     private var purged = false
 
     /** Threads inside a provider call now, those of abandoned calls included (never more than [maxThreads]). */
-    val busyThreads: Int get() = executor.activeCount
+    val busyThreads: Int get() = bounded.busyThreads
 
     /** Bytes of private copies that exist now (never more than [maxInFlightBytes]). */
     val inFlightBytes: Long get() = inFlight.get()
@@ -267,42 +246,13 @@ class ProviderGate internal constructor(
             Deletion.UNKNOWN
         }
 
-    /**
-     * Runs [work] on one of the gate's threads and waits at most [budgetMs] for it. Past that (or if the caller is
-     * cancelled) the signal is cancelled, [onAbandon] runs and the call is left behind: a value it returns later goes
-     * to [discard]. No free thread: [IOException] at once.
-     */
-    @Suppress("TooGenericExceptionCaught") // Whatever the call throws goes to the caller.
+    /** [BoundedCalls.call] on the gate's own threads. */
     internal suspend fun <T> call(
         budgetMs: Long,
         onAbandon: () -> Unit = {},
         discard: (T) -> Unit = {},
         work: (CancellationSignal) -> T,
-    ): T {
-        val signal = CancellationSignal()
-        return withTimeout(budgetMs) {
-            suspendCancellableCoroutine { cont ->
-                cont.invokeOnCancellation {
-                    quietly { signal.cancel() }
-                    quietly(onAbandon)
-                }
-                try {
-                    executor.execute {
-                        val value =
-                            try {
-                                work(signal)
-                            } catch (e: Throwable) {
-                                cont.resumeWithException(e)
-                                return@execute
-                            }
-                        cont.resume(value) { _, left, _ -> quietly { discard(left) } }
-                    }
-                } catch (e: RejectedExecutionException) {
-                    cont.resumeWithException(IOException("every provider thread is busy", e))
-                }
-            }
-        }
-    }
+    ): T = bounded.call(budgetMs, onAbandon, discard, work)
 
     /** Copies [pfd] into [target], at most [copyCap] bytes, each one counted in [reserved] and in the gate's room. */
     private fun copy(
@@ -378,7 +328,6 @@ class ProviderGate internal constructor(
         /** The most all private copies hold together: one full copy per analysis at a time. */
         const val MAX_IN_FLIGHT_BYTES = MAX_ANALYSES * COPY_CAP
 
-        private const val KEEP_ALIVE_S = 30L
         private const val BUFFER = 64 * 1024
         private const val STAGING_DIR = "picked"
     }

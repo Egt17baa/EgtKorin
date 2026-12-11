@@ -1772,6 +1772,15 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     (`quarantine_save_as_left_behind`). El documento se abre con `"wt"` y, si el proveedor no lo admite
     (`IllegalArgumentException`, `UnsupportedOperationException` o `FileNotFoundException`), con `"w"` (M-c): es
     nuevo y vacío, y se vuelve a leer entero antes de dar nada por restaurado.
+    **Nunca bajo el cerrojo de la cuarentena** (revisión de la tarea 24, I1: el proveedor del documento es el de
+    cualquier app que el selector ofrezca): `restoreTo` (1) bajo el cerrojo comprueba el hash de `.q` y pasa la fila
+    a `RESTORING` sin destino (ninguna otra operación la toca entonces, y la recuperación de este mismo proceso la
+    salta); (2) sin el cerrojo escribe y relee el documento en hilos propios (`files/BoundedCalls`, como mucho 2, con
+    `CancellationSignal` y 300 s; pasado el plazo se abandona ⇒ `Kept(other)`, nunca `Restored`); (3) bajo el cerrojo
+    otra vez confirma (`DELETING`) solo si se releyó entero, y si no vuelve a `HELD`. Si el proceso muere en (2), el
+    arranque devuelve la fila `RESTORING` sin destino a `HELD` y el diario borra (o dice) el documento a medias.
+    El borrado y el nombre del documento que hace `SaveAsRestore` van también por hilos propios con 30 s: un
+    proveedor que no contesta se dice (`quarantine_save_as_left_behind`), no se espera.
   - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila.
   - **Al arrancar** (`EgtKorinApplication.onCreate` ⇒ `AppGraph.recoverQuarantine()`, en segundo plano, solo en el
     proceso de la app y solo si existe la carpeta): `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original

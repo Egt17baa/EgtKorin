@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.system.ErrnoException
@@ -71,15 +72,20 @@ interface QuarantineFs {
 
     /**
      * Writes [from] into the «Guardar como» document [uri] (truncating it), syncs it and closes it, failing if any of
-     * that fails: a provider may commit only on close.
+     * that fails: a provider may commit only on close. Another app's provider: only ever called through
+     * [BoundedCalls], outside the quarantine's lock, with [signal] cancelled past its deadline.
      */
     fun writeDocument(
         uri: Uri,
         from: File,
+        signal: CancellationSignal,
     )
 
-    /** The SHA-256 of the document [uri] read back through its provider; null if it cannot be read. */
-    fun hashDocument(uri: Uri): String?
+    /** The SHA-256 of the document [uri] read back through its provider; null if it cannot be read. As above. */
+    fun hashDocument(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): String?
 }
 
 /** Why a [QuarantineFs] operation failed, as far as it matters to the user (spec Plan 5b §5.6, §5.12). */
@@ -148,8 +154,9 @@ class AndroidQuarantineFs(
     override fun writeDocument(
         uri: Uri,
         from: File,
+        signal: CancellationSignal,
     ) = guarded("save") {
-        val pfd = openForSave(uri) ?: throw QuarantineFsException(FsFailure.OTHER, "document not opened")
+        val pfd = openForSave(uri, signal) ?: throw QuarantineFsException(FsFailure.OTHER, "document not opened")
         // Closing the descriptor commits the document; a failure there throws and the copy stays held.
         pfd.use { p ->
             // Not closed: it does not own the descriptor on Android, and `use` above closes it.
@@ -171,29 +178,37 @@ class AndroidQuarantineFs(
      * `FileNotFoundException`). The document was just created empty, and [hashDocument] reads it back whole, so a
      * provider that does not truncate on `"w"` cannot leave a document taken for the file.
      */
-    private fun openForSave(uri: Uri): ParcelFileDescriptor? =
+    private fun openForSave(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): ParcelFileDescriptor? =
         try {
-            resolver.openFileDescriptor(uri, "wt")
+            resolver.openFileDescriptor(uri, "wt", signal)
         } catch (e: IllegalArgumentException) {
-            writeOnly(uri, e)
+            writeOnly(uri, signal, e)
         } catch (e: UnsupportedOperationException) {
-            writeOnly(uri, e)
+            writeOnly(uri, signal, e)
         } catch (e: FileNotFoundException) {
-            writeOnly(uri, e)
+            writeOnly(uri, signal, e)
         }
 
     private fun writeOnly(
         uri: Uri,
+        signal: CancellationSignal,
         refused: Exception,
     ): ParcelFileDescriptor? {
         safeLog("quarantine: mode wt refused, trying w", refused)
-        return resolver.openFileDescriptor(uri, "w")
+        return resolver.openFileDescriptor(uri, "w", signal)
     }
 
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything; every failure is «unreadable».
-    override fun hashDocument(uri: Uri): String? =
+    override fun hashDocument(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): String? =
         try {
-            resolver.openInputStream(uri)?.use { input ->
+            val pfd = resolver.openFileDescriptor(uri, "r", signal)
+            pfd?.let(ParcelFileDescriptor::AutoCloseInputStream)?.use { input ->
                 val digest = MessageDigest.getInstance("SHA-256")
                 digestAll(input, digest)
                 digest.digest().joinToString("") { "%02x".format(it) }

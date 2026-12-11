@@ -20,6 +20,7 @@ import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -117,8 +118,14 @@ class Quarantine(
     private val ids: () -> String,
     private val restoredSuffix: () -> String,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Where «Guardar como» writes into the user's document: another app's provider, never under [lock]. */
+    private val foreign: BoundedCalls = BoundedCalls(FOREIGN_THREADS, "egtkorin-save-as"),
+    private val saveBudgetMs: Long = SAVE_BUDGET_MS,
 ) {
     private val lock = Mutex()
+
+    /** Picked rows being written into a «Guardar como» document by this process (`RESTORING`); guarded by [lock]. */
+    private val savingAs = mutableSetOf<String>()
 
     /** Whether the start-up recovery ran in this process ([recover], or the first [move]); guarded by [lock]. */
     private var recovered = false
@@ -187,6 +194,14 @@ class Quarantine(
      * only once the document has the held hash. Not recorded in `restored_files` and no result row: it has no path
      * EgtKorin knows (spec §5.6, §5.8).
      *
+     * The document belongs to whichever app's provider the user picked, so it is never written under [lock] (review of
+     * Task 24, I1): (1) under the lock the row turns `RESTORING` (no other operation touches it then) once its copy
+     * has the held hash; (2) without the lock, the copy is written into the document and read back through [foreign],
+     * within [saveBudgetMs] (past it: abandoned, [RestoreResult.Kept.OTHER]); (3) under the lock again the row turns
+     * `DELETING` (committed) only if the document read back whole, else back to `HELD`. A process that dies in (2)
+     * leaves a `RESTORING` row without a target, which the start-up recovery returns to `HELD`: the copy stays, and
+     * the «Guardar como» journal deletes (or reports) the partial document.
+     *
      * The caller deletes the created document **only** on a returned [RestoreResult.Kept] or
      * [RestoreResult.NeedsSaveAs], never on [RestoreResult.Restored] and never on an exception: once the document
      * reads back whole the copy may already be gone, and an exception says nothing about the document.
@@ -196,11 +211,25 @@ class Quarantine(
         id: String,
         document: Uri,
     ): RestoreResult =
-        guardedOperation {
-            try {
-                restoreToLocked(id, document)
-            } catch (e: Exception) {
-                settled(e) { settleRestore(id) }
+        withContext(NonCancellable) {
+            val claimed =
+                guardedOperation {
+                    try {
+                        claimSaveAs(id)
+                    } catch (e: Exception) {
+                        settled(e) { settleRestore(id) }
+                    }
+                }
+            if (claimed !is SaveAsClaim) return@withContext claimed as RestoreResult
+            val written = writeOutside(claimed.row, document)
+            guardedOperation {
+                try {
+                    commitSaveAs(claimed.row, written)
+                } catch (e: Exception) {
+                    settled(e) { settleRestore(id) }
+                } finally {
+                    savingAs -= id
+                }
             }
         }
 
@@ -624,23 +653,67 @@ class Quarantine(
         dao.upsert(row.copy(state = QuarantineState.HELD, restoreTarget = null, restoreDev = null, restoreIno = null))
     }
 
+    /** A held picked row claimed for «Guardar como»: `RESTORING`, its copy checked. */
+    private class SaveAsClaim(
+        val row: QuarantineEntity,
+    )
+
+    /** Step 1 of [restoreTo], under [lock]: a [SaveAsClaim], or the [RestoreResult] that ends it here. */
     @Suppress("ReturnCount") // One early exit per check that keeps the file in the quarantine.
-    private suspend fun restoreToLocked(
-        id: String,
-        document: Uri,
-    ): RestoreResult {
+    private suspend fun claimSaveAs(id: String): Any {
         val row =
             dao.get(id)?.takeIf {
                 it.state == QuarantineState.HELD && (it.origin == QuarantineOrigin.PICKED || it.originalDir == null)
             } ?: return kept(RestoreResult.Kept.NOT_HELD)
         if (!sameHash(fs.hash(stored(row)), row.sha256)) return kept(RestoreResult.Kept.HASH_MISMATCH)
-        try {
-            fs.writeDocument(document, stored(row))
-        } catch (e: IOException) {
-            return kept(keptReasonOf(e))
-        }
+        val restoring = row.copy(state = QuarantineState.RESTORING, restoreTarget = null)
+        dao.upsert(restoring)
+        savingAs += id
+        return SaveAsClaim(restoring)
+    }
+
+    /**
+     * Step 2 of [restoreTo], without [lock]: the copy (untouched while the row is `RESTORING`) written into
+     * [document] and read back, on [foreign]'s threads within [saveBudgetMs]. Null when the document read back whole;
+     * else why the file stays.
+     */
+    @Suppress("TooGenericExceptionCaught", "ReturnCount") // Anything but a whole read-back keeps the file, said.
+    private suspend fun writeOutside(
+        row: QuarantineEntity,
+        document: Uri,
+    ): String? {
+        val readBack =
+            try {
+                foreign.call(saveBudgetMs) { signal ->
+                    fs.writeDocument(document, stored(row), signal)
+                    fs.hashDocument(document, signal)
+                }
+            } catch (e: TimeoutCancellationException) {
+                safeLog("quarantine: the document's provider did not answer in time", e)
+                return RestoreResult.Kept.OTHER
+            } catch (e: IOException) {
+                return keptReasonOf(e)
+            } catch (e: Exception) {
+                safeLog("quarantine: the document was not written", e)
+                return RestoreResult.Kept.OTHER
+            }
         // Review C1: the copy goes only once the document, closed and committed, reads back whole.
-        if (!sameHash(fs.hashDocument(document), row.sha256)) return kept(RestoreResult.Kept.HASH_MISMATCH)
+        return if (sameHash(readBack, row.sha256)) null else RestoreResult.Kept.HASH_MISMATCH
+    }
+
+    /** Step 3 of [restoreTo], under [lock]: committed if [keptWhy] is null, else the row is `HELD` again. */
+    @Suppress("ReturnCount") // A row no longer claimed, or a document not whole, keeps the file.
+    private suspend fun commitSaveAs(
+        claimed: QuarantineEntity,
+        keptWhy: String?,
+    ): RestoreResult {
+        val row =
+            dao.get(claimed.id)?.takeIf { it.state == QuarantineState.RESTORING }
+                ?: return kept(RestoreResult.Kept.OTHER)
+        if (keptWhy != null) {
+            backToHeld(row)
+            return kept(keptWhy)
+        }
         dao.upsert(row.copy(state = QuarantineState.DELETING))
         // Committed (re-review N1): nothing below may turn this into an exception. A copy or row that cannot go now
         // stays DELETING, and the next start finishes it; the document is saved.
@@ -672,7 +745,8 @@ class Quarantine(
         for (row in dao.inState(listOf(QuarantineState.MOVING))) {
             if (contained("move") { recoverMove(row) }) settled++
         }
-        for (row in dao.inState(listOf(QuarantineState.RESTORING))) {
+        // A «Guardar como» of this process still writing its document is not a dead process's restore.
+        for (row in dao.inState(listOf(QuarantineState.RESTORING)).filter { it.id !in savingAs }) {
             if (contained("restore") { recoverRestore(row) }) settled++
         }
         for (row in dao.inState(listOf(QuarantineState.DELETING))) {
@@ -805,6 +879,12 @@ class Quarantine(
     }
 
     internal companion object {
+        /** The most threads ever writing into «Guardar como» documents, abandoned writes included. */
+        const val FOREIGN_THREADS = 2
+
+        /** The most a «Guardar como» document's provider may take to be written and read back. */
+        const val SAVE_BUDGET_MS = 300_000L
+
         const val STORED = ".q"
         const val PART = ".part"
 
