@@ -408,10 +408,13 @@ class FileScanQueue(
         previous: FileScanResultEntity?,
         retryChanged: Boolean,
     ): Outcome {
+        // The list date is read before the hash is compared with the list (review I-N1): a list that becomes active
+        // during the hash leaves the row stamped with the older one, so that list's rematch compares it again.
+        val listAt = readListAt()
         val hash = engine.hash(file)
         // Another content than the stored one merits its own alert, even of the same kind.
         val newContent = previous?.sha256 == null || previous.sha256 != hash.sha256
-        val hashed = hashedRow(pass, path, file, hash)
+        val hashed = hashedRow(pass, path, file, hash, listAt)
         store(hashed, alert = false)
         val outcome = engine.analyze(file, hash)
         val known = hash.known && hash.sha256 != null
@@ -545,13 +548,15 @@ class FileScanQueue(
      * Step 1's row [B3]: the hash verdict (known match or unscanned), the name rule's findings and the hash step's
      * issues (`engine_unavailable` when the name rule did not run, review of Task 14 O-1; `no_hash_list`; why there
      * is no hash). Size and date are the opened descriptor's; -1 when they could not be read (never a made-up value;
-     * such a row is never «unchanged»).
+     * such a row is never «unchanged»). [listAt]: the list date read before the hash was compared with the list, never
+     * after (review I-N1).
      */
     private fun hashedRow(
         pass: Pass,
         path: String,
         file: OpenedFile,
         hash: FileHash,
+        listAt: Long?,
     ): FileScanResultEntity {
         val stepOne = FileVerdicts.decide(FileScanOutcome(hash, null, null, emptyList(), null))
         val known = hash.known && hash.sha256 != null
@@ -566,7 +571,7 @@ class FileScanQueue(
             issues = stepOne.issues,
             entries = 0,
             analyzerVersion = pass.version ?: UNKNOWN.toInt(),
-            hashesListAtUnix = if (hash.hashesLoaded) readListAt() else null,
+            hashesListAtUnix = if (hash.hashesLoaded) listAt else null,
             scannedAtMs = clock(),
             moveFailure = null,
             // [store] carries the stored mark of now.

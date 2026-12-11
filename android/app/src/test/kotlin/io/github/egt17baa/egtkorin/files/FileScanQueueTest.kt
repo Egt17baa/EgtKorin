@@ -112,6 +112,9 @@ class FileScanQueueTest {
         /** Per file name, in order: what each analysis of it answers (the last one repeats). */
         val script = mutableMapOf<String, MutableList<Answer>>()
 
+        /** Runs inside [hash] after the hash was compared with the list, by file name (a list that comes meanwhile). */
+        val duringHash = mutableMapOf<String, () -> Unit>()
+
         /** Runs inside [analyze] before it answers, by file name (to change a file, or to wait). */
         val during = mutableMapOf<String, suspend () -> Unit>()
         private val pathOf = mutableMapOf<ParcelFileDescriptor, File>()
@@ -138,7 +141,7 @@ class FileScanQueueTest {
                 known = hashesLoaded && hex in known,
                 nameFlags = if (nameRuleRan) nameFlags[file.displayName] ?: 0 else 0,
                 nameRuleRan = nameRuleRan,
-            )
+            ).also { duringHash[file.displayName]?.invoke() }
         }
 
         override suspend fun analyze(
@@ -917,6 +920,26 @@ class FileScanQueueTest {
         scan(file("Download/other.pdf"))
 
         assertFalse("a newly listed file stayed in place", f.exists())
+        assertEquals(1, quarantined().size)
+    }
+
+    @Test
+    fun list_switched_during_hash_is_rematched() {
+        val f = file("Download/evil.apk", "MALWARE B")
+        // The hash is compared with list A; list B, which knows it, becomes active before the row is stored.
+        engine.duringHash["evil.apk"] = {
+            engine.known += sha(f)
+            listAt = LIST_AT + 1
+        }
+        scan(f)
+        engine.duringHash.clear()
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        assertEquals("stamped with the list it was compared with", LIST_AT, row(f)?.hashesListAtUnix)
+
+        // List B's rematch (onListsChanged) must not skip it.
+        runBlocking { queue().rematchStored() }
+
+        assertFalse("a file list B knows stayed in place", f.exists())
         assertEquals(1, quarantined().size)
     }
 
