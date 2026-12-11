@@ -1,18 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.io.File
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ServiceLifecycleTest {
     private val clock = TestClock()
     private val native = FakeFilterNative()
@@ -42,6 +53,25 @@ class ServiceLifecycleTest {
             assertEquals(0, restarts)
             assertEquals(FilterState.Off, status.state.value)
             assertTrue(settings.state.value.filterEnabled)
+        }
+
+    /**
+     * Task 26 m-R1: the real service's `onRevoke` queues [FilterCommands.disableByRevoke] on the app's command queue
+     * (`graph.filter`), the queue «VPN siempre activa»'s on goes through: once the queue has run what was asked before a
+     * later command, the setting reads off.
+     */
+    @Test
+    fun `on_revoke_queues_disable_by_revoke - the setting goes off through the app's command queue`() =
+        runBlocking {
+            val graph = (RuntimeEnvironment.getApplication() as EgtKorinApplication).graph
+            graph.settings.update { it.copy(filterEnabled = true) }
+            val service = Robolectric.buildService(EgtKorinVpnService::class.java).create().get()
+
+            service.onRevoke()
+            // A command queued after the revoke runs after its write (the queue is FIFO).
+            withTimeout(TIMEOUT_MS) { graph.filter.launch { }.join() }
+
+            assertFalse(graph.settings.settings.first().filterEnabled)
         }
 
     @Test
@@ -140,5 +170,9 @@ class ServiceLifecycleTest {
             cancelled = true
         }
         assertTrue(cancelled)
+    }
+
+    private companion object {
+        const val TIMEOUT_MS = 10_000L
     }
 }
