@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin
+
+import android.content.Context
+import android.os.Process
+import java.io.File
+
+/**
+ * Fault points for the emulator tests (Plan 5b Task 7), in the debug build only; release and prueba have an empty
+ * object of the same shape. A test arms a point by creating the file `filesDir/test-hooks/<name>`; when the app's
+ * main process reaches [point] with that name, the file is deleted (so the point fires once) and the process kills
+ * itself, as a crash or a low-memory kill would, between two steps that must survive such a death.
+ *
+ * Inert until [install] gives it the app's context, and it never throws: a failed read or delete leaves the point
+ * unfired. A name is a plain lowercase name (`after-verdict-write`), never a path.
+ */
+object TestHooks {
+    @Volatile
+    private var dir: File? = null
+
+    /** Called once by [EgtKorinApplication] in the main process; never in the isolated analyzer. */
+    fun install(context: Context) {
+        dir = runCatching { File(context.filesDir, DIR) }.getOrNull()
+    }
+
+    /** Kills this process if the point [name] is armed; otherwise does nothing. */
+    fun point(name: String) {
+        val base = dir ?: return
+        if (!NAME.matches(name)) return // Never a path: only a plain name inside the hooks directory.
+        val armed = runCatching { File(base, name).delete() }.getOrDefault(false)
+        if (armed) Process.killProcess(Process.myPid())
+    }
+
+    private const val DIR = "test-hooks"
+    private val NAME = Regex("[a-z0-9][a-z0-9-]{0,63}")
+}

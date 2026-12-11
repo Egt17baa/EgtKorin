@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.foregroundServiceBehavior
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -108,8 +109,8 @@ class FilterNotificationsTest {
             )
         for (state in states) {
             for (bypass in listOf(false, true)) {
-                val n = notifications.status(state, bypass)
-                assertEquals("$state bypass=$bypass", Notification.FOREGROUND_SERVICE_IMMEDIATE, fgsBehavior(n))
+                val behaviour = notifications.status(state, bypass).foregroundServiceBehavior()
+                assertEquals("$state bypass=$bypass", Notification.FOREGROUND_SERVICE_IMMEDIATE, behaviour)
             }
         }
     }
@@ -127,11 +128,4 @@ class FilterNotificationsTest {
         assertEquals(0, tap.requestCode)
         assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, tap.flags)
     }
-
-    /** The behaviour `Notification.Builder.setForegroundServiceBehavior` stored (no public getter). */
-    private fun fgsBehavior(n: Notification): Int =
-        Notification::class.java.getDeclaredField("mFgsDeferBehavior").run {
-            isAccessible = true
-            getInt(n)
-        }
 }

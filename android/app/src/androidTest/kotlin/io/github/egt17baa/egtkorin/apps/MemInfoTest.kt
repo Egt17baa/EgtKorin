@@ -16,6 +16,16 @@ class MemInfoTest {
         assertEquals(PsRead.Known("16737"), read)
     }
 
+    /** The name of the isolated analyzer on Android 14+ (push run 48739766636): `<package>:analyzer:<class>`. */
+    @Test
+    fun isolated_analyzer_with_its_class_gives_its_pid() {
+        val name = "$PKG:analyzer:$PKG.analyzer.FileAnalyzerService"
+        val row = "u0_i9         6119   300 1134567  45678 binder_thread_read  0 S $name\n"
+        assertEquals(PsRead.Known("6119"), MemInfo.readPs(PS_HEADER + APP_ROW + row, PKG))
+        val other = "u0_a78        6120   300 1134567  45678 binder_thread_read  0 S $PKG:analyzerx\n"
+        assertEquals(PsRead.Known(null), MemInfo.readPs(PS_HEADER + APP_ROW + other, PKG))
+    }
+
     @Test
     fun analyzer_not_running_is_known() = assertEquals(PsRead.Known(null), MemInfo.readPs(PS_HEADER + APP_ROW, PKG))
 

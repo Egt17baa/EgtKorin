@@ -511,8 +511,8 @@ class AppAlertsTest {
         assertEquals("Known-malware match: Label com.a", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         // Line 1 is the fixed sentence; line 2 the package name, as the system gives it.
         val body =
-            "One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos)\n" +
-                "Package: com.a"
+            "One of its files matches a sample in the known-malware list " +
+                "(list sources: ESET, Cisco Talos and Echap)\nPackage: com.a"
         assertEquals(body, n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(body, n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
     }

@@ -51,6 +51,12 @@ import java.util.UUID
  * APK and passes its path (`-e e2eTargetApk`); without it every test fails. Each test logs one `EgtKorinE2E` line when
  * it passes, and CI requires all of them (docs/android.md, «Pruebas en el emulador»).
  *
+ * What a test changes it puts back (W-C M3): the module's setting (and, when it was off, it waits until none of its
+ * work is left), the target installed, the filter off, `MainActivity` closed and the pass's alerts cancelled (waited
+ * for, at most 10 s). What it leaves, by design: the app scan rows (deleted before each `FULL` run, then written again
+ * by it) and the scan cursor those runs advance; a later test that needs them reads its own. CI's cap for the class is
+ * 900 s.
+ *
  * Each `FULL` run also records its foreground timeline ([ForegroundTimeline], director decisions 6 §2, Task 6d): it
  * is logged (`timeline` and `shape` lines, tagged with `-e e2eRunTag`) before the run's assertions, which it does not
  * change, and its shape is in the «passed» line. [full_scan_replaced_while_running_keeps_the_foreground] runs only
@@ -468,6 +474,10 @@ class AppScanWorkerEndToEndTest {
             val full = infos(AppScanScheduler.FULL_WORK).also(::noteFinished)
             infos(AppScanScheduler.RECONCILE_WORK).all { it.state.isFinished } && full.all { it.state.isFinished }
         }
+        // W-C N2: an earlier FULL run ended as one should (done, or replaced by «Analizar ahora»), never FAILED.
+        val earlier = infos(AppScanScheduler.FULL_WORK)
+        val wrong = earlier.filter { it.state != WorkInfo.State.SUCCEEDED && it.state != WorkInfo.State.CANCELLED }
+        assertTrue("earlier FULL works not SUCCEEDED nor CANCELLED: ${describe(wrong)}", wrong.isEmpty())
     }
 
     /** Ended: nothing waits or runs; a retry (ENQUEUED again after a run) also ends the wait, and fails after it. */
@@ -570,12 +580,21 @@ class AppScanWorkerEndToEndTest {
             .split(Regex("\\s+"))
             .filter { it.isNotEmpty() }
 
-    /** Cancels what the real scan alerted on this image (app_alerts), so later runs start without it; logged. */
+    /**
+     * Cancels what the real scan alerted on this image (app_alerts), so later runs start without it; logged. W-C M2:
+     * then waits (at most [CANCEL_TIMEOUT_MS]) until Android lists none of the pass's alerts.
+     */
     private fun cancelScanAlerts() {
-        val alerts = notifications.activeNotifications.filter { it.notification.channelId == AppAlerts.CHANNEL }
+        val alerts = scanAlerts()
         if (alerts.isNotEmpty()) E2e.log("$TEST alerts of the real scan: ${alerts.map { it.tag ?: "summary" }}")
         alerts.forEach { notifications.cancel(it.tag, it.id) }
+        E2e.waitUntil("no app alert left after the cancel", CANCEL_TIMEOUT_MS, diagnose = ::diagnostics) {
+            scanAlerts().isEmpty()
+        }
     }
+
+    private fun scanAlerts(): List<StatusBarNotification> =
+        notifications.activeNotifications.filter { it.notification.channelId == AppAlerts.CHANNEL }
 
     /** CI grants POST_NOTIFICATIONS with `pm grant` (the foreground notification is checked). */
     private fun requireNotificationsAllowed() {
@@ -621,6 +640,7 @@ class AppScanWorkerEndToEndTest {
         const val STEP_TIMEOUT_MS = 60_000L
         const val FILTER_TIMEOUT_MS = 60_000L
         const val ROW_TIMEOUT_MS = 60_000L
+        const val CANCEL_TIMEOUT_MS = 10_000L
 
         /** A first pass with the full analysis of every app (the images look rooted: `ro.debuggable=1`). */
         const val FULL_TIMEOUT_MS = 15 * 60_000L

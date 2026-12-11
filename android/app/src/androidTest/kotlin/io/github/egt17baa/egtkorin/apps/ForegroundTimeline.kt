@@ -175,6 +175,9 @@ internal sealed interface ServiceState {
     ) : ServiceState
 }
 
+/** A [ServiceSample.category] of the scan's service in the foreground with the scan's own id (3): the rules' «FG3». */
+internal val SCAN_FOREGROUND: String = "FG${AppScanWorker.NOTIFICATION_ID}"
+
 internal data class ServiceSample(
     val startMs: Long,
     val endMs: Long,
@@ -309,7 +312,7 @@ internal object ForegroundShapes {
         val plain = { polls: List<TimelinePoll> -> polls.any { it.notifState == NotifState.PLAIN } }
         val left = after.lastOrNull()?.notification != null
         return listOfNotNull(
-            "ii".takeIf { fitted.any { it.category != "FG${AppScanWorker.NOTIFICATION_ID}" } },
+            "ii".takeIf { fitted.any { it.category != SCAN_FOREGROUND } },
             "iii".takeIf { left },
             "i".takeIf { plain(during) },
             "gap-plain".takeIf { plain(gaps) },

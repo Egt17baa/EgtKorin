@@ -9,9 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 FIELDS = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
-OPTIONAL = {"members", "exclude"}
+OPTIONAL = {"members", "exclude", "column"}
 KINDS = {"ads", "trackers", "phishing", "malware", "hashes"}
-FORMATS = {"hosts", "domains", "adblock", "hashes"}
+HASH_FORMATS = {"hashes", "hashes-csv"}
+FORMATS = {"hosts", "domains", "adblock"} | HASH_FORMATS
 APPROVED = {
     "eset-malware-ioc",
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
@@ -20,7 +21,24 @@ APPROVED = {
     # Plan 4 (dictamen docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md)
     "durablenapkin-scam", "infinitytec-scams", "shadowwhisperer-scam", "talos-iocs", "nocoin",
     "adguard-cname-trackers",
+    # Plan 5b Task 7c (dictamen docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md, user 2026-12-10)
+    "echap-stalkerware-hashes", "echap-stalkerware-domains",
 }
+# Every CI check identifies Echap by this URL prefix, never by its name (credit removal, director S4).
+ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
+ECHAP_REPO = "https://github.com/AssoEchap/stalkerware-indicators"
+# The NOTICE block of the Echap card (8 lines), one string: NoticeTest.kt holds the same one.
+ECHAP_NOTICE = (
+    "- Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -\n"
+    "  https://github.com/AssoEchap/stalkerware-indicators - files samples.csv (SHA256 column) and\n"
+    "  generated/hosts - licensed under CC BY 4.0\n"
+    "  (https://creativecommons.org/licenses/by/4.0/). Provided \"as is\", without warranties; see\n"
+    "  the licence, section 5. The source states: \"there is no guarantee that it is accurate\".\n"
+    "  Modified by EgtKorin: entries normalised, deduplicated, filtered (EgtKorin allow-lists and\n"
+    "  corrections) and merged with other lists, then compiled to the EgtKorin binary list format.\n"
+    "  No cooperation, partnership or endorsement by Echap is implied.\n"
+)
+README_ECHAP = "Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`"
 # Downloaded only to be subtracted (kind "exclude"); never published nor in NOTICE.
 EXCLUDE_ONLY = {"norwegianlist"}
 DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$")
@@ -45,8 +63,9 @@ def legal_tables():
             archive = re.match(r"^(null|zip)(?: \(`members: \"(.*)\"`\))?$", cells[3])
             if archive is None:  # table header
                 continue
+            fmt = re.match(r"^([a-z-]+)(?: \(`column: \"(.*)\"`\))?$", cells[2])
             rows[m.group(1)] = {
-                "kind": cells[1], "format": cells[2],
+                "kind": cells[1], "format": fmt.group(1), "column": fmt.group(2),
                 "archive": None if archive.group(1) == "null" else "zip",
                 "members": archive.group(2), "license": cells[5],
                 "url": cells[6].strip("`"),
@@ -55,6 +74,20 @@ def legal_tables():
         if m:
             names[m.group(1)] = cells[1]
     return rows, names
+
+
+def legal_section(heading_prefix):
+    """The text of the `## ` or `### ` section of fuentes-de-datos.md whose heading starts with `heading_prefix`."""
+    text = LEGAL.read_text(encoding="utf-8")
+    level = heading_prefix.split(" ", 1)[0]
+    start = text.index("\n" + heading_prefix) + 1
+    end = re.compile(r"^#{1,%d} " % len(level), re.M).search(text, start + len(heading_prefix))
+    return text[start:end.start() if end else len(text)]
+
+
+def flat(text):
+    """Text with every run of whitespace (line breaks and list indentation included) as one space."""
+    return re.sub(r"\s+", " ", text)
 
 
 def legal_anchors():
@@ -87,10 +120,17 @@ class SourcesJson(unittest.TestCase):
             self.assertRegex(sid, r"^[a-z0-9-]{1,32}$")
             if sid in EXCLUDE_ONLY:
                 self.assertEqual(s["kind"], "exclude", sid)
-                self.assertNotEqual(s["format"], "hashes", sid)
+                self.assertNotIn(s["format"], HASH_FORMATS, sid)
             else:
                 self.assertIn(s["kind"], KINDS, sid)
             self.assertIn(s["format"], FORMATS, sid)
+            # kind "hashes" <-> a hash format; `column` exactly with "hashes-csv" (Task 7c, N4/N5).
+            self.assertEqual(s["kind"] == "hashes", s["format"] in HASH_FORMATS, sid)
+            self.assertEqual("column" in s, s["format"] == "hashes-csv", sid)
+            if "column" in s:
+                c = s["column"]
+                self.assertTrue(isinstance(c, str) and 0 < len(c.encode("utf-8")) <= 64, sid)
+                self.assertFalse(any(ord(ch) < 32 or 0x7f <= ord(ch) <= 0x9f for ch in c), sid)
             self.assertTrue(s["url"].startswith("https://") and len(s["url"]) > 8, sid)
             self.assertIn(s["archive"], (None, "zip"), sid)
             self.assertIsNone(s["auth"], sid)
@@ -111,6 +151,7 @@ class SourcesJson(unittest.TestCase):
             for k in ("kind", "format", "url", "archive", "license"):
                 self.assertEqual(s[k], want[k], f"{sid}.{k}")
             self.assertEqual(s.get("members"), want["members"], f"{sid}.members")
+            self.assertEqual(s.get("column"), want["column"], f"{sid}.column")
             self.assertEqual(s["name"], names[sid], f"{sid}.name")
             self.assertEqual(s["legal"], f"docs/legal/fuentes-de-datos.md#{sid}", sid)
 
@@ -138,8 +179,34 @@ class SourcesJson(unittest.TestCase):
         for bad in ("clickthroughs", "microsites", "mail_trackers"):
             self.assertNotIn(bad, url)
 
+    def test_echap_only_approved_files(self):
+        # Condition (c) of the Echap card: only samples.csv (column SHA256) and generated/hosts.
+        echap = {s["id"]: s for s in self.doc["sources"] if s["url"].startswith(ECHAP_PREFIX)}
+        self.assertEqual(len(echap), 2, sorted(echap))
+        hashes = [s for s in echap.values() if s["kind"] == "hashes"]
+        domains = [s for s in echap.values() if s["kind"] != "hashes"]
+        self.assertEqual(len(hashes), 1)
+        self.assertEqual(len(domains), 1)
+        self.assertTrue(hashes[0]["url"].endswith("/master/samples.csv"), hashes[0]["url"])
+        self.assertEqual((hashes[0]["format"], hashes[0].get("column")), ("hashes-csv", "SHA256"))
+        self.assertTrue(domains[0]["url"].endswith("/master/generated/hosts"), domains[0]["url"])
+        self.assertEqual((domains[0]["kind"], domains[0]["format"]), ("malware", "domains"))
+        for s in self.doc["sources"]:
+            for bad in ("hosts_full", "watchware"):
+                self.assertNotIn(bad, s["url"], s["id"])
+
     def test_notice_attributions(self):
         notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        # Echap (CC-BY-4.0, Task 7c): the card's 8-line block, whole, after the ESET BSD text.
+        self.assertIn(ECHAP_NOTICE, notice)
+        self.assertIn(ECHAP_REPO, notice)
+        self.assertGreater(notice.index(ECHAP_NOTICE), notice.index("ESET spol. s r.o."))
+        self.assertIn("\n\n" + ECHAP_NOTICE, notice)
+        # The card in fuentes-de-datos.md quotes the same block.
+        card = legal_section("### echap-stalkerware-hashes")
+        fence = re.search(r"```text\n(.*?)\n *```", card, re.S).group(1).split("\n")
+        indent = len(fence[0]) - len(fence[0].lstrip(" "))
+        self.assertEqual("\n".join(line[indent:] for line in fence) + "\n", ECHAP_NOTICE)
         for needle in (
             "https://github.com/durablenapkin/scamblocklist", "Copyright (c) 2019 durablenapkin",
             "https://github.com/infinitytec/blocklists", "Copyright (c) 2025 infinitytec",
@@ -158,6 +225,65 @@ class SourcesJson(unittest.TestCase):
         # Never redistributed, so never attributed as distributed data.
         self.assertNotIn("NorwegianList", notice)
         self.assertNotIn("DandelionSprout", notice)
+
+    def test_readme_credits_echap(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("## Fuentes de datos", readme)
+        self.assertIn(README_ECHAP, readme.split("## Fuentes de datos", 1)[1])
+
+    def test_fuentes_has_credit_removal_note(self):
+        # Condition (g): if Echap asks to remove its credit, every place that names it is listed (director S4).
+        section = flat(legal_section("## 4. "))
+        m = re.search(r"retire su crédito.*?(?=\s\d+\. \*\*|$)", section)
+        self.assertIsNotNone(m, "§4.3 has no credit removal note")
+        note = m.group(0)
+        for place in ("`NOTICE`", "`README.md`", "manifiesto", "§2", "§4.2", "§4.7", "`apps_known_malware_match`",
+                      "test_notice_attributions", "test_readme_credits_echap", "NoticeTest", "AppStringsTest"):
+            self.assertIn(place, note)
+
+    def test_fuentes_claims_channels_name_echap(self):
+        # Condition (e): the claims channel (§4.2) and «App marcada por error» (§4.7) name Echap.
+        section = flat(legal_section("## 4. "))
+        claims = re.search(r"2\. \*\*Canal de reclamación\.\*\*(.*?)(?= 3\. \*\*)", section).group(1)
+        self.assertIn("Echap", claims)
+        self.assertIn("contact AT echap.eu.org", claims)
+        unquoted = flat(re.sub(r"^\s*> ?", "", legal_section("## 4. "), flags=re.M))
+        wrong_app = re.search(r"7\. \*\*App marcada por error\*\*(.*)", unquoted).group(1)
+        self.assertIn("ESET `malware-ioc`, Cisco Talos IOCs o Echap `stalkerware-indicators`", wrong_app)
+
+    def test_hash_sources_table_complete(self):
+        # Every kind "hashes" source has a row in §6 «Fuentes de hashes» (N12).
+        section = legal_section("## 6. ")
+        ids = set(re.findall(r"^\| \[?`([a-z0-9-]+)`", section, re.M))
+        for s in self.doc["sources"]:
+            if s["kind"] == "hashes":
+                self.assertIn(s["id"], ids)
+        # The sources sentence names the three sources everywhere (Task 7c, :598).
+        text = flat(LEGAL.read_text(encoding="utf-8"))
+        self.assertNotIn("ESET y Cisco Talos", text)
+        self.assertIn("fuentes de la lista: ESET, Cisco Talos y Echap", text)
+
+    def test_echap_open_conditions_listed(self):
+        card = legal_section("### echap-stalkerware-hashes")
+        head, sep, rest = card.partition("**Condiciones abiertas**")
+        self.assertTrue(sep, "no «Condiciones abiertas» list in the Echap card")
+        open_list = re.match(r".*?:\n((?:  +- [^\n]*\n(?:    +[^\n]*\n)*)+)", rest, re.S).group(1)
+        items = [flat(i) for i in re.split(r"\n(?=  +- )", open_list.strip("\n"))]
+        self.assertEqual(len(items), 3, items)
+        self.assertIn("(f) el aviso legal futuro lleva la salvedad sobre datos de terceros — plan que redacte el "
+                      "aviso legal", items[0])
+        self.assertIn("(g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 "
+                      "(§4.3)", items[1])
+        self.assertIn("Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada "
+                      "Echap — procedimiento de release del Plan 6", items[2])
+        self.assertFalse(any("(h)" in i for i in items))
+        # (h) is closed: the user decided not to write to Echap.
+        self.assertIn("El usuario decidió el 2026-12-10 no escribir a Echap: el enlace del README a la CC BY 4.0 "
+                      "basta según el dictamen.", flat(card))
+        # §4.3: the six-monthly review reads Echap's licence line and its sources paragraph from 2027-06-10.
+        review = flat(legal_section("## 4. "))
+        self.assertIn("2027-06-10", review)
+        self.assertIn("These indicators are largely based on", review)
 
 
 class DomainFiles(unittest.TestCase):
@@ -215,6 +341,25 @@ class DomainFiles(unittest.TestCase):
         self.check_trackers_doc(json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8")))
         # The APK asset is read with a 1 MiB cap (TrackerSignatures).
         self.assertLessEqual((ROOT / "data" / "trackers.json").stat().st_size, 1 << 20)
+
+    def test_debug_merge_with_the_e2e_signature_stays_valid(self):
+        # Plan 5b Task 7: the debug APK's asset is data/trackers.json plus android/e2e-target/tracker.json
+        # (Gradle task mergeDebugTrackers). The merged document must still pass the engine's rules, and the e2e
+        # entry must never shadow a real signature.
+        doc = json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8"))
+        extra_doc = json.loads((ROOT / "android" / "e2e-target" / "tracker.json").read_text(encoding="utf-8"))
+        self.check_trackers_doc(extra_doc)
+        self.assertEqual(len(extra_doc["trackers"]), 1)
+        extra = extra_doc["trackers"][0]
+        self.assertEqual(extra["id"], "e2e-test")
+        self.assertEqual(extra["prefixes"], ["Lio/github/egt17baa/e2etarget/tracker/"])
+        self.assertIn(extra["category"], {"ads", "analytics", "crash", "marketing"})
+        self.assertNotIn(extra["id"], {t["id"] for t in doc["trackers"]})
+        # mergeDebugTrackers writes only these keys and fails the build on any other (Task 7c carry).
+        for t in doc["trackers"] + extra_doc["trackers"]:
+            self.assertEqual(set(t), {"id", "name", "category", "prefixes"}, t["id"])
+        doc["trackers"] = sorted(doc["trackers"] + [extra], key=lambda t: t["id"])
+        self.check_trackers_doc(doc)
 
     def test_trackers_doc_limits_match_the_reply(self):
         def doc(ids):

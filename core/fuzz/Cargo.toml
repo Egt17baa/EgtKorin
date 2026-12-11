@@ -147,3 +147,10 @@ path = "fuzz_targets/name_rules.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hash_csv"
+path = "fuzz_targets/hash_csv.rs"
+test = false
+doc = false
+bench = false

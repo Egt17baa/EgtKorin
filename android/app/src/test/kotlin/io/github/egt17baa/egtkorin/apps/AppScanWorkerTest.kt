@@ -19,6 +19,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.foregroundServiceBehavior
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -400,7 +401,7 @@ class AppScanWorkerTest {
         // Director decisions 6 §8: the entry into the foreground and every update are shown at once, not after
         // Android 12+'s deferral of about 10 s.
         for (foreground in Doubles.foregrounds) {
-            assertEquals(Notification.FOREGROUND_SERVICE_IMMEDIATE, fgsBehavior(foreground.notification))
+            assertEquals(Notification.FOREGROUND_SERVICE_IMMEDIATE, foreground.notification.foregroundServiceBehavior())
         }
         val last = updates.last().notification
         assertEquals(Notification.CATEGORY_PROGRESS, last.category)
@@ -771,13 +772,6 @@ class AppScanWorkerTest {
             state.value = transform(state.value)
         }
     }
-
-    /** The behaviour `Notification.Builder.setForegroundServiceBehavior` stored (no public getter). */
-    private fun fgsBehavior(n: Notification): Int =
-        Notification::class.java.getDeclaredField("mFgsDeferBehavior").run {
-            isAccessible = true
-            getInt(n)
-        }
 
     private companion object {
         const val WAIT_MS = 10_000L

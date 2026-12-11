@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.apps
 
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.AppScanDao
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppTrackerColumns
@@ -814,6 +815,8 @@ class AppScanner(
                 val before = previous?.copy(alertedKind = results.get(previous.packageName)?.alertedKind)
                 val marked = row.copy(alertedKind = AlertPolicy.carriedMark(before, row, isTrusted))
                 results.upsert(marked)
+                // Emulator tests only (debug build): a death here leaves a verdict stored but not alerted.
+                TestHooks.point("after-verdict-write")
                 val action = AlertPolicy.action(marked, isTrusted)
                 val published =
                     tellAlerts("app scan: alert failed", Published.NOTHING) { alerts.publish(marked, isTrusted) }

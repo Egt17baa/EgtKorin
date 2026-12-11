@@ -27,6 +27,15 @@ def manifest_for(files):
     return json.dumps({"format": 1, "generated_at": "2026-12-04T00:00:00Z", "lists": lists}).encode()
 
 
+ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
+
+
+def echap_sources():
+    """The Echap entries of data/sources.json, found by URL prefix (never by name)."""
+    doc = json.loads((Path(__file__).resolve().parent.parent / "data" / "sources.json").read_text(encoding="utf-8"))
+    return [s for s in doc["sources"] if s["url"].startswith(ECHAP_PREFIX)]
+
+
 def make_dir(root, files, sig=b"s" * 64):
     d = Path(root)
     for n, data in files.items():
@@ -372,6 +381,53 @@ class PublishTests(unittest.TestCase):
         self.assertIn("NOTICE.txt", body)
         self.assertIn("third-party", body)
 
+    def cc_by_manifest(self):
+        return {"format": 1, "lists": [
+            {"file": "malware-bbbbbbbbbbbbbbbb.khs", "sources": [
+                {"id": "a", "license": "MIT"}, {"id": "echap", "license": "CC-BY-4.0"}]},
+            {"file": "ads-aaaaaaaaaaaaaaaa.kfl", "sources": [{"id": "b", "license": "Unlicense"}]}]}
+
+    def test_release_body_adds_cc_by_sentence(self):
+        licences = pl.manifest_licences(self.cc_by_manifest())
+        body = pl.release_body("o/r", licences)
+        self.assertIn(pl.CC_BY_SENTENCE, body)
+        self.assertEqual(
+            pl.CC_BY_SENTENCE,
+            "Lists are modified versions of the listed sources (normalised, deduplicated, filtered and "
+            "merged); see NOTICE.")
+        self.assertTrue(body.startswith(pl.release_body("o/r")))
+        self.assertEqual(body.count(pl.CC_BY_SENTENCE), 1)
+
+    def test_release_body_without_cc_by_is_unchanged(self):
+        base = pl.release_body("o/r")
+        self.assertEqual(pl.release_body("o/r", frozenset()), base)
+        self.assertEqual(pl.release_body("o/r", frozenset({"MIT", "BSD-2-Clause", "cc-by-4.0"})), base)
+        self.assertEqual(base, (
+            "Signed EgtKorin lists (automatic). Not an app release.\n\n"
+            "The lists derive from third-party sources, each under its own licence. "
+            "Attribution and licence notices: https://github.com/o/r/blob/main/NOTICE (also attached here as "
+            "NOTICE.txt). Source-by-source licence review: "
+            "https://github.com/o/r/blob/main/docs/legal/fuentes-de-datos.md"))
+
+    def test_manifest_licences_reads_every_source(self):
+        self.assertEqual(pl.manifest_licences(self.cc_by_manifest()), frozenset({"MIT", "CC-BY-4.0", "Unlicense"}))
+        self.assertEqual(pl.manifest_licences({"lists": [{"sources": []}, {"file": "x"}]}), frozenset())
+        # A malformed manifest adds nothing (the publish step has validated its structure already).
+        for bad in ({}, [], None, {"lists": "x"}, {"lists": [None, {"sources": [None, {"license": 3}, "x"]}]}):
+            self.assertEqual(pl.manifest_licences(bad), frozenset())
+
+    def test_publish_passes_the_manifest_licences_to_the_release_body(self):
+        files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"}
+        d = make_dir(self.tmp.name, files)
+        doc = json.loads((d / "manifest.json").read_bytes())
+        doc["lists"][0]["sources"] = [{"id": "echap", "license": "CC-BY-4.0"}]
+        (d / "manifest.json").write_bytes(json.dumps(doc).encode())
+        api = FakeApi(body="old")
+        code, _, _ = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice)], api=api, environ={})
+        self.assertEqual(code, 0)
+        self.assertEqual(api.body, pl.release_body("o/r", frozenset({"CC-BY-4.0"})))
+        self.assertIn(pl.CC_BY_SENTENCE, api.body)
+
     def test_stale_release_body_is_updated(self):
         api = FakeApi(body="Signed EgtKorin lists (automatic). Not an app release.")
         self.assertEqual(self.go(api)[0], 0)
@@ -381,6 +437,43 @@ class PublishTests(unittest.TestCase):
         code, out, _ = self.go(api, "--dry-run")
         self.assertEqual(api.ops(), [])
         self.assertIn("would update release notes", out)
+
+    def echap_manifest_dir(self):
+        """A local dir whose manifest names the real Echap entries of data/sources.json (name, url, license)."""
+        files = {"hashes-aaaaaaaaaaaaaaaa.khs": b"HHH", "malware-bbbbbbbbbbbbbbbb.kfl": b"MMM"}
+        d = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        make_dir(d, files)
+        doc = json.loads((d / "manifest.json").read_bytes())
+        for lst in doc["lists"]:
+            lst["sources"] = [{k: s[k] for k in ("name", "url", "license")} for s in echap_sources()
+                              if (s["kind"] == "hashes") == (lst["kind"] == "hashes")]
+        (d / "manifest.json").write_bytes(json.dumps(doc).encode())
+        return d
+
+    def test_publish_updates_release_notes_when_cc_by_source_appears(self):
+        # Task 7c: lists-current already exists with today's notes; the first build with Echap updates them.
+        d = self.echap_manifest_dir()
+        argv = ["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice)]
+        api = FakeApi(body=pl.release_body("o/r"))
+        code, out, _ = run(argv + ["--dry-run"], api=api, environ={})
+        self.assertEqual(code, 0)
+        self.assertIn("would update release notes", out)
+        self.assertEqual(api.ops(), [])
+        code, out, _ = run(argv, api=api, environ={})
+        self.assertEqual(code, 0)
+        self.assertIn("update release notes", out)
+        self.assertEqual(api.ops()[0], ("update_release", 5))
+        self.assertEqual(api.body, pl.release_body("o/r") + "\n\n" + pl.CC_BY_SENTENCE)
+
+    def test_echap_licence_is_the_exact_cc_by_key(self):
+        # The CC-BY sentence keys on the exact string: another spelling would drop the attribution silently.
+        echap = echap_sources()
+        self.assertEqual(len(echap), 2)
+        for s in echap:
+            self.assertEqual(s["license"], pl.CC_BY_LICENCE, s["id"])
+        manifest = {"lists": [{"sources": [{k: s[k] for k in ("name", "url", "license")}]} for s in echap]}
+        self.assertIn(pl.CC_BY_LICENCE, pl.manifest_licences(manifest))
+        self.assertIn(pl.CC_BY_SENTENCE, pl.release_body("o/r", pl.manifest_licences(manifest)))
 
     def test_signature_and_manifest_replaced_back_to_back(self):
         """I2: the window without a matching pair is only delete+upload, nothing in between."""

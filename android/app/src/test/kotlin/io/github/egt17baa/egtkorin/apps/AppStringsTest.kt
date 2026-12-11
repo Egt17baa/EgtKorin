@@ -88,12 +88,12 @@ class AppStringsTest {
     @Test
     fun known_malware_match_is_the_fixed_sentence() {
         assertEquals(
-            "One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos)",
+            "One of its files matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)",
             appsStrings("values")["apps_known_malware_match"],
         )
         assertEquals(
             "Uno de sus archivos coincide con una muestra de la lista de malware conocido " +
-                "(fuentes de la lista: ESET y Cisco Talos)",
+                "(fuentes de la lista: ESET, Cisco Talos y Echap)",
             appsStrings("values-es")["apps_known_malware_match"],
         )
     }

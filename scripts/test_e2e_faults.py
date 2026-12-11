@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for e2e_faults.py (Task 6d; director decisions 6 §4): made-up log excerpts in the formats of AOSP's
-AndroidRuntime, libc, debuggerd, tombstoned, ActivityManager, lmkd and the kernel low-memory killer."""
+"""Tests for e2e_faults.py (Task 6d, Task 7; director decisions 6 §4, §5 n-1 to n-3): made-up log excerpts in the
+formats of AOSP's AndroidRuntime, libc, debuggerd, tombstoned, ActivityManager (and its event log), lmkd and the
+kernel low-memory killer."""
 import io
 import sys
 import tempfile
@@ -44,8 +45,12 @@ def native_crash(pid, name, n=0):
     ]
 
 
-def declare(process, count):
-    return line(90, "I EgtKorinE2E: e2e-declared-fault process=%s count=%d what=made up" % (process, count))
+def declare(process, count, kind="signal", n=90):
+    return line(n, "I EgtKorinE2E: e2e-declared-fault process=%s kind=%s count=%d what=made up" % (process, kind, count))
+
+
+def died(pid, name, n=60):
+    return line(n, "I ActivityManager: Process %s (pid %s) has died: fg  SVC" % (name, pid))
 
 
 LMKD_MAIN = line(50, "I lowmemorykiller: Kill '%s' (%s), uid 10077, oom_score_adj 0 to free 90000kB rss" % (PKG, MAIN))
@@ -90,7 +95,7 @@ class Faults(unittest.TestCase):
         self.assertVerdict(ef.RED, run([declare("main", 1)] + native_crash(ANALYZER, PKG + ":analyzer")))
 
     def test_marker_outside_the_e2e_tag_is_not_a_declaration(self):
-        added = [line(1, "I SomeoneElse: e2e-declared-fault process=analyzer count=1 what=x")]
+        added = [line(1, "I SomeoneElse: e2e-declared-fault process=analyzer kind=signal count=1 what=x")]
         added += native_crash(ANALYZER, PKG + ":analyzer")
         self.assertVerdict(ef.RED, run(added))
 
@@ -120,8 +125,100 @@ class Faults(unittest.TestCase):
 
     def test_analyzer_unbind_kill_is_not_a_fault(self):
         added = [line(1, "I ActivityManager: Killing %s:%s:analyzer/u0i39 (adj 0): isolated not needed"
-                      % (ANALYZER, PKG))]
+                      % (ANALYZER, PKG)), died(ANALYZER, PKG + ":analyzer")]
         self.assertVerdict(ef.GREEN, run(added))
+
+    def test_am_kill_event_explains_a_death(self):
+        added = [line(1, "I am_kill : [0,%s,%s:analyzer,0,isolated not needed]" % (ANALYZER, PKG)),
+                 line(2, "I am_proc_died: [0,%s,%s:analyzer,0,19]" % (ANALYZER, PKG))]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_force_stop_at_the_end_of_the_run_is_not_a_fault(self):
+        added = [line(1, "I ActivityManager: Killing %s:%s/u0a77 (adj 0): stop %s due to finished inst"
+                      % (MAIN, PKG, PKG)), died(MAIN, PKG)]
+        self.assertVerdict(ef.GREEN, run(added))
+
+
+class Kinds(unittest.TestCase):
+    """n-3 and o-2: kind, process and order."""
+
+    def assertVerdict(self, want, result):
+        verdict, report = result
+        self.assertEqual(want, verdict, "\n".join(report))
+
+    def test_right_kind_is_accepted(self):
+        self.assertVerdict(ef.GREEN, run([declare("analyzer", 1, "signal")] + native_crash(ANALYZER, PKG + ":analyzer")))
+
+    def test_wrong_kind_is_red(self):
+        for kind in ("crash", "anr", "kill"):
+            with self.subTest(kind=kind):
+                added = [declare("analyzer", 1, kind)] + native_crash(ANALYZER, PKG + ":analyzer")
+                self.assertVerdict(ef.RED, run(added))
+
+    def test_anr_declared_as_a_crash_is_red(self):
+        added = [declare("main", 1, "crash"), line(95, "E ActivityManager: ANR in %s" % PKG),
+                 line(96, "E ActivityManager: PID: %s" % MAIN)]
+        self.assertVerdict(ef.RED, run(added))
+
+    def test_java_crash_declared_as_a_crash_is_green(self):
+        added = [declare("main", 1, "crash"), line(95, "E AndroidRuntime: FATAL EXCEPTION: main"),
+                 line(96, "E AndroidRuntime: Process: %s, PID: %s" % (PKG, MAIN))]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_fault_before_its_declaration_is_red(self):
+        # o-2: a declaration made after the fault does not cover it.
+        self.assertVerdict(ef.RED, run(native_crash(ANALYZER, PKG + ":analyzer", 0) + [declare("analyzer", 1, n=95)]))
+
+    def test_marker_without_kind_is_not_a_declaration(self):
+        added = [line(1, "I EgtKorinE2E: e2e-declared-fault process=analyzer count=1 what=old format")]
+        self.assertVerdict(ef.RED, run(added + native_crash(ANALYZER, PKG + ":analyzer", 10)))
+
+    def test_undeclared_self_kill_of_the_analyzer_is_red(self):
+        # A death with no ActivityManager kill and no other fault: Process.killProcess, or the analyzer's watchdog.
+        self.assertVerdict(ef.RED, run([died(ANALYZER, PKG + ":analyzer", 95)]))
+
+    def test_declared_kill_of_the_analyzer_is_green(self):
+        added = [declare("analyzer", 1, "kill"), died(ANALYZER, PKG + ":analyzer", 95)]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_declared_kill_that_did_not_happen_is_red(self):
+        self.assertVerdict(ef.RED, run([declare("analyzer", 1, "kill")]))
+
+    def test_native_crash_is_not_also_a_kill(self):
+        added = [declare("analyzer", 1)] + native_crash(ANALYZER, PKG + ":analyzer") + [
+            died(ANALYZER, PKG + ":analyzer", 99)]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_low_memory_death_is_not_a_kill_fault(self):
+        added = [line(1, "I lowmemorykiller: Kill '%s:analyzer' (%s), uid 99039, oom_score_adj 900" % (PKG, ANALYZER)),
+                 died(ANALYZER, PKG + ":analyzer")]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_run_ended_by_its_declared_kill_of_main_is_green(self):
+        # Task 7, the kill between saving and alerting: «Process crashed», the kill declared before it.
+        added = [declare("main", 1, "kill"), died(MAIN, PKG, 95)]
+        self.assertVerdict(ef.GREEN, run(added, passed=False, died=True, mode="push"))
+
+    def test_run_ended_by_an_undeclared_kill_of_main_is_red(self):
+        self.assertVerdict(ef.RED, run([died(MAIN, PKG, 95)], passed=False, died=True, mode="push"))
+
+    def test_declared_kill_of_main_does_not_excuse_another_fault(self):
+        added = [declare("main", 1, "kill"), died(MAIN, PKG, 95)] + native_crash(ANALYZER, PKG + ":analyzer", 96)
+        self.assertVerdict(ef.RED, run(added, passed=False, died=True, mode="push"))
+
+    def test_kill_evidence_of_an_earlier_instance_does_not_explain_a_death(self):
+        # n-1: the pid was killed by ActivityManager once, then reused by a new analyzer that kills itself.
+        added = [line(1, "I ActivityManager: Killing %s:%s:analyzer/u0i39 (adj 0): isolated not needed"
+                      % (ANALYZER, PKG)), died(ANALYZER, PKG + ":analyzer", 2),
+                 line(3, "I ActivityManager: Start proc %s:%s:analyzer/u0i41 for service %s/.analyzer"
+                      % (ANALYZER, PKG, PKG)), died(ANALYZER, PKG + ":analyzer", 95)]
+        self.assertVerdict(ef.RED, run(added))
+
+    def test_reused_pid_fails_closed(self):
+        # n-1: the analyzer's pid, reused by another process that then crashes, is still taken for the analyzer.
+        added = [line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid %s (other), pid %s (com.other.app)"
+                      % (ANALYZER, ANALYZER))]
+        self.assertVerdict(ef.RED, run(added))
 
 
 class Deaths(unittest.TestCase):
@@ -173,6 +270,57 @@ class Deaths(unittest.TestCase):
         self.assertVerdict(ef.RED, run([LMKD_MAIN], passed=False, died=False))
 
 
+class IsolatedName(unittest.TestCase):
+    """The name Android 14+ gives the isolated `:analyzer` (push run 48739766636, API 34, 37.0 and 37.2):
+    `<package>:analyzer:<service class>`, in ActivityManager's start, kill and death lines and in debuggerd's.
+    Before Task 7's follow-up the classifier read none of them: a crash of the real analyzer went unseen."""
+    NAME = PKG + ":analyzer:" + PKG + ".analyzer.FileAnalyzerService"
+    PID = "5430"
+
+    def assertVerdict(self, want, result):
+        verdict, report = result
+        self.assertEqual(want, verdict, "\n".join(report))
+
+    def start(self, n=0):
+        return line(n, "I ActivityManager: Start proc %s:%s/u0i6 for service {%s/%s.analyzer.FileAnalyzerService}"
+                    % (self.PID, self.NAME, PKG, PKG))
+
+    def test_real_name_is_labelled_analyzer(self):
+        self.assertEqual("analyzer", ef.Patterns(PKG).label(self.NAME))
+        self.assertEqual("analyzer", ef.Patterns(PKG).label(PKG + ":analyzer"))
+        self.assertEqual("main", ef.Patterns(PKG).label(PKG))
+
+    def test_undeclared_crash_of_the_real_analyzer_is_red(self):
+        verdict, report = run([self.start()] + native_crash(self.PID, self.NAME, 10))
+        self.assertEqual(ef.RED, verdict, "\n".join(report))
+        self.assertIn("process analyzer: signal fault undeclared", "\n".join(report))
+
+    def test_declared_crash_of_the_real_analyzer_is_green(self):
+        added = [self.start(), declare("analyzer", 1, n=5)] + native_crash(self.PID, self.NAME, 10)
+        added.append(line(20, "I ActivityManager: Process %s (pid %s) has died: vis BTOP" % (self.NAME, self.PID)))
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_unbind_kill_of_the_real_analyzer_is_not_a_fault(self):
+        added = [self.start(),
+                 line(10, "I ActivityManager: Killing %s:%s/u0a192i6 (adj 0): isolated not needed"
+                      % (self.PID, self.NAME)),
+                 died(self.PID, self.NAME, 11)]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_undeclared_self_kill_of_the_real_analyzer_is_red(self):
+        self.assertVerdict(ef.RED, run([self.start(), died(self.PID, self.NAME, 95)]))
+
+    def test_declared_self_kill_of_the_real_analyzer_is_green(self):
+        added = [self.start(), declare("analyzer", 1, "kill", 5), died(self.PID, self.NAME, 95)]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_event_log_names_of_the_real_analyzer(self):
+        added = [line(1, "I am_kill : [0,%s,%s,0,isolated not needed]" % (self.PID, self.NAME)),
+                 line(2, "I am_proc_died: [0,%s,%s,0,19]" % (self.PID, self.NAME))]
+        self.assertVerdict(ef.GREEN, run(added))
+        self.assertVerdict(ef.RED, run([line(2, "I am_proc_died: [0,%s,%s,0,19]" % (self.PID, self.NAME))]))
+
+
 class Buffers(unittest.TestCase):
     API_26 = ("main: ring buffer is 16Mb (2Mb consumed), max entry is 5120b, max payload is 4068b\n"
               "system: ring buffer is 16Mb (1Mb consumed), max entry is 5120b, max payload is 4068b\n")
@@ -193,6 +341,48 @@ class Buffers(unittest.TestCase):
                     self.assertEqual(want, ef.main(["buffers", "--want-bytes", str(16 << 20), "--names", names]))
             finally:
                 sys.stdin = sys.__stdin__
+
+
+class Stream(unittest.TestCase):
+    """n-2 and o-3: windows over one streamed log; the lines between two steps belong to the next window."""
+
+    def test_windows_follow_each_other_and_keep_a_partial_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, end = Path(d, "stream"), Path(d, "end")
+            first = "\n".join(OLD + STARTS) + "\n"
+            crash = line(1, "E AndroidRuntime: Process: %s, PID: %s" % (PKG, MAIN))
+            path.write_bytes(first.encode() + crash[:20].encode())
+            size = path.stat().st_size
+            base = ["classify", "--package", PKG, "--mode", "push", "--stream", str(path), "--passed", "1",
+                    "--died", "0", "--end-out", str(end)]
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(ef.GREEN, ef.main(base + ["--start", "0", "--end", str(size)]))
+            cut = int(end.read_text())
+            self.assertEqual(len(first.encode()), cut)
+            # The crash completes later, between two steps: the next window reads it.
+            path.write_bytes(first.encode() + crash.encode() + b"\n")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(ef.RED, ef.main(base + ["--start", str(cut), "--end", str(path.stat().st_size)]))
+            self.assertIn("log window: bytes %d.." % cut, out.getvalue())
+
+    def test_pids_come_from_the_whole_stream(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "stream")
+            head = ("\n".join(STARTS) + "\n").encode()
+            tomb = line(1, "I tombstoned: received crash request for pid %s" % ANALYZER) + "\n"
+            path.write_bytes(head + tomb.encode())
+            args = ["classify", "--package", PKG, "--mode", "push", "--stream", str(path), "--start", str(len(head)),
+                    "--end", str(path.stat().st_size), "--passed", "1", "--died", "0"]
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(ef.RED, ef.main(args))
+
+    def test_snapshots_and_stream_together_are_a_usage_error(self):
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            from contextlib import redirect_stderr
+            with redirect_stderr(io.StringIO()):
+                ef.main(["classify", "--package", PKG, "--mode", "push", "--stream", "x", "--before", "y",
+                         "--start", "0", "--end", "0", "--passed", "1", "--died", "0"])
 
 
 class Cli(unittest.TestCase):

@@ -16,6 +16,7 @@ import stat
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,7 +32,8 @@ USER_AGENT = "EgtKorin-lists"
 CHUNK = 64 * 1024
 LOCAL_HOSTS = {"127.0.0.1"}
 REQUIRED = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
-OPTIONAL = {"members", "exclude"}
+OPTIONAL = {"members", "exclude", "column"}
+COLUMN_MAX_BYTES = 64
 ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 
 
@@ -59,6 +61,16 @@ def url_allowed(url, allow_insecure_localhost):
     if parts.scheme == "https":
         return True
     return parts.scheme == "http" and allow_insecure_localhost and host in LOCAL_HOSTS
+
+
+def _valid_column(column):
+    if not isinstance(column, str):
+        return False
+    try:
+        size = len(column.encode("utf-8"))
+    except UnicodeEncodeError:  # a lone surrogate from a JSON escape
+        return False
+    return 0 < size <= COLUMN_MAX_BYTES and not any(unicodedata.category(c) == "Cc" for c in column)
 
 
 def load_sources(path, allow_insecure_localhost=False):
@@ -90,6 +102,13 @@ def load_sources(path, allow_insecure_localhost=False):
         members = raw.get("members")
         if "members" in raw and (raw["archive"] != "zip" or not isinstance(members, str) or not members):
             raise FetchError("source %s: members needs archive zip and a non-empty pattern" % sid)
+        # `column` (Plan 5b Task 7c): present exactly when format is "hashes-csv"; a non-empty string of at
+        # most 64 bytes (UTF-8) without control characters. kind <-> format is checked by korin lists build.
+        if ("column" in raw) != (raw["format"] == "hashes-csv"):
+            raise FetchError("source %s: column is required with format hashes-csv and allowed with no other" % sid)
+        if "column" in raw and not _valid_column(raw["column"]):
+            raise FetchError("source %s: column must be a non-empty string of at most %d bytes without control "
+                             "characters" % (sid, COLUMN_MAX_BYTES))
         mb = raw["max_bytes"]
         if not isinstance(mb, int) or isinstance(mb, bool) or mb <= 0:
             raise FetchError("source %s: max_bytes must be a positive integer" % sid)

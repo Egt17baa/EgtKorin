@@ -3,10 +3,13 @@ package io.github.egt17baa.egtkorin.ui.settings
 
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.lists.UpdateFailure
 import io.github.egt17baa.egtkorin.lists.UpdateResult
@@ -76,5 +79,22 @@ class SettingsScreenTest {
         val state = SettingsState(listsInstalledAtUnix = now / 1000 - 8 * 86_400, nowMs = now)
         rule.setContent { AuroraTheme { SettingsScreen(state) } }
         rule.onNodeWithText("Las listas tienen más de 7 días", substring = true).performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `settings_links_to_licenses - the entry is a 48 dp button that opens the licences`() {
+        var opened = 0
+        rule.setContent {
+            AuroraTheme { SettingsScreen(SettingsState(), actions = SettingsActions(onLicenses = { opened++ })) }
+        }
+        // The entry is the LazyColumn's last item, below the fold: until the list scrolls to it, it is not composed
+        // and has no node, so performScrollTo (which needs the node) cannot reach it. Scroll the list instead.
+        val licences = hasText("Licencias", substring = true)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(licences)
+        rule
+            .onNode(licences)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, opened)
     }
 }

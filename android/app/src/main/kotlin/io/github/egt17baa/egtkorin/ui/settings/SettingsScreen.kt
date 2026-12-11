@@ -26,6 +26,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
+import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
@@ -44,6 +45,7 @@ fun SettingsScreen(
         if (state.failed) item { NoticeCard(stringResource(R.string.settings_failed)) }
         item { UpstreamCard(state, actions.onUpstream) }
         item { UpdatesCard(state, actions) }
+        item { LinkCard(stringResource(R.string.licenses_open), onClick = actions.onLicenses) }
     }
 }
 

@@ -149,6 +149,18 @@
       "legal": "docs/legal/fuentes-de-datos.md#nocoin"
     },
     {
+      "id": "echap-stalkerware-domains",
+      "kind": "malware",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "name": "Echap stalkerware-indicators (C2 domains)",
+      "license": "CC-BY-4.0",
+      "legal": "docs/legal/fuentes-de-datos.md#echap-stalkerware-domains"
+    },
+    {
       "id": "eset-malware-ioc",
       "kind": "hashes",
       "format": "hashes",
@@ -173,6 +185,19 @@
       "name": "Cisco Talos IOCs",
       "license": "CC0-1.0",
       "legal": "docs/legal/fuentes-de-datos.md#talos-iocs"
+    },
+    {
+      "id": "echap-stalkerware-hashes",
+      "kind": "hashes",
+      "format": "hashes-csv",
+      "column": "SHA256",
+      "url": "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 4194304,
+      "name": "Echap stalkerware-indicators (hashes)",
+      "license": "CC-BY-4.0",
+      "legal": "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"
     },
     {
       "id": "norwegianlist",

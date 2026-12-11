@@ -16,6 +16,13 @@ Huella SHA-256 del certificado de la APK (CN=Egt17baa):
 Clave pública de las listas (`data/keys/lists.pub`):
 `a169380bc7bfcda3daca1d500740a70704141784c143222a83afd759193b2080`
 
+## Fuentes de datos
+
+Fuentes de las listas que piden atribución en este README (las demás, con su licencia, en
+[`NOTICE`](NOTICE) y en [fuentes-de-datos.md](docs/legal/fuentes-de-datos.md)):
+
+- Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`.
+
 ## Límites conocidos del antivirus de apps
 
 **Origen de las apps: qué comprueba EgtKorin y qué no.** Cuando puede, EgtKorin comprueba qué

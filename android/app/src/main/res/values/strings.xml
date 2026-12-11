@@ -158,7 +158,7 @@
     <!-- App alerts (Plan 5a task 12). Only a hash match says «malware», with the fixed sentence; never a family. -->
     <string name="apps_alert_channel">App alerts</string>
     <string name="apps_alert_malware_title">Known-malware match: %1$s</string>
-    <string name="apps_known_malware_match">One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos)</string>
+    <string name="apps_known_malware_match">One of its files matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)</string>
     <string name="apps_alert_high_title">High risk: %1$s</string>
     <string name="apps_alert_high_summary">%1$d apps with high risk</string>
     <string name="apps_alert_public">EgtKorin alert about an app</string>
@@ -254,4 +254,8 @@
     <string name="apps_action_uninstall">Uninstall</string>
     <string name="apps_uninstall_note">EgtKorin uninstalls nothing by itself: Android will ask you to confirm.</string>
     <string name="apps_action_app_settings">Open app settings</string>
+    <string name="licenses_open">Licences</string>
+    <string name="licenses_title">Licences</string>
+    <string name="licenses_intro">The full NOTICE of EgtKorin: the notices and licences of the code it uses and of the data sources of its lists, with their attribution. You can select and copy the text.</string>
+    <string name="licenses_unreadable">The licences notice could not be read.</string>
 </resources>

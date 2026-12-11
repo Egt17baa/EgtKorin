@@ -800,16 +800,22 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
 - **`AppScanEndToEndTest`** (`app/src/androidTest/.../apps/`, Plan 5a tarea 16): el antivirus de apps de principio a fin
   con el `AppScanner` de producción, el motor real, `PackageManager`, Room (en memoria) y `AppAlerts` (avisos reales).
   El objetivo es una APK fabricada por el proyecto, sin permisos, componentes ni recursos (`android/e2e-target`, paquete
-  `io.github.egt17baa.egtkorin.e2etarget`, minSdk 26, targetSdk 35), con una clase
+  `io.github.egt17baa.egtkorin.e2etarget`, minSdk 34, targetSdk 35), con una clase
   `io.github.egt17baa.e2etarget.tracker.Probe` que no hace nada. La construye
   `scripts/build_e2e_target.sh <sdk> <salida>` (javac → d8 → aapt2 link → zipalign → apksigner, con la plataforma y las
   build-tools fijadas y una clave EC efímera creada con `keytool` y borrada al terminar) y deja `e2e-target.apk` y su
-  SHA-256 en `e2e-target.sha256`. **No entra nunca en la APK de la app**: solo se instala en el emulador (el hash de la
+  SHA-256 en `e2e-target.sha256`, y dos variantes para `AnalyzerEndToEndTest` (más abajo), `e2e-target-crash.apk` y
+  `e2e-target-hang.apk` con sus `.sha256`: la misma APK, firmada con la misma clave, más una entrada vacía en la raíz
+  llamada `egtkorin-test-hook-crash` o `egtkorin-test-hook-hang`. **No entra nunca en la APK de la app**: solo se instala en el emulador (el hash de la
   APK reproducible no cambia). La CI la instala junto a la app, concede `POST_NOTIFICATIONS` siempre (`pm grant`;
   sin él Android descarta los avisos) y lanza esta clase sola y antes que las demás con `-e e2eTargetSha256 <sha256>`;
   la ejecución principal la excluye (`-e notClass`). La prueba escribe en `cacheDir` su propia lista KHS1 (`KHS1`,
   versión 1, el hash inyectado) y usa una firma de rastreador propia (`e2e-test`, prefijo
-  `Lio/github/egt17baa/e2etarget/tracker/`): ni prefijos de terceros ni malware real. Sin el argumento o sin el objetivo
+  `Lio/github/egt17baa/e2etarget/tracker/`): ni prefijos de terceros ni malware real. El paso de rastreadores corre en
+  el analizador aislado, que solo lee el asset `trackers.json` de la propia APK: en la APK debug ese asset es
+  `data/trackers.json` más esa firma (`android/e2e-target/tracker.json`, tarea de Gradle `mergeDebugTrackers`:
+  rastreadores ordenados por id, claves en orden fijo, un rastreador por línea, siempre los mismos bytes); release y
+  prueba siguen llevando `data/trackers.json` byte a byte (`copyTrackers`), y la tarea nueva no está en su grafo. Sin el argumento o sin el objetivo
   instalado, todas fallan (ninguna se omite). Comprueba: con el hash en la lista, fila `KNOWN_MALWARE` y `COMPLETE` con
   el hash que calculó el motor sobre la APK instalada y el rastreador `e2e-test`, y un aviso activo en el canal
   `app_alerts` (etiqueta = paquete, id `0x200000`, título fijo, acciones «Desinstalar» y «Ver detalles» con sus
@@ -844,11 +850,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   reintento o un trabajo cancelado fallan), que mientras estaba `RUNNING` hubo una notificación activa con id 3 en el
   canal `app_scan` y marcada como de servicio en primer plano (`FLAG_FOREGROUND_SERVICE`), que hubo una conciliación
   posterior al comienzo, la primera pasada consta como hecha y se escribieron filas, y que el proceso de la app
-  (`pidof`) es el mismo del comienzo. Las notificaciones de los servicios en primer plano de la app (la del
-  análisis, id 3, y la de estado del filtro, id 1) piden mostrarse en el acto (`FOREGROUND_SERVICE_IMMEDIATE`):
-  desde Android 12 el sistema las retrasa unos 10 s si no, y la prueba exige que el servicio esté en primer plano
-  ≤ 2 s después de verse el trabajo `RUNNING` y la notificación ≤ 2 s después de eso (decisiones del director 6
-  §8). Lo mismo con el filtro DNS «Activo» (como en `FilterEndToEndTest`:
+  (`pidof`) es el mismo del comienzo. Las dos notificaciones de servicio en primer plano de la app (la del
+  análisis, id 3, y la de estado del filtro, id 1) piden mostrarse en el acto (`FOREGROUND_SERVICE_IMMEDIATE`).
+  Sin eso, desde Android 12 el sistema las retrasa unos 10 s. La prueba exige dos plazos (decisiones del director
+  6 §8): el servicio en primer plano ≤ 2 s después de verse el trabajo `RUNNING`, y la notificación ≤ 2 s después
+  de eso. Lo mismo con el filtro DNS «Activo» (como en `FilterEndToEndTest`:
   `appops … ACTIVATE_VPN allow` y `graph.filter.start()`), y además que el filtro no salió de «Activo» en ningún
   momento de la pasada. Y con el filtro «Activo», tras dejar terminar lo que el módulo encoló al encenderse (y la
   primera vuelta del periódico): desinstalar el objetivo de `AppScanEndToEndTest` (su fila desaparece) e
@@ -856,10 +862,104 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   aparece en menos de 60 s, sin que haya corrido el periódico (mismo id y misma próxima ejecución) ni ningún
   trabajo único (`FULL`, `RECONCILE`): la trae el receptor de paquetes que registra el servicio VPN. Al terminar
   vuelve a dejar el módulo como estaba (apagado: sin trabajos), para el filtro, reinstala el objetivo si falta y
-  cancela los avisos que el análisis real haya publicado (los registra en logcat). La CI la lanza sola, después de
+  cancela los avisos que el análisis real haya publicado (los registra en logcat) y espera, como mucho 10 s, a que
+  Android no muestre ninguno (W-C M2). Antes de cada `FULL` exige que los `FULL` anteriores acabaran en `SUCCEEDED` o
+  `CANCELLED` (W-C N2). Deja, a propósito, las filas del análisis y el cursor que avanzan sus pasadas (W-C M3); el tope
+  de la clase en la CI es de 900 s. La CI la lanza sola, después de
   `AppScanEndToEndTest`, y la ejecución principal excluye las dos; el script exige las tres líneas
   «AppScanWorkerEndToEndTest passed <prueba>». Un cierre del proceso en esta prueba es un hallazgo del producto.
   No cubre «Pausar» y «Reanudar» ni un móvil real (ver la lista siguiente).
+- **`AnalyzerEndToEndTest`** (`apps/`, Plan 5b tarea 7): el analizador aislado (`FileAnalyzerService`, proceso
+  `:analyzer`). La CI copia el objetivo y sus dos variantes a `/data/local/tmp` y pasa sus rutas (`-e e2eTargetApk`,
+  `e2eTargetCrashApk`, `e2eTargetHangApk`) y el presupuesto de las pruebas de cuelgue (`-e analyzerBudgetMs 5000`). Una
+  prueba que instala una variante deja el objetivo normal al terminar. Cada una exige al empezar que el módulo esté
+  apagado y sin trabajos pendientes, y libera el cliente del propio grafo (`graph.analyzer.release()`), para que solo
+  sus clientes tengan el analizador. Comprueba:
+  - `tracker_phase_runs_in_the_isolated_process`: la fila del objetivo es `COMPLETE` con `[e2e-test]`; la prueba
+    mantiene un enlace propio desde antes del escaneo (la pasada suelta el analizador al acabar y Android mata el
+    proceso aislado: «isolated not needed»), y `ps -A -o PID,UID,NAME` muestra antes y después el mismo y único
+    `:analyzer`, con un uid aislado (`Process.isIsolatedUid`) distinto del de la app. En Android 14+ el proceso
+    aislado se llama `<paquete>:analyzer:<clase del servicio>` (ejecución 48739766636); las pruebas y
+    `e2e_faults.py` aceptan ese nombre y `<paquete>:analyzer`;
+  - `analyzer_reads_trackers_asset`: el cableado por defecto de `AnalyzerClient` (la comprobación de solo lectura del
+    dispositivo, revisión 6e menor 1): un descriptor de lectura y escritura se rechaza sin enlazar, y la APK del objetivo
+    recibe una respuesta (la comprobación del uid llamante del servicio pasa en un dispositivo) con `e2e-test`, leída
+    del asset en el proceso aislado;
+  - `analyzer_crash_keeps_hash_verdict_and_filter_keeps_running`: la variante «crash» con su propio hash en la lista y
+    el filtro DNS «Activo»: el motor de depuración hace `abort()` en `:analyzer` (fallo declarado, `signal` de
+    `analyzer`); la fila queda `KNOWN_MALWARE`, `PARTIAL` con `analyzer_died`, avisa, y el filtro y el proceso de la
+    app siguen;
+  - `analyzer_hang_unbind_kills_isolated_process` (con `AnalyzerHangProbe`, compartida con la tarea 27): la variante
+    «hang» con 5 s de presupuesto: el resultado es `TimedOut`, nunca `Died`, y el pid de `:analyzer` desaparece como
+    mucho 5 s después; registra `killed_by=unbind|watchdog|none` según se fuera antes o después de la hora del vigilante
+    (inicio + presupuesto + 15 + 15 s). Si en una imagen desenlazar no lo mata, falla con esos datos y va al director
+    [B1]; la CI imprime el `killed_by` de cada API;
+  - `analyzer_watchdog_kills_a_hung_call_nothing_unbinds` (tarea 3 M4): un enlace propio de la prueba que nunca se
+    suelta; `protocolVersion()` abre el motor en el proceso aislado, y la llamada colgada acaba con `DeadObjectException`
+    no antes de la hora del vigilante ni más de un tic (1 s) y un margen después (fallo declarado, `kill` de
+    `analyzer`).
+  Tres pruebas más solo corren en su propio paso de la CI (`-e e2eAnalyzerPhase`; sin él se saltan):
+  `kill_between_write_and_alert_phase_a` (`kill-a`) arma el punto de fallo `after-verdict-write` (fichero
+  `filesDir/test-hooks/after-verdict-write`, ver abajo), enciende el módulo y analiza el objetivo con su hash en la
+  lista: el proceso de la app se mata a sí mismo entre guardar la fila `KNOWN_MALWARE` y publicar su aviso (fallo
+  declarado, `kill` de `main`). Es la única ejecución cuyo final esperado es «Process crashed», y la comprobación de
+  fallos solo la acepta como ese `kill` declarado. `kill_between_write_and_alert_phase_b` (`kill-b`), en el proceso
+  siguiente: el barrido del arranque publica el aviso y escribe `alertedKind`; registra las líneas «passed» de las dos
+  fases, apaga el módulo y borra la fila. `first_permission_read_posts_the_pending_alert` (`permission`, traspaso de
+  la tarea 5): la CI revoca `POST_NOTIFICATIONS` antes (revocarlo mata el proceso); la fila se guarda sin aviso y sin
+  marca, la prueba concede el permiso y la primera lectura del proceso por `AppGraph.checkAlertPermission` (lo que
+  llama `MainActivity.onResume`) publica el aviso pendiente. El script exige la línea «AnalyzerEndToEndTest passed
+  <prueba>» de las ocho.
+- **Puntos de fallo de la app (`TestHooks`)**: `TestHooks.point(name)` existe en los tres tipos de compilación
+  (`src/debug`, `src/release`, `src/prueba`). En release y prueba está vacío; en debug, si existe
+  `filesDir/test-hooks/<name>`, lo borra (se dispara una vez) y hace `Process.killProcess(myPid())`. Es inerte hasta que
+  `EgtKorinApplication` le da el `Context` (solo en el proceso principal) y nunca lanza; en las pruebas JVM no hace
+  nada. Hoy hay un punto, `after-verdict-write`, en `AppScanner.write()` entre (1) guardar la fila y (2) publicar su
+  aviso. El job **build** comprueba que la cadena `test-hooks` está en algún `classes*.dex` de la APK debug (si no, la
+  comprobación estaría ciega) y en ninguno de la de release, y el job de la APK de prueba, en ninguno de la suya.
+
+#### Comprobación de fallos de cada paso y estrés de primer plano
+
+Cada paso de pruebas del emulador se juzga también por las líneas de registro que añadió (decisiones del director 6
+§4 y §5; tarea 6d y tarea 7), con `scripts/e2e_faults.py` (sus pruebas: `scripts/test_e2e_faults.py`), que la CI
+ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
+
+- **Registro continuo:** desde el principio del job, `adb logcat -b main -b system -b crash -b events` se vuelca a un
+  fichero. Tras cada paso, el script registra una línea de sincronización (`log -t EgtKorinE2E`), espera hasta 10 s a
+  que llegue al fichero (si el lector murió o se retrasa, el paso es rojo) y clasifica la ventana que va desde el final
+  de la anterior hasta ahí (`classify --stream`); las ventanas se siguen unas a otras, así que las líneas escritas entre
+  dos pasos también se leen, y tras el último paso se lee una ventana final (cualquier fallo en ella es rojo). Antes de
+  cada paso los búferes se fijan en 16 MiB y se releen (en el estrés, uno menor hace rojo el paso). Cada paso imprime
+  cuánto costó la comprobación frente a la duración del paso («fault check cost»), y al final el mayor porcentaje de
+  la API; por encima del 10 % lo avisa para el director.
+- **Fallos:** de los procesos de la propia app, el paquete (`main`) y `:analyzer` (`analyzer`; en Android 14+ el
+  sistema lo nombra `<paquete>:analyzer:<clase del servicio>`, que cuenta igual), de cuatro tipos:
+  `crash` (Java), `signal` (señal fatal, tombstone, informe de debuggerd), `anr` y `kill` (una instancia de proceso que
+  murió sin ninguno de los otros tres, sin que la matara ActivityManager —`Killing <pid>:` o `am_kill`, como al
+  desenlazar un proceso aislado o al terminar `am instrument`— y sin rastro del matador por falta de memoria: así acaba
+  un proceso que se mata a sí mismo o al que mata su vigilante). Los patrones van anclados al nombre del paquete. Se
+  cuentan instancias de proceso (pids) por proceso y tipo.
+- **Declaraciones:** una prueba que hace fallar un proceso a propósito lo declara **antes** con `E2e.declareFault(process,
+  kind, count, what)`, que registra `e2e-declared-fault process=<main|analyzer> kind=<crash|signal|anr|kill>
+  count=<n> what=<texto>`. Cada fallo encontrado debe ir después de una declaración de su proceso y su tipo con cuenta
+  libre, y cada cuenta declarada debe usarse: un fallo sin declarar, de otro tipo o proceso, anterior a su declaración,
+  o uno declarado que no ocurre, son rojos. Una ejecución que no pasó solo es verde si acabó por un `kill` declarado de
+  `main`, sin otro fallo (la fase a de arriba).
+- **Pids reutilizados (n-1):** los pids se asignan a los procesos de la app con los arranques y muertes de todo el
+  registro hasta el final del paso. Si el núcleo reutiliza un pid para otro proceso, sigue contando como de la app: un
+  fallo de ese otro proceso por pid se toma por de la app. Eso solo puede volver rojo un paso, nunca verde.
+- **Estrés de primer plano** (solo a mano: `workflow_dispatch` con `foreground_stress`, más `foreground_stress_runs`,
+  50 por defecto, y `foreground_replace_runs`, 10): tras la ejecución normal de `AppScanWorkerEndToEndTest`, la clase
+  corre `foreground_stress_runs` veces y su reproducción dirigida (un `FULL` reemplazado mientras corre,
+  `-e e2eForegroundReplace true`) `foreground_replace_runs` veces, cada una etiquetada (`-e e2eRunTag`). Cualquiera de
+  los dos puede ser 0, no ambos: `foreground_stress_runs` 0 y `foreground_replace_runs` 30 es el estrés solo de
+  reemplazo (decisiones 6 §10); la ejecución normal de la clase va siempre antes. Se cuentan sus
+  formas de primer plano y se guardan sus líneas de memoria. Un fallo no para el bucle. Una ejecución cuya instancia
+  principal mató el sistema (sin fallo, con rastro del matador por falta de memoria que nombra el proceso principal, de
+  logcat o del registro del núcleo con `su 0 dmesg`) cuenta como «killed», no roja; sin ese rastro, o en una imagen sin
+  `su 0 dmesg`, es roja. Al final, la línea «foreground stress on API N» y el resumen del job dicen `green`, `RED` o
+  `NOT GREEN` (solo ejecuciones «killed», ninguna roja); en los dos últimos casos el job falla, así que un estrés con
+  ejecuciones matadas nunca se lee como verde (o-4) y va al director.
 
 **Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
 VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →
@@ -1548,6 +1648,40 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las
   pruebas JVM abren `java.io` a Robolectric (`--add-opens`), que lo necesita para `ParcelFileDescriptor`.
 
+### Pantalla «Licencias» y `NOTICE` en la APK (Plan 5b, tarea 7b)
+
+- **Por qué:** BSD-2-Clause (ESET malware-ioc) exige el texto completo de la licencia en la documentación que
+  acompaña al APK, y las fuentes con licencia de atribución piden su aviso (dictamen
+  `docs/legal/dictamenes/2026-12-10-ampliacion-licencias-de-datos.md`, §4.1 y §4.2.1). Hasta ahora la app no mostraba
+  nada.
+- **Asset:** la tarea de Gradle `copyNotice` (como `copyTrackers`, registrada en `onVariants` para todos los tipos de
+  compilación) copia el `NOTICE` de la raíz del repositorio a los assets como `NOTICE`, byte a byte. La CI lo
+  comprueba con `unzip -p … assets/NOTICE | cmp - NOTICE`: en el job `build` sobre la APK `release` y en el job `prueba
+  APK` sobre la APK de prueba que se firma y se publica. (El job `build` también compila la APK de prueba, en el paso
+  «dependency verification metadata is reproducible», pero no comprueba su `NOTICE`.)
+- **Lectura:** `ui/settings/Notice` lee el asset una sola vez y como mucho 256 KiB (`readBounded`); falta, exceso,
+  UTF-8 inválido (decodificación estricta: nunca caracteres de sustitución en una atribución) o un fichero vacío es
+  `IOException`. `sections()` parte el texto por títulos subrayados (una línea seguida de una línea solo de `-`); el
+  texto anterior al primer título es la primera sección, sin título. `LicensesViewModel` lo lee fuera del hilo
+  principal y, si falla, registra y muestra `licenses_unreadable`: la app no se cierra.
+- **Pantalla:** Ajustes ⇒ «Licencias» (`Route.Licenses`, sin argumento) muestra `NOTICE` completo por secciones, con el
+  texto seleccionable y sin resumir ni reescribir. Los textos `licenses_*` pasan por la lectura de la tarea 12 y de la
+  tarea 29.
+- **Notas de la release de listas:** `scripts/publish_lists.py` pasa `manifest_licences(manifest)` a `release_body`; si
+  alguna fuente del manifiesto es `CC-BY-4.0` las notas añaden `CC_BY_SENTENCE` («Lists are modified versions of the
+  listed sources (normalised, deduplicated, filtered and merged); see NOTICE.»). Sin fuente CC-BY el cuerpo es byte a
+  byte el de siempre. Desde la tarea 7c lo es Echap (`echap-stalkerware-hashes` y `echap-stalkerware-domains`), y su
+  `license` en `data/sources.json` es exactamente `CC-BY-4.0` (`test_echap_licence_is_the_exact_cc_by_key`: otra
+  grafía quitaría la frase en silencio). `lists.yml` comprueba en cada compilación que la frase está en el cuerpo.
+- **`NOTICE` cubre la instantánea (tarea 7c):** `scripts/check_notice_covers.py` falla si una fuente del manifiesto con
+  licencia de `ATTRIBUTION_LICENCES` (hoy `CC-BY-4.0`) no tiene la URL de su repositorio
+  (`https://github.com/<owner>/<repo>`, deducida de la URL de descarga) en `NOTICE`, o si no se puede deducir. La CI lo
+  ejecuta en el job `build` sobre `assets/lists/manifest.json` de la APK `release` y en el job `reproducible` sobre la
+  instantánea descargada.
+- **Pruebas:** `NoticeTest`, `LicensesViewModelTest` (JVM), `LicensesScreenTest`, `SettingsScreenTest` y
+  `NavigationTest` (Robolectric); `scripts/test_publish_lists.py`. `TestHooksTest` vive ahora en
+  `src/testDebug` (comprueba el comportamiento de depuración y fallaría en las ejecuciones de `release` y `prueba`).
+
 ## Publicar
 
 La firma y la publicación de la APK las hace [`.github/workflows/release.yml`](../.github/workflows/release.yml);
@@ -1576,7 +1710,8 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   Escribe el keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1
   desactivado, innecesario con minSdk 34) pasando las contraseñas por variables de entorno (`--ks-pass env:...`),
   borra el keystore en un paso con `if: always()` y comprueba con `scripts/check_apk_cert.py` (sobre
-  `apksigner verify --verbose --print-certs`) que hay un único firmante, v2 y v3 presentes, ni v1 (tampoco
+  `apksigner verify --verbose --print-certs`) que hay un único firmante, v3 presente (v2 solo se exige con minSdk
+  < 28: con minSdk 34 Android y `apksigner` no consultan v2 si hay bloque v3, y lo dan como no verificado), ni v1 (tampoco
   entradas `META-INF/*.SF|RSA|...`, que `apksigner` no comprueba con minSdk ≥ 24) ni v3.1, que la huella SHA-256
   del certificado es la del certificado de publicación (constante fijada en el script, no leída del README) y que
   `README.md` publica esa misma huella; si no, falla. Sube `EgtKorin-X.Y.Z.apk` y su `.sha256`; la huella medida
@@ -1605,6 +1740,14 @@ job) y que la comprobación de publicación la **rechace**; **verify-signed-dry-
 
 **Primera publicación desde las restricciones de AGP** («Restricciones sobre módulos de AGP 9.5.3»): compare la
 salida del paso de firma con la de la publicación anterior (`release.yml` no se ejecuta en la CI de las ramas).
+
+**Ninguna release desde un commit anterior a la tarea 7c (Plan 5b).** La APK lleva la última instantánea publicada de
+las listas; desde que se publique Echap (CC-BY-4.0), esa instantánea exige su atribución en `NOTICE` y la pantalla
+«Licencias». Un commit anterior a la tarea 7c no tiene la comprobación de `NOTICE` frente a la instantánea
+(`check_notice_covers.py`) ni, antes de la 7b, la pantalla «Licencias». Residuo razonado: Echap solo se publica desde
+`main` (`lists.yml`, jobs `sign` y `publish`), es decir, tras la fusión de la V1, y no hay ninguna release de la app
+(solo `lists-current`). Queda en las «Condiciones abiertas» de la ficha de Echap
+(`docs/legal/fuentes-de-datos.md`, §9) para el procedimiento de release del Plan 6.
 
 Verificar una APK descargada: `sha256sum -c EgtKorin-X.Y.Z.apk.sha256` y
 `apksigner verify --print-certs EgtKorin-X.Y.Z.apk` (la huella debe ser la del README).
@@ -1658,9 +1801,14 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `x86_64`, cada una con `libkorin_jni.so`); los permisos y el manifiesto de la APK de release («Permisos»); que
   `assets/trackers.json` de esa APK sea idéntico a `data/trackers.json` («Antivirus de apps (Plan 5a)»); que los
   ganchos de prueba del analizador estén en la `.so` de depuración de cada ABI y en ninguna de release (la marca
-  `egtkorin-test-hook`; el job de la APK de prueba comprueba lo mismo en la suya); la
+  `egtkorin-test-hook`; el job de la APK de prueba comprueba lo mismo en la suya); que la cadena `test-hooks` (los
+  puntos de fallo de la app, `TestHooks`) esté en un `classes*.dex` de la APK debug y en ninguno de la de release
+  (también en la de prueba, en su job); que el `assets/trackers.json` de la APK debug sea `data/trackers.json` más la
+  firma `e2e-test`, ordenado por id; que `NOTICE` atribuya cada fuente con licencia de atribución del
+  `assets/lists/manifest.json` de la APK de release (`scripts/check_notice_covers.py`); la
   reproducibilidad de `verification-metadata.xml`, y la subida del APK de depuración como artefacto (7 días).
-- **reproducible**: descarga y verifica una vez la instantánea de listas, copia el árbol con `git archive` a dos
+- **reproducible**: descarga y verifica una vez la instantánea de listas, comprueba que `NOTICE` atribuya sus fuentes
+  con licencia de atribución (`scripts/check_notice_covers.py`), copia el árbol con `git archive` a dos
   directorios limpios con rutas de distinta longitud y compila `assembleRelease` en cada uno con
   `--no-build-cache` y `-PlistsSnapshotDir`. Los dos APK sin firmar deben tener el mismo SHA-256; si no, el job
   descomprime ambos y lista las entradas que difieren (`unzip` + `cmp`, más `zipinfo`), porque `diffoscope` no
@@ -1677,7 +1825,10 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `am instrument` va acotado con `timeout` y tras la ejecución se imprimen las líneas `EgtKorinE2E` de logcat
   (mediciones). Además, el job construye la APK objetivo de `AppScanEndToEndTest` con
   `scripts/build_e2e_target.sh` (SDK fijado, clave efímera), la instala, concede `POST_NOTIFICATIONS` siempre y
-  lanza esa clase sola, primero, con su SHA-256; exige la línea `EgtKorinE2E` de cada una de sus ocho pruebas. El
+  lanza esa clase sola, primero, con su SHA-256; exige la línea `EgtKorinE2E` de cada una de sus ocho pruebas. Después
+  corren `AnalyzerEndToEndTest` (con las dos variantes del objetivo), sus dos fases y la prueba del permiso, cada una en
+  su paso, y `AppScanWorkerEndToEndTest` (tope de 900 s); la ejecución principal excluye las tres clases. Cada paso
+  pasa además la comprobación de fallos de «Comprobación de fallos de cada paso y estrés de primer plano». El
   nombre del job se fija con `name:` para que la clave nueva no cambie
   los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
   los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la

@@ -8,7 +8,9 @@
 //! `docs/formats.md`, section «Compilación de listas».
 
 use korin_core::filter::{DomainSet, MatchKind};
-use korin_core::hashset::{HashSet256, Sha256, parse_hash_lines, sha256_reader};
+use korin_core::hashset::{
+    HashSet256, Sha256, parse_hash_csv_column, parse_hash_lines, sha256_reader,
+};
 use korin_core::lists::{ListFormat, parse_list};
 use korin_core::manifest::{ListEntry, ListKind, Manifest, SourceInfo, validate_manifest_json};
 use serde_json::{Map, Value};
@@ -92,6 +94,36 @@ impl std::fmt::Display for ListReport {
             self.bytes
         )
     }
+}
+
+/// One line of the build report per published source of `sources.json`
+/// (after the list lines): `source <id> entries=<n> skipped=<m>`.
+#[derive(Debug)]
+pub struct SourceReport {
+    /// Source id.
+    pub id: String,
+    /// Valid entries read from this source, before deduplication, `exclude`,
+    /// never-block and the hash allow-list.
+    pub entries: usize,
+    /// Lines (or CSV rows) of this source that were rejected.
+    pub skipped: usize,
+}
+
+impl std::fmt::Display for SourceReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "source {} entries={} skipped={}",
+            self.id, self.entries, self.skipped
+        )
+    }
+}
+
+/// What a successful build reports: one line per list, then one per source.
+#[derive(Debug)]
+pub struct BuildOutput {
+    pub lists: Vec<ListReport>,
+    pub sources: Vec<SourceReport>,
 }
 
 /// Parsed command line.
@@ -224,6 +256,15 @@ enum Role {
 enum SourceFormat {
     Domains(ListFormat),
     Hashes,
+    /// One named CSV column of SHA-256 hashes (`column` in `sources.json`).
+    HashesCsv,
+}
+
+impl SourceFormat {
+    /// True for the formats of the `hashes` kind.
+    fn is_hashes(self) -> bool {
+        matches!(self, SourceFormat::Hashes | SourceFormat::HashesCsv)
+    }
 }
 
 /// `sources.json`: `{"version": 1, "sources": [...]}`.
@@ -245,9 +286,14 @@ struct SourceSpec {
     license: String,
     /// Ids of the sources whose domains are subtracted from this one.
     exclude: Vec<String>,
+    /// CSV column of a `hashes-csv` source (`None` for every other format).
+    column: Option<String>,
 }
 
-const SOURCE_FIELDS: [&str; 12] = [
+/// Longest `column` name, in bytes.
+const COLUMN_MAX_BYTES: usize = 64;
+
+const SOURCE_FIELDS: [&str; 13] = [
     "id",
     "kind",
     "format",
@@ -260,6 +306,7 @@ const SOURCE_FIELDS: [&str; 12] = [
     "name",
     "license",
     "legal",
+    "column",
 ];
 
 /// Rejects unknown fields and missing required ones (everything except
@@ -335,7 +382,12 @@ fn parse_sources(bytes: &[u8]) -> Result<SourcesFile, String> {
 fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     let what = format!("source #{index}");
     let obj = v.as_object().ok_or(format!("{what}: must be an object"))?;
-    check_fields(obj, &SOURCE_FIELDS, &["members", "exclude"], &what)?;
+    check_fields(
+        obj,
+        &SOURCE_FIELDS,
+        &["members", "exclude", "column"],
+        &what,
+    )?;
 
     let id = non_empty_str(obj, "id", &what)?;
     if id.len() > 32
@@ -357,20 +409,22 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         "domains" => SourceFormat::Domains(ListFormat::Domains),
         "adblock" => SourceFormat::Domains(ListFormat::Adblock),
         "hashes" => SourceFormat::Hashes,
+        "hashes-csv" => SourceFormat::HashesCsv,
         other => return Err(format!("{what}: unknown format {other:?}")),
     };
-    if (role == Role::Publish(ListKind::Hashes)) != (format == SourceFormat::Hashes) {
+    if (role == Role::Publish(ListKind::Hashes)) != format.is_hashes() {
         return Err(format!(
-            "{what}: kind \"hashes\" requires format \"hashes\" and vice versa"
+            "{what}: kind \"hashes\" requires format \"hashes\" or \"hashes-csv\" and vice versa"
         ));
     }
-    if role == Role::Exclude && format == SourceFormat::Hashes {
+    if role == Role::Exclude && format.is_hashes() {
         return Err(format!(
             "{what}: kind \"exclude\" needs a domain format (hosts, domains or adblock)"
         ));
     }
     let exclude = parse_exclude(obj.get("exclude"), id, &what)?;
-    if !exclude.is_empty() && format == SourceFormat::Hashes {
+    let column = parse_column(obj.get("column"), format, &what)?;
+    if !exclude.is_empty() && format.is_hashes() {
         return Err(format!("{what}: exclude only applies to domain sources"));
     }
     if !exclude.is_empty() && role == Role::Exclude {
@@ -424,7 +478,32 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         name: name.to_owned(),
         license: license.to_owned(),
         exclude,
+        column,
     })
+}
+
+/// `column`: required with format `hashes-csv` and forbidden with any other;
+/// a non-empty string of at most 64 bytes without control characters.
+fn parse_column(
+    v: Option<&Value>,
+    format: SourceFormat,
+    what: &str,
+) -> Result<Option<String>, String> {
+    match (v, format == SourceFormat::HashesCsv) {
+        (None, false) => Ok(None),
+        (None, true) => Err(format!("{what}: format \"hashes-csv\" needs a \"column\"")),
+        (Some(_), false) => Err(format!(
+            "{what}: \"column\" only applies to format \"hashes-csv\""
+        )),
+        (Some(Value::String(c)), true)
+            if !c.is_empty() && c.len() <= COLUMN_MAX_BYTES && !c.chars().any(char::is_control) =>
+        {
+            Ok(Some(c.clone()))
+        }
+        (Some(_), true) => Err(format!(
+            "{what}: column must be a non-empty string of at most {COLUMN_MAX_BYTES} bytes without control characters"
+        )),
+    }
 }
 
 /// `exclude`: absent, or a non-empty array of distinct source ids other than
@@ -462,7 +541,7 @@ fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
                         s.id
                     ));
                 }
-                Some(o) if o.format == SourceFormat::Hashes => {
+                Some(o) if o.format.is_hashes() => {
                     return Err(format!(
                         "source {:?}: exclude names hash source {ex:?}",
                         s.id
@@ -635,7 +714,7 @@ fn collect_inputs(
     sources: &SourcesFile,
     downloads: &Path,
     own: &Path,
-) -> Result<HashMap<ListKind, KindInput>, BuildError> {
+) -> Result<(HashMap<ListKind, KindInput>, Vec<SourceReport>), BuildError> {
     // Domains of every source named in some `exclude`, read once.
     let mut excluded: HashMap<&str, Vec<(String, MatchKind)>> = HashMap::new();
     for s in &sources.sources {
@@ -647,6 +726,7 @@ fn collect_inputs(
     }
 
     let mut by_kind: HashMap<ListKind, KindInput> = HashMap::new();
+    let mut reports = Vec::new();
     for s in &sources.sources {
         // kind "exclude": downloaded only for the subtraction above.
         let Role::Publish(kind) = s.role else {
@@ -656,7 +736,7 @@ fn collect_inputs(
         let acc = by_kind.entry(kind).or_default();
         // A downloaded source with no valid entry is broken upstream (format
         // change, error page, truncation): never publish without it silently.
-        let valid = match s.format {
+        let (valid, skipped) = match s.format {
             SourceFormat::Domains(f) => {
                 let r = parse_list(&text, f);
                 acc.skipped += r.skipped;
@@ -671,14 +751,19 @@ fn collect_inputs(
                     acc.removed_excluded += n - domains.len();
                 }
                 acc.domains.extend(domains);
-                n
+                (n, r.skipped)
             }
-            SourceFormat::Hashes => {
-                let (h, skipped) = parse_hash_lines(&text);
+            SourceFormat::Hashes | SourceFormat::HashesCsv => {
+                let (h, skipped) = match &s.column {
+                    Some(column) => parse_hash_csv_column(&text, column).map_err(|e| {
+                        BuildError::Safety(format!("source {}: {e} (column {column:?})", s.id))
+                    })?,
+                    None => parse_hash_lines(&text),
+                };
                 acc.skipped += skipped;
                 let n = h.len();
                 acc.hashes.extend(h);
-                n
+                (n, skipped)
             }
         };
         if valid == 0 {
@@ -691,6 +776,11 @@ fn collect_inputs(
             name: s.name.clone(),
             url: s.url.clone(),
             license: s.license.clone(),
+        });
+        reports.push(SourceReport {
+            id: s.id.clone(),
+            entries: valid,
+            skipped,
         });
     }
     if !own.is_dir() {
@@ -712,7 +802,7 @@ fn collect_inputs(
             license: OWN_LICENSE.into(),
         });
     }
-    Ok(by_kind)
+    Ok((by_kind, reports))
 }
 
 // ---------------------------------------------------------------------------
@@ -971,7 +1061,7 @@ fn check_out_dir(out: &Path) -> Result<(), BuildError> {
 }
 
 /// Runs `korin lists build` with the arguments after `lists build`.
-pub fn run(args: &[String]) -> Result<Vec<ListReport>, BuildError> {
+pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     let a = parse_args(args)?;
     check_out_dir(&a.out)?;
     let sources = parse_sources(&read_capped(&a.sources, LOCAL_MAX_BYTES)?)
@@ -982,7 +1072,7 @@ pub fn run(args: &[String]) -> Result<Vec<ListReport>, BuildError> {
         None => HashSet::new(),
     };
     let previous = a.previous.as_deref().map(read_previous).transpose()?;
-    let mut inputs = collect_inputs(&sources, &a.downloads, &a.own)?;
+    let (mut inputs, source_reports) = collect_inputs(&sources, &a.downloads, &a.own)?;
     let previous_files = match (&previous, &a.previous_dir) {
         (Some(prev), Some(dir)) => load_previous_files(prev, dir),
         _ => HashMap::new(),
@@ -1025,5 +1115,8 @@ pub fn run(args: &[String]) -> Result<Vec<ListReport>, BuildError> {
         let dest = a.out.join(name);
         crate::write_atomic(&dest.to_string_lossy(), bytes).map_err(input)?;
     }
-    Ok(reports)
+    Ok(BuildOutput {
+        lists: reports,
+        sources: source_reports,
+    })
 }

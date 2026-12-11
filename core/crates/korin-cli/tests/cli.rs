@@ -830,7 +830,8 @@ fn build_unions_sources_and_own_lists() {
         stdout_line(&out, "ads"),
         "ads entries=3 skipped=1 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=60"
     );
-    assert_eq!(out.lines().count(), 1, "only kinds with inputs: {out}");
+    let kinds: Vec<&str> = out.lines().filter(|l| !l.starts_with("source ")).collect();
+    assert_eq!(kinds.len(), 1, "only kinds with inputs: {out}");
 
     let m = f.manifest();
     assert_eq!(m.generated_at, GEN_AT);
@@ -1272,6 +1273,11 @@ fn real_data_files_are_accepted() {
     for s in sources["sources"].as_array().unwrap() {
         let content = match s["format"].as_str().unwrap() {
             "hashes" => format!("{}\n", "f5".repeat(32)),
+            "hashes-csv" => format!(
+                "{},x\n{},y\n",
+                s["column"].as_str().unwrap(),
+                "f6".repeat(32)
+            ),
             "hosts" => "0.0.0.0 fake.example\n".to_owned(),
             "adblock" => "||fake.example^\n".to_owned(),
             _ => "fake.example\n".to_owned(),
@@ -1324,6 +1330,256 @@ fn real_data_files_are_accepted() {
         stdout_line(&out, "phishing").contains("removed_excluded=1"),
         "{out}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// hashes-csv sources and per-source lines (Plan 5b Task 7c)
+// ---------------------------------------------------------------------------
+
+impl BuildFixture {
+    /// Adds a `hashes-csv` source reading `column`.
+    fn csv_source(&mut self, id: &str, column: &str, content: &str) -> &mut Self {
+        self.source(id, "hashes", "hashes-csv", content);
+        self.sources.last_mut().unwrap()["column"] = serde_json::json!(column);
+        self
+    }
+
+    /// The per-source lines of a build's stdout, in order.
+    fn source_lines(out: &str) -> Vec<&str> {
+        out.lines().filter(|l| l.starts_with("source ")).collect()
+    }
+}
+
+#[test]
+fn build_prints_one_line_per_source() {
+    let mut f = BuildFixture::new("source-lines");
+    f.source(
+        "dl",
+        "ads",
+        "domains",
+        "a.example\nb.example\nnot a domain\na.example\n",
+    )
+    .source("ab", "ads", "adblock", "||c.example^\n")
+    .source("ex", "exclude", "domains", "b.example\n")
+    .source(
+        "h",
+        "hashes",
+        "hashes",
+        &format!("{}\nnope\n", "a1".repeat(32)),
+    )
+    .exclude("dl", &["ex"]);
+    f.own("ads", "own.example\n");
+    let out = assert_ok(&f.run(&[]));
+    // The list lines come first and are the ones of before, byte for byte.
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[..2],
+        [
+            "ads entries=3 skipped=1 removed_never_block=0 removed_excluded=1 removed_allowed=0 bytes=60",
+            "hashes entries=1 skipped=1 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=44",
+        ]
+    );
+    // Then one line per published source, in sources.json order: entries read from that source before
+    // deduplication, exclusion and never-block; no line for own lists nor for kind "exclude" sources.
+    assert_eq!(
+        BuildFixture::source_lines(&out),
+        [
+            "source dl entries=3 skipped=1",
+            "source ab entries=1 skipped=0",
+            "source h entries=1 skipped=1",
+        ]
+    );
+    assert_eq!(lines.len(), 5, "{out}");
+}
+
+#[test]
+fn build_reads_hashes_csv_column() {
+    let mut f = BuildFixture::new("csv-column");
+    let (a, b, c, cert) = (
+        "a1".repeat(32),
+        "b2".repeat(32),
+        "c3".repeat(32),
+        "d4".repeat(20),
+    );
+    let csv = format!(
+        "SHA256,Package Name,Certificate,Version,App\r\n{a},com.a,{cert},1,A\r\n\
+         {b},com.b,{cert},1,B\r\n{c},com.c,{cert},1,C\r\n"
+    );
+    f.csv_source("csv", "SHA256", &csv)
+        .source("plain", "hashes", "hashes", &format!("{a}\n"));
+    let out = assert_ok(&f.run(&[]));
+    assert!(
+        stdout_line(&out, "hashes").starts_with("hashes entries=3 skipped=0 "),
+        "{out}"
+    );
+    assert_eq!(
+        BuildFixture::source_lines(&out),
+        [
+            "source csv entries=3 skipped=0",
+            "source plain entries=1 skipped=0"
+        ]
+    );
+    let m = f.manifest();
+    assert_eq!(m.lists.len(), 1);
+    let names: Vec<&str> = m.lists[0].sources.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Source csv", "Source plain"]);
+    let set = korin_core::hashset::HashSet256::from_bytes(&f.list_bytes("hashes")).unwrap();
+    for x in [&a, &b, &c] {
+        assert!(set.contains(&<[u8; 32]>::try_from(hex::decode(x).unwrap()).unwrap()));
+    }
+    // `column` never reaches manifest.json: every source object keeps exactly name, url and license.
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(f.out().join("manifest.json")).unwrap()).unwrap();
+    for src in json["lists"][0]["sources"].as_array().unwrap() {
+        let mut keys: Vec<&str> = src
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["license", "name", "url"]);
+    }
+}
+
+#[test]
+fn build_csv_empty_file_hash_dropped() {
+    let mut f = BuildFixture::new("csv-empty-hash");
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let a = "a1".repeat(32);
+    f.csv_source("csv", "SHA256", &format!("SHA256,x\n{empty},e\n{a},a\n"));
+    let out = assert_ok(&f.run(&[]));
+    // The source read two valid hashes; the set drops the empty-file one and counts it as skipped.
+    assert_eq!(
+        BuildFixture::source_lines(&out),
+        ["source csv entries=2 skipped=0"]
+    );
+    assert!(
+        stdout_line(&out, "hashes").starts_with("hashes entries=1 skipped=1 "),
+        "{out}"
+    );
+    let set = korin_core::hashset::HashSet256::from_bytes(&f.list_bytes("hashes")).unwrap();
+    assert_eq!(set.len(), 1);
+    assert!(!set.contains(&<[u8; 32]>::try_from(hex::decode(empty).unwrap()).unwrap()));
+}
+
+/// Runs a build with a `hashes-csv` source edited by `edit` (plus a domain source); returns exit code and stderr.
+fn build_csv_edited(name: &str, edit: impl FnOnce(&mut BuildFixture)) -> (Option<i32>, String) {
+    let mut f = BuildFixture::new(name);
+    f.source("dl", "ads", "domains", "a.example\n");
+    f.csv_source("csv", "SHA256", &format!("SHA256\n{}\n", "a1".repeat(32)));
+    edit(&mut f);
+    let res = f.run(&[]);
+    (
+        res.status.code(),
+        String::from_utf8_lossy(&res.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn build_rejects_column_without_hashes_csv() {
+    let (code, err) = build_csv_edited("col-no-csv", |f| {
+        f.sources[0]["column"] = serde_json::json!("SHA256");
+    });
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("column"), "{err}");
+    let (code, err) = build_csv_edited("col-hashes", |f| {
+        f.sources[1]["format"] = serde_json::json!("hashes");
+    });
+    assert_eq!(code, Some(1), "{err}");
+    // column: a non-empty string of at most 64 bytes without control characters.
+    for (n, bad) in [
+        serde_json::json!(""),
+        serde_json::json!("x".repeat(65)),
+        serde_json::json!("SHA\n256"),
+        serde_json::json!(5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (code, err) =
+            build_csv_edited(&format!("col-bad-{n}"), |f| f.sources[1]["column"] = bad);
+        assert_eq!(code, Some(1), "{err}");
+    }
+    let (code, err) = build_csv_edited("col-64", |f| {
+        f.sources[1]["column"] = serde_json::json!("x".repeat(64));
+        let csv = format!("{}\n{}\n", "x".repeat(64), "a1".repeat(32));
+        std::fs::write(f.dir.join("downloads").join("csv"), csv).unwrap();
+    });
+    assert_eq!(code, Some(0), "{err}");
+}
+
+#[test]
+fn build_rejects_hashes_csv_without_column() {
+    let (code, err) = build_csv_edited("csv-no-col", |f| {
+        f.sources[1].as_object_mut().unwrap().remove("column");
+    });
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("column"), "{err}");
+}
+
+#[test]
+fn build_rejects_hashes_csv_with_domain_kind() {
+    let (code, err) = build_csv_edited("csv-domain-kind", |f| {
+        f.sources[1]["kind"] = serde_json::json!("malware");
+    });
+    assert_eq!(code, Some(1), "{err}");
+    let (code, err) = build_csv_edited("csv-exclude-kind", |f| {
+        f.sources[1]["kind"] = serde_json::json!("exclude");
+        f.sources[0]["exclude"] = serde_json::json!(["csv"]);
+    });
+    assert_eq!(code, Some(1), "{err}");
+}
+
+#[test]
+fn build_rejects_exclude_on_hashes_csv() {
+    let (code, err) = build_csv_edited("csv-excludes", |f| {
+        f.sources[1]["exclude"] = serde_json::json!(["dl"]);
+    });
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("exclude"), "{err}");
+}
+
+#[test]
+fn build_rejects_hashes_csv_as_exclusion_target() {
+    let (code, err) = build_csv_edited("csv-excluded", |f| {
+        f.sources[0]["exclude"] = serde_json::json!(["csv"]);
+    });
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("hash source"), "{err}");
+}
+
+#[test]
+fn build_csv_missing_column_exits_2() {
+    let (code, err) = build_csv_edited("csv-missing-col", |f| {
+        let csv = format!("sha256,x\n{},y\n", "a1".repeat(32));
+        std::fs::write(f.dir.join("downloads").join("csv"), csv).unwrap();
+    });
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("source csv: "), "{err}");
+    assert!(err.contains("\"SHA256\""), "{err}");
+}
+
+#[test]
+fn never_block_drops_bare_platform_domain_keeps_subdomain() {
+    // Its own never-block file (data/never-block.txt is not touched by Task 7c, director S1).
+    let mut f = BuildFixture::new("nb-platform");
+    f.source(
+        "m",
+        "malware",
+        "domains",
+        "firebaseio.com\nx.firebaseio.com\n",
+    );
+    f.never_block("# test fixture\nfirebaseio.com\n");
+    let out = assert_ok(&f.run(&[]));
+    assert!(
+        stdout_line(&out, "malware").contains("entries=1 skipped=0 removed_never_block=1"),
+        "{out}"
+    );
+    let set = f.domain_set("malware");
+    assert!(set.matches("x.firebaseio.com"));
+    assert!(!set.matches("firebaseio.com"));
+    assert!(!set.matches("y.firebaseio.com"));
 }
 
 #[test]
@@ -1614,7 +1870,9 @@ fn exclude_kind_is_never_published() {
         .source("b", "exclude", "domains", "b.com\nz.com\n")
         .exclude("a", &["b"]);
     let out = assert_ok(&f.run(&[]));
-    assert_eq!(out.lines().count(), 1, "{out}");
+    // One list line and one source line: nothing for the kind "exclude" source.
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert_eq!(stdout_line(&out, "source"), "source a entries=2 skipped=0");
     let m = f.manifest();
     assert_eq!(m.lists.len(), 1);
     assert_eq!(m.lists[0].id, "phishing");

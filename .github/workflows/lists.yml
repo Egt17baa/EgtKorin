@@ -217,9 +217,10 @@ jobs:
           echo "PREVIOUS_DIR=$files" >> "$GITHUB_ENV"
       - name: fetch sources
         run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads"
+      # The output (one line per list, then one per source) is kept for the Echap step below.
       - name: build lists
         run: |
-          set -eu
+          set -euo pipefail
           out="$RUNNER_TEMP/out"
           prev=()
           if [ -n "${PREVIOUS:-}" ]; then
@@ -235,8 +236,58 @@ jobs:
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --min-ratio 0.5 \
             --hashes-allow data/hashes-allow.txt \
-            "${prev[@]}"
+            "${prev[@]}" | tee "$RUNNER_TEMP/build.out"
           ls -l "$out"
+      # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), found by its URL prefix, never by its name (its
+      # credit may be removed on request, docs/legal/fuentes-de-datos.md §4.3). Fails if the manifest does not have
+      # the hashes source in the hashes list and the domains source in the malware list, both CC-BY-4.0; if either
+      # source line says entries=0; if the downloaded domains file has a bare appspot.com or firebaseio.com line
+      # (data/never-block.txt is the users' runtime allow list and is not used for this); or if the release notes
+      # computed from the manifest lack CC_BY_SENTENCE. Skipped rows of the Echap CSV are only a warning: stopping
+      # the build would stop the update of every list. Suspending Echap (removing it from data/sources.json) needs
+      # this step changed too.
+      - name: Echap in both lists
+        run: |
+          set -euo pipefail
+          python3 -I - "$RUNNER_TEMP/out/manifest.json" "$RUNNER_TEMP/build.out" "$RUNNER_TEMP/downloads" \
+            data/sources.json <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
+          manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          out = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
+          downloads = Path(sys.argv[3])
+          echap = [s for s in json.loads(Path(sys.argv[4]).read_text(encoding="utf-8"))["sources"]
+                   if s["url"].startswith(PREFIX)]
+          errors = []
+          kinds = sorted(s["kind"] for s in echap)
+          if kinds != ["hashes", "malware"]:
+              errors.append("data/sources.json: expected one Echap hashes source and one malware source, got %s" % kinds)
+          lists = {l["id"]: l for l in manifest["lists"]}
+          for s in echap:
+              found = [x for x in lists.get(s["kind"], {}).get("sources", []) if x["url"] == s["url"]]
+              if len(found) != 1 or found[0]["license"] != "CC-BY-4.0":
+                  errors.append("manifest: list %s lacks the Echap source %s under CC-BY-4.0" % (s["kind"], s["id"]))
+              m = [re.fullmatch(r"source (\S+) entries=(\d+) skipped=(\d+)", l) for l in out]
+              line = [x for x in m if x and x.group(1) == s["id"]]
+              if len(line) != 1 or int(line[0].group(2)) == 0:
+                  errors.append("korin lists build: no entries from %s" % s["id"])
+              else:
+                  print("source %s entries=%s skipped=%s" % line[0].groups())
+                  if s["kind"] == "hashes" and int(line[0].group(3)) > 0:
+                      print("::warning::%s: %s CSV rows skipped (shape drift upstream?)" % (s["id"], line[0].group(3)))
+              if s["kind"] == "malware":
+                  text = (downloads / s["id"]).read_text(encoding="utf-8", errors="replace")
+                  bare = sorted({l.strip().lower() for l in text.splitlines()} & {"appspot.com", "firebaseio.com"})
+                  if bare:
+                      errors.append("%s lists the bare platform domain(s) %s" % (s["id"], ", ".join(bare)))
+          for e in errors:
+              print("::error::" + e)
+          sys.exit(1 if errors else 0)
+          PY
+          # Release notes: with a CC-BY-4.0 source in the manifest, the body publish_lists.py would write carries
+          # CC_BY_SENTENCE (computed here, not read from the dry-run output).
+          python3 -I -c 'import json,sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; lic = manifest_licences(json.load(open(sys.argv[1], encoding="utf-8"))); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")' "$RUNNER_TEMP/out/manifest.json"
       # What leaves this job for the sign job is manifest.json alone; the publish
       # job gets the list files. Nothing is signed yet, so manifest.sig is not
       # allowed here; anything but the expected names aborts.
@@ -311,6 +362,10 @@ jobs:
               echo "- Result: dry run with a throwaway key, nothing published (job status: ${{ job.status }})"
             fi
             echo "- Reason: ${REASON:-unknown}"
+            if [ -f "$RUNNER_TEMP/build.out" ]; then
+              echo "- Per-source lines of korin lists build:"
+              grep '^source ' "$RUNNER_TEMP/build.out" | sed 's/^/  - /' || true
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The ONLY job that references LISTS_SIGNING_KEY. Minimal on purpose: it runs

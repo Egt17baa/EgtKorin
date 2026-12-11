@@ -97,6 +97,20 @@ u32::MAX hashes` (el mensaje de `TooLarge` no cambia).
 Entrada: un hash hexadecimal de 64 caracteres por línea, o líneas CSV en las que algún campo
 (opcionalmente entre comillas dobles) es un hash; gana el primero. `#` comenta la línea.
 
+Entrada por columna (`format: "hashes-csv"` de `sources.json`, `parse_hash_csv_column`): la cabecera es
+la primera línea no vacía que no empieza por `#`, y solo se lee el campo de la columna cuyo nombre es
+exactamente `column` (tras quitar espacios y comillas); **nunca** se mira otra columna. Se toleran un
+BOM inicial, el fin de línea CRLF y las líneas `#`. Comillas RFC 4180 en una sola línea: un campo
+entre comillas dobles admite comas y `""` es una comilla; una comilla solo abre un campo al principio
+de este, y tras la de cierre solo puede haber espacios antes de la coma. Una fila se **salta** (cuenta
+en `skipped`) si tiene una comilla sin cerrar o texto tras la de cierre, más de `CSV_MAX_LINE` (64 KiB)
+bytes, más de `CSV_MAX_FIELDS` (256) campos, un número de campos distinto del de la cabecera, o si el
+campo de la columna no es exactamente 64 caracteres hexadecimales (mayúsculas o minúsculas; una fila
+con `U+FFFD` de la lectura con pérdida tampoco lo es). Errores (`CsvHashError`): sin cabecera, o con una
+comilla sin cerrar (`NoHeader`); la cabecera no tiene la columna (`MissingColumn`) o la tiene dos veces
+(`DuplicateColumn`); cabecera de más de 64 KiB o de más de 256 campos (`HeaderTooLarge`). Como en la
+entrada por líneas, el SHA-256 del fichero vacío se devuelve y lo quita `HashSet256::build`.
+
 ## Manifiesto firmado
 
 `manifest.json` describe las listas publicadas; `manifest.sig` son los 64 bytes crudos de una firma
@@ -157,31 +171,40 @@ línea, `#` comentarios) se aplica después de todas las fuentes.
 ```
 
 Campos desconocidos o ausentes: error. Todos son obligatorios salvo `members`, que es opcional y solo
-válido con `archive: "zip"`, y `exclude`, opcional.
+válido con `archive: "zip"`, `exclude`, opcional, y `column`, obligatorio con `format: "hashes-csv"` y
+prohibido con cualquier otro.
 
 | Campo       | Valores                                                                                  |
 |-------------|------------------------------------------------------------------------------------------|
 | `version`   | entero 1                                                                                 |
 | `id`        | `[a-z0-9-]{1,32}`, único                                                                 |
-| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes`, o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita un formato de dominios y que alguna fuente la nombre en `exclude` |
-| `format`    | `hosts`, `domains`, `adblock`, `hashes`                                                  |
+| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes` (con `format` `hashes` o `hashes-csv`, y solo con ellos), o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita un formato de dominios y que alguna fuente la nombre en `exclude` |
+| `format`    | `hosts`, `domains`, `adblock`, `hashes`, `hashes-csv` (una columna de un CSV con cabecera, ver `column` y KHS1, «Entrada por columna») |
+| `column`    | solo con `format: "hashes-csv"`, y obligatorio con él: nombre exacto de la columna de SHA-256 en la cabecera del CSV; cadena no vacía de 64 bytes como mucho, sin caracteres de control. **No** pasa al manifiesto |
 | `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control |
 | `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
 | `members`   | opcional, solo con `archive: "zip"`: patrón *glob* no vacío donde `*` atraviesa `/` (semántica `fnmatch`, p. ej. `*/samples.sha256`). Se extraen los miembros del zip que casan, se ordenan por nombre y se unen con un salto de línea entre ellos |
-| `exclude`   | opcional: lista no vacía de `id` distintos de otras fuentes de dominios del fichero (no la propia ni una de `hashes`). Los dominios de esas fuentes se **restan de esta** antes de unirla a su `kind` (las demás fuentes del mismo `kind` no se tocan). No vale en fuentes `hashes` ni `exclude` |
+| `exclude`   | opcional: lista no vacía de `id` distintos de otras fuentes de dominios del fichero (no la propia ni una de `hashes` o `hashes-csv`). Los dominios de esas fuentes se **restan de esta** antes de unirla a su `kind` (las demás fuentes del mismo `kind` no se tocan). No vale en fuentes de `hashes` (ningún formato) ni `exclude` |
 | `auth`      | solo `null`: ninguna fuente puede requerir clave (abuse.ch queda fuera, no hay ruta de autenticación) |
 | `max_bytes` | entero positivo: tope de la descarga **y** del texto ya descomprimido (miembros del zip unidos); el descargador aplica ambos y `korin lists build` rechaza un fichero descargado mayor |
 | `name`      | nombre mostrado en el manifiesto, tal como lo fija el dictamen legal                     |
 | `license`   | identificador SPDX (o `LicenseRef-...`)                                                  |
 | `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
 
-`hashes` es un `kind` de fuente con `format: "hashes"`; hoy hay dos fuentes aprobadas,
+`hashes` es un `kind` de fuente con `format: "hashes"` o `"hashes-csv"`; hoy hay tres fuentes aprobadas,
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es
 `malware-ioc-master/`, por eso el `*` debe atravesar `/`) y `talos-iocs` (zip del repositorio con
 `members: "*.txt"`: todos los `.txt` de `IOCs-main/<año>/<mes>/`; mezclan hashes con IP, URL y
 dominios, y con `format: "hashes"` solo se toman los SHA-256: el resto cuenta como `skipped`). Los miembros se unen en orden de nombre
 con un salto de línea entre ellos, de modo que el último hash de un fichero no se pegue al primero
-del siguiente.
+del siguiente. La tercera, `echap-stalkerware-hashes`, es `samples.csv` de Echap con
+`format: "hashes-csv"` y `column: "SHA256"`: solo se lee esa columna (no `Certificate`, que es un SHA-1,
+ni ninguna otra).
+
+**`hashes-csv` y una columna renombrada.** Si la fuente renombra o quita la columna, `korin lists
+build` falla con 2 (`source <id>: <mensaje> (column "<column>")`), como cualquier otra fuente rota: la
+compilación programada de `lists.yml` sale en rojo y la lista publicada sigue siendo la anterior hasta
+que se corrija `column`.
 
 `scripts/fetch_sources.py` descarga todas las fuentes en modo **todo o nada** (fallo seguro, por
 diseño): si una sola fuente no responde o devuelve algo inválido, no se deja ninguna descarga, la
@@ -278,7 +301,11 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `<id> entries=<n> skipped=<m> removed_never_block=<r> removed_excluded=<x> removed_allowed=<a> bytes=<b>`
   (entradas únicas; `removed_never_block` cuenta entradas únicas eliminadas; `removed_excluded`,
   entradas de las fuentes, antes de deduplicar, quitadas por `exclude`; `removed_allowed`, hashes
-  únicos quitados por `--hashes-allow`).
+  únicos quitados por `--hashes-allow`). Después, en la misma salida y en el orden de `sources.json`,
+  una línea por fuente publicada (no las listas propias ni las fuentes `exclude`):
+  `source <id> entries=<n> skipped=<m>` (`n`, entradas válidas leídas de esa fuente antes de
+  deduplicar, de `exclude`, de never-block y de `--hashes-allow`; `m`, sus líneas o filas saltadas).
+  `lists.yml` las lee para comprobar las fuentes de Echap.
 - **Determinismo.** Con las mismas entradas, `manifest.json` y los `.khs` son idénticos byte a byte,
   salvo `file` y `sha256` de los `.kfl` (la clave SipHash de KFL2 es aleatoria en cada compilación).
   Con `--previous` y `--previous-dir` de la publicación anterior, un `.kfl` cuyo conjunto de entradas
@@ -289,8 +316,8 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
-| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
+| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
 
 ## Publicación
 

@@ -73,4 +73,14 @@ class NavigationTest {
         assertEquals(listOf(home, Screen(Route.Apps), Screen(Route.AppScanSettings)), decoded.screens)
         assertEquals(listOf(home, Screen(Route.Log)), BackStack().push(Screen(Route.Log, "x")).screens)
     }
+
+    @Test
+    fun backstack_roundtrips_licenses() {
+        val s = BackStack().push(Screen(Route.Settings)).push(Screen(Route.Licenses))
+
+        assertEquals("Home,Settings,Licenses", s.encode())
+        assertEquals(s, BackStack.decode(s.encode()))
+        assertEquals(Screen(Route.Settings), s.pop().current)
+        assertEquals(listOf(home, Screen(Route.Licenses)), BackStack().push(Screen(Route.Licenses, "x")).screens)
+    }
 }

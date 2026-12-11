@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "license": "Apache-2.0",
+  "trackers": [
+    {"id": "e2e-test", "name": "E2E", "category": "analytics", "prefixes": ["Lio/github/egt17baa/e2etarget/tracker/"]}
+  ]
+}
