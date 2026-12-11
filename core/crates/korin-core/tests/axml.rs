@@ -1044,3 +1044,217 @@ fn mime_group_and_feature_flags_leave_the_launcher_unknown() {
         assert_eq!(i.launcher, None);
     }
 }
+
+const FEATURE_FLAG_ID: u32 = 0x0101_068c;
+
+fn flag() -> (A, &'static str) {
+    (A::Android("featureFlag", FEATURE_FLAG_ID), "x.y")
+}
+
+/// A MAIN + LAUNCHER filter whose action and category carry `attrs`.
+fn named_filter(action: Vec<(A, &'static str)>, category: Vec<(A, &'static str)>) -> El {
+    tag(
+        "intent-filter",
+        vec![
+            el("action", action, vec![]),
+            el("category", category, vec![]),
+        ],
+    )
+}
+
+/// Review I8: `parseIntentInfo` reads `getAttributeValue(ANDROID, "name")`,
+/// the first attribute with that namespace and name, by its raw value
+/// (ResXMLParser::indexOfAttribute, XmlBlock.getAttributeValue); a string
+/// with no raw value reads as null.
+#[test]
+fn launcher_names_are_the_first_android_name_by_raw_value() {
+    let raw = |v: &'static str, typed: &'static str| {
+        (
+            A::Typed("name", axml_writer::ANDROID_NAME_RES_ID, typed, true),
+            v,
+        )
+    };
+    let no_raw = |typed: &'static str| {
+        (
+            A::Typed("name", axml_writer::ANDROID_NAME_RES_ID, typed, false),
+            "unused",
+        )
+    };
+    let cases: Vec<(&str, El, Option<bool>)> = vec![
+        // raw.axml: the raw value names a decoy, the typed data MAIN.
+        (
+            "raw action",
+            named_filter(vec![raw("x.decoy", MAIN)], vec![name(LAUNCHER)]),
+            Some(false),
+        ),
+        (
+            "raw category",
+            named_filter(vec![name(MAIN)], vec![raw("x.decoy", LAUNCHER)]),
+            Some(false),
+        ),
+        (
+            "raw agrees",
+            named_filter(vec![raw(MAIN, "x.decoy")], vec![name(LAUNCHER)]),
+            Some(true),
+        ),
+        // rawnone.axml: no raw value, a null name.
+        (
+            "no raw action",
+            named_filter(vec![no_raw(MAIN)], vec![name(LAUNCHER)]),
+            Some(false),
+        ),
+        (
+            "no raw category",
+            named_filter(vec![name(MAIN)], vec![no_raw(LAUNCHER)]),
+            Some(false),
+        ),
+        // dup.axml: two android:name, the first a decoy.
+        (
+            "dup action",
+            named_filter(vec![name("x.decoy"), name(MAIN)], vec![name(LAUNCHER)]),
+            Some(false),
+        ),
+        (
+            "dup category",
+            named_filter(vec![name(MAIN)], vec![name("x.decoy"), name(LAUNCHER)]),
+            Some(false),
+        ),
+        (
+            "dup, first is MAIN",
+            named_filter(vec![name(MAIN), name("x.decoy")], vec![name(LAUNCHER)]),
+            Some(true),
+        ),
+        // A `name` in no namespace is not android:name.
+        (
+            "plain name first",
+            named_filter(
+                vec![(A::Plain("name"), "x.decoy"), name(MAIN)],
+                vec![name(LAUNCHER)],
+            ),
+            Some(true),
+        ),
+    ];
+    for (label, f, want) in cases {
+        for i in parsed(vec![activity("activity", vec![f.clone()])]) {
+            assert_eq!(i.launcher, want, "{label}");
+        }
+    }
+}
+
+/// Review I9 (a): AconfigFlags drops only the flagged element, so a flag
+/// counts only where dropping it can change the launcher: on the launcher
+/// path, or on an element whose subtree the walker hides and that holds a
+/// launcher path element.
+#[test]
+fn feature_flags_count_only_on_the_launcher_path() {
+    let hidden = || el("activity", vec![name("x.A")], vec![]);
+    let with_flag = |n: &'static str| el(n, vec![name("k"), flag()], vec![]);
+    for unrelated in [
+        with_flag("meta-data"),
+        with_flag("property"),
+        with_flag("service"),
+        with_flag("uses-library"),
+        el(
+            "service",
+            vec![name("x.S"), flag()],
+            vec![tag("meta-data", vec![])],
+        ),
+    ] {
+        for i in parsed(vec![unrelated.clone(), hidden()]) {
+            assert_eq!(i.launcher, Some(false), "{unrelated:?}");
+        }
+    }
+    // On the manifest: uses-feature, uses-permission without children.
+    for n in ["uses-feature", "uses-permission"] {
+        let r = root(vec![with_flag(n), tag("application", vec![hidden()])]);
+        assert_eq!(launcher_of(&r), vec![Some(false); 2], "{n}");
+    }
+    // Inside a filter on an element of no consequence.
+    let f = tag(
+        "intent-filter",
+        vec![action(MAIN, vec![]), el("extra", vec![flag()], vec![])],
+    );
+    for i in parsed(vec![activity("activity", vec![f])]) {
+        assert_eq!(i.launcher, Some(false));
+    }
+    // On the launcher path: unknown.
+    let launcher = || filter(MAIN, LAUNCHER);
+    let on_path: Vec<El> = vec![
+        el("activity", vec![name("x.A"), flag()], vec![launcher()]),
+        el(
+            "activity-alias",
+            vec![name("x.B"), flag()],
+            vec![launcher()],
+        ),
+        activity(
+            "activity",
+            vec![el(
+                "intent-filter",
+                vec![flag()],
+                vec![action(MAIN, vec![]), category(LAUNCHER, vec![])],
+            )],
+        ),
+        activity(
+            "activity",
+            vec![tag(
+                "intent-filter",
+                vec![
+                    el("action", vec![name(MAIN), flag()], vec![]),
+                    category(LAUNCHER, vec![]),
+                ],
+            )],
+        ),
+        activity(
+            "activity",
+            vec![tag(
+                "intent-filter",
+                vec![
+                    action(MAIN, vec![]),
+                    el("category", vec![name(LAUNCHER), flag()], vec![]),
+                ],
+            )],
+        ),
+        // A flagged element whose subtree Android would see when the flag
+        // drops it, and that holds a launcher path element.
+        el(
+            "service",
+            vec![name("x.S"), flag()],
+            vec![activity("activity", vec![launcher()])],
+        ),
+        activity(
+            "activity",
+            vec![tag(
+                "intent-filter",
+                vec![
+                    el(
+                        "extra",
+                        vec![flag()],
+                        vec![data(vec![(A::Android("scheme", SCHEME_ID), "x")], vec![])],
+                    ),
+                    action(MAIN, vec![]),
+                    category(LAUNCHER, vec![]),
+                ],
+            )],
+        ),
+    ];
+    for e in on_path {
+        for i in parsed(vec![e.clone()]) {
+            assert_eq!(i.launcher, None, "{e:?}");
+        }
+    }
+    let r = root(vec![el(
+        "application",
+        vec![flag()],
+        vec![activity("activity", vec![launcher()])],
+    )]);
+    assert_eq!(launcher_of(&r), vec![None; 2]);
+    let r = root(vec![
+        el(
+            "uses-permission",
+            vec![name("p"), flag()],
+            vec![tag("application", vec![hidden()])],
+        ),
+        tag("application", vec![activity("activity", vec![launcher()])]),
+    ]);
+    assert_eq!(launcher_of(&r), vec![None; 2]);
+}

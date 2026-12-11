@@ -70,8 +70,9 @@ pub struct ManifestInfo {
     /// ([`Self::truncated`]); when the only candidates depend on what only the device
     /// knows (an `android:enabled` or `<data>` value that is a resource reference, a
     /// `mimeGroup`, a `uses-static-library` whose children depend on the target SDK);
-    /// or when the tree Android reads is not known here (an `android:featureFlag`, or
-    /// an `<application>` under a tag this parse does not model).
+    /// or when the tree Android reads is not known here (an `android:featureFlag` on the
+    /// launcher path, or an `<application>` under a tag this parse does not model).
+    /// `None` is never "not hidden": `scan::file` reports it as `launcher_unknown`.
     pub launcher: Option<bool>,
 }
 
@@ -333,6 +334,9 @@ struct Components {
     root: bool,
     /// Inside a subtree that no loop reads: from this depth.
     skip: Option<usize>,
+    /// The skipped subtree's root has `android:featureFlag`: with the flag
+    /// off, AOSP drops only that element and its loop reads the children.
+    flagged_skip: bool,
     /// Inside a subtree that a loop may or may not read: from this depth.
     unsure: Option<usize>,
     /// The application Android takes was seen (a later one is ignored).
@@ -356,10 +360,13 @@ struct Components {
     launcher: bool,
     /// A launcher that may or may not be one.
     launcher_unknown: bool,
-    /// The tree Android reads is not known here: some element has
-    /// `android:featureFlag` (AOSP drops it, not its subtree, by the
-    /// device's flags), or an `<application>` is under a tag this parse
-    /// does not model (it may or may not be the one Android takes).
+    /// The tree Android reads is not known here: an element on the
+    /// launcher path (`application`, `activity`, `activity-alias`,
+    /// `intent-filter`, `action`, `category`, `data`) has
+    /// `android:featureFlag`, or a flagged element whose subtree is skipped
+    /// holds one (AOSP drops a flagged element, not its subtree, by the
+    /// device's flags; review I9), or an `<application>` is under a tag this
+    /// parse does not model (it may or may not be the one Android takes).
     unknown_tree: bool,
 }
 
@@ -380,9 +387,13 @@ impl Components {
     }
 
     /// A start element at `self.depth` (already counted), named `name`
-    /// (`None`: unreadable), with `enabled` its `android:enabled`.
-    fn start(&mut self, name: Option<&[u8]>, enabled: impl FnOnce() -> Enabled) {
+    /// (`None`: unreadable), with `enabled` its `android:enabled` and
+    /// `flagged` whether it has `android:featureFlag`.
+    fn start(&mut self, name: Option<&[u8]>, flagged: bool, enabled: impl FnOnce() -> Enabled) {
         if self.skip.is_some() {
+            if self.flagged_skip && name.is_none_or(|n| LAUNCHER_PATH.contains(&n)) {
+                self.unknown_tree = true;
+            }
             return;
         }
         if self.depth == 1 {
@@ -398,8 +409,15 @@ impl Components {
             return;
         };
         let unsure = self.unsure.is_some();
-        match step(loop_, name) {
-            Step::Skip => self.skip = Some(self.depth),
+        let step = step(loop_, name);
+        if flagged && (step == Step::Enter || (loop_ == Loop::Filter && step == Step::Open)) {
+            self.unknown_tree = true;
+        }
+        match step {
+            Step::Skip => {
+                self.skip = Some(self.depth);
+                self.flagged_skip = flagged;
+            }
             Step::Unsure => {
                 self.unsure.get_or_insert(self.depth);
             }
@@ -460,6 +478,7 @@ impl Components {
         }
         if self.skip == Some(self.depth) {
             self.skip = None;
+            self.flagged_skip = false;
         }
         if self.unsure == Some(self.depth) {
             self.unsure = None;
@@ -594,6 +613,9 @@ impl Decoded {
 struct Attr {
     ns: u32,
     name: u32,
+    /// The raw string (`NO_VALUE`: none), which `XmlBlock` returns as the
+    /// attribute's string value.
+    raw: u32,
     value: Option<u32>,
     /// The typed value: its type and data.
     data_type: u8,
@@ -628,6 +650,7 @@ fn attributes(chunk: &[u8], ext: usize) -> Option<impl Iterator<Item = Attr> + '
         Some(Attr {
             ns: u32_at(chunk, a)?,
             name: u32_at(chunk, a + 4)?,
+            raw,
             value,
             data_type,
             data,
@@ -722,6 +745,18 @@ fn handle_component(
     Some(())
 }
 
+/// The elements whose presence decides a launcher: a feature flag on one
+/// (or on a skipped element holding one) leaves the launcher unknown.
+const LAUNCHER_PATH: [&[u8]; 7] = [
+    b"application",
+    b"activity",
+    b"activity-alias",
+    b"intent-filter",
+    b"action",
+    b"category",
+    b"data",
+];
+
 /// The tag names the launcher rule tells apart; any other is unknown.
 const LAUNCHER_TAGS: [&[u8]; 39] = [
     b"manifest",
@@ -784,32 +819,36 @@ fn launcher_start(
         .copied()
         .find(|t| pool.eq_ascii(name_idx, t))
         .unwrap_or(UNKNOWN_TAG);
-    if comp.skip.is_none() && comp.depth > 1 {
-        // `AconfigFlags.skipCurrentElement` reads it by namespace and name.
-        comp.unknown_tree |= attributes(chunk, ext).is_some_and(|mut attrs| {
+    // `AconfigFlags.skipCurrentElement` reads it by namespace and name; an
+    // element whose attributes cannot be read may have one.
+    let flagged = comp.skip.is_none()
+        && comp.depth > 1
+        && attributes(chunk, ext).is_none_or(|mut attrs| {
             attrs.any(|a| pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"featureFlag"))
         });
-    }
-    comp.start(Some(name), || is_enabled(pool, res_map, chunk, ext));
+    comp.start(Some(name), flagged, || {
+        is_enabled(pool, res_map, chunk, ext)
+    });
     if !comp.in_filter_loop() {
         return;
     }
     match name {
         b"data" => comp.data.record(pool, res_map, chunk, ext),
         b"action" | b"category" => {
-            let Some(attrs) = attributes(chunk, ext) else {
+            // `getAttributeValue(ANDROID, "name")`: the first such attribute
+            // (ResXMLParser::indexOfAttribute), by its raw string; with no
+            // raw string the name is null (review I8).
+            let Some(raw) = attributes(chunk, ext)
+                .and_then(|mut attrs| attrs.find(|a| is_android_name_attr(pool, a)))
+                .map(|a| a.raw)
+                .filter(|&r| r != NO_VALUE)
+            else {
                 return;
             };
-            for a in attrs {
-                let Some(v) = a.value else { continue };
-                if !is_android_name_attr(pool, &a) {
-                    continue;
-                }
-                if name == b"action" {
-                    comp.main |= pool.eq_ascii(v, ACTION_MAIN);
-                } else {
-                    comp.category_launcher |= pool.eq_ascii(v, CATEGORY_LAUNCHER);
-                }
+            if name == b"action" {
+                comp.main |= pool.eq_ascii(raw, ACTION_MAIN);
+            } else {
+                comp.category_launcher |= pool.eq_ascii(raw, CATEGORY_LAUNCHER);
             }
         }
         _ => {}
@@ -830,7 +869,7 @@ fn handle_start(
     let ext = header_size;
     let Some(name_idx) = ext.checked_add(4).and_then(|o| u32_at(chunk, o)) else {
         // No name: no loop knows it.
-        comp.start(None, || Enabled::Unknown);
+        comp.start(None, false, || Enabled::Unknown);
         return None;
     };
     launcher_start(chunk, ext, pool, res_map, name_idx, comp);
@@ -946,7 +985,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
                         chunk, hs, p, res_map, &mut info, &mut perms, &mut dec, &mut comp,
                     );
                 } else {
-                    comp.start(None, || Enabled::Unknown);
+                    comp.start(None, false, || Enabled::Unknown);
                 }
             }
             RES_XML_END_ELEMENT if hs >= 16 => comp.end(),

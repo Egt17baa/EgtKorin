@@ -231,6 +231,10 @@ pub enum A {
     /// In the android namespace, with its resource id, compiled as a
     /// reference to a resource (`@bool/…`), which only the device resolves.
     Ref(&'static str, u32),
+    /// In the android namespace, with its resource id, a string whose
+    /// typed data is the given string while its raw value is the pair's
+    /// value (`None`: no raw value), as a crafted file may write it.
+    Typed(&'static str, u32, &'static str, bool),
 }
 
 /// An element of a manifest tree: name, string attributes, children.
@@ -275,7 +279,7 @@ pub fn permission(v: &'static str) -> (A, &'static str) {
 fn intern_tree(pool: &mut Vec<String>, ids: &mut Vec<u32>, e: &El) {
     for (a, _) in &e.attrs {
         let (n, id) = match a {
-            A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) => (*n, *id),
+            A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) | A::Typed(n, id, ..) => (*n, *id),
             A::Plain(n) => (*n, 0),
         };
         // Attribute names come first in the pool, as aapt2 lays them out, so
@@ -293,8 +297,11 @@ fn intern_tree(pool: &mut Vec<String>, ids: &mut Vec<u32>, e: &El) {
 
 fn values_tree(pool: &mut Vec<String>, e: &El) {
     intern(pool, e.name);
-    for (_, v) in &e.attrs {
+    for (a, v) in &e.attrs {
         intern(pool, v);
+        if let A::Typed(_, _, t, _) = a {
+            intern(pool, t);
+        }
     }
     for c in &e.children {
         values_tree(pool, c);
@@ -308,7 +315,9 @@ fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) 
         .iter()
         .map(|(a, v)| {
             let (ns, n, id) = match a {
-                A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) => (uri, *n, *id),
+                A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) | A::Typed(n, id, ..) => {
+                    (uri, *n, *id)
+                }
                 A::Plain(n) => (NONE, *n, 0),
             };
             let idx = pool
@@ -322,6 +331,10 @@ fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) 
                     (ns, idx, NONE, TYPE_INT_BOOLEAN, data)
                 }
                 A::Ref(..) => (ns, idx, NONE, TYPE_REFERENCE, 0x7f05_0001),
+                A::Typed(_, _, t, has_raw) => {
+                    let raw = if *has_raw { find(v) } else { NONE };
+                    (ns, idx, raw, 0x03, find(t))
+                }
                 _ => (ns, idx, find(v), 0x03, find(v)),
             }
         })
