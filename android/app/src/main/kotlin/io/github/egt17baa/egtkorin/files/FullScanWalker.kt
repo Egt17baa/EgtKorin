@@ -5,9 +5,11 @@ package io.github.egt17baa.egtkorin.files
 import io.github.egt17baa.egtkorin.safeLog
 import java.io.File
 import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
@@ -19,18 +21,34 @@ import java.nio.file.attribute.BasicFileAttributes
  * files come where its name sorts among its siblings. So the walk is resumable from the last path done ([walk]'s
  * `after`), even when that path is gone since: the walk goes on from where it would sort.
  *
- * **Caps**: folders deeper than [maxDepth] levels under a root are not walked, and a pass walks at most [maxFiles]
- * files (counted over the whole pass: a resumed walk is told how many it already walked). Either is said by
- * [truncated], read once the sequence is consumed: a hostile tree never hangs a pass, and the result never claims it
- * walked everything. A folder that cannot be listed is passed over, and said by [unlisted].
+ * **Caps** (a hostile tree never hangs a pass, and the result never claims it walked everything): folders deeper than
+ * [maxDepth] levels under a root are not walked; a pass walks at most [maxFiles] files (counted over the whole pass: a
+ * resumed walk is told how many it already walked); a walk looks at most at [maxEntries] entries of any kind (files,
+ * folders, links: a maze of empty folders ends too); a folder with more than [maxEntriesPerFolder] entries is not
+ * walked (it is never read whole, nor sorted). Each is said by [truncated], read once the sequence is consumed. The
+ * walk asks [walk]'s `active` before each entry and each folder, so a stopped run stops listing at once.
+ *
+ * A folder that cannot be listed, or an entry whose attributes cannot be read (an I/O or permission error, a name that
+ * does not decode back to its file), is passed over and said by [unlisted]; only an entry that really vanished since
+ * its folder was listed (its name is no longer listed) is passed over silently.
  */
+@Suppress("LongParameterList") // The plan's roots and caps, and the file system's two reads for the tests.
 class FullScanWalker(
     private val roots: () -> List<File>,
     private val excluded: () -> List<File>,
     private val maxDepth: Int = 32,
     private val maxFiles: Int = 200_000,
-    /** Lists a folder; null when it cannot be listed (tests make it fail). */
-    private val listDir: (File) -> Array<String>? = { it.list() },
+    private val maxEntries: Int = 1_000_000,
+    private val maxEntriesPerFolder: Int = 100_000,
+    /**
+     * Lists a folder, at most `maxEntriesPerFolder + 1` names (more say the folder is over the cap); null when it
+     * cannot be listed. Tests make it fail.
+     */
+    private val listDir: (File) -> Array<String>? = { boundedList(it, maxEntriesPerFolder + 1) },
+    /** An entry's own attributes, never through a link; throws when they cannot be read. Tests make it fail. */
+    private val readAttributes: (File) -> BasicFileAttributes = {
+        Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    },
 ) {
     /** Whether the last walk met a cap (set while its sequence is consumed). */
     @Volatile
@@ -39,7 +57,8 @@ class FullScanWalker(
 
     /**
      * Whether the last walk passed over a root or a folder that could not be listed (a volume removed half way, an I/O
-     * error): it did not go through everything either, though no cap was met.
+     * error), or an entry whose attributes could not be read: it did not go through everything either, though no cap
+     * was met.
      */
     @Volatile
     var unlisted: Boolean = false
@@ -59,16 +78,18 @@ class FullScanWalker(
 
     /**
      * The regular files after [after] (null: from the start), in [ORDER]; [counted]: how many files this pass already
-     * walked, for the cap. Lazy: a folder is listed when the walk reaches it.
+     * walked, for the cap. Lazy: a folder is listed when the walk reaches it. Once [active] is false (the run was
+     * stopped) the walk ends where it is; its caller must not take that end for the end of the walk.
      */
     fun walk(
         after: String?,
         counted: Int = 0,
+        active: () -> Boolean = { true },
     ): Sequence<File> =
         sequence {
             truncated = false
             unlisted = false
-            val walk = Walk(after?.let(::parts), excluded().map { parts(it.path) }, counted)
+            val walk = Walk(after?.let(::parts), excluded().map { parts(it.path) }, counted, active)
             for (root in rootsNow()) {
                 if (walk.full) break
                 val rootParts = parts(root.path)
@@ -82,11 +103,15 @@ class FullScanWalker(
         val after: List<String>?,
         val excluded: List<List<String>>,
         var count: Int,
+        val active: () -> Boolean,
     ) {
+        /** The walk ends: the file or entry cap was met, or the run was stopped. */
         var full = false
+        var entries = 0
     }
 
     /** Walks [dir] ([depth] levels under its root); [after] is set while the walk is on the resumed path's way. */
+    @Suppress("ReturnCount") // Stopped, not listed, or over the folder cap: each ends the folder before its entries.
     private suspend fun SequenceScope<File>.visit(
         walk: Walk,
         dir: File,
@@ -94,9 +119,15 @@ class FullScanWalker(
         depth: Int,
         after: List<String>?,
     ) {
+        if (stopped(walk)) return
         val names = list(dir)
         if (names == null) {
             unlisted = true
+            return
+        }
+        if (names.size > maxEntriesPerFolder) {
+            safeLog("full scan: a folder over the entry cap was not walked")
+            truncated = true
             return
         }
         val next = after?.getOrNull(dirParts.size)
@@ -105,7 +136,7 @@ class FullScanWalker(
             val childParts = dirParts + name
             val position = position(name, next, after, childParts.size)
             if (position != Position.SKIP && walk.excluded.none { underIgnoringCase(childParts, it) }) {
-                entry(walk, File(dir, name), childParts, depth, after.takeIf { position == Position.ON_THE_WAY })
+                entry(walk, dir, name, childParts, depth, after.takeIf { position == Position.ON_THE_WAY })
             }
         }
     }
@@ -134,14 +165,23 @@ class FullScanWalker(
     }
 
     /** One entry of a folder: a link is skipped, a folder walked (or the depth cap said), a regular file yielded. */
+    @Suppress("LongParameterList", "ReturnCount") // The entry and the walk's state; stopped, capped or unreadable.
     private suspend fun SequenceScope<File>.entry(
         walk: Walk,
-        child: File,
+        dir: File,
+        name: String,
         childParts: List<String>,
         depth: Int,
         after: List<String>?,
     ) {
-        val attributes = attributes(child) ?: return
+        if (stopped(walk)) return
+        if (++walk.entries > maxEntries) {
+            truncated = true
+            walk.full = true
+            return
+        }
+        val child = File(dir, name)
+        val attributes = attributes(dir, name, child) ?: return
         when {
             // A link is never followed, to a file or to a folder (no cycle can be walked).
             attributes.isSymbolicLink -> {}
@@ -171,21 +211,71 @@ class FullScanWalker(
             null
         }
 
-    /** [file]'s own attributes, never through a link; null when they cannot be read. */
-    private fun attributes(file: File): BasicFileAttributes? =
+    /** True once the run was stopped (asked before each entry and folder): the walk ends where it is. */
+    @Suppress("TooGenericExceptionCaught") // A failing check stops the walk, never the pass's verdict.
+    private fun stopped(walk: Walk): Boolean {
+        if (walk.full) return true
+        val active =
+            try {
+                walk.active()
+            } catch (e: Exception) {
+                safeLog("full scan: activity check failed", e)
+                false
+            }
+        if (!active) walk.full = true
+        return !active
+    }
+
+    /**
+     * [child]'s own attributes, never through a link. Null when they cannot be read: silently when it vanished since
+     * [dir] was listed (its [name] is no longer listed), else said by [unlisted].
+     */
+    @Suppress("TooGenericExceptionCaught") // Any failure to read an entry is «not walked», never a failed pass.
+    private fun attributes(
+        dir: File,
+        name: String,
+        child: File,
+    ): BasicFileAttributes? =
         try {
-            Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        } catch (_: IOException) {
+            readAttributes(child)
+        } catch (e: NoSuchFileException) {
+            if (list(dir)?.contains(name) != false) unreadable(e)
             null
-        } catch (_: SecurityException) {
-            null
-        } catch (_: InvalidPathException) {
-            null
-        } catch (_: UnsupportedOperationException) {
+        } catch (e: Exception) {
+            unreadable(e)
             null
         }
 
+    private fun unreadable(e: Exception) {
+        safeLog("full scan: an entry could not be read", e)
+        unlisted = true
+    }
+
     companion object {
+        /** At most [limit] names of [dir], in the folder's own order; null when it cannot be listed. */
+        fun boundedList(
+            dir: File,
+            limit: Int,
+        ): Array<String>? =
+            try {
+                Files.newDirectoryStream(dir.toPath()).use { stream ->
+                    stream
+                        .asSequence()
+                        .take(limit)
+                        .map { it.fileName.toString() }
+                        .toList()
+                        .toTypedArray()
+                }
+            } catch (_: IOException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            } catch (_: InvalidPathException) {
+                null
+            } catch (_: DirectoryIteratorException) {
+                null
+            }
+
         /** Names by Unicode code point (not by UTF-16 unit: a character beyond U+FFFF sorts after U+FFFD). */
         val CODE_POINTS: Comparator<String> =
             Comparator { a, b ->
