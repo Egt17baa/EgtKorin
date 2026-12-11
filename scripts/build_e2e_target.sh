@@ -44,7 +44,7 @@ mkdir "$tmp/classes" "$tmp/dex"
 find "$src/src" -name '*.java' | sort > "$tmp/sources"
 javac -nowarn --release 11 -d "$tmp/classes" @"$tmp/sources"
 find "$tmp/classes" -name '*.class' | sort > "$tmp/class-files"
-"$bt/d8" --release --min-api 26 --lib "$jar" --output "$tmp/dex" @"$tmp/class-files"
+"$bt/d8" --release --min-api 34 --lib "$jar" --output "$tmp/dex" @"$tmp/class-files"
 [ -f "$tmp/dex/classes.dex" ] || { echo "d8 no produjo classes.dex" >&2; exit 1; }
 
 "$bt/aapt2" link -I "$jar" --manifest "$src/AndroidManifest.xml" -o "$tmp/unaligned.apk"
@@ -59,11 +59,11 @@ export E2E_TARGET_KS_PASS="$pass"
   -storepass:env E2E_TARGET_KS_PASS -keypass:env E2E_TARGET_KS_PASS > /dev/null 2>&1) \
   || { echo "keytool no pudo crear la clave efímera" >&2; exit 1; }
 "$bt/apksigner" sign --ks "$tmp/e2e.p12" --ks-key-alias e2e --ks-pass env:E2E_TARGET_KS_PASS \
-  --min-sdk-version 26 --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
+  --min-sdk-version 34 --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
   --out "$out/e2e-target.apk" "$tmp/aligned.apk"
 unset E2E_TARGET_KS_PASS
 rm -f "$out/e2e-target.apk.idsig"
-"$bt/apksigner" verify --min-sdk-version 26 "$out/e2e-target.apk"
+"$bt/apksigner" verify --min-sdk-version 34 "$out/e2e-target.apk"
 "$bt/zipalign" -c -P 16 4 "$out/e2e-target.apk"
 
 sha="$(sha256sum "$out/e2e-target.apk" | cut -d' ' -f1)"

@@ -17,10 +17,17 @@ import check_apk_cert as cc  # noqa: E402
 SCRIPT = Path(__file__).resolve().parent / "check_apk_cert.py"
 REPO_README = Path(__file__).resolve().parent.parent / "README.md"
 DIGEST = "99e9e61d84a94b372883e28cf84b2c85b52ac800bb833cd603b5dd822f4ceb0a"
+# What the pinned apksigner (build-tools 37.0.0) prints on stderr for `verify --max-sdk-version 27` on a
+# minSdk 34 APK, before the stack trace.
+PROBE_34 = ("Exception in thread \"main\" java.lang.IllegalArgumentException: minSdkVersion from APK (34) > "
+            "maxSdkVersion (27)\n\tat com.android.apksig.ApkVerifier.verifyAndGetMinSdkVersion(ApkVerifier.java:704)\n")
 README_FP = "7F:AA:6B:25:F8:36:BF:FA:EE:64:E3:01:83:97:68:7C:83:67:76:1B:DB:9C:10:88:A5:0F:CB:06:DE:60:A5:58"
 
 
-def output(v1="false", v2="true", v3="true", v31="false", signers=1, digests=(DIGEST,), verifies="Verifies"):
+# Defaults: what the pinned apksigner prints for a minSdk 34 APK signed with
+# --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true: the v2 block is there, but
+# apksigner does not verify v2 when minSdk >= 28 and a v3 block exists, so it reports v2 false.
+def output(v1="false", v2="false", v3="true", v31="false", signers=1, digests=(DIGEST,), verifies="Verifies"):
     lines = [
         verifies,
         "Verified using v1 scheme (JAR signing): %s" % v1,
@@ -76,48 +83,96 @@ class Normalise(unittest.TestCase):
                 cc.normalise(bad)
 
 
+class MinSdk(unittest.TestCase):
+    def test_probe_names_the_min_sdk(self):
+        self.assertEqual(cc.min_sdk_from_probe(1, PROBE_34), 34)
+        self.assertEqual(cc.min_sdk_from_probe(1, PROBE_34.replace("(34)", "(28)")), 28)
+
+    def test_probe_verified_means_at_most_27(self):
+        self.assertEqual(cc.min_sdk_from_probe(0, "WARNING: something\n"), 27)
+
+    def test_probe_other_failure_is_unknown(self):
+        self.assertIsNone(cc.min_sdk_from_probe(1, "DOES NOT VERIFY\nERROR: No APK Signature Scheme v2 signature\n"))
+        self.assertIsNone(cc.min_sdk_from_probe(1, ""))
+        # Only the refusal for --max-sdk-version 27 counts.
+        self.assertIsNone(cc.min_sdk_from_probe(1, PROBE_34.replace("maxSdkVersion (27)", "maxSdkVersion (30)")))
+
+    def test_required_schemes(self):
+        always = {"v1": "false", "v3": "true", "v3.1": "false"}
+        for min_sdk in (28, 33, 34, 37):
+            with self.subTest(min_sdk=min_sdk):
+                self.assertEqual(cc.required_schemes(min_sdk), always)
+        for min_sdk in (None, 24, 26, 27):
+            with self.subTest(min_sdk=min_sdk):
+                self.assertEqual(cc.required_schemes(min_sdk), dict(always, v2="true"))
+
+
 class Check(unittest.TestCase):
-    def test_accepts_matching_v2_v3_single_signer(self):
-        self.assertEqual(cc.check(output(), colon_upper(DIGEST)), [])
+    def test_accepts_matching_v3_single_signer_min_sdk_34(self):
+        self.assertEqual(cc.check(output(), colon_upper(DIGEST), 34), [])
+
+    def test_v2_is_not_needed_from_min_sdk_28(self):
+        for v2 in ("true", "false"):
+            for min_sdk in (28, 34):
+                with self.subTest(v2=v2, min_sdk=min_sdk):
+                    self.assertEqual(cc.check(output(v2=v2), DIGEST, min_sdk), [])
+
+    def test_v2_is_required_below_28_or_when_min_sdk_is_unknown(self):
+        for min_sdk in (None, 26, 27):
+            with self.subTest(min_sdk=min_sdk):
+                self.assertEqual(cc.check(output(v2="true"), DIGEST, min_sdk), [])
+                errors = cc.check(output(v2="false"), DIGEST, min_sdk)
+                self.assertTrue(any("v2" in e for e in errors), errors)
 
     def test_rejects_other_fingerprint(self):
-        errors = cc.check(output(), README_FP)
+        errors = cc.check(output(), README_FP, 34)
         self.assertEqual(len(errors), 1)
         self.assertIn("does not match", errors[0])
 
     def test_rejects_v1(self):
-        self.assertTrue(any("v1" in e for e in cc.check(output(v1="true"), DIGEST)))
+        for min_sdk in (None, 26, 34):
+            with self.subTest(min_sdk=min_sdk):
+                self.assertTrue(any("v1" in e for e in cc.check(output(v1="true", v2="true"), DIGEST, min_sdk)))
 
-    def test_requires_v2_and_v3(self):
-        self.assertTrue(any("v2" in e for e in cc.check(output(v2="false"), DIGEST)))
-        self.assertTrue(any("v3 " in e for e in cc.check(output(v3="false"), DIGEST)))
+    def test_requires_v3(self):
+        for min_sdk in (None, 26, 34):
+            for v2 in ("true", "false"):
+                with self.subTest(min_sdk=min_sdk, v2=v2):
+                    self.assertTrue(any("v3 " in e for e in cc.check(output(v2=v2, v3="false"), DIGEST, min_sdk)))
 
     def test_rejects_v31_rotation(self):
-        self.assertTrue(any("v3.1" in e for e in cc.check(output(v31="true"), DIGEST)))
+        for min_sdk in (None, 34):
+            with self.subTest(min_sdk=min_sdk):
+                self.assertTrue(any("v3.1" in e for e in cc.check(output(v2="true", v31="true"), DIGEST, min_sdk)))
 
     def test_rejects_missing_scheme_line(self):
-        text = output().replace("Verified using v2 scheme (APK Signature Scheme v2): true\n", "")
-        self.assertTrue(any("v2" in e for e in cc.check(text, DIGEST)))
+        for scheme in ("v1", "v3", "v3.1"):
+            with self.subTest(scheme=scheme):
+                text = "\n".join(l for l in output().splitlines()
+                                 if not l.startswith("Verified using %s scheme" % scheme)) + "\n"
+                self.assertTrue(any(scheme + " " in e for e in cc.check(text, DIGEST, 34)))
+        text = output(v2="true").replace("Verified using v2 scheme (APK Signature Scheme v2): true\n", "")
+        self.assertTrue(any("v2" in e for e in cc.check(text, DIGEST, 26)))
 
     def test_rejects_not_verified(self):
-        self.assertTrue(cc.check(output(verifies="DOES NOT VERIFY"), DIGEST))
+        self.assertTrue(cc.check(output(verifies="DOES NOT VERIFY"), DIGEST, 34))
 
     def test_rejects_several_signers(self):
-        self.assertTrue(cc.check(output(signers=2, digests=(DIGEST, DIGEST)), DIGEST))
+        self.assertTrue(cc.check(output(signers=2, digests=(DIGEST, DIGEST)), DIGEST, 34))
 
     def test_rejects_extra_certificate(self):
         other = "00" * 32
-        self.assertTrue(cc.check(output(digests=(DIGEST, other)), DIGEST))
+        self.assertTrue(cc.check(output(digests=(DIGEST, other)), DIGEST, 34))
 
     def test_rejects_no_certificate(self):
-        self.assertTrue(cc.check(output(digests=()), DIGEST))
+        self.assertTrue(cc.check(output(digests=()), DIGEST, 34))
 
     def test_public_key_digest_is_not_the_certificate(self):
         pk = "fc4f454efda9de3c88387472d5c2290fb9f96fb118deaf692e77abf6d91a2a6d"
-        self.assertTrue(cc.check(output(), pk))
+        self.assertTrue(cc.check(output(), pk, 34))
 
     def test_bad_expected_is_an_error(self):
-        self.assertTrue(cc.check(output(), "not-a-fingerprint"))
+        self.assertTrue(cc.check(output(), "not-a-fingerprint", 34))
 
 
 class JarSignature(unittest.TestCase):
@@ -143,11 +198,15 @@ class Cli(unittest.TestCase):
         d = Path(self.tmp.name)
         self.out = d / "out.txt"
         self.fake = d / "apksigner"
-        # Fake apksigner: checks its arguments, prints the recorded output, exits with $FAKE_RC.
+        self.probe = d / "probe.txt"
+        # Fake apksigner. `verify --verbose --print-certs APK`: prints the recorded output, exits with $FAKE_RC.
+        # `verify --max-sdk-version 27 APK` (the minSdk probe): prints the recorded probe output on stderr,
+        # exits with $FAKE_PROBE_RC. Any other arguments: exit 9.
         self.fake.write_text(
             "#!/bin/sh\n"
-            '[ "$1 $2 $3" = "verify --verbose --print-certs" ] || { echo "bad args: $*" >&2; exit 9; }\n'
-            'cat "%s"\nexit "${FAKE_RC:-0}"\n' % self.out)
+            'if [ "$1 $2 $3" = "verify --verbose --print-certs" ]; then cat "%s"; exit "${FAKE_RC:-0}"; fi\n'
+            'if [ "$1 $2 $3" = "verify --max-sdk-version 27" ]; then cat "%s" >&2; exit "${FAKE_PROBE_RC:-1}"; fi\n'
+            'echo "bad args: $*" >&2; exit 9\n' % (self.out, self.probe))
         self.fake.chmod(self.fake.stat().st_mode | stat.S_IXUSR)
         self.apk = d / "app.apk"
         self.make_apk([])
@@ -157,9 +216,10 @@ class Cli(unittest.TestCase):
             for name in ["AndroidManifest.xml", "classes.dex", "META-INF/androidx.core_core.version"] + extra:
                 z.writestr(name, b"x")
 
-    def run_cli(self, expected, text, rc=0, extra=()):
+    def run_cli(self, expected, text, rc=0, extra=(), probe=PROBE_34, probe_rc=1):
         self.out.write_text(text)
-        env = dict(os.environ, FAKE_RC=str(rc))
+        self.probe.write_text(probe)
+        env = dict(os.environ, FAKE_RC=str(rc), FAKE_PROBE_RC=str(probe_rc))
         exp = [] if expected is None else ["--expected", expected]
         return subprocess.run([sys.executable, str(SCRIPT), "--apksigner", str(self.fake)] + exp + list(extra)
                               + [str(self.apk)], capture_output=True, text=True, env=env)
@@ -210,6 +270,24 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("v1", r.stderr)
         self.assertIn("META-INF/KEY.RSA", r.stderr)
+
+    def test_pass_min_sdk_34_reports_v3(self):
+        r = self.run_cli(DIGEST, output())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("minSdk 34, v3,", r.stdout)
+
+    def test_min_sdk_below_28_requires_v2(self):
+        r = self.run_cli(DIGEST, output(v2="false"), probe="", probe_rc=0)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("v2 scheme must be true", r.stderr)
+        r = self.run_cli(DIGEST, output(v2="true"), probe="", probe_rc=0)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("v2+v3", r.stdout)
+
+    def test_fail_when_min_sdk_is_unknown(self):
+        r = self.run_cli(DIGEST, output(v2="true"), probe="ERROR: something else\n", probe_rc=1)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("--max-sdk-version 27", r.stderr)
 
     def test_fail_when_apksigner_fails(self):
         r = self.run_cli(DIGEST, output(), rc=1)

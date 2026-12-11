@@ -3,8 +3,15 @@
 """Fingerprint gate for a signed APK.
 
 Runs `apksigner verify --verbose --print-certs APK` and passes only if the APK verifies, is signed
-with the v2 and v3 schemes, not with v1 (minSdk 26 does not need it) nor v3.1 (no key rotation
-yet), has exactly one signer, and every certificate SHA-256 digest printed equals --expected.
+with the v3 scheme, not with v1 nor v3.1 (no key rotation yet), has exactly one signer, and every
+certificate SHA-256 digest printed equals --expected.
+v2 is required only if the APK's minSdkVersion is below 28. From Android 9 (API 28) the platform
+verifies v3 and falls back to v2 only when there is no v3 block, and apksigner's ApkVerifier mirrors
+that: it verifies v2 only if minSdkVersion < 28 or no v3/v3.1 block was found, so with minSdk >= 28
+and a v3 block it reports v2 false even when the v2 block is there (tools/apksig ApkVerifier.java,
+verify(DataSource), line 326 in build-tools 37.0.0). The minSdkVersion is the one apksigner itself
+reads from the APK: `apksigner verify --max-sdk-version 27` refuses an APK whose minSdkVersion is
+above 27 and names it. The app's minSdk is 34 (Android 14), where v2 is never used; v3 must verify.
 apksigner neither verifies nor reports a v1 signature on a minSdk >= 24 APK, so v1 absence is also
 checked on the zip itself: no META-INF/MANIFEST.MF and no META-INF/*.SF|RSA|DSA|EC.
 --expected defaults to RELEASE_CERT_SHA256, the release certificate hard-coded here (a key rotation
@@ -28,7 +35,13 @@ CERT_RE = re.compile(r"^(?:Signer #\d+|V\d+(?:\.\d+)? Signer(?: \([^)]*\))?):? c
 SCHEME_RE = re.compile(r"^Verified using (v[0-9.]+) scheme \([^)]*\): (true|false)$")
 SIGNERS_RE = re.compile(r"^Number of signers: (\d+)$")
 JAR_SIG_RE = re.compile(r"^META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))$", re.IGNORECASE)
-REQUIRED = {"v1": "false", "v2": "true", "v3": "true", "v3.1": "false"}
+REQUIRED = {"v1": "false", "v3": "true", "v3.1": "false"}
+# Android 9 (API 28): from here on the platform and apksigner use v3 and never consult v2 when a v3 block exists.
+V3_MIN_SDK = 28
+LAST_V2_SDK = V3_MIN_SDK - 1
+# apksigner verify --max-sdk-version 27 on an APK whose minSdkVersion is higher (ApkVerifier):
+# "minSdkVersion from APK (34) > maxSdkVersion (27)".
+MIN_SDK_RE = re.compile(r"minSdkVersion from APK \((\d+)\) > maxSdkVersion \(%d\)" % LAST_V2_SDK)
 
 
 def normalise(fingerprint):
@@ -61,8 +74,30 @@ def jar_signature_entries(names):
     return [n for n in names if JAR_SIG_RE.match(n)]
 
 
-def check(text, expected):
-    """Return the list of problems found in apksigner's verbose output (empty means it passes)."""
+def required_schemes(min_sdk):
+    """Scheme -> value apksigner must report, for an APK with this minSdkVersion (None: unknown)."""
+    required = dict(REQUIRED)
+    if min_sdk is None or min_sdk < V3_MIN_SDK:
+        required["v2"] = "true"
+    return required
+
+
+def min_sdk_from_probe(returncode, text):
+    """minSdkVersion of the APK from `apksigner verify --max-sdk-version 27` (exit code, stdout+stderr).
+
+    Exit 0 means apksigner accepted 27 as a maximum, so the minSdkVersion is at most 27 (returned as 27);
+    a refusal names the minSdkVersion; anything else is None (unknown).
+    """
+    if returncode == 0:
+        return LAST_V2_SDK
+    m = MIN_SDK_RE.search(text)
+    return int(m.group(1)) if m else None
+
+
+def check(text, expected, min_sdk=None):
+    """Return the list of problems found in apksigner's verbose output (empty means it passes).
+
+    min_sdk is the APK's minSdkVersion; v2 is required unless it is known to be >= 28."""
     try:
         want = normalise(expected)
     except ValueError as e:
@@ -79,7 +114,7 @@ def check(text, expected):
         m = SIGNERS_RE.match(line)
         if m:
             signers = int(m.group(1))
-    for scheme, value in REQUIRED.items():
+    for scheme, value in required_schemes(min_sdk).items():
         got = schemes.get(scheme)
         if got != value:
             errors.append("%s scheme must be %s, apksigner says %s" % (scheme, value, got or "nothing"))
@@ -107,7 +142,14 @@ def main(argv=None):
     if r.returncode != 0:
         print("error: apksigner verify failed (exit %d):\n%s%s" % (r.returncode, r.stdout, r.stderr), file=sys.stderr)
         return 1
-    errors = check(r.stdout, args.expected)
+    probe = subprocess.run([args.apksigner, "verify", "--max-sdk-version", str(LAST_V2_SDK), args.apk],
+                           capture_output=True, text=True)
+    min_sdk = min_sdk_from_probe(probe.returncode, probe.stdout + probe.stderr)
+    errors = check(r.stdout, args.expected, min_sdk)
+    if min_sdk is None:
+        errors.append("apksigner verify --max-sdk-version %d neither verified the APK nor named a minSdkVersion"
+                      " above %d (exit %d):\n%s%s"
+                      % (LAST_V2_SDK, LAST_V2_SDK, probe.returncode, probe.stdout, probe.stderr))
     try:
         with zipfile.ZipFile(args.apk) as z:
             v1 = jar_signature_entries(z.namelist())
@@ -130,7 +172,9 @@ def main(argv=None):
     if args.fingerprint_out:
         with open(args.fingerprint_out, "w", encoding="ascii") as f:
             f.write(measured + "\n")
-    print("ok %s: v2+v3, no v1, one signer, certificate SHA-256 %s" % (args.apk, measured))
+    schemes = "v3" if min_sdk >= V3_MIN_SDK else "v2+v3"
+    print("ok %s: minSdk %s, %s, no v1, no v3.1, one signer, certificate SHA-256 %s"
+          % (args.apk, min_sdk if min_sdk >= V3_MIN_SDK else "<= %d" % LAST_V2_SDK, schemes, measured))
     return 0
 
 

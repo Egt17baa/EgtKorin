@@ -1157,7 +1157,8 @@ jobs:
       - name: delete keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/prueba.p12"
-      # Signed with exactly that key (v2 + v3, one signer, no v1), which must
+      # Signed with exactly that key (v3, one signer, no v1, no v3.1; the v2 block is
+      # not checked on minSdk 34, see scripts/check_apk_cert.py), which must
       # not be the release key; uncompressed .so entries still 16 KB aligned.
       - name: verify signed prueba APK
         if: steps.secrets.outputs.ready == 'true'

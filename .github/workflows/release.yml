@@ -233,8 +233,10 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release.p12"
       # Fails unless the certificate SHA-256 is the release certificate (the gate's hard-coded default,
-      # which README.md must also publish), v2 and v3 are present and v1 is absent. The release notes
-      # use the fingerprint the gate measured on the APK.
+      # which README.md must also publish), v3 verifies, v1 and v3.1 are absent and there is one signer.
+      # v2 is still signed but not checked: with minSdk 34 neither Android nor apksigner uses it when
+      # there is a v3 block (see scripts/check_apk_cert.py). The release notes use the fingerprint the
+      # gate measured on the APK.
       - name: fingerprint gate
         id: gate
         env:
