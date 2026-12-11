@@ -18,10 +18,11 @@ internal data class RecordedTimeline(
     /**
      * The window of each work (director decisions 6 §5, §8). It opens at the later of two times: the stamp of the
      * first look that saw the work RUNNING, and the start of the work's own first FG3 sample (the first service sample
-     * that starts at or after that look and says foreground with id 3). With no such sample it opens at that look, so
-     * the samples of a service that never entered the foreground count against R1. It closes at the last look
-     * (stamped before its query) at which the work is RUNNING. A work has a window only if a look saw its own id-3
-     * notification (posted since the work was first seen).
+     * that starts at or after that look and says foreground with id 3; after a replacement, the first one after the gap
+     * between works, see [replacementGapMs]). With no such sample it opens at that look, so the samples of a service
+     * that never entered the foreground count against R1. It closes at the last look (stamped before its query) at
+     * which the work is RUNNING. A work has a window only if a look saw its own id-3 notification (posted since the
+     * work was first seen).
      *
      * The service's own state anchors the window, not the notification's post time: Android 12+ may defer a
      * foreground service's notification by about 10 s, and R6 bounds both delays. Sorted by start. All times are the
@@ -43,10 +44,13 @@ internal data class RecordedTimeline(
                 // The work's own FG3: the earliest sample that starts inside the work (from its first RUNNING look),
                 // whatever the order of [samples]. A sample still FG3 from a previous work, started before this one
                 // ran, never anchors it, so R6's service bound is never vacuous (review of d46dd36, M2).
+                val sorted = samples.sortedBy { it.startMs }
+                val gapMs = replacementGapMs(sorted, firstRunning, firstPost)
                 val foreground =
-                    samples
+                    sorted
                         .filter { it.category == SCAN_FOREGROUND && it.startMs in firstRunning..lastRunning }
-                        .minOfOrNull { it.startMs }
+                        .firstOrNull { gapMs == null || it.startMs > gapMs }
+                        ?.startMs
                 WorkWindow(
                     workId = id,
                     fromMs = maxOf(firstRunning, foreground ?: firstRunning),
@@ -57,6 +61,25 @@ internal data class RecordedTimeline(
                     firstForegroundMs = foreground,
                 )
             }.sortedBy { it.fromMs }
+
+    /**
+     * The gap between a replaced work and the next (director decisions 6 §10, approved (a)): the service was still in
+     * the foreground for the earlier work when this one was first seen RUNNING (the last sample that starts before that
+     * look says FG3), and the first sample from that look that does not say FG3 starts before this work's own first
+     * notification was posted, that is before this work asked for its foreground. That sample is the old work's
+     * service stopping, not this work losing its own foreground: the window opens at the first FG3 after it, and R6
+     * bounds how late that comes. A sample not FG3 from this work's own post on is this work's loss (R1): the old
+     * work's stop taking the new work's foreground with it. Null: no such gap. [sorted]: the samples by start.
+     */
+    private fun replacementGapMs(
+        sorted: List<ServiceSample>,
+        firstRunning: Long,
+        firstPost: Long,
+    ): Long? {
+        val inherited = sorted.lastOrNull { it.startMs < firstRunning }?.category == SCAN_FOREGROUND
+        val off = sorted.firstOrNull { it.startMs >= firstRunning && it.category != SCAN_FOREGROUND }
+        return off?.startMs?.takeIf { inherited && it < firstPost }
+    }
 }
 
 /**

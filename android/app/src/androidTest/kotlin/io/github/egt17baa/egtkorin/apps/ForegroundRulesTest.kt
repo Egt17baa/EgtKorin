@@ -373,7 +373,150 @@ class ForegroundRulesTest {
         assertEquals(emptyList<String>(), v)
     }
 
+    // ---- a replaced work (director decisions 6 §10) ----
+
+    /**
+     * Green: the gap between works. `w1` runs (looks to 3020) and is replaced at 3025; `w2` is RUNNING from the look
+     * at 3070 while the service is still in the foreground for `w1`; `w1`'s service stops (ABSENT 3100..3115, NOTFG
+     * 3125..3140) before `w2` asks for its own foreground (posted 3150, FG3 from 3150). The gap lies strictly between
+     * the two windows (closing stress on d46dd36: 10–20 ms samples ABSENT at the replacements). Logged mutation: the
+     * gap check removed (the lingering FG3 at 3075 anchors `w2`) ⇒ this test red by R1.
+     */
+    @Test
+    fun absent_between_a_replaced_work_and_the_next_is_green() {
+        val timeline = replaced(w2PostMs = 3_150, service = gap(absentFromMs = 3_100, foregroundFromMs = 3_150))
+        val windows = timeline.windows()
+        assertEquals(listOf("w1", "w2"), windows.map { it.workId })
+        val gap = timeline.samples.filter { it.category != FG && it.startMs in 3_000L..3_200L }
+        assertTrue(gap.isNotEmpty())
+        val between = gap.all { it.startMs > windows[0].toMs && it.endMs < windows[1].fromMs }
+        assertTrue("gap $gap, windows $windows", between)
+        assertEquals(emptyList<String>(), ForegroundRules.check(timeline))
+    }
+
+    /**
+     * Red, product fault (a): `w2` asked for its foreground (posted 3090) and was seen in it, then `w1`'s stop takes
+     * the foreground with it (ABSENT 3100..3115, NOTFG 3125..3140, FG3 again from 3150). Inside `w2`'s own window
+     * after its foreground: R1. Logged mutation: the gap taken as any first not-FG3 sample, whenever `w2` posted ⇒
+     * this test green.
+     */
+    @Test
+    fun foreground_taken_from_the_new_work_by_the_old_ones_stop_is_red() {
+        val timeline = replaced(w2PostMs = 3_090, service = gap(absentFromMs = 3_100, foregroundFromMs = 3_150))
+        val v = ForegroundRules.check(timeline)
+        assertRules(v, "R1")
+        assertTrue(v.single(), v.single().contains("ABSENT at 3100..3115") && v.single().contains("NOTFG at 3125"))
+    }
+
+    /**
+     * Red, product fault (a), later in the run: `w2` foreground from 3150, then not foreground 6000..6040 while it is
+     * still RUNNING. R1, wherever the gap before it fell.
+     */
+    @Test
+    fun new_work_not_foreground_mid_run_is_red() {
+        val v =
+            ForegroundRules.check(
+                replaced(w2PostMs = 3_150) { at ->
+                    when {
+                        at in 6_000L..6_040L -> "NOTFG"
+                        else -> gap(absentFromMs = 3_100, foregroundFromMs = 3_150)(at)
+                    }
+                },
+            )
+        assertRules(v, "R1")
+        assertTrue(v.single(), v.single().contains("NOTFG at 6000") && !v.single().contains("3100"))
+    }
+
+    /**
+     * Red, product fault (b): after the gap, `w2`'s own foreground (FG3 from 5200, posted 5210) comes 2130 ms after its
+     * first RUNNING look (3070). R6 alone: the gap stays out of R1, the delay does not. Logged mutation: the service
+     * bound removed ⇒ this test green.
+     */
+    @Test
+    fun replaced_work_foreground_late_is_red() {
+        val v = ForegroundRules.check(replaced(w2PostMs = 5_210, service = gap(3_100, foregroundFromMs = 5_200)))
+        assertRules(v, "R6")
+        assertTrue(v.single(), v.single().startsWith("R6: work w2: service foreground (FG3) 2130ms after RUNNING"))
+    }
+
+    /**
+     * The gap is only a replacement's: a work that started with the service not foreground (ABSENT at 0, no earlier
+     * work's FG3), foreground from the sample at 25, then not foreground 1000..1040 before its notification, deferred
+     * to 1500, is red by R1. Logged mutation: the gap taken without an inherited foreground ⇒ this test green.
+     */
+    @Test
+    fun not_foreground_before_a_deferred_post_without_a_replacement_is_red() {
+        val v =
+            violations(
+                service = { at ->
+                    when {
+                        at < 20 -> "ABSENT"
+                        at in 1_000L..1_040L -> "NOTFG"
+                        else -> FG
+                    }
+                },
+                notification = { at -> flagged(1_500).takeIf { at >= 1_500 } },
+            )
+        assertRules(v, "R1")
+    }
+
     // ---- the made-up timelines ----
+
+    /**
+     * Two works, as the replace test records them: `w1` enqueued at 0, RUNNING from the look at 20 with its flagged
+     * notification (posted 80) to the look at 3020; replaced at [REPLACED_AT_MS] (`w1` CANCELLED from the next look);
+     * `w2` RUNNING from the look at 3070 to the last look before [RUN_MS], seeing `w1`'s notification until its own
+     * flagged one, posted at [w2PostMs]; then SUCCEEDED for the 5 s tail. [service] gives each sample's category (every
+     * 25 ms from 0) until [RUN_MS], ABSENT after.
+     */
+    private fun replaced(
+        w2PostMs: Long,
+        service: (Long) -> String,
+    ): RecordedTimeline {
+        val polls = mutableListOf<TimelinePoll>()
+        var at = FIRST_LOOK_MS
+        while (at < RUN_MS) {
+            polls +=
+                if (at < REPLACED_AT_MS) {
+                    TimelinePoll(at, listOf(WorkSeen("w1", "RUNNING")), flagged(80))
+                } else {
+                    TimelinePoll(
+                        at,
+                        listOf(WorkSeen("w1", "CANCELLED"), WorkSeen("w2", "RUNNING")),
+                        if (at >= w2PostMs) flagged(w2PostMs) else flagged(80),
+                    )
+                }
+            at += LOOK_MS
+        }
+        val end = at
+        while (at <= end + RULED_TAIL_MS) {
+            polls += TimelinePoll(at, listOf(WorkSeen("w1", "CANCELLED"), WorkSeen("w2", "SUCCEEDED")), null)
+            at += LOOK_MS
+        }
+        val samples =
+            generateSequence(0L) { it + SAMPLE_MS + REST_MS }.takeWhile { it < at }.map { s ->
+                ServiceSample(s, s + SAMPLE_MS, state(if (s < RUN_MS) service(s) else "ABSENT"), false)
+            }
+        return RecordedTimeline(polls, samples.toList(), mapOf("w1" to 0L, "w2" to REPLACED_AT_MS), end)
+    }
+
+    /**
+     * FG3 from 50 (`w1`'s service, still foreground when `w2` starts), one ABSENT sample at [absentFromMs], NOTFG until
+     * [foregroundFromMs], FG3 again from it.
+     */
+    private fun gap(
+        absentFromMs: Long,
+        foregroundFromMs: Long,
+    ): (Long) -> String =
+        { at ->
+            when {
+                at < 50 -> "ABSENT"
+                at < absentFromMs -> FG
+                at < absentFromMs + 25 -> "ABSENT"
+                at < foregroundFromMs -> "NOTFG"
+                else -> FG
+            }
+        }
 
     /**
      * A measured timeline: looks every [LOOK_MS] from [firstLookMs] (plus each look of [posts]) RUNNING until
@@ -494,6 +637,7 @@ class ForegroundRulesTest {
     private companion object {
         const val FG = "FG3"
         const val RUN_MS = 9_000L
+        const val REPLACED_AT_MS = 3_025L
 
         /** Director decisions 6 §3.2, rule 5; a literal, so that a change of [ForegroundRules.TAIL_MS] shows. */
         const val RULED_TAIL_MS = 5_000L
