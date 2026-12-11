@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.settings
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class LegalTextsTest {
+    private val root: File =
+        generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "NOTICE").isFile }
+
+    @Test
+    fun `license_assets_are_readable_and_keep_every_line - each repository text the APK ships, within the limit`() {
+        for (kind in LegalDocumentKind.entries) {
+            val file = File(root, kind.asset)
+            val sections = Notice { file.inputStream() }.sections()
+            val kept =
+                file
+                    .readText(Charsets.UTF_8)
+                    .split('\n')
+                    .filter { line -> line.isNotBlank() && !(line.length >= 3 && line.all { it == '-' }) }
+                    .map { it.trimEnd() }
+            val shown =
+                sections.flatMap { s ->
+                    val title = if (s.title.isEmpty()) emptyList() else listOf(s.title)
+                    title +
+                        s.body
+                            .split('\n')
+                            .filter { it.isNotBlank() }
+                            .map { it.trimEnd() }
+                }
+            assertEquals(kind.asset, kept, shown)
+        }
+    }
+
+    @Test
+    fun `the GPL asset is the GNU GPL version 3 and the notice says GPL-3_0-only with the section 7 terms`() {
+        val gpl = File(root, LegalDocumentKind.GPL.asset).readText()
+        assertTrue(gpl.contains("GNU GENERAL PUBLIC LICENSE\n                       Version 3, 29 June 2007"))
+        assertTrue(File(root, LegalDocumentKind.APACHE.asset).readText().contains("Apache License"))
+        val notice = Notice { File(root, "NOTICE").inputStream() }.sections()
+        assertEquals("", notice.first().title)
+        assertTrue(notice.first().body.contains("version 3 of the License only (SPDX: GPL-3.0-only)"))
+        assertTrue(notice.first().body.contains("WITHOUT ANY"))
+        assertTrue(notice.any { it.title == "Additional terms (GNU GPL version 3, section 7)" })
+    }
+
+    @Test
+    fun `source_url_names_the_tag_the_commit_or_the_repository`() {
+        assertEquals("https://github.com/Egt17baa/EgtKorin/tree/v1.2.3", sourceUrl("1.2.3"))
+        assertEquals(
+            "https://github.com/Egt17baa/EgtKorin/tree/0123456789ab",
+            sourceUrl("0.0.0-prueba.0123456789ab"),
+        )
+        for (other in listOf("0.0.0-dev", "", "1.2", "1.2.3-rc1", "0.0.0-prueba.XYZ", "0.0.0-prueba.ab/../x")) {
+            assertEquals(other, SOURCE_REPOSITORY, sourceUrl(other))
+        }
+    }
+
+    @Test
+    fun `paragraph_chunks_cut_long_texts_at_blank_lines_and_lose_nothing`() {
+        assertEquals(listOf("short"), paragraphChunks("short"))
+        val body = (1..50).joinToString("\n\n") { "paragraph $it " + "x".repeat(90) }
+        val chunks = paragraphChunks(body, max = 500)
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.length <= 500 })
+        assertEquals(body, chunks.joinToString("\n\n"))
+        val long = "y".repeat(800)
+        assertEquals(listOf("a", long, "b"), paragraphChunks("a\n\n$long\n\nb", max = 500))
+    }
+}

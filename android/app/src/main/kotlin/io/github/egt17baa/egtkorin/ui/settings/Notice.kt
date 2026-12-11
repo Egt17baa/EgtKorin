@@ -17,7 +17,9 @@ data class NoticeSection(
 /**
  * The `NOTICE` shipped as the APK asset of the same name, byte for byte (Gradle task `copyNotice`): the licences and
  * attributions of the code dependencies and of every data source. [open] gives a fresh stream of the asset (AppGraph:
- * `{ assets.open("NOTICE") }`). Shown whole, never summarised (BSD-2-Clause asks for the full text with the app).
+ * `{ assets.open("NOTICE") }`). Shown whole, never summarised (BSD-2-Clause asks for the full text with the app). The
+ * full licence texts shipped next to it ([LegalDocumentKind]) are read the same way, with the same limit and the same
+ * strict decoding.
  */
 class Notice(
     private val open: () -> InputStream,

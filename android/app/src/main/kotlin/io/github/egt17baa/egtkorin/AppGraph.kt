@@ -68,6 +68,7 @@ import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import io.github.egt17baa.egtkorin.ui.settings.LegalDocumentKind
 import io.github.egt17baa.egtkorin.ui.settings.Notice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -138,6 +139,11 @@ class AppGraph(
 
     /** The `NOTICE` shipped in the APK (Gradle task `copyNotice`), for the licences screen. */
     val notice: Notice by lazy { Notice { appContext.assets.open(NOTICE_ASSET) } }
+
+    /** The full licence texts shipped next to `NOTICE` (GPL, Apache-2.0, third-party), for the licences screen. */
+    val legalTexts: Map<LegalDocumentKind, Notice> by lazy {
+        LegalDocumentKind.entries.associateWith { kind -> Notice { appContext.assets.open(kind.asset) } }
+    }
 
     /** The project's tracker signatures, the APK asset `trackers.json` (read once, at most 1 MiB). */
     val trackerSignatures: TrackerSignatures by lazy { TrackerSignatures { appContext.assets.open(TRACKERS_ASSET) } }

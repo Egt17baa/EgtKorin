@@ -19,7 +19,7 @@ class LicensesViewModelTest {
                 opened++
                 ByteArrayInputStream("T\n---\nbody\n".toByteArray())
             }
-        val vm = LicensesViewModel(notice, Dispatchers.Unconfined) { _, _ -> }
+        val vm = LicensesViewModel(notice, dispatcher = Dispatchers.Unconfined) { _, _ -> }
         assertEquals(listOf(NoticeSection("T", "body")), vm.state.value.sections)
         assertFalse(vm.state.value.loading)
         assertFalse(vm.state.value.failed)
@@ -32,7 +32,7 @@ class LicensesViewModelTest {
         for (bytes in listOf(ByteArray(0), byteArrayOf(0x41, 0xC3.toByte()))) {
             val logged = mutableListOf<String>()
             val notice = Notice { ByteArrayInputStream(bytes) }
-            val vm = LicensesViewModel(notice, Dispatchers.Unconfined) { m, _ -> logged += m }
+            val vm = LicensesViewModel(notice, dispatcher = Dispatchers.Unconfined) { m, _ -> logged += m }
             assertTrue(vm.state.value.failed)
             assertEquals(emptyList<NoticeSection>(), vm.state.value.sections)
             assertEquals(1, logged.size)
@@ -44,11 +44,49 @@ class LicensesViewModelTest {
     fun `an unreadable NOTICE is logged and shown as failed, never thrown`() {
         val logged = mutableListOf<String>()
         val notice = Notice { throw FileNotFoundException("NOTICE") }
-        val vm = LicensesViewModel(notice, Dispatchers.Unconfined) { message, _ -> logged += message }
+        val vm = LicensesViewModel(notice, dispatcher = Dispatchers.Unconfined) { message, _ -> logged += message }
         assertTrue(vm.state.value.failed)
         assertFalse(vm.state.value.loading)
         assertEquals(emptyList<NoticeSection>(), vm.state.value.sections)
         assertEquals(1, logged.size)
+        vm.close()
+    }
+
+    @Test
+    fun `the full licence texts are read in order, and an unreadable one is logged without hiding the others`() {
+        val logged = mutableListOf<String>()
+        val documents =
+            mapOf(
+                LegalDocumentKind.RUST to Notice { ByteArrayInputStream("Rust\n----\nMIT text\n".toByteArray()) },
+                LegalDocumentKind.APACHE to Notice { throw FileNotFoundException("LICENSES/Apache-2.0.txt") },
+                LegalDocumentKind.GPL to Notice { ByteArrayInputStream("GNU GENERAL PUBLIC LICENSE\n".toByteArray()) },
+            )
+        val notice = Notice { ByteArrayInputStream("EgtKorin\n".toByteArray()) }
+        val vm =
+            LicensesViewModel(notice, documents, "1.2.3", Dispatchers.Unconfined) { message, _ -> logged += message }
+        val state = vm.state.value
+        assertFalse(state.failed)
+        assertEquals(
+            listOf(
+                LegalDocument(LegalDocumentKind.GPL, listOf(NoticeSection("", "GNU GENERAL PUBLIC LICENSE"))),
+                LegalDocument(LegalDocumentKind.APACHE, null),
+                LegalDocument(LegalDocumentKind.RUST, listOf(NoticeSection("Rust", "MIT text"))),
+            ),
+            state.documents,
+        )
+        assertEquals(listOf("LICENSES/Apache-2.0.txt unreadable"), logged)
+        assertEquals("1.2.3", state.version)
+        assertEquals("https://github.com/Egt17baa/EgtKorin/tree/v1.2.3", state.sourceUrl)
+        vm.close()
+    }
+
+    @Test
+    fun `an unreadable NOTICE still shows the full licence texts`() {
+        val documents = mapOf(LegalDocumentKind.GPL to Notice { ByteArrayInputStream("GPL\n".toByteArray()) })
+        val missing = Notice { throw FileNotFoundException("NOTICE") }
+        val vm = LicensesViewModel(missing, documents, "", Dispatchers.Unconfined) { _, _ -> }
+        assertTrue(vm.state.value.failed)
+        assertEquals(1, vm.state.value.documents.size)
         vm.close()
     }
 }

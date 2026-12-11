@@ -111,7 +111,7 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = true // only for LISTS_PUBLIC_KEYS_HEX (ListsKeys.kt)
+        buildConfig = true // LISTS_PUBLIC_KEYS_HEX (ListsKeys.kt) and VERSION_NAME (licences screen: source link)
         aidl = true // IFileAnalyzer, the isolated analyzer's interface (Plan 5b)
     }
 

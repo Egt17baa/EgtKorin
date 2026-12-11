@@ -107,7 +107,9 @@ class MainActivity :
         SettingsViewModel.factory({ graph.settings }, { AppListsStatus(graph) }, { graph.filter.operatorFallback })
     }
 
-    private val licenses by viewModels<LicensesViewModel> { LicensesViewModel.factory { graph.notice } }
+    private val licenses by viewModels<LicensesViewModel> {
+        LicensesViewModel.factory({ graph.notice }, { graph.legalTexts }, BuildConfig.VERSION_NAME)
+    }
 
     private val switchMemory by viewModels<SwitchMemory>()
 
