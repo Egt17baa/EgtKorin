@@ -129,7 +129,9 @@ class BundledLists(
         } catch (_: UnsatisfiedLinkError) {
             SnapshotState.EngineUnavailable
         } catch (e: KorinException) {
-            SnapshotState.Invalid(e.message.orEmpty().ifEmpty { "verification failed" })
+            // Only a verdict on the snapshot (content, a limit) makes it Invalid; any other failure says nothing.
+            val reason = e.message.orEmpty().ifEmpty { "verification failed" }
+            if (e.kind.judgesInput) SnapshotState.Invalid(reason) else SnapshotState.Unchecked(reason)
         } catch (e: MissingAssetException) {
             SnapshotState.Invalid("bundled snapshot is missing ${e.message}")
         } catch (e: IOException) {

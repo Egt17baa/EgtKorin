@@ -424,15 +424,15 @@ private inline fun <T> local(block: () -> T): T =
 
 /**
  * The load step of a list ([checkListAt] and `nativeValidateListFile`), spec 5b §6 [S19]: the engine's kind decides.
- * A list it cannot read ([KorinErrorKind.IO]) or cannot hold in memory right now ([KorinErrorKind.MEMORY]) is a
- * storage failure, worth another attempt soon; any other refusal (size, hash, content, a limit) is a bad file.
+ * Only a verdict on the list itself ([KorinErrorKind.judgesInput]: its size, hash or content, or a limit) is a bad
+ * file; any other failure (storage, memory, a bad argument, a panic, an unknown code) says nothing about the list and
+ * is a storage failure, worth another attempt soon (Task 26's rule, carried in Task 19).
  */
 private inline fun engine(block: () -> Unit) {
     try {
         block()
     } catch (e: KorinException) {
-        val storage = e.kind == KorinErrorKind.IO || e.kind == KorinErrorKind.MEMORY
-        abort(if (storage) UpdateFailure.STORAGE else UpdateFailure.BAD_FILE)
+        abort(if (e.kind.judgesInput) UpdateFailure.BAD_FILE else UpdateFailure.STORAGE)
     }
 }
 

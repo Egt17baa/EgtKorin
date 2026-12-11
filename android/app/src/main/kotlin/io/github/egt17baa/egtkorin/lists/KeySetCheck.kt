@@ -42,10 +42,11 @@ private fun ListsStore.stillVerifies(
 }
 
 /**
- * False only if [dir]'s manifest can never verify with [publicKeys] again: the engine refuses its signature
- * ([KorinException]), or the manifest or its signature is missing or of an impossible size. A file that is
- * there but cannot be read right now throws [IOException]: a transient storage error is not a revocation
- * (final review M1), so the caller changes nothing and reports a retryable storage failure.
+ * False only if [dir]'s manifest can never verify with [publicKeys] again: the engine refuses its signature or content
+ * (a [KorinException] that judges the input, `KorinErrorKind.judgesInput`), or the manifest or its signature is missing
+ * or of an impossible size. A file that is there but cannot be read right now, or an engine failure that is not a
+ * verdict on the manifest (storage, memory, a bad argument, a panic), throws [IOException]: a transient error is not a
+ * revocation (final review M1; Task 26's rule), so the caller changes nothing and reports a retryable storage failure.
  */
 private fun verifies(
     native: KorinNativeApi,
@@ -62,7 +63,8 @@ private fun verifies(
     return try {
         native.nativeVerifyManifest(publicKeys.toTypedArray(), sig, manifest)
         true
-    } catch (_: KorinException) {
+    } catch (e: KorinException) {
+        if (!e.kind.judgesInput) throw IOException("manifest not checked now: ${e.kind}", e)
         false
     }
 }

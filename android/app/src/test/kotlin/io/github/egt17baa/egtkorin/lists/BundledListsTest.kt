@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.lists
 
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NoFilterNative
@@ -208,17 +209,38 @@ class BundledListsTest {
 
     @Test
     fun `a KorinException from manifest verification is Invalid with its message`() {
-        val native = FakeNative(verifyError = KorinException("bad signature"))
+        val native = FakeNative(verifyError = KorinException("bad signature", KorinErrorKind.CONTENT))
         assertEquals(SnapshotState.Invalid("bad signature"), bundled(fullAssets(), native).verify())
     }
 
     @Test
     fun `a KorinException from a list check is Invalid`() {
-        val native = FakeNative(checkError = KorinException("file hash does not match manifest"))
+        val refusal = KorinException("file hash does not match manifest", KorinErrorKind.CONTENT)
+        val native = FakeNative(checkError = refusal)
         assertEquals(
             SnapshotState.Invalid("file hash does not match manifest"),
             bundled(fullAssets(), native).verify(),
         )
+    }
+
+    /**
+     * Task 26 out of scope (Task 19 carry): a failure that is not a verdict on the snapshot (storage, memory, a bad
+     * argument, a panic) never calls it Invalid: it is [SnapshotState.Unchecked], and the install fails without
+     * changing anything. A limit is a verdict, like content.
+     */
+    @Test
+    fun `only a content or limit refusal makes the snapshot Invalid`() {
+        for (kind in KorinErrorKind.entries) {
+            val verify = bundled(fullAssets(), FakeNative(verifyError = KorinException("no", kind))).verify()
+            val check = bundled(fullAssets(), FakeNative(checkError = KorinException("no", kind))).verify()
+            for (state in listOf(verify, check)) {
+                if (kind.judgesInput) {
+                    assertEquals("$kind", SnapshotState.Invalid("no"), state)
+                } else {
+                    assertEquals("$kind", SnapshotState.Unchecked("no"), state)
+                }
+            }
+        }
     }
 
     @Test

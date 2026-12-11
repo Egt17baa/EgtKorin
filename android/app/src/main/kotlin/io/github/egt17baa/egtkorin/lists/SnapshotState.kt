@@ -31,6 +31,14 @@ sealed interface SnapshotState {
         val reason: String,
     ) : SnapshotState
 
+    /**
+     * The check could not run now: the engine failed for a reason that is not a verdict on the snapshot (storage,
+     * memory, a bad argument, a panic; `KorinErrorKind.judgesInput` is false). It says nothing about the snapshot.
+     */
+    data class Unchecked(
+        val reason: String,
+    ) : SnapshotState
+
     /** The native engine could not be loaded, so nothing can be verified. */
     data object EngineUnavailable : SnapshotState
 }

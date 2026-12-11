@@ -1407,8 +1407,11 @@ fichero que no casa; en la recuperación del puntero, solo `CONTENT` y `LIMIT` (
 un veredicto: cualquier otro tipo de `nativeVerifyManifest` o de la comprobación de una lista deja la recuperación
 sin concluir, nunca la vacía), `FilterRunner` (una lista que `nativeValidateListFile` rechaza con `CONTENT` o
 `LIMIT` queda fuera; con otro tipo, el filtro arranca sin ella y la vuelve a comprobar más tarde) y el
-paso de carga de `ListsUpdater` (`checkListAt` y `nativeValidateListFile`, dentro de `engine()`: `IO` y
-`MEMORY` son `STORAGE`, transitorio; el resto `BAD_FILE`). La verificación de la firma y del JSON del manifiesto (`BAD_SIGNATURE` frente a `BAD_FILE`) sigue
+paso de carga de `ListsUpdater` (`checkListAt` y `nativeValidateListFile`, dentro de `engine()`:
+solo `CONTENT` y `LIMIT` son `BAD_FILE`; cualquier otro tipo es `STORAGE`, transitorio), la nueva comprobación de las
+claves (`revalidate`: solo `CONTENT` y `LIMIT` cuentan como firma que ya no verifica y llevan a `reset()`; cualquier
+otro tipo es un error de almacenamiento y no toca nada) y la instantánea de la APK (`BundledLists`: solo `CONTENT` y
+`LIMIT` la hacen `Invalid`; con otro tipo queda `Unchecked`, sin veredicto) (Tarea 19, arrastre de la 26). La verificación de la firma y del JSON del manifiesto (`BAD_SIGNATURE` frente a `BAD_FILE`) sigue
 decidiendo por el texto fijo `invalid manifest JSON` y no cambia. En el análisis de apps
 (`failureOf`), cualquier `KorinException`, también `MEMORY`, es `ENGINE_ERROR`. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
 (`catch_unwind`) y el perfil `release` mantiene `panic = "unwind"`; `korin-jni` se niega a

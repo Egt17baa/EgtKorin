@@ -524,13 +524,26 @@ class ListsUpdaterTest {
         assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runWith(failingStageCheck(checking)))
         assertActiveIs(release1)
         assertTrue(stagesLeft().isEmpty())
-        // Every other kind is a bad file.
-        for (kind in KorinErrorKind.entries - KorinErrorKind.IO - KorinErrorKind.MEMORY) {
+        assertActiveIs(release1)
+    }
+
+    /**
+     * Task 26 out of scope (Task 19 carry): only a verdict on the list itself ([KorinErrorKind.judgesInput]: content or
+     * a limit) is a bad file. Any other kind (storage, memory, a bad argument, a panic or an unknown code) says nothing
+     * about the list: a storage failure, worth another attempt soon.
+     */
+    @Test
+    fun load_step_only_content_or_limit_is_a_bad_file() {
+        installFirst()
+        publish(release2)
+        for (kind in KorinErrorKind.entries) {
             val failure = KorinException("refused", kind)
-            assertEquals("$kind", UpdateResult.Failed(UpdateFailure.BAD_FILE), runWith(failingLoad("ads", failure)))
-            assertEquals("$kind", UpdateResult.Failed(UpdateFailure.BAD_FILE), runWith(failingStageCheck(failure)))
+            val expected = UpdateResult.Failed(if (kind.judgesInput) UpdateFailure.BAD_FILE else UpdateFailure.STORAGE)
+            assertEquals("$kind", expected, runWith(failingLoad("ads", failure)))
+            assertEquals("$kind", expected, runWith(failingStageCheck(failure)))
         }
         assertActiveIs(release1)
+        assertTrue(stagesLeft().isEmpty())
     }
 
     /** [S19]: the signature and JSON step of the manifest (`BAD_SIGNATURE` or `BAD_FILE`) does not look at the kind. */

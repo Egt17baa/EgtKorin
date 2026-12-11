@@ -323,6 +323,41 @@ class ListsRecoveryTest {
         assertEquals(ListsKeys.fingerprint(oldKeys), store.verifiedWithKeys()) // nothing rewritten either
     }
 
+    /**
+     * Task 26 out of scope (Task 19 carry): an engine failure that is not a verdict on the manifest (storage, memory, a
+     * bad argument, a panic) is not a revocation: nothing is dropped and the caller reports a storage failure. Only a
+     * content refusal or a limit drops the generation.
+     */
+    @Test
+    fun revalidate_transient_engine_errors_never_drop_the_lists() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        val both = oldKeys + newKeys
+        for (kind in KorinErrorKind.entries.filterNot { it.judgesInput }) {
+            assertThrows("$kind", IOException::class.java) {
+                store.revalidate(failingVerifyWith(both, KorinException("no", kind)), both)
+            }
+            assertActiveIs(release1)
+            assertEquals("$kind", release1.generatedAtUnix, store.installedGeneratedAtUnix())
+            assertEquals("$kind", ListsKeys.fingerprint(oldKeys), store.verifiedWithKeys())
+        }
+
+        store.revalidate(failingVerifyWith(both, KorinException("bad signature", KorinErrorKind.CONTENT)), both)
+
+        assertNull("a content refusal is a revocation", store.installedGeneratedAtUnix())
+    }
+
+    private fun failingVerifyWith(
+        keys: List<String>,
+        failure: KorinException,
+    ) = object : KorinNativeApi by FakeEngine(signer, keys) {
+        override fun nativeVerifyManifest(
+            publicKeysHex: Array<String>,
+            sig: ByteArray,
+            manifest: ByteArray,
+        ): String = throw failure
+    }
+
     @Test
     fun a_generation_without_a_readable_manifest_file_is_dropped_like_a_revoked_one() {
         publish(release1)
