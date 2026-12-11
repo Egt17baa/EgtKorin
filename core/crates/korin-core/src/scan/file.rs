@@ -548,7 +548,7 @@ impl Analysis {
         let mut office = false;
         // Paths of the nested archives that hold a manifest.
         let mut apk_parents: HashSet<String> = HashSet::new();
-        let walk = walk_zip_reader(
+        let mut walk = walk_zip_reader(
             src,
             "",
             &limits.walk,
@@ -617,12 +617,20 @@ impl Analysis {
                 }
             }
         }
-        // Entries with too long a name are hashed too (not visited).
-        self.entries = walk
-            .entries
-            .iter()
-            .chain(&walk.unrecorded)
-            .map(|e| (internal(&e.path).to_string(), e.sha256))
+        // Entries with too long a name are hashed too (not visited). The
+        // paths are moved, not copied (review m1: up to 10 000 of 4 KiB).
+        let recorded = std::mem::take(&mut walk.entries);
+        let unrecorded = std::mem::take(&mut walk.unrecorded);
+        self.entries = recorded
+            .into_iter()
+            .chain(unrecorded)
+            .map(|e| {
+                let mut path = e.path;
+                if path.starts_with("!/") {
+                    path.drain(..2);
+                }
+                (path, e.sha256)
+            })
             .collect();
         if is_apk {
             self.apk_facts(src, trackers, limits, clock, manifest_seen, manifest, &walk);
