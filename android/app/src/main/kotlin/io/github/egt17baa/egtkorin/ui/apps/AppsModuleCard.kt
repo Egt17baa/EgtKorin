@@ -134,9 +134,9 @@ private fun ScanButton(
 }
 
 /**
- * The Apps tab: the module's state and controls, what it found, the stopped tracker step (exactly while the cursor
- * records it), the root hint (only with signals), the notification hint (module on and alerts cannot be shown), and
- * the links to the list and the module settings.
+ * The Apps tab: the module's state and controls, what it found, the stopped tracker step (while the cursor, read now,
+ * records it and the module is on), the root hint (only with signals), the notification hint (module on and alerts
+ * cannot be shown), and the links to the list and the module settings.
  */
 @Composable
 fun AppsModuleCard(
@@ -157,7 +157,10 @@ fun AppsModuleCard(
             AppScanPanel(apps, busy, failed, actions.scan, level = GlassLevel.Medium)
             if (apps.enabled && !apps.unreadable) Counts(apps)
         }
-        if (apps.trackerStepStopped) NoticeCard(stringResource(R.string.apps_tracker_step_stopped))
+        // Only from a cursor read now and while a pass can still run it again (Task 13 m1, m2: never claim).
+        if (apps.enabled && !apps.unreadable && apps.trackerStepStopped) {
+            NoticeCard(stringResource(R.string.apps_tracker_step_stopped))
+        }
         // A root notice from a module the user switched off is a statement nobody checks any more.
         if (apps.enabled) rootBannerText(apps.root)?.let { NoticeCard(it) }
         if (apps.enabled && !apps.notificationsAllowed) NotificationsHint(actions.onNotificationSettings)

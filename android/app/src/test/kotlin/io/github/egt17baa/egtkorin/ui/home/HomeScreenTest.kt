@@ -314,6 +314,20 @@ class HomeScreenTest {
         rule.onNodeWithText(TRACKER_STEP_STOPPED).assertDoesNotExist()
     }
 
+    // Task 13 m1: with the module off no pass runs it again, so the notice would promise what will not happen.
+    @Test
+    fun tracker_notice_hidden_with_the_module_off() {
+        showApps(AppsModuleState(enabled = false, initialDone = true, trackerStepStopped = true))
+        rule.onNodeWithText(TRACKER_STEP_STOPPED).assertDoesNotExist()
+    }
+
+    // Task 13 m2: a cursor that cannot be read now claims nothing, not even an old stop.
+    @Test
+    fun tracker_notice_hidden_while_the_cursor_is_unreadable() {
+        showApps(PROTECTING.copy(trackerStepStopped = true, unreadable = true))
+        rule.onNodeWithText(TRACKER_STEP_STOPPED).assertDoesNotExist()
+    }
+
     @Test
     fun threat_shield_keeps_the_protection_switch() {
         val opened = mutableListOf<Route>()
