@@ -216,6 +216,22 @@ class DomainFiles(unittest.TestCase):
         # The APK asset is read with a 1 MiB cap (TrackerSignatures).
         self.assertLessEqual((ROOT / "data" / "trackers.json").stat().st_size, 1 << 20)
 
+    def test_debug_merge_with_the_e2e_signature_stays_valid(self):
+        # Plan 5b Task 7: the debug APK's asset is data/trackers.json plus android/e2e-target/tracker.json
+        # (Gradle task mergeDebugTrackers). The merged document must still pass the engine's rules, and the e2e
+        # entry must never shadow a real signature.
+        doc = json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8"))
+        extra_doc = json.loads((ROOT / "android" / "e2e-target" / "tracker.json").read_text(encoding="utf-8"))
+        self.check_trackers_doc(extra_doc)
+        self.assertEqual(len(extra_doc["trackers"]), 1)
+        extra = extra_doc["trackers"][0]
+        self.assertEqual(extra["id"], "e2e-test")
+        self.assertEqual(extra["prefixes"], ["Lio/github/egt17baa/e2etarget/tracker/"])
+        self.assertIn(extra["category"], {"ads", "analytics", "crash", "marketing"})
+        self.assertNotIn(extra["id"], {t["id"] for t in doc["trackers"]})
+        doc["trackers"] = sorted(doc["trackers"] + [extra], key=lambda t: t["id"])
+        self.check_trackers_doc(doc)
+
     def test_trackers_doc_limits_match_the_reply(self):
         def doc(ids):
             return {"format": 1, "license": "Apache-2.0", "trackers": [

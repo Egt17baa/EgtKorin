@@ -302,6 +302,49 @@ jobs:
             echo "ok $abi: hooks in debug only"
           done
           rm -rf "$x"
+      # Plan 5b Task 7: the app's fault points (TestHooks, filesDir/test-hooks/<name>) exist only in the debug build's
+      # source set. Their directory name must be in the debug APK's DEX (so that this check can see it at all) and in
+      # no DEX of the release APK; the prueba job checks its own APK the same way.
+      - name: app test hooks only in the debug DEX
+        run: |
+          set -euo pipefail
+          marker='test-hooks'
+          x="$(mktemp -d)"
+          for kind in debug release; do
+            case "$kind" in
+              debug) apk=android/app/build/outputs/apk/debug/app-debug.apk ;;
+              release) apk=android/app/build/outputs/apk/release/app-release-unsigned.apk ;;
+            esac
+            mkdir "$x/$kind"
+            unzip -q "$apk" 'classes*.dex' -d "$x/$kind"
+            ls "$x/$kind"/classes*.dex > /dev/null || { echo "::error::$apk has no classes*.dex"; exit 1; }
+            if grep -aqF "$marker" "$x/$kind"/classes*.dex; then found=yes; else found=no; fi
+            if [ "$kind" = debug ] && [ "$found" = no ]; then
+              echo "::error::$apk: no DEX names $marker (the check would be blind)"; exit 1
+            fi
+            if [ "$kind" = release ] && [ "$found" = yes ]; then
+              echo "::error::$apk: a DEX names $marker (the app's test hooks)"; exit 1
+            fi
+            echo "ok $kind: $marker in DEX: $found"
+          done
+          rm -rf "$x"
+      # Plan 5b Task 7: the debug APK's trackers.json is data/trackers.json plus the e2e target's signature
+      # (Gradle task mergeDebugTrackers); the release APK's is checked byte for byte below.
+      - name: trackers.json asset of the debug APK adds only the e2e signature
+        run: |
+          set -euo pipefail
+          x="$(mktemp -d)"
+          unzip -p android/app/build/outputs/apk/debug/app-debug.apk assets/trackers.json > "$x/debug.json"
+          python3 -I - "$x/debug.json" data/trackers.json android/e2e-target/tracker.json <<'PY'
+          import json, sys
+          debug, data, extra = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:4])
+          ids = [t["id"] for t in debug["trackers"]]
+          assert ids == sorted(ids), "debug trackers.json is not sorted by id"
+          expected = sorted(data["trackers"] + extra["trackers"], key=lambda t: t["id"])
+          assert debug == dict(data, trackers=expected), "debug trackers.json is not data/trackers.json + e2e-test"
+          print("ok debug assets/trackers.json: %d trackers, e2e-test included" % len(ids))
+          PY
+          rm -rf "$x"
       # data/trackers.json ships as the asset trackers.json: the release APK must carry it byte for byte.
       - name: trackers.json asset is data/trackers.json (release APK)
         run: |
@@ -579,12 +622,22 @@ jobs:
           adb install -r "$RUNNER_TEMP/e2e-target/e2e-target.apk"
           target_sha="$(cat "$RUNNER_TEMP/e2e-target/e2e-target.sha256")"
           echo "e2e target APK SHA-256: $target_sha"
-          # A failed clear is harmless: each step's lines are read as the difference of two snapshots.
+          # Task 7 (n-2, o-3): the main, system, crash and events buffers are streamed to one file for the whole job,
+          # and each step's fault check reads a window of it that starts where the previous one ended, so the lines
+          # written between two steps are read too. A clear between steps (adb logcat -c) does not stop the reader.
           adb logcat -c || true
+          stream="$RUNNER_TEMP/logcat-stream.log"
+          adb logcat -b main -b system -b crash -b events > "$stream" 2>/dev/null &
+          stream_pid=$!
+          trap 'sudo -n kill "$stub" 2>/dev/null || true; kill "$stream_pid" 2>/dev/null || true' EXIT
+          window_start=0
+          window_end_file="$RUNNER_TEMP/log-window-end"
+          sync_count=0
           pkg=io.github.egt17baa.egtkorin
           runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
           apps_test="$pkg.apps.AppScanEndToEndTest"
           worker_test="$pkg.apps.AppScanWorkerEndToEndTest"
+          analyzer_test="$pkg.apps.AnalyzerEndToEndTest"
           sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
           # The app alerts need POST_NOTIFICATIONS (the tests check it is granted).
           adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
@@ -615,14 +668,15 @@ jobs:
             echo "--- kernel log (su 0 dmesg, last 300 lines)"
             adb shell su 0 dmesg 2>&1 | tail -n 300 || echo "(su 0 dmesg not available on this image)"
           }
-          # Director decisions 6 §4 (Task 6d): how each emulator test step ended is also read from the logs it added.
-          # Before a step: the log buffers are set to 16 MiB and read back (review 2 m-f: a buffer that rotates within
-          # a step loses lines), and the main, system, crash and events buffers are kept in a file (in the stress,
-          # with the kernel log). After it, scripts/e2e_faults.py reads the lines the step added: a crash, fatal
-          # signal, tombstone or ANR of the app or of :analyzer is red even if the tests passed, unless a test
-          # declared exactly that fault (E2e.declareFault). In the stress, a death is «killed» only with low-memory
-          # kill evidence naming the main process (logcat, or the kernel log through su 0 dmesg); a death with no
-          # evidence, or on an image without su 0 dmesg, is red. The classifier's own tests: scripts/test_e2e_faults.py.
+          # Director decisions 6 §4 (Task 6d) and Task 7 (n-2, o-3): how each emulator test step ended is also read
+          # from the log lines it added. Before a step the log buffers are set to 16 MiB and read back (review 2 m-f);
+          # in the stress the kernel log is kept too (su 0 dmesg). After it, a sync line is logged and, once the
+          # streamed log holds it, scripts/e2e_faults.py reads the window from the previous window's end to here: a
+          # crash, fatal signal, tombstone, ANR or unexplained death of the app or of :analyzer is red even if the tests
+          # passed, unless a test declared exactly that fault, of that kind and process, before it (E2e.declareFault).
+          # In the stress, a death is «killed» only with low-memory kill evidence naming the main process (logcat, or
+          # the kernel log through su 0 dmesg); a death with no evidence, or on an image without su 0 dmesg, is red.
+          # The classifier's own tests: scripts/test_e2e_faults.py. What the check costs is measured per step (n-2).
           stress="${FOREGROUND_STRESS:-false}"
           kernel_ok=0
           if [ "$stress" = "true" ]; then
@@ -633,8 +687,22 @@ jobs:
               echo "::warning::su 0 dmesg is not available on API $sdk: every death in this stress is red"
             fi
           fi
-          log_snapshot() {
-            adb logcat -d -b main -b system -b crash -b events > "$1" 2>/dev/null || true
+          now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
+          # Logs a sync line and waits (at most 10 s) until the stream holds it; false if the reader died or lags.
+          sync_stream() {
+            local mark
+            sync_count=$((sync_count + 1))
+            mark="e2e-log-sync-$sync_count-$$"
+            adb shell log -t EgtKorinE2E "$mark" > /dev/null 2>&1 || true
+            for _ in $(seq 1 100); do
+              # Not a pipe: with pipefail, grep -q stopping early would fail the pipeline.
+              if grep -qF "$mark" < <(tail -c "+$((window_start + 1))" "$stream"); then
+                return 0
+              fi
+              kill -0 "$stream_pid" 2>/dev/null || return 1
+              sleep 0.1
+            done
+            return 1
           }
           # Sets every buffer to 16 MiB and reads the sizes back; false when one did not take.
           set_log_buffers() {
@@ -643,13 +711,18 @@ jobs:
               adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true
             done
             sizes="$(for b in main system crash events; do adb logcat -b "$b" -g 2>&1 || true; done)"
-            python3 scripts/e2e_faults.py buffers --want-bytes 16777216 --names main,system,crash,events <<<"$sizes"
+            python3 -I scripts/e2e_faults.py buffers --want-bytes 16777216 --names main,system,crash,events <<<"$sizes"
           }
-          # Before a step: the buffers (buffers_ok), then the snapshot $1 (and $1.kernel in the stress).
+          # Before a step: the buffers (buffers_ok), and $1.kernel in the stress. Its time counts as the check's.
           buffers_ok=1
           buffers_steps=0
           buffers_short=0
+          check_cost_max=0
+          step_t0=0
+          prep_ms=0
           prepare_step() {
+            local t0
+            t0="$(now_ms)"
             buffers_ok=1
             set_log_buffers || buffers_ok=0
             buffers_steps=$((buffers_steps + 1))
@@ -661,27 +734,41 @@ jobs:
                 echo "::warning::log buffers below 16 MiB on API $sdk (sizes above): fault lines may be lost"
               fi
             fi
-            log_snapshot "$1"
             if [ "$kernel_ok" -eq 1 ]; then
               adb shell su 0 dmesg > "$1.kernel" 2>/dev/null || true
             fi
+            step_t0="$(now_ms)"
+            prep_ms=$((step_t0 - t0))
           }
-          # After a step: $verdict (green, red or killed) from the snapshot before ($1), the step's output ($2) and
-          # the mode ($3: push, or stress for the worker runs of the stress). The classifier prints what it read.
+          # The window of the stream from the previous window's end to a fresh sync line, classified: $verdict
+          # (green, red or killed) from the step's output ($2: empty for the lines after the last step) and the mode
+          # ($3: push, or stress for the worker runs of the stress); $1 is the prefix of the kernel snapshot. The
+          # classifier prints what it read; the cost line says what the check took against the step (n-2).
           verdict=green
           faults_verdict() {
-            local after rc=0 passed=0 died=0 kernel=()
-            after="$(mktemp)"
-            log_snapshot "$after"
+            local rc=0 passed=0 died=0 kernel=() t0 end step_ms check_ms after
+            t0="$(now_ms)"
+            step_ms=$((t0 - step_t0))
+            if ! sync_stream; then
+              echo "::error::the streamed log stopped or lags (its sync line did not arrive): the step is red"
+              verdict=red
+              return
+            fi
+            end="$(stat -c %s "$stream")"
             if [ "$3" = "stress" ] && [ "$kernel_ok" -eq 1 ]; then
+              after="$(mktemp)"
               adb shell su 0 dmesg > "$after.kernel" 2>/dev/null || true
               kernel=(--kernel-before "$1.kernel" --kernel-after "$after.kernel")
             fi
-            if run_passed "$2"; then passed=1; fi
+            if [ -z "$2" ] || run_passed "$2"; then passed=1; fi
             if grep -qF 'Process crashed' <<<"$2"; then died=1; fi
-            python3 scripts/e2e_faults.py classify --package "$pkg" --mode "$3" --before "$1" --after "$after" \
+            python3 -I scripts/e2e_faults.py classify --package "$pkg" --mode "$3" --stream "$stream" \
+              --start "$window_start" --end "$end" --end-out "$window_end_file" \
               --passed "$passed" --died "$died" "${kernel[@]}" || rc=$?
-            rm -f "$after" "$after.kernel"
+            if [ -s "$window_end_file" ]; then
+              window_start="$(cat "$window_end_file")"
+            fi
+            [ -n "${after:-}" ] && rm -f "$after" "$after.kernel"
             case "$rc" in
               0) verdict=green ;;
               3) verdict=killed ;;
@@ -690,6 +777,14 @@ jobs:
             if [ "$3" = "stress" ] && [ "$buffers_ok" -eq 0 ]; then
               verdict=red
             fi
+            check_ms=$(( $(now_ms) - t0 + prep_ms ))
+            if [ "$step_ms" -gt 0 ]; then
+              pct=$((check_ms * 100 / step_ms))
+            else
+              pct=0
+            fi
+            echo "fault check cost on API $sdk: $check_ms ms for a $step_ms ms step ($pct %)"
+            if [ "$pct" -gt "$check_cost_max" ]; then check_cost_max="$pct"; fi
           }
           # True when an `am instrument` output ($1) is a pass.
           run_passed() {
@@ -738,12 +833,82 @@ jobs:
               exit 1
             fi
           done
+          # The target and its two hook variants (Plan 5b Task 7), readable by the shell user, which installs them.
+          target_on_device=/data/local/tmp/egtkorin-e2e-target.apk
+          crash_on_device=/data/local/tmp/egtkorin-e2e-target-crash.apk
+          hang_on_device=/data/local/tmp/egtkorin-e2e-target-hang.apk
+          adb push "$RUNNER_TEMP/e2e-target/e2e-target.apk" "$target_on_device"
+          adb push "$RUNNER_TEMP/e2e-target/e2e-target-crash.apk" "$crash_on_device"
+          adb push "$RUNNER_TEMP/e2e-target/e2e-target-hang.apk" "$hang_on_device"
+          # Requires the line each named test of AnalyzerEndToEndTest logs when it passed ($@), in the log since the
+          # last clear.
+          require_analyzer_passed() {
+            local logged t
+            logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+            for t in "$@"; do
+              if ! grep -q "AnalyzerEndToEndTest passed $t:" <<<"$logged"; then
+                echo "::error::AnalyzerEndToEndTest.$t did not log that it passed (skipped or not run)"
+                exit 1
+              fi
+            done
+          }
+          # Plan 5b Task 7: the isolated analyzer. The tracker step in :analyzer (isolated uid), the trackers asset,
+          # the crash variant (declared signal of :analyzer) with the filter Active, the hang variant (unbind kills
+          # :analyzer; killed_by is logged) with a 5 s budget, and the watchdog (declared kill of :analyzer).
+          adb logcat -c || true
+          prepare_step "$step_before"
+          out="$(timeout 900 adb shell am instrument -w -e e2eTargetApk "$target_on_device" \
+            -e e2eTargetCrashApk "$crash_on_device" -e e2eTargetHangApk "$hang_on_device" -e analyzerBudgetMs 5000 \
+            -e class "$analyzer_test" "$runner" 2>&1 || true)"
+          check_step "isolated analyzer (Plan 5b Task 7)" "$step_before" "$out"
+          require_analyzer_passed tracker_phase_runs_in_the_isolated_process analyzer_reads_trackers_asset \
+            analyzer_crash_keeps_hash_verdict_and_filter_keeps_running analyzer_hang_unbind_kills_isolated_process \
+            analyzer_watchdog_kills_a_hung_call_nothing_unbinds
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          echo "analyzer hang on API $sdk: $({ grep -oE 'killed_by=[a-z]+' <<<"$logged" || true; } | tail -n 1)"
+          # Plan 5b Task 7, killed between storing a verdict and alerting it, in two runs. Phase a arms the debug
+          # build's fault point after-verdict-write and the app's process kills itself there: this is the only run
+          # where «Process crashed» is its expected end, and the fault check accepts it only as the kill of the main
+          # process the test declared. Phase b, the next process: its start-up sweep posts the alert.
+          adb logcat -c || true
+          prepare_step "$step_before"
+          out="$(timeout 300 adb shell am instrument -w -e e2eAnalyzerPhase kill-a -e e2eTargetApk "$target_on_device" \
+            -e class "$analyzer_test#kill_between_write_and_alert_phase_a" "$runner" 2>&1 || true)"
+          printf '%s\n' "$out"
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          printf '%s\n' "$logged"
+          if ! grep -qF 'Process crashed' <<<"$out" || ! grep -qF 'phase_a armed' <<<"$logged"; then
+            echo "::error::kill between write and alert, phase a: the armed run did not end with the app's death"
+            dump_failure
+            exit 1
+          fi
+          faults_verdict "$step_before" "$out" push
+          if [ "$verdict" != "green" ]; then
+            echo "::error::kill between write and alert, phase a: the death was not the declared kill of the main" \
+              "process alone (lines above)"
+            dump_failure
+            exit 1
+          fi
+          adb logcat -c || true
+          prepare_step "$step_before"
+          out="$(timeout 300 adb shell am instrument -w -e e2eAnalyzerPhase kill-b -e e2eTargetApk "$target_on_device" \
+            -e class "$analyzer_test#kill_between_write_and_alert_phase_b" "$runner" 2>&1 || true)"
+          check_step "kill between write and alert, phase b (Plan 5b Task 7)" "$step_before" "$out"
+          require_analyzer_passed kill_between_write_and_alert_phase_a kill_between_write_and_alert_phase_b
+          # Task 5 carry: POST_NOTIFICATIONS revoked (which ends the app's process, so it happens between runs), a
+          # verdict stored without it, then granted: the process's first read posts the pending alert.
+          adb shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS
+          adb logcat -c || true
+          prepare_step "$step_before"
+          out="$(timeout 300 adb shell am instrument -w -e e2eAnalyzerPhase permission -e e2eTargetApk "$target_on_device" \
+            -e class "$analyzer_test#first_permission_read_posts_the_pending_alert" "$runner" 2>&1 || true)"
+          adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          check_step "first permission read posts the pending alert (Plan 5b Task 5)" "$step_before" "$out"
+          require_analyzer_passed first_permission_read_posts_the_pending_alert
           adb logcat -c || true
           # Final review R3 M2: the FULL run through WorkManager as foreground work, alone and second, then with the
-          # filter Active, and the target installed again while it is (from the APK pushed here, readable by the
+          # filter Active, and the target installed again while it is (from the APK pushed above, readable by the
           # shell user). Each FULL run reads every app again (rooted-looking images: full analysis of every app).
-          target_on_device=/data/local/tmp/egtkorin-e2e-target.apk
-          adb push "$RUNNER_TEMP/e2e-target/e2e-target.apk" "$target_on_device"
           # Task 6d round 3 (review m3): the stress counts are whole numbers, with at least one class run.
           if [ "$stress" = "true" ]; then
             if ! [[ "$FOREGROUND_STRESS_RUNS" =~ ^[0-9]+$ && "$FOREGROUND_REPLACE_RUNS" =~ ^[0-9]+$ ]] \
@@ -755,7 +920,7 @@ jobs:
           fi
           first_before="$RUNNER_TEMP/first-run-before.log"
           prepare_step "$first_before"
-          out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" \
+          out="$(timeout 900 adb shell am instrument -w -e e2eTargetApk "$target_on_device" \
             -e class "$worker_test" "$runner" 2>&1 || true)"
           # Task 6d: the app's app-ops warning (InstalledApps reads another app's overlay op), counted in every run,
           # green or red, so the count can be compared between them.
@@ -815,7 +980,7 @@ jobs:
               adb logcat -c || true
               before="$RUNNER_TEMP/stress-before.log"
               prepare_step "$before"
-              out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" -e e2eRunTag "$tag" \
+              out="$(timeout 900 adb shell am instrument -w -e e2eTargetApk "$target_on_device" -e e2eRunTag "$tag" \
                 "$@" "$runner" 2>&1 || true)"
               lines="$(adb logcat -d -s EgtKorinE2E:I | grep -F "[$tag]" || true)"
               { grep -F " shape [$tag] " <<<"$lines" || true; } | sed "s/.* shape \[[^]]*\] /$kind /" >> "$shapes"
@@ -860,12 +1025,27 @@ jobs:
             echo "foreground stress on API $sdk: su 0 dmesg $([ "$kernel_ok" -eq 1 ] && echo "worked (non-empty kernel log)" \
               || echo "did NOT work (every death red)"); logcat -G 16M read back at 16 MiB in" \
               "$((buffers_steps - buffers_short)) of $buffers_steps steps"
-            if [ "$killed" -ne 0 ]; then
-              echo "::warning::foreground stress: $killed runs killed by the system on API $sdk: to the director before" \
-                "the dispatch closes (director decisions 6 §4.1)"
+            # Task 7 (o-4): the stress's verdict, also in the job summary. Runs killed by the system are not red, but a
+            # stress with any of them is not green either: the job fails with that reason, for the director (director
+            # decisions 6 §4.1), so it never reads as a pass.
+            if [ "$red" -ne 0 ]; then
+              stress_verdict="RED: $red red and $killed killed of $total runs"
+            elif [ "$killed" -ne 0 ]; then
+              stress_verdict="NOT GREEN: $killed of $total runs killed by the system, none red (to the director)"
+            else
+              stress_verdict="green: $total runs, none red, none killed"
+            fi
+            echo "foreground stress on API $sdk: $stress_verdict"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              echo "- foreground stress, API $sdk: $stress_verdict" >> "$GITHUB_STEP_SUMMARY"
             fi
             if [ "$red" -ne 0 ]; then
               echo "::error::foreground stress: $red red of $total runs on API $sdk"
+              exit 1
+            fi
+            if [ "$killed" -ne 0 ]; then
+              echo "::error::foreground stress NOT GREEN: $killed runs killed by the system on API $sdk, none red: to" \
+                "the director before the dispatch closes (director decisions 6 §4.1)"
               exit 1
             fi
           fi
@@ -873,7 +1053,7 @@ jobs:
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
-            -e notClass "$apps_test,$worker_test" "$runner" 2>&1 || true)"
+            -e notClass "$apps_test,$worker_test,$analyzer_test" "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
           # prueba builds do not declare. Revoking kills the app's process, so it happens here, between two
@@ -893,6 +1073,23 @@ jobs:
               echo "::error::the operator DNS test (final review I5) was skipped instead of run"
               exit 1
             fi
+          fi
+          # Task 7 (o-3): the lines after the last step are read too (no run: any fault there is red). Not a step:
+          # its cost is left out of the largest one.
+          cost_max_steps="$check_cost_max"
+          step_t0="$(now_ms)"
+          prep_ms=0
+          faults_verdict "$step_before" "" push
+          check_cost_max="$cost_max_steps"
+          if [ "$verdict" != "green" ]; then
+            echo "::error::a fault of the app or :analyzer after the last step (lines above)"
+            dump_failure
+            exit 1
+          fi
+          echo "fault check on API $sdk: largest cost $check_cost_max % of a step"
+          if [ "$check_cost_max" -gt 10 ]; then
+            echo "::warning::the fault check took more than 10 % of a step on API $sdk ($check_cost_max %): to the" \
+              "director (director decisions 6 §5, n-2)"
           fi
           EOF
       - name: enable KVM
@@ -1047,6 +1244,19 @@ jobs:
             fi
             echo "ok $abi: no test hooks"
           done
+          rm -rf "$x"
+      # Same DEX gate as the release APK in the build job: no DEX of the prueba APK names the app's test hooks.
+      - name: no app test hooks in the DEX (prueba APK)
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
+          x="$(mktemp -d)"
+          unzip -q "$apk" 'classes*.dex' -d "$x"
+          ls "$x"/classes*.dex > /dev/null || { echo "::error::$apk has no classes*.dex"; exit 1; }
+          if grep -aqF 'test-hooks' "$x"/classes*.dex; then
+            echo "::error::$apk: a DEX names test-hooks (the app's test hooks)"; exit 1
+          fi
+          echo "ok prueba: no test-hooks in DEX"
           rm -rf "$x"
       # Same permission and manifest gate as the release APK in the build job.
       - name: pinned permissions and manifest (prueba APK)

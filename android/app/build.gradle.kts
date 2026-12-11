@@ -460,11 +460,76 @@ val copyTrackers =
         outputDir.set(layout.buildDirectory.dir("generated/assets/trackers"))
     }
 
+// Debug build only (the APK of the emulator tests, Plan 5b Task 7): the asset `trackers.json` is data/trackers.json
+// plus the e2e target's own signature (android/e2e-target/tracker.json), so the isolated analyzer, which reads only
+// the APK's asset, finds the `e2e-test` tracker in the target. The merge is deterministic: trackers sorted by id, keys
+// in a fixed order, one tracker per line. Release and prueba keep copyTrackers (byte for byte, checked in CI), and
+// this task is not in their task graph.
+abstract class MergeDebugTrackers : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val source: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val extra: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun merge() {
+        val slurper = groovy.json.JsonSlurper()
+
+        @Suppress("UNCHECKED_CAST")
+        val doc = slurper.parse(source.get().asFile, "UTF-8") as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val added = slurper.parse(extra.get().asFile, "UTF-8") as Map<String, Any?>
+        check(added["format"] == doc["format"] && added["license"] == doc["license"]) {
+            "android/e2e-target/tracker.json: format or license differs from data/trackers.json"
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val trackers = (doc["trackers"] as List<Map<String, Any?>>) + (added["trackers"] as List<Map<String, Any?>>)
+        val ids = trackers.map { it["id"] as String }
+        check(ids.toSet().size == ids.size) { "duplicate tracker id in the debug trackers.json: $ids" }
+
+        fun str(v: Any?): String = groovy.json.JsonOutput.toJson(v as String)
+        val lines =
+            trackers.sortedBy { it["id"] as String }.map { t ->
+                @Suppress("UNCHECKED_CAST")
+                val prefixes = (t["prefixes"] as List<String>).joinToString(", ") { str(it) }
+                "    {\"id\": ${str(t["id"])}, \"name\": ${str(t["name"])}, \"category\": ${str(t["category"])}, " +
+                    "\"prefixes\": [$prefixes]}"
+            }
+        val text =
+            "{\n  \"format\": ${doc["format"]},\n  \"license\": ${str(doc["license"])},\n  \"trackers\": [\n" +
+                lines.joinToString(",\n") + "\n  ]\n}\n"
+        val out = outputDir.get().asFile
+        out.listFiles()?.forEach { it.deleteRecursively() }
+        out.resolve("trackers.json").writeText(text, Charsets.UTF_8)
+    }
+}
+
+val mergeDebugTrackers =
+    tasks.register<MergeDebugTrackers>("mergeDebugTrackers") {
+        group = "build"
+        description = "Writes data/trackers.json plus the e2e target's signature into the debug APK's assets."
+        source.set(rootDir.resolve("../data/trackers.json").canonicalFile)
+        extra.set(rootDir.resolve("e2e-target/tracker.json").canonicalFile)
+        outputDir.set(layout.buildDirectory.dir("generated/assets/debugTrackers"))
+    }
+
 extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { variant ->
     // Generated source directories make every merge*Assets / merge*Resources / lint task depend on them.
     variant.sources.assets?.addGeneratedSourceDirectory(fetchListsSnapshot, FetchListsSnapshot::outputDir)
     variant.sources.assets?.addGeneratedSourceDirectory(copyNeverBlock, CopyNeverBlock::outputDir)
-    variant.sources.assets?.addGeneratedSourceDirectory(copyTrackers, CopyTrackers::outputDir)
+    if (variant.buildType == "debug") {
+        variant.sources.assets?.addGeneratedSourceDirectory(mergeDebugTrackers, MergeDebugTrackers::outputDir)
+    } else {
+        variant.sources.assets?.addGeneratedSourceDirectory(copyTrackers, CopyTrackers::outputDir)
+    }
 }
 
 // --- Static analysis and licences ----------------------------------------------------------------
@@ -512,7 +577,14 @@ dependencies {
 detekt {
     buildUponDefaultConfig = true
     config.setFrom(rootDir.resolve("detekt.yml"))
-    source.setFrom("src/main/kotlin", "src/test/kotlin", "src/androidTest/kotlin")
+    source.setFrom(
+        "src/main/kotlin",
+        "src/debug/kotlin",
+        "src/release/kotlin",
+        "src/prueba/kotlin",
+        "src/test/kotlin",
+        "src/androidTest/kotlin",
+    )
 }
 
 ktlint {

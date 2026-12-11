@@ -21,6 +21,7 @@ class EgtKorinApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         if (inAnalyzer) return
+        TestHooks.install(this)
         // The app's own process: the alerts a dying process stored but did not post (Plan 5b §5.2), in the background.
         graph.sweepAlerts(SweepReason.APP_START)
     }

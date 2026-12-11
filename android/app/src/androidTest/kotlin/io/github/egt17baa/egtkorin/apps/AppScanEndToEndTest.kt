@@ -374,13 +374,14 @@ class AppScanEndToEndTest {
         }
 
     /**
-     * Step 2 ran (Plan 5b Task 6): the row left HASHED, with no Task 2 "pending" issue. Its trackers come from the
-     * isolated analyzer, which reads the APK's own `trackers.json` (the e2e signatures are only this process's): the
-     * row and its tracker issues are logged, and Task 7 restores `trackers == [e2e-test]` [S2].
+     * Step 2 ran (Plan 5b Task 6) and found the target's tracker [S2]: the row is COMPLETE with `trackers ==
+     * [e2e-test]`. Its trackers come from the isolated analyzer, which reads the APK's own `trackers.json`: the debug
+     * APK's asset is data/trackers.json plus the e2e signature (Gradle task mergeDebugTrackers, Task 7).
      */
     private fun assertTrackerStepRan(row: AppScanResultEntity) {
         E2e.log("$TEST tracker step: ${row.status}, trackers ${row.trackers}, issues ${row.trackerIssues}")
-        assertTrue("step 2 wrote the status: ${row.status}", row.status in STEP_TWO_STATUSES)
+        assertEquals("step 2 complete: ${row.trackerIssues}", ScanStatus.COMPLETE, row.status)
+        assertEquals("the target's tracker, found in :analyzer", listOf(E2E_TRACKER), row.trackers)
         assertFalse("no pending tracker issue", "pending" in row.trackerIssues)
         // The identity check and the reply validation hold on a device (decisions-5 §2, Minor 1).
         val refused = listOf(TrackerIssue.UNREADABLE, TrackerIssue.INVALID_REPLY).filter { it in row.trackerIssues }
@@ -603,8 +604,8 @@ class AppScanEndToEndTest {
         /** The budget `AppScanner` gives one app's hash step: the whole time of one app. */
         const val HASH_BUDGET_MS = AppBudget.TIME_MS
 
-        /** The statuses step 2 writes: COMPLETE, or PARTIAL with the reason. */
-        val STEP_TWO_STATUSES = setOf(ScanStatus.COMPLETE, ScanStatus.PARTIAL)
+        /** The e2e target's tracker (android/e2e-target/tracker.json). */
+        const val E2E_TRACKER = "e2e-test"
         const val TRACKERS_JSON =
             """{"format":1,"license":"Apache-2.0","trackers":[{"id":"e2e-test","name":"E2E",""" +
                 """"category":"analytics","prefixes":["Lio/github/egt17baa/e2etarget/tracker/"]}]}"""

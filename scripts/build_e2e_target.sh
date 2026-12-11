@@ -6,6 +6,10 @@
 # keytool y borrada al terminar. javac y keytool son los del JDK. La APK no entra nunca en la de la app.
 # Uso: scripts/build_e2e_target.sh <directorio-sdk> <directorio-salida>
 # Deja <salida>/e2e-target.apk y <salida>/e2e-target.sha256 (64 hex en minúsculas) e imprime el SHA-256.
+# Deja también e2e-target-crash.apk y e2e-target-hang.apk (Plan 5b, tarea 7), con sus .sha256: la misma APK, firmada
+# con la misma clave, más una entrada vacía en la raíz llamada egtkorin-test-hook-crash o egtkorin-test-hook-hang.
+# Solo el motor de la APK debug (feature test-hooks) reacciona a ese nombre, en el proceso aislado :analyzer:
+# abort() o una espera sin fin. Ninguna de las tres es malware ni se ejecuta.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -49,8 +53,6 @@ find "$tmp/classes" -name '*.class' | sort > "$tmp/class-files"
 
 "$bt/aapt2" link -I "$jar" --manifest "$src/AndroidManifest.xml" -o "$tmp/unaligned.apk"
 (cd "$tmp/dex" && zip -q -X "$tmp/unaligned.apk" classes.dex)
-"$bt/zipalign" -P 16 -f 4 "$tmp/unaligned.apk" "$tmp/aligned.apk"
-
 # Clave efímera: contraseña aleatoria por variable de entorno, almacén en el temporal (se borra con él).
 pass="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
 export E2E_TARGET_KS_PASS="$pass"
@@ -58,15 +60,29 @@ export E2E_TARGET_KS_PASS="$pass"
   -keyalg EC -groupname secp256r1 -validity 1 -dname "CN=EgtKorin e2e target" \
   -storepass:env E2E_TARGET_KS_PASS -keypass:env E2E_TARGET_KS_PASS > /dev/null 2>&1) \
   || { echo "keytool no pudo crear la clave efímera" >&2; exit 1; }
-"$bt/apksigner" sign --ks "$tmp/e2e.p12" --ks-key-alias e2e --ks-pass env:E2E_TARGET_KS_PASS \
-  --min-sdk-version 34 --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
-  --out "$out/e2e-target.apk" "$tmp/aligned.apk"
-unset E2E_TARGET_KS_PASS
-rm -f "$out/e2e-target.apk.idsig"
-"$bt/apksigner" verify --min-sdk-version 34 "$out/e2e-target.apk"
-"$bt/zipalign" -c -P 16 4 "$out/e2e-target.apk"
 
-sha="$(sha256sum "$out/e2e-target.apk" | cut -d' ' -f1)"
-[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "SHA-256 no válido: $sha" >&2; exit 1; }
-printf '%s\n' "$sha" > "$out/e2e-target.sha256"
-echo "$sha"
+# sign <apk sin alinear> <nombre de salida sin .apk>: alinea, firma, verifica y escribe el .sha256.
+sign() {
+  "$bt/zipalign" -P 16 -f 4 "$1" "$tmp/aligned.apk"
+  "$bt/apksigner" sign --ks "$tmp/e2e.p12" --ks-key-alias e2e --ks-pass env:E2E_TARGET_KS_PASS \
+    --min-sdk-version 34 --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
+    --out "$out/$2.apk" "$tmp/aligned.apk"
+  rm -f "$out/$2.apk.idsig" "$tmp/aligned.apk"
+  "$bt/apksigner" verify --min-sdk-version 34 "$out/$2.apk"
+  "$bt/zipalign" -c -P 16 4 "$out/$2.apk"
+  local sha
+  sha="$(sha256sum "$out/$2.apk" | cut -d' ' -f1)"
+  [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "SHA-256 no válido: $sha" >&2; exit 1; }
+  printf '%s\n' "$sha" > "$out/$2.sha256"
+}
+
+for hook in crash hang; do
+  mkdir "$tmp/$hook"
+  : > "$tmp/$hook/egtkorin-test-hook-$hook"
+  cp "$tmp/unaligned.apk" "$tmp/unaligned-$hook.apk"
+  (cd "$tmp/$hook" && zip -q -X "$tmp/unaligned-$hook.apk" "egtkorin-test-hook-$hook")
+  sign "$tmp/unaligned-$hook.apk" "e2e-target-$hook"
+done
+sign "$tmp/unaligned.apk" e2e-target
+unset E2E_TARGET_KS_PASS
+cat "$out/e2e-target.sha256"
