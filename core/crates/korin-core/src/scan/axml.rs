@@ -16,6 +16,11 @@ const TYPE_STRING: u8 = 0x03;
 const NO_VALUE: u32 = 0xFFFF_FFFF;
 const ANDROID_NAME_RES_ID: u32 = 0x0101_0003;
 const ANDROID_PERMISSION_RES_ID: u32 = 0x0101_0006;
+/// Resource id of `android:enabled`.
+const ANDROID_ENABLED_RES_ID: u32 = 0x0101_000e;
+/// Value types `TypedArray.getBoolean` reads as a number (int and boolean).
+const TYPE_FIRST_INT: u8 = 0x10;
+const TYPE_LAST_INT: u8 = 0x1f;
 const ANDROID_NS: &[u8] = b"http://schemas.android.com/apk/res/android";
 const BIND_ACCESSIBILITY: &[u8] = b"android.permission.BIND_ACCESSIBILITY_SERVICE";
 const BIND_LISTENER: &[u8] = b"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE";
@@ -182,6 +187,7 @@ impl<'a> StringPool<'a> {
 enum Kind {
     Manifest,
     Permission,
+    Application,
     Service,
     Receiver,
     /// `activity` or `activity-alias`.
@@ -192,8 +198,9 @@ enum Kind {
 }
 
 fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
-    const NAMES: [(&[u8], Kind); 10] = [
+    const NAMES: [(&[u8], Kind); 11] = [
         (b"manifest", Kind::Manifest),
+        (b"application", Kind::Application),
         (b"uses-permission", Kind::Permission),
         (b"uses-permission-sdk-23", Kind::Permission),
         (b"service", Kind::Service),
@@ -211,11 +218,19 @@ fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
 }
 
 /// Where the walk is among the components of the manifest, for the launcher
-/// rule: element depth, and the depth of the open activity and of its open
-/// intent filter.
+/// rule: element depth, and the depth of the open `<application>`, activity
+/// and intent filter that Android reads (review I2: an activity counts only
+/// as a direct child of the root's `<application>`, a filter only as a
+/// direct child of that activity; Android skips any other).
 #[derive(Default)]
 struct Components {
     depth: usize,
+    /// The root element is `<manifest>`.
+    root: bool,
+    /// An `<application>` under the root was seen (Android refuses a second).
+    application_seen: bool,
+    /// The open `<application>`, when it is enabled.
+    application: Option<usize>,
     activity: Option<usize>,
     filter: Option<usize>,
     main: bool,
@@ -231,6 +246,9 @@ impl Components {
         }
         if self.activity == Some(self.depth) {
             self.activity = None;
+        }
+        if self.application == Some(self.depth) {
+            self.application = None;
         }
         self.depth = self.depth.saturating_sub(1);
     }
@@ -261,6 +279,9 @@ struct Attr {
     ns: u32,
     name: u32,
     value: Option<u32>,
+    /// The typed value: its type and data.
+    data_type: u8,
+    data: u32,
 }
 
 /// The attributes of the start element `chunk` (extension at `ext`), up to
@@ -292,6 +313,8 @@ fn attributes(chunk: &[u8], ext: usize) -> Option<impl Iterator<Item = Attr> + '
             ns: u32_at(chunk, a)?,
             name: u32_at(chunk, a + 4)?,
             value,
+            data_type,
+            data,
         })
     }))
 }
@@ -306,13 +329,46 @@ fn is_permission_attr(pool: &StringPool<'_>, res_map: Option<&[u8]>, a: &Attr) -
     }
 }
 
+/// Whether the start element `chunk` is enabled for Android: no
+/// `android:enabled` (read by resource id, or by namespace and name when it
+/// has none), or one that `TypedArray.getBoolean` reads as true: a nonzero
+/// number or boolean, or the string "1", "true" or "TRUE". A reference or
+/// any other value cannot be resolved here and counts as disabled (review
+/// m3: never a launcher that may not exist). `None`: unreadable attributes.
+fn is_enabled(
+    pool: &StringPool<'_>,
+    res_map: Option<&[u8]>,
+    chunk: &[u8],
+    ext: usize,
+) -> Option<bool> {
+    for a in attributes(chunk, ext)? {
+        let is_enabled_attr = match res_id(res_map, a.name) {
+            Some(id) if id != 0 => id == ANDROID_ENABLED_RES_ID,
+            _ => pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"enabled"),
+        };
+        if !is_enabled_attr {
+            continue;
+        }
+        return Some(match a.data_type {
+            TYPE_FIRST_INT..=TYPE_LAST_INT => a.data != 0,
+            TYPE_STRING => a.value.is_some_and(|v| {
+                [&b"1"[..], b"true", b"TRUE"]
+                    .iter()
+                    .any(|t| pool.eq_ascii(v, t))
+            }),
+            _ => false,
+        });
+    }
+    Some(true)
+}
+
 /// `android:name` as Android reads it on an `action` or `category`: by
 /// namespace and name, not by resource id.
 fn is_android_name_attr(pool: &StringPool<'_>, a: &Attr) -> bool {
     pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"name")
 }
 
-/// The facts of a `service`, `receiver`, activity, `intent-filter`,
+/// The facts of an `application`, `service`, `receiver`, activity, `intent-filter`,
 /// `action` or `category` start element (at `comp.depth`, already counted).
 fn handle_component(
     kind: Kind,
@@ -338,13 +394,27 @@ fn handle_component(
                 }
             }
         }
+        Kind::Application => {
+            if comp.root && comp.depth == 2 && !comp.application_seen {
+                comp.application_seen = true;
+                if is_enabled(pool, res_map, chunk, ext)? {
+                    comp.application = Some(comp.depth);
+                }
+            }
+        }
         Kind::Activity => {
-            if comp.activity.is_none() {
+            let under_application =
+                comp.application.and_then(|d| d.checked_add(1)) == Some(comp.depth);
+            if under_application
+                && comp.activity.is_none()
+                && is_enabled(pool, res_map, chunk, ext)?
+            {
                 comp.activity = Some(comp.depth);
             }
         }
         Kind::IntentFilter => {
-            if comp.activity.is_some() && comp.filter.is_none() {
+            let under_activity = comp.activity.and_then(|d| d.checked_add(1)) == Some(comp.depth);
+            if under_activity && comp.filter.is_none() {
                 comp.filter = Some(comp.depth);
                 comp.main = false;
                 comp.category_launcher = false;
@@ -384,6 +454,9 @@ fn handle_start(
 ) -> Option<()> {
     let ext = header_size;
     let kind = element_kind(pool, u32_at(chunk, ext.checked_add(4)?)?)?;
+    if kind == Kind::Manifest && comp.depth == 1 {
+        comp.root = true;
+    }
     if !matches!(kind, Kind::Manifest | Kind::Permission) {
         return handle_component(kind, chunk, ext, pool, res_map, info, comp);
     }

@@ -4,7 +4,9 @@ use proptest::prelude::*;
 
 #[path = "support/axml_writer.rs"]
 mod axml_writer;
-use axml_writer::{A, El, Spec, app_manifest, build, build_manifest, el, name, permission};
+use axml_writer::{
+    A, El, Spec, app_manifest, build, build_manifest, build_tree, el, enabled, name, permission,
+};
 
 fn expected() -> ManifestInfo {
     ManifestInfo {
@@ -462,5 +464,152 @@ proptest! {
             b[i % n] = v;
         }
         let _ = parse_axml(&b);
+    }
+}
+
+/// Review I2: Android only runs an activity that is a direct child of
+/// `<application>` (under the root `<manifest>`), and reads an intent filter
+/// only as a direct child of that activity; anything else is skipped, so it
+/// is no launcher.
+#[test]
+fn launcher_only_where_android_reads_it() {
+    let cases = [
+        // Inside a service, a receiver or a provider (L2).
+        el(
+            "service",
+            vec![name("x.S")],
+            vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+        ),
+        el(
+            "receiver",
+            vec![name("x.R")],
+            vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+        ),
+        el(
+            "provider",
+            vec![name("x.P")],
+            vec![activity("activity-alias", vec![filter(MAIN, LAUNCHER)])],
+        ),
+        // Inside another activity.
+        activity(
+            "activity",
+            vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+        ),
+        // The filter one level too deep (L1), or inside another filter.
+        activity(
+            "activity",
+            vec![el(
+                "meta-data",
+                vec![name("m")],
+                vec![filter(MAIN, LAUNCHER)],
+            )],
+        ),
+        activity(
+            "activity",
+            vec![el("intent-filter", vec![], vec![filter(MAIN, LAUNCHER)])],
+        ),
+    ];
+    for (n, child) in cases.into_iter().enumerate() {
+        for i in parsed(vec![child.clone()]) {
+            assert_eq!(i.launcher, Some(false), "case {n}");
+        }
+    }
+    // An activity directly under `<manifest>`, or under a second-level
+    // element that is not `<application>`.
+    let roots = [
+        el(
+            "manifest",
+            vec![(A::Plain("package"), "com.example.app")],
+            vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+        ),
+        el(
+            "manifest",
+            vec![(A::Plain("package"), "com.example.app")],
+            vec![el(
+                "queries",
+                vec![],
+                vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+            )],
+        ),
+        // `<application>` that is not under the root.
+        el(
+            "manifest",
+            vec![(A::Plain("package"), "com.example.app")],
+            vec![el(
+                "queries",
+                vec![],
+                vec![el(
+                    "application",
+                    vec![],
+                    vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+                )],
+            )],
+        ),
+    ];
+    for (n, root) in roots.iter().enumerate() {
+        for utf8 in [false, true] {
+            let i = parse_axml(&build_tree(utf8, root)).expect("valid");
+            assert_eq!(i.launcher, Some(false), "root case {n}");
+        }
+    }
+    // The real one still counts after any of those.
+    for i in parsed(vec![
+        el(
+            "service",
+            vec![name("x.S")],
+            vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+        ),
+        activity("activity", vec![filter(MAIN, LAUNCHER)]),
+    ]) {
+        assert_eq!(i.launcher, Some(true));
+    }
+}
+
+/// Review m3: a disabled activity, alias or application shows no icon.
+#[test]
+fn disabled_launcher_is_no_launcher() {
+    let disabled = |kind| {
+        el(
+            kind,
+            vec![name("x.Main"), enabled("false")],
+            vec![filter(MAIN, LAUNCHER)],
+        )
+    };
+    for kind in ["activity", "activity-alias"] {
+        for i in parsed(vec![disabled(kind)]) {
+            assert_eq!(i.launcher, Some(false), "{kind}");
+        }
+        // Explicitly enabled still counts.
+        let on = el(
+            kind,
+            vec![name("x.Main"), enabled("true")],
+            vec![filter(MAIN, LAUNCHER)],
+        );
+        for i in parsed(vec![on]) {
+            assert_eq!(i.launcher, Some(true), "{kind} enabled");
+        }
+    }
+    // A string value other than "true" (Android's boolean conversion).
+    let s = el(
+        "activity",
+        vec![name("x.Main"), (A::Android("enabled", 0x0101_000e), "no")],
+        vec![filter(MAIN, LAUNCHER)],
+    );
+    for i in parsed(vec![s]) {
+        assert_eq!(i.launcher, Some(false));
+    }
+    // A disabled application disables its activities.
+    for utf8 in [false, true] {
+        let root = el(
+            "manifest",
+            vec![(A::Plain("package"), "com.example.app")],
+            vec![el(
+                "application",
+                vec![enabled("false")],
+                vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+            )],
+        );
+        let i = parse_axml(&build_tree(utf8, &root)).expect("valid");
+        assert_eq!(i.launcher, Some(false));
     }
 }

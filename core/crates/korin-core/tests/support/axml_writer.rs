@@ -106,6 +106,18 @@ fn node_header(c: &mut Vec<u8>, ty: u16, size: u32) {
 
 fn start_element(ns: u32, name: u32, attrs: &[(u32, u32, u32)]) -> Vec<u8> {
     // attrs: (ns, name, string value index)
+    let typed: Vec<_> = attrs
+        .iter()
+        .map(|&(ans, aname, val)| (ans, aname, val, 0x03, val))
+        .collect();
+    start_element_typed(ns, name, &typed)
+}
+
+/// Value type of a boolean attribute as aapt2 compiles it.
+const TYPE_INT_BOOLEAN: u8 = 0x12;
+
+fn start_element_typed(ns: u32, name: u32, attrs: &[(u32, u32, u32, u8, u32)]) -> Vec<u8> {
+    // attrs: (ns, name, rawValue, typedValue.dataType, typedValue.data)
     let size = 16 + 20 + attrs.len() * 20;
     let mut c = Vec::new();
     node_header(&mut c, 0x0102, size as u32);
@@ -117,14 +129,14 @@ fn start_element(ns: u32, name: u32, attrs: &[(u32, u32, u32)]) -> Vec<u8> {
     p16(&mut c, 0);
     p16(&mut c, 0);
     p16(&mut c, 0);
-    for &(ans, aname, val) in attrs {
+    for &(ans, aname, raw, ty, data) in attrs {
         p32(&mut c, ans);
         p32(&mut c, aname);
-        p32(&mut c, val); // rawValue
+        p32(&mut c, raw);
         p16(&mut c, 8); // typedValue.size
         c.push(0);
-        c.push(0x03); // TYPE_STRING
-        p32(&mut c, val);
+        c.push(ty);
+        p32(&mut c, data);
     }
     c
 }
@@ -211,6 +223,9 @@ pub enum A {
     Android(&'static str, u32),
     /// No namespace and no resource id.
     Plain(&'static str),
+    /// In the android namespace, with its resource id, compiled as a
+    /// boolean (no raw string) from the value "true" or "false".
+    Bool(&'static str, u32),
 }
 
 /// An element of a manifest tree: name, string attributes, children.
@@ -234,6 +249,14 @@ pub fn name(v: &'static str) -> (A, &'static str) {
     (A::Android("name", ANDROID_NAME_RES_ID), v)
 }
 
+/// Resource id of `android:enabled`.
+pub const ANDROID_ENABLED_RES_ID: u32 = 0x0101_000e;
+
+/// `android:enabled`, compiled as a boolean.
+pub fn enabled(v: &'static str) -> (A, &'static str) {
+    (A::Bool("enabled", ANDROID_ENABLED_RES_ID), v)
+}
+
 /// `android:permission`.
 pub fn permission(v: &'static str) -> (A, &'static str) {
     (A::Android("permission", ANDROID_PERMISSION_RES_ID), v)
@@ -242,7 +265,7 @@ pub fn permission(v: &'static str) -> (A, &'static str) {
 fn intern_tree(pool: &mut Vec<String>, ids: &mut Vec<u32>, e: &El) {
     for (a, _) in &e.attrs {
         let (n, id) = match a {
-            A::Android(n, id) => (*n, *id),
+            A::Android(n, id) | A::Bool(n, id) => (*n, *id),
             A::Plain(n) => (*n, 0),
         };
         // Attribute names come first in the pool, as aapt2 lays them out, so
@@ -270,12 +293,12 @@ fn values_tree(pool: &mut Vec<String>, e: &El) {
 
 fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) {
     let find = |s: &str| pool.iter().position(|p| p == s).unwrap() as u32;
-    let attrs: Vec<(u32, u32, u32)> = e
+    let attrs: Vec<(u32, u32, u32, u8, u32)> = e
         .attrs
         .iter()
         .map(|(a, v)| {
             let (ns, n, id) = match a {
-                A::Android(n, id) => (uri, *n, *id),
+                A::Android(n, id) | A::Bool(n, id) => (uri, *n, *id),
                 A::Plain(n) => (NONE, *n, 0),
             };
             let idx = pool
@@ -283,11 +306,17 @@ fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) 
                 .zip(ids)
                 .position(|(p, i)| p == n && *i == id)
                 .unwrap() as u32;
-            (ns, idx, find(v))
+            match a {
+                A::Bool(..) => {
+                    let data = if *v == "true" { u32::MAX } else { 0 };
+                    (ns, idx, NONE, TYPE_INT_BOOLEAN, data)
+                }
+                _ => (ns, idx, find(v), 0x03, find(v)),
+            }
         })
         .collect();
     let name = find(e.name);
-    out.extend(start_element(NONE, name, &attrs));
+    out.extend(start_element_typed(NONE, name, &attrs));
     for c in &e.children {
         emit_tree(out, pool, ids, uri, c);
     }
