@@ -4,8 +4,8 @@ package io.github.egt17baa.egtkorin.data
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
-/** How far the scan of one app got. */
-enum class ScanStatus { COMPLETE, PARTIAL, FAILED }
+/** How far the scan of one app got. [HASHED]: the hash verdict is stored, the trackers are still pending. */
+enum class ScanStatus { COMPLETE, PARTIAL, FAILED, HASHED }
 
 /** The verdict shown for an app. [NOT_RATED]: system apps, only checked against the hash list. */
 enum class AppVerdict { KNOWN_MALWARE, HIGH, MEDIUM, LOW, NOT_RATED, UNSCANNED }
@@ -29,7 +29,10 @@ data class ScannedFile(
     val issue: String?,
 )
 
-/** The last scan of an installed app, one row per package. Lists are stored as JSON (see [ScanConverters]). */
+/**
+ * The last scan of an installed app, one row per package. Lists are stored as JSON (see [ScanConverters]), enums by
+ * name and read tolerantly (see [EnumConverters]).
+ */
 @Entity(tableName = "app_scan_results")
 data class AppScanResultEntity(
     @PrimaryKey val packageName: String,
@@ -53,6 +56,8 @@ data class AppScanResultEntity(
     /** `generated_at` of the hash list used; null if none was. */
     val hashesListAtUnix: Long?,
     val scannedAtMs: Long,
+    /** The `AlertKind` name already posted for this row; null if none (spec §5.2, point 3). */
+    val alertedKind: String? = null,
 )
 
 /** An app the user trusts: its findings are hidden while the signing certificate stays [signingDigest]. */

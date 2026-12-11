@@ -32,4 +32,14 @@ class ScanConvertersTest {
         assertEquals(files, converters.jsonToFiles(converters.filesToJson(files)))
         assertEquals(listOf("a", "\"b\""), converters.jsonToStrings(converters.stringsToJson(listOf("a", "\"b\""))))
     }
+
+    @Test
+    fun `findings_roundtrip_and_corrupt_cell_reads_as_empty - a finding's path may be null`() {
+        val findings = listOf(FileFinding("embedded_apk", "a/b.apk"), FileFinding("double_extension", null))
+        assertEquals(findings, converters.jsonToFindings(converters.findingsToJson(findings)))
+        assertEquals(emptyList<FileFinding>(), converters.jsonToFindings(converters.findingsToJson(emptyList())))
+        for (json in listOf("", "{", "[1]", "[{\"path\":null}]", "{\"code\":\"x\"}")) {
+            assertEquals(json, emptyList<FileFinding>(), converters.jsonToFindings(json))
+        }
+    }
 }

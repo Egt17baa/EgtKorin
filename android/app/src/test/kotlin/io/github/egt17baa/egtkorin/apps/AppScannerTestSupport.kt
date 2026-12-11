@@ -197,6 +197,13 @@ internal class FakeResults : AppScanDao {
         packageNames.forEach { rows.remove(it) }
         afterDelete()
     }
+
+    override suspend fun setAlerted(
+        packageName: String,
+        kind: String?,
+    ) {
+        rows[packageName]?.let { rows[packageName] = it.copy(alertedKind = kind) }
+    }
 }
 
 internal class FakeTrusted : TrustedAppDao {

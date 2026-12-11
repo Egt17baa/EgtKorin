@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+/** The verdict shown for a file. Only [KNOWN_MALWARE] comes from the hash list; [RISK] comes from the rules. */
+enum class FileVerdict { KNOWN_MALWARE, RISK, NO_MATCH, UNSCANNED }
+
+/** How far the analysis of one file got. [HASHED]: the hash verdict is stored, the structure not yet analysed. */
+enum class FileStatus { COMPLETE, PARTIAL, FAILED, HASHED }
+
+/** Why a file that should have gone to quarantine stayed where it was. */
+enum class MoveFailure { SD_READ_ONLY, NO_PERMISSION, PROVIDER_REFUSED_DELETE, NO_SPACE }
+
+/**
+ * One rule finding. [code]: `office_macro`, `embedded_apk`, `embedded_executable`, `pdf_javascript`,
+ * `double_extension`, `misleading_name` or `apk_high_risk`. [path]: the entry inside the file, or null for the file
+ * itself. Stored as JSON (see [ScanConverters]).
+ */
+data class FileFinding(
+    val code: String,
+    val path: String?,
+)
+
+/**
+ * The last analysis of a file EgtKorin found by itself, one row per path (picked and shared files are never stored).
+ * [alertedKind] is the `AlertKind` name already posted for this row, null if none (spec §5.2, point 3).
+ */
+@Entity(tableName = "file_scan_results")
+data class FileScanResultEntity(
+    @PrimaryKey val path: String,
+    val size: Long,
+    val mtimeMs: Long,
+    val sha256: String?,
+    val verdict: FileVerdict,
+    val status: FileStatus,
+    val findings: List<FileFinding>,
+    val issues: List<String>,
+    /** How many inner hashes were compared with the list. */
+    val entries: Int,
+    val analyzerVersion: Int,
+    /** `generated_at` of the hash list used; null if none was. */
+    val hashesListAtUnix: Long?,
+    val scannedAtMs: Long,
+    val moveFailure: MoveFailure?,
+    val alertedKind: String?,
+)
+
+/** Where a quarantined file came from: a path EgtKorin found, or a document the user picked or shared (no folder). */
+enum class QuarantineOrigin { PATH, PICKED }
+
+/** Why a file is in quarantine: a hash match, or a risk the user chose to move. Never a rule on its own. */
+enum class QuarantineReason { KNOWN_MALWARE, RISK_BY_USER }
+
+/** Where a quarantine row stands. Every state but [HELD] is an operation that start-up finishes or undoes. */
+enum class QuarantineState { MOVING, HELD, RESTORING, DELETING }
+
+/**
+ * One file in quarantine, stored as `noBackupFilesDir/quarantine/<id>.q` ([storedName]). [originalDir] is null for a
+ * [QuarantineOrigin.PICKED] file. While [QuarantineState.RESTORING], [restoreTarget] is the destination and
+ * [restoreDev]/[restoreIno] the identity of the file created there, stored before the first byte is copied.
+ */
+@Entity(tableName = "quarantine")
+data class QuarantineEntity(
+    /** A random UUID. */
+    @PrimaryKey val id: String,
+    /** `"<id>.q"`. */
+    val storedName: String,
+    val originalName: String,
+    val originalDir: String?,
+    val origin: QuarantineOrigin,
+    val addedMs: Long,
+    val reason: QuarantineReason,
+    val findings: List<FileFinding>,
+    val sha256: String,
+    val size: Long,
+    val state: QuarantineState,
+    val restoreTarget: String?,
+    val restoreDev: Long?,
+    val restoreIno: Long?,
+    val alertedKind: String?,
+)
+
+/** A file the user restored to [path]: it is never moved again on its own nor alerted, and it keeps the shield red. */
+@Entity(tableName = "restored_files")
+data class RestoredFileEntity(
+    @PrimaryKey val path: String,
+    val sha256: String,
+    val restoredMs: Long,
+)

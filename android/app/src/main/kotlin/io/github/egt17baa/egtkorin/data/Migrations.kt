@@ -30,3 +30,45 @@ val MIGRATION_1_2: Migration =
             )
         }
     }
+
+/**
+ * Version 2 to 3 (spec §5.2 point 3 and §5.6): the alert mark of the app results, and the file results, the quarantine
+ * and the restored files. Written by hand like [MIGRATION_1_2]; the three tables use the DDL Room 2.8.5 generates for
+ * their entities, and Room validates the result on open. Every existing row keeps every other column as it was: a
+ * row's status, verdict and trackers (a `PARTIAL` row with its trackers pending stays so) are not touched.
+ *
+ * The mark is back-filled from the verdict (director ruling B2): what version 2 merited, it had already alerted when
+ * the verdict changed, so it counts as posted and the first alert sweep after the update does not post it again. The
+ * same names as `AlertKind`: a hash match is `KNOWN_MALWARE`, a high score `HIGH_RISK`, anything else nothing.
+ */
+val MIGRATION_2_3: Migration =
+    object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `alertedKind` TEXT")
+            db.execSQL(
+                "UPDATE `app_scan_results` SET `alertedKind` = CASE `verdict` " +
+                    "WHEN 'KNOWN_MALWARE' THEN 'KNOWN_MALWARE' WHEN 'HIGH' THEN 'HIGH_RISK' END",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `file_scan_results` (" +
+                    "`path` TEXT NOT NULL, `size` INTEGER NOT NULL, `mtimeMs` INTEGER NOT NULL, `sha256` TEXT, " +
+                    "`verdict` TEXT NOT NULL, `status` TEXT NOT NULL, `findings` TEXT NOT NULL, " +
+                    "`issues` TEXT NOT NULL, `entries` INTEGER NOT NULL, `analyzerVersion` INTEGER NOT NULL, " +
+                    "`hashesListAtUnix` INTEGER, `scannedAtMs` INTEGER NOT NULL, `moveFailure` TEXT, " +
+                    "`alertedKind` TEXT, PRIMARY KEY(`path`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `quarantine` (" +
+                    "`id` TEXT NOT NULL, `storedName` TEXT NOT NULL, `originalName` TEXT NOT NULL, " +
+                    "`originalDir` TEXT, `origin` TEXT NOT NULL, `addedMs` INTEGER NOT NULL, " +
+                    "`reason` TEXT NOT NULL, `findings` TEXT NOT NULL, `sha256` TEXT NOT NULL, " +
+                    "`size` INTEGER NOT NULL, `state` TEXT NOT NULL, `restoreTarget` TEXT, `restoreDev` INTEGER, " +
+                    "`restoreIno` INTEGER, `alertedKind` TEXT, PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `restored_files` (" +
+                    "`path` TEXT NOT NULL, `sha256` TEXT NOT NULL, `restoredMs` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`path`))",
+            )
+        }
+    }

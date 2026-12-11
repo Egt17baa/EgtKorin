@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.data
+
+import androidx.room.Room
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** A file result with every column set; tests change what they need with `copy`. */
+internal fun fileRow(path: String) =
+    FileScanResultEntity(
+        path = path,
+        size = 1_024,
+        mtimeMs = 1_700_000_000_000,
+        sha256 = "ab".repeat(32),
+        verdict = FileVerdict.NO_MATCH,
+        status = FileStatus.COMPLETE,
+        findings = emptyList(),
+        issues = emptyList(),
+        entries = 0,
+        analyzerVersion = 1,
+        hashesListAtUnix = 100,
+        scannedAtMs = 9,
+        moveFailure = null,
+        alertedKind = null,
+    )
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class FileScanDaoTest {
+    private lateinit var db: AppDatabase
+
+    @Before
+    fun open() {
+        db =
+            Room
+                .inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+    }
+
+    @After
+    fun close() = db.close()
+
+    @Test
+    fun `file_rows_roundtrip_with_findings - every field survives, upsert replaces by path`() =
+        runBlocking {
+            val dao = db.fileScans()
+            val full =
+                fileRow("/storage/emulated/0/Download/a.zip").copy(
+                    sha256 = null,
+                    verdict = FileVerdict.RISK,
+                    status = FileStatus.PARTIAL,
+                    findings =
+                        listOf(
+                            FileFinding("embedded_apk", "inner/b.apk"),
+                            FileFinding("double_extension", null),
+                            FileFinding("misleading_name", "Ünï \\ \"cödé\"\n"),
+                        ),
+                    issues = listOf("entry_limit", "nested_limit"),
+                    entries = 42,
+                    analyzerVersion = 3,
+                    hashesListAtUnix = null,
+                    moveFailure = MoveFailure.SD_READ_ONLY,
+                    alertedKind = "RISK",
+                )
+            dao.upsert(full)
+            dao.upsert(fileRow("/x").copy(verdict = FileVerdict.KNOWN_MALWARE, status = FileStatus.HASHED))
+
+            assertEquals(full, dao.get(full.path))
+            assertEquals(full, dao.observe(full.path).first())
+            assertNull(dao.observe("/missing").first())
+            assertEquals(FileStatus.HASHED, dao.get("/x")?.status)
+
+            dao.upsert(full.copy(findings = emptyList(), verdict = FileVerdict.NO_MATCH))
+
+            assertEquals(2, dao.all().size)
+            assertEquals(emptyList<FileFinding>(), dao.get(full.path)?.findings)
+            assertEquals(listOf("/storage/emulated/0/Download/a.zip", "/x"), dao.observeAll().first().map { it.path })
+        }
+
+    @Test
+    fun `under_dir_escapes_like_wildcards - a_b finds only what is under a_b, never aXb nor A_B`() =
+        runBlocking {
+            val dao = db.fileScans()
+            val paths =
+                listOf(
+                    "/s/a_b/1",
+                    "/s/a_b/deep/2",
+                    "/s/aXb/3",
+                    "/s/a%b/4",
+                    "/s/a_bc/5",
+                    "/s/A_B/6",
+                    "/s/a_b",
+                    "/t/a_b/7",
+                )
+            paths.forEach { dao.upsert(fileRow(it)) }
+
+            assertEquals(listOf("/s/a_b/1", "/s/a_b/deep/2"), dao.under("/s/a_b").map { it.path }.sorted())
+            assertEquals(listOf("/s/a_b/1", "/s/a_b/deep/2"), dao.under("/s/a_b/").map { it.path }.sorted())
+            assertEquals(listOf("/s/a%b/4"), dao.under("/s/a%b").map { it.path })
+            assertEquals(emptyList<String>(), dao.under("/s/a_").map { it.path })
+            assertEquals(paths.sorted(), dao.under("/").map { it.path }.sorted())
+        }
+
+    @Test
+    fun `delete_removes_only_named - the other paths stay`() =
+        runBlocking {
+            val dao = db.fileScans()
+            listOf("/a", "/b", "/c").forEach { dao.upsert(fileRow(it)) }
+
+            dao.delete(listOf("/a", "/c", "/unknown"))
+            dao.delete(emptyList())
+
+            assertEquals(listOf("/b"), dao.all().map { it.path })
+        }
+
+    @Test
+    fun `set_alerted_touches_only_that_row - file, app and quarantine marks move one row each`() =
+        runBlocking {
+            val files = db.fileScans()
+            files.upsert(fileRow("/a"))
+            files.upsert(fileRow("/b").copy(alertedKind = "KNOWN_MALWARE"))
+
+            files.setAlerted("/a", "KNOWN_MALWARE")
+            files.setAlerted("/b", null)
+            files.setAlerted("/unknown", "RISK")
+
+            assertEquals(fileRow("/a").copy(alertedKind = "KNOWN_MALWARE"), files.get("/a"))
+            assertEquals(fileRow("/b"), files.get("/b"))
+            assertEquals(2, files.all().size)
+
+            val apps = db.appScans()
+            apps.upsert(appRow("a.app"))
+            apps.upsert(appRow("b.app"))
+            apps.setAlerted("a.app", "HIGH_RISK")
+            assertEquals(appRow("a.app").copy(alertedKind = "HIGH_RISK"), apps.get("a.app"))
+            assertEquals(appRow("b.app"), apps.get("b.app"))
+            apps.setAlerted("a.app", null)
+            assertEquals(appRow("a.app"), apps.get("a.app"))
+
+            val quarantine = db.quarantine()
+            quarantine.upsert(quarantineRow("q1"))
+            quarantine.upsert(quarantineRow("q2"))
+            quarantine.setAlerted("q2", "KNOWN_MALWARE")
+            assertEquals(quarantineRow("q1"), quarantine.get("q1"))
+            assertEquals(quarantineRow("q2").copy(alertedKind = "KNOWN_MALWARE"), quarantine.get("q2"))
+        }
+
+    private fun appRow(pkg: String) =
+        AppScanResultEntity(
+            packageName = pkg,
+            label = pkg,
+            versionName = "1.0",
+            versionCode = 1,
+            lastUpdateTime = 5,
+            pathsKey = "/data/app/$pkg/base.apk",
+            files = emptyList(),
+            system = false,
+            fullAnalysis = true,
+            status = ScanStatus.COMPLETE,
+            failure = null,
+            verdict = AppVerdict.LOW,
+            reasons = emptyList(),
+            trackers = emptyList(),
+            trackerIssues = emptyList(),
+            signingDigest = null,
+            hashesListAtUnix = 100,
+            scannedAtMs = 9,
+        )
+}

@@ -9,8 +9,9 @@ import androidx.room.TypeConverters
 
 /**
  * Block log and user exceptions, in the app's internal storage (never in backups: see
- * `res/xml/data_extraction_rules.xml`). No exported schema: version 1 to 2 is the hand-written [MIGRATION_1_2].
- * Version 2 adds the app scan results and the trusted apps.
+ * `res/xml/data_extraction_rules.xml`). No exported schema: each version step is a hand-written, tested migration
+ * ([MIGRATION_1_2], [MIGRATION_2_3]), never a destructive fallback. Version 2 adds the app scan results and the trusted
+ * apps; version 3 the alert marks, the file results, the quarantine and the restored files.
  */
 @Database(
     entities =
@@ -19,11 +20,14 @@ import androidx.room.TypeConverters
             AllowedDomainEntity::class,
             AppScanResultEntity::class,
             TrustedAppEntity::class,
+            FileScanResultEntity::class,
+            QuarantineEntity::class,
+            RestoredFileEntity::class,
         ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
-@TypeConverters(ScanConverters::class)
+@TypeConverters(ScanConverters::class, EnumConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun blockEvents(): BlockEventDao
 
@@ -33,12 +37,18 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun trustedApps(): TrustedAppDao
 
+    abstract fun fileScans(): FileScanDao
+
+    abstract fun quarantine(): QuarantineDao
+
+    abstract fun restoredFiles(): RestoredFileDao
+
     companion object {
         const val NAME = "egtkorin.db"
 
         fun build(context: Context): AppDatabase {
             val builder = Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
-            return builder.addMigrations(MIGRATION_1_2).build()
+            return builder.addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
         }
     }
 }

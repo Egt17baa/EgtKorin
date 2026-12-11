@@ -8,7 +8,8 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * Room converters: the lists of an [AppScanResultEntity] are stored as JSON text (`org.json`, part of Android). Reading
+ * Room converters: the lists of an [AppScanResultEntity], a [FileScanResultEntity] and a [QuarantineEntity] are stored
+ * as JSON text (`org.json`, part of Android). Reading
  * never throws: a cell that does not decode is an empty list, so one corrupt row cannot break every query. The app
  * scanner treats a valid row with no files as never scanned and scans it again.
  */
@@ -40,6 +41,25 @@ class ScanConverters {
                     known = o.getBoolean("known"),
                     issue = o.optNullable("issue"),
                 )
+            }
+        }
+
+    @TypeConverter
+    fun findingsToJson(findings: List<FileFinding>): String =
+        JSONArray()
+            .also { array ->
+                for (f in findings) {
+                    array.put(JSONObject().put("code", f.code).put("path", f.path ?: JSONObject.NULL))
+                }
+            }.toString()
+
+    @TypeConverter
+    fun jsonToFindings(json: String): List<FileFinding> =
+        decoded {
+            val array = JSONArray(json)
+            List(array.length()) { i ->
+                val o = array.getJSONObject(i)
+                FileFinding(code = o.getString("code"), path = o.optNullable("path"))
             }
         }
 
