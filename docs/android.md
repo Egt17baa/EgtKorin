@@ -988,7 +988,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     toca;
   - `delete_from_alert_opens_quarantine_and_deletes_only_after_tap_and_confirm` [N15]: el intent de «Borrar» del aviso
     solo abre la cuarentena en esa fila (ninguna fila cambia); el borrado llega tras un toque real (`input tap`) en
-    «Borrar» y otro en la confirmación;
+    «Borrar» y otro en la confirmación. Los textos de la pantalla se buscan recorriendo el árbol de accesibilidad
+    nodo a nodo (`E2e.windowTexts`), no con `findAccessibilityNodeInfosByText`: el proveedor de nodos de Compose
+    (`ComposeAccessibilityNodeProvider`, Compose UI 1.13.1) no implementa esa búsqueda y no encuentra nada en una
+    pantalla Compose (ciclo 5 de la CI: `MainActivity` reanudada y la espera agotada en 34, 37.0 y 37.2, causa
+    inferida de eso; si vuelve a fallar, el diagnóstico imprime los textos de la ventana);
   - `docx_with_macro_alerts_risk_and_is_not_moved`: un `.docx` hecho con `java.util.zip` con `word/vbaProject.bin` →
     `RISK` con `office_macro`, aviso en el grupo de riesgo con «Mover a cuarentena», nunca movido;
   - `analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive`: con el módulo y la vigilancia reales encendidos,
@@ -1001,8 +1005,15 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     del `fstat` con que se abrió el archivo (el tamaño y la fecha con que se sella la fila) se guardaba como su hash y
     su análisis («Sin coincidencias» parcial), y la pasada siguiente la daba por «sin cambios». Ahora el hash corto no
     es hash (`unreadable`), un análisis que solo dice `unreadable` sin nada encontrado no cuenta como leído (así queda
-    `FAILED`/`UNSCANNED`), y una fila con `unreadable` se reintenta siempre (`FileScanEngineTest`,
-    `FileScanQueueTest`);
+    `FAILED`/`UNSCANNED`), y un hash corto con otros motivos también queda «No se pudo analizar», nunca «Análisis
+    parcial» (ronda 4, m-R3-1; `FileVerdictsTest`). Ronda 4 (I-R3-1): solo se vuelve a leer, con el mismo tamaño y
+    fecha, la fila cuyo **hash** se quedó corto (sin hash y `unreadable`), y con límite: en la pasada siguiente, luego
+    a los 15 min, 1 h, 4 h y 16 h (cuenta `shortReads` de la fila, columna nueva de la versión 4 de la base de datos,
+    `MIGRATION_3_4`, `MigrationTest`), y nunca sola tras 6 lecturas; sigue «No se pudo analizar» hasta que cambian su
+    tamaño o su fecha, que reinician la cuenta. Un archivo con hash entero cuyo análisis dice `unreadable` (entrada
+    cifrada o no soportada, ZIP roto) conserva su «Análisis parcial» y queda «sin cambios». Mientras espera una ruta de
+    la vigilancia, los reintentos guardados ceden: tras el archivo que se lee en ese momento va la nueva, y los demás
+    esperan a la siguiente pasada que recoja lo guardado (`FileScanQueueTest`);
   - `analyzer_hang_unbind_kills_isolated_process` [N11]: `AnalyzerHangProbe` sobre `analyzeFile` con
     `EGTKORIN-TEST-HOOK:hang` y 5 s → `TimedOut`, nunca `Died`; registra `killed_by=` [B1] y, desde esta tarea (menor
     m4 de la tarea 7), las dos horas desde el inicio de la llamada (`goneAfterCallMs`, `watchdogAfterMs`);
@@ -1099,9 +1110,12 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     pruebas no corre, que el estado del uid de la app (`am get-uid-state`) está por debajo de `TOP` y `BOUND_TOP`, y
     que ninguna actividad de la app está reanudada (un volcado sin el campo es rojo, no «en el fondo»).
   - `APP_SCAN_REPLACE`: anota si hay un `FULL` en marcha, suelta la espera y «Analizar ahora» otra vez, que lo
-    reemplaza. Desde el proceso de la app, cuando el trabajo nuevo está `RUNNING` y todos los anteriores han acabado
-    (así una notificación id 3 solo puede ser del nuevo), mira la notificación en primer plano cada 50 ms hasta el
-    final y registra `background_replace done first_running= filter_off= new_id= handover= samples= fg_samples=
+    reemplaza. Desde el proceso de la app, cuando el trabajo nuevo está `RUNNING` y su worker ha registrado que su
+    `setForeground` volvió (`app scan: foreground entered work=<id>`, visto en el proceso con `TestHooks.traced`:
+    `handover`), mira la notificación en primer plano cada 50 ms hasta el final. REPLACE borra el WorkSpec anterior,
+    así que no se puede saber si el trabajo viejo ha acabado (re-revisión 3, m-R3-3): al empezar, la notificación id 3
+    puede ser también la del worker viejo que se está parando; lo que sigue es del nuevo, y perder su primer plano da
+    un hueco o una cola por encima de los límites, rojo. Registra `background_replace done first_running= filter_off= new_id= handover= samples= fg_samples=
     gaps= max_gap_ms= tail_ms= held= end= sdk=`. `held`: en primer plano hasta el final, con como mucho un hueco de
     100 ms como mucho (el relevo de §11) y uno final, al acabar el trabajo, de 2 s como mucho. El worker escribe en
     debug `app scan: foreground entered work=<id>` cuando entra en primer plano: el script exige esa línea con el id
@@ -1112,7 +1126,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     Los imprime con el resultado y en el resumen del job.
   - `APP_SCAN_END` quita la espera y apaga el módulo, como esperan los pasos siguientes.
   - Rojo si: no hay línea `done` en 16 min; no había un `FULL` en marcha (`first_running=false`); no hubo relevo; el
-    filtro no estaba apagado; el trabajo nuevo no acaba `SUCCEEDED`; ni primer plano mantenido (con la línea del
+    filtro no estaba apagado; el `setForeground` del trabajo nuevo no volvió mientras corría (`handover=false`, salvo
+    con «refused», donde no lo registra); el trabajo nuevo no acaba `SUCCEEDED`; ni primer plano mantenido (con la línea del
     worker para ese id) ni «refused» (Importante, al director, sin repetir); primer plano perdido antes del final;
     primer plano y «refused» a la vez; ningún código leído del volcado; un código de exención que no es de la app
     (`INSTR`, `SHELL`, listas de permitidos, `TEMP`) o una lista temporal; o la comprobación de fallos de su ventana
@@ -1142,7 +1157,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `TestHooks.flag(name)` (tarea 28) es un interruptor: activo mientras exista el fichero, nunca se gasta ni mata; en
   release y prueba siempre es falso. Banderas: `watch-only-file-observer` y `watch-only-media-store`
   (`AppGraph.newWatchHost`), y `force-realtime` y `force-no-realtime` (`AppGraph.fileWatch`). Las pruebas JVM de
-  `FileWatchServiceTest` arman `force-realtime` (corren en la variante debug). El job **build** comprueba que la cadena `test-hooks` está en algún `classes*.dex` de la APK debug (si no, la
+  `FileWatchServiceTest` arman `force-realtime` (corren en la variante debug). El job **build** comprueba que las cadenas `test-hooks`, `app-scan-hold` (la espera del escaneo de apps), `foreground
+  entered` (la línea del worker) y `E2eAppScanReceiver` están en algún `classes*.dex` de la APK debug (si no, la
   comprobación estaría ciega) y en ninguno de la de release, y el job de la APK de prueba, en ninguno de la suya.
 
 #### Comprobación de fallos de cada paso y estrés de primer plano
@@ -1919,6 +1935,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     el primer barrido no publica nada; la marca `HIGH_RISK` de una app de confianza se retira en silencio. Coste
     (director, B2): lo encontrado con el esquema 2 sin permiso de notificaciones no se publica al concederlo; ninguna
     versión publicada tiene el esquema 2.
+  - **Esquema 4** (ronda 4 de las tareas 27+28): `MIGRATION_3_4` añade a `file_scan_results` la columna `shortReads`
+    (0 en toda fila existente; el resto de columnas, igual). Una fila de la versión 3 guardada tras una lectura corta
+    cuenta como nunca leída corta: se lee otra vez y se cuenta desde ahí (`MigrationTest`).
 - **Una fila con un veredicto que no se leyó** (spec §5.6, §5.12; revisión T4-M3): un veredicto guardado desconocido
   se lee como `UNSCANNED` y toda escritura válida empareja `UNSCANNED` con `FAILED`; una fila `UNSCANNED` con otro
   estado (`verdictUnread`) se vuelve a analizar desde sus APK en la siguiente pasada: nunca se salta, ni se vuelve a
@@ -2366,8 +2385,9 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `x86_64`, cada una con `libkorin_jni.so`); los permisos y el manifiesto de la APK de release («Permisos»); que
   `assets/trackers.json` de esa APK sea idéntico a `data/trackers.json` («Antivirus de apps (Plan 5a)»); que los
   ganchos de prueba del analizador estén en la `.so` de depuración de cada ABI y en ninguna de release (la marca
-  `egtkorin-test-hook`; el job de la APK de prueba comprueba lo mismo en la suya); que la cadena `test-hooks` (los
-  puntos de fallo de la app, `TestHooks`) esté en un `classes*.dex` de la APK debug y en ninguno de la de release
+  `egtkorin-test-hook`; el job de la APK de prueba comprueba lo mismo en la suya); que las cadenas `test-hooks` (los
+  puntos de fallo de la app, `TestHooks`), `app-scan-hold`, `foreground entered` y `E2eAppScanReceiver` estén en un
+  `classes*.dex` de la APK debug y en ninguna de la de release
   (también en la de prueba, en su job); que el `assets/trackers.json` de la APK debug sea `data/trackers.json` más la
   firma `e2e-test`, ordenado por id; que `NOTICE` atribuya cada fuente con licencia de atribución del
   `assets/lists/manifest.json` de la APK de release (`scripts/check_notice_covers.py`); la

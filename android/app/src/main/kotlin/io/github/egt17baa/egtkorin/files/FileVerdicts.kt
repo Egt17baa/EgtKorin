@@ -30,7 +30,9 @@ data class FileDecision(
  * 4. no hash and no analysis ⇒ [FileStatus.FAILED] / [FileVerdict.UNSCANNED]. Over 256 MiB «no analysis» is the
  *    analyzer's own `structure_too_large` alone (nothing of the structure was read), and so is its `unreadable` alone
  *    with nothing found (the file could not be read); the one exception is a file over 4 GiB (`too_large`) whose name
- *    rule ran (spec §5.11: «Demasiado grande», partial);
+ *    rule ran (spec §5.11: «Demasiado grande», partial). A hash step that could not read the whole file
+ *    (`unreadable`, no hash: a short read) read nothing either, whatever the analysis says besides (round 4 of Tasks
+ *    27+28, m-R3-1): what it saw is not the file that was opened;
  * 5. no hash list, any issue, no hash or no analysis of the structure ⇒ [FileStatus.PARTIAL] / [FileVerdict.NO_MATCH];
  * 6. otherwise [FileStatus.COMPLETE] / [FileVerdict.NO_MATCH].
  *
@@ -80,7 +82,10 @@ object FileVerdicts {
         val structureOnly = analysis.issues == listOf(STRUCTURE_TOO_LARGE) && nothingFound
         // CI cycle 4 (Tasks 27+28): an analysis that could not read the file (`unreadable` alone) read nothing either.
         val unreadableOnly = analysis.issues == listOf(UNREADABLE) && nothingFound
-        return !unreadableOnly && (!structureOnly || (scan.hash.hashIssue == TOO_LARGE && scan.hash.nameRuleRan))
+        // Round 4 (m-R3-1): after a short hash, what the analysis read is not the file that was opened.
+        val shortHash = scan.hash.sha256 == null && scan.hash.hashIssue == UNREADABLE
+        val nameOnly = scan.hash.hashIssue == TOO_LARGE && scan.hash.nameRuleRan
+        return !shortHash && !unreadableOnly && (!structureOnly || nameOnly)
     }
 
     /** Why the scan is incomplete, in order: the hash step's, the list's, the analysis's, then the analyzer's. */

@@ -51,6 +51,13 @@ import java.nio.file.Paths
  *   (`engine_unavailable`, `analyzer_unavailable`, and `no_hash_list` once there is a list) and a pending move [S9]
  *   (a known match with no `moveFailure` that the user did not restore). A FAILED row by `analyzer_died` (or
  *   `analyzer_timeout`) is retried only once the file or the analyzer changes: it would kill the analyzer again.
+ * - **A short read** (Tasks 27+28 round 4): a row whose hash step could not read the whole file (no hash and
+ *   `unreadable`: «No se pudo analizar») is read again at the same size and date, since a cache that served it short
+ *   may serve it whole later, but bounded: on the next pass, then after 15 min, 1 h, 4 h and 16 h
+ *   ([FileScanRules.shortReadWait], each read counted in `shortReads`), and never on its own after
+ *   [FileScanRules.MAX_SHORT_READS] reads; it stays «No se pudo analizar» until its size or date changes, which starts
+ *   the count again. A file hashed whole whose analysis says `unreadable` (an encrypted or unsupported entry, a broken
+ *   archive) is a fixed property of that content: it keeps its result and is «unchanged».
  * - **Per file** [B3]: open ⇒ [FileScanEngine.hash] ⇒ its HASHED row **stored** (known match or unscanned, the name
  *   rule's findings and the hash step's issues, so a name rule that did not run is kept as `engine_unavailable`) ⇒
  *   [FileScanEngine.analyze] ⇒ [FileVerdicts.decide] ⇒ the final row ⇒ for a known match whose path and hash were not
@@ -302,10 +309,13 @@ class FileScanQueue(
      * What the queue left for later, taken up without anyone offering its path again (review I2): a pending move [S9]
      * (a death before the move, a file that changed twice), at once on this queue's first take-up (a process that died
      * before the move) and otherwise once it is [RETRY_AFTER_MS] old (Task 16 m-N1: never hashed again on every pass),
-     * and a row to retry ([FileScanRules.mustRetry]: a cut or put-back HASHED row [D5-M6], a failure that may pass)
-     * once it is [RETRY_AFTER_MS] old, so passes that follow each other never loop on a file the analyzer cannot take
-     * now. A path this pass already scanned is not scanned again. Once the analyzer was away in this pass, only pending
-     * moves are taken up (m-N4: they do not need it); the other rows wait for a pass where it is there.
+     * and a row to retry ([FileScanRules.mustRetry]: a cut or put-back HASHED row [D5-M6], a failure that may pass,
+     * a short read whose wait is over) once it is [RETRY_AFTER_MS] old, so passes that follow each other never loop on
+     * a file the analyzer cannot take now. A path this pass already scanned is not scanned again. Once the analyzer
+     * was away in this pass, only pending moves are taken up (m-N4: they do not need it); the other rows wait for a
+     * pass where it is there. While a watcher's path waits ([offer]), only pending moves are taken up: the other rows
+     * are left to the next pass that takes up what is stored, so the lock goes to the new file after the file being
+     * read now (round 4 of Tasks 27+28; Task 16 m-N4).
      */
     private suspend fun retryStored(pass: Pass) {
         val now = clock()
@@ -314,15 +324,20 @@ class FileScanQueue(
         val due =
             results.all().filter { row ->
                 val old = now - row.scannedAtMs >= RETRY_AFTER_MS || now < row.scannedAtMs
-                (pendingMove(row) && (atOnce || old)) || (old && FileScanRules.mustRetry(row, pass.listAt != null))
+                (pendingMove(row) && (atOnce || old)) ||
+                    (old && FileScanRules.mustRetry(row, pass.listAt != null, now))
             }
         for (row in due) {
             currentCoroutineContext().ensureActive()
             if (stopForDeaths(pass)) return
-            val skip = row.path in pass.scanned || (pass.analyzerAway && !pendingMove(row))
+            val move = pendingMove(row)
+            val skip = row.path in pass.scanned || (!move && (pass.analyzerAway || offersWaiting()))
             if (!skip) rescan(pass, row.path, row)
         }
     }
+
+    /** Whether a watcher's path waits for the drain ([offer]). */
+    private fun offersWaiting(): Boolean = synchronized(pendingLock) { pending.isNotEmpty() }
 
     /**
      * «Mover a cuarentena» of a risk [S21] (the alert's action, the file's sheet): the file is opened and hashed again,
@@ -462,7 +477,8 @@ class FileScanQueue(
         val hash = engine.hash(file)
         // Another content than the stored one merits its own alert, even of the same kind.
         val newContent = previous?.sha256 == null || previous.sha256 != hash.sha256
-        val hashed = hashedRow(pass, path, file, hash, listAt)
+        val stepOne = hashedRow(pass, path, file, hash, listAt)
+        val hashed = stepOne.copy(shortReads = FileScanRules.shortReads(previous, stepOne))
         store(hashed, alert = false)
         val outcome = engine.analyze(file, hash)
         val known = hash.known && hash.sha256 != null
@@ -688,7 +704,7 @@ class FileScanQueue(
         if (row.entries != 0 && row.hashesListAtUnix != pass.listAt) return false
         // Not compared with the list of now (its rematch did not run or could not): read again, never skipped (C1).
         if (pass.listAt != null && row.sha256 != null && row.hashesListAtUnix != pass.listAt) return false
-        if (FileScanRules.mustRetry(row, listNow = pass.listAt != null)) return false
+        if (FileScanRules.mustRetry(row, listNow = pass.listAt != null, nowMs = clock())) return false
         return !pendingMove(row)
     }
 
@@ -777,12 +793,20 @@ internal object FileScanRules {
     private val TEMP_PREFIXES = listOf(".pending-", ".trashed-")
 
     /**
-     * Failures that may pass: retried whatever else holds. `unreadable` (CI cycle 4 of Tasks 27+28): a file not read
-     * whole at its stamped size and date may read whole later at the same ones (a cache that showed it short), so its
-     * row is never «unchanged».
+     * Failures that may pass: retried whatever else holds. Not `unreadable`: only a short hash ([shortRead]) is read
+     * again, and bounded ([mustRetry]); an analysis that says it of a file hashed whole keeps its result.
      */
-    private val ALWAYS_RETRIED = setOf("engine_unavailable", "analyzer_unavailable", "unreadable")
+    private val ALWAYS_RETRIED = setOf("engine_unavailable", "analyzer_unavailable")
     private const val NO_HASH_LIST = "no_hash_list"
+    private const val UNREADABLE = "unreadable"
+
+    /** Reads of a file at one size and date that may come out short before it is no longer read on its own. */
+    const val MAX_SHORT_READS = 6
+
+    /** The wait after the second short read; each later one waits [SHORT_READ_GROWTH] times longer. */
+    private const val FIRST_SHORT_READ_WAIT_MS = 15 * 60_000L
+    private const val SHORT_READ_GROWTH = 4
+    private const val MAX_SHORT_READ_WAIT_MS = 24 * 60 * 60_000L
 
     /** A browser's or the system's temporary name (spec §5.5, «Qué se salta»): the final name comes with a rename. */
     fun temporary(name: String): Boolean {
@@ -827,16 +851,55 @@ internal object FileScanRules {
     /**
      * Whether a stored [row] must be scanned again even if its file did not change: a cut scan (HASHED), a row the
      * reader could not make sense of (an unknown verdict reads UNSCANNED, an unknown status FAILED: Task 4 M3, [N19];
-     * a FAILED row always has a reason and is always unscanned), a failure that may pass, or a missing list once there
-     * is one ([listNow]).
+     * a FAILED row always has a reason and is always unscanned), a failure that may pass, a missing list once there
+     * is one ([listNow]), or a short read ([shortRead]) read fewer than [MAX_SHORT_READS] times whose wait
+     * ([shortReadWait]) is over at [nowMs] (a clock set back counts as over).
      */
     fun mustRetry(
         row: FileScanResultEntity,
         listNow: Boolean,
+        nowMs: Long,
     ): Boolean =
         row.status == FileStatus.HASHED ||
             (row.verdict == FileVerdict.UNSCANNED) != (row.status == FileStatus.FAILED) ||
             (row.status == FileStatus.FAILED && row.issues.isEmpty()) ||
             row.issues.any { it in ALWAYS_RETRIED } ||
-            (listNow && NO_HASH_LIST in row.issues)
+            (listNow && NO_HASH_LIST in row.issues) ||
+            shortReadDue(row, nowMs)
+
+    /** A row whose hash step could not read the whole file: no hash, and `unreadable`. */
+    fun shortRead(row: FileScanResultEntity): Boolean = row.sha256 == null && UNREADABLE in row.issues
+
+    private fun shortReadDue(
+        row: FileScanResultEntity,
+        nowMs: Long,
+    ): Boolean {
+        if (!shortRead(row) || row.shortReads >= MAX_SHORT_READS) return false
+        val waited = nowMs - row.scannedAtMs
+        return waited < 0 || waited >= shortReadWait(row.shortReads)
+    }
+
+    /**
+     * How long a short read waits after [reads] short reads in a row: none after the first (the next pass), then
+     * 15 min, 1 h, 4 h, 16 h, never more than a day.
+     */
+    fun shortReadWait(reads: Int): Long {
+        if (reads <= 1) return 0
+        var wait = FIRST_SHORT_READ_WAIT_MS
+        repeat(reads - 2) { wait = minOf(wait * SHORT_READ_GROWTH, MAX_SHORT_READ_WAIT_MS) }
+        return minOf(wait, MAX_SHORT_READ_WAIT_MS)
+    }
+
+    /**
+     * The short-read count of [hashed], a file's step-1 row: 0 if it is not a short read; one more than [previous]'s
+     * if that was a short read at the same size and date; else 1.
+     */
+    fun shortReads(
+        previous: FileScanResultEntity?,
+        hashed: FileScanResultEntity,
+    ): Int {
+        if (!shortRead(hashed)) return 0
+        val again = previous?.takeIf { shortRead(it) && it.size == hashed.size && it.mtimeMs == hashed.mtimeMs }
+        return again?.let { it.shortReads + 1 } ?: 1
+    }
 }

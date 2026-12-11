@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -49,6 +50,12 @@ data class FileScanResultEntity(
     val scannedAtMs: Long,
     val moveFailure: MoveFailure?,
     val alertedKind: String?,
+    /**
+     * How many reads in a row of this size and date could not hash the whole file (a short read, Tasks 27+28 round 4):
+     * such a row is read again with a growing wait, and no more once the count reaches the queue's cap. 0 for any
+     * other row. Version 4.
+     */
+    @ColumnInfo(defaultValue = "0") val shortReads: Int = 0,
 )
 
 /** Where a quarantined file came from: a path EgtKorin found, or a document the user picked or shared (no folder). */

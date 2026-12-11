@@ -236,7 +236,8 @@ class FileScanEndToEndTest {
         val fromAlert = context.getString(R.string.quarantine_from_alert)
         E2e.waitUntil("the quarantine open on the alert's row", STEP_TIMEOUT_MS, diagnose = {
             val window = instrumentation.uiAutomation.rootInActiveWindow?.packageName
-            "resumed: ${E2e.resumedActivities()}\nwindow: $window"
+            val shown = E2e.windowTexts().take(MAX_TEXTS_SHOWN).joinToString(" | ") { it.first }
+            "resumed: ${E2e.resumedActivities()}\nwindow: $window\ntexts: $shown"
         }) { nodes(fromAlert).isNotEmpty() }
         SystemClock.sleep(SETTLE_MS)
         assertEquals("the alert's intent changed no row", before, runBlocking { graph.db.quarantine().get(held.id) })
@@ -813,13 +814,7 @@ class FileScanEndToEndTest {
     // ---- the screen ----
 
     /** Nodes of the active window whose text is exactly [text], as their bounds on the screen. */
-    private fun nodes(text: String): List<Rect> {
-        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return emptyList()
-        return root
-            .findAccessibilityNodeInfosByText(text)
-            .filter { it.text?.toString() == text }
-            .map { node -> Rect().also(node::getBoundsInScreen) }
-    }
+    private fun nodes(text: String): List<Rect> = E2e.windowTexts().filter { it.first == text }.map { it.second }
 
     /** A real tap (`input tap`) at the middle of [bounds]. */
     private fun tap(bounds: Rect) {
@@ -860,6 +855,7 @@ class FileScanEndToEndTest {
         const val ANALYZE_BUDGET_MS = 60_000L
         const val STEP_TIMEOUT_MS = 60_000L
         const val SETTLE_MS = 1_500L
+        const val MAX_TEXTS_SHOWN = 40
         const val STUCK_BUDGET_MS = 3_000L
         const val STUCK_SLACK_MS = 5_000L
         const val LIST_TIME = 1_800_000_000L

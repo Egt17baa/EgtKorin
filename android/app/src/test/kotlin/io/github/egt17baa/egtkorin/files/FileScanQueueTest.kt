@@ -113,6 +113,9 @@ class FileScanQueueTest {
         /** Per file name, in order: what each analysis of it answers (the last one repeats). */
         val script = mutableMapOf<String, MutableList<Answer>>()
 
+        /** File names whose hash step reads them short: no hash, `unreadable` (a cache that served less). */
+        val shortHash = mutableSetOf<String>()
+
         /** Runs inside [hash] after the hash was compared with the list, by file name (a list that comes meanwhile). */
         val duringHash = mutableMapOf<String, () -> Unit>()
 
@@ -133,6 +136,10 @@ class FileScanQueueTest {
         override suspend fun hash(file: OpenedFile): FileHash {
             val f = pathOf.getValue(file.pfd)
             hashes += f.path
+            if (file.displayName in shortHash) {
+                duringHash[file.displayName]?.invoke()
+                return FileHash(hashesLoaded, null, 0, "unreadable", false, 0, nameRuleRan)
+            }
             val hex = sha(f.readBytes())
             return FileHash(
                 hashesLoaded = hashesLoaded,
@@ -162,6 +169,7 @@ class FileScanQueueTest {
                 Answer.Clean -> FileScanOutcome(hash, analysis(), null, emptyList(), null)
                 Answer.Risky -> FileScanOutcome(hash, analysis(listOf(MACRO)), null, emptyList(), null)
                 Answer.Container -> FileScanOutcome(hash, analysis(entries = 2), null, emptyList(), null)
+                Answer.PartlyUnreadable -> FileScanOutcome(hash, partlyUnreadable(), null, emptyList(), null)
                 is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null)
             }
         }
@@ -186,6 +194,9 @@ class FileScanQueueTest {
 
         data object Container : Answer
 
+        /** A container hashed whole with an entry the analyzer cannot read (encrypted, unsupported). */
+        data object PartlyUnreadable : Answer
+
         data class Fails(
             val issue: String,
         ) : Answer
@@ -194,13 +205,16 @@ class FileScanQueueTest {
     private fun analysis(
         findings: List<FileFinding> = emptyList(),
         entries: Int = 0,
+        unreadable: Boolean = false,
     ) = ParsedAnalysis(
         format = if (entries > 0) "zip" else "other",
         findings = findings,
         entries = (1..entries).map { "e$it" to "%064x".format(it) },
         apk = null,
-        issues = emptyList(),
+        issues = if (unreadable) listOf("unreadable") else emptyList(),
     )
+
+    private fun partlyUnreadable() = analysis(entries = 2, unreadable = true)
 
     private val settingsRepo =
         object : SettingsRepository {
@@ -601,18 +615,126 @@ class FileScanQueueTest {
 
     // --- What is skipped ---
 
-    /** CI cycle 4 of Tasks 27+28: a file not read whole is read again on the next pass, even unchanged. */
+    /**
+     * Round 4 of Tasks 27+28 (I-R3-1): a file hashed whole whose analysis says `unreadable` (an entry it cannot read)
+     * keeps its «Análisis parcial» and is not read again while unchanged, by an offer or by the stored retries.
+     */
     @Test
-    fun unreadable_file_is_read_again_while_unchanged() {
+    fun whole_hash_with_an_unreadable_entry_is_not_read_again() {
+        val f = file("Download/locked.zip")
+        engine.script["locked.zip"] = mutableListOf(Answer.PartlyUnreadable)
+        scan(f)
+        assertEquals(FileStatus.PARTIAL, row(f)?.status)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+
+        now += 2 * DAY_MS
+        scan(f)
+        scan()
+
+        assertEquals(1, engine.hashes.size)
+        assertEquals(1, engine.analyses.size)
+        assertEquals(FileStatus.PARTIAL, row(f)?.status)
+        assertEquals(0, row(f)?.shortReads)
+    }
+
+    /**
+     * Round 4 of Tasks 27+28 (I-R3-1, m-R3-1): a file whose hash step read it short is «No se pudo analizar», and is
+     * read again at the same size and date on the next pass, then after 15 min, 1 h, 4 h and 16 h, and no more after
+     * six reads; a change of the file starts again.
+     */
+    @Test
+    fun short_hash_is_read_again_with_backoff_and_stops_after_the_cap() {
         val f = file("Download/short.bin")
-        engine.script["short.bin"] = mutableListOf(Answer.Fails("unreadable"), Answer.Clean)
+        engine.shortHash += "short.bin"
         scan(f)
         assertEquals(FileVerdict.UNSCANNED, row(f)?.verdict)
+        assertEquals(FileStatus.FAILED, row(f)?.status)
+        assertEquals(1, row(f)?.shortReads)
 
+        // The next pass that takes up what is stored, once the row is a minute old.
+        now += MINUTE_MS
+        scan()
+        assertEquals(2, engine.hashes.size)
+        assertEquals(2, row(f)?.shortReads)
+
+        // Then each wait in turn: nothing before it is over, one read once it is.
+        val waits = listOf(15 * MINUTE_MS, HOUR_MS, 4 * HOUR_MS, 16 * HOUR_MS)
+        for ((i, wait) in waits.withIndex()) {
+            now += wait - MINUTE_MS
+            scan()
+            scan(f)
+            assertEquals("read before its wait ($wait ms) was over", 2 + i, engine.hashes.size)
+            now += MINUTE_MS
+            scan()
+            assertEquals(3 + i, engine.hashes.size)
+            assertEquals(3 + i, row(f)?.shortReads)
+        }
+
+        // Six reads: no more on its own nor when offered, and it stays «No se pudo analizar».
+        assertEquals(FileScanRules.MAX_SHORT_READS, row(f)?.shortReads)
+        now += 30 * DAY_MS
+        scan()
         scan(f)
+        assertEquals(FileScanRules.MAX_SHORT_READS, engine.hashes.size)
+        assertEquals(FileVerdict.UNSCANNED, row(f)?.verdict)
 
-        assertEquals(2, engine.analyses.size)
+        // A new size and date: read again, and the count starts again.
+        engine.shortHash.clear()
+        f.writeText("the whole file now")
+        f.setLastModified(f.lastModified() + 10_000)
+        scan(f)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertEquals(0, row(f)?.shortReads)
+    }
+
+    /** A short read at one size and date that comes out whole on a later read is complete, its count back at 0. */
+    @Test
+    fun short_hash_read_whole_later_is_complete() {
+        val f = file("Download/short.bin")
+        engine.shortHash += "short.bin"
+        scan(f)
+        engine.shortHash.clear()
+        now += MINUTE_MS
+
+        scan()
+
+        assertEquals(2, engine.hashes.size)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
         assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        assertEquals(0, row(f)?.shortReads)
+    }
+
+    /**
+     * Round 4 of Tasks 27+28 (I-R3-1, Task 16 m-N1/m-N4): a watcher's path offered while the stored retries run is
+     * scanned right after the file being read now, before the other retries, which wait for the next pass that takes
+     * up what is stored.
+     */
+    @Test
+    fun new_file_offered_during_the_retries_goes_before_them() {
+        val a = file("Download/a.bin")
+        val b = file("Download/b.bin")
+        engine.shortHash += setOf("a.bin", "b.bin")
+        scan(a, b)
+        assertEquals(listOf(a.path, b.path), engine.hashes)
+        now += MINUTE_MS
+        val x = file("Download/x.pdf")
+        val c = file("Download/c.pdf")
+        val scheduler = TestCoroutineScheduler()
+        val q = queue(StandardTestDispatcher(scheduler))
+        engine.duringHash["a.bin"] = { assertTrue(q.offer(c.path)) }
+
+        assertTrue(q.offer(x.path))
+        scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(a.path, b.path, x.path, a.path, c.path), engine.hashes)
+        assertEquals(FileStatus.COMPLETE, row(c)?.status)
+        assertEquals(1, row(b)?.shortReads)
+
+        // The next pass that takes up what is stored reads it.
+        engine.duringHash.clear()
+        scan()
+        assertEquals(b.path, engine.hashes.last())
+        assertEquals(2, row(b)?.shortReads)
     }
 
     @Test
@@ -1278,6 +1400,9 @@ class FileScanQueueTest {
         const val NOW = 1_700_000_000_000L
         const val LIST_AT = 1_700_000_000L
         const val TIMEOUT_MS = 10_000L
+        const val MINUTE_MS = 60_000L
+        const val HOUR_MS = 60 * MINUTE_MS
+        const val DAY_MS = 24 * HOUR_MS
         val MACRO = FileFinding("office_macro", "word/vbaProject.bin")
         val PARTIAL_NO_LIST = FileStatus.PARTIAL to listOf("no_hash_list")
     }

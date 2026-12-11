@@ -16,9 +16,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * The 1 to 2 and 2 to 3 migrations, on a real SQLite file created with the DDL Room 2.8.5 generated for version 1 and
- * the DDL of the 1 to 2 migration (the schema is not exported, so [OldDatabases] writes it out). Opening it through
- * [AppDatabase.build] makes Room validate the migrated schema against the entities.
+ * The 1 to 2, 2 to 3 and 3 to 4 migrations, on a real SQLite file created with the DDL Room 2.8.5 generated for
+ * version 1 and the DDL of the later migrations (the schema is not exported, so [OldDatabases] writes it out).
+ * Opening it through [AppDatabase.build] makes Room validate the migrated schema against the entities.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -34,7 +34,7 @@ class MigrationTest {
 
     private fun createVersion1() = createVersion(1)
 
-    /** Version [version] (1 or 2) as the released DDL left it, with one block event and one exception. */
+    /** Version [version] (1, 2 or 3) as its DDL left it, with one block event and one exception. */
     private fun createVersion(version: Int) = OldDatabases.create(context, version)
 
     /** One version-2 app row, as the version-2 app wrote it. */
@@ -153,7 +153,7 @@ class MigrationTest {
         }
 
     @Test
-    fun `migration_1_3_runs_both - version 1 rows kept, every later table created empty and usable`() =
+    fun `migration_1_4_runs_all - version 1 rows kept, every later table created empty and usable`() =
         runBlocking {
             createVersion1()
 
@@ -175,6 +175,31 @@ class MigrationTest {
             database.fileScans().upsert(fileRow("/s/b"))
             database.fileScans().setAlerted("/s/b", "KNOWN_MALWARE")
             assertEquals("KNOWN_MALWARE", database.fileScans().get("/s/b")?.alertedKind)
-            assertEquals(3, database.openHelper.readableDatabase.version)
+            assertEquals(0, database.fileScans().get("/s/b")?.shortReads)
+            assertEquals(4, database.openHelper.readableDatabase.version)
+        }
+
+    @Test
+    fun `migration_3_4_adds_short_reads - a version 3 short read keeps every column and counts 0`() =
+        runBlocking {
+            createVersion(3)
+            OldDatabases.insertVersion3ShortRead(context, "/s/short")
+
+            val database = AppDatabase.build(context).also { db = it }
+
+            val expected =
+                fileRow("/s/short").copy(
+                    sha256 = null,
+                    verdict = FileVerdict.UNSCANNED,
+                    status = FileStatus.FAILED,
+                    issues = listOf("unreadable"),
+                    hashesListAtUnix = null,
+                    shortReads = 0,
+                )
+            assertEquals(expected, database.fileScans().get("/s/short"))
+            database.fileScans().upsert(expected.copy(shortReads = 3))
+            assertEquals(3, database.fileScans().get("/s/short")?.shortReads)
+            assertEquals(listOf(AllowedDomainEntity("keep.example", 7)), database.allowedDomains().all().first())
+            assertEquals(4, database.openHelper.readableDatabase.version)
         }
 }

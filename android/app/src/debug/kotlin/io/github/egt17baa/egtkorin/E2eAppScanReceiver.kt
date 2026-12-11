@@ -35,9 +35,14 @@ import java.util.UUID
  *   foreground, before it scans, so there is always a running scan to replace), the module on, the app scan's rows
  *   deleted, «Analizar ahora»;
  * - [REPLACE] (the app in the back): whether a `FULL` work is RUNNING, the hold released, «Analizar ahora» again, which
- *   replaces it. The new work is followed from this process: once it is RUNNING and every earlier work has finished
- *   (so an id-3 notification can only be the new work's), the foreground notification (id 3,
- *   `FLAG_FOREGROUND_SERVICE`) is sampled every [SAMPLE_MS] until the work ends. One line is logged at the end:
+ *   replaces it. The new work is followed from this process: once it is RUNNING and its worker traced that its
+ *   `setForeground` returned (`app scan: foreground entered work=<its id>`, [TestHooks.traced]: `handover`), the
+ *   foreground notification (id 3, `FLAG_FOREGROUND_SERVICE`) is sampled every [SAMPLE_MS] until the work ends.
+ *   REPLACE deletes the old WorkSpec, so whether the old work has finished cannot be read; the old worker may still be
+ *   stopping when sampling starts, and as both use id 3 the first samples may show its notification as well as the
+ *   new one. What follows is the new work's: losing its foreground gives a gap or a tail over the bounds below, red.
+ *   No trace in [RUNNING_TIMEOUT_MS] (a foreground refused, or never asked for): `handover=false` and no samples.
+ *   One line is logged at the end:
  *   `background_replace done first_running=<bool> filter_off=<bool> new_id=<uuid|none> handover=<bool> samples=<n>
  *   fg_samples=<n> gaps=<n> max_gap_ms=<n> tail_ms=<n> held=<bool> end=<states> sdk=<n>`. `held`: in the foreground
  *   in the samples to the end, with at most one gap of at most [GAP_MS] (the §11 handover) and a last gap, as the
@@ -119,11 +124,12 @@ class E2eAppScanReceiver : BroadcastReceiver() {
             }
         Log.i(TAG, "e2e background_replace enqueued=$started first_running=$firstRunning")
         val earlier = before.map { it.id }.toSet()
+        // Real, not «every earlier work finished» (re-review 3 m-R3-3): REPLACE deletes the old WorkSpec.
         val handover =
             waitFor(RUNNING_TIMEOUT_MS) {
-                val all = full(work)
-                all.any { it.id !in earlier && it.state == WorkInfo.State.RUNNING } &&
-                    all.filter { it.id in earlier }.all { it.state.isFinished }
+                mine(work, earlier).any {
+                    it.state == WorkInfo.State.RUNNING && TestHooks.traced("$ENTERED${it.id}")
+                }
             }
         val notifications = checkNotNull(app.getSystemService(NotificationManager::class.java))
         val samples = if (handover) sample(work, earlier, notifications) else Samples()
@@ -230,6 +236,7 @@ class E2eAppScanReceiver : BroadcastReceiver() {
         const val REPLACE = "io.github.egt17baa.egtkorin.e2e.APP_SCAN_REPLACE"
         const val END = "io.github.egt17baa.egtkorin.e2e.APP_SCAN_END"
         private const val TAG = "EgtKorinE2E"
+        private const val ENTERED = "app scan: foreground entered work="
         private const val DELETE_CHUNK = 500
         private const val POLL_MS = 100L
         private const val SAMPLE_MS = 50L

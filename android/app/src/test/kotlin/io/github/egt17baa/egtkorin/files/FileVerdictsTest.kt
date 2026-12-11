@@ -158,6 +158,36 @@ class FileVerdictsTest {
         assertEquals(FileStatus.FAILED, d.status)
     }
 
+    /** Round 4 of Tasks 27+28, m-R3-1: a short hash with other issues read nothing of the opened file. */
+    @Test
+    fun short_hash_with_other_issues_is_unscanned_never_partial() {
+        val short = hash(sha256 = null, issue = "unreadable")
+        val withEntries = analysis(issues = listOf("unreadable", "directory"))
+        val d = decide(outcome(hash = short, analysis = withEntries))
+        assertEquals(FileVerdict.UNSCANNED, d.verdict)
+        assertEquals(FileStatus.FAILED, d.status)
+        assertEquals(listOf("unreadable", "directory"), d.issues)
+
+        // Even an analysis that says nothing is missing: the hash step saw less than the file.
+        val clean = decide(outcome(hash = short, analysis = analysis()))
+        assertEquals(FileVerdict.UNSCANNED, clean.verdict)
+        assertEquals(FileStatus.FAILED, clean.status)
+
+        // A finding still says «Riesgo» (rule 2 before rule 4), partial.
+        val macro = listOf(FileFinding("office_macro", "word/vbaProject.bin"))
+        val risky = decide(outcome(hash = short, analysis = analysis(findings = macro)))
+        assertEquals(FileVerdict.RISK, risky.verdict)
+        assertEquals(FileStatus.PARTIAL, risky.status)
+    }
+
+    /** A file hashed whole whose analysis says `unreadable` with entries is partial, never unscanned. */
+    @Test
+    fun whole_hash_with_unreadable_entries_stays_partial() {
+        val d = decide(outcome(analysis = analysis(issues = listOf("unreadable"))))
+        assertEquals(FileVerdict.NO_MATCH, d.verdict)
+        assertEquals(FileStatus.PARTIAL, d.status)
+    }
+
     @Test
     fun no_analysis_without_a_failure_is_partial_never_complete() {
         val d = decide(outcome(analysis = null))

@@ -312,11 +312,13 @@ jobs:
           rm -rf "$x"
       # Plan 5b Task 7: the app's fault points (TestHooks, filesDir/test-hooks/<name>) exist only in the debug build's
       # source set. Their directory name must be in the debug APK's DEX (so that this check can see it at all) and in
-      # no DEX of the release APK; the prueba job checks its own APK the same way.
+      # no DEX of the release APK; the prueba job checks its own APK the same way. Since round 4 of Tasks 27+28 also
+      # the app scan's hold flag, the worker's foreground trace and the debug-only E2eAppScanReceiver: their code is
+      # inert in release (TestHooks.flag is false, trace does nothing), and this checks that R8 also left out its text.
       - name: app test hooks only in the debug DEX
         run: |
           set -euo pipefail
-          marker='test-hooks'
+          markers=('test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver')
           x="$(mktemp -d)"
           for kind in debug release; do
             case "$kind" in
@@ -326,14 +328,16 @@ jobs:
             mkdir "$x/$kind"
             unzip -q "$apk" 'classes*.dex' -d "$x/$kind"
             ls "$x/$kind"/classes*.dex > /dev/null || { echo "::error::$apk has no classes*.dex"; exit 1; }
-            if grep -aqF "$marker" "$x/$kind"/classes*.dex; then found=yes; else found=no; fi
-            if [ "$kind" = debug ] && [ "$found" = no ]; then
-              echo "::error::$apk: no DEX names $marker (the check would be blind)"; exit 1
-            fi
-            if [ "$kind" = release ] && [ "$found" = yes ]; then
-              echo "::error::$apk: a DEX names $marker (the app's test hooks)"; exit 1
-            fi
-            echo "ok $kind: $marker in DEX: $found"
+            for marker in "${markers[@]}"; do
+              if grep -aqF "$marker" "$x/$kind"/classes*.dex; then found=yes; else found=no; fi
+              if [ "$kind" = debug ] && [ "$found" = no ]; then
+                echo "::error::$apk: no DEX names $marker (the check would be blind)"; exit 1
+              fi
+              if [ "$kind" = release ] && [ "$found" = yes ]; then
+                echo "::error::$apk: a DEX names $marker (the app's test hooks)"; exit 1
+              fi
+            done
+            echo "ok $kind: markers checked (${#markers[@]})"
           done
           rm -rf "$x"
       # Plan 5b Task 7: the debug APK's trackers.json is data/trackers.json plus the e2e target's signature
@@ -1312,9 +1316,11 @@ jobs:
           # not running, the app really in the back. The debug build's E2eAppScanReceiver (DUMP: the shell only):
           # START arms the hold (the first FULL waits in the foreground before it scans, so there is always a running
           # scan to replace), REPLACE releases it and replaces the run, and samples the new work's foreground from the
-          # app every 50 ms once every earlier work has finished; END removes the hold and turns the module off again.
+          # app every 50 ms once the new work traced that its setForeground returned (handover: REPLACE deletes the old
+          # WorkSpec, so its end cannot be read; m-R3-3); END removes the hold and turns the module off again.
           # The reason Android gives for allowing SystemForegroundService's foreground start is read from dumpsys
-          # activity services each second while the new work runs. Red: nothing to replace, no handover, the new work
+          # activity services each second while the new work runs. Red: nothing to replace, no handover (but for
+          # «refused», where the worker never traces it), the new work
           # not SUCCEEDED, neither a held foreground (with the worker's trace for that work id) nor «refused», a
           # foreground lost before the end, an exemption that is not the app's own (instrumentation, shell, an allow
           # list), an unreadable dump, or a fault. Neither outcome ⇒ Important, to the director.
@@ -1420,7 +1426,9 @@ jobs:
           add_fail() { bg_fail="${bg_fail:+$bg_fail; }$1"; }
           [ -z "$bg_done" ] && add_fail "no background_replace done line within 16 min"
           grep -qF 'first_running=true' <<<"$bg_done" || add_fail "no FULL run was running at the replace"
-          grep -qF 'handover=true' <<<"$bg_done" || add_fail "the new work never ran alone (no handover)"
+          if [ "$bg_outcome" != refused ] && ! grep -qF 'handover=true' <<<"$bg_done"; then
+            add_fail "the new work's setForeground never returned while it ran (no handover)"
+          fi
           grep -qF 'filter_off=true' <<<"$bg_done" || add_fail "the filter was not off"
           grep -qE 'end=SUCCEEDED( |$)' <<<"$bg_done" || add_fail "the new work did not end SUCCEEDED"
           case "$bg_outcome" in
@@ -1733,7 +1741,8 @@ jobs:
             echo "ok $abi: no test hooks"
           done
           rm -rf "$x"
-      # Same DEX gate as the release APK in the build job: no DEX of the prueba APK names the app's test hooks.
+      # Same DEX gate as the release APK in the build job: no DEX of the prueba APK names the app's test hooks, the
+      # app scan's hold flag, the worker's foreground trace or the debug-only E2eAppScanReceiver.
       - name: no app test hooks in the DEX (prueba APK)
         run: |
           set -euo pipefail
@@ -1741,10 +1750,12 @@ jobs:
           x="$(mktemp -d)"
           unzip -q "$apk" 'classes*.dex' -d "$x"
           ls "$x"/classes*.dex > /dev/null || { echo "::error::$apk has no classes*.dex"; exit 1; }
-          if grep -aqF 'test-hooks' "$x"/classes*.dex; then
-            echo "::error::$apk: a DEX names test-hooks (the app's test hooks)"; exit 1
-          fi
-          echo "ok prueba: no test-hooks in DEX"
+          for marker in 'test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver'; do
+            if grep -aqF "$marker" "$x"/classes*.dex; then
+              echo "::error::$apk: a DEX names $marker (the app's test hooks)"; exit 1
+            fi
+          done
+          echo "ok prueba: no test hooks in DEX"
           rm -rf "$x"
       # Same permission and manifest gate as the release APK in the build job.
       - name: pinned permissions and manifest (prueba APK)

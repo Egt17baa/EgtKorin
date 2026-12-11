@@ -11,8 +11,9 @@ import androidx.room.TypeConverters
 /**
  * Block log and user exceptions, in the app's internal storage (never in backups: see
  * `res/xml/data_extraction_rules.xml`). No exported schema: each version step is a hand-written, tested migration
- * ([MIGRATION_1_2], [MIGRATION_2_3]), never a destructive fallback. Version 2 adds the app scan results and the trusted
- * apps; version 3 the alert marks, the file results, the quarantine and the restored files.
+ * ([MIGRATION_1_2], [MIGRATION_2_3], [MIGRATION_3_4]), never a destructive fallback. Version 2 adds the app scan
+ * results and the trusted apps; version 3 the alert marks, the file results, the quarantine and the restored files;
+ * version 4 the short-read count of the file results.
  */
 @Database(
     entities =
@@ -25,7 +26,7 @@ import androidx.room.TypeConverters
             QuarantineEntity::class,
             RestoredFileEntity::class,
         ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 @TypeConverters(ScanConverters::class, EnumConverters::class)
@@ -49,7 +50,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun build(context: Context): AppDatabase {
             val builder = Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
-            return builder.addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            return builder.addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
         }
     }
 }

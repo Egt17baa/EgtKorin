@@ -73,3 +73,15 @@ val MIGRATION_2_3: Migration =
             )
         }
     }
+
+/**
+ * Version 3 to 4 (Tasks 27+28 round 4): the file results' short-read count, `shortReads`, 0 for every existing row.
+ * A version-3 row stored after a short read (no hash, `unreadable`) then counts as never read short: it is read again
+ * once, and counted from there. Every other column of every row is kept as it was.
+ */
+val MIGRATION_3_4: Migration =
+    object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `shortReads` INTEGER NOT NULL DEFAULT 0")
+        }
+    }

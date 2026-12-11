@@ -8,12 +8,12 @@ import android.database.sqlite.SQLiteDatabase
 import java.io.File
 
 /**
- * Databases of earlier versions, created with the DDL Room 2.8.5 generated for version 1 and the DDL of the 1 to 2
- * migration (the schema is not exported, so it is written out here): opening one through [AppDatabase.build] runs the
- * migrations. Shared by [MigrationTest] and the alert sweep's first run after an upgrade (Plan 5b Task 5).
+ * Databases of earlier versions, created with the DDL Room 2.8.5 generated for version 1 and the DDL of the 1 to 2 and
+ * 2 to 3 migrations (the schema is not exported, so it is written out here): opening one through [AppDatabase.build]
+ * runs the migrations. Shared by [MigrationTest] and the alert sweep's first run after an upgrade (Plan 5b Task 5).
  */
 internal object OldDatabases {
-    /** Version [version] (1 or 2) as the released DDL left it, with one block event and one exception. */
+    /** Version [version] (1, 2 or 3) as its DDL left it, with one block event and one exception. */
     fun create(
         context: Context,
         version: Int,
@@ -56,6 +56,7 @@ internal object OldDatabases {
                 },
             )
             if (version >= 2) createVersion2Tables(it)
+            if (version >= 3) createVersion3Tables(it)
             it.version = version
         }
     }
@@ -86,6 +87,62 @@ internal object OldDatabases {
                 put("addedMs", 3L)
             },
         )
+    }
+
+    /** What the 2 to 3 migration added, as its DDL wrote it (no file, quarantine or restored row). */
+    private fun createVersion3Tables(sqlite: SQLiteDatabase) {
+        sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `alertedKind` TEXT")
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `file_scan_results` (" +
+                "`path` TEXT NOT NULL, `size` INTEGER NOT NULL, `mtimeMs` INTEGER NOT NULL, `sha256` TEXT, " +
+                "`verdict` TEXT NOT NULL, `status` TEXT NOT NULL, `findings` TEXT NOT NULL, " +
+                "`issues` TEXT NOT NULL, `entries` INTEGER NOT NULL, `analyzerVersion` INTEGER NOT NULL, " +
+                "`hashesListAtUnix` INTEGER, `scannedAtMs` INTEGER NOT NULL, `moveFailure` TEXT, " +
+                "`alertedKind` TEXT, PRIMARY KEY(`path`))",
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `quarantine` (" +
+                "`id` TEXT NOT NULL, `storedName` TEXT NOT NULL, `originalName` TEXT NOT NULL, " +
+                "`originalDir` TEXT, `origin` TEXT NOT NULL, `addedMs` INTEGER NOT NULL, " +
+                "`reason` TEXT NOT NULL, `findings` TEXT NOT NULL, `sha256` TEXT NOT NULL, " +
+                "`size` INTEGER NOT NULL, `state` TEXT NOT NULL, `restoreTarget` TEXT, `restoreDev` INTEGER, " +
+                "`restoreIno` INTEGER, `alertedKind` TEXT, PRIMARY KEY(`id`))",
+        )
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `restored_files` (" +
+                "`path` TEXT NOT NULL, `sha256` TEXT NOT NULL, `restoredMs` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`path`))",
+        )
+    }
+
+    /** One version-3 file row stored after a short read (no hash, `unreadable`), as the version-3 app wrote it. */
+    fun insertVersion3ShortRead(
+        context: Context,
+        path: String,
+    ) {
+        val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
+        sqlite.use {
+            it.insertOrThrow(
+                "file_scan_results",
+                null,
+                ContentValues().apply {
+                    put("path", path)
+                    put("size", 1_024L)
+                    put("mtimeMs", 1_700_000_000_000L)
+                    putNull("sha256")
+                    put("verdict", "UNSCANNED")
+                    put("status", "FAILED")
+                    put("findings", "[]")
+                    put("issues", "[\"unreadable\"]")
+                    put("entries", 0)
+                    put("analyzerVersion", 1)
+                    putNull("hashesListAtUnix")
+                    put("scannedAtMs", 9L)
+                    putNull("moveFailure")
+                    putNull("alertedKind")
+                },
+            )
+        }
     }
 
     /** One version-2 app row, as the version-2 app wrote it. */

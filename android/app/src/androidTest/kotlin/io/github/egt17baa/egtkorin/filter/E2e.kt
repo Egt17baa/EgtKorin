@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.filter
 
 import android.app.ActivityOptions
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -65,6 +66,7 @@ object E2e {
 
     private const val PROBE_TIMEOUT_MS = 2_000
     private const val PROBE_ATTEMPTS = 5
+    private const val MAX_NODES = 2_000
     private const val PROBE_BUFFER = 4096
     private const val DIAGNOSTIC_LINES = 40
     private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
@@ -243,6 +245,26 @@ object E2e {
         shell("input keyevent KEYCODE_WAKEUP")
         shell("wm dismiss-keyguard")
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    }
+
+    /**
+     * Every text of the active window with its bounds on screen, walked node by node from the root (at most [MAX_NODES]
+     * nodes). Not `findAccessibilityNodeInfosByText` (CI cycle 5 of Tasks 27+28): Compose's node provider does not
+     * answer a search by text (its `ComposeAccessibilityNodeProvider` overrides no `findAccessibilityNodeInfosByText`),
+     * so that search finds nothing on a Compose screen, whatever it shows.
+     */
+    fun windowTexts(): List<Pair<String, Rect>> {
+        val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow ?: return emptyList()
+        val found = mutableListOf<Pair<String, Rect>>()
+        val queue = ArrayDeque(listOf(root))
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_NODES) {
+            val node = queue.removeFirst()
+            visited++
+            node.text?.toString()?.let { found += it to Rect().also(node::getBoundsInScreen) }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+        }
+        return found
     }
 
     /** The resumed activities as `dumpsys activity activities` lists them (diagnostics). */

@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Process
 import android.util.Log
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Fault points for the emulator tests (Plan 5b Task 7), in the debug build only; release and prueba have an empty
@@ -46,12 +47,20 @@ object TestHooks {
 
     /**
      * A line for the emulator tests, tag `EgtKorinE2E` (re-review 27+28 N6: the app scan's worker says which work
-     * entered the foreground). Nothing in release and prueba.
+     * entered the foreground), also kept in this process for [traced] (the last [TRACES_KEPT]). Nothing in release and
+     * prueba.
      */
     fun trace(message: String) {
         Log.i(TRACE_TAG, message)
+        traces.add(message)
+        while (traces.size > TRACES_KEPT) traces.poll()
     }
 
+    /** Whether this process traced [message] (one of the last [TRACES_KEPT]); debug only, for E2eAppScanReceiver. */
+    fun traced(message: String): Boolean = message in traces
+
+    private val traces = ConcurrentLinkedQueue<String>()
+    private const val TRACES_KEPT = 64
     private const val TRACE_TAG = "EgtKorinE2E"
     private const val DIR = "test-hooks"
     private val NAME = Regex("[a-z0-9][a-z0-9-]{0,63}")
