@@ -1082,16 +1082,18 @@ fn local_layout_is_contiguous<R: Read + Seek + ?Sized>(
 /// that a ZIP reader may open (`java.util.zip.ZipFile`, libziparchive, the
 /// ZIP reader here), even behind other data (Task 9 re-review o3): its
 /// comment fits in the source, and it describes an empty ZIP, needs Zip64
-/// (tried, never judged here), or has a directory record signature where
-/// it says the directory is or just before itself by the directory's size
-/// (review m4: a record no reader opens hides nothing). `is_directory_at`
-/// says whether a directory record signature is at an offset; a read
-/// error there must answer `true` (try it: never a skipped ZIP).
+/// (tried, never judged here), has a Zip64 locator just before it (review
+/// I3: its directory is then before the Zip64 record, at offsets that may
+/// be relative; the walk decides), or has a directory record signature
+/// where it says the directory is or just before itself by the directory's
+/// size (review m4: a record no reader opens hides nothing). `has_sig_at`
+/// says whether a signature is at an offset; a read error there must
+/// answer `true` (try it: never a skipped ZIP).
 fn end_record_opens(
     tail: &[u8],
     tail_start: u64,
     len: u64,
-    is_directory_at: &mut dyn FnMut(u64) -> bool,
+    has_sig_at: &mut dyn FnMut(u64, &[u8]) -> bool,
 ) -> bool {
     let from = len
         .saturating_sub(EOCD_WINDOW as u64)
@@ -1122,7 +1124,12 @@ fn end_record_opens(
         if entries == 0xFFFF || size == 0xFFFF_FFFF || offset == 0xFFFF_FFFF {
             return true;
         }
-        is_directory_at(offset) || at.checked_sub(size).is_some_and(&mut *is_directory_at)
+        let locator = at.checked_sub(EOCD64_LOCATOR_LEN as u64);
+        locator.is_some_and(|l| has_sig_at(l, EOCD64_LOCATOR_MAGIC))
+            || has_sig_at(offset, CDFH_MAGIC)
+            || at
+                .checked_sub(size)
+                .is_some_and(|d| has_sig_at(d, CDFH_MAGIC))
     })
 }
 
@@ -1130,14 +1137,13 @@ fn end_record_opens(
 /// end record at the end (a ZIP behind prepended data, such as a
 /// self-extracting archive, Task 9 re-review o3; see [`end_record_opens`]).
 pub(crate) fn looks_like_zip(bytes: &[u8]) -> bool {
-    let mut is_directory_at = |at: u64| {
+    let mut has_sig_at = |at: u64, sig: &[u8]| {
         usize::try_from(at)
             .ok()
             .and_then(|at| bytes.get(at..at.checked_add(4)?))
-            == Some(CDFH_MAGIC)
+            == Some(sig)
     };
-    bytes.starts_with(ZIP_MAGIC)
-        || end_record_opens(bytes, 0, bytes.len() as u64, &mut is_directory_at)
+    bytes.starts_with(ZIP_MAGIC) || end_record_opens(bytes, 0, bytes.len() as u64, &mut has_sig_at)
 }
 
 /// Whether the `len` bytes of `r` end with an end record that a ZIP reader
@@ -1152,13 +1158,13 @@ pub(crate) fn reader_has_end_record<R: Read + Seek + ?Sized>(
         vec![0u8; usize::try_from(len - start).map_err(|_| io::ErrorKind::InvalidInput)?];
     r.seek(SeekFrom::Start(start))?;
     r.read_exact(&mut tail)?;
-    let mut is_directory_at = |at: u64| {
+    let mut has_sig_at = |at: u64, want: &[u8]| {
         if let Some(sig) = at
             .checked_sub(start)
             .and_then(|o| usize::try_from(o).ok())
             .and_then(|o| tail.get(o..o.checked_add(4)?))
         {
-            return sig == CDFH_MAGIC;
+            return sig == want;
         }
         if at.checked_add(4).is_none_or(|end| end > len) {
             return false;
@@ -1167,9 +1173,9 @@ pub(crate) fn reader_has_end_record<R: Read + Seek + ?Sized>(
         // A read error: try it as a ZIP (the walk then says it failed).
         r.seek(SeekFrom::Start(at))
             .and_then(|_| r.read_exact(&mut sig))
-            .map_or(true, |()| sig == CDFH_MAGIC)
+            .map_or(true, |()| sig == want)
     };
-    Ok(end_record_opens(&tail, start, len, &mut is_directory_at))
+    Ok(end_record_opens(&tail, start, len, &mut has_sig_at))
 }
 
 /// Walks one archive level read through `r`; nested archives are walked

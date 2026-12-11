@@ -1405,3 +1405,49 @@ fn file_test_hook_probe_answers_three_codes() {
     let a = analyze(b"egtkorin-test-hook:nothing");
     assert!(a.issues.is_empty(), "{:?}", a.issues);
 }
+
+/// Review I3: a ZIP with a Zip64 end record and locator (plain 32-bit
+/// fields in its end record) behind prepended data. Its directory is
+/// before the Zip64 record, and its offsets are relative, so only the
+/// locator 20 bytes before the end record shows it is a ZIP; Java's
+/// `ZipFile` opens it. It is walked, never a complete `Other`.
+#[test]
+fn zip64_end_record_behind_prepended_data_is_walked() {
+    let payload = b"known bad payload (fabricated)".to_vec();
+    let mut z = vec![b'A'; 100];
+    let base = z.len();
+    z.extend(raw_local(b"p.apk", &payload));
+    let dir_at = z.len();
+    let dir = raw_central(b"p.apk", &payload, 0);
+    z.extend_from_slice(&dir);
+    let rec_at = z.len();
+    // Zip64 end record: size of the rest, versions, disks, counts, the
+    // directory's size and (relative) offset.
+    z.extend_from_slice(b"PK\x06\x06");
+    z.extend_from_slice(&44u64.to_le_bytes());
+    z.extend_from_slice(&[45, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    z.extend_from_slice(&1u64.to_le_bytes());
+    z.extend_from_slice(&1u64.to_le_bytes());
+    z.extend_from_slice(&(dir.len() as u64).to_le_bytes());
+    z.extend_from_slice(&((dir_at - base) as u64).to_le_bytes());
+    // Locator: the record's absolute offset.
+    z.extend_from_slice(b"PK\x06\x07\0\0\0\0");
+    z.extend_from_slice(&(rec_at as u64).to_le_bytes());
+    z.extend_from_slice(&1u32.to_le_bytes());
+    // End record with plain 32-bit fields.
+    z.extend_from_slice(b"PK\x05\x06\0\0\0\0\x01\0\x01\0");
+    z.extend_from_slice(&(dir.len() as u32).to_le_bytes());
+    z.extend_from_slice(&((dir_at - base) as u32).to_le_bytes());
+    z.extend_from_slice(&[0, 0]);
+    let walked_or_incomplete = |a: &FileAnalysis| {
+        a.entries.iter().any(|(_, h)| *h == sha(&payload)) || !a.issues.is_empty()
+    };
+    let a = analyze(&z);
+    assert!(walked_or_incomplete(&a), "{:?} {:?}", a.format, a.issues);
+    let a = analyze(&stored(&[("in.bin", &z)]));
+    assert!(walked_or_incomplete(&a), "nested: {:?}", a.issues);
+    let hashes = known(&[&payload]);
+    let t = trackers();
+    let r = scan_bytes("f.bin", &z, &scan_ctx(&hashes, &t));
+    assert!(r.incomplete || r.verdict == Verdict::Malware);
+}
