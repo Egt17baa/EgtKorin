@@ -629,9 +629,65 @@ jobs:
             echo "--- e2e DNS stub log"
             tail -n 50 "$RUNNER_TEMP/e2e-stub.log" || true
           }
-          # The app's lines in the crash buffer (a crash of its own, not a kill by the system, writes one).
-          crash_lines() {
-            adb logcat -d -b crash 2>/dev/null | grep -cE "Process: $pkg|>>> $pkg" || true
+          # Task 6d review 2 I1: how a stress run ended is read from the logs it added. log_snapshot keeps the main,
+          # system, crash and events buffers in a file ($1); new_log_lines prints the lines of the later snapshot ($2)
+          # not in the earlier one ($1) (API 26 cannot clear main, and a buffer may rotate: counts would not do).
+          pkgre="${pkg//./\\.}"
+          log_snapshot() {
+            adb logcat -d -b main -b system -b crash -b events > "$1" 2>/dev/null || true
+          }
+          new_log_lines() {
+            grep -vxFf "$1" "$2" || true
+          }
+          # The pids of the app's processes (the app and :analyzer) that the snapshot ($1) saw start, as `a|b|c`.
+          app_pids() {
+            local pids
+            pids="$({ grep -oE "Start proc [0-9]+:$pkgre(:[A-Za-z0-9_.]+)?/" "$1" || true; } \
+              | sed -E 's/^Start proc ([0-9]+):.*/\1/' | sort -u | paste -sd'|' -)"
+            printf '%s\n' "${pids:-no-pid}"
+          }
+          # A fault of the app's or the engine's own, in the new lines ($1) with the app's pids ($2): a crash-buffer
+          # line, a «Fatal signal», an ANR or a tombstone, of the app or of :analyzer. Never a system kill.
+          fault_lines() {
+            grep -E ">>> $pkgre(:[A-Za-z0-9_.]+)? <<<|Process: $pkgre(:[A-Za-z0-9_.]+)?, PID|ANR in $pkgre|Fatal signal .*(\($pkgre(:[A-Za-z0-9_.]+)?\)|pid ($2) )|(tombstoned|DEBUG|crash_dump(32|64)?) *: .*pid:? ($2)\b" \
+              <<<"$1" || true
+          }
+          # Positive evidence that the system killed one of the app's processes for memory, in the new lines ($1)
+          # with the app's pids ($2): an lmkd or low-memory-killer line naming the app or one of its pids, or an
+          # ActivityManager or am_kill line naming one with a low-memory reason.
+          kill_lines() {
+            grep -E "(lowmemorykiller|lmkd) *: .*('$pkgre(:[A-Za-z0-9_.]+)?'|\(($2)\))|ActivityManager *: Killing ($2):$pkgre.*([Ll]ow ?[Mm]em|lmk)|am_kill *: \[[0-9]+,($2),$pkgre[^,]*,.*([Ll]ow ?[Mm]em|lmk)" \
+              <<<"$1" || true
+          }
+          # How a run ended, in $verdict: «red» on any fault line (passed or not); «killed» when the instrumentation
+          # reports a crash, there is no fault line and there is kill evidence; «red» when it did not pass otherwise;
+          # «green» else. $1 the snapshot before, $2 the run's output. Prints the lines it decided on.
+          verdict=green
+          classify_run() {
+            local after news pids faults kills
+            after="$(mktemp)"
+            log_snapshot "$after"
+            news="$(new_log_lines "$1" "$after")"
+            pids="$(app_pids "$after")"
+            rm -f "$after"
+            faults="$(fault_lines "$news" "$pids")"
+            kills="$(kill_lines "$news" "$pids")"
+            if [ -n "$faults" ]; then
+              verdict=red
+              echo "--- fault lines of the app or :analyzer (pids $pids)"
+              printf '%s\n' "$faults" | tail -n 200
+            elif ! run_passed "$2" && grep -qF 'Process crashed' <<<"$2" && [ -n "$kills" ]; then
+              verdict=killed
+              echo "--- system kill evidence (pids $pids)"
+              printf '%s\n' "$kills" | tail -n 200
+            elif ! run_passed "$2"; then
+              verdict=red
+              echo "--- no fault line and no kill evidence (pids $pids); low-memory and death lines:"
+              grep -E ' (lowmemorykiller|lmkd) *: |ActivityManager *: (Kill|Low|Process .* has died)' <<<"$news" \
+                | tail -n 200 || true
+            else
+              verdict=green
+            fi
           }
           # True when an `am instrument` output ($1) is a pass.
           run_passed() {
@@ -682,25 +738,30 @@ jobs:
               exit 1
             fi
           fi
-          crashes_before="$(crash_lines)"
+          first_before="$RUNNER_TEMP/first-run-before.log"
+          log_snapshot "$first_before"
           out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" \
             -e class "$worker_test" "$runner" 2>&1 || true)"
           # Task 6d: the app's app-ops warning (InstalledApps reads another app's overlay op), counted in every run,
           # green or red, so the count can be compared between them.
           echo "EgtKorin warnings naming UPDATE_APP_OPS_STATS: $(adb logcat -d -s EgtKorin:W | grep -c UPDATE_APP_OPS_STATS || true)"
           # Task 6d round 3 (review m2): in the manual stress, a red run here is recorded and the stress loop still
-          # runs (the job fails at its end); on push and pull_request it fails the job at once, as before.
+          # runs (the job fails at its end); on push and pull_request it fails the job at once, as before. In the
+          # stress, a fault line of the app or :analyzer makes it red even when it passed (review 2 I1).
           first_red=0
           first_killed=0
-          if [ "$stress" = "true" ] && ! run_passed "$out"; then
+          if [ "$stress" = "true" ]; then
+            classify_run "$first_before" "$out"
+          fi
+          if [ "$stress" = "true" ] && [ "$verdict" != "green" ]; then
             printf '%s\n' "$out"
             adb logcat -d -s EgtKorinE2E:I || true
-            if grep -qF 'Process crashed' <<<"$out" && [ "$(crash_lines)" -le "$crashes_before" ]; then
+            if [ "$verdict" = "killed" ]; then
               first_killed=1
-              echo "::warning::app scan worker end to end: the app's process was killed (no crash of its own)"
+              echo "::warning::app scan worker end to end: the system killed the app's process (evidence above)"
             else
               first_red=1
-              echo "::warning::app scan worker end to end failed on the emulator; the foreground stress still runs"
+              echo "::warning::app scan worker end to end red on the emulator; the foreground stress still runs"
             fi
             dump_failure
           else
@@ -715,14 +776,16 @@ jobs:
               fi
             done
           fi
-          first_memory="$(adb logcat -d -s EgtKorinE2E:I | grep -F ' memory [' || true)"
+          first_memory="$(adb logcat -d -s EgtKorinE2E:I | grep -F ' memory [-] ' || true)"
           # Task 6d (director decisions 6 §2), manual input only: the worker class FOREGROUND_STRESS_RUNS times in this
           # emulator session, then its directed reproduction (a FULL run replaced while it runs) FOREGROUND_REPLACE_RUNS
           # times. Each run is tagged (-e e2eRunTag); its foreground shapes are counted (2 per class run, one per FULL
           # test; 1 per replace run: review m7) and its memory lines kept. A red run does not stop the loop: its
-          # output, timelines and the system's view are printed, and the job fails at the end. A run whose process
-          # the system killed (the instrumentation reports a crash, the crash buffer has no new line of the app's;
-          # director decisions 6 §3.5) is counted apart, with the low-memory killer's lines, and does not fail the job.
+          # output, timelines and the system's view are printed, and the job fails at the end. A run with a fault line
+          # of the app or :analyzer (crash, «Fatal signal», ANR, tombstone) is red even when it passed. A run whose
+          # process the system killed (a reported crash, no fault line, and lmkd or ActivityManager low-memory kill
+          # evidence naming the app; director decisions 6 §3.5, review 2 I1) is counted apart and does not fail the
+          # job. A crash without either is red.
           if [ "$stress" = "true" ]; then
             shapes="$RUNNER_TEMP/foreground-shapes.txt"
             memory="$RUNNER_TEMP/foreground-memory.txt"
@@ -734,21 +797,21 @@ jobs:
               local kind="$1" tag="$2" want="$3" out lines count before
               shift 3
               adb logcat -c || true
-              before="$(crash_lines)"
+              before="$RUNNER_TEMP/stress-before.log"
+              log_snapshot "$before"
               out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" -e e2eRunTag "$tag" \
                 "$@" "$runner" 2>&1 || true)"
               lines="$(adb logcat -d -s EgtKorinE2E:I | grep -F "[$tag]" || true)"
               { grep -F " shape [$tag] " <<<"$lines" || true; } | sed "s/.* shape \[[^]]*\] /$kind /" >> "$shapes"
               { grep -F " memory [$tag] " <<<"$lines" || true; } >> "$memory"
               count="$({ grep -F " shape [$tag] " <<<"$lines" || true; } | grep -c . || true)"
-              if ! run_passed "$out" && grep -qF 'Process crashed' <<<"$out" && [ "$(crash_lines)" -le "$before" ]; then
+              classify_run "$before" "$out"
+              if [ "$verdict" = "killed" ]; then
                 killed=$((killed + 1))
-                echo "::warning::foreground stress run $tag ($kind): the app's process was killed (no crash of its own)"
+                echo "::warning::foreground stress run $tag ($kind): the system killed the app's process (evidence above)"
                 printf '%s\n' "$out" "$lines"
-                adb logcat -d | grep -E ' (lowmemorykiller|lmkd) *: |ActivityManager *: (Kill|Low|Process .* has died)' \
-                  | tail -n 200 || true
                 dump_failure
-              elif ! run_passed "$out" || [ "$count" -ne "$want" ]; then
+              elif [ "$verdict" = "red" ] || [ "$count" -ne "$want" ]; then
                 red=$((red + 1))
                 echo "::warning::foreground stress run $tag ($kind) red, or $count shape lines (want $want)"
                 printf '%s\n' "$out" "$lines"

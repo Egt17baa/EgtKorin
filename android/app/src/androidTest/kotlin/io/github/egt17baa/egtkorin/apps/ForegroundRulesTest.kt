@@ -6,7 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The self-test of [ForegroundRules] (director decisions 6 §3.2): made-up timelines in the shape the e2e test records
+ * The self-test of [ForegroundRules] (director decisions 6 §3.2; review 2 m-b pins the 2 s limit, the 5 s tail, R1's
+ * «at least one sample» and R3's «only while foreground»): made-up timelines in the shape the e2e test records
  * (a look every 50 ms, back-to-back service samples, a 5 s tail). Red for every fault the rules exist for; green for
  * the four shapes measured red by the old assertion on API 26 (stress run 48708568628: class-11, -20, -22, -42) and for
  * `ok` (class-6 of the filter-active test, with its looks stamped before their query). Pure: it runs in every CI run
@@ -66,12 +67,84 @@ class ForegroundRulesTest {
                 notification = { at ->
                     when {
                         at < 62 -> null
-                        at < 2_600 -> plain(62)
-                        else -> flagged(2_600)
+                        at < 2_150 -> plain(62)
+                        else -> flagged(2_150)
                     }
                 },
             )
+        // Plain from the look at 70 to the look at 2120: 2050 ms, just over the limit.
         assertRules(v, "R3")
+    }
+
+    /**
+     * Review 2 m-b: the limits, pinned from both sides by the 50 ms looks. Plain for exactly 2 s (looks 70..2070) is
+     * green, and 2050 ms is red above: any limit outside 2000..2049 ms turns one of the two red.
+     */
+    @Test
+    fun plain_for_exactly_two_seconds_is_green() {
+        val v =
+            violations(
+                service = { at -> if (at < 50) "ABSENT" else FG },
+                notification = { at ->
+                    when {
+                        at < 62 -> null
+                        at < 2_100 -> plain(62)
+                        else -> flagged(2_100)
+                    }
+                },
+            )
+        assertEquals(emptyList<String>(), v)
+    }
+
+    /**
+     * Review 2 m-b: the tail against the ruled 5 s, written here as a literal. A last look 4950 ms after the end is
+     * red, one at 5000 ms (every other test) is green; an end never seen is red.
+     */
+    @Test
+    fun tail_shorter_than_five_seconds_is_red() {
+        val service = { at: Long -> if (at < 50) "ABSENT" else FG }
+        val notification = { at: Long -> flagged(80).takeIf { at >= 80 } }
+        assertRules(violations(service = service, notification = notification, tailMs = 4_950), "R5")
+        assertRules(violations(service = service, notification = notification, endSeen = false), "R5")
+    }
+
+    /** Review 2 m-b: R1's «at least one sample»: a run with no service sample at all is red on R1 alone. */
+    @Test
+    fun no_service_sample_is_red() {
+        val v =
+            violations(
+                service = { FG },
+                notification = { at -> flagged(80).takeIf { at >= 80 } },
+                sampled = false,
+            )
+        assertRules(v, "R1")
+    }
+
+    /**
+     * Review 2 m-b: R3's «only while the service is already foreground». A plain notification for one look (no
+     * duration fault) while the service is still not foreground, then FG3 and the flagged one: R3 (and R1 for the
+     * NOTFG sample inside the window).
+     */
+    @Test
+    fun plain_while_the_service_is_not_foreground_is_red() {
+        val v =
+            violations(
+                service = { at ->
+                    when {
+                        at < 50 -> "ABSENT"
+                        at < 100 -> "NOTFG"
+                        else -> FG
+                    }
+                },
+                notification = { at ->
+                    when {
+                        at < 62 -> null
+                        at < 100 -> plain(62)
+                        else -> flagged(100)
+                    }
+                },
+            )
+        assertRules(v, "R1", "R3")
     }
 
     @Test
@@ -153,15 +226,20 @@ class ForegroundRulesTest {
 
     /**
      * One work `w1`, enqueued at 0, RUNNING from the look at 20 to the last look before [runMs], the end seen at the
-     * first look after it, a 5 s tail. [service] gives the category read by a sample starting at a time, until
-     * [runMs]; after it the service is ABSENT. [notification] gives what a look at a time sees while RUNNING; after
-     * the end there is none, or [left] at the last look.
+     * first look after it (unless not [endSeen]), a tail of [tailMs]. [service] gives the category read by a sample
+     * starting at a time, until [runMs]; after it the service is ABSENT; no sample at all unless [sampled].
+     * [notification] gives what a look at a time sees while RUNNING; after the end there is none, or [left] at the
+     * last look.
      */
+    @Suppress("LongParameterList")
     private fun violations(
         runMs: Long = RUN_MS,
         service: (Long) -> String,
         notification: (Long) -> NotifSeen?,
         left: NotifSeen? = null,
+        tailMs: Long = RULED_TAIL_MS,
+        endSeen: Boolean = true,
+        sampled: Boolean = true,
     ): List<String> {
         val polls = mutableListOf<TimelinePoll>()
         var at = FIRST_LOOK_MS
@@ -170,19 +248,19 @@ class ForegroundRulesTest {
             at += LOOK_MS
         }
         val end = at
-        while (at < end + ForegroundRules.TAIL_MS) {
+        while (at < end + tailMs) {
             polls += TimelinePoll(at, listOf(WorkSeen("w1", "SUCCEEDED")), null)
             at += LOOK_MS
         }
         polls += TimelinePoll(at, listOf(WorkSeen("w1", "SUCCEEDED")), left)
         val samples = mutableListOf<ServiceSample>()
         var s = 0L
-        while (s < at) {
+        while (sampled && s < at) {
             val category = if (s < runMs) service(s) else "ABSENT"
             samples += ServiceSample(s, s + SAMPLE_MS, state(category), analyzerBound = false)
             s += SAMPLE_MS + REST_MS
         }
-        return ForegroundRules.check(RecordedTimeline(polls, samples, mapOf("w1" to 0L), end))
+        return ForegroundRules.check(RecordedTimeline(polls, samples, mapOf("w1" to 0L), end.takeIf { endSeen }))
     }
 
     private fun state(category: String): ServiceState =
@@ -199,6 +277,9 @@ class ForegroundRulesTest {
     private companion object {
         const val FG = "FG3"
         const val RUN_MS = 9_000L
+
+        /** Director decisions 6 §3.2, rule 5; a literal, so that a change of [ForegroundRules.TAIL_MS] shows. */
+        const val RULED_TAIL_MS = 5_000L
         const val FIRST_LOOK_MS = 20L
         const val LOOK_MS = 50L
         const val SAMPLE_MS = 15L

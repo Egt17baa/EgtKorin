@@ -426,6 +426,9 @@ class AppScanWorkerEndToEndTest {
         memory: MemorySampler,
     ) {
         E2e.log("$TEST memory [${runTag()}] $test: ${memory.line()} (API ${Build.VERSION.SDK_INT})")
+        memory.unreadExcerpt?.let { E2e.log("$TEST memory-unread [${runTag()}] $test: $it") }
+        // Review 2 m-c: a `ps -A` the sampler cannot read fails the run, never reads as «the analyzer did not run».
+        assertEquals("`ps -A` not read by the memory sampler: ${memory.unreadExcerpt}", 0, memory.psUnknown)
     }
 
     /** Logs the timeline and its shape (CI counts the shapes); returns the shape. */
