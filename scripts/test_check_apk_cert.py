@@ -97,6 +97,18 @@ class MinSdk(unittest.TestCase):
         # Only the refusal for --max-sdk-version 27 counts.
         self.assertIsNone(cc.min_sdk_from_probe(1, PROBE_34.replace("maxSdkVersion (27)", "maxSdkVersion (30)")))
 
+    def test_probe_reads_only_the_exception_line(self):
+        # m1 of the signature-gate review: the message elsewhere (a warning quoting it, a path) is not the probe's
+        # answer, nor is a minSdkVersion that does not exceed the maximum.
+        quoted = "WARNING: saw 'minSdkVersion from APK (34) > maxSdkVersion (27)' earlier\n"
+        self.assertIsNone(cc.min_sdk_from_probe(1, quoted))
+        self.assertIsNone(cc.min_sdk_from_probe(1, "x" + PROBE_34))
+        self.assertIsNone(cc.min_sdk_from_probe(1, PROBE_34.replace("(34)", "(27)")))
+        self.assertIsNone(cc.min_sdk_from_probe(1, PROBE_34.replace("(34)", "(12)")))
+        self.assertEqual(cc.min_sdk_from_probe(1, "Picked up JAVA_TOOL_OPTIONS: -Xmx1g\n" + PROBE_34), 34)
+        bare = PROBE_34.replace('Exception in thread "main" ', "")
+        self.assertEqual(cc.min_sdk_from_probe(1, bare), 34)
+
     def test_required_schemes(self):
         always = {"v1": "false", "v3": "true", "v3.1": "false"}
         for min_sdk in (28, 33, 34, 37):

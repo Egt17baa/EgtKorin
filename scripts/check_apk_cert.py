@@ -39,9 +39,16 @@ REQUIRED = {"v1": "false", "v3": "true", "v3.1": "false"}
 # Android 9 (API 28): from here on the platform and apksigner use v3 and never consult v2 when a v3 block exists.
 V3_MIN_SDK = 28
 LAST_V2_SDK = V3_MIN_SDK - 1
-# apksigner verify --max-sdk-version 27 on an APK whose minSdkVersion is higher (ApkVerifier):
-# "minSdkVersion from APK (34) > maxSdkVersion (27)".
-MIN_SDK_RE = re.compile(r"minSdkVersion from APK \((\d+)\) > maxSdkVersion \(%d\)" % LAST_V2_SDK)
+# apksigner verify --max-sdk-version 27 on an APK whose minSdkVersion is higher (ApkVerifier) throws, and the JVM
+# prints the exception's own line: 'Exception in thread "main" java.lang.IllegalArgumentException: minSdkVersion
+# from APK (34) > maxSdkVersion (27)'. Only that whole line counts, and only with a minSdkVersion above 27.
+# Whoever updates build-tools: if apksigner changes this message, the gate reads the minSdkVersion as unknown,
+# requires v2 and fails closed, which blocks releases until this pattern is updated.
+MIN_SDK_RE = re.compile(
+    r'^(?:Exception in thread "main" )?java\.lang\.IllegalArgumentException: '
+    r"minSdkVersion from APK \((\d+)\) > maxSdkVersion \(%d\)[ \t\r]*$" % LAST_V2_SDK,
+    re.MULTILINE,
+)
 
 
 def normalise(fingerprint):
@@ -91,7 +98,9 @@ def min_sdk_from_probe(returncode, text):
     if returncode == 0:
         return LAST_V2_SDK
     m = MIN_SDK_RE.search(text)
-    return int(m.group(1)) if m else None
+    if not m or int(m.group(1)) <= LAST_V2_SDK:
+        return None
+    return int(m.group(1))
 
 
 def check(text, expected, min_sdk=None):
