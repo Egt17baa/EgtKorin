@@ -85,7 +85,7 @@ class SettingsScreenTest {
             AuroraTheme { SettingsScreen(SettingsState(), actions = SettingsActions(onLicenses = { opened++ })) }
         }
         rule
-            .onNodeWithText("Licencias")
+            .onNodeWithText("Licencias", substring = true)
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
