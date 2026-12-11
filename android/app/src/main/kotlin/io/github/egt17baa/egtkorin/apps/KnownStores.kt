@@ -55,6 +55,8 @@ object KnownStores {
     val SIGNERS: Map<String, Set<String>> =
         mapOf(
             "org.fdroid.fdroid" to setOf("43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab"),
+            // Droid-ify, the build its own README lists (GitHub, Codeberg, IzzyOnDroid); not the F-Droid build.
+            "com.looker.droidify" to setOf("ed8859c55af311162658b94af982b9f091dcd27628d4de3486d1217ebf3c9935"),
         )
 
     /**

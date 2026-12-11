@@ -15,6 +15,10 @@ class KnownStoresTest {
     private val fdroidPin = "43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab"
     private val otherSigner = "aa".repeat(32)
 
+    /** Droid-ify's signing certificate, as its own README publishes it (docs/android.md). */
+    private val droidifyPin = "ed8859c55af311162658b94af982b9f091dcd27628d4de3486d1217ebf3c9935"
+    private val droidify = "com.looker.droidify"
+
     /** A store installed as a system app, which installed the app itself (initiator = installer). */
     private fun systemStore(name: String) = InstallSource(name, name, null, installerIsSystem = true)
 
@@ -153,8 +157,43 @@ class KnownStoresTest {
 
     @Test
     fun pins_are_exactly_the_verified_table() {
-        assertEquals(mapOf(fdroid to setOf(fdroidPin)), KnownStores.SIGNERS)
+        assertEquals(mapOf(fdroid to setOf(fdroidPin), droidify to setOf(droidifyPin)), KnownStores.SIGNERS)
         assertTrue(KnownStores.INSTALLERS.containsAll(KnownStores.SIGNERS.keys))
+    }
+
+    @Test
+    fun every_pin_is_64_lowercase_hex() {
+        val hex = Regex("[0-9a-f]{64}")
+        for ((store, pins) in KnownStores.SIGNERS) {
+            assertTrue("$store has no pin", pins.isNotEmpty())
+            for (pin in pins) assertTrue("$store: $pin", hex.matches(pin))
+        }
+    }
+
+    @Test
+    fun newly_pinned_store_known_on_api_29() {
+        // The origin rule is a pure function of the install source, so API 29 reads the same: a pinned installer
+        // that is not a system app, with the initiator equal to it and the matching signer, is a known store.
+        assertEquals(InstallOrigin.KNOWN_STORE, origin(userStore(droidify, droidifyPin)))
+        assertEquals(InstallOrigin.KNOWN_STORE, origin(userStore(droidify, otherSigner, droidifyPin)))
+    }
+
+    @Test
+    fun pinned_store_with_other_signer_is_unknown() {
+        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(droidify, otherSigner)))
+        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(droidify, fdroidPin)))
+        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(droidify, droidifyPin, multiple = true)))
+        assertEquals(InstallOrigin.UNKNOWN, origin(userStore(fdroid, droidifyPin)))
+    }
+
+    @Test
+    fun unpinned_store_unchanged() {
+        val unpinned = KnownStores.INSTALLERS - KnownStores.SIGNERS.keys
+        assertTrue("org.fdroid.basic" in unpinned && "com.machiav3lli.fdroid" in unpinned)
+        for (name in unpinned) {
+            assertEquals(name, InstallOrigin.UNKNOWN, origin(userStore(name, fdroidPin, droidifyPin)))
+            assertEquals(name, InstallOrigin.KNOWN_STORE, origin(systemStore(name)))
+        }
     }
 
     @Test
