@@ -594,16 +594,19 @@ comprueba el plazo: está acotado antes por los dos topes del directorio.
 
 **«Unicode Path» en el recorrido.** Como en el análisis de apps, se leen los registros del directorio
 central de cada nivel y se comparan los nombres. Si difieren, la entrada se recorre igual, el visitante
-recibe los dos nombres y el recorrido da `unicode_path`. En `scan_bytes` (y `korin scan`), las reglas de
+recibe los dos nombres y el recorrido da `unicode_path`. Los nombres se comparan **antes** de decidir
+si la entrada es una carpeta: el lector de ZIP lo decide por el nombre que muestra, que puede ser el del
+campo, así que una entrada solo se salta como carpeta si **todos** sus nombres acaban en `/` (o `\`);
+si no, se lee y se hashea como el archivo que ve Android. En `scan_bytes` (y `korin scan`), las reglas de
 nombre (doble extensión, `.apk`, `classes*.dex` de primer nivel, `vbaProject.bin`) se aplican a
 **todos** los nombres; el hallazgo lleva la ruta del nombre que da el lector.
 
 **`walk_zip` y `korin scan`.** `walk_zip` no tiene plazo, su tope de entrada de primer nivel es
-`Limits::max_entry_size` (128 MiB por defecto, como siempre en `korin scan`) y **no acota los bytes ni
-la búsqueda del directorio del nivel superior**, que es el propio búfer del llamante, como antes; los
-niveles anidados sí tienen esos topes. El localizador ZIP64 desplazado se rechaza en todos los niveles,
-también arriba (antes el lector lo buscaba arriba sin tope y el recorrido lo buscaba, acotado, en los
-anidados).
+`Limits::max_entry_size` (128 MiB por defecto, como siempre en `korin scan`) y los topes del
+directorio son los de `TopLevel::default()` (32 MiB y 256 KiB) **también en el nivel superior**: ningún
+archivo puede llevar al lector de ZIP a su búsqueda lenta, tampoco desde `korin scan`. Un archivo que
+antes se abría tras una búsqueda larga (datos antepuestos, desplazamientos erróneos) sale ahora
+incompleto, con `directory`. El localizador ZIP64 desplazado se rechaza en todos los niveles.
 
 ## Salida de `korin scan`
 
