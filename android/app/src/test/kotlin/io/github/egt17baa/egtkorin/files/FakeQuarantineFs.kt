@@ -299,7 +299,13 @@ class FakeFileScanDao(
 
     override suspend fun get(path: String): FileScanResultEntity? = rows.value[path]
 
-    override suspend fun all(): List<FileScanResultEntity> = rows.value.values.toList()
+    /** How many times [all] was read (Task 16 m-N3: once per drain, not once per pass). */
+    var allReads = 0
+
+    override suspend fun all(): List<FileScanResultEntity> {
+        allReads++
+        return rows.value.values.toList()
+    }
 
     override suspend fun under(dir: String): List<FileScanResultEntity> {
         val prefix = dir.trimEnd('/') + "/"

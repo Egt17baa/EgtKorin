@@ -104,6 +104,9 @@ class FileScanQueue(
     private var draining = false
     private val drainScope = CoroutineScope(SupervisorJob() + dispatcher)
 
+    /** Whether [retryStored] ran once in this queue (a pending move is then retried only once it is a minute old). */
+    private var storedTakenUp = false
+
     /**
      * Scans [paths] in order, as one pass ([cause] names it for the caller). Returns what the pass did; with the module
      * off or without access, [PassResult] of zeros.
@@ -113,33 +116,38 @@ class FileScanQueue(
         paths: Collection<String>,
         cause: ScanCause,
     ): PassResult =
-        serial(NOTHING_DONE) { runPass(paths.distinct().toMutableList()) }
+        serial(NOTHING_DONE) { runPass(paths.distinct().toMutableList(), takeUpStored = true) }
 
     /**
      * One pass over [left], which it empties as it goes: whatever is still in it when the pass stops (three analyzer
-     * deaths) or throws was not scanned. First, what the queue left for later is taken up again: the stored hashes
-     * not compared with the list of now ([rematch]) and the rows to retry ([retryStored]) (review C1, I2). The pass is
-     * one [FileAlertSink.batch]: of its risk alerts only the first sounds.
+     * deaths) or throws was not scanned. With [takeUpStored], what the queue left for later is taken up again: first
+     * the stored hashes not compared with the list of now ([rematch]: a new match is moved before anything else), and
+     * after [left] the rows to retry ([retryStored]) (review C1, I2), so a new download never waits behind old retries
+     * (Task 16 m-N4). Three analyzer deaths in a row stop the whole pass, wherever they happen (m-N2). The pass is one
+     * [FileAlertSink.batch]: of its risk alerts only the first sounds.
      */
-    private suspend fun runPass(left: MutableList<String>): PassResult =
+    private suspend fun runPass(
+        left: MutableList<String>,
+        takeUpStored: Boolean,
+    ): PassResult =
         alerts.batch {
             unstable.value = false
             sweeper?.sweep(SweepReason.PASS_START)
             val pass = Pass(readVersion(), readListAt(), ownDirs())
-            rematch(pass)
-            retryStored(pass)
-            scanList(pass, left)
+            if (takeUpStored) rematch(pass)
+            if (!pass.stopped) scanList(pass, left)
+            if (takeUpStored && !pass.stopped) retryStored(pass)
+            PassResult(pass.examined, pass.written, pass.found, pass.stopped)
         }
 
     private suspend fun scanList(
         pass: Pass,
         left: MutableList<String>,
-    ): PassResult {
+    ) {
         val queue = ArrayDeque(left.toList())
         val putBack = mutableSetOf<String>()
         var total = queue.size
         var done = 0
-        var stopped = false
         while (queue.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
             val path = queue.removeFirst()
@@ -152,14 +160,19 @@ class FileScanQueue(
                 left.remove(path)
             }
             done++
-            if (pass.deaths >= DEATHS_TO_STOP) {
-                stopped = true
-                unstable.value = true
-                safeLog("file scan: three analyzer deaths in a row, pass stopped")
-                break
-            }
+            if (stopForDeaths(pass)) break
         }
-        return PassResult(pass.examined, pass.written, pass.found, stopped)
+    }
+
+    /** True once three analyzer deaths in a row were counted: the pass stops ([analyzerUnstable] until the next). */
+    private fun stopForDeaths(pass: Pass): Boolean {
+        if (pass.deaths < DEATHS_TO_STOP) return false
+        if (!pass.stopped) {
+            pass.stopped = true
+            unstable.value = true
+            safeLog("file scan: three analyzer deaths in a row, pass stopped")
+        }
+        return true
     }
 
     /**
@@ -189,6 +202,7 @@ class FileScanQueue(
     @Suppress("TooGenericExceptionCaught") // Contained: a failed pass ends the drain; the paths left wait for the next.
     private suspend fun drain() {
         var ended = false
+        var firstPass = true
         var left = mutableListOf<String>()
         try {
             while (true) {
@@ -204,7 +218,10 @@ class FileScanQueue(
                     return
                 }
                 left = batch.toMutableList()
-                val stopped = serial(NOTHING_DONE) { runPass(left) }.stoppedForCrashes
+                // What the queue left for later is taken up by the drain's first pass only (Task 16 m-N3).
+                val stored = firstPass
+                firstPass = false
+                val stopped = serial(NOTHING_DONE) { runPass(left, takeUpStored = stored) }.stoppedForCrashes
                 if (stopped) return
                 left = mutableListOf()
             }
@@ -254,8 +271,9 @@ class FileScanQueue(
             safeLog("file scan: stored hashes not matched with the new list, left for the next pass")
             return
         }
-        rows.forEachIndexed { i, row ->
+        for ((i, row) in rows.withIndex()) {
             currentCoroutineContext().ensureActive()
+            if (stopForDeaths(pass)) return
             progressState.value = FileScanProgress(true, i, rows.size, row.path)
             val sha = row.sha256!!
             val newMatch = known[i] && row.verdict != FileVerdict.KNOWN_MALWARE && !restoredAs(row.path, sha)
@@ -272,20 +290,27 @@ class FileScanQueue(
 
     /**
      * What the queue left for later, taken up without anyone offering its path again (review I2): a pending move [S9]
-     * (a death before the move, a file that changed twice) at once, and a row to retry ([FileScanRules.mustRetry]: a
-     * cut or put-back HASHED row [D5-M6], a failure that may pass) once it is [RETRY_AFTER_MS] old, so passes that
-     * follow each other never loop on a file the analyzer cannot take now.
+     * (a death before the move, a file that changed twice), at once on this queue's first take-up (a process that died
+     * before the move) and otherwise once it is [RETRY_AFTER_MS] old (Task 16 m-N1: never hashed again on every pass),
+     * and a row to retry ([FileScanRules.mustRetry]: a cut or put-back HASHED row [D5-M6], a failure that may pass)
+     * once it is [RETRY_AFTER_MS] old, so passes that follow each other never loop on a file the analyzer cannot take
+     * now. A path this pass already scanned is not scanned again. Once the analyzer was away in this pass, only pending
+     * moves are taken up (m-N4: they do not need it); the other rows wait for a pass where it is there.
      */
     private suspend fun retryStored(pass: Pass) {
         val now = clock()
+        val atOnce = !storedTakenUp
+        storedTakenUp = true
         val due =
             results.all().filter { row ->
                 val old = now - row.scannedAtMs >= RETRY_AFTER_MS || now < row.scannedAtMs
-                pendingMove(row) || (old && FileScanRules.mustRetry(row, listNow = pass.listAt != null))
+                (pendingMove(row) && (atOnce || old)) || (old && FileScanRules.mustRetry(row, pass.listAt != null))
             }
-        due.forEach { row ->
+        for (row in due) {
             currentCoroutineContext().ensureActive()
-            rescan(pass, row.path, row)
+            if (stopForDeaths(pass)) return
+            val skip = row.path in pass.scanned || (pass.analyzerAway && !pendingMove(row))
+            if (!skip) rescan(pass, row.path, row)
         }
     }
 
@@ -329,6 +354,15 @@ class FileScanQueue(
         var found = 0
         var deaths = 0
         var lastDeath: String? = null
+
+        /** Three deaths in a row stopped the pass. */
+        var stopped = false
+
+        /** The analyzer was not there for a file of this pass (a call put back, [D5-M6]). */
+        var analyzerAway = false
+
+        /** The paths this pass opened, so that one is never scanned twice in it. */
+        val scanned = HashSet<String>()
     }
 
     private enum class Outcome { SKIPPED, UNOPENED, UNCHANGED, WRITTEN, PUT_BACK }
@@ -379,6 +413,7 @@ class FileScanQueue(
     ): Outcome {
         if (skipped(path, pass.ownDirs) || restoring(path)) return Outcome.SKIPPED
         pass.examined++
+        pass.scanned += path
         val previous = results.get(path)
         val file = openOrNull(path) ?: return Outcome.UNOPENED
         return file.use {
@@ -397,6 +432,7 @@ class FileScanQueue(
         previous: FileScanResultEntity?,
     ) {
         if (skipped(path, pass.ownDirs) || restoring(path)) return
+        pass.scanned += path
         val file = openOrNull(path) ?: return
         file.use { scanOpened(pass, path, it, previous, retryChanged = true) }
     }
@@ -420,7 +456,10 @@ class FileScanQueue(
         store(hashed, alert = false)
         val outcome = engine.analyze(file, hash)
         val known = hash.known && hash.sha256 != null
-        if (outcome.analyzerFailure == ANALYZER_UNAVAILABLE && !known) return Outcome.PUT_BACK
+        if (outcome.analyzerFailure == ANALYZER_UNAVAILABLE && !known) {
+            pass.analyzerAway = true
+            return Outcome.PUT_BACK
+        }
         countDeaths(pass, path, outcome)
         val decision = FileVerdicts.decide(outcome)
         val row =

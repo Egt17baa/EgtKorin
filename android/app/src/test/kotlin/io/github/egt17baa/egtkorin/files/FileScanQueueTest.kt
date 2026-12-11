@@ -1160,6 +1160,84 @@ class FileScanQueueTest {
         assertEquals(1, quarantined().size)
     }
 
+    // --- Pacing (Task 16 minors m-N1 to m-N4, carried in Task 19) ---
+
+    /** A known match whose content changes during every analysis to another known one: every move finds it changed. */
+    private fun everChangingMatch(rel: String): File {
+        val f = file(rel, "MALWARE A")
+        engine.known += sha("MALWARE A".toByteArray())
+        engine.known += sha("MALWARE B".toByteArray())
+        engine.during[f.name] = { f.writeText(if (f.readText() == "MALWARE A") "MALWARE B" else "MALWARE A") }
+        return f
+    }
+
+    @Test
+    fun pending_move_tried_in_this_queue_waits_a_minute() {
+        val f = everChangingMatch("Download/evil.apk")
+        val q = queue()
+        scan(f, q = q)
+        assertEquals("still a pending move", FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertNull(row(f)?.moveFailure)
+        val hashed = engine.hashes.size
+
+        runBlocking { q.scanPaths(emptyList(), ScanCause.WATCH) }
+        assertEquals("a move tried in this queue was hashed again at once", hashed, engine.hashes.size)
+
+        now += 60_000
+        runBlocking { q.scanPaths(emptyList(), ScanCause.WATCH) }
+        assertTrue("a minute later it is tried again", engine.hashes.size > hashed)
+    }
+
+    @Test
+    fun stored_retries_stop_after_three_deaths() {
+        val files = (1..5).map { file("Download/u$it.zip") }
+        files.forEach { engine.script[it.name] = mutableListOf(Answer.Fails("analyzer_unavailable")) }
+        val q = queue()
+        runBlocking { q.scanPaths(files.map { it.path }, ScanCause.FULL) }
+        assertTrue(files.all { row(it)?.status == FileStatus.HASHED })
+        files.forEach { engine.script[it.name] = mutableListOf(Answer.Fails("analyzer_died")) }
+        engine.analyses.clear()
+        now += 60_000
+
+        val result = runBlocking { q.scanPaths(emptyList(), ScanCause.WATCH) }
+
+        assertTrue(result.stoppedForCrashes)
+        assertEquals("the retries went on after the third death", 3, engine.analyses.size)
+        assertTrue(q.analyzerUnstable.value)
+    }
+
+    @Test
+    fun drain_reads_all_rows_once_per_drain() {
+        val files = (1..130).map { file("Download/f$it.pdf") }
+        val scheduler = TestCoroutineScheduler()
+        val q = queue(StandardTestDispatcher(scheduler))
+        files.forEach { assertTrue(q.offer(it.path)) }
+
+        scheduler.advanceUntilIdle()
+
+        assertTrue(files.all { row(it)?.status == FileStatus.COMPLETE })
+        assertEquals("three passes of 64, one read of every row", 1, results.allReads)
+    }
+
+    @Test
+    fun analyzer_away_new_path_first_and_no_rehash_storm() {
+        val old = (1..5).map { file("Download/old$it.zip") }
+        old.forEach { engine.script[it.name] = mutableListOf(Answer.Fails("analyzer_unavailable")) }
+        val q = queue()
+        runBlocking { q.scanPaths(old.map { it.path }, ScanCause.FULL) }
+        assertTrue(old.all { row(it)?.status == FileStatus.HASHED })
+        val fresh = file("Download/new.zip")
+        engine.script[fresh.name] = mutableListOf(Answer.Fails("analyzer_unavailable"))
+        engine.hashes.clear()
+        now += 60_000
+
+        runBlocking { q.scanPaths(listOf(fresh.path), ScanCause.WATCH) }
+
+        assertEquals("the new download waited for old retries", fresh.path, engine.hashes.first())
+        val oldHashes = engine.hashes.count { it != fresh.path }
+        assertTrue("every HASHED row was hashed again with the analyzer away: $oldHashes", oldHashes <= 1)
+    }
+
     private fun row(
         path: String,
         verdict: FileVerdict,
