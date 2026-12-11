@@ -234,7 +234,10 @@ class AppScanWorkerEndToEndTest {
 
     /**
      * Starts `FULL` [REPLACES] times, each start replacing the run before it, and waits each time until the new work is
-     * RUNNING with its own notification.
+     * RUNNING with its own notification **and** its own foreground has been seen: its own FG3 service sample, and a
+     * later look that saw it RUNNING ([ForegroundTimeline.ownForegroundSeen], director decisions 6 §12). A work
+     * replaced earlier (the look that shows its notification is stamped 5-40 ms before the post, and the service's FG3
+     * sample may start after it) has only its pre-foreground samples, which no rule may count.
      */
     private fun replaceWhileRunning(
         timeline: ForegroundTimeline,
@@ -246,7 +249,7 @@ class AppScanWorkerEndToEndTest {
             val enqueuedAt = System.currentTimeMillis()
             if (round > 0) timeline.enqueued()
             assertTrue("«Analizar ahora» did not start FULL run $round", runBlocking { graph.resumeAppScan() })
-            val what = "FULL run $round running with its notification"
+            val what = "FULL run $round running with its notification and its own foreground"
             E2e.waitUntil(what, STEP_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
                 "${timelineText(timeline, startAt)}\n${diagnostics()}"
             }) {
@@ -261,7 +264,8 @@ class AppScanWorkerEndToEndTest {
                     if (work.id !in newSeenAt) newSeenAt[work.id] = lookAt
                 }
                 val since = fresh.mapNotNull { newSeenAt[it.id] }.minOrNull() ?: enqueuedAt
-                fresh.any { it.state == WorkInfo.State.RUNNING } && shown != null && shown.postTime >= since
+                val own = fresh.any { it.state == WorkInfo.State.RUNNING && timeline.ownForegroundSeen(it.id) }
+                own && shown != null && shown.postTime >= since
             }
         }
     }

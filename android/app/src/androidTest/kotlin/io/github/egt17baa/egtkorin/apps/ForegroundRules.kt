@@ -4,6 +4,8 @@ package io.github.egt17baa.egtkorin.apps
 
 import androidx.work.WorkInfo
 
+private val RUNNING = WorkInfo.State.RUNNING.name
+
 /**
  * What one `FULL` run recorded ([ForegroundTimeline]): the looks, the service samples, when each work was enqueued
  * (the latest «Analizar ahora» before it was first seen) and when the test saw the run end.
@@ -20,10 +22,10 @@ internal data class RecordedTimeline(
      * The window of each work (director decisions 6 §5, §8). It opens at the later of two times: the stamp of the
      * first look that saw the work RUNNING, and the start of the work's own first FG3 sample (the first service sample
      * that starts at or after that look and says foreground with id 3; after a replacement, the first one after the gap
-     * between works, see [replacementGapMs]). With no such sample it opens at that look, so the samples of a service
-     * that never entered the foreground count against R1. It closes at the last look (stamped before its query) at
-     * which the work is RUNNING. A work has a window only if a look saw its own id-3 notification (posted since the
-     * work was first seen).
+     * between works, see [replacementGapMs]). With no such sample ([WorkWindow.firstForegroundMs] null) the work has no
+     * R1 window (it is listed, for R6, but [WorkWindow.fits] no sample: director decisions 6 §12). It closes at the
+     * last look (stamped before its query) at which the work is RUNNING. A work has a window only if a look saw its
+     * own id-3 notification (posted since the work was first seen).
      *
      * The service's own state anchors the window, not the notification's post time: Android 12+ may defer a
      * foreground service's notification by about 10 s, and R6 bounds both delays. Sorted by start. All times are the
@@ -45,13 +47,7 @@ internal data class RecordedTimeline(
                 // The work's own FG3: the earliest sample that starts inside the work (from its first RUNNING look),
                 // whatever the order of [samples]. A sample still FG3 from a previous work, started before this one
                 // ran, never anchors it, so R6's service bound is never vacuous (review of d46dd36, M2).
-                val sorted = samples.sortedBy { it.startMs }
-                val gapMs = replacementGapMs(sorted, firstRunning, firstPost)
-                val foreground =
-                    sorted
-                        .filter { it.category == SCAN_FOREGROUND && it.startMs in firstRunning..lastRunning }
-                        .firstOrNull { gapMs == null || it.startMs > gapMs }
-                        ?.startMs
+                val foreground = ownForegroundMs(firstRunning, lastRunning, firstPost)
                 WorkWindow(
                     workId = id,
                     fromMs = maxOf(firstRunning, foreground ?: firstRunning),
@@ -62,6 +58,46 @@ internal data class RecordedTimeline(
                     firstForegroundMs = foreground,
                 )
             }.sortedBy { it.fromMs }
+
+    /**
+     * Whether the work [workId] has its own foreground behind it (director decisions 6 §12): an own FG3 sample, found
+     * by the rule of [windows], has started, and a later look, stamped at or after the start of that sample, saw the
+     * work RUNNING. The replace test replaces a work only once this holds, so that the work's window always reaches
+     * its own FG3 and opens there: a work replaced before it (stress 48802279252: the look that showed its
+     * notification came 5-40 ms before the service's FG3 sample) has only its pre-foreground samples, which are not
+     * a fault. False for a work not seen RUNNING, or not first seen (not in [firstSeen]).
+     */
+    fun ownForegroundSeen(workId: String): Boolean {
+        val since = firstSeen[workId]
+        val running = polls.filter { poll -> poll.works.any { it.id == workId && it.state == RUNNING } }
+        val firstRunning = running.firstOrNull()?.atMs
+        if (since == null || firstRunning == null) return false
+        val firstPost =
+            running
+                .mapNotNull { poll -> poll.notification?.postTimeMs?.takeIf { it >= since } }
+                .minOrNull() ?: Long.MAX_VALUE
+        val foreground = ownForegroundMs(firstRunning, Long.MAX_VALUE, firstPost)
+        return foreground != null && running.any { it.atMs >= foreground }
+    }
+
+    /**
+     * The work's own FG3: the earliest sample that starts inside the work (from its first RUNNING look to
+     * [lastRunning]), whatever the order of [samples]. A sample still FG3 from a previous work, started before this
+     * one ran, never anchors it, so R6's service bound is never vacuous (review of d46dd36, M2); after a replacement
+     * the first FG3 after the gap between works ([replacementGapMs]). Null: none.
+     */
+    private fun ownForegroundMs(
+        firstRunning: Long,
+        lastRunning: Long,
+        firstPost: Long,
+    ): Long? {
+        val sorted = samples.sortedBy { it.startMs }
+        val gapMs = replacementGapMs(sorted, firstRunning, firstPost)
+        return sorted
+            .filter { it.category == SCAN_FOREGROUND && it.startMs in firstRunning..lastRunning }
+            .firstOrNull { gapMs == null || it.startMs > gapMs }
+            ?.startMs
+    }
 
     /**
      * The gap between a replaced work and the next (director decisions 6 §10, approved (a)): the service was still in
@@ -86,8 +122,9 @@ internal data class RecordedTimeline(
 /**
  * A work's window. [fromMs]..[toMs] bounds the service samples (R1). The looks that count for R2-R4 are those from
  * the first look that saw the work's own notification ([looksFromMs]) to [toMs], as before decisions 6 §5.
- * [firstForegroundMs]: the start of the work's first FG3 sample (null: none, as [RecordedTimeline.windows] gives it
- * for a service never foreground), which R6 bounds.
+ * [firstForegroundMs]: the start of the work's first FG3 sample (null: none, a work that ended with no foreground
+ * sample of its own: it gets no R1 window, [fits] no sample, and R6 bounds how long it may have been RUNNING), which
+ * R6 bounds.
  */
 internal data class WorkWindow(
     val workId: String,
@@ -100,15 +137,20 @@ internal data class WorkWindow(
 ) {
     fun holds(atMs: Long): Boolean = atMs in looksFromMs..toMs
 
-    fun fits(sample: ServiceSample): Boolean = sample.startMs >= fromMs && sample.endMs <= toMs
+    /** Whether [sample] counts for R1: wholly inside the window, which exists for R1 only with an own FG3. */
+    fun fits(sample: ServiceSample): Boolean = firstForegroundMs != null && within(sample)
+
+    /** Whether [sample] lies wholly inside [fromMs]..[toMs], with or without an own FG3 (the shape's view). */
+    fun within(sample: ServiceSample): Boolean = sample.startMs >= fromMs && sample.endMs <= toMs
 }
 
 /**
  * The five rules of director decisions 6 §3.2 for a `FULL` run's foreground, over a recorded timeline. Pure: the
  * self-test (`ForegroundRulesTest`) feeds it made-up timelines. Each violation starts with its rule (`R1`…`R5`).
  *
- * 1. Every service sample wholly inside a work's window says foreground with id 3, and there is at least one. One
- *    handover gap is allowed per window (decisions 6 §11, see [notForeground]).
+ * 1. Every service sample wholly inside a work's window says foreground with id 3, and there is at least one. Strict
+ *    from the work's own FG3 on (decisions 6 §12, which removed the §11 handover allowance); a work that ended with no
+ *    foreground sample of its own has no window for R1, and R6 bounds its RUNNING time.
  * 2. A notification with id 3 **and** `FLAG_FOREGROUND_SERVICE` is seen at least once inside a window.
  * 3. A plain id-3 notification only before the first flagged one, only while the service is already foreground (every
  *    sample that starts from its post time until the first flagged look says foreground with id 3, and there is at
@@ -126,13 +168,6 @@ internal object ForegroundRules {
     const val TAIL_MS = 5_000L
     const val PROMPT_MS = 2_000L
 
-    /** Director decisions 6 §11: the one handover gap allowed inside a window lasts at most this long. */
-    const val HANDOVER_MAX_MS = 100L
-
-    /** Director decisions 6 §11: ... and comes at most this long after another FULL work ended CANCELLED. */
-    const val HANDOVER_AFTER_CANCEL_MS = 2_000L
-    private val CANCELLED = WorkInfo.State.CANCELLED.name
-    private val RUNNING = WorkInfo.State.RUNNING.name
     private const val LISTED = 5
 
     fun check(timeline: RecordedTimeline): List<String> {
@@ -154,7 +189,7 @@ internal object ForegroundRules {
         windows: List<WorkWindow>,
     ): List<String> {
         val fitted = timeline.samples.filter { s -> windows.any { it.fits(s) } }
-        // Per window, minus the one handover gap decisions 6 §11 allows; a sample in two windows counts once.
+        // A sample in two windows counts once.
         val bad = windows.flatMap { notForeground(timeline, it) }.distinct().sortedBy { it.startMs }
         return when {
             fitted.isEmpty() -> {
@@ -175,58 +210,14 @@ internal object ForegroundRules {
     }
 
     /**
-     * The samples inside [window] that are not FG3, unless they are the one handover gap of director decisions 6 §11
-     * (option (B)): a FULL work replacing another, the shared service leaves the foreground for a few ms (measured
-     * 7-30). The gap is allowed only if all hold: it comes after the work's own FG3; its samples follow each other
-     * (no FG3 between them: one gap, not two); it lasts at most [HANDOVER_MAX_MS] from the start of its first sample
-     * to the end of its last (measured on the sampler's own samples, the instrument of the measured 7-30 ms: a true
-     * loss may run up to about two sampler periods longer at its edges, unseen between samples; review §11 s3); the
-     * next sample in the window says FG3 (and, the gap being the only one, so does every
-     * sample to the window's end); and another FULL work ended CANCELLED at most [HANDOVER_AFTER_CANCEL_MS] before it
-     * ([cancelledBefore]). Anything else is returned whole, for R1.
+     * The samples wholly inside [window] that are not FG3. Strict (director decisions 6 §12, which removed the §11
+     * allowance): from a work's own FG3 to its last look, any other sample is a fault of the product (R1). A window
+     * without its own FG3 has no samples ([WorkWindow.fits]).
      */
     private fun notForeground(
         timeline: RecordedTimeline,
         window: WorkWindow,
-    ): List<ServiceSample> {
-        val inside = timeline.samples.filter { window.fits(it) }.sortedBy { it.startMs }
-        val off = inside.filter { it.category != SCAN_FOREGROUND }
-        if (off.isEmpty()) return off
-        val first = inside.indexOf(off.first())
-        val last = inside.indexOf(off.last())
-        val foreground = window.firstForegroundMs
-        val handover =
-            foreground != null &&
-                off.first().startMs > foreground &&
-                last - first + 1 == off.size &&
-                off.last().endMs - off.first().startMs <= HANDOVER_MAX_MS &&
-                inside.getOrNull(last + 1)?.category == SCAN_FOREGROUND &&
-                cancelledBefore(timeline, window.workId, off.first().startMs)
-        return if (handover) emptyList() else off
-    }
-
-    /**
-     * Whether a FULL work other than [workId] ended CANCELLED at most [HANDOVER_AFTER_CANCEL_MS] before [gapMs]: it was
-     * seen RUNNING before it was seen CANCELLED (a replaced running work, not one cancelled while it waited; review
-     * §11 s2), and its first CANCELLED look is stamped before the gap starts (the cancel is known to precede it; s1)
-     * and at most the limit before it. A work seen CANCELLED from its first look never counts.
-     */
-    private fun cancelledBefore(
-        timeline: RecordedTimeline,
-        workId: String,
-        gapMs: Long,
-    ): Boolean {
-        val polls = timeline.polls.sortedBy { it.atMs }
-        val others = polls.flatMap { poll -> poll.works.map { it.id } }.toSet() - workId
-        return others.any { id ->
-            val seen = polls.filter { poll -> poll.works.any { it.id == id } }
-            val cancelled = seen.indexOfFirst { poll -> poll.works.any { it.id == id && it.state == CANCELLED } }
-            cancelled > 0 &&
-                seen.take(cancelled).any { poll -> poll.works.any { it.id == id && it.state == RUNNING } } &&
-                seen[cancelled].atMs < gapMs &&
-                gapMs - seen[cancelled].atMs <= HANDOVER_AFTER_CANCEL_MS
-        }
-    }
+    ): List<ServiceSample> = timeline.samples.filter { window.fits(it) && it.category != SCAN_FOREGROUND }
 
     private fun plainRules(
         timeline: RecordedTimeline,
@@ -265,8 +256,21 @@ internal object ForegroundRules {
         }
     }
 
+    /**
+     * Director decisions 6 §12: a work that ended with no foreground sample of its own gets no R1 window, but if it was
+     * RUNNING for more than [PROMPT_MS] (first look to last look) it breaks R6.
+     */
+    private fun noForeground(window: WorkWindow): List<String> {
+        val runningMs = window.toMs - window.firstRunningMs
+        return if (runningMs > PROMPT_MS) {
+            listOf("R6: work ${window.workId}: no own foreground sample in ${runningMs}ms of RUNNING (> $PROMPT_MS ms)")
+        } else {
+            emptyList()
+        }
+    }
+
     private fun promptRule(window: WorkWindow): List<String> {
-        val foreground = window.firstForegroundMs ?: return emptyList() // Never FG3: R1 reports it.
+        val foreground = window.firstForegroundMs ?: return noForeground(window)
         return buildList {
             val serviceLateMs = foreground - window.firstRunningMs
             if (serviceLateMs > PROMPT_MS) {
