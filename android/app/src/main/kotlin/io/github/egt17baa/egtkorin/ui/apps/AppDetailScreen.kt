@@ -21,6 +21,7 @@ import io.github.egt17baa.egtkorin.apps.reasonText
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.ui.DisplayText
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
@@ -136,6 +137,8 @@ private fun AboutCard(row: AppScanResultEntity) {
         Body(stringResource(R.string.apps_detail_scanned_at, Formats.dateTime(row.scannedAtMs)))
         // As the system gives it, never through the label's cleaner (legal opinion I2).
         Body(stringResource(R.string.apps_detail_package, row.packageName))
+        // CRY-018: a label that mixes alphabets within a word; a neutral line beside the package it points to.
+        if (DisplayText.mixesScripts(row.label)) Body(stringResource(R.string.apps_label_mixed_scripts))
     }
 }
 
@@ -172,6 +175,8 @@ private fun ActionsCard(
         if (state.canTrust) DetailButton(stringResource(R.string.apps_action_trust), onClick = actions.onTrust)
         if (state.noSigner) Body(stringResource(R.string.apps_detail_no_signer))
         if (state.canUntrust) DetailButton(stringResource(R.string.apps_action_untrust), onClick = actions.onUntrust)
+        // Plan 5b §6: a declared capability Android did not say is on or off (legal opinion C9).
+        state.unknownCapabilities.forEach { Body(stringResource(UNKNOWN_TEXT.getValue(it))) }
         val capabilities = state.capabilities
         if (capabilities?.deviceAdmins?.contains(name) == true) {
             Body(stringResource(R.string.apps_detail_admin_active))
@@ -227,3 +232,11 @@ private fun DetailButton(
 }
 
 private val LEVELS = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW)
+
+/** Legal opinion §4 and C9: one «could not read» line per capability. */
+private val UNKNOWN_TEXT =
+    mapOf(
+        AppCapability.ACCESSIBILITY to R.string.apps_capability_unknown_accessibility,
+        AppCapability.NOTIFICATION_ACCESS to R.string.apps_capability_unknown_notification_access,
+        AppCapability.DEVICE_ADMIN to R.string.apps_capability_unknown_device_admin,
+    )

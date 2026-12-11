@@ -60,6 +60,7 @@ class AppContentTest {
                 trust = flowOf(emptyList()),
                 settings = flowOf(Settings(appScanEnabled = true)),
                 capabilities = { ActiveCapabilities(null, null, null) },
+                facts = { _, _ -> null },
                 trackers = { emptyMap() },
                 trustApp = {},
                 untrustApp = {},

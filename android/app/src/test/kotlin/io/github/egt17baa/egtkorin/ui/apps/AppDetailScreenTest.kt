@@ -53,6 +53,7 @@ class AppDetailScreenTest {
         enabled: Boolean = true,
         rescanning: Boolean = false,
         statePackage: String = pkg,
+        unknown: List<AppCapability> = emptyList(),
     ) {
         val state =
             AppDetailState(
@@ -64,6 +65,7 @@ class AppDetailScreenTest {
                 capabilities = capabilities,
                 trackers = trackers,
                 rescanning = rescanning,
+                unknownCapabilities = unknown,
             )
         val actions =
             AppDetailActions(
@@ -427,4 +429,54 @@ class AppDetailScreenTest {
         assertTrue(name, name.codePointCount(0, name.length) <= 40)
         assertTrue("the hash is shown whole", shown.endsWith(sha))
     }
+
+    @Test
+    fun mixed_script_label_shows_neutral_line() {
+        // «Pаypal» with a Cyrillic а (U+0430).
+        show(scanRow(pkg, label = "P\u0430ypal"))
+
+        text(pkg, substring = true)
+        text(MIXED, substring = true)
+    }
+
+    @Test
+    fun `mixed_script_label_shows_neutral_line - not for one alphabet per word`() {
+        show(scanRow(pkg, label = "Telegram Телеграм"))
+
+        absent(MIXED)
+    }
+
+    @Test
+    fun unknown_capability_shows_could_not_read_line() {
+        show(scanRow(pkg), unknown = listOf(AppCapability.ACCESSIBILITY, AppCapability.DEVICE_ADMIN))
+
+        text(UNKNOWN_ACCESSIBILITY)
+        text(UNKNOWN_ADMIN)
+        absent(UNKNOWN_NOTIFICATIONS)
+    }
+
+    @Test
+    fun `unknown_capability_shows_could_not_read_line - notification access`() {
+        show(scanRow(pkg), unknown = listOf(AppCapability.NOTIFICATION_ACCESS))
+
+        text(UNKNOWN_NOTIFICATIONS)
+        absent(UNKNOWN_ACCESSIBILITY)
+        absent(UNKNOWN_ADMIN)
+    }
+
+    @Test
+    fun known_capabilities_show_no_line() {
+        val all = ActiveCapabilities(setOf(pkg), setOf(pkg), setOf(pkg))
+        show(scanRow(pkg, verdict = AppVerdict.HIGH), capabilities = all)
+
+        absent("no pudo leer")
+        text("Desinstalar")
+    }
 }
+
+private const val MIXED = "Este nombre mezcla letras de distintos alfabetos dentro de una palabra."
+private const val UNKNOWN_ACCESSIBILITY =
+    "EgtKorin no pudo leer si el servicio de accesibilidad de esta app está activado."
+private const val UNKNOWN_NOTIFICATIONS =
+    "EgtKorin no pudo leer si esta app tiene activado el acceso a tus notificaciones."
+private const val UNKNOWN_ADMIN = "EgtKorin no pudo leer si esta app es administradora del dispositivo."

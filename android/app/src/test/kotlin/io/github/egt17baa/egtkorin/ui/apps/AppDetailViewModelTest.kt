@@ -2,7 +2,9 @@
 package io.github.egt17baa.egtkorin.ui.apps
 
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
+import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.apps.appFacts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
@@ -34,6 +36,7 @@ class AppDetailViewModelTest {
     private val calls = mutableListOf<String>()
     private val log = RecordingLog()
     private var capabilities: () -> ActiveCapabilities = { ActiveCapabilities(emptySet(), emptySet(), emptySet()) }
+    private var facts: (String, ActiveCapabilities) -> AppFacts? = { _, _ -> null }
     private var scanGate: CompletableDeferred<Unit>? = null
     private var trustGate: CompletableDeferred<Unit>? = null
 
@@ -51,6 +54,10 @@ class AppDetailViewModelTest {
                 capabilities = {
                     calls += "capabilities"
                     capabilities()
+                },
+                facts = { name, caps ->
+                    calls += "facts:$name"
+                    facts(name, caps)
                 },
                 trackers = { mapOf("admob" to TrackerInfo("Google AdMob", "ads")) },
                 trustApp = { e ->
@@ -96,7 +103,7 @@ class AppDetailViewModelTest {
             assertTrue(state.enabled)
             assertEquals(ActiveCapabilities(emptySet(), emptySet(), emptySet()), state.capabilities)
             assertEquals(TrackerInfo("Google AdMob", "ads"), state.trackers?.get("admob"))
-            assertEquals("read once, on show", listOf("capabilities"), calls)
+            assertEquals("read once, on show", listOf("capabilities", "facts:$pkg"), calls)
             vm.close()
         }
 
@@ -333,9 +340,10 @@ class AppDetailViewModelTest {
             vm.refresh()
             testScheduler.advanceUntilIdle()
 
-            assertEquals(2, calls.size)
+            assertEquals(3, calls.size)
             assertTrue(calls.contains("scan:$pkg:false"))
             assertTrue("capabilities read again", calls.contains("capabilities"))
+            assertTrue("and the live facts", calls.contains("facts:$pkg"))
             assertEquals(
                 setOf(pkg),
                 vm.state.value.capabilities
@@ -389,6 +397,7 @@ class AppDetailViewModelTest {
                         trust = trust,
                         settings = settings,
                         capabilities = { ActiveCapabilities(null, null, null) },
+                        facts = { _, _ -> null },
                         trackers = { throw IOException("malformed") },
                         trustApp = {},
                         untrustApp = {},
@@ -582,4 +591,83 @@ class AppDetailViewModelTest {
 
             assertTrue("the rescan was cancelled, not run to its end", vm.state.value.rescanning)
         }
+
+    @Test
+    fun `unknown_capability_shows_could_not_read_line - from the live facts, read with the capabilities`() =
+        runTest {
+            stored(scanRow(pkg))
+            capabilities = { ActiveCapabilities(null, emptySet(), null) }
+            var seen: ActiveCapabilities? = null
+            facts = { name, caps ->
+                seen = caps
+                appFacts(name, accessibility = caps.accessibility?.contains(name))
+                    .copy(declaresNotificationListener = true, notificationListenerEnabled = null)
+            }
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(ActiveCapabilities(null, emptySet(), null), seen)
+            assertEquals(
+                listOf(AppCapability.ACCESSIBILITY, AppCapability.NOTIFICATION_ACCESS),
+                vm.state.value.unknownCapabilities,
+            )
+            vm.close()
+        }
+
+    @Test
+    fun `known_capabilities_show_no_line - an unreadable package or facts claims nothing`() =
+        runTest {
+            stored(scanRow(pkg))
+            facts = { _, _ -> throw IllegalStateException("binder") }
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<AppCapability>(), vm.state.value.unknownCapabilities)
+            assertTrue(log.entries.any { it.second is IllegalStateException })
+
+            facts = { _, _ -> null }
+            vm.refresh()
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<AppCapability>(), vm.state.value.unknownCapabilities)
+            vm.close()
+        }
+
+    @Test
+    fun `unknown_capability_shows_could_not_read_line - capabilities that throw read as unknown`() =
+        runTest {
+            stored(scanRow(pkg))
+            capabilities = { throw SecurityException("binder") }
+            facts = { name, caps -> appFacts(name, accessibility = caps.accessibility?.contains(name)) }
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            assertNull(vm.state.value.capabilities)
+            assertEquals(listOf(AppCapability.ACCESSIBILITY), vm.state.value.unknownCapabilities)
+            vm.close()
+        }
+
+    @Test
+    fun `known_capabilities_show_no_line - only declared capabilities with an unknown fact`() {
+        val facts =
+            appFacts(pkg, accessibility = null).copy(
+                declaresAccessibilityService = false,
+                declaresDeviceAdmin = true,
+                deviceAdminActive = false,
+                declaresNotificationListener = false,
+                notificationListenerEnabled = null,
+            )
+        assertEquals(emptyList<AppCapability>(), unknownCapabilities(facts))
+        val all =
+            facts.copy(
+                declaresAccessibilityService = true,
+                deviceAdminActive = null,
+                declaresNotificationListener = true,
+            )
+        assertEquals(
+            listOf(AppCapability.ACCESSIBILITY, AppCapability.NOTIFICATION_ACCESS, AppCapability.DEVICE_ADMIN),
+            unknownCapabilities(all),
+        )
+    }
 }

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
+import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
 import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
@@ -35,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Where the details read and write (decisions C6): lambdas and flows, no `AppGraph`, no `Context`. */
-@Suppress("LongParameterList") // The ten sources of decisions C6, by name.
+@Suppress("LongParameterList") // The sources of decisions C6 and the live facts (Plan 5b §6), by name.
 class AppDetailSources(
     /** `db.appScans().observe(packageName)`. */
     val row: (String) -> Flow<AppScanResultEntity?>,
@@ -45,6 +46,8 @@ class AppDetailSources(
     val settings: Flow<Settings>,
     /** `installedApps.capabilities()`: binder calls, never on the main thread. */
     val capabilities: () -> ActiveCapabilities,
+    /** `installedApps.facts(packageName, capabilities)`: `PackageManager`, never on the main thread; null = gone. */
+    val facts: (String, ActiveCapabilities) -> AppFacts?,
     /** `trackerSignatures.entries()`: may throw `IOException`. */
     val trackers: () -> Map<String, TrackerInfo>,
     /** `db.trustedApps().trust`. */
@@ -57,6 +60,22 @@ class AppDetailSources(
     val scan: suspend (Collection<String>, Boolean) -> Int,
     val clock: () -> Long,
 )
+
+/** The active capabilities of an app whose state the details may say could not be read (legal opinion C9). */
+enum class AppCapability { ACCESSIBILITY, NOTIFICATION_ACCESS, DEVICE_ADMIN }
+
+/**
+ * Each capability [facts] declares (its service or receiver) whose active fact is null: Android did not say whether
+ * it is on (spec Plan 5b §6, «Capacidades desconocidas»). One not declared is never listed.
+ */
+fun unknownCapabilities(facts: AppFacts): List<AppCapability> =
+    buildList {
+        if (facts.declaresAccessibilityService && facts.accessibilityEnabled == null) add(AppCapability.ACCESSIBILITY)
+        if (facts.declaresNotificationListener && facts.notificationListenerEnabled == null) {
+            add(AppCapability.NOTIFICATION_ACCESS)
+        }
+        if (facts.declaresDeviceAdmin && facts.deviceAdminActive == null) add(AppCapability.DEVICE_ADMIN)
+    }
 
 /** A failed action, shown until dismissed. */
 enum class DetailMessage { TRUST_FAILED, UNTRUST_FAILED, RESCAN_FAILED }
@@ -72,6 +91,8 @@ data class AppDetailState(
     val enabled: Boolean = false,
     /** Null: unknown (unreadable), so neither the admin nor the accessibility block is shown. */
     val capabilities: ActiveCapabilities? = null,
+    /** Read live with the capabilities; empty when the facts could not be read (nothing is claimed). */
+    val unknownCapabilities: List<AppCapability> = emptyList(),
     /** Null: the tracker document could not be read; the ids are shown. */
     val trackers: Map<String, TrackerInfo>? = null,
     /** «Volver a analizar» is queued or running. */
@@ -149,9 +170,9 @@ class AppDetailViewModel(
     private var reading: Job? = null
 
     /**
-     * Shows [packageName]: its row, trust and the module setting, followed; capabilities and trackers read once. The
-     * package already shown keeps its state (a rescan or a trust write in flight, a message) and only reads the
-     * capabilities again.
+     * Shows [packageName]: its row, trust and the module setting, followed; capabilities, the live facts and trackers
+     * read once. The package already shown keeps its state (a rescan or a trust write in flight, a message) and only
+     * reads the capabilities and the facts again.
      */
     fun show(packageName: String) {
         if (packageName == mutableState.value.packageName && reading?.isActive == true) {
@@ -252,7 +273,10 @@ class AppDetailViewModel(
         trackers: Boolean,
     ) {
         val capabilities = attempt("capabilities") { sources.capabilities() }
-        update(name) { it.copy(capabilities = capabilities) }
+        // Capabilities that could not be read at all are each unknown: the facts then say so per capability.
+        val facts = attempt("facts") { sources.facts(name, capabilities ?: UNREAD) }
+        val unknown = facts?.let(::unknownCapabilities).orEmpty()
+        update(name) { it.copy(capabilities = capabilities, unknownCapabilities = unknown) }
         if (trackers) {
             val entries = attempt("tracker document") { sources.trackers() }
             update(name) { it.copy(trackers = entries) }
@@ -287,6 +311,8 @@ class AppDetailViewModel(
     ): Boolean = attempt(what) { block() } != null
 
     companion object {
+        private val UNREAD = ActiveCapabilities(null, null, null)
+
         fun factory(sources: () -> AppDetailSources): ViewModelProvider.Factory {
             val create = { AppDetailViewModel(sources()) }
             return viewModelFactory { initializer { create() } }

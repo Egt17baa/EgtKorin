@@ -228,6 +228,7 @@ private fun appDetailSources(graph: AppGraph) =
         trust = graph.db.trustedApps().observeAll(),
         settings = graph.settings.settings,
         capabilities = graph.installedApps::capabilities,
+        facts = graph.installedApps::facts,
         trackers = graph.trackerSignatures::entries,
         trustApp = graph.db.trustedApps()::trust,
         untrustApp = graph::untrustApp,
