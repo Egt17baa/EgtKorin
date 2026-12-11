@@ -12,8 +12,12 @@ import java.io.File
  * main process reaches [point] with that name, the file is deleted (so the point fires once) and the process kills
  * itself, as a crash or a low-memory kill would, between two steps that must survive such a death.
  *
+ * A [flag] (Plan 5b Task 28) is a switch instead: armed while its file exists, never used up, and it never kills. The
+ * emulator tests use one to watch with a single trigger (`watch-only-file-observer`, `watch-only-media-store`) or to
+ * force the watch without real time (`force-no-realtime`); the app reads each where it decides that part.
+ *
  * Inert until [install] gives it the app's context, and it never throws: a failed read or delete leaves the point
- * unfired. A name is a plain lowercase name (`after-verdict-write`), never a path.
+ * unfired (and the flag off). A name is a plain lowercase name (`after-verdict-write`), never a path.
  */
 object TestHooks {
     @Volatile
@@ -30,6 +34,13 @@ object TestHooks {
         if (!NAME.matches(name)) return // Never a path: only a plain name inside the hooks directory.
         val armed = runCatching { File(base, name).delete() }.getOrDefault(false)
         if (armed) Process.killProcess(Process.myPid())
+    }
+
+    /** Whether the flag [name] is armed (its file exists); false when it is not, or cannot be read. */
+    fun flag(name: String): Boolean {
+        val base = dir
+        // Never a path: only a plain name inside the hooks directory.
+        return base != null && NAME.matches(name) && runCatching { File(base, name).isFile }.getOrDefault(false)
     }
 
     private const val DIR = "test-hooks"

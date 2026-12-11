@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.SweepReason
@@ -643,6 +644,9 @@ class FileScanQueue(
         alone {
             val marked = row.copy(alertedKind = results.get(row.path)?.alertedKind)
             results.upsert(marked)
+            // Emulator fault point (debug only): the verdict is stored and its alert not yet told; the startup
+            // sweep must post it when the app comes back (Plan 5b Task 27).
+            if (alert) TestHooks.point("after-file-verdict-write")
             val merited = FileAlertKind.of(marked)?.name
             val repost = newContent && merited != null
             if (alert && (merited != marked.alertedKind || repost)) {

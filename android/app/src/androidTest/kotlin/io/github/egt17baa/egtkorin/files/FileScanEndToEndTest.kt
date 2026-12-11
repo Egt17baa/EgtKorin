@@ -1,0 +1,837 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.files
+
+import android.Manifest
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.os.SystemClock
+import android.provider.DocumentsContract
+import android.service.notification.StatusBarNotification
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.egt17baa.egtkorin.AppGraph
+import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerHangProbe
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
+import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
+import io.github.egt17baa.egtkorin.core.KorinNative
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.filter.E2e
+import io.github.egt17baa.egtkorin.filter.E2e.FaultKind
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
+import io.github.egt17baa.egtkorin.ui.files.ShareActivity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestName
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * The file antimalware on the emulator, end to end (spec Plan 5b §5.13 «Emulador» points 1–6 and 8; Task 27): a
+ * known match in `Download` moved to the quarantine and alerted, a restore that finds its name taken, a delete that an
+ * alert only asks for, an Office macro alerted and never moved, the isolated analyzer that crashes, hangs or probes
+ * what it can reach, «Analizar archivo» and «Compartir» against another app's provider ([TestDocumentsProvider]), and
+ * two kills of the app's process at the two points where it must survive (script-driven, two runs each).
+ *
+ * No real malware: the only match is the EICAR test string, built here at run time (never stored in the repository)
+ * and written into a KHS1 list of the test's own, which a [FileScanQueue] of the test reads (the app's own list is the
+ * one the lists channel installs). Everything else is the app's: its Room database, its quarantine, its alerts, its
+ * analyzer service, its provider gate and «Guardar como». The analyzer's crash, hang and probe come from the debug
+ * engine's `egtkorin-test-hook:` file heads (cargo feature `test-hooks`, debug APK only).
+ *
+ * CI gives the app «Acceso a todos los archivos» (`appops set <pkg> MANAGE_EXTERNAL_STORAGE allow`) and
+ * `POST_NOTIFICATIONS` before the run. Four tests run only in their own CI step (`-e e2eFilesPhase <phase>`; each is
+ * skipped without it): `kill-move-a` / `kill-move-b` ([kill_mid_move_phase_a], [kill_mid_move_phase_b]) and
+ * `kill-alert-a` / `kill-alert-b` ([kill_between_file_write_and_alert_phase_a] and `_phase_b`). Every test that makes
+ * a process die on purpose declares the fault first ([E2e.declareFault]). Each test logs one
+ * `FileScanEndToEndTest passed <name>:` line, and CI requires all of them (docs/android.md, «Pruebas en el emulador»).
+ */
+@RunWith(AndroidJUnit4::class)
+class FileScanEndToEndTest {
+    @get:Rule
+    val testName = TestName()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val graph: AppGraph = (context.applicationContext as EgtKorinApplication).graph
+    private val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
+    private val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    private val clients = mutableListOf<AnalyzerClient>()
+    private val written = mutableListOf<File>()
+    private val heldIds = mutableListOf<String>()
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private var hashesFile: File? = null
+    private var moduleTurnedOn = false
+
+    @Before
+    fun setUp() {
+        E2e.log("$TEST start ${testName.methodName}")
+        val loaded = KorinNative.loader.ensureLoaded()
+        assertTrue("libkorin_jni.so did not load: ${loaded.exceptionOrNull()}", loaded.isSuccess)
+        assertEquals("the EICAR string as built here", EICAR_SHA256, sha256Of(eicar()))
+    }
+
+    @After
+    fun tearDown() {
+        try {
+            clients.forEach { it.release() }
+            runBlocking {
+                heldIds.forEach { id ->
+                    graph.quarantine.delete(id)
+                    graph.fileAlerts.cancel(FileAlerts.quarantineTag(id))
+                }
+                val paths = written.map { it.path }
+                graph.db.fileScans().delete(paths)
+                paths.forEach { path ->
+                    graph.db.restoredFiles().delete(path)
+                    graph.fileAlerts.cancel(FileAlerts.pathTag(path))
+                }
+                if (moduleTurnedOn) graph.settings.update { it.copy(filesEnabled = false) }
+            }
+        } finally {
+            scenario?.close()
+            written.forEach { it.delete() }
+            hashesFile?.delete()
+            documents(TestDocumentsProvider.METHOD_RELEASE)
+            documents(TestDocumentsProvider.METHOD_RESET)
+        }
+    }
+
+    // ---- detection, quarantine and alerts ----
+
+    /**
+     * EICAR in `Download`, its hash in the list: moved to the quarantine (a `HELD` row, the original gone, no file row
+     * left), and alerted in `file_alerts` (an importance-high channel, so with sound) with «Restaurar», «Borrar» and
+     * «Ver detalles».
+     */
+    @Test
+    fun eicar_in_downloads_is_moved_and_alerts_with_sound() {
+        requireAccessAndNotifications()
+        val file = writeDownload("egtkorin-e2e-eicar.com", eicar())
+        val held = scanAndHold(file)
+
+        assertFalse("the original is gone", file.exists())
+        assertNull("no file row is left for a moved file", fileRow(file))
+        assertEquals(QuarantineState.HELD, held.state)
+        assertEquals(EICAR_SHA256, held.sha256.lowercase())
+        assertEquals(file.name, held.originalName)
+        val alert = awaitAlert(FileAlerts.quarantineTag(held.id))
+        assertEquals(FileAlerts.CHANNEL, alert.notification.channelId)
+        val channel = checkNotNull(notifications.getNotificationChannel(FileAlerts.CHANNEL))
+        assertEquals("importance high: heads-up with sound", NotificationManager.IMPORTANCE_HIGH, channel.importance)
+        assertNotNull("the channel has a sound", channel.sound)
+        val actions =
+            alert.notification.actions
+                .orEmpty()
+                .map { it.title.toString() }
+        val expected =
+            listOf(R.string.files_alert_restore, R.string.files_alert_delete, R.string.files_alert_details)
+                .map(context::getString)
+        assertEquals("the moved alert's actions", expected, actions)
+        passed(
+            "eicar_in_downloads_is_moved_and_alerts_with_sound",
+            "HELD ${held.id}, alert ${alert.tag} on ${channel.id} (importance ${channel.importance}), actions $actions",
+        )
+    }
+
+    /** A restore whose name was taken meanwhile is created as «name (restaurado).ext»; the other file is untouched. */
+    @Test
+    fun restore_with_taken_name_uses_restaurado_suffix() {
+        requireAccessAndNotifications()
+        val file = writeDownload("egtkorin-e2e-restore.com", eicar())
+        val held = scanAndHold(file)
+        val taken = "EgtKorin e2e: the name is taken".toByteArray()
+        writeDownload(file.name, taken)
+
+        val result = runBlocking { graph.quarantine.restore(held.id) }
+
+        val suffix = context.getString(R.string.files_restored_name_suffix)
+        val expected = File(downloads, RestoreNames.candidate(file.name, 1, suffix))
+        written += expected
+        assertEquals(RestoreResult.Restored(expected.path), result)
+        heldIds -= held.id
+        assertArrayEquals("the restored bytes", eicar(), expected.readBytes())
+        assertArrayEquals("the file that took the name is untouched", taken, file.readBytes())
+        assertNull("the quarantine row is gone", runBlocking { graph.db.quarantine().get(held.id) })
+        assertNotNull("recorded as restored", runBlocking { graph.db.restoredFiles().get(expected.path) })
+        passed("restore_with_taken_name_uses_restaurado_suffix", "restored as '${expected.name}' (suffix '$suffix')")
+    }
+
+    /**
+     * [N15]: the alert's «Borrar» only opens the quarantine on that row (no row changes); the file is deleted only
+     * after a tap on «Borrar» and one on the confirmation, both real taps on the screen (`input tap`).
+     */
+    @Test
+    fun delete_from_alert_opens_quarantine_and_deletes_only_after_tap_and_confirm() {
+        requireAccessAndNotifications()
+        val others = runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }
+        assertTrue("precondition: an empty quarantine (CI's emulator): $others", others.isEmpty())
+        val file = writeDownload("egtkorin-e2e-delete.com", eicar())
+        val held = scanAndHold(file)
+        val alert = awaitAlert(FileAlerts.quarantineTag(held.id))
+        val deleteLabel = context.getString(R.string.files_alert_delete)
+        val action =
+            alert.notification.actions
+                .orEmpty()
+                .single { it.title.toString() == deleteLabel }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        val before = checkNotNull(runBlocking { graph.db.quarantine().get(held.id) })
+
+        action.actionIntent.send()
+        val fromAlert = context.getString(R.string.quarantine_from_alert)
+        E2e.waitUntil("the quarantine open on the alert's row", STEP_TIMEOUT_MS) { nodes(fromAlert).isNotEmpty() }
+        SystemClock.sleep(SETTLE_MS)
+        assertEquals("the alert's intent changed no row", before, runBlocking { graph.db.quarantine().get(held.id) })
+
+        val label = context.getString(R.string.quarantine_action_delete)
+        val button = nodes(label).single()
+        tap(button)
+        val title = context.getString(R.string.quarantine_confirm_delete_title)
+        E2e.waitUntil("the confirmation", STEP_TIMEOUT_MS) { nodes(title).isNotEmpty() }
+        assertEquals("a tap alone deletes nothing", before, runBlocking { graph.db.quarantine().get(held.id) })
+        val confirm = nodes(label).filter { it != button }
+        assertEquals("one confirm button: $confirm", 1, confirm.size)
+        tap(confirm.single())
+        E2e.waitUntil("the row deleted after the confirmation", STEP_TIMEOUT_MS) {
+            runBlocking { graph.db.quarantine().get(held.id) } == null
+        }
+        heldIds -= held.id
+        val copy = File(File(context.noBackupFilesDir, "quarantine"), held.storedName)
+        assertFalse("the held copy is gone", copy.exists())
+        passed(
+            "delete_from_alert_opens_quarantine_and_deletes_only_after_tap_and_confirm",
+            "intent opened ${held.id} unchanged; deleted after tap $button and confirm ${confirm.single()}",
+        )
+    }
+
+    /** A `.docx` with `word/vbaProject.bin`: RISK, alerted in the risk group with «Mover a cuarentena», never moved. */
+    @Test
+    fun docx_with_macro_alerts_risk_and_is_not_moved() {
+        requireAccessAndNotifications()
+        val file = writeDownload("egtkorin-e2e-macro.docx", docxWithMacro())
+        runBlocking { testQueue().scanPaths(listOf(file.path), ScanCause.WATCH) }
+
+        val row = checkNotNull(fileRow(file)) { "no row for ${file.path}" }
+        assertEquals(FileVerdict.RISK, row.verdict)
+        assertTrue("office_macro: ${row.findings}", row.findings.any { it.code == "office_macro" })
+        assertTrue("never moved", file.exists())
+        assertTrue("no quarantine row", heldOf(file.name) == null)
+        val alert = awaitAlert(FileAlerts.pathTag(file.path))
+        assertEquals(FileAlerts.GROUP_RISK, alert.notification.group)
+        val actions =
+            alert.notification.actions
+                .orEmpty()
+                .map { it.title.toString() }
+        assertTrue("«Mover a cuarentena»: $actions", context.getString(R.string.files_alert_quarantine) in actions)
+        passed("docx_with_macro_alerts_risk_and_is_not_moved", "${row.status} RISK ${row.findings}, actions $actions")
+    }
+
+    // ---- the isolated analyzer ----
+
+    /**
+     * The analyzer aborts on a file (`EGTKORIN-TEST-HOOK:crash`) handed by the app's own queue while the real watch
+     * runs: the file's row is FAILED, `UNSCANNED`, `analyzer_died`, **with its hash**; the app's process, its watch
+     * (the same mode, its service still running) and its queue (the next file is analysed) go on.
+     */
+    @Test
+    fun analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive() {
+        requireAccessAndNotifications()
+        turnModuleOn()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        E2e.waitUntil("the watch decided", STEP_TIMEOUT_MS) { graph.fileWatch.owner.value != null }
+        val modeBefore = graph.fileWatch.mode.value
+        val ownerBefore = graph.fileWatch.owner.value
+        val pid = Process.myPid()
+        // Declared before the file exists: the watch itself may hand it to the queue first (once: a FAILED row by
+        // analyzer_died is not retried for the same file).
+        E2e.declareFault("analyzer", FaultKind.SIGNAL, 1, "the crash file's hook aborts the analyzer")
+        val crash = writeDownload("egtkorin-e2e-crash.bin", "EGTKORIN-TEST-HOOK:crash".toByteArray())
+        runBlocking { graph.fileQueue.scanPaths(listOf(crash.path), ScanCause.WATCH) }
+
+        val row = checkNotNull(fileRow(crash)) { "no row for the crash file" }
+        assertEquals(FileVerdict.UNSCANNED, row.verdict)
+        assertEquals(FileStatus.FAILED, row.status)
+        assertTrue("analyzer_died: ${row.issues}", "analyzer_died" in row.issues)
+        assertEquals("the hash is kept", sha256Of(crash.readBytes()), row.sha256?.lowercase())
+        val clean = writeDownload("egtkorin-e2e-after-crash.txt", "EgtKorin e2e: plain text".toByteArray())
+        runBlocking { graph.fileQueue.scanPaths(listOf(clean.path), ScanCause.WATCH) }
+        val next = checkNotNull(fileRow(clean)) { "the queue did not analyse the next file" }
+        assertEquals("the next file is analysed", FileStatus.COMPLETE, next.status)
+        assertEquals("the app's process", pid, Process.myPid())
+        assertEquals("the watch's mode", modeBefore, graph.fileWatch.mode.value)
+        assertEquals("the watch's owner", ownerBefore, graph.fileWatch.owner.value)
+        if (ownerBefore == WatchOwner.SERVICE) assertTrue("FileWatchService still runs", watchServiceRunning())
+        passed(
+            "analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive",
+            "FAILED UNSCANNED analyzer_died sha=${row.sha256}; watch $modeBefore/$ownerBefore unchanged",
+        )
+    }
+
+    /**
+     * [N11] the Task 7 probe on a file call: a file that hangs (`EGTKORIN-TEST-HOOK:hang`) with a short budget is
+     * `TimedOut`, never `Died`, and the client's unbind kills `:analyzer` [B1] (`killed_by=` logged).
+     */
+    @Test
+    fun analyzer_hang_unbind_kills_isolated_process() {
+        graph.analyzer.release()
+        val hang = writePrivate("hang.bin", "EGTKORIN-TEST-HOOK:hang".toByteArray())
+        val client = client()
+        val probe = AnalyzerHangProbe(context, budgetMs())
+
+        val result =
+            ParcelFileDescriptor.open(hang, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                probe.run { budget -> client.analyzeFile(fd, budget) }
+            }
+
+        E2e.log("$TEST hang ${result.line()} (API ${Build.VERSION.SDK_INT}, ${Build.FINGERPRINT})")
+        assertNotEquals("a hang is never Died: ${result.line()}", AnalyzerOutcome.Died, result.outcome)
+        assertEquals("the client gave up: ${result.line()}", AnalyzerOutcome.TimedOut, result.outcome)
+        assertNotNull("the :analyzer pid was never seen: ${result.line()}", result.pid)
+        if (!result.passed) fail("[B1] unbinding did not end :analyzer in time on this image: ${result.line()}")
+        passed("analyzer_hang_unbind_kills_isolated_process", result.line())
+    }
+
+    /**
+     * The isolated analyzer cannot list the app's files, its quarantine, nor open a socket: the debug engine's probe
+     * (`EGTKORIN-TEST-HOOK:probe`) answers `probe_files_denied`, `probe_quarantine_denied` and `probe_net_denied`.
+     */
+    @Test
+    fun isolated_process_cannot_read_files_quarantine_or_open_a_socket() {
+        val probe = writePrivate("probe.bin", "EGTKORIN-TEST-HOOK:probe".toByteArray())
+        val outcome =
+            ParcelFileDescriptor.open(probe, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                runBlocking { client().analyzeFile(fd, ANALYZE_BUDGET_MS) }
+            }
+        assertTrue("the analyzer answered: $outcome", outcome is AnalyzerOutcome.Reply)
+        val json = JSONObject(KorinNative.nativeParseAnalysis((outcome as AnalyzerOutcome.Reply).bytes, "file"))
+        val array = json.getJSONArray("issues")
+        val issues = (0 until array.length()).map(array::getString)
+        val expected = listOf("probe_files_denied", "probe_quarantine_denied", "probe_net_denied")
+        assertEquals("what the isolated process reached: $issues", expected, issues.filter { it.startsWith("probe_") })
+        passed("isolated_process_cannot_read_files_quarantine_or_open_a_socket", issues.joinToString(","))
+    }
+
+    // ---- «Analizar archivo» and «Compartir» (another app's provider) ----
+
+    /** [N14]: the test APK's provider is registered by the system and seen as a documents provider by the app. */
+    @Test
+    fun test_documents_provider_is_registered_from_the_test_apk() {
+        val info = context.packageManager.resolveContentProvider(TestDocumentsProvider.AUTHORITY, 0)
+        assertNotNull("the system has no provider ${TestDocumentsProvider.AUTHORITY}", info)
+        assertNotEquals("another app's provider", context.packageName, info?.packageName)
+        val uri = putDocument("doc-registered.txt", "x".toByteArray())
+        assertTrue("DocumentsContract.isDocumentUri", DocumentsContract.isDocumentUri(context, uri))
+        passed("test_documents_provider_is_registered_from_the_test_apk", "${info?.packageName} ${info?.name}")
+    }
+
+    /** A picked match is shown as such and offered for a move, but nothing is moved, stored or counted by itself. */
+    @Test
+    fun picked_match_not_moved_nor_counted() {
+        val uri = putDocument("doc-picked.com", eicar())
+        val before = runBlocking { graph.db.fileScans().all() }
+        val quarantineBefore = runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }
+        val scans = pickedScans()
+
+        assertEquals(1, runBlocking { scans.scan(listOf(uri)) })
+
+        val result = scans.results.value.single()
+        assertEquals(FileVerdict.KNOWN_MALWARE, result.decision?.verdict)
+        assertTrue("«Mover a cuarentena» offered", result.canMove)
+        assertTrue("not moved by itself", documentExists("doc-picked.com"))
+        assertEquals("nothing stored or counted", before, runBlocking { graph.db.fileScans().all() })
+        assertEquals(quarantineBefore, runBlocking { graph.db.quarantine().inState(QuarantineState.entries) })
+        passed("picked_match_not_moved_nor_counted", "KNOWN_MALWARE shown, canMove, nothing stored or moved")
+    }
+
+    /**
+     * A picked match moved on the user's call: held as PICKED and deleted by its provider; then restored with «Guardar
+     * como» into a document of a provider that refuses `"wt"` (Task 24: the app falls back to `"w"`).
+     */
+    @Test
+    fun picked_move_and_save_as_restore() {
+        val uri = putDocument("doc-move.com", eicar())
+        val scans = pickedScans()
+        runBlocking { scans.scan(listOf(uri)) }
+
+        val moved = runBlocking { scans.move(uri) }
+
+        assertTrue("moved: $moved", moved is MoveResult.Moved)
+        val id = (moved as MoveResult.Moved).id
+        heldIds += id
+        val row = checkNotNull(runBlocking { graph.quarantine.row(id) })
+        assertEquals(QuarantineOrigin.PICKED, row.origin)
+        assertEquals(QuarantineState.HELD, row.state)
+        assertFalse("its provider deleted the document", documentExists("doc-move.com"))
+        assertFalse(
+            "not left at its source",
+            scans.results.value
+                .single()
+                .sourceLeft,
+        )
+
+        documents(TestDocumentsProvider.METHOD_CREATE, "nowt-saved.com")
+        val target = TestDocumentsProvider.uriOf("nowt-saved.com")
+        val outcome = runBlocking { graph.saveAsRestore.restore(id, target) }
+
+        assertTrue("restored: $outcome", outcome.result is RestoreResult.Restored)
+        heldIds -= id
+        assertArrayEquals("the saved bytes", eicar(), documentBytes("nowt-saved.com"))
+        val modes = documentModes("nowt-saved.com")
+        assertTrue("\"wt\" refused, then \"w\": $modes", modes.indexOf("wt") in 0 until modes.indexOf("w"))
+        assertNull("the quarantine row is gone", runBlocking { graph.quarantine.row(id) })
+        passed("picked_move_and_save_as_restore", "held $id PICKED, document deleted; saved with modes $modes")
+    }
+
+    /**
+     * Task 24: a provider that says it deletes but refuses the delete with a `SecurityException` (a read-only grant):
+     * the held copy stays and the user is told to delete the document there (`sourceLeft`); the document is untouched.
+     */
+    @Test
+    fun picked_delete_refused_by_security_exception_keeps_copy_and_says_so() {
+        val uri = putDocument("ro-shared.com", eicar())
+        val scans = pickedScans()
+        runBlocking { scans.scan(listOf(uri)) }
+
+        val moved = runBlocking { scans.move(uri) }
+
+        assertTrue("held: $moved", moved is MoveResult.Moved)
+        heldIds += (moved as MoveResult.Moved).id
+        assertTrue("the document is untouched", documentExists("ro-shared.com"))
+        assertTrue(
+            "the user is told to delete it there",
+            scans.results.value
+                .single()
+                .sourceLeft,
+        )
+        passed("picked_delete_refused_by_security_exception_keeps_copy_and_says_so", "held ${moved.id}, sourceLeft")
+    }
+
+    /**
+     * Task 24: a provider whose read never ends is abandoned at its deadline (the gate closes the descriptor and
+     * cancels the call); the time it took is logged, and the gate answers the next document at once.
+     */
+    @Test
+    fun stuck_provider_read_is_abandoned_at_its_deadline() {
+        val stuck = TestDocumentsProvider.uriOf("stuck-never.bin")
+        val start = SystemClock.elapsedRealtime()
+        val thrown = runCatching { runBlocking { graph.providerGate.stage(stuck, STUCK_BUDGET_MS) } }.exceptionOrNull()
+        val tookMs = SystemClock.elapsedRealtime() - start
+        assertNotNull("a read that never ends is not a document", thrown)
+        assertTrue("abandoned at its deadline: $tookMs ms", tookMs < STUCK_BUDGET_MS + STUCK_SLACK_MS)
+        val released = documents(TestDocumentsProvider.METHOD_RELEASE).getInt(TestDocumentsProvider.EXTRA_COUNT)
+        val next = putDocument("doc-after-stuck.txt", "x".toByteArray())
+        val staged = runBlocking { graph.providerGate.stage(next, STEP_TIMEOUT_MS) }
+        staged.close()
+        passed(
+            "stuck_provider_read_is_abandoned_at_its_deadline",
+            "abandoned after $tookMs ms (${thrown?.javaClass?.simpleName}), $released pipe(s) left open, next read ok",
+        )
+    }
+
+    /**
+     * Task 24: a real `ACTION_SEND` from another uid (the shell, `am start`) of a document its provider granted to the
+     * app is analysed (`checkUriPermission` passes); one of a `file://` URI is refused before anything is opened.
+     */
+    @Test
+    fun share_accepts_a_granted_content_uri_and_rejects_file() {
+        val uri = putDocument("doc-shared.txt", "EgtKorin e2e: shared".toByteArray())
+        documents(TestDocumentsProvider.METHOD_GRANT, "doc-shared.txt") {
+            putString(TestDocumentsProvider.EXTRA_PACKAGE, context.packageName)
+        }
+
+        val accepted = share(uri.toString())
+        assertEquals("one file came", 1, accepted.total)
+        assertEquals("analysed", 1, accepted.analysed)
+        assertNotNull("read whole", accepted.results.single().scan)
+
+        val file = writeDownload("egtkorin-e2e-shared.txt", "x".toByteArray())
+        val refused = share(Uri.fromFile(file).toString())
+        assertEquals("one file came", 1, refused.total)
+        assertEquals("file:// is never opened", 0, refused.analysed)
+        assertTrue(refused.results.isEmpty())
+        passed("share_accepts_a_granted_content_uri_and_rejects_file", "content:// analysed, file:// refused")
+    }
+
+    // ---- killed mid-move and between the file row and its alert (script-driven, two runs each) ----
+
+    /** Phase a: arms `mid-move-after-q`; the move writes `<id>.q` and the process dies before the original goes. */
+    @Test
+    fun kill_mid_move_phase_a() {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_MOVE_A` only", phase() == PHASE_MOVE_A)
+        requireAccessAndNotifications()
+        val file = writeDownload(KILL_MOVE_NAME, eicar())
+        arm(MID_MOVE)
+        E2e.declareFault("main", FaultKind.KILL, 1, "mid-move-after-q kills the app with <id>.q written")
+        E2e.log("$TEST phase_a armed $MID_MOVE: scanning ${file.name} (the process dies here)")
+        runBlocking { testQueue().scanPaths(listOf(file.path), ScanCause.WATCH) }
+        fail("the process survived the armed point $MID_MOVE")
+    }
+
+    /** Phase b: the start-up recovery settled the move: one copy of the file, and nothing lost. */
+    @Test
+    fun kill_mid_move_phase_b() {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_MOVE_B` only", phase() == PHASE_MOVE_B)
+        val file = File(downloads, KILL_MOVE_NAME).also { written += it }
+        assertFalse("phase a's point was used", hookFile(MID_MOVE).exists())
+        E2e.waitUntil("no MOVING row after the start-up recovery", STEP_TIMEOUT_MS) {
+            runBlocking { graph.db.quarantine().inState(listOf(QuarantineState.MOVING)) }.isEmpty()
+        }
+        val held = heldOf(KILL_MOVE_NAME)?.also { heldIds += it.id }
+        val copy = held?.let { File(File(context.noBackupFilesDir, "quarantine"), it.storedName) }
+        val inPlace = file.exists()
+        val inQuarantine = held?.state == QuarantineState.HELD && copy?.exists() == true
+        passed("kill_mid_move_phase_a", "the process died with <id>.q written (phase b sees the result)")
+        assertTrue("one copy only: in place=$inPlace, held=$inQuarantine", inPlace != inQuarantine)
+        val survivor = if (inPlace) file else checkNotNull(copy)
+        assertEquals("nothing lost: the bytes", EICAR_SHA256, sha256Of(survivor.readBytes()))
+        val parts =
+            File(context.noBackupFilesDir, "quarantine").listFiles().orEmpty().filter { it.name.endsWith(".part") }
+        assertTrue("no partial copy left: $parts", parts.isEmpty())
+        passed("kill_mid_move_phase_b", "recovered: ${if (inPlace) "left in place" else "held ${held?.id}"}")
+    }
+
+    /** Phase a: arms `after-file-verdict-write`; a RISK row is stored and the process dies before its alert. */
+    @Test
+    fun kill_between_file_write_and_alert_phase_a() {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_ALERT_A` only", phase() == PHASE_ALERT_A)
+        requireAccessAndNotifications()
+        val file = writeDownload(KILL_ALERT_NAME, docxWithMacro())
+        graph.fileAlerts.cancel(FileAlerts.pathTag(file.path))
+        runBlocking { graph.db.fileScans().delete(listOf(file.path)) }
+        // The start-up sweep of phase b sweeps the file module only while it is on (the real setting).
+        runBlocking { graph.settings.update { it.copy(filesEnabled = true) } }
+        arm(AFTER_FILE_WRITE)
+        E2e.declareFault("main", FaultKind.KILL, 1, "after-file-verdict-write kills the app before the alert")
+        E2e.log("$TEST phase_a armed $AFTER_FILE_WRITE: scanning ${file.name} (the process dies here)")
+        runBlocking { testQueue().scanPaths(listOf(file.path), ScanCause.WATCH) }
+        fail("the process survived the armed point $AFTER_FILE_WRITE")
+    }
+
+    /** Phase b: the new process's start-up sweep posted the alert phase a could not, and marked it. */
+    @Test
+    fun kill_between_file_write_and_alert_phase_b() {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_ALERT_B` only", phase() == PHASE_ALERT_B)
+        val file = File(downloads, KILL_ALERT_NAME).also { written += it }
+        moduleTurnedOn = true
+        assertFalse("phase a's point was used", hookFile(AFTER_FILE_WRITE).exists())
+        val stored = checkNotNull(fileRow(file)) { "phase a stored no row" }
+        assertEquals("phase a stored the verdict", FileVerdict.RISK, stored.verdict)
+        passed("kill_between_file_write_and_alert_phase_a", "RISK stored at ${stored.scannedAtMs}, no alert before")
+        val alert = awaitAlert(FileAlerts.pathTag(file.path))
+        E2e.waitUntil("alertedKind written", STEP_TIMEOUT_MS) { fileRow(file)?.alertedKind != null }
+        passed(
+            "kill_between_file_write_and_alert_phase_b",
+            "start-up sweep posted ${alert.tag} at ${alert.postTime}, alertedKind=${fileRow(file)?.alertedKind}",
+        )
+    }
+
+    // ---- helpers ----
+
+    /** Scans [file] with the test's queue (EICAR in its list) and returns the HELD row it was moved to. */
+    private fun scanAndHold(file: File): QuarantineEntity {
+        runBlocking { testQueue().scanPaths(listOf(file.path), ScanCause.WATCH) }
+        val held = checkNotNull(heldOf(file.name)) { "${file.name} was not moved: ${fileRow(file)}" }
+        heldIds += held.id
+        return held
+    }
+
+    private fun heldOf(name: String): QuarantineEntity? =
+        runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }
+            .filter { it.originalName == name }
+            .maxByOrNull { it.addedMs }
+
+    private fun fileRow(file: File): FileScanResultEntity? = runBlocking { graph.db.fileScans().get(file.path) }
+
+    /** A [FileScanQueue] like the app's, on the app's database, quarantine and alerts, with the test's list. */
+    private fun testQueue(): FileScanQueue =
+        FileScanQueue(
+            engine = testEngine(),
+            results = graph.db.fileScans(),
+            quarantine = graph.quarantine,
+            restored = graph.db.restoredFiles(),
+            alerts = graph.fileAlerts,
+            settings = FilesOn,
+            access = StorageAccess { graph.storageAccess.check() },
+            hashesListAt = { LIST_TIME },
+            analyzerVersion = KorinNative::nativeAnalyzerVersion,
+            clock = System::currentTimeMillis,
+        )
+
+    private fun testEngine(): FileScanEngine {
+        val list = hashesFile ?: writeHashList(EICAR_SHA256).also { hashesFile = it }
+        val trackers = graph.trackerSignatures
+        return NativeFileScanEngine(
+            native = KorinNative,
+            trackersJson = trackers::json,
+            hashesPath = { list.absolutePath },
+            analyzer = client(),
+            resolver = context.contentResolver,
+            cacheDir = context.cacheDir,
+            trackerIds = { trackers.entries().keys },
+        )
+    }
+
+    private fun pickedScans(): PickedScans =
+        PickedScans(testEngine(), graph.quarantine, graph.providerGate) { DocumentsContract.isDocumentUri(context, it) }
+
+    private fun client(): AnalyzerClient = AnalyzerClient(ServiceAnalyzerBinder(context)).also { clients += it }
+
+    /** A KHS1 list (docs/formats.md) holding [hex], in `cacheDir`. */
+    private fun writeHashList(vararg hex: String): File {
+        val hashes = hex.map(::bytesOf).sortedWith(UNSIGNED_ORDER)
+        val buffer = ByteBuffer.allocate(KHS1_HEADER + SHA256_BYTES * hashes.size).order(ByteOrder.LITTLE_ENDIAN)
+        buffer
+            .put("KHS1".toByteArray(Charsets.US_ASCII))
+            .putShort(1)
+            .putShort(0)
+            .putInt(hashes.size)
+        hashes.forEach { buffer.put(it) }
+        return File(context.cacheDir, "e2e-files-hashes.khs").also { it.writeBytes(buffer.array()) }
+    }
+
+    private fun writeDownload(
+        name: String,
+        bytes: ByteArray,
+    ): File {
+        val file = File(downloads, name)
+        file.writeBytes(bytes)
+        written += file
+        return file
+    }
+
+    private fun writePrivate(
+        name: String,
+        bytes: ByteArray,
+    ): File = File(context.cacheDir, "e2e-$name").also { it.writeBytes(bytes) }.also { written += it }
+
+    private fun turnModuleOn() {
+        moduleTurnedOn = true
+        runBlocking { graph.settings.update { it.copy(filesEnabled = true, realtimeWatch = true) } }
+    }
+
+    private fun requireAccessAndNotifications() {
+        assertTrue(
+            "«Acceso a todos los archivos»: `appops set ${context.packageName} MANAGE_EXTERNAL_STORAGE allow`",
+            graph.storageAccess.check(),
+        )
+        assertEquals(
+            "POST_NOTIFICATIONS not granted",
+            PackageManager.PERMISSION_GRANTED,
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS),
+        )
+        assertTrue("notifications are turned off for the app", notifications.areNotificationsEnabled())
+    }
+
+    private fun alertOf(tag: String): StatusBarNotification? =
+        notifications.activeNotifications.firstOrNull { it.tag == tag && it.id == FileAlerts.ID }
+
+    private fun awaitAlert(tag: String): StatusBarNotification {
+        E2e.waitUntil("the alert $tag", STEP_TIMEOUT_MS, diagnose = ::diagnostics) { alertOf(tag) != null }
+        return checkNotNull(alertOf(tag))
+    }
+
+    private fun watchServiceRunning(): Boolean =
+        E2e
+            .shell("dumpsys activity services ${context.packageName}")
+            .contains("FileWatchService")
+
+    private fun hookFile(name: String): File = File(File(context.filesDir, HOOKS_DIR), name)
+
+    private fun arm(name: String) {
+        val hook = hookFile(name).also { it.parentFile?.mkdirs() }
+        assertTrue("armed $hook", hook.createNewFile() || hook.exists())
+    }
+
+    // ---- the test provider ----
+
+    private fun documents(
+        method: String,
+        arg: String? = null,
+        extras: Bundle.() -> Unit = {},
+    ): Bundle =
+        try {
+            context.contentResolver.call(TestDocumentsProvider.AUTHORITY, method, arg, Bundle().apply(extras))
+                ?: Bundle()
+        } catch (e: IllegalArgumentException) {
+            fail("the test documents provider is not there: $e")
+            Bundle()
+        }
+
+    private fun putDocument(
+        id: String,
+        bytes: ByteArray,
+    ): Uri {
+        documents(TestDocumentsProvider.METHOD_PUT, id) { putByteArray(TestDocumentsProvider.EXTRA_BYTES, bytes) }
+        return TestDocumentsProvider.uriOf(id)
+    }
+
+    private fun documentExists(id: String): Boolean =
+        documents(TestDocumentsProvider.METHOD_EXISTS, id).getBoolean(TestDocumentsProvider.EXTRA_EXISTS)
+
+    private fun documentBytes(id: String): ByteArray? =
+        documents(TestDocumentsProvider.METHOD_READ, id).getByteArray(TestDocumentsProvider.EXTRA_BYTES)
+
+    private fun documentModes(id: String): List<String> =
+        documents(TestDocumentsProvider.METHOD_MODES, id)
+            .getStringArrayList(TestDocumentsProvider.EXTRA_MODES)
+            .orEmpty()
+
+    /** `am start` of `ShareActivity` as the shell with one `EXTRA_STREAM`; what its screen's model shows once done. */
+    private fun share(stream: String): io.github.egt17baa.egtkorin.ui.files.PickedResultState {
+        val monitor = instrumentation.addMonitor(ShareActivity::class.java.name, null, false)
+        try {
+            val component = "${context.packageName}/${ShareActivity::class.java.name}"
+            val out =
+                E2e.shellWithErrors(
+                    "am start -W -a android.intent.action.SEND -t application/octet-stream " +
+                        "--eu android.intent.extra.STREAM $stream -n $component",
+                )
+            E2e.log("$TEST share $stream: ${out.trim().replace('\n', ' ')}")
+            val activity: Activity =
+                checkNotNull(instrumentation.waitForMonitorWithTimeout(monitor, STEP_TIMEOUT_MS)) {
+                    "ShareActivity did not start: $out"
+                }
+            try {
+                var model: PickedResultViewModel? = null
+                instrumentation.runOnMainSync {
+                    model = ViewModelProvider(activity as ShareActivity)[PickedResultViewModel::class.java]
+                }
+                val state = checkNotNull(model).state
+                E2e.waitUntil("the share analysed", STEP_TIMEOUT_MS) { !state.value.scanning }
+                return state.value
+            } finally {
+                instrumentation.runOnMainSync { activity.finish() }
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    // ---- the screen ----
+
+    /** Nodes of the active window whose text is exactly [text], as their bounds on the screen. */
+    private fun nodes(text: String): List<Rect> {
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return emptyList()
+        return root
+            .findAccessibilityNodeInfosByText(text)
+            .filter { it.text?.toString() == text }
+            .map { node -> Rect().also(node::getBoundsInScreen) }
+    }
+
+    /** A real tap (`input tap`) at the middle of [bounds]. */
+    private fun tap(bounds: Rect) {
+        E2e.shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
+        SystemClock.sleep(SETTLE_MS)
+    }
+
+    private fun diagnostics(): String {
+        val active =
+            notifications.activeNotifications.joinToString { "${it.tag}/${it.id}/${it.notification.channelId}" }
+        return "active notifications: $active; analyzer=${AnalyzerHangProbe.analyzerProcesses(context)}"
+    }
+
+    /** The module on, as the test's queue reads it; never written. */
+    private object FilesOn : SettingsRepository {
+        override val settings: Flow<Settings> = flowOf(Settings(filesEnabled = true))
+
+        override suspend fun update(transform: (Settings) -> Settings) = error("read only")
+    }
+
+    private companion object {
+        const val TEST = "FileScanEndToEndTest"
+        const val PASSED = "$TEST passed"
+        const val PHASE_ARGUMENT = "e2eFilesPhase"
+        const val PHASE_MOVE_A = "kill-move-a"
+        const val PHASE_MOVE_B = "kill-move-b"
+        const val PHASE_ALERT_A = "kill-alert-a"
+        const val PHASE_ALERT_B = "kill-alert-b"
+        const val BUDGET_ARGUMENT = "analyzerBudgetMs"
+        const val HOOKS_DIR = "test-hooks"
+        const val MID_MOVE = "mid-move-after-q"
+        const val AFTER_FILE_WRITE = "after-file-verdict-write"
+        const val KILL_MOVE_NAME = "egtkorin-e2e-kill-move.com"
+        const val KILL_ALERT_NAME = "egtkorin-e2e-kill-alert.docx"
+
+        const val EICAR_SHA256 = E2eSamples.EICAR_SHA256
+        const val DEFAULT_BUDGET_MS = 5_000L
+        const val ANALYZE_BUDGET_MS = 60_000L
+        const val STEP_TIMEOUT_MS = 60_000L
+        const val SETTLE_MS = 1_500L
+        const val STUCK_BUDGET_MS = 3_000L
+        const val STUCK_SLACK_MS = 5_000L
+        const val LIST_TIME = 1_800_000_000L
+        const val KHS1_HEADER = 12
+        const val SHA256_BYTES = 32
+
+        val UNSIGNED_ORDER =
+            Comparator<ByteArray> { a, b ->
+                val at = a.indices.firstOrNull { a[it] != b[it] }
+                if (at == null) a.size - b.size else (a[at].toInt() and 0xff) - (b[at].toInt() and 0xff)
+            }
+
+        fun phase(): String? = InstrumentationRegistry.getArguments().getString(PHASE_ARGUMENT)
+
+        fun budgetMs(): Long =
+            InstrumentationRegistry
+                .getArguments()
+                .getString(BUDGET_ARGUMENT)
+                ?.toLongOrNull()
+                ?.takeIf { it in 1..ANALYZE_BUDGET_MS } ?: DEFAULT_BUDGET_MS
+
+        fun eicar(): ByteArray = E2eSamples.eicar()
+
+        fun docxWithMacro(): ByteArray = E2eSamples.docxWithMacro()
+
+        fun sha256Of(bytes: ByteArray): String = E2eSamples.sha256Of(bytes)
+
+        fun bytesOf(hex: String): ByteArray {
+            val pairs = hex.chunked(2)
+            return ByteArray(pairs.size) { pairs[it].toInt(16).toByte() }
+        }
+
+        fun passed(
+            test: String,
+            detail: String,
+        ) {
+            E2e.log("$PASSED $test: $detail (API ${Build.VERSION.SDK_INT})")
+        }
+    }
+}

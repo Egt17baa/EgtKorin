@@ -65,12 +65,19 @@ class AnalyzerHangProbe(
                     killedBy == "unbind"
             }
 
-        /** One log line with every measure (the `killed_by=` field is what CI and the director read). */
+        /**
+         * One log line with every measure (the `killed_by=` field is what CI and the director read). Task 7 m4: both
+         * times are logged, from the call's start: when the pid was gone (`goneAfterCallMs`) and the earliest hour of
+         * the watchdog (`watchdogAfterMs`, the call's start plus its limit). The watchdog arms itself only once the
+         * call reached the process, so its real hour is that or later: `unbind` (gone before it) is never a watchdog
+         * kill, and a pid gone after it is labelled `watchdog` even if the unbind killed it late (failing either way).
+         */
         fun line(): String =
             "outcome=${outcome?.let { it::class.simpleName } ?: "none"} pid=${pid ?: "never seen"} " +
                 "budgetMs=$budgetMs " +
                 "outcomeAfterMs=${outcomeAtMs?.minus(callStartMs) ?: "none"} " +
                 "goneAfterOutcomeMs=${goneAfterOutcomeMs ?: "none"} " +
+                "goneAfterCallMs=${goneAtMs?.minus(callStartMs) ?: "none"} " +
                 "watchdogAfterMs=${watchdogAtMs - callStartMs} killed_by=$killedBy"
     }
 

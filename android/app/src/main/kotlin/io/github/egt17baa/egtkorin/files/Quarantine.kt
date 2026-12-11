@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.net.Uri
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
@@ -385,6 +386,9 @@ class Quarantine(
         } catch (e: IOException) {
             return abandon(row, MoveResult.NotMoved(moveFailureOf(e)))
         }
+        // Emulator fault point (debug only): `<id>.q` is whole, the row is MOVING and the original still in place;
+        // recoverMove must leave one copy when the app comes back (Plan 5b Task 27).
+        TestHooks.point("mid-move-after-q")
         // `<id>.q` holds the analysed bytes and the original is still in its place: now a path goes (a picked
         // document goes afterwards, through its provider, outside the lock: PickedScans.move).
         val refused = (source as? FileSource.Path)?.let { releasePath(file, it.file) }

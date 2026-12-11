@@ -55,6 +55,20 @@ class TestHooksTest {
     }
 
     @Test
+    fun a_flag_is_read_without_being_used_up_and_never_kills() {
+        TestHooks.install(context)
+        dir.mkdirs()
+        assertFalse("not armed", TestHooks.flag("force-no-realtime"))
+        val armed = File(dir, "force-no-realtime").also { it.createNewFile() }
+
+        assertTrue(TestHooks.flag("force-no-realtime"))
+        assertTrue("read again: still armed", TestHooks.flag("force-no-realtime"))
+        assertTrue("never used up", armed.exists())
+        assertFalse(ShadowProcess.wasKilled(Process.myPid()))
+        assertFalse("never a path", TestHooks.flag("../test-hooks/force-no-realtime"))
+    }
+
+    @Test
     fun an_unarmed_point_does_nothing() {
         TestHooks.install(context)
         dir.mkdirs()

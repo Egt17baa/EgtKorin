@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE. -->
+<!-- The test APK only (never the app): «another app's» documents for the emulator tests of «Analizar archivo» and
+     «Compartir con EgtKorin» (Plan 5b Task 27, TestDocumentsProvider). It runs in the test package's own process
+     and uid. [N14]: the test FileScanEndToEndTest.test_documents_provider_is_registered_from_the_test_apk checks on
+     each emulator that the system registers it from this APK (docs/android.md, «Pruebas en el emulador»). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <provider
+            android:name="io.github.egt17baa.egtkorin.files.TestDocumentsProvider"
+            android:authorities="io.github.egt17baa.egtkorin.test.documents"
+            android:exported="true"
+            android:grantUriPermissions="true">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+    </application>
+</manifest>

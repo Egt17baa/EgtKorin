@@ -8,9 +8,11 @@ import android.content.Context
  * The debug build's fault points for the emulator tests do nothing here: this build has no way to arm them, and
  * its DEX must not name them (the CI build job checks it).
  */
-@Suppress("UNUSED_PARAMETER", "UnusedParameter")
+@Suppress("UNUSED_PARAMETER", "UnusedParameter", "FunctionOnlyReturningConstant")
 object TestHooks {
     fun install(context: Context) = Unit
 
     fun point(name: String) = Unit
+
+    fun flag(name: String): Boolean = false
 }
