@@ -64,8 +64,8 @@ enum class RiskReason {
 /**
  * The risk of one app. [rule]: the rule that decided ("H1"…"M5"), null for [RiskLevel.LOW]. [reasons]: every
  * signal found, those of the rule first, then the rest in [RiskReason] order. [unknown]: signals whose fact is unknown
- * and that were scored as present (only [RiskScorer.scoreApkFile]); they are never in [reasons], so nothing claims
- * them, and the app shows them as unknown.
+ * (only [RiskScorer.scoreApkFile]); they never count in the score and are never in [reasons], so nothing claims them,
+ * and the app shows them as unknown.
  */
 data class Risk(
     val level: RiskLevel,
@@ -127,16 +127,15 @@ object RiskScorer {
     }
 
     /**
-     * The risk of an APK file that is not installed (spec Plan 5b §2, «APK sin instalar»; review I9c). The same rules,
-     * but a launcher the manifest leaves to the device (`hiddenFromLauncher == null`, issue `launcher_unknown`) is
-     * never «not hidden»: it is scored as hidden, the worst case, so an unknown fact never lowers the risk of a file
-     * nobody vouches for, and it is listed in [Risk.unknown], not in [Risk.reasons]. A known launcher scores as
-     * [score].
+     * The risk of an APK file that is not installed (spec Plan 5b §5.3, «APK sin instalar»; reviews I9c and Task 11
+     * I1): the same rules on the facts the manifest gives, and an unknown fact never counts, as for an app. A launcher
+     * the manifest leaves to the device (`hiddenFromLauncher == null`) is neither hidden nor shown: it is listed in
+     * [Risk.unknown], and the reply's `launcher_unknown` issue (required by the engine's validator) makes the file's
+     * result partial, never complete. It never adds to the score, so it never makes `apk_high_risk`.
      */
     fun scoreApkFile(f: AppFacts): Risk {
-        if (f.hiddenFromLauncher != null) return score(f)
-        val risk = score(f.copy(hiddenFromLauncher = true))
-        return risk.copy(reasons = risk.reasons - HIDDEN_FROM_LAUNCHER, unknown = listOf(HIDDEN_FROM_LAUNCHER))
+        val risk = score(f)
+        return if (f.hiddenFromLauncher == null) risk.copy(unknown = listOf(HIDDEN_FROM_LAUNCHER)) else risk
     }
 
     private fun signalsOf(f: AppFacts): Set<RiskReason> {

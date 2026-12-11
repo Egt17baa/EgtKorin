@@ -694,7 +694,10 @@ está en `issues`. Ninguna entrada lo hace entrar en pánico. Devuelve un `FileA
 
 - `format`: `zip`, `apk` (ZIP con `AndroidManifest.xml` de primer nivel), `officeopenxml` (ZIP con
   `[Content_Types].xml` de primer nivel), `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`
-  (`ustar` en el byte 257), `ole2` (`D0CF11E0A1B11AE1`) u `other`, por sus primeros bytes;
+  (`ustar` en el byte 257), `ole2` (`D0CF11E0A1B11AE1`) u `other`, por sus primeros bytes; salvo
+  `apk`, que gana a todos: un ZIP con manifiesto de primer nivel detrás de otros datos es un APK (el
+  instalador encuentra el ZIP por su registro de fin), y `apk` viene con el formato `apk` y solo con
+  él (revisión de la Tarea 11, m1);
 - `findings`: `{code, path}` con los códigos de «Códigos de hallazgos»; `path` es la ruta interna
   (`a.zip!/b/c`, sin el nombre del archivo) y `""` es el propio archivo [N5]. En el orden de las
   entradas y, dentro de una entrada, en el de la tabla; como mucho 1000 (`findings_cap`);
@@ -1246,7 +1249,7 @@ compacto, con los campos en este orden:
 | `format` | El `FileFormat` en minúsculas (`zip`, `apk`, `officeopenxml`, `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`, `ole2`, `other`). |
 | `findings` | `{code, path}`: un código de «Códigos de hallazgos» y la ruta interna (`""`: el propio archivo). Como mucho 1000. |
 | `entries` | `{path, sha256}` de cada entrada leída entera, hash en hexadecimal en minúsculas. Como mucho 10 000. |
-| `apk` | `null`, o los datos de un APK de primer nivel: `package` (`null` si no se leyó), `permissions`, los tres booleanos de componentes, `launcher` (`true`, `false` o `null`, que es **desconocido**, nunca «no oculta») y `trackers`. |
+| `apk` | `null`, o los datos de un APK de primer nivel: `package` (`null` si no se leyó), `permissions`, los tres booleanos de componentes, `launcher` (`true`, `false` o `null`, que es **desconocido**: ni «oculta» ni «no oculta», y siempre con `launcher_unknown` o `manifest`) y `trackers`. Con el formato `apk` y solo con él. |
 | `issues` | Los códigos de «Códigos de `issues`» de origen `scan::file` o la respuesta, sin repetir. **Vacía significa análisis completo.** |
 
 **El codificador** (`encode_file_reply`) nunca escribe más de **256 KiB** y siempre escribe una
@@ -1281,7 +1284,11 @@ puntuación de riesgo).
    (`package too long`), cada permiso de 1 a 256 bytes (`invalid permission`) y sin repetidos
    (`duplicate permission`), y los rastreadores como en la respuesta de app; cada código de `issues`,
    uno de `ISSUE_CODES` (los `probe_*` del gancho de prueba solo con `test-hooks`; `unknown issue
-   code`) y sin repetidos (`duplicate issue`).
+   code`) y sin repetidos (`duplicate issue`);
+6. y, por último, que los campos de una respuesta de archivo casen entre sí (`inconsistent reply`;
+   revisión de la Tarea 11, I1 y m1): `apk` no nulo con `format` `apk` y solo con él, y un `launcher`
+   nulo solo con `launcher_unknown` o `manifest` en `issues`. Así un dato desconocido nunca llega en
+   una respuesta completa, aunque el analizador mienta.
 
 Comprobar que `dex_bytes` no pasa de lo que se pidió y que cada `id` está en las firmas de la app es
 cosa de la app, que sabe qué pidió (Plan 5b, Tarea 6); en una respuesta de archivo, que cada
@@ -1346,7 +1353,7 @@ es la tabla entera.
 | `pdf_javascript` | `scan::file` | Un PDF con `/JavaScript` o `/JS` en sus bytes tal cual. |
 | `double_extension` | `scan::file` | Un nombre de entrada con doble extensión engañosa. |
 | `misleading_name` | `scan::file` | Un nombre de entrada con caracteres de control de dirección. |
-| `apk_high_risk` | app (Tarea 14) | Un APK con riesgo alto según `RiskScorer`; un `launcher` desconocido nunca cuenta como «no oculta». |
+| `apk_high_risk` | app (Tarea 14) | Un APK con riesgo alto según `RiskScorer.scoreApkFile`, que puntúa solo los datos conocidos: un `launcher` desconocido no cuenta ni como «oculta» ni como «no oculta» (`Risk.unknown`); su `launcher_unknown` deja el resultado parcial. |
 
 **Ganchos de prueba** (función de cargo `test-hooks`; solo la `.so` de la APK de depuración, como
 `heap-stats`; `release.yml` comprueba que el motor de release no la tiene y `core.yml` que nada más
@@ -1373,7 +1380,7 @@ de errores propia de `korin-jni` (`ThrowKorinAndDefault`): si no puede lanzar `K
 | Código | `KorinErrorKind` | Cuándo | Mensajes |
 |---|---|---|---|
 | `io` | `IO` | Un fichero no se puede abrir o leer (almacenamiento: vale reintentar) | `cannot read list …` (salvo memoria agotada, abajo), `read error: …` |
-| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador (`wrong reply kind`, `unknown file format`, `unknown finding code`, `path too long` de una respuesta, `invalid entry hash`, `package too long`, `invalid permission`, `duplicate permission`…) |
+| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador (`wrong reply kind`, `unknown file format`, `unknown finding code`, `path too long` de una respuesta, `invalid entry hash`, `package too long`, `invalid permission`, `duplicate permission`, `inconsistent reply`…) |
 | `limit` | `LIMIT` | Por encima de un límite | `manifest larger than 1 MiB`, `list file larger than 64 MiB`, `list … is larger than 67108864 bytes`, `configJson`/`upstreamJson`/`trackersJson larger than 1 MiB`, `need 1 to 8 public keys`, `need 1 to 64 paths`, `need 1 to 64 fds`, `budget out of range`, `dex budget out of range`, `too many hashes`, `too many scan contexts`, `invalid trackers: too many trackers: …`, `reply too large`, `name too long`, `filter ids exhausted`, `scan ids exhausted` |
 | `memory` | `MEMORY` | Una reserva de memoria falló (el proceso no aborta) | `cannot read list …: out of memory`, `invalid list …: not enough memory for the hash list`, `invalid list …: not enough memory for the list` |
 | `argument` | `ARGUMENT` | Un argumento de la app que no vale | `null argument: …`, `wrong element type: …`, `list path must be absolute` (también dentro de `invalid filter config: …`), `list path too long`, `path must be absolute`, `path too long`, `sha256 must be 64 lowercase hex characters`, `hash must be 32 bytes`, `public key must be 64 lowercase hex characters`, `bad public key`, `negative size`, `unknown list kind`, `unknown reply kind`, `invalid fd`, `invalid tun fd`, `max must not be negative`, `unknown filter handle`, `filter is stopped`, `filter is a pass-through`, `unknown scan handle`, `scan has no hash list` |

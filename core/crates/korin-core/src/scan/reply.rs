@@ -20,7 +20,7 @@ use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use super::app::{AppTrackers, ScanIssue};
-use super::file::{FileAnalysis, FileFormat};
+use super::file::{FileAnalysis, FileFormat, FileIssue};
 
 /// Version of the reply's shape and of the AIDL contract of the isolated
 /// process. A reply with another `v` is refused.
@@ -240,6 +240,11 @@ pub enum ReplyError {
     Permission,
     #[error("duplicate permission")]
     DuplicatePermission,
+    /// Fields of a file reply that disagree: `apk` facts without the `apk`
+    /// format or the reverse, or an unknown `launcher` without the issue
+    /// that says why (`launcher_unknown` or `manifest`).
+    #[error("inconsistent reply")]
+    Inconsistent,
 }
 
 /// The size gate of a reply, usable before its bytes are copied.
@@ -541,8 +546,9 @@ fn is_platform_permission(p: &str) -> bool {
 /// [`ReplyError::PathTooLong`] (findings), [`ReplyError::PathTooLong`] and
 /// [`ReplyError::EntryHash`] (entries), [`ReplyError::PackageTooLong`],
 /// [`ReplyError::Permission`], [`ReplyError::DuplicatePermission`],
-/// [`ReplyError::TrackerId`], [`ReplyError::DuplicateTracker`] (APK), and
-/// [`ReplyError::UnknownIssue`], [`ReplyError::DuplicateIssue`].
+/// [`ReplyError::TrackerId`], [`ReplyError::DuplicateTracker`] (APK),
+/// [`ReplyError::UnknownIssue`], [`ReplyError::DuplicateIssue`], and last
+/// [`ReplyError::Inconsistent`].
 pub fn parse_reply(bytes: &[u8], expected: ReplyKind) -> Result<Reply, ReplyError> {
     check_reply_len(bytes.len())?;
     let mut raw: RawReply =
@@ -620,6 +626,7 @@ pub fn parse_reply(bytes: &[u8], expected: ReplyKind) -> Result<Reply, ReplyErro
                     return Err(ReplyError::DuplicateIssue);
                 }
             }
+            check_consistent(&format, apk.as_ref(), &seen)?;
             Ok(Reply::File(FileReply {
                 format,
                 findings,
@@ -629,6 +636,26 @@ pub fn parse_reply(bytes: &[u8], expected: ReplyKind) -> Result<Reply, ReplyErro
             }))
         }
     }
+}
+
+/// The fields of a file reply agree (Task 11 review I1 and m1): `apk` facts
+/// come with the `apk` format and only with it, and an unknown `launcher`
+/// comes with the issue that says why, so a reply that carries an unknown
+/// fact is never a complete result, even from a lying analyzer.
+fn check_consistent(
+    format: &str,
+    apk: Option<&ReplyApk>,
+    issues: &BTreeSet<&str>,
+) -> Result<(), ReplyError> {
+    if apk.is_some() != (format == FileFormat::Apk.code()) {
+        return Err(ReplyError::Inconsistent);
+    }
+    let explained = issues.contains(FileIssue::LauncherUnknown.code())
+        || issues.contains(FileIssue::Manifest.code());
+    if apk.is_some_and(|a| a.launcher.is_none()) && !explained {
+        return Err(ReplyError::Inconsistent);
+    }
+    Ok(())
 }
 
 fn json_error(detail: &str) -> ReplyError {

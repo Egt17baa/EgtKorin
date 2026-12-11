@@ -698,12 +698,27 @@ fn file_analysis() -> impl Strategy<Value = korin_core::scan::FileAnalysis> {
         prop::option::of(apk),
         prop::sample::subsequence(FileIssue::ALL.to_vec(), 0..=FileIssue::ALL.len()).prop_shuffle(),
     )
-        .prop_map(|(format, findings, entries, apk, issues)| FileAnalysis {
-            format,
-            findings,
-            entries,
-            apk,
-            issues: issues.iter().map(|i| i.code().to_string()).collect(),
+        .prop_map(|(format, findings, entries, apk, mut issues)| {
+            // What `scan::file` guarantees (and the validator checks): APK
+            // facts with the `apk` format only, and an unknown launcher
+            // with the issue that says why.
+            let format = match (&apk, format) {
+                (Some(_), _) => FileFormat::Apk,
+                (None, FileFormat::Apk) => FileFormat::Zip,
+                (None, other) => other,
+            };
+            let explained = issues.contains(&FileIssue::LauncherUnknown)
+                || issues.contains(&FileIssue::Manifest);
+            if apk.as_ref().is_some_and(|a| a.launcher.is_none()) && !explained {
+                issues.push(FileIssue::LauncherUnknown);
+            }
+            FileAnalysis {
+                format,
+                findings,
+                entries,
+                apk,
+                issues: issues.iter().map(|i| i.code().to_string()).collect(),
+            }
         })
 }
 

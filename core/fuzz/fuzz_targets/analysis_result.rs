@@ -42,6 +42,15 @@ fuzz_target!(|data: &[u8]| {
                             .bytes()
                             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
                 }));
+                // The fields agree (Task 11 review I1, m1).
+                assert_eq!(file.apk.is_some(), file.format == "apk");
+                if file.apk.as_ref().is_some_and(|a| a.launcher.is_none()) {
+                    assert!(
+                        file.issues
+                            .iter()
+                            .any(|i| i == "launcher_unknown" || i == "manifest")
+                    );
+                }
                 if let Some(apk) = &file.apk {
                     assert!(
                         apk.package

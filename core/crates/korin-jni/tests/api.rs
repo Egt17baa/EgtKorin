@@ -1981,6 +1981,11 @@ fn every_api_error_has_its_kind() {
             Content,
             "invalid entry hash",
         ),
+        (
+            e(parse_analysis(&file_reply(&[("issues", "[]")]), "file")),
+            Content,
+            "inconsistent reply",
+        ),
         // One file.
         (e(hash_fd(scan, one_fd[0], 0)), Limit, "budget out of range"),
         (
@@ -2366,14 +2371,26 @@ fn parse_file_accepts_a_valid_reply() {
         parse_analysis(&file_reply(&[]), "file"),
         Ok(String::from_utf8(file_reply(&[])).expect("utf-8"))
     );
-    // `apk` null, an empty package, and the launcher known.
-    assert!(parse_reply(&file_reply(&[("apk", "null")]), ReplyKind::File).is_ok());
+    // `apk` null (with any other format), an empty package, and the launcher known.
+    assert!(
+        parse_reply(
+            &file_reply(&[("format", r#""zip""#), ("apk", "null")]),
+            ReplyKind::File
+        )
+        .is_ok()
+    );
     let apk = r#"{"package":null,"permissions":[],"accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":false,"trackers":[]}"#;
     assert!(parse_reply(&file_reply(&[("apk", apk)]), ReplyKind::File).is_ok());
+    assert!(
+        parse_reply(
+            &file_reply(&[("apk", apk), ("issues", "[]")]),
+            ReplyKind::File
+        )
+        .is_ok()
+    );
     // Every format, finding and issue code.
     for format in [
         "zip",
-        "apk",
         "officeopenxml",
         "pdf",
         "elf",
@@ -2387,7 +2404,11 @@ fn parse_file_accepts_a_valid_reply() {
     ] {
         let f = format!(r#""{format}""#);
         assert!(
-            parse_reply(&file_reply(&[("format", &f)]), ReplyKind::File).is_ok(),
+            parse_reply(
+                &file_reply(&[("format", &f), ("apk", "null")]),
+                ReplyKind::File
+            )
+            .is_ok(),
             "{format}"
         );
     }
@@ -2403,6 +2424,50 @@ fn parse_file_accepts_a_valid_reply() {
         .collect();
     let findings = format!("[{}]", findings.join(","));
     assert!(parse_reply(&file_reply(&[("findings", &findings)]), ReplyKind::File).is_ok());
+}
+
+/// Review I1 (Task 11): an unknown launcher is never a complete result. A
+/// reply whose `apk.launcher` is null must say why (`launcher_unknown`, or
+/// `manifest` when the manifest was not read), so the file stays partial
+/// even if the analyzer lies.
+#[test]
+fn parse_file_rejects_unknown_launcher_without_its_issue() {
+    for issues in [r#"[]"#, r#"["ratio"]"#, r#"["result_limit"]"#] {
+        assert_eq!(
+            parse_file_err(&file_reply(&[("issues", issues)])),
+            "inconsistent reply",
+            "{issues}"
+        );
+    }
+    for issues in [
+        r#"["launcher_unknown"]"#,
+        r#"["manifest"]"#,
+        r#"["ratio","launcher_unknown"]"#,
+    ] {
+        assert!(
+            parse_reply(&file_reply(&[("issues", issues)]), ReplyKind::File).is_ok(),
+            "{issues}"
+        );
+    }
+}
+
+/// Review m1 (Task 11): the fields of a reply agree. `apk` comes with the
+/// `apk` format and only with it.
+#[test]
+fn parse_file_rejects_fields_that_disagree() {
+    for format in ["zip", "pdf", "pe", "other", "officeopenxml", "rar"] {
+        let f = format!(r#""{format}""#);
+        assert_eq!(
+            parse_file_err(&file_reply(&[("format", &f)])),
+            "inconsistent reply",
+            "{format} with apk facts"
+        );
+    }
+    assert_eq!(
+        parse_file_err(&file_reply(&[("apk", "null")])),
+        "inconsistent reply",
+        "apk format without apk facts"
+    );
 }
 
 #[test]
@@ -2447,10 +2512,15 @@ fn parse_file_rejects_unknown_code() {
     #[cfg(feature = "test-hooks")]
     assert!(
         parse_reply(
-            &file_reply(&[(
-                "issues",
-                r#"["probe_files_denied","probe_quarantine_denied","probe_net_open"]"#
-            )]),
+            // As the test hook answers: no format read, no APK facts.
+            &file_reply(&[
+                ("format", r#""other""#),
+                ("apk", "null"),
+                (
+                    "issues",
+                    r#"["probe_files_denied","probe_quarantine_denied","probe_net_open"]"#
+                ),
+            ]),
             ReplyKind::File
         )
         .is_ok()

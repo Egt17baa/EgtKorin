@@ -8,7 +8,7 @@
 use korin_core::scan::reply::MAX_REPLY_BYTES;
 use korin_core::scan::reply::{FINDING_CODES, ISSUE_CODES};
 use korin_core::scan::{
-    Deadline, FileAnalysis, FileLimits, Limits, Reply, ReplyKind, TopLevel, TrackerDb,
+    Deadline, FileAnalysis, FileFormat, FileLimits, Limits, Reply, ReplyKind, TopLevel, TrackerDb,
     analyze_file, encode_file_reply, parse_reply,
 };
 use libfuzzer_sys::fuzz_target;
@@ -90,6 +90,8 @@ fn check(a: &FileAnalysis) {
     for (p, _) in &a.entries {
         assert!(p.len() <= 4096);
     }
+    // APK facts come with the `apk` format and only with it.
+    assert_eq!(a.apk.is_some(), a.format == FileFormat::Apk);
     if let Some(apk) = &a.apk {
         // A manifest that was not read gives no facts; a manifest read whole
         // may still leave the launcher unknown (an unresolved `enabled`), but
