@@ -18,8 +18,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   `SystemForegroundService` (there or not, in the foreground or not, with which id) and for the isolated analyzer
  *   (`FileAnalyzerService`: bound while its record is there). A sample counts from the start to the end of its call.
  *
- * Nothing here asserts: [shape] classifies what was seen (readings (i), (ii), (iii) of director decisions 5 §1) and
- * [lines] prints it, the changes only, with times from [enqueueAtMs].
+ * Nothing here asserts: [violations] applies the five rules of director decisions 6 §3.2 ([ForegroundRules]),
+ * [shape] classifies what was seen (readings (i), (ii), (iii) of director decisions 5 §1) and [lines] prints it, the
+ * changes only, with times from [enqueueAtMs].
  */
 internal class ForegroundTimeline(
     private val packageName: String,
@@ -47,6 +48,9 @@ internal class ForegroundTimeline(
                     val sample = ServiceDumps.parse(dump, from, clock())
                     samples += sample
                     if (rawShown == null && sample.service != ServiceState.Absent) rawShown = ServiceDumps.excerpt(dump)
+                    // A short rest bounds the sampler's load on the emulator (review m4); the gap stays far below
+                    // the 20-30 ms plain window and the 50 ms looks.
+                    Thread.sleep(SAMPLER_REST_MS)
                 }
             }, "foreground-timeline").apply {
                 isDaemon = true
@@ -59,12 +63,17 @@ internal class ForegroundTimeline(
         sampler?.join(SAMPLER_JOIN_MS)
     }
 
-    /** One look of the test: every `FULL` work and the id-3 notification (tag null), or its absence. */
+    /**
+     * One look of the test: every `FULL` work and the id-3 notification (tag null), or its absence. [atMs] is the
+     * time taken **before** the work states were read (director decisions 6 §3.2): a look's state is never newer
+     * than its stamp, so a window that ends at it cannot take in a sample from after the work ended.
+     */
     fun poll(
+        atMs: Long,
         works: List<WorkInfo>,
         notification: StatusBarNotification?,
     ) {
-        val at = clock()
+        val at = atMs
         val seen = works.map { WorkSeen(it.id.short(), it.state.name) }
         // A work first seen now was enqueued at the latest «Analizar ahora» before this look.
         val since = enqueues.lastOrNull { it <= at } ?: at
@@ -88,7 +97,12 @@ internal class ForegroundTimeline(
         endSeenAtMs = clock()
     }
 
-    fun shape(): ForegroundShape = ForegroundShapes.classify(polls.toList(), samples.toList(), firstSeen, endSeenAtMs)
+    fun recorded() = RecordedTimeline(polls.toList(), samples.toList(), firstSeen.toMap(), endSeenAtMs)
+
+    fun shape(): ForegroundShape = ForegroundShapes.classify(recorded())
+
+    /** The five rules' violations (empty: the run kept its foreground as ruled). */
+    fun violations(): List<String> = ForegroundRules.check(recorded())
 
     /** The timeline, one entry per change, then the first raw dump with the service in it. */
     fun lines(): List<String> {
@@ -116,6 +130,7 @@ internal class ForegroundTimeline(
 
     private companion object {
         const val SAMPLER_JOIN_MS = 10_000L
+        const val SAMPLER_REST_MS = 10L
     }
 }
 
@@ -260,19 +275,11 @@ internal data class ForegroundShape(
 }
 
 internal object ForegroundShapes {
-    private data class Window(
-        val fromMs: Long,
-        val toMs: Long,
-    )
-
-    fun classify(
-        polls: List<TimelinePoll>,
-        samples: List<ServiceSample>,
-        firstSeen: Map<String, Long>,
-        endSeenAtMs: Long?,
-    ): ForegroundShape {
-        val end = endSeenAtMs ?: (polls.lastOrNull()?.atMs ?: 0L)
-        val windows = windows(polls.filter { it.atMs < end }, firstSeen)
+    fun classify(timeline: RecordedTimeline): ForegroundShape {
+        val polls = timeline.polls
+        val samples = timeline.samples
+        val end = timeline.endMs
+        val windows = timeline.windows()
         val inWindow = { at: Long -> windows.any { at >= it.fromMs && at <= it.toMs } }
         val firstFrom = windows.firstOrNull()?.fromMs ?: end
         val during = polls.filter { it.atMs < end && inWindow(it.atMs) }
@@ -307,21 +314,6 @@ internal object ForegroundShapes {
             "svc-unsampled".takeIf { !noWindow && fitted.isEmpty() },
         ).ifEmpty { listOf("ok") }
     }
-
-    private fun windows(
-        polls: List<TimelinePoll>,
-        firstSeen: Map<String, Long>,
-    ): List<Window> =
-        polls
-            .flatMap { poll -> poll.works.filter { it.state == WorkInfo.State.RUNNING.name }.map { it.id to poll } }
-            .groupBy({ it.first }, { it.second })
-            .mapNotNull { (id, running) ->
-                val since = firstSeen[id] ?: return@mapNotNull null
-                val from =
-                    running.firstOrNull { poll -> poll.notification.let { it != null && it.postTimeMs >= since } }
-                        ?: return@mapNotNull null
-                Window(from.atMs, running.last().atMs)
-            }.sortedBy { it.fromMs }
 
     /** `A>B>A`: the values in order, repeats folded; `-` when empty. */
     fun runs(values: List<String>): String =

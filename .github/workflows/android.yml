@@ -606,13 +606,20 @@ jobs:
             adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
           fi
           # What a failed run leaves to read: the app's own warnings, crashes, the VPN, the system's view of the
-          # app's services and notifications (ActivityManager, NotificationService, WorkManager's WM-* tags, at the
-          # INFO level WorkManager logs by default; Task 6d), the default network and the stub's log.
+          # app's services and notifications (ActivityManager, NotificationService, WorkManager's WM-* tags; Task 6d),
+          # the low-memory killer and the memory left (Task 6d round 3: a run killed for memory, not by a fault, must
+          # be told apart), the default network and the stub's log.
           dump_failure() {
-            echo "--- logcat (EgtKorin, AndroidRuntime, linker, DEBUG, Vpn, ActivityManager, NotificationService, WM-*)"
+            echo "--- logcat (EgtKorin, AndroidRuntime, linker, DEBUG, Vpn, ActivityManager, NotificationService, WM-*, lmkd)"
             adb logcat -d \
-              | grep -E ' [VDIWEF] (EgtKorin|AndroidRuntime|linker|DEBUG|Vpn|ActivityManager|NotificationService|WM-[A-Za-z]+) *: ' \
+              | grep -E ' [VDIWEF] (EgtKorin|AndroidRuntime|linker|DEBUG|Vpn|ActivityManager|NotificationService|WM-[A-Za-z]+|lowmemorykiller|lmkd) *: ' \
               | tail -n 1500 || true
+            echo "--- dumpsys meminfo $pkg"
+            adb shell dumpsys meminfo "$pkg" | head -n 40 || true
+            echo "--- /proc/pressure/memory (absent before Android 10's kernels)"
+            adb shell cat /proc/pressure/memory 2>&1 || true
+            echo "--- /proc/meminfo"
+            adb shell cat /proc/meminfo | head -n 8 || true
             echo "--- dumpsys activity services $pkg"
             adb shell dumpsys activity services "$pkg" | head -n 200 || true
             echo "--- dumpsys notification (records of $pkg)"
@@ -621,6 +628,10 @@ jobs:
             adb shell dumpsys connectivity | grep -iE 'vpn|dns' | head -n 60 || true
             echo "--- e2e DNS stub log"
             tail -n 50 "$RUNNER_TEMP/e2e-stub.log" || true
+          }
+          # The app's lines in the crash buffer (a crash of its own, not a kill by the system, writes one).
+          crash_lines() {
+            adb logcat -d -b crash 2>/dev/null | grep -cE "Process: $pkg|>>> $pkg" || true
           }
           # True when an `am instrument` output ($1) is a pass.
           run_passed() {
@@ -661,40 +672,85 @@ jobs:
           # shell user). Each FULL run reads every app again (rooted-looking images: full analysis of every app).
           target_on_device=/data/local/tmp/egtkorin-e2e-target.apk
           adb push "$RUNNER_TEMP/e2e-target/e2e-target.apk" "$target_on_device"
+          stress="${FOREGROUND_STRESS:-false}"
+          # Task 6d round 3 (review m3): the stress counts are whole numbers, with at least one class run.
+          if [ "$stress" = "true" ]; then
+            if ! [[ "$FOREGROUND_STRESS_RUNS" =~ ^[0-9]+$ && "$FOREGROUND_REPLACE_RUNS" =~ ^[0-9]+$ ]] \
+              || [ "$FOREGROUND_STRESS_RUNS" -lt 1 ]; then
+              echo "::error::foreground stress counts must be whole numbers, with at least one class run" \
+                "(runs '$FOREGROUND_STRESS_RUNS', replace runs '$FOREGROUND_REPLACE_RUNS')"
+              exit 1
+            fi
+          fi
+          crashes_before="$(crash_lines)"
           out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" \
             -e class "$worker_test" "$runner" 2>&1 || true)"
           # Task 6d: the app's app-ops warning (InstalledApps reads another app's overlay op), counted in every run,
           # green or red, so the count can be compared between them.
           echo "EgtKorin warnings naming UPDATE_APP_OPS_STATS: $(adb logcat -d -s EgtKorin:W | grep -c UPDATE_APP_OPS_STATS || true)"
-          check_run "app scan worker end to end (final review R3 M2)" "$out"
-          passed="$(adb logcat -d -s EgtKorinE2E:I || true)"
-          for t in full_scan_runs_as_foreground_work_to_the_end \
-            full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end \
-            install_while_the_filter_is_active_is_scanned_at_once; do
-            if ! grep -q "AppScanWorkerEndToEndTest passed $t:" <<<"$passed"; then
-              echo "::error::AppScanWorkerEndToEndTest.$t did not log that it passed (skipped or not run)"
-              exit 1
+          # Task 6d round 3 (review m2): in the manual stress, a red run here is recorded and the stress loop still
+          # runs (the job fails at its end); on push and pull_request it fails the job at once, as before.
+          first_red=0
+          first_killed=0
+          if [ "$stress" = "true" ] && ! run_passed "$out"; then
+            printf '%s\n' "$out"
+            adb logcat -d -s EgtKorinE2E:I || true
+            if grep -qF 'Process crashed' <<<"$out" && [ "$(crash_lines)" -le "$crashes_before" ]; then
+              first_killed=1
+              echo "::warning::app scan worker end to end: the app's process was killed (no crash of its own)"
+            else
+              first_red=1
+              echo "::warning::app scan worker end to end failed on the emulator; the foreground stress still runs"
             fi
-          done
+            dump_failure
+          else
+            check_run "app scan worker end to end (final review R3 M2)" "$out"
+            passed="$(adb logcat -d -s EgtKorinE2E:I || true)"
+            for t in full_scan_runs_as_foreground_work_to_the_end \
+              full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end \
+              install_while_the_filter_is_active_is_scanned_at_once; do
+              if ! grep -q "AppScanWorkerEndToEndTest passed $t:" <<<"$passed"; then
+                echo "::error::AppScanWorkerEndToEndTest.$t did not log that it passed (skipped or not run)"
+                exit 1
+              fi
+            done
+          fi
+          first_memory="$(adb logcat -d -s EgtKorinE2E:I | grep -F ' memory [' || true)"
           # Task 6d (director decisions 6 §2), manual input only: the worker class FOREGROUND_STRESS_RUNS times in this
           # emulator session, then its directed reproduction (a FULL run replaced while it runs) FOREGROUND_REPLACE_RUNS
-          # times. Each run is tagged (-e e2eRunTag) and its foreground shapes are counted; a red run does not stop the
-          # loop: its output, timelines and the system's view are printed, and the job fails at the end.
-          if [ "${FOREGROUND_STRESS:-false}" = "true" ]; then
+          # times. Each run is tagged (-e e2eRunTag); its foreground shapes are counted (2 per class run, one per FULL
+          # test; 1 per replace run: review m7) and its memory lines kept. A red run does not stop the loop: its
+          # output, timelines and the system's view are printed, and the job fails at the end. A run whose process
+          # the system killed (the instrumentation reports a crash, the crash buffer has no new line of the app's;
+          # director decisions 6 §3.5) is counted apart, with the low-memory killer's lines, and does not fail the job.
+          if [ "$stress" = "true" ]; then
             shapes="$RUNNER_TEMP/foreground-shapes.txt"
+            memory="$RUNNER_TEMP/foreground-memory.txt"
             : > "$shapes"
-            red=0
+            printf '%s\n' "$first_memory" | grep -F ' memory [' > "$memory" || true
+            red="$first_red"
+            killed="$first_killed"
             stress_run() {
-              local kind="$1" tag="$2" out lines
-              shift 2
+              local kind="$1" tag="$2" want="$3" out lines count before
+              shift 3
               adb logcat -c || true
+              before="$(crash_lines)"
               out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" -e e2eRunTag "$tag" \
                 "$@" "$runner" 2>&1 || true)"
               lines="$(adb logcat -d -s EgtKorinE2E:I | grep -F "[$tag]" || true)"
               { grep -F " shape [$tag] " <<<"$lines" || true; } | sed "s/.* shape \[[^]]*\] /$kind /" >> "$shapes"
-              if ! run_passed "$out" || ! grep -qF " shape [$tag] " <<<"$lines"; then
+              { grep -F " memory [$tag] " <<<"$lines" || true; } >> "$memory"
+              count="$({ grep -F " shape [$tag] " <<<"$lines" || true; } | grep -c . || true)"
+              if ! run_passed "$out" && grep -qF 'Process crashed' <<<"$out" && [ "$(crash_lines)" -le "$before" ]; then
+                killed=$((killed + 1))
+                echo "::warning::foreground stress run $tag ($kind): the app's process was killed (no crash of its own)"
+                printf '%s\n' "$out" "$lines"
+                adb logcat -d | grep -E ' (lowmemorykiller|lmkd) *: |ActivityManager *: (Kill|Low|Process .* has died)' \
+                  | tail -n 200 || true
+                dump_failure
+              elif ! run_passed "$out" || [ "$count" -ne "$want" ]; then
                 red=$((red + 1))
-                echo "::warning::foreground stress run $tag ($kind) red or without a shape"
+                echo "::warning::foreground stress run $tag ($kind) red, or $count shape lines (want $want)"
                 printf '%s\n' "$out" "$lines"
                 dump_failure
               elif grep -F " shape [$tag] " <<<"$lines" | grep -vqF 'class=ok '; then
@@ -702,16 +758,25 @@ jobs:
               fi
             }
             for i in $(seq 1 "$FOREGROUND_STRESS_RUNS"); do
-              stress_run class "class-$i" -e class "$worker_test"
+              stress_run class "class-$i" 2 -e class "$worker_test"
             done
             for i in $(seq 1 "$FOREGROUND_REPLACE_RUNS"); do
-              stress_run replace "replace-$i" -e e2eForegroundReplace true \
+              stress_run replace "replace-$i" 1 -e e2eForegroundReplace true \
                 -e class "$worker_test#full_scan_replaced_while_running_keeps_the_foreground"
             done
             echo "--- foreground shapes on API $sdk (count, run kind, test: shape)"
             sort "$shapes" | uniq -c
-            total=$((FOREGROUND_STRESS_RUNS + FOREGROUND_REPLACE_RUNS))
-            echo "foreground stress on API $sdk: $red red of $total runs"
+            # Task 6d round 3: the memory of every FULL run (peak PSS of the app and of :analyzer, free memory at its
+            # start), with the largest peaks on this API.
+            echo "--- foreground stress memory on API $sdk (one line per FULL run)"
+            cat "$memory"
+            app_max="$({ grep -oE 'appPeakPssKb=[0-9]+' "$memory" || true; } | cut -d= -f2 | sort -n | tail -n 1)"
+            analyzer_max="$({ grep -oE 'analyzerPeakPssKb=[0-9]+' "$memory" || true; } | cut -d= -f2 | sort -n | tail -n 1)"
+            echo "foreground stress memory on API $sdk: $(grep -c . "$memory" || true) FULL runs," \
+              "largest app peak PSS ${app_max:-none} KB, largest :analyzer peak PSS ${analyzer_max:-none} KB," \
+              "$killed runs killed by the system"
+            total=$((1 + FOREGROUND_STRESS_RUNS + FOREGROUND_REPLACE_RUNS))
+            echo "foreground stress on API $sdk: $red red, $killed killed, of $total runs (the first, unstressed, included)"
             if [ "$red" -ne 0 ]; then
               echo "::error::foreground stress: $red red of $total runs on API $sdk"
               exit 1

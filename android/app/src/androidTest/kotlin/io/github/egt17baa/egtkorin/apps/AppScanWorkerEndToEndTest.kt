@@ -115,7 +115,8 @@ class AppScanWorkerEndToEndTest {
     fun full_scan_runs_as_foreground_work_to_the_end() {
         val run = runFull("full_scan_runs_as_foreground_work_to_the_end")
         assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
-        passed("full_scan_runs_as_foreground_work_to_the_end", "$run, pid $pid")
+        val negative = leftNotificationIsReported(run.timeline)
+        passed("full_scan_runs_as_foreground_work_to_the_end", "${run.summary}, $negative, pid $pid")
     }
 
     @Test
@@ -129,7 +130,8 @@ class AppScanWorkerEndToEndTest {
         assertTrue("the filter left Active during the FULL run: $left", left.isEmpty())
         assertFilterActive()
         assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
-        passed("full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end", "$run, filter Active, pid $pid")
+        val test = "full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end"
+        passed(test, "${run.summary}, filter Active, pid $pid")
     }
 
     @Test
@@ -183,6 +185,7 @@ class AppScanWorkerEndToEndTest {
             InstrumentationRegistry.getArguments().getString(REPLACE_ARGUMENT) == "true",
         )
         val test = "full_scan_replaced_while_running_keeps_the_foreground"
+        val memory = MemorySampler(context.packageName).apply { start() }
         settleBeforeFull()
         deleteRows()
         val earlier = infos(AppScanScheduler.FULL_WORK).map { it.id }.toSet()
@@ -190,20 +193,7 @@ class AppScanWorkerEndToEndTest {
         val timeline = ForegroundTimeline(context.packageName, startAt).apply { start() }
         var last = emptyList<WorkInfo>()
         try {
-            repeat(REPLACES) { round ->
-                val before = infos(AppScanScheduler.FULL_WORK).map { it.id }.toSet()
-                val enqueuedAt = System.currentTimeMillis()
-                if (round > 0) timeline.enqueued()
-                assertTrue("«Analizar ahora» did not start FULL run $round", runBlocking { graph.resumeAppScan() })
-                val what = "FULL run $round running with its notification"
-                E2e.waitUntil(what, STEP_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
-                    "${timelineText(timeline, startAt)}\n${diagnostics()}"
-                }) {
-                    val (all, shown) = look(timeline)
-                    val running = all.any { it.id !in before && it.state == WorkInfo.State.RUNNING }
-                    running && shown != null && shown.postTime >= enqueuedAt
-                }
-            }
+            replaceWhileRunning(timeline, startAt)
             timeline.enqueued()
             assertTrue("«Analizar ahora» did not start the last FULL run", runBlocking { graph.resumeAppScan() })
             E2e.waitUntil("the last FULL work to end", FULL_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
@@ -216,35 +206,85 @@ class AppScanWorkerEndToEndTest {
             watchTail(timeline)
         } finally {
             timeline.stop()
+            memory.stop()
         }
         val shape = logTimeline(test, timeline, startAt)
+        logMemory(test, memory)
         val mine = last.filter { it.state != WorkInfo.State.CANCELLED }
         assertEquals("one FULL work not replaced: ${describe(last)}", 1, mine.size)
         assertEquals("the last FULL work's end: ${describe(last)}", WorkInfo.State.SUCCEEDED, mine.single().state)
-        assertTrue("foreground fault after $REPLACES replacements: $shape", !shape.faults)
+        // Rules 1 and 5 (director decisions 6 §3.2) over every work; rules 2-4 are the class tests' (a replaced run
+        // may be cancelled before its flagged notification is seen).
+        val faults = timeline.violations().filter { it.startsWith("R1") || it.startsWith("R5") }
+        assertTrue(
+            "foreground fault after $REPLACES replacements: $faults\n${timelineText(timeline, startAt)}",
+            faults.isEmpty(),
+        )
         assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
-        passed(test, "$REPLACES replaced, last SUCCEEDED, foreground timeline $shape, pid $pid")
+        passed(test, "$REPLACES replaced, last SUCCEEDED, foreground timeline $shape, ${memory.summary()}, pid $pid")
+    }
+
+    /**
+     * Starts `FULL` [REPLACES] times, each start replacing the run before it, and waits each time until the new work is
+     * RUNNING with its own notification.
+     */
+    private fun replaceWhileRunning(
+        timeline: ForegroundTimeline,
+        startAt: Long,
+    ) {
+        val newSeenAt = mutableMapOf<UUID, Long>()
+        repeat(REPLACES) { round ->
+            val before = infos(AppScanScheduler.FULL_WORK).map { it.id }.toSet()
+            val enqueuedAt = System.currentTimeMillis()
+            if (round > 0) timeline.enqueued()
+            assertTrue("«Analizar ahora» did not start FULL run $round", runBlocking { graph.resumeAppScan() })
+            val what = "FULL run $round running with its notification"
+            E2e.waitUntil(what, STEP_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
+                "${timelineText(timeline, startAt)}\n${diagnostics()}"
+            }) {
+                // Stamped before the look's query, as every look is: a notification posted between the query and a
+                // later stamp would otherwise never count.
+                val lookAt = System.currentTimeMillis()
+                val (all, shown) = look(timeline)
+                // The new work's own notification: posted after the new work was first seen, by which time the
+                // replaced one can no longer post (its setForeground throws once it is cancelled; review m5).
+                val fresh = all.filter { it.id !in before }
+                for (work in fresh) {
+                    if (work.id !in newSeenAt) newSeenAt[work.id] = lookAt
+                }
+                val since = fresh.mapNotNull { newSeenAt[it.id] }.minOrNull() ?: enqueuedAt
+                fresh.any { it.state == WorkInfo.State.RUNNING } && shown != null && shown.postTime >= since
+            }
+        }
     }
 
     // ---- the FULL run ----
 
+    /** What a `FULL` run returns: its passed line's text and its recorded timeline. */
+    private class FullRun(
+        val summary: String,
+        val timeline: ForegroundTimeline,
+    )
+
     /**
-     * Deletes every row of the app scan, starts `FULL` as «Analizar ahora» does and waits for it to end, watching for
-     * its foreground notification; [during] sees the filter's state at each look. Returns what the run's passed line
-     * says.
+     * Deletes every row of the app scan, starts `FULL` as «Analizar ahora» does and waits for it to end, recording its
+     * foreground timeline and its memory; [during] sees the filter's state at each look. The foreground is asserted
+     * by the five rules of director decisions 6 §3.2 ([ForegroundRules]) over the timeline.
      */
     private fun runFull(
         test: String,
         during: (FilterState) -> Unit = {},
-    ): String {
+    ): FullRun {
+        // From before the module's own FULL run (settle) to the end of the tail: a kill during either is explained.
+        val memory = MemorySampler(context.packageName).apply { start() }
         settleBeforeFull()
         deleteRows()
         // This run's work is the one whose id is new (one the module enqueued is replaced, and ends CANCELLED).
         val earlier = infos(AppScanScheduler.FULL_WORK).map { it.id }.toSet()
         val startAt = System.currentTimeMillis()
         val timeline = ForegroundTimeline(context.packageName, startAt).apply { start() }
+        val channels = mutableSetOf<String>()
         var last = emptyList<WorkInfo>()
-        var foreground: StatusBarNotification? = null
         var seenRunning = false
         try {
             assertTrue("«Analizar ahora» did not start the FULL run", runBlocking { graph.resumeAppScan() })
@@ -255,8 +295,8 @@ class AppScanWorkerEndToEndTest {
                 last = all.filter { it.id !in earlier }
                 if (last.any { it.state == WorkInfo.State.RUNNING }) {
                     seenRunning = true
-                    // Only one posted after this run was enqueued is this run's.
-                    if (foreground == null) foreground = shown?.takeIf { it.postTime >= startAt }
+                    // The channel of this run's notification (one posted after this run was enqueued).
+                    shown?.takeIf { it.postTime >= startAt }?.let { channels += it.notification.channelId.toString() }
                 }
                 during(graph.filterStatus.state.value)
                 ended(last)
@@ -265,35 +305,65 @@ class AppScanWorkerEndToEndTest {
             watchTail(timeline)
         } finally {
             timeline.stop()
+            memory.stop()
         }
         val tookMs = System.currentTimeMillis() - startAt
         val shape = logTimeline(test, timeline, startAt)
+        logMemory(test, memory)
         val mine = last.filter { it.state != WorkInfo.State.CANCELLED }
         assertEquals("one FULL work of this run that was not replaced: ${describe(last)}", 1, mine.size)
         val end = mine.single().state
         assertEquals("the FULL work's end: ${describe(last)}\n${diagnostics()}", WorkInfo.State.SUCCEEDED, end)
         assertTrue("the FULL work was never seen RUNNING: ${describe(last)}", seenRunning)
-        val shown =
-            foreground
-                ?: throw AssertionError(
-                    "no notification id ${AppScanWorker.NOTIFICATION_ID} posted after $startAt while the FULL " +
-                        "work ran " +
-                        "(foreground refused?)\n" +
-                        diagnostics(),
-                )
-        assertEquals(AppScanWorker.CHANNEL, shown.notification.channelId)
+        // The five rules (director decisions 6 §3.2): the service in the foreground with id 3 at every sample; the
+        // flagged notification seen; a plain one only at the start, with the service foreground, for at most 2 s;
+        // none after the flagged one; none 5 s after the end. They replace the check of the first notification seen.
+        val violations = timeline.violations()
         assertTrue(
-            "not a foreground service's notification: flags 0x${Integer.toHexString(shown.notification.flags)}",
-            shown.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0,
+            "the FULL run's foreground broke the rules: $violations\n${timelineText(timeline, startAt)}\n" +
+                diagnostics(),
+            violations.isEmpty(),
         )
+        assertEquals("the id-3 notification's channel", setOf(AppScanWorker.CHANNEL), channels)
         // The pass ran: a reconcile ended after the start, the first scan is done and this run wrote rows.
         val cursor = runBlocking { graph.scanCursor.cursor.first() }
         assertTrue("no reconcile since the start: $cursor", (cursor.lastFullReconcileMs ?: 0) >= startAt)
         assertNotNull("the first scan is not done: $cursor", cursor.initialScanDoneMs)
         val rows = runBlocking { graph.db.appScans().all() }.count { it.scannedAtMs >= startAt }
         assertTrue("no row written by the FULL run", rows > 0)
-        return "FULL SUCCEEDED in ${tookMs}ms, foreground notification ${AppScanWorker.NOTIFICATION_ID} on " +
-            "${AppScanWorker.CHANNEL}, $rows rows, foreground timeline $shape"
+        val summary =
+            "FULL SUCCEEDED in ${tookMs}ms, foreground notification ${AppScanWorker.NOTIFICATION_ID} on " +
+                "${AppScanWorker.CHANNEL}, $rows rows, foreground rules kept, foreground timeline $shape, " +
+                memory.summary()
+        return FullRun(summary, timeline)
+    }
+
+    /**
+     * The on-device negative of rule 5 (director decisions 6 §3.2): after the run, the test itself (in the app's
+     * process) posts a plain notification with id 3, looks once more, and the rules must report it as left behind
+     * (rule 5 only); then it is cancelled and gone before the next test.
+     */
+    private fun leftNotificationIsReported(timeline: ForegroundTimeline): String {
+        val plain =
+            Notification
+                .Builder(context, AppScanWorker.CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle("e2e: left behind on purpose")
+                .build()
+        notifications.notify(AppScanWorker.NOTIFICATION_ID, plain)
+        try {
+            val what = "the test's own id-3 notification shown"
+            E2e.waitUntil(what, STEP_TIMEOUT_MS) { foregroundNotification() != null }
+            look(timeline)
+            val violations = timeline.violations()
+            val reported = violations.any { it.startsWith("R5") }
+            assertTrue("rule 5 did not report the test's own leftover: $violations", reported)
+            assertTrue("rules other than 5 reported: $violations", violations.all { it.startsWith("R5") })
+            return "negative: ${violations.single()}"
+        } finally {
+            notifications.cancel(AppScanWorker.NOTIFICATION_ID)
+            E2e.waitUntil("the test's own id-3 notification gone", STEP_TIMEOUT_MS) { foregroundNotification() == null }
+        }
     }
 
     private fun deleteRows() {
@@ -309,18 +379,22 @@ class AppScanWorkerEndToEndTest {
 
     // ---- the foreground timeline (director decisions 6 §2) ----
 
-    /** One look: every `FULL` work and the id-3 notification, recorded in [timeline]; returns both. */
+    /**
+     * One look: every `FULL` work and the id-3 notification, recorded in [timeline] with the time taken before the
+     * works are read; returns both.
+     */
     private fun look(timeline: ForegroundTimeline): Pair<List<WorkInfo>, StatusBarNotification?> {
+        val at = System.currentTimeMillis()
         val all = infos(AppScanScheduler.FULL_WORK)
         noteFinished(all)
         val shown = foregroundNotification()
-        timeline.poll(all, shown)
+        timeline.poll(at, all, shown)
         return all to shown
     }
 
-    /** Keeps looking for [TAIL_MS] after the end: a notification left behind is seen (reading (iii)). */
+    /** Keeps looking for the rules' tail after the end: a notification left behind is seen (reading (iii)). */
     private fun watchTail(timeline: ForegroundTimeline) {
-        val until = System.currentTimeMillis() + TAIL_MS
+        val until = System.currentTimeMillis() + ForegroundRules.TAIL_MS
         while (System.currentTimeMillis() < until) {
             look(timeline)
             SystemClock.sleep(POLL_MS)
@@ -345,6 +419,14 @@ class AppScanWorkerEndToEndTest {
             .maxByOrNull { it.value }
             ?.let { "previous FULL ${it.key.short()} first seen finished ${startAt - it.value}ms before the enqueue" }
             ?: "no earlier FULL seen finished in this process"
+
+    /** Logs the run's memory (CI's memory table, director decisions 6 §3.3). */
+    private fun logMemory(
+        test: String,
+        memory: MemorySampler,
+    ) {
+        E2e.log("$TEST memory [${runTag()}] $test: ${memory.line()} (API ${Build.VERSION.SDK_INT})")
+    }
 
     /** Logs the timeline and its shape (CI counts the shapes); returns the shape. */
     private fun logTimeline(
@@ -521,9 +603,6 @@ class AppScanWorkerEndToEndTest {
         const val REPLACE_ARGUMENT = "e2eForegroundReplace"
         const val RUN_TAG_ARGUMENT = "e2eRunTag"
         const val REPLACES = 3
-
-        /** How long the notification is watched after the end (director decisions 5 §1: 5 s). */
-        const val TAIL_MS = 5_000L
 
         /** When each `FULL` work was first seen finished, across the tests of one run of the class (one process). */
         val finishedSeenAt = mutableMapOf<UUID, Long>()
