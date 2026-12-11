@@ -106,7 +106,8 @@ internal data class WorkWindow(
  * The five rules of director decisions 6 §3.2 for a `FULL` run's foreground, over a recorded timeline. Pure: the
  * self-test (`ForegroundRulesTest`) feeds it made-up timelines. Each violation starts with its rule (`R1`…`R5`).
  *
- * 1. Every service sample wholly inside a work's window says foreground with id 3, and there is at least one.
+ * 1. Every service sample wholly inside a work's window says foreground with id 3, and there is at least one. One
+ *    handover gap is allowed per window (decisions 6 §11, see [notForeground]).
  * 2. A notification with id 3 **and** `FLAG_FOREGROUND_SERVICE` is seen at least once inside a window.
  * 3. A plain id-3 notification only before the first flagged one, only while the service is already foreground (every
  *    sample that starts from its post time until the first flagged look says foreground with id 3, and there is at
@@ -123,6 +124,14 @@ internal object ForegroundRules {
     const val PLAIN_MAX_MS = 2_000L
     const val TAIL_MS = 5_000L
     const val PROMPT_MS = 2_000L
+
+    /** Director decisions 6 §11: the one handover gap allowed inside a window lasts at most this long. */
+    const val HANDOVER_MAX_MS = 100L
+
+    /** Director decisions 6 §11: ... and comes at most this long after another FULL work ended CANCELLED. */
+    const val HANDOVER_AFTER_CANCEL_MS = 2_000L
+    private val CANCELLED = WorkInfo.State.CANCELLED.name
+    private val RUNNING = WorkInfo.State.RUNNING.name
     private const val LISTED = 5
 
     fun check(timeline: RecordedTimeline): List<String> {
@@ -144,7 +153,8 @@ internal object ForegroundRules {
         windows: List<WorkWindow>,
     ): List<String> {
         val fitted = timeline.samples.filter { s -> windows.any { it.fits(s) } }
-        val bad = fitted.filter { it.category != SCAN_FOREGROUND }
+        // Per window, minus the one handover gap decisions 6 §11 allows; a sample in two windows counts once.
+        val bad = windows.flatMap { notForeground(timeline, it) }.distinct().sortedBy { it.startMs }
         return when {
             fitted.isEmpty() -> {
                 listOf("R1: no service sample inside a work's window")
@@ -160,6 +170,60 @@ internal object ForegroundRules {
                         bad.take(LISTED).joinToString { "${it.category} at ${it.startMs}..${it.endMs}" },
                 )
             }
+        }
+    }
+
+    /**
+     * The samples inside [window] that are not FG3, unless they are the one handover gap of director decisions 6 §11
+     * (option (B)): a FULL work replacing another, the shared service leaves the foreground for a few ms (measured
+     * 7-30). The gap is allowed only if all hold: it comes after the work's own FG3; its samples follow each other
+     * (no FG3 between them: one gap, not two); it lasts at most [HANDOVER_MAX_MS] from the start of its first sample
+     * to the end of its last (measured on the sampler's own samples, the instrument of the measured 7-30 ms: a true
+     * loss may run up to about two sampler periods longer at its edges, unseen between samples; review §11 s3); the
+     * next sample in the window says FG3 (and, the gap being the only one, so does every
+     * sample to the window's end); and another FULL work ended CANCELLED at most [HANDOVER_AFTER_CANCEL_MS] before it
+     * ([cancelledBefore]). Anything else is returned whole, for R1.
+     */
+    private fun notForeground(
+        timeline: RecordedTimeline,
+        window: WorkWindow,
+    ): List<ServiceSample> {
+        val inside = timeline.samples.filter { window.fits(it) }.sortedBy { it.startMs }
+        val off = inside.filter { it.category != SCAN_FOREGROUND }
+        if (off.isEmpty()) return off
+        val first = inside.indexOf(off.first())
+        val last = inside.indexOf(off.last())
+        val foreground = window.firstForegroundMs
+        val handover =
+            foreground != null &&
+                off.first().startMs > foreground &&
+                last - first + 1 == off.size &&
+                off.last().endMs - off.first().startMs <= HANDOVER_MAX_MS &&
+                inside.getOrNull(last + 1)?.category == SCAN_FOREGROUND &&
+                cancelledBefore(timeline, window.workId, off.first().startMs)
+        return if (handover) emptyList() else off
+    }
+
+    /**
+     * Whether a FULL work other than [workId] ended CANCELLED at most [HANDOVER_AFTER_CANCEL_MS] before [gapMs]: it was
+     * seen RUNNING before it was seen CANCELLED (a replaced running work, not one cancelled while it waited; review
+     * §11 s2), and its first CANCELLED look is stamped before the gap starts (the cancel is known to precede it; s1)
+     * and at most the limit before it. A work seen CANCELLED from its first look never counts.
+     */
+    private fun cancelledBefore(
+        timeline: RecordedTimeline,
+        workId: String,
+        gapMs: Long,
+    ): Boolean {
+        val polls = timeline.polls.sortedBy { it.atMs }
+        val others = polls.flatMap { poll -> poll.works.map { it.id } }.toSet() - workId
+        return others.any { id ->
+            val seen = polls.filter { poll -> poll.works.any { it.id == id } }
+            val cancelled = seen.indexOfFirst { poll -> poll.works.any { it.id == id && it.state == CANCELLED } }
+            cancelled > 0 &&
+                seen.take(cancelled).any { poll -> poll.works.any { it.id == id && it.state == RUNNING } } &&
+                seen[cancelled].atMs < gapMs &&
+                gapMs - seen[cancelled].atMs <= HANDOVER_AFTER_CANCEL_MS
         }
     }
 
