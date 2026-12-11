@@ -156,7 +156,7 @@ fn manifest_over_1_mib_is_rejected_before_verifying() {
 fn signed_non_json_manifest_is_rejected() {
     let m = b"not json".to_vec();
     let (public, sig) = signed(&m);
-    let err = verify_manifest(&[&public], &sig, &m).unwrap_err();
+    let err = verify_manifest(&[&public], &sig, &m).unwrap_err().message;
     assert!(err.starts_with("invalid manifest JSON"), "{err}");
 }
 
@@ -255,7 +255,9 @@ fn byte_length_gates() {
 #[test]
 fn list_file_over_cap_is_rejected_without_reading() {
     // An endless reader: the cap must reject the size before any read.
-    let err = check_list_reader(SHA_ABC, MAX_LIST_BYTES + 1, std::io::repeat(0)).unwrap_err();
+    let err = check_list_reader(SHA_ABC, MAX_LIST_BYTES + 1, std::io::repeat(0))
+        .unwrap_err()
+        .message;
     assert_eq!(err, "list file larger than 64 MiB");
     assert_eq!(
         check_list_file(SHA_ABC, u64::MAX, b"abc").unwrap_err(),
@@ -290,7 +292,7 @@ fn list_reader_read_failure_starts_with_read_error() {
             Err(std::io::Error::other("boom"))
         }
     }
-    let err = check_list_reader(SHA_ABC, 3, Boom).unwrap_err();
+    let err = check_list_reader(SHA_ABC, 3, Boom).unwrap_err().message;
     assert!(err.starts_with("read error"), "{err}");
 }
 
@@ -422,7 +424,7 @@ fn config_unknown_field_rejected() {
     let mut list = full_config();
     list["lists"][0]["sha256"] = "00".into();
     for cfg in [top, nested, list] {
-        let err = parse_filter_config(&cfg.to_string()).unwrap_err();
+        let err = parse_filter_config(&cfg.to_string()).unwrap_err().message;
         assert!(err.starts_with("invalid filter config: "), "{err}");
         assert!(err.contains("unknown field"), "{err}");
     }
@@ -440,7 +442,7 @@ fn config_missing_or_bad_fields_rejected() {
     ] {
         let mut cfg = full_config();
         cfg.as_object_mut().expect("object").remove(field);
-        let err = parse_filter_config(&cfg.to_string()).unwrap_err();
+        let err = parse_filter_config(&cfg.to_string()).unwrap_err().message;
         assert!(err.starts_with("invalid filter config: "), "{field}: {err}");
     }
     let cases: [(&str, serde_json::Value, &str); 7] = [
@@ -479,10 +481,10 @@ fn config_missing_or_bad_fields_rejected() {
     for (field, value, expected) in cases {
         let mut cfg = full_config();
         cfg[field] = value;
-        let err = parse_filter_config(&cfg.to_string()).unwrap_err();
+        let err = parse_filter_config(&cfg.to_string()).unwrap_err().message;
         assert!(err.starts_with(expected), "{field}: {err}");
     }
-    let err = parse_filter_config("not json").unwrap_err();
+    let err = parse_filter_config("not json").unwrap_err().message;
     assert!(err.starts_with("invalid filter config: "), "{err}");
 }
 
@@ -503,7 +505,7 @@ fn config_allow_over_limit_rejected() {
     let mut over = at_limit;
     over.push("one-more.example".into());
     cfg["allow"] = over.into();
-    let err = parse_filter_config(&cfg.to_string()).unwrap_err();
+    let err = parse_filter_config(&cfg.to_string()).unwrap_err().message;
     assert!(
         err.starts_with("invalid filter config: allow has more than 10000 entries"),
         "{err}"
@@ -623,7 +625,9 @@ fn filter_update_reloads_and_surfaces_errors() {
     let dir = TempDir::new("update");
     let (id, peer) = start_blocking(&dir);
     let bad = dir.write("bad.kfl", b"KFL2 truncated");
-    let err = filter_update(id, &config_json(Some(&bad), &[])).unwrap_err();
+    let err = filter_update(id, &config_json(Some(&bad), &[]))
+        .unwrap_err()
+        .message;
     assert!(err.starts_with("invalid list"), "{err}");
     let mut wrong_port: serde_json::Value =
         serde_json::from_str(&config_json(None, &[])).expect("json");
@@ -653,7 +657,7 @@ fn filter_update_reloads_and_surfaces_errors() {
 #[test]
 fn start_error_closes_the_fd() {
     let (tun, peer) = tun_pair();
-    let err = filter_start(OwnedFd::from(tun), "{}").unwrap_err();
+    let err = filter_start(OwnedFd::from(tun), "{}").unwrap_err().message;
     assert!(err.starts_with("invalid filter config: "), "{err}");
     // The tun end was closed by the failed start: the peer has no one to talk to.
     assert!(peer.send(b"x").is_err());
@@ -691,7 +695,7 @@ fn validate_list_file_rejects_truncated_kfl() {
         assert_eq!(validate_list_file(kind, &path), Ok(()), "{kind}");
     }
     let cut = dir.write("cut.kfl", &good[..good.len() - 1]);
-    let err = validate_list_file("ads", &cut).unwrap_err();
+    let err = validate_list_file("ads", &cut).unwrap_err().message;
     assert!(err.starts_with("invalid list"), "{err}");
     let header_only = dir.write("hdr.kfl", &good[..10]);
     assert!(validate_list_file("malware", &header_only).is_err());
@@ -704,7 +708,7 @@ fn validate_list_file_checks_khs_and_arguments() {
     let path = dir.write("ok.khs", &good);
     assert_eq!(validate_list_file("hashes", &path), Ok(()));
     let cut = dir.write("cut.khs", &good[..good.len() - 1]);
-    let err = validate_list_file("hashes", &cut).unwrap_err();
+    let err = validate_list_file("hashes", &cut).unwrap_err().message;
     assert!(err.starts_with("invalid list"), "{err}");
     // A KHS1 file is not a KFL2 list, and the other way round.
     assert!(validate_list_file("ads", &path).is_err());
@@ -720,7 +724,9 @@ fn validate_list_file_checks_khs_and_arguments() {
         "list path must be absolute"
     );
     let missing = dir.0.join("missing.kfl");
-    let err = validate_list_file("ads", missing.to_str().expect("utf-8")).unwrap_err();
+    let err = validate_list_file("ads", missing.to_str().expect("utf-8"))
+        .unwrap_err()
+        .message;
     assert!(err.starts_with("cannot read list"), "{err}");
 }
 
@@ -762,7 +768,7 @@ fn scan_open_rejects_bad_license() {
     );
     // The detail is cut at 200 characters (it may quote the input).
     let long_id = apk::trackers_json().replace("\"fake\"", &format!("\"{}\"", "X".repeat(1000)));
-    let err = scan_open(&long_id, None).unwrap_err();
+    let err = scan_open(&long_id, None).unwrap_err().message;
     assert!(err.starts_with("invalid trackers: invalid id"), "{err}");
     assert_eq!(err.chars().count(), "invalid trackers: ".len() + 200);
     let big = format!(
@@ -1228,10 +1234,10 @@ fn parse_rejects_over_256k_before_copy() {
     assert_eq!(MAX_REPLY_BYTES, 256 * 1024);
     assert_eq!(check_reply_len(MAX_REPLY_BYTES), Ok(()));
     assert_eq!(
-        check_reply_len(MAX_REPLY_BYTES + 1),
-        Err("reply too large".into())
+        check_reply_len(MAX_REPLY_BYTES + 1).unwrap_err(),
+        "reply too large"
     );
-    assert_eq!(check_reply_len(usize::MAX), Err("reply too large".into()));
+    assert_eq!(check_reply_len(usize::MAX).unwrap_err(), "reply too large");
     assert_eq!(
         korin_core::scan::reply::check_reply_len(MAX_REPLY_BYTES + 1),
         Err(ReplyError::TooLarge)
@@ -1416,7 +1422,9 @@ fn scan_open_hash_list_errors() {
     let dir = TempDir::new("scan-open-khs");
     let good = khs(&[b"fabricated one"]);
     let cut = dir.write("cut.khs", &good[..good.len() - 1]);
-    let err = scan_open(&apk::trackers_json(), Some(&cut)).unwrap_err();
+    let err = scan_open(&apk::trackers_json(), Some(&cut))
+        .unwrap_err()
+        .message;
     assert!(err.starts_with("invalid list"), "{err}");
     assert_eq!(
         scan_open(&apk::trackers_json(), Some("rel.khs")).unwrap_err(),
@@ -1427,7 +1435,8 @@ fn scan_open_hash_list_errors() {
         &apk::trackers_json(),
         Some(missing.to_str().expect("utf-8")),
     )
-    .unwrap_err();
+    .unwrap_err()
+    .message;
     assert!(err.starts_with("cannot read list"), "{err}");
 }
 
@@ -1486,8 +1495,480 @@ fn check_list_file_at_matches_check_list_file() {
         "list path too long"
     );
     let missing = dir.0.join("missing");
-    let err = check_list_path(SHA_ABC, 3, missing.to_str().expect("utf-8")).unwrap_err();
+    let err = check_list_path(SHA_ABC, 3, missing.to_str().expect("utf-8"))
+        .unwrap_err()
+        .message;
     assert!(err.starts_with("cannot read list"), "{err}");
-    let err = check_list_path(SHA_ABC, 3, dir.0.to_str().expect("utf-8")).unwrap_err();
+    let err = check_list_path(SHA_ABC, 3, dir.0.to_str().expect("utf-8"))
+        .unwrap_err()
+        .message;
     assert!(err.starts_with("cannot read list"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// Error kinds (spec 5b §6): every documented message has a stable kind
+// ---------------------------------------------------------------------------
+
+#[test]
+fn error_kind_codes_are_stable() {
+    use korin_jni::api::ErrorKind;
+    let all = [
+        (ErrorKind::Io, "io"),
+        (ErrorKind::Content, "content"),
+        (ErrorKind::Limit, "limit"),
+        (ErrorKind::Memory, "memory"),
+        (ErrorKind::Argument, "argument"),
+        (ErrorKind::Internal, "internal"),
+    ];
+    for (kind, code) in all {
+        assert_eq!(kind.code(), code);
+    }
+}
+
+/// One call per message documented in `api` (and `docs/formats.md`, «Errores»), with the kind Kotlin
+/// decides by and the text, which does not change. `CsvHashError` (Task 7c) is not here: it is only
+/// `korin lists build`'s and never crosses JNI [7c-N6]. The messages only `lib.rs` produces (`null
+/// argument`, `wrong element type`, `invalid tun fd`, JNI errors, a panic) are checked over JNI in
+/// `tests/jvm.rs`.
+#[test]
+fn every_api_error_has_its_kind() {
+    use ErrorKind::{Argument, Content, Io, Limit};
+    use korin_jni::api::{ApiError, ErrorKind, check_declared_list_size};
+
+    let _g = scan_lock();
+    let dir = TempDir::new("kinds");
+    let m = manifest_json();
+    let (public, sig) = signed(&m);
+    let mut bad_sig = sig;
+    bad_sig[0] ^= 1;
+    let not_json = b"not json".to_vec();
+    let (public_nj, sig_nj) = signed(&not_json);
+    let bad_rule = br#"{"format":2,"generated_at":"2026-12-04T00:00:00Z","lists":[]}"#.to_vec();
+    let (public_rule, sig_rule) = signed(&bad_rule);
+    let weak_key = format!("01{}", "00".repeat(31));
+    struct Fails;
+    impl std::io::Read for Fails {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("boom"))
+        }
+    }
+
+    let ads = dir.write("ads.kfl", &kfl(&["ads.example.com"]));
+    let good_khs = khs(&[b"fabricated one"]);
+    let hashes = dir.write("h.khs", &good_khs);
+    let cut_kfl = dir.write("cut.kfl", &kfl(&["ads.example.com"])[..20]);
+    let cut_khs = dir.write("cut.khs", &good_khs[..good_khs.len() - 1]);
+    let missing = dir.0.join("missing").to_str().expect("utf-8").to_owned();
+    let not_file = dir.0.to_str().expect("utf-8").to_owned();
+    let long_path = format!("/{}", "a".repeat(MAX_PATH_BYTES));
+    let huge = dir.0.join("huge.bin");
+    std::fs::File::create(&huge)
+        .and_then(|f| f.set_len(MAX_LIST_BYTES + 1))
+        .expect("sparse file");
+    let huge = huge.to_str().expect("utf-8").to_owned();
+
+    let cfg = |f: &dyn Fn(&mut serde_json::Value)| {
+        let mut v: serde_json::Value =
+            serde_json::from_str(&config_json(Some(&ads), &[])).expect("json");
+        f(&mut v);
+        v.to_string()
+    };
+    let big_json = format!("[{}]", " ".repeat(MAX_CONFIG_BYTES));
+    let (tun, _peer) = tun_pair();
+    let filter = filter_start(OwnedFd::from(tun), &config_json(None, &[])).expect("start");
+    let (tun, _peer2) = tun_pair();
+    let pass = passthrough_start(OwnedFd::from(tun), r#"["192.0.2.53:53"]"#).expect("pass");
+    let stopped = {
+        let (tun, _p) = tun_pair();
+        let id = filter_start(OwnedFd::from(tun), &config_json(None, &[])).expect("start");
+        filter_stop(id).expect("stop");
+        id
+    };
+
+    let scan = scan_open(&apk::trackers_json(), Some(&hashes)).expect("open");
+    let no_list = scan_open(&apk::trackers_json(), None).expect("open");
+    let closed = scan_open(&apk::trackers_json(), None).expect("open");
+    scan_close(closed).expect("close");
+    let full: Vec<i64> = (0..2)
+        .map(|_| scan_open(&apk::trackers_json(), None).expect("open"))
+        .collect();
+    let too_many_contexts = scan_open(&apk::trackers_json(), None);
+    for id in full {
+        scan_close(id).expect("close");
+    }
+    let many_trackers = {
+        let one = |i: usize| {
+            format!(r#"{{"id":"t{i}","name":"T","category":"ads","prefixes":["Lcom/t{i}/"]}}"#)
+        };
+        let list: Vec<String> = (0..300).map(one).collect();
+        format!(
+            r#"{{"format":1,"license":"Apache-2.0","trackers":[{}]}}"#,
+            list.join(",")
+        )
+    };
+    let paths_65: Vec<String> = (0..=MAX_SCAN_PATHS).map(|i| format!("/p{i}")).collect();
+    let file = std::fs::File::open(&ads).expect("open");
+    let fds_65: Vec<BorrowedFd<'_>> = (0..=MAX_APP_FDS).map(|_| file.as_fd()).collect();
+    let one_fd = [file.as_fd()];
+
+    fn e<T: std::fmt::Debug>(r: Result<T, ApiError>) -> ApiError {
+        r.expect_err("an error")
+    }
+    let table: Vec<(ApiError, ErrorKind, &str)> = vec![
+        // Manifest and list checks.
+        (e(check_sig_len(63)), Content, "signature must be 64 bytes"),
+        (
+            e(check_manifest_len(MAX_MANIFEST_BYTES + 1)),
+            Limit,
+            "manifest larger than 1 MiB",
+        ),
+        (
+            e(check_sha256_hex("abc")),
+            Argument,
+            "sha256 must be 64 lowercase hex characters",
+        ),
+        (e(check_list_size(-1, 3)), Argument, "negative size"),
+        (e(check_declared_list_size(-1)), Argument, "negative size"),
+        (
+            e(check_list_size(i64::MAX, 3)),
+            Limit,
+            "list file larger than 64 MiB",
+        ),
+        (
+            e(check_list_size(4, 3)),
+            Content,
+            "file size does not match manifest",
+        ),
+        (
+            e(check_list_file(SHA_ABC, 3, b"abd")),
+            Content,
+            "file hash does not match manifest",
+        ),
+        (
+            e(check_list_file(SHA_ABC, 4, b"abc")),
+            Content,
+            "file size does not match manifest",
+        ),
+        (e(check_list_reader(SHA_ABC, 3, Fails)), Io, "read error: "),
+        (
+            e(verify_manifest(&[] as &[&str], &sig, &m)),
+            Limit,
+            "need 1 to 8 public keys",
+        ),
+        (
+            e(verify_manifest(&["ab"], &sig, &m)),
+            Argument,
+            "public key must be 64 lowercase hex characters",
+        ),
+        (
+            e(verify_manifest(&[&weak_key], &sig, &m)),
+            Argument,
+            "bad public key",
+        ),
+        (
+            e(verify_manifest(&[&public], &bad_sig, &m)),
+            Content,
+            "bad signature",
+        ),
+        (
+            e(verify_manifest(&[&public_nj], &sig_nj, &not_json)),
+            Content,
+            "invalid manifest JSON",
+        ),
+        (
+            e(verify_manifest(&[&public_rule], &sig_rule, &bad_rule)),
+            Content,
+            "invalid manifest: ",
+        ),
+        // configJson / upstreamJson.
+        (
+            e(parse_filter_config(&big_json)),
+            Limit,
+            "configJson larger than 1 MiB",
+        ),
+        (
+            e(parse_filter_config("not json")),
+            Content,
+            "invalid filter config: ",
+        ),
+        (
+            e(parse_filter_config(&cfg(&|v| {
+                v["upstream"] = serde_json::json!(["192.0.2.53:54"])
+            }))),
+            Content,
+            "invalid filter configuration: ",
+        ),
+        (
+            e(parse_filter_config(&cfg(&|v| {
+                v["lists"] =
+                    serde_json::json!([{"kind": "ads", "path": ads}, {"kind": "ads", "path": ads}]);
+            }))),
+            Content,
+            "more than one list for category",
+        ),
+        (
+            e(parse_filter_config(&cfg(&|v| {
+                v["lists"][0]["path"] = "rel.kfl".into()
+            }))),
+            Argument,
+            "invalid filter config: list path must be absolute",
+        ),
+        (
+            e(parse_upstream(&big_json)),
+            Limit,
+            "upstreamJson larger than 1 MiB",
+        ),
+        (
+            e(parse_upstream("[]")),
+            Content,
+            "invalid filter configuration: ",
+        ),
+        // List files loaded as the filter or the scanner would.
+        (
+            e(validate_list_file("porn", &ads)),
+            Argument,
+            "unknown list kind",
+        ),
+        (
+            e(validate_list_file("ads", "rel.kfl")),
+            Argument,
+            "list path must be absolute",
+        ),
+        (
+            e(validate_list_file("ads", &long_path)),
+            Argument,
+            "list path too long",
+        ),
+        (
+            e(validate_list_file("ads", &missing)),
+            Io,
+            "cannot read list",
+        ),
+        (
+            e(validate_list_file("hashes", &missing)),
+            Io,
+            "cannot read list",
+        ),
+        (e(validate_list_file("ads", &huge)), Limit, "list "),
+        (e(validate_list_file("hashes", &huge)), Limit, "list "),
+        (
+            e(validate_list_file("ads", &cut_kfl)),
+            Content,
+            "invalid list",
+        ),
+        (
+            e(validate_list_file("hashes", &cut_khs)),
+            Content,
+            "invalid list",
+        ),
+        (
+            e(check_list_path(SHA_ABC, 3, &missing)),
+            Io,
+            "cannot read list",
+        ),
+        (
+            e(check_list_path(SHA_ABC, 3, &not_file)),
+            Io,
+            "cannot read list",
+        ),
+        (
+            e(check_list_path(SHA_ABC, 3, "rel")),
+            Argument,
+            "list path must be absolute",
+        ),
+        (
+            e(check_list_path(SHA_ABC, 3, &long_path)),
+            Argument,
+            "list path too long",
+        ),
+        (
+            e(check_list_path(SHA_ABC, 3, &ads)),
+            Content,
+            "file size does not match manifest",
+        ),
+        // Filter registry.
+        (
+            e(filter_status(i64::MAX)),
+            Argument,
+            "unknown filter handle",
+        ),
+        (e(filter_stop(0)), Argument, "unknown filter handle"),
+        (
+            e(filter_poll_events(filter, -1)),
+            Argument,
+            "max must not be negative",
+        ),
+        (
+            e(filter_update(stopped, &config_json(None, &[]))),
+            Argument,
+            "filter is stopped",
+        ),
+        (
+            e(filter_update(pass, &config_json(None, &[]))),
+            Argument,
+            "filter is a pass-through",
+        ),
+        (
+            e(filter_update(filter, "{}")),
+            Content,
+            "invalid filter config: ",
+        ),
+        (
+            e(filter_update(filter, &config_json(Some(&missing), &[]))),
+            Io,
+            "cannot read list",
+        ),
+        (
+            e(filter_update(filter, &config_json(Some(&cut_kfl), &[]))),
+            Content,
+            "invalid list",
+        ),
+        (
+            e(filter_update(filter, &config_json(Some(&huge), &[]))),
+            Limit,
+            "list ",
+        ),
+        // Scan contexts.
+        (
+            e(scan_open(&" ".repeat(MAX_TRACKERS_JSON_BYTES + 1), None)),
+            Limit,
+            "trackersJson larger than 1 MiB",
+        ),
+        (e(too_many_contexts), Limit, "too many scan contexts"),
+        (
+            e(scan_open("not json", None)),
+            Content,
+            "invalid trackers: ",
+        ),
+        (
+            e(scan_open(&many_trackers, None)),
+            Limit,
+            "invalid trackers: too many trackers",
+        ),
+        (
+            e(scan_open(&apk::trackers_json(), Some("rel.khs"))),
+            Argument,
+            "list path must be absolute",
+        ),
+        (
+            e(scan_open(&apk::trackers_json(), Some(&missing))),
+            Io,
+            "cannot read list",
+        ),
+        (
+            e(scan_open(&apk::trackers_json(), Some(&huge))),
+            Limit,
+            "list ",
+        ),
+        (
+            e(scan_open(&apk::trackers_json(), Some(&cut_khs))),
+            Content,
+            "invalid list",
+        ),
+        (e(scan_close(i64::MAX)), Argument, "unknown scan handle"),
+        (
+            e(hash_app(scan, &paths_65, BUDGET_MS)),
+            Limit,
+            "need 1 to 64 paths",
+        ),
+        (
+            e(hash_app(scan, &[&long_path], BUDGET_MS)),
+            Argument,
+            "path too long",
+        ),
+        (
+            e(hash_app(scan, &["rel.apk"], BUDGET_MS)),
+            Argument,
+            "path must be absolute",
+        ),
+        (e(hash_app(scan, &[&ads], 0)), Limit, "budget out of range"),
+        (
+            e(hash_app(closed, &[&ads], BUDGET_MS)),
+            Argument,
+            "unknown scan handle",
+        ),
+        (
+            e(analyze_app_fds(scan, &fds_65, BUDGET_MS, DEX_BUDGET)),
+            Limit,
+            "need 1 to 64 fds",
+        ),
+        (
+            e(analyze_app_fds(
+                scan,
+                &one_fd,
+                MAX_BUDGET_MS + 1,
+                DEX_BUDGET,
+            )),
+            Limit,
+            "budget out of range",
+        ),
+        (
+            e(analyze_app_fds(
+                scan,
+                &one_fd,
+                BUDGET_MS,
+                MAX_DEX_BUDGET_BYTES + 1,
+            )),
+            Limit,
+            "dex budget out of range",
+        ),
+        (
+            e(analyze_app_fds(closed, &one_fd, BUDGET_MS, DEX_BUDGET)),
+            Argument,
+            "unknown scan handle",
+        ),
+        (e(check_raw_fds(&[])), Limit, "need 1 to 64 fds"),
+        (e(check_raw_fds(&[-1])), Argument, "invalid fd"),
+        (
+            e(match_hashes(scan, &vec![[0u8; 32]; MAX_MATCH_HASHES + 1])),
+            Limit,
+            "too many hashes",
+        ),
+        (
+            e(match_hashes(scan, &[vec![0u8; 31]])),
+            Argument,
+            "hash must be 32 bytes",
+        ),
+        (
+            e(match_hashes(closed, &[[0u8; 32]])),
+            Argument,
+            "unknown scan handle",
+        ),
+        (
+            e(match_hashes(no_list, &[[0u8; 32]])),
+            Argument,
+            "scan has no hash list",
+        ),
+        // The analyzer's reply.
+        (
+            e(check_reply_len(MAX_REPLY_BYTES + 1)),
+            Limit,
+            "reply too large",
+        ),
+        (
+            e(parse_analysis(b"{}", "zip")),
+            Argument,
+            "unknown reply kind",
+        ),
+        (
+            e(parse_analysis(b"{", "app")),
+            Content,
+            "invalid reply JSON: ",
+        ),
+        (
+            e(parse_analysis(&app_reply(&[]), "file")),
+            Content,
+            "wrong reply kind",
+        ),
+    ];
+    let failures: Vec<String> = table
+        .iter()
+        .filter(|(err, kind, text)| err.kind != *kind || !err.message.starts_with(text))
+        .map(|(err, kind, text)| format!("{text:?}: expected {kind:?}, got {err:?}"))
+        .collect();
+    scan_close(scan).expect("close");
+    scan_close(no_list).expect("close");
+    filter_stop(filter).expect("stop");
+    filter_stop(pass).expect("stop");
+    assert!(failures.is_empty(), "{failures:#?}");
 }

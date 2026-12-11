@@ -135,6 +135,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "file_analyze"
+path = "fuzz_targets/file_analyze.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "name_rules"
+path = "fuzz_targets/name_rules.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "hash_csv"
 path = "fuzz_targets/hash_csv.rs"
 test = false

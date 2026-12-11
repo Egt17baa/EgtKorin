@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.lists
 
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import java.io.File
@@ -177,11 +178,11 @@ private fun KorinNativeApi.checks(
 
 /**
  * Checks [file] against the signed size and SHA-256 of [list] by its path: the engine reads it in chunks, never
- * through the Java heap (final review M7). An engine that cannot open the file answers `cannot read list …`, and
- * one whose read fails after the open answers `read error: …` ([KorinNativeApi.nativeCheckListFileAt]): both are
- * storage errors, rethrown as an [IOException] as a failed read was before (15c review I1). Any other
- * [KorinException] is a file that does not match, as before. The engine's message may name the path: it is not
- * logged and not kept as a cause.
+ * through the Java heap (final review M7). A file the engine cannot open or read
+ * ([KorinNativeApi.nativeCheckListFileAt] with kind [KorinErrorKind.IO], spec 5b §6: by the kind, never by the text)
+ * is a storage error, rethrown as an [IOException] as a failed read was before (15c review I1). Any other
+ * [KorinException] is rethrown as is: a file that does not match, as before (the load step of [ListsUpdater] tells
+ * [KorinErrorKind.MEMORY] apart). The engine's message may name the path: it is not logged and not kept as a cause.
  */
 internal fun KorinNativeApi.checkListAt(
     list: SignedList,
@@ -190,14 +191,10 @@ internal fun KorinNativeApi.checkListAt(
     try {
         nativeCheckListFileAt(list.sha256, list.size, file.absolutePath)
     } catch (e: KorinException) {
-        val message = e.message.orEmpty()
-        if (STORAGE_ERRORS.any(message::startsWith)) throw IOException("list file cannot be read")
+        if (e.kind == KorinErrorKind.IO) throw IOException("list file cannot be read")
         throw e
     }
 }
-
-/** The engine's messages for a list it could not read (`check_list_path`), as opposed to one that does not match. */
-private val STORAGE_ERRORS = listOf("cannot read list", "read error")
 
 private const val MAX_MANIFEST_BYTES = 1 shl 20
 private const val SIGNATURE_BYTES = 64

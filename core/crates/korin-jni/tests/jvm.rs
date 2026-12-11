@@ -266,9 +266,31 @@ enum Arg<'a> {
 
 /// Calls the static `JvmHarness.<name>` with signature `sig` (returning `String`).
 fn harness_call(name: &'static str, sig: &'static str, args: &[Arg<'_>]) -> Option<String> {
+    harness_call_kind(name, sig, args).map(|(out, _)| out)
+}
+
+/// `JvmHarness.lastKind()` on the attached thread: the kind of the `KorinException` the call
+/// just before it threw.
+fn last_kind(env: &mut Env<'_>) -> jni::errors::Result<String> {
+    let r = env.call_static_method(
+        jni_str!("io/github/egt17baa/egtkorin/core/JvmHarness"),
+        jni_str!("lastKind"),
+        jni_sig!("()Ljava/lang/String;"),
+        &[],
+    )?;
+    to_rust(env, r.l()?)
+}
+
+/// [`harness_call`], plus the kind of the `KorinException` it caught (`lastKind`, read on the
+/// same attached thread): `none` if nothing was thrown, `-` for another exception.
+fn harness_call_kind(
+    name: &'static str,
+    sig: &'static str,
+    args: &[Arg<'_>],
+) -> Option<(String, String)> {
     let vm = jvm()?;
     Some(
-        vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+        vm.attach_current_thread(|env| -> jni::errors::Result<(String, String)> {
             let mut objs: Vec<JObject> = Vec::new();
             for a in args {
                 match a {
@@ -329,7 +351,8 @@ fn harness_call(name: &'static str, sig: &'static str, args: &[Arg<'_>]) -> Opti
                 jni::signature::MethodSignature::from(&sig),
                 &values,
             )?;
-            to_rust(env, r.l()?)
+            let out = to_rust(env, r.l()?)?;
+            Ok((out, last_kind(env)?))
         })
         .expect("call JvmHarness"),
     )
@@ -365,19 +388,7 @@ fn harness_check(sha_hex: &str, size: i64, bytes: &[u8]) -> Option<String> {
 }
 
 fn harness_force_panic() -> Option<String> {
-    let vm = jvm()?;
-    Some(
-        vm.attach_current_thread(|env| -> jni::errors::Result<String> {
-            let r = env.call_static_method(
-                jni_str!("io/github/egt17baa/egtkorin/core/JvmHarness"),
-                jni_str!("forcePanic"),
-                jni_sig!("()Ljava/lang/String;"),
-                &[],
-            )?;
-            to_rust(env, r.l()?)
-        })
-        .expect("call forcePanic"),
-    )
+    harness_call("forcePanic", "()Ljava/lang/String;", &[])
 }
 
 #[test]
@@ -519,6 +530,125 @@ fn panic_over_jni_becomes_korin_exception() {
         return;
     };
     assert_eq!(out, "KorinException: internal error (panic in native code)");
+}
+
+/// A caught panic is `KorinException` of kind `internal` (spec 5b §6).
+#[test]
+fn panic_is_internal() {
+    let Some((out, kind)) = harness_call_kind("forcePanic", "()Ljava/lang/String;", &[]) else {
+        return;
+    };
+    assert_eq!(out, "KorinException: internal error (panic in native code)");
+    assert_eq!(kind, "internal");
+}
+
+/// The stand-in maps a code it does not know to `internal`, like the app's `KorinException`.
+#[test]
+fn unknown_kind_code_is_internal() {
+    for (code, kind) in [
+        ("io", "io"),
+        ("memory", "memory"),
+        ("bogus", "internal"),
+        ("", "internal"),
+    ] {
+        let Some((out, _)) = harness_call_kind(
+            "kindOfCode",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[Arg::Str(Some(code))],
+        ) else {
+            return;
+        };
+        assert_eq!(out, kind, "{code:?}");
+    }
+}
+
+/// The native side throws `KorinException(code, message)`: the code of each kind reaches Java,
+/// and the message is unchanged. (`memory` cannot be provoked over JNI here: its mapping is the
+/// same `ErrorKind::code`, pinned in `tests/api.rs` and `tests/alloc_caps.rs`.)
+#[test]
+fn korin_exception_carries_kind_over_jni() {
+    let dir = TempDir::new("jvm-kinds");
+    let missing = dir.0.join("missing.kfl");
+    let missing = missing.to_str().expect("utf-8");
+    let sig = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
+    let check = "(Ljava/lang/String;J[B)Ljava/lang/String;";
+    let cases: Vec<(&'static str, &'static str, Vec<Arg<'_>>, String, &str)> = vec![
+        (
+            "validateListFile",
+            sig,
+            vec![Arg::Str(Some("ads")), Arg::Str(Some(missing))],
+            format!("KorinException: cannot read list {missing:?}"),
+            "io",
+        ),
+        (
+            "checkListFile",
+            check,
+            vec![
+                Arg::Str(Some(SHA_ABC)),
+                Arg::Long(3),
+                Arg::Bytes(Some(b"abd")),
+            ],
+            "KorinException: file hash does not match manifest".into(),
+            "content",
+        ),
+        (
+            "checkListFile",
+            check,
+            vec![
+                Arg::Str(Some(SHA_ABC)),
+                Arg::Long(i64::MAX),
+                Arg::Bytes(Some(b"abc")),
+            ],
+            "KorinException: list file larger than 64 MiB".into(),
+            "limit",
+        ),
+        (
+            "checkListFile",
+            check,
+            vec![Arg::Str(Some(SHA_ABC)), Arg::Long(3), Arg::Bytes(None)],
+            "KorinException: null argument: bytes".into(),
+            "argument",
+        ),
+        (
+            "validateListFile",
+            sig,
+            vec![Arg::Str(Some("porn")), Arg::Str(Some(missing))],
+            "KorinException: unknown list kind".into(),
+            "argument",
+        ),
+        (
+            "hashAppNonString",
+            "(JLjava/lang/String;)Ljava/lang/String;",
+            vec![Arg::Long(1), Arg::Str(Some("/a.apk"))],
+            "KorinException: wrong element type: paths".into(),
+            "argument",
+        ),
+        (
+            "filterStart",
+            "(ILjava/lang/String;)Ljava/lang/String;",
+            vec![Arg::Int(-1), Arg::Str(Some("{}"))],
+            "KorinException: invalid tun fd".into(),
+            "argument",
+        ),
+        (
+            "checkListFile",
+            check,
+            vec![
+                Arg::Str(Some(SHA_ABC)),
+                Arg::Long(3),
+                Arg::Bytes(Some(b"abc")),
+            ],
+            "OK".into(),
+            "none",
+        ),
+    ];
+    for (name, sig, args, expected, kind) in cases {
+        let Some((out, got)) = harness_call_kind(name, sig, &args) else {
+            return;
+        };
+        assert!(out.starts_with(&expected), "{name}: {out}");
+        assert_eq!(got, kind, "{name}: {out}");
+    }
 }
 
 fn filter_start(fd: i32, config: &str) -> Option<String> {

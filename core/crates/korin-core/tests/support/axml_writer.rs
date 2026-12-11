@@ -106,6 +106,20 @@ fn node_header(c: &mut Vec<u8>, ty: u16, size: u32) {
 
 fn start_element(ns: u32, name: u32, attrs: &[(u32, u32, u32)]) -> Vec<u8> {
     // attrs: (ns, name, string value index)
+    let typed: Vec<_> = attrs
+        .iter()
+        .map(|&(ans, aname, val)| (ans, aname, val, 0x03, val))
+        .collect();
+    start_element_typed(ns, name, &typed)
+}
+
+/// Value type of a boolean attribute as aapt2 compiles it.
+const TYPE_INT_BOOLEAN: u8 = 0x12;
+/// Value type of a reference to a resource.
+const TYPE_REFERENCE: u8 = 0x01;
+
+fn start_element_typed(ns: u32, name: u32, attrs: &[(u32, u32, u32, u8, u32)]) -> Vec<u8> {
+    // attrs: (ns, name, rawValue, typedValue.dataType, typedValue.data)
     let size = 16 + 20 + attrs.len() * 20;
     let mut c = Vec::new();
     node_header(&mut c, 0x0102, size as u32);
@@ -117,14 +131,14 @@ fn start_element(ns: u32, name: u32, attrs: &[(u32, u32, u32)]) -> Vec<u8> {
     p16(&mut c, 0);
     p16(&mut c, 0);
     p16(&mut c, 0);
-    for &(ans, aname, val) in attrs {
+    for &(ans, aname, raw, ty, data) in attrs {
         p32(&mut c, ans);
         p32(&mut c, aname);
-        p32(&mut c, val); // rawValue
+        p32(&mut c, raw);
         p16(&mut c, 8); // typedValue.size
         c.push(0);
-        c.push(0x03); // TYPE_STRING
-        p32(&mut c, val);
+        c.push(ty);
+        p32(&mut c, data);
     }
     c
 }
@@ -198,4 +212,181 @@ pub fn build(spec: &Spec) -> Vec<u8> {
     p32(&mut out, 8 + chunks.len() as u32);
     out.extend(chunks);
     out
+}
+
+/// Resource id of `android:permission`.
+pub const ANDROID_PERMISSION_RES_ID: u32 = 0x0101_0006;
+const ANDROID_URI: &str = "http://schemas.android.com/apk/res/android";
+
+/// The name of an attribute in a [`El`] tree.
+#[derive(Clone, Debug)]
+pub enum A {
+    /// In the android namespace, with its resource id (0: none in the map).
+    Android(&'static str, u32),
+    /// No namespace and no resource id.
+    Plain(&'static str),
+    /// In the android namespace, with its resource id, compiled as a
+    /// boolean (no raw string) from the value "true" or "false".
+    Bool(&'static str, u32),
+    /// In the android namespace, with its resource id, compiled as a
+    /// reference to a resource (`@bool/…`), which only the device resolves.
+    Ref(&'static str, u32),
+    /// In the android namespace, with its resource id, a string whose
+    /// typed data is the given string while its raw value is the pair's
+    /// value (`None`: no raw value), as a crafted file may write it.
+    Typed(&'static str, u32, &'static str, bool),
+}
+
+/// An element of a manifest tree: name, string attributes, children.
+#[derive(Clone, Debug)]
+pub struct El {
+    pub name: &'static str,
+    pub attrs: Vec<(A, &'static str)>,
+    pub children: Vec<El>,
+}
+
+pub fn el(name: &'static str, attrs: Vec<(A, &'static str)>, children: Vec<El>) -> El {
+    El {
+        name,
+        attrs,
+        children,
+    }
+}
+
+/// `android:name`.
+pub fn name(v: &'static str) -> (A, &'static str) {
+    (A::Android("name", ANDROID_NAME_RES_ID), v)
+}
+
+/// Resource id of `android:enabled`.
+pub const ANDROID_ENABLED_RES_ID: u32 = 0x0101_000e;
+
+/// `android:enabled`, compiled as a boolean.
+pub fn enabled(v: &'static str) -> (A, &'static str) {
+    (A::Bool("enabled", ANDROID_ENABLED_RES_ID), v)
+}
+
+/// `android:enabled="@bool/…"`, a reference only the device resolves.
+pub fn enabled_ref() -> (A, &'static str) {
+    (A::Ref("enabled", ANDROID_ENABLED_RES_ID), "@bool/x")
+}
+
+/// `android:permission`.
+pub fn permission(v: &'static str) -> (A, &'static str) {
+    (A::Android("permission", ANDROID_PERMISSION_RES_ID), v)
+}
+
+fn intern_tree(pool: &mut Vec<String>, ids: &mut Vec<u32>, e: &El) {
+    for (a, _) in &e.attrs {
+        let (n, id) = match a {
+            A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) | A::Typed(n, id, ..) => (*n, *id),
+            A::Plain(n) => (*n, 0),
+        };
+        // Attribute names come first in the pool, as aapt2 lays them out, so
+        // that the resource map covers them. The same name with another id
+        // is a distinct pool entry (aapt2 keeps such strings apart too).
+        if !pool.iter().zip(ids.iter()).any(|(p, i)| p == n && *i == id) {
+            pool.push(n.to_string());
+            ids.push(id);
+        }
+    }
+    for c in &e.children {
+        intern_tree(pool, ids, c);
+    }
+}
+
+fn values_tree(pool: &mut Vec<String>, e: &El) {
+    intern(pool, e.name);
+    for (a, v) in &e.attrs {
+        intern(pool, v);
+        if let A::Typed(_, _, t, _) = a {
+            intern(pool, t);
+        }
+    }
+    for c in &e.children {
+        values_tree(pool, c);
+    }
+}
+
+fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) {
+    let find = |s: &str| pool.iter().position(|p| p == s).unwrap() as u32;
+    let attrs: Vec<(u32, u32, u32, u8, u32)> = e
+        .attrs
+        .iter()
+        .map(|(a, v)| {
+            let (ns, n, id) = match a {
+                A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) | A::Typed(n, id, ..) => {
+                    (uri, *n, *id)
+                }
+                A::Plain(n) => (NONE, *n, 0),
+            };
+            let idx = pool
+                .iter()
+                .zip(ids)
+                .position(|(p, i)| p == n && *i == id)
+                .unwrap() as u32;
+            match a {
+                A::Bool(..) => {
+                    let data = if *v == "true" { u32::MAX } else { 0 };
+                    (ns, idx, NONE, TYPE_INT_BOOLEAN, data)
+                }
+                A::Ref(..) => (ns, idx, NONE, TYPE_REFERENCE, 0x7f05_0001),
+                A::Typed(_, _, t, has_raw) => {
+                    let raw = if *has_raw { find(v) } else { NONE };
+                    (ns, idx, raw, 0x03, find(t))
+                }
+                _ => (ns, idx, find(v), 0x03, find(v)),
+            }
+        })
+        .collect();
+    let name = find(e.name);
+    out.extend(start_element_typed(NONE, name, &attrs));
+    for c in &e.children {
+        emit_tree(out, pool, ids, uri, c);
+    }
+    out.extend(end_element(NONE, name));
+}
+
+/// A manifest with `root` as its document element.
+pub fn build_tree(utf8: bool, root: &El) -> Vec<u8> {
+    let mut pool: Vec<String> = Vec::new();
+    let mut ids: Vec<u32> = Vec::new();
+    intern_tree(&mut pool, &mut ids, root);
+    let n_attr_names = pool.len();
+    let prefix = intern(&mut pool, "android");
+    let uri = intern(&mut pool, ANDROID_URI);
+    values_tree(&mut pool, root);
+
+    let mut chunks = Vec::new();
+    chunks.extend(string_pool(&pool, utf8));
+    let mut rm = Vec::new();
+    p16(&mut rm, 0x0180);
+    p16(&mut rm, 8);
+    p32(&mut rm, 8 + 4 * n_attr_names as u32);
+    for id in &ids {
+        p32(&mut rm, *id);
+    }
+    chunks.extend(rm);
+    chunks.extend(namespace(0x0100, prefix, uri));
+    emit_tree(&mut chunks, &pool, &ids, uri, root);
+    chunks.extend(namespace(0x0101, prefix, uri));
+
+    let mut out = Vec::new();
+    p16(&mut out, 0x0003);
+    p16(&mut out, 8);
+    p32(&mut out, 8 + chunks.len() as u32);
+    out.extend(chunks);
+    out
+}
+
+/// `<manifest package=…><application>children</application></manifest>`.
+pub fn app_manifest(utf8: bool, children: Vec<El>) -> Vec<u8> {
+    build_tree(
+        utf8,
+        &el(
+            "manifest",
+            vec![(A::Plain("package"), "com.example.app")],
+            vec![el("application", vec![], children)],
+        ),
+    )
 }

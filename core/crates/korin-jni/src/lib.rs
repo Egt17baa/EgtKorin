@@ -30,16 +30,19 @@
 //! - leaves an exception that is already pending (e.g. `OutOfMemoryError`)
 //!   alone: it is more precise and must win;
 //! - otherwise throws
-//!   `io.github.egt17baa.egtkorin.core.KorinException(message)` for an `Err`,
-//!   and `KorinException("internal error (panic in native code)")` for a
-//!   panic;
+//!   `io.github.egt17baa.egtkorin.core.KorinException(code, message)` for an
+//!   `Err`, with the stable code of its [`api::ErrorKind`] (`io`, `content`,
+//!   `limit`, `memory`, `argument`, `internal`; a JNI failure is `internal`),
+//!   and `KorinException("internal", "internal error (panic in native code)")`
+//!   for a panic;
 //! - if that throw leaves nothing pending, throws
 //!   `java.lang.RuntimeException(message)`; if even that leaves nothing
 //!   pending, calls `FatalError`: a native method never returns its JNI
 //!   default (`null` / `0`) without an exception for Kotlin to see.
 //!
 //! Java input is never unwrapped: null references, oversize arrays and
-//! oversize strings become `KorinException`. Every element of an object
+//! oversize strings become `KorinException` (kind `argument`, or `limit` for
+//! an oversize JSON string). Every element of an object
 //! array (`String[]`, `byte[][]`) is checked with `IsInstanceOf` before it is
 //! used (`wrong element type: <name>`). Strings are decoded leniently
 //! (malformed MUTF-8 turns into U+FFFD) and then fail the validation of
@@ -123,11 +126,13 @@ use jni::sys::jint;
 use jni::sys::jlong;
 use jni::{Env, EnvUnowned, jni_str};
 
-/// Why an entry point failed. `Message` is shown to Kotlin as is.
+use api::{ApiError, ErrorKind};
+
+/// Why an entry point failed. `Api` is shown to Kotlin as is (code and message).
 enum Failure {
-    /// A failure of the API, with a message for the exception.
-    Message(String),
-    /// A JNI call failed (null argument, out of memory, pending exception...).
+    /// A failure of the API, with its kind and a message for the exception.
+    Api(ApiError),
+    /// A JNI call failed (out of memory, pending exception...): kind `internal`.
     Jni(jni::errors::Error),
 }
 
@@ -137,9 +142,9 @@ impl From<jni::errors::Error> for Failure {
     }
 }
 
-impl From<String> for Failure {
-    fn from(m: String) -> Self {
-        Self::Message(m)
+impl From<ApiError> for Failure {
+    fn from(e: ApiError) -> Self {
+        Self::Api(e)
     }
 }
 
@@ -148,33 +153,49 @@ impl From<String> for Failure {
 const PANIC_MESSAGE: &str = "internal error (panic in native code)";
 
 impl Failure {
-    fn message(self) -> String {
+    fn into_api(self) -> ApiError {
         match self {
-            Failure::Message(m) => m,
-            Failure::Jni(e) => format!("JNI error: {e}"),
+            Failure::Api(e) => e,
+            Failure::Jni(e) => ApiError::internal(format!("JNI error: {e}")),
         }
     }
 }
 
+/// Builds `KorinException(code, message)` with its `(String, String)`
+/// constructor and throws it. Any failure on the way leaves whatever the JVM
+/// raised pending (e.g. `NoSuchMethodError`), or nothing.
+fn throw_korin_exception(env: &mut Env<'_>, kind: ErrorKind, message: &str) {
+    let _ = env.with_local_frame(4, |env| -> jni::errors::Result<()> {
+        let code = env.new_string(kind.code())?;
+        let text = env.new_string(message)?;
+        let ex = env.new_object(
+            jni_str!("io/github/egt17baa/egtkorin/core/KorinException"),
+            jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+            &[(&code).into(), (&text).into()],
+        )?;
+        // `throw` reports the now-pending exception as `Err(JavaException)`.
+        let ex = env.cast_local::<jni::objects::JThrowable>(ex)?;
+        let _ = env.throw(ex);
+        Ok(())
+    });
+}
+
 /// Makes sure a Java exception is pending when a native method returns its
 /// JNI default value. A pending exception (e.g. `OutOfMemoryError`) is kept;
-/// otherwise `KorinException(message)` is thrown, falling back to
+/// otherwise `KorinException(code, message)` is thrown, falling back to
 /// `RuntimeException(message)` and, if no exception can be raised at all, to
 /// `FatalError` (the JVM is then beyond use anyway).
-fn throw_korin(env: &mut Env<'_>, message: &str) {
+fn throw_korin(env: &mut Env<'_>, error: &ApiError) {
     if env.exception_check() {
         return;
     }
-    let msg = jni::strings::JNIString::from(message);
+    throw_korin_exception(env, error.kind, &error.message);
+    if env.exception_check() {
+        return;
+    }
+    let msg = jni::strings::JNIString::from(error.message.as_str());
     // `throw_new` reports the now-pending exception as `Err(JavaException)`;
     // what matters is whether an exception is pending afterwards.
-    let _ = env.throw_new(
-        jni_str!("io/github/egt17baa/egtkorin/core/KorinException"),
-        &msg,
-    );
-    if env.exception_check() {
-        return;
-    }
     let _ = env.throw_new(jni_str!("java/lang/RuntimeException"), &msg);
     if env.exception_check() {
         return;
@@ -197,7 +218,7 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowKorinAndDefault {
         _cap: &mut Self::Captures<'unowned_env_local, 'native_method>,
         err: Failure,
     ) -> jni::errors::Result<T> {
-        throw_korin(env, &err.message());
+        throw_korin(env, &err.into_api());
         Ok(T::default())
     }
 
@@ -211,7 +232,7 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowKorinAndDefault {
         if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
             std::mem::forget(second);
         }
-        throw_korin(env, PANIC_MESSAGE);
+        throw_korin(env, &ApiError::internal(PANIC_MESSAGE));
         Ok(T::default())
     }
 }
@@ -230,7 +251,7 @@ where
 /// Kotlin a clear message instead of the `jni` crate's internal one.
 fn non_null(obj: &impl Reference, name: &str) -> Result<(), Failure> {
     if obj.is_null() {
-        return Err(Failure::Message(format!("null argument: {name}")));
+        return Err(ApiError::argument(format!("null argument: {name}")).into());
     }
     Ok(())
 }
@@ -242,7 +263,7 @@ fn read_bytes(
     env: &Env<'_>,
     array: &JByteArray<'_>,
     name: &str,
-    check_len: impl FnOnce(usize) -> Result<(), String>,
+    check_len: impl FnOnce(usize) -> Result<(), ApiError>,
 ) -> Result<Vec<u8>, Failure> {
     non_null(array, name)?;
     check_len(array.len(env)?)?;
@@ -294,14 +315,14 @@ impl Read for JByteArrayReader<'_, '_, '_> {
 }
 
 /// Reads a non-null Java `String` of at most `max_bytes` MUTF-8 bytes,
-/// failing with `too_long` (before anything is copied) if it is longer
+/// failing with `too_long()` (before anything is copied) if it is longer
 /// (RUST-M4).
 fn read_string(
     env: &Env<'_>,
     s: &JString<'_>,
     name: &str,
     max_bytes: usize,
-    too_long: &str,
+    too_long: fn() -> ApiError,
 ) -> Result<String, Failure> {
     non_null(s, name)?;
     if env.exception_check() {
@@ -320,13 +341,13 @@ fn read_string(
     // MUTF-8 needs at least one byte per UTF-16 unit, so this bound also
     // keeps the byte length below (3 x max_bytes), far from `jsize` overflow.
     if usize::try_from(units).map_or(true, |u| u > max_bytes) {
-        return Err(Failure::Message(too_long.to_owned()));
+        return Err(too_long().into());
     }
     // SAFETY: as above; `GetStringUTFLength` is also a JNI 1.1 function that
     // does not throw, called with the same valid env and string reference.
     let bytes = unsafe { ((**raw_env).v1_1.GetStringUTFLength)(raw_env, jstr) };
     if usize::try_from(bytes).map_or(true, |b| b > max_bytes) {
-        return Err(Failure::Message(too_long.to_owned()));
+        return Err(too_long().into());
     }
     Ok(s.try_to_string(env)?)
 }
@@ -353,7 +374,7 @@ fn array_element<'local>(
     // `IsInstanceOf` is true for null; null was refused above.
     if !env.is_instance_of(&obj, class)? {
         env.delete_local_ref(obj);
-        return Err(Failure::Message(format!("wrong element type: {name}")));
+        return Err(ApiError::argument(format!("wrong element type: {name}")).into());
     }
     Ok(obj)
 }
@@ -369,7 +390,7 @@ fn read_string_element(
     string_class: &JClass<'_>,
     name: &str,
     max_bytes: usize,
-    too_long: &str,
+    too_long: fn() -> ApiError,
 ) -> Result<String, Failure> {
     let obj = array_element(env, array, index, string_class, name)?;
     let s = env.cast_local::<JString>(obj)?;
@@ -415,7 +436,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
         non_null(&public_keys_hex, "publicKeysHex")?;
         let count = public_keys_hex.len(env)?;
         if count == 0 || count > api::MAX_PUBLIC_KEYS {
-            return Err(Failure::Message("need 1 to 8 public keys".into()));
+            return Err(ApiError::limit("need 1 to 8 public keys").into());
         }
         let string_class = element_class(env, jni_str!("java/lang/String"))?;
         let mut keys = Vec::with_capacity(count);
@@ -429,11 +450,11 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
                 &string_class,
                 "publicKeysHex",
                 api::PUBLIC_KEY_HEX_CHARS,
-                api::BAD_KEY_MESSAGE,
+                || ApiError::argument(api::BAD_KEY_MESSAGE),
             )?);
         }
         let info = api::verify_manifest(&keys, &sig, &manifest)?;
-        let json = serde_json::to_string(&info).map_err(|e| Failure::Message(e.to_string()))?;
+        let json = serde_json::to_string(&info).map_err(|e| ApiError::internal(e.to_string()))?;
         Ok(env.new_string(json)?)
     })
 }
@@ -453,13 +474,9 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeC
     bytes: JByteArray<'local>,
 ) {
     entry(unowned, |env| {
-        let sha256_hex = read_string(
-            env,
-            &sha256_hex,
-            "sha256Hex",
-            64,
-            "sha256 must be 64 lowercase hex characters",
-        )?;
+        let sha256_hex = read_string(env, &sha256_hex, "sha256Hex", 64, || {
+            ApiError::argument("sha256 must be 64 lowercase hex characters")
+        })?;
         api::check_sha256_hex(&sha256_hex)?;
         non_null(&bytes, "bytes")?;
         let len = bytes.len(env)?;
@@ -496,14 +513,12 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeV
     path: JString<'local>,
 ) {
     entry(unowned, |env| {
-        let kind = read_string(env, &kind, "kind", api::MAX_KIND_BYTES, "unknown list kind")?;
-        let path = read_string(
-            env,
-            &path,
-            "path",
-            api::MAX_PATH_BYTES,
-            "list path too long",
-        )?;
+        let kind = read_string(env, &kind, "kind", api::MAX_KIND_BYTES, || {
+            ApiError::argument("unknown list kind")
+        })?;
+        let path = read_string(env, &path, "path", api::MAX_PATH_BYTES, || {
+            ApiError::argument("list path too long")
+        })?;
         api::validate_list_file(&kind, &path)?;
         Ok(())
     });
@@ -526,23 +541,15 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeC
     path: JString<'local>,
 ) {
     entry(unowned, |env| {
-        let sha256_hex = read_string(
-            env,
-            &sha256_hex,
-            "sha256Hex",
-            64,
-            "sha256 must be 64 lowercase hex characters",
-        )?;
+        let sha256_hex = read_string(env, &sha256_hex, "sha256Hex", 64, || {
+            ApiError::argument("sha256 must be 64 lowercase hex characters")
+        })?;
         // Same order as `api::check_list_path`: hash format and size before the path.
         api::check_sha256_hex(&sha256_hex)?;
         api::check_declared_list_size(size)?;
-        let path = read_string(
-            env,
-            &path,
-            "path",
-            api::MAX_PATH_BYTES,
-            "list path too long",
-        )?;
+        let path = read_string(env, &path, "path", api::MAX_PATH_BYTES, || {
+            ApiError::argument("list path too long")
+        })?;
         api::check_list_path(&sha256_hex, size, &path)?;
         Ok(())
     });
@@ -566,7 +573,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeS
             &trackers_json,
             "trackersJson",
             api::MAX_TRACKERS_JSON_BYTES,
-            "trackersJson larger than 1 MiB",
+            || ApiError::limit("trackersJson larger than 1 MiB"),
         )?;
         let hashes = if hashes_path.is_null() {
             None
@@ -576,7 +583,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeS
                 &hashes_path,
                 "hashesPath",
                 api::MAX_PATH_BYTES,
-                "list path too long",
+                || ApiError::argument("list path too long"),
             )?)
         };
         Ok(api::scan_open(&trackers, hashes.as_deref())?)
@@ -611,7 +618,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeH
                 &string_class,
                 "paths",
                 api::MAX_PATH_BYTES,
-                "path too long",
+                || ApiError::argument("path too long"),
             )?);
         }
         let json = api::hash_app(scan, &checked, budget_ms)?;
@@ -688,13 +695,9 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeP
     entry(unowned, |env| {
         non_null(&reply, "reply")?;
         api::check_reply_len(reply.len(env)?)?;
-        let kind = read_string(
-            env,
-            &kind,
-            "kind",
-            api::MAX_REPLY_KIND_BYTES,
-            "unknown reply kind",
-        )?;
+        let kind = read_string(env, &kind, "kind", api::MAX_REPLY_KIND_BYTES, || {
+            ApiError::argument("unknown reply kind")
+        })?;
         let bytes = read_bytes(env, &reply, "reply", api::check_reply_len)?;
         let json = api::parse_analysis(&bytes, &kind)?;
         Ok(env.new_string(json)?)
@@ -742,7 +745,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeM
             let mut raw = [0i8; 32];
             let copied = match len {
                 Ok(32) => array.get_region(env, 0, &mut raw).map_err(Failure::from),
-                Ok(_) => Err(Failure::Message("hash must be 32 bytes".into())),
+                Ok(_) => Err(ApiError::argument("hash must be 32 bytes").into()),
                 Err(e) => Err(e.into()),
             };
             env.delete_local_ref(array);
@@ -775,7 +778,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeS
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn take_tun_fd(fd: jint) -> Result<OwnedFd, Failure> {
     if fd < 0 {
-        return Err(Failure::Message("invalid tun fd".into()));
+        return Err(ApiError::argument("invalid tun fd").into());
     }
     // SAFETY: `OwnedFd::from_raw_fd` needs an open descriptor that nobody
     // else owns (and not -1, excluded above). That is the documented contract
@@ -809,7 +812,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeF
             &config_json,
             "configJson",
             api::MAX_CONFIG_BYTES,
-            "configJson larger than 1 MiB",
+            || ApiError::limit("configJson larger than 1 MiB"),
         )?;
         Ok(api::filter_start(tun, &config)?)
     })
@@ -836,7 +839,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeP
             &upstream_json,
             "upstreamJson",
             api::MAX_CONFIG_BYTES,
-            "upstreamJson larger than 1 MiB",
+            || ApiError::limit("upstreamJson larger than 1 MiB"),
         )?;
         Ok(api::passthrough_start(tun, &upstream)?)
     })
@@ -861,7 +864,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeF
             &config_json,
             "configJson",
             api::MAX_CONFIG_BYTES,
-            "configJson larger than 1 MiB",
+            || ApiError::limit("configJson larger than 1 MiB"),
         )?;
         api::filter_update(handle, &config)?;
         Ok(())

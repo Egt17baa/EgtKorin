@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Safe, JNI-free API behind the native entry points. Every function takes
-//! untrusted input from the app and reports failures as `Err(message)`; the
-//! message becomes the text of the `KorinException` thrown to Kotlin.
+//! untrusted input from the app and reports failures as `Err(`[`ApiError`]`)`:
+//! a stable [`ErrorKind`] and a message, which become the code and the text of
+//! the `KorinException` thrown to Kotlin. Kotlin decides by the kind, never by
+//! the text (spec 5b §6).
 //!
 //! The DNS filter bridge ([`filter_start`] and the rest) keeps every running
 //! filter in a global registry: Kotlin only ever holds a numeric id, never a
@@ -16,7 +18,7 @@ use std::path::{Path, PathBuf};
 use korin_core::dns::{BlockMode, Category};
 use korin_core::hashset::HashSet256;
 use korin_core::manifest::{self, ListEntry, ListKind, ManifestError, SourceInfo};
-use korin_core::tunnel::{EnabledCategories, FilterConfig, ListFile, load_engine};
+use korin_core::tunnel::{EnabledCategories, FilterConfig, ListFile, TunnelError, load_engine};
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +42,134 @@ pub const MAX_ALLOW_ENTRIES: usize = 10_000;
 pub const MAX_PATH_BYTES: usize = 4096;
 /// Longest list kind (`trackers`, `phishing`...), in bytes.
 pub const MAX_KIND_BYTES: usize = 16;
+
+/// What kind of failure an [`ApiError`] is: the stable code Kotlin decides by
+/// (`KorinErrorKind`), independent of the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ErrorKind {
+    /// A file could not be opened or read (storage: worth another try).
+    Io,
+    /// A size, hash, format, signature or JSON that does not match.
+    Content,
+    /// Over a limit: too many items, too large, a count or budget out of range.
+    Limit,
+    /// A reservation failed: not enough memory right now.
+    Memory,
+    /// A bad argument from the app: `null`, a relative or too long path, a
+    /// hash or key of the wrong form, an unknown kind, descriptor or handle.
+    Argument,
+    /// A panic, a JNI failure or anything else that should never happen.
+    Internal,
+}
+
+impl ErrorKind {
+    /// The code passed to `KorinException(code, message)`.
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            ErrorKind::Io => "io",
+            ErrorKind::Content => "content",
+            ErrorKind::Limit => "limit",
+            ErrorKind::Memory => "memory",
+            ErrorKind::Argument => "argument",
+            ErrorKind::Internal => "internal",
+        }
+    }
+}
+
+/// A failure of the API: its [`ErrorKind`] and the message thrown to Kotlin
+/// (the texts are documented in `docs/formats.md`, «Errores»).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiError {
+    pub kind: ErrorKind,
+    pub message: String,
+}
+
+impl ApiError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> ApiError {
+        ApiError {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn io(message: impl Into<String>) -> ApiError {
+        ApiError::new(ErrorKind::Io, message)
+    }
+
+    pub fn content(message: impl Into<String>) -> ApiError {
+        ApiError::new(ErrorKind::Content, message)
+    }
+
+    pub fn limit(message: impl Into<String>) -> ApiError {
+        ApiError::new(ErrorKind::Limit, message)
+    }
+
+    pub fn argument(message: impl Into<String>) -> ApiError {
+        ApiError::new(ErrorKind::Argument, message)
+    }
+
+    pub fn internal(message: impl Into<String>) -> ApiError {
+        ApiError::new(ErrorKind::Internal, message)
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+/// Compares the message only (tests pin the texts, which do not change).
+impl PartialEq<str> for ApiError {
+    fn eq(&self, other: &str) -> bool {
+        self.message == other
+    }
+}
+
+/// Compares the message only.
+impl PartialEq<&str> for ApiError {
+    fn eq(&self, other: &&str) -> bool {
+        self.message == *other
+    }
+}
+
+/// Compares the message only.
+impl PartialEq<String> for ApiError {
+    fn eq(&self, other: &String) -> bool {
+        self.message == *other
+    }
+}
+
+/// The kind of a list read error: a failed reservation (`OutOfMemory`) is
+/// [`ErrorKind::Memory`], any other is [`ErrorKind::Io`].
+fn io_kind(e: &std::io::Error) -> ErrorKind {
+    if e.kind() == std::io::ErrorKind::OutOfMemory {
+        ErrorKind::Memory
+    } else {
+        ErrorKind::Io
+    }
+}
+
+/// The kind of an error of the filter's list loading and loop, same text.
+fn tunnel_error(e: &TunnelError) -> ApiError {
+    use korin_core::filter::FilterError;
+    let kind = match e {
+        TunnelError::ListIo { source, .. } => io_kind(source),
+        TunnelError::ListTooLarge { .. } => ErrorKind::Limit,
+        TunnelError::InvalidList { source, .. } => match source {
+            FilterError::OutOfMemory => ErrorKind::Memory,
+            FilterError::Rng => ErrorKind::Internal,
+            _ => ErrorKind::Content,
+        },
+        TunnelError::InvalidConfig(_) | TunnelError::DuplicateList(_) => ErrorKind::Content,
+        // The filter thread could not be set up, or its loop has ended: not the app's input.
+        _ => ErrorKind::Internal,
+    };
+    ApiError::new(kind, e.to_string())
+}
 
 /// Summary of a verified manifest, serialised to compact JSON for the app.
 #[derive(Serialize, Debug, PartialEq)]
@@ -85,11 +215,11 @@ fn is_lower_hex(s: &str, len: usize) -> bool {
 /// # Errors
 ///
 /// `signature must be 64 bytes` unless `len` is [`SIGNATURE_BYTES`].
-pub fn check_sig_len(len: usize) -> Result<(), String> {
+pub fn check_sig_len(len: usize) -> Result<(), ApiError> {
     if len == SIGNATURE_BYTES {
         Ok(())
     } else {
-        Err("signature must be 64 bytes".into())
+        Err(ApiError::content("signature must be 64 bytes"))
     }
 }
 
@@ -98,11 +228,11 @@ pub fn check_sig_len(len: usize) -> Result<(), String> {
 /// # Errors
 ///
 /// `manifest larger than 1 MiB` if `len` is over [`MAX_MANIFEST_BYTES`].
-pub fn check_manifest_len(len: usize) -> Result<(), String> {
+pub fn check_manifest_len(len: usize) -> Result<(), ApiError> {
     if len <= MAX_MANIFEST_BYTES {
         Ok(())
     } else {
-        Err("manifest larger than 1 MiB".into())
+        Err(ApiError::limit("manifest larger than 1 MiB"))
     }
 }
 
@@ -111,11 +241,13 @@ pub fn check_manifest_len(len: usize) -> Result<(), String> {
 /// # Errors
 ///
 /// `sha256 must be 64 lowercase hex characters` otherwise.
-pub fn check_sha256_hex(sha256_hex: &str) -> Result<(), String> {
+pub fn check_sha256_hex(sha256_hex: &str) -> Result<(), ApiError> {
     if is_lower_hex(sha256_hex, 64) {
         Ok(())
     } else {
-        Err("sha256 must be 64 lowercase hex characters".into())
+        Err(ApiError::argument(
+            "sha256 must be 64 lowercase hex characters",
+        ))
     }
 }
 
@@ -128,10 +260,10 @@ pub fn check_sha256_hex(sha256_hex: &str) -> Result<(), String> {
 ///
 /// `negative size`, `list file larger than 64 MiB` or `file size does not
 /// match manifest`, in that order.
-pub fn check_list_size(size: i64, array_len: usize) -> Result<u64, String> {
+pub fn check_list_size(size: i64, array_len: usize) -> Result<u64, ApiError> {
     let size = check_declared_list_size(size)?;
     if u64::try_from(array_len).ok() != Some(size) {
-        return Err("file size does not match manifest".into());
+        return Err(ApiError::content("file size does not match manifest"));
     }
     Ok(size)
 }
@@ -140,13 +272,17 @@ pub fn check_list_size(size: i64, array_len: usize) -> Result<u64, String> {
 /// for a key string that is too long to copy).
 pub const BAD_KEY_MESSAGE: &str = "public key must be 64 lowercase hex characters";
 
-/// Message for a manifest that fails to verify or validate. JSON errors get a
-/// fixed text: the parser's message quotes the signed bytes, which must not
-/// reach the app's interface.
-fn manifest_error(e: &ManifestError) -> String {
+/// Error for a manifest or list that fails to verify or validate. JSON errors
+/// get a fixed text: the parser's message quotes the signed bytes, which must
+/// not reach the app's interface. A key that is not a usable curve point is
+/// the app's ([`ErrorKind::Argument`]); a failed read is [`ErrorKind::Io`];
+/// everything else is content that does not match.
+fn manifest_error(e: &ManifestError) -> ApiError {
     match e {
-        ManifestError::Json(_) => "invalid manifest JSON".to_owned(),
-        other => other.to_string(),
+        ManifestError::Json(_) => ApiError::content("invalid manifest JSON"),
+        ManifestError::BadKey => ApiError::argument(e.to_string()),
+        ManifestError::Io(_) => ApiError::io(e.to_string()),
+        other => ApiError::content(other.to_string()),
     }
 }
 
@@ -168,11 +304,11 @@ pub fn verify_manifest(
     public_keys: &[impl AsRef<str>],
     sig: &[u8],
     manifest: &[u8],
-) -> Result<ManifestInfo, String> {
+) -> Result<ManifestInfo, ApiError> {
     check_manifest_len(manifest.len())?;
     check_sig_len(sig.len())?;
     if public_keys.is_empty() || public_keys.len() > MAX_PUBLIC_KEYS {
-        return Err("need 1 to 8 public keys".into());
+        return Err(ApiError::limit("need 1 to 8 public keys"));
     }
     let mut keys = Vec::with_capacity(public_keys.len());
     for hex_key in public_keys {
@@ -181,7 +317,7 @@ pub fn verify_manifest(
         if !is_lower_hex(hex_key, PUBLIC_KEY_HEX_CHARS)
             || hex::decode_to_slice(hex_key, &mut key).is_err()
         {
-            return Err(BAD_KEY_MESSAGE.into());
+            return Err(ApiError::argument(BAD_KEY_MESSAGE));
         }
         keys.push(key);
     }
@@ -200,15 +336,15 @@ pub fn verify_manifest(
         }
     }
     let Some(m) = verified else {
-        return Err(if all_bad_keys {
-            "bad public key".into()
+        return Err(manifest_error(&if all_bad_keys {
+            ManifestError::BadKey
         } else {
-            "bad signature".into()
-        });
+            ManifestError::BadSignature
+        }));
     };
     let generated_at_unix = m
         .generated_at_unix()
-        .ok_or_else(|| "invalid manifest: generated_at".to_owned())?;
+        .ok_or_else(|| ApiError::content("invalid manifest: generated_at"))?;
     let lists = m
         .lists
         .into_iter()
@@ -233,7 +369,7 @@ pub fn verify_manifest(
 /// # Errors
 ///
 /// As [`check_list_reader`].
-pub fn check_list_file(sha256_hex: &str, size: u64, bytes: &[u8]) -> Result<(), String> {
+pub fn check_list_file(sha256_hex: &str, size: u64, bytes: &[u8]) -> Result<(), ApiError> {
     check_list_reader(sha256_hex, size, bytes)
 }
 
@@ -247,10 +383,10 @@ pub fn check_list_file(sha256_hex: &str, size: u64, bytes: &[u8]) -> Result<(), 
 /// `sha256 must be 64 lowercase hex characters`, `list file larger than 64
 /// MiB`, `file size does not match manifest`, `file hash does not match
 /// manifest`, or `read error: ...` if `r` fails.
-pub fn check_list_reader(sha256_hex: &str, size: u64, r: impl Read) -> Result<(), String> {
+pub fn check_list_reader(sha256_hex: &str, size: u64, r: impl Read) -> Result<(), ApiError> {
     check_sha256_hex(sha256_hex)?;
     if size > MAX_LIST_BYTES {
-        return Err("list file larger than 64 MiB".into());
+        return Err(ApiError::limit("list file larger than 64 MiB"));
     }
     let entry = ListEntry {
         id: String::new(),
@@ -260,7 +396,7 @@ pub fn check_list_reader(sha256_hex: &str, size: u64, r: impl Read) -> Result<()
         size,
         sources: Vec::new(),
     };
-    entry.check(r).map_err(|e| e.to_string())
+    entry.check(r).map_err(|e| manifest_error(&e))
 }
 
 // ---------------------------------------------------------------------------
@@ -396,29 +532,29 @@ pub struct FilterSpec {
 /// Longest serde error text kept in a message (it may quote app input).
 const MAX_DETAIL_CHARS: usize = 200;
 
-fn config_error(e: &serde_json::Error) -> String {
+fn config_error(e: &serde_json::Error) -> ApiError {
     let detail: String = e.to_string().chars().take(MAX_DETAIL_CHARS).collect();
-    format!("invalid filter config: {detail}")
+    ApiError::content(format!("invalid filter config: {detail}"))
 }
 
-fn parse_socket_addrs(upstream: &[String]) -> Result<Vec<SocketAddr>, String> {
+fn parse_socket_addrs(upstream: &[String]) -> Result<Vec<SocketAddr>, ApiError> {
     upstream
         .iter()
         .map(|a| {
             a.parse::<SocketAddr>()
-                .map_err(|_| "invalid filter config: upstream address".to_owned())
+                .map_err(|_| ApiError::content("invalid filter config: upstream address"))
         })
         .collect()
 }
 
 /// Checks a list path from the app: absolute, at most [`MAX_PATH_BYTES`].
-fn list_path(path: &str) -> Result<PathBuf, String> {
+fn list_path(path: &str) -> Result<PathBuf, ApiError> {
     if path.len() > MAX_PATH_BYTES {
-        return Err("list path too long".into());
+        return Err(ApiError::argument("list path too long"));
     }
     let p = Path::new(path);
     if !p.is_absolute() {
-        return Err("list path must be absolute".into());
+        return Err(ApiError::argument("list path must be absolute"));
     }
     Ok(p.to_path_buf())
 }
@@ -433,9 +569,9 @@ fn list_path(path: &str) -> Result<PathBuf, String> {
 /// `ip:port`, a relative list path); `invalid filter configuration: ...` for
 /// upstream rules (1..=4 resolvers, port 53); `more than one list for
 /// category ...`.
-pub fn parse_filter_config(json: &str) -> Result<FilterSpec, String> {
+pub fn parse_filter_config(json: &str) -> Result<FilterSpec, ApiError> {
     if json.len() > MAX_CONFIG_BYTES {
-        return Err("configJson larger than 1 MiB".into());
+        return Err(ApiError::limit("configJson larger than 1 MiB"));
     }
     let raw: ConfigJson = serde_json::from_str(json).map_err(|e| config_error(&e))?;
     let config = FilterConfig {
@@ -452,14 +588,17 @@ pub fn parse_filter_config(json: &str) -> Result<FilterSpec, String> {
         },
         paused: raw.paused,
     };
-    config.validate().map_err(|e| e.to_string())?;
+    config.validate().map_err(|e| tunnel_error(&e))?;
     let mut lists: Vec<ListFile> = Vec::with_capacity(raw.lists.len());
     for l in raw.lists {
         let category = Category::from(l.kind);
         if lists.iter().any(|x| x.category == category) {
-            return Err(format!("more than one list for category {category:?}"));
+            return Err(ApiError::content(format!(
+                "more than one list for category {category:?}"
+            )));
         }
-        let path = list_path(&l.path).map_err(|e| format!("invalid filter config: {e}"))?;
+        let path = list_path(&l.path)
+            .map_err(|e| ApiError::new(e.kind, format!("invalid filter config: {}", e.message)))?;
         lists.push(ListFile { category, path });
     }
     Ok(FilterSpec {
@@ -477,9 +616,9 @@ pub fn parse_filter_config(json: &str) -> Result<FilterSpec, String> {
 /// `upstreamJson larger than 1 MiB` (same cap as `configJson`), `invalid
 /// filter config: ...` or `invalid filter configuration: ...` as in
 /// [`parse_filter_config`].
-pub fn parse_upstream(json: &str) -> Result<Vec<SocketAddr>, String> {
+pub fn parse_upstream(json: &str) -> Result<Vec<SocketAddr>, ApiError> {
     if json.len() > MAX_CONFIG_BYTES {
-        return Err("upstreamJson larger than 1 MiB".into());
+        return Err(ApiError::limit("upstreamJson larger than 1 MiB"));
     }
     let mut de = serde_json::Deserializer::from_str(json);
     let raw = de_upstream(&mut de)
@@ -497,39 +636,51 @@ pub fn parse_upstream(json: &str) -> Result<Vec<SocketAddr>, String> {
         },
         paused: true,
     };
-    check.validate().map_err(|e| e.to_string())?;
+    check.validate().map_err(|e| tunnel_error(&e))?;
     Ok(check.upstream)
 }
 
 /// Reads at most [`MAX_LIST_BYTES`] from `path`.
-fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
-    let io = |e: std::io::Error| format!("cannot read list {path:?}: {e}");
+fn read_bounded(path: &Path) -> Result<Vec<u8>, ApiError> {
+    let io =
+        |e: std::io::Error| ApiError::new(io_kind(&e), format!("cannot read list {path:?}: {e}"));
     let file = std::fs::File::open(path).map_err(io)?;
     let hint = file.metadata().map_err(io)?.len();
     if hint > MAX_LIST_BYTES {
-        return Err(format!(
+        return Err(ApiError::limit(format!(
             "list {path:?} is larger than {MAX_LIST_BYTES} bytes"
-        ));
+        )));
     }
-    // Fallible, exact reservation: failing to allocate is an error, not a process abort.
+    // Fallible, exact reservation: failing to allocate is an error (kind `Memory`), not a process
+    // abort.
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(usize::try_from(hint + 1).unwrap_or(usize::MAX))
         .map_err(|_| io(std::io::ErrorKind::OutOfMemory.into()))?;
     file.take(hint + 1).read_to_end(&mut bytes).map_err(io)?;
     if bytes.len() as u64 > hint {
-        return Err(format!(
+        return Err(ApiError::limit(format!(
             "list {path:?} is larger than {MAX_LIST_BYTES} bytes"
-        ));
+        )));
     }
     Ok(bytes)
 }
 
 /// Reads and parses the KHS1 hash list at `path` (at most [`MAX_LIST_BYTES`]).
-fn load_hash_list(path: &str) -> Result<HashSet256, String> {
+/// A list whose hashes cannot be held in the memory left is
+/// [`ErrorKind::Memory`] (`HashSetError::OutOfMemory`); any other parse error
+/// is [`ErrorKind::Content`].
+fn load_hash_list(path: &str) -> Result<HashSet256, ApiError> {
+    use korin_core::hashset::HashSetError;
     let path = list_path(path)?;
     let bytes = read_bounded(&path)?;
-    HashSet256::from_bytes(&bytes).map_err(|e| format!("invalid list {path:?}: {e}"))
+    HashSet256::from_bytes(&bytes).map_err(|e| {
+        let kind = match e {
+            HashSetError::OutOfMemory => ErrorKind::Memory,
+            _ => ErrorKind::Content,
+        };
+        ApiError::new(kind, format!("invalid list {path:?}: {e}"))
+    })
 }
 
 /// Size gate of `nativeCheckListFileAt`: the Kotlin `Long` size, converted
@@ -539,10 +690,10 @@ fn load_hash_list(path: &str) -> Result<HashSet256, String> {
 /// # Errors
 ///
 /// `negative size` or `list file larger than 64 MiB`.
-pub fn check_declared_list_size(size: i64) -> Result<u64, String> {
-    let size = u64::try_from(size).map_err(|_| "negative size".to_owned())?;
+pub fn check_declared_list_size(size: i64) -> Result<u64, ApiError> {
+    let size = u64::try_from(size).map_err(|_| ApiError::argument("negative size"))?;
     if size > MAX_LIST_BYTES {
-        return Err("list file larger than 64 MiB".into());
+        return Err(ApiError::limit("list file larger than 64 MiB"));
     }
     Ok(size)
 }
@@ -563,11 +714,12 @@ pub fn check_declared_list_size(size: i64) -> Result<u64, String> {
 /// The messages of [`check_list_file`] and [`check_list_size`], the path
 /// errors above, `cannot read list ...` if it cannot be opened or is not a
 /// regular file, and `read error: ...` if a read fails.
-pub fn check_list_path(sha256_hex: &str, size: i64, path: &str) -> Result<(), String> {
+pub fn check_list_path(sha256_hex: &str, size: i64, path: &str) -> Result<(), ApiError> {
     check_sha256_hex(sha256_hex)?;
     let size = check_declared_list_size(size)?;
     let path = list_path(path)?;
-    let io = |e: std::io::Error| format!("cannot read list {path:?}: {e}");
+    let io =
+        |e: std::io::Error| ApiError::new(io_kind(&e), format!("cannot read list {path:?}: {e}"));
     let not_file = || io(std::io::Error::other("not a regular file"));
     // Checked on the path first, so a FIFO is refused before an open that
     // would block, then on the handle, which is what is read.
@@ -591,14 +743,14 @@ pub fn check_list_path(sha256_hex: &str, size: i64, path: &str) -> Result<(), St
 /// In this order: `unknown list kind`, `list path too long`, `list path must
 /// be absolute`, `cannot read list ...`, `list ... is larger than 67108864
 /// bytes`, `invalid list ...`.
-pub fn validate_list_file(kind: &str, path: &str) -> Result<(), String> {
+pub fn validate_list_file(kind: &str, path: &str) -> Result<(), ApiError> {
     let category = match kind {
         "ads" => Some(Category::Ads),
         "trackers" => Some(Category::Trackers),
         "phishing" => Some(Category::Phishing),
         "malware" => Some(Category::Malware),
         "hashes" => None,
-        _ => return Err("unknown list kind".into()),
+        _ => return Err(ApiError::argument("unknown list kind")),
     };
     let Some(category) = category else {
         return load_hash_list(path).map(drop);
@@ -617,7 +769,7 @@ pub fn validate_list_file(kind: &str, path: &str) -> Result<(), String> {
     };
     load_engine(&[ListFile { category, path }], Vec::new(), &cfg)
         .map(drop)
-        .map_err(|e| e.to_string())
+        .map_err(|e| tunnel_error(&e))
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -638,9 +790,13 @@ mod registry {
     };
     use serde::Serialize;
 
-    use super::{parse_filter_config, parse_upstream};
+    use super::{ApiError, parse_filter_config, parse_upstream, tunnel_error};
 
     const UNKNOWN: &str = "unknown filter handle";
+
+    fn unknown() -> ApiError {
+        ApiError::argument(UNKNOWN)
+    }
 
     /// What a live id runs.
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -702,13 +858,13 @@ mod registry {
             id >= 1 && id < self.next
         }
 
-        fn insert(&mut self, kind: Kind, handle: FilterHandle) -> Result<i64, String> {
+        fn insert(&mut self, kind: Kind, handle: FilterHandle) -> Result<i64, ApiError> {
             let id = self.next;
             // Exhaustion needs i64::MAX starts (unreachable): the handle is then dropped,
             // and its thread joined, while the lock is held.
             self.next = id
                 .checked_add(1)
-                .ok_or_else(|| "filter ids exhausted".to_owned())?;
+                .ok_or_else(|| ApiError::limit("filter ids exhausted"))?;
             self.live.insert(id, (kind, handle));
             Ok(id)
         }
@@ -716,7 +872,7 @@ mod registry {
 
     /// Registers a started handle. If that fails the handle is dropped here,
     /// which stops its thread and closes its tun descriptor.
-    fn register(kind: Kind, handle: FilterHandle) -> Result<i64, String> {
+    fn register(kind: Kind, handle: FilterHandle) -> Result<i64, ApiError> {
         let mut reg = registry();
         reg.insert(kind, handle)
     }
@@ -730,11 +886,11 @@ mod registry {
     ///
     /// Any error of [`parse_filter_config`], a list that cannot be loaded, or
     /// `filter setup failed: ...`.
-    pub fn filter_start(tun: OwnedFd, config_json: &str) -> Result<i64, String> {
+    pub fn filter_start(tun: OwnedFd, config_json: &str) -> Result<i64, ApiError> {
         let spec = parse_filter_config(config_json)?;
         let engine =
-            load_engine(&spec.lists, spec.allow, &spec.config).map_err(|e| e.to_string())?;
-        let handle = spawn_filter(tun, engine, spec.config).map_err(|e| e.to_string())?;
+            load_engine(&spec.lists, spec.allow, &spec.config).map_err(|e| tunnel_error(&e))?;
+        let handle = spawn_filter(tun, engine, spec.config).map_err(|e| tunnel_error(&e))?;
         register(Kind::Filter, handle)
     }
 
@@ -744,21 +900,21 @@ mod registry {
     /// # Errors
     ///
     /// Any error of [`parse_upstream`], or `filter setup failed: ...`.
-    pub fn passthrough_start(tun: OwnedFd, upstream_json: &str) -> Result<i64, String> {
+    pub fn passthrough_start(tun: OwnedFd, upstream_json: &str) -> Result<i64, ApiError> {
         let upstream = parse_upstream(upstream_json)?;
-        let handle = spawn_passthrough(tun, upstream).map_err(|e| e.to_string())?;
+        let handle = spawn_passthrough(tun, upstream).map_err(|e| tunnel_error(&e))?;
         register(Kind::Passthrough, handle)
     }
 
     /// Fails with `unknown filter handle`, `filter is stopped` or `filter is
     /// a pass-through` unless `id` names a live DNS filter.
-    fn check_live_filter(reg: &Registry, id: i64) -> Result<&FilterHandle, String> {
+    fn check_live_filter(reg: &Registry, id: i64) -> Result<&FilterHandle, ApiError> {
         if !reg.is_known(id) {
-            return Err(UNKNOWN.into());
+            return Err(unknown());
         }
         match reg.live.get(&id) {
-            None => Err("filter is stopped".into()),
-            Some((Kind::Passthrough, _)) => Err("filter is a pass-through".into()),
+            None => Err(ApiError::argument("filter is stopped")),
+            Some((Kind::Passthrough, _)) => Err(ApiError::argument("filter is a pass-through")),
             Some((Kind::Filter, h)) => Ok(h),
         }
     }
@@ -779,16 +935,16 @@ mod registry {
     /// freed here, after the registry lock is released. On an error from the
     /// filter (`the filter is not running`, or a configuration it rejects) the
     /// new engine is freed inside the call, under the lock.
-    pub fn filter_update(id: i64, config_json: &str) -> Result<(), String> {
+    pub fn filter_update(id: i64, config_json: &str) -> Result<(), ApiError> {
         check_live_filter(&registry(), id)?;
         let spec = parse_filter_config(config_json)?;
         let engine =
-            load_engine(&spec.lists, spec.allow, &spec.config).map_err(|e| e.to_string())?;
+            load_engine(&spec.lists, spec.allow, &spec.config).map_err(|e| tunnel_error(&e))?;
         let retired = {
             let reg = registry();
             check_live_filter(&reg, id)?
                 .update(engine, spec.config)
-                .map_err(|e| e.to_string())?
+                .map_err(|e| tunnel_error(&e))?
         };
         release(retired);
         Ok(())
@@ -830,12 +986,13 @@ mod registry {
     /// # Errors
     ///
     /// `unknown filter handle`, `max must not be negative`.
-    pub fn filter_poll_events(id: i64, max: i32) -> Result<String, String> {
-        let max = usize::try_from(max).map_err(|_| "max must not be negative".to_owned())?;
+    pub fn filter_poll_events(id: i64, max: i32) -> Result<String, ApiError> {
+        let max =
+            usize::try_from(max).map_err(|_| ApiError::argument("max must not be negative"))?;
         let ((events, dropped), retired) = {
             let reg = registry();
             if !reg.is_known(id) {
-                return Err(UNKNOWN.into());
+                return Err(unknown());
             }
             match reg.live.get(&id) {
                 Some((_, h)) => (h.drain_events(max.min(EVENT_CAPACITY)), h.take_retired()),
@@ -856,7 +1013,7 @@ mod registry {
                 })
                 .collect(),
         };
-        serde_json::to_string(&out).map_err(|e| e.to_string())
+        serde_json::to_string(&out).map_err(|e| ApiError::internal(e.to_string()))
     }
 
     /// `0` running, `1` stopped (asked to stop, or stopped through
@@ -865,10 +1022,10 @@ mod registry {
     /// # Errors
     ///
     /// `unknown filter handle`.
-    pub fn filter_status(id: i64) -> Result<i32, String> {
+    pub fn filter_status(id: i64) -> Result<i32, ApiError> {
         let reg = registry();
         if !reg.is_known(id) {
-            return Err(UNKNOWN.into());
+            return Err(unknown());
         }
         Ok(match reg.live.get(&id).map(|(_, h)| h.status()) {
             Some(FilterStatus::Running) => 0,
@@ -886,11 +1043,11 @@ mod registry {
     /// # Errors
     ///
     /// `unknown filter handle`.
-    pub fn filter_stop(id: i64) -> Result<(), String> {
+    pub fn filter_stop(id: i64) -> Result<(), ApiError> {
         let handle = {
             let mut reg = registry();
             if !reg.is_known(id) {
-                return Err(UNKNOWN.into());
+                return Err(unknown());
             }
             reg.live.remove(&id)
         };
@@ -998,15 +1155,19 @@ mod scans {
     use std::time::Duration;
 
     use korin_core::hashset::HashSet256;
-    use korin_core::scan::{AppLimits, FileResult, TrackerDb, hash_app_files};
+    use korin_core::scan::{AppLimits, FileResult, TrackerDb, TrackerDbError, hash_app_files};
     use serde::Serialize;
 
     use super::{
-        MAX_APP_FDS, MAX_BUDGET_MS, MAX_DETAIL_CHARS, MAX_MATCH_HASHES, MAX_PATH_BYTES,
-        MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS, MAX_TRACKERS_JSON_BYTES, load_hash_list,
+        ApiError, ErrorKind, MAX_APP_FDS, MAX_BUDGET_MS, MAX_DETAIL_CHARS, MAX_MATCH_HASHES,
+        MAX_PATH_BYTES, MAX_SCAN_CONTEXTS, MAX_SCAN_PATHS, MAX_TRACKERS_JSON_BYTES, load_hash_list,
     };
 
     const UNKNOWN: &str = "unknown scan handle";
+
+    fn unknown() -> ApiError {
+        ApiError::argument(UNKNOWN)
+    }
 
     /// What one context holds: the validated tracker signatures and, if
     /// given, the `hashes` list. Read-only once built.
@@ -1036,16 +1197,12 @@ mod scans {
 
     /// The context `id`, cloned out of the registry (the lock is released
     /// when this returns).
-    fn context(id: i64) -> Result<Arc<ScanContext>, String> {
-        registry()
-            .live
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| UNKNOWN.to_owned())
+    fn context(id: i64) -> Result<Arc<ScanContext>, ApiError> {
+        registry().live.get(&id).cloned().ok_or_else(unknown)
     }
 
-    fn too_many() -> String {
-        "too many scan contexts".into()
+    fn too_many() -> ApiError {
+        ApiError::limit("too many scan contexts")
     }
 
     /// Opens a scan context: validates `trackers_json` (`docs/formats.md`,
@@ -1060,17 +1217,21 @@ mod scans {
     /// at 200 characters), then the errors of the hash list (`list path too
     /// long`, `list path must be absolute`, `cannot read list ...`, `list
     /// ... is larger than 67108864 bytes`, `invalid list ...`).
-    pub fn scan_open(trackers_json: &str, hashes_path: Option<&str>) -> Result<i64, String> {
+    pub fn scan_open(trackers_json: &str, hashes_path: Option<&str>) -> Result<i64, ApiError> {
         if trackers_json.len() > MAX_TRACKERS_JSON_BYTES {
-            return Err("trackersJson larger than 1 MiB".into());
+            return Err(ApiError::limit("trackersJson larger than 1 MiB"));
         }
         // Early refusal, before any parsing; the authoritative check is below.
         if registry().live.len() >= MAX_SCAN_CONTEXTS {
             return Err(too_many());
         }
         let trackers = TrackerDb::from_json(trackers_json).map_err(|e| {
+            let kind = match e {
+                TrackerDbError::TooManyTrackers(_) => ErrorKind::Limit,
+                _ => ErrorKind::Content,
+            };
             let detail: String = e.to_string().chars().take(MAX_DETAIL_CHARS).collect();
-            format!("invalid trackers: {detail}")
+            ApiError::new(kind, format!("invalid trackers: {detail}"))
         })?;
         let hashes = hashes_path.map(load_hash_list).transpose()?;
         let ctx = Arc::new(ScanContext { trackers, hashes });
@@ -1081,7 +1242,7 @@ mod scans {
         let id = reg.next;
         reg.next = id
             .checked_add(1)
-            .ok_or_else(|| "scan ids exhausted".to_owned())?;
+            .ok_or_else(|| ApiError::limit("scan ids exhausted"))?;
         reg.live.insert(id, ctx);
         Ok(id)
     }
@@ -1093,11 +1254,11 @@ mod scans {
     /// # Errors
     ///
     /// `unknown scan handle` for an id never handed out.
-    pub fn scan_close(id: i64) -> Result<(), String> {
+    pub fn scan_close(id: i64) -> Result<(), ApiError> {
         let ctx = {
             let mut reg = registry();
             if !(id >= 1 && id < reg.next) {
-                return Err(UNKNOWN.into());
+                return Err(unknown());
             }
             reg.live.remove(&id)
         };
@@ -1122,7 +1283,7 @@ mod scans {
         issue: Option<&'static str>,
     }
 
-    fn to_json(has_hashes: bool, files: Vec<FileResult>) -> Result<String, String> {
+    fn to_json(has_hashes: bool, files: Vec<FileResult>) -> Result<String, ApiError> {
         let out = HashJson {
             hashes: has_hashes,
             files: files
@@ -1135,7 +1296,7 @@ mod scans {
                 })
                 .collect(),
         };
-        serde_json::to_string(&out).map_err(|e| e.to_string())
+        serde_json::to_string(&out).map_err(|e| ApiError::internal(e.to_string()))
     }
 
     /// Checks the path list of [`hash_app`] (shared with the JNI layer,
@@ -1144,9 +1305,9 @@ mod scans {
     /// # Errors
     ///
     /// `need 1 to 64 paths`.
-    pub(crate) fn check_path_count(n: usize) -> Result<(), String> {
+    pub(crate) fn check_path_count(n: usize) -> Result<(), ApiError> {
         if n == 0 || n > MAX_SCAN_PATHS {
-            return Err("need 1 to 64 paths".into());
+            return Err(ApiError::limit("need 1 to 64 paths"));
         }
         Ok(())
     }
@@ -1157,9 +1318,9 @@ mod scans {
     /// # Errors
     ///
     /// `need 1 to 64 fds`.
-    pub fn check_fd_count(n: usize) -> Result<(), String> {
+    pub fn check_fd_count(n: usize) -> Result<(), ApiError> {
         if n == 0 || n > MAX_APP_FDS {
-            return Err("need 1 to 64 fds".into());
+            return Err(ApiError::limit("need 1 to 64 fds"));
         }
         Ok(())
     }
@@ -1170,18 +1331,18 @@ mod scans {
     /// # Errors
     ///
     /// `need 1 to 64 fds`, then `invalid fd`.
-    pub fn check_raw_fds(fds: &[i32]) -> Result<(), String> {
+    pub fn check_raw_fds(fds: &[i32]) -> Result<(), ApiError> {
         check_fd_count(fds.len())?;
         if fds.iter().any(|&fd| fd < 0) {
-            return Err("invalid fd".into());
+            return Err(ApiError::argument("invalid fd"));
         }
         Ok(())
     }
 
     /// `budgetMs` of an app call: 1 to [`MAX_BUDGET_MS`] milliseconds.
-    pub(super) fn check_budget_ms(ms: i64) -> Result<Duration, String> {
+    pub(super) fn check_budget_ms(ms: i64) -> Result<Duration, ApiError> {
         if !(1..=MAX_BUDGET_MS).contains(&ms) {
-            return Err("budget out of range".into());
+            return Err(ApiError::limit("budget out of range"));
         }
         Ok(Duration::from_millis(ms.unsigned_abs()))
     }
@@ -1202,17 +1363,21 @@ mod scans {
     /// (not 1 to 600 000); `unknown scan handle` (never handed out, or
     /// closed). A file that cannot be read is not an error: it is reported
     /// in the JSON.
-    pub fn hash_app(id: i64, paths: &[impl AsRef<str>], budget_ms: i64) -> Result<String, String> {
+    pub fn hash_app(
+        id: i64,
+        paths: &[impl AsRef<str>],
+        budget_ms: i64,
+    ) -> Result<String, ApiError> {
         check_path_count(paths.len())?;
         let mut checked: Vec<&Path> = Vec::with_capacity(paths.len());
         for p in paths {
             let p = p.as_ref();
             if p.len() > MAX_PATH_BYTES {
-                return Err("path too long".into());
+                return Err(ApiError::argument("path too long"));
             }
             let p = Path::new(p);
             if !p.is_absolute() {
-                return Err("path must be absolute".into());
+                return Err(ApiError::argument("path must be absolute"));
             }
             checked.push(p);
         }
@@ -1247,14 +1412,14 @@ mod scans {
         fds: &[std::os::fd::BorrowedFd<'_>],
         budget_ms: i64,
         dex_budget_bytes: i64,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, ApiError> {
         use korin_core::scan::{
             AppBudget, PositionalFile, ScanIssue, app_trackers, encode_app_reply,
         };
         check_fd_count(fds.len())?;
         let duration = check_budget_ms(budget_ms)?;
         if !(0..=super::MAX_DEX_BUDGET_BYTES).contains(&dex_budget_bytes) {
-            return Err("dex budget out of range".into());
+            return Err(ApiError::limit("dex budget out of range"));
         }
         let ctx = context(id)?;
         let mut unreadable = false;
@@ -1285,9 +1450,9 @@ mod scans {
     /// # Errors
     ///
     /// `too many hashes`.
-    pub(crate) fn check_hash_count(n: usize) -> Result<(), String> {
+    pub(crate) fn check_hash_count(n: usize) -> Result<(), ApiError> {
         if n > MAX_MATCH_HASHES {
-            return Err("too many hashes".into());
+            return Err(ApiError::limit("too many hashes"));
         }
         Ok(())
     }
@@ -1300,21 +1465,21 @@ mod scans {
     ///
     /// In this order: `too many hashes` (over 200 000), `hash must be 32
     /// bytes`, `unknown scan handle`, `scan has no hash list`.
-    pub fn match_hashes(id: i64, hashes: &[impl AsRef<[u8]>]) -> Result<Vec<bool>, String> {
+    pub fn match_hashes(id: i64, hashes: &[impl AsRef<[u8]>]) -> Result<Vec<bool>, ApiError> {
         check_hash_count(hashes.len())?;
         let mut parsed: Vec<[u8; 32]> = Vec::with_capacity(hashes.len());
         for h in hashes {
             parsed.push(
                 h.as_ref()
                     .try_into()
-                    .map_err(|_| "hash must be 32 bytes".to_owned())?,
+                    .map_err(|_| ApiError::argument("hash must be 32 bytes"))?,
             );
         }
         let ctx = context(id)?;
         let set = ctx
             .hashes
             .as_ref()
-            .ok_or_else(|| "scan has no hash list".to_owned())?;
+            .ok_or_else(|| ApiError::argument("scan has no hash list"))?;
         Ok(parsed.iter().map(|h| set.contains(h)).collect())
     }
 }
@@ -1336,8 +1501,8 @@ pub fn analyzer_version() -> i32 {
 /// # Errors
 ///
 /// `reply too large` over 256 KiB.
-pub fn check_reply_len(len: usize) -> Result<(), String> {
-    korin_core::scan::reply::check_reply_len(len).map_err(|e| e.to_string())
+pub fn check_reply_len(len: usize) -> Result<(), ApiError> {
+    korin_core::scan::reply::check_reply_len(len).map_err(|e| reply_error(&e))
 }
 
 /// Validates a reply of the isolated analyzer (`nativeParseAnalysis`) with
@@ -1349,11 +1514,23 @@ pub fn check_reply_len(len: usize) -> Result<(), String> {
 /// In this order: `reply too large`; `unknown reply kind`; then the
 /// [`korin_core::scan::ReplyError`] text (`invalid reply JSON: ...`, cut at
 /// 200 characters, `wrong reply kind`, ...).
-pub fn parse_analysis(reply: &[u8], kind: &str) -> Result<String, String> {
+pub fn parse_analysis(reply: &[u8], kind: &str) -> Result<String, ApiError> {
     use korin_core::scan::{ReplyKind, parse_reply};
     check_reply_len(reply.len())?;
-    let kind = ReplyKind::from_code(kind).ok_or_else(|| "unknown reply kind".to_owned())?;
+    let kind =
+        ReplyKind::from_code(kind).ok_or_else(|| ApiError::argument("unknown reply kind"))?;
     parse_reply(reply, kind)
         .map(|r| r.to_json())
-        .map_err(|e| e.to_string())
+        .map_err(|e| reply_error(&e))
+}
+
+/// A reply over 256 KiB is [`ErrorKind::Limit`]; any other reply that does
+/// not validate is [`ErrorKind::Content`].
+fn reply_error(e: &korin_core::scan::reply::ReplyError) -> ApiError {
+    use korin_core::scan::reply::ReplyError;
+    let kind = match e {
+        ReplyError::TooLarge => ErrorKind::Limit,
+        _ => ErrorKind::Content,
+    };
+    ApiError::new(kind, e.to_string())
 }
