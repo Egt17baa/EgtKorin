@@ -119,6 +119,9 @@ class Quarantine(
 ) {
     private val lock = Mutex()
 
+    /** Whether the start-up recovery ran in this process ([recover], or the first [move]); guarded by [lock]. */
+    private var recovered = false
+
     /** The files in the quarantine and their bytes; a file still being copied in ([QuarantineState.MOVING]) is not. */
     val usage: Flow<QuarantineUsage> =
         dao.observeAll().map { rows ->
@@ -143,6 +146,8 @@ class Quarantine(
         findings: List<FileFinding>,
     ): MoveResult =
         guardedOperation {
+            // A dead process's `MOVING` row of this same file is settled first (Task 16 m6): never two `HELD` rows.
+            if (!recovered) recoverLocked()
             val id = ids()
             try {
                 moveLocked(id, file, source, sha256, reason, findings)
@@ -233,7 +238,8 @@ class Quarantine(
     /**
      * At start-up, in the app's process: finishes or undoes every `MOVING`, `RESTORING` and `DELETING` row (spec §5.6)
      * and deletes every `.part` without a `MOVING` row. Returns how many rows and files it settled. A row whose files
-     * cannot be read now is left for the next start.
+     * cannot be read now is left for the next start. The first [move] of a process runs it too if it has not run yet
+     * (Task 16 m6: a pass that moves a file before the start-up recovery would leave two `HELD` rows for it).
      */
     suspend fun recover(): Int = guardedOperation { recoverLocked() }
 
@@ -671,7 +677,8 @@ class Quarantine(
         for (row in dao.inState(listOf(QuarantineState.DELETING))) {
             if (contained("delete") { recoverDelete(row) }) settled++
         }
-        return settled + deleteOrphanParts()
+        // Only a recovery that ran to its end counts: one that threw is run again by the next move.
+        return (settled + deleteOrphanParts()).also { recovered = true }
     }
 
     /**

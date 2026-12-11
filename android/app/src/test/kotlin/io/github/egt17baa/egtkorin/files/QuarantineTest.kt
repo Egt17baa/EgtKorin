@@ -602,6 +602,28 @@ class QuarantineTest {
             assertEquals(1, qFiles().size)
         }
 
+    /**
+     * Task 16 m6 (carried in Task 19): a process died with a whole copy and the original still there (`MOVING`). In the
+     * next process a pass moves the same file before the start-up recovery ran: the move settles the old row first, so
+     * the file is held once, never twice (two `HELD` rows and two alerts for one file).
+     */
+    @Test
+    fun `move_settles_a_dead_process_moving_row_first - one held row per file`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            dao.upsert(dao.get(id)!!.copy(state = QuarantineState.MOVING))
+            file("Download/evil.apk") // the death came before the original went
+            val next = quarantine() // a new process: its start-up recovery has not run yet
+
+            movePath(f, q = next)
+            next.recover() // the start-up recovery, late
+
+            assertEquals(1, rows().count { it.state == QuarantineState.HELD })
+            assertFalse(f.exists())
+            assertSettled()
+        }
+
     @Test
     fun `orphan_part_deleted_on_recover`() =
         runBlocking {
