@@ -1403,9 +1403,10 @@ de errores propia de `korin-jni` (`ThrowKorinAndDefault`): si no puede lanzar `K
 | `internal` | `INTERNAL` | Un pánico, un fallo de JNI o lo que no debería pasar | `internal error (panic in native code)`, `JNI error: …`, `filter setup failed: …`, `the filter is not running`, `system random number generator failed` dentro de `invalid list …` |
 
 Quién decide por el código: `PointerRecovery` (`checkListAt`: `IO` es almacenamiento, el resto un
-fichero que no casa; en la recuperación del puntero, `IO` y `MEMORY` de `nativeVerifyManifest` o de la
-comprobación de una lista dejan la recuperación sin concluir, nunca la vacían), `FilterRunner` (una lista que
-`nativeValidateListFile` rechaza con `IO` o `MEMORY` no se quita del filtro: se reintenta el arranque) y el
+fichero que no casa; en la recuperación del puntero, solo `CONTENT` y `LIMIT` (`KorinErrorKind.judgesInput`) son
+un veredicto: cualquier otro tipo de `nativeVerifyManifest` o de la comprobación de una lista deja la recuperación
+sin concluir, nunca la vacía), `FilterRunner` (una lista que `nativeValidateListFile` rechaza con `CONTENT` o
+`LIMIT` queda fuera; con otro tipo, el filtro arranca sin ella y la vuelve a comprobar más tarde) y el
 paso de carga de `ListsUpdater` (`checkListAt` y `nativeValidateListFile`, dentro de `engine()`: `IO` y
 `MEMORY` son `STORAGE`, transitorio; el resto `BAD_FILE`). La verificación de la firma y del JSON del manifiesto (`BAD_SIGNATURE` frente a `BAD_FILE`) sigue
 decidiendo por el texto fijo `invalid manifest JSON` y no cambia. En el análisis de apps

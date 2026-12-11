@@ -469,6 +469,30 @@ class ListsRecoveryTest {
         assertEquals(PointerRecovery.Reset, store.recoverPointer(content, ListsKeys.PUBLIC_KEYS_HEX))
     }
 
+    // Fix round 1 (I1): only a content refusal (or a limit, a property of the file) is a verdict on a generation. A
+    // panic, a JNI failure, an unknown code or a bad argument says nothing about the lists: the store, its
+    // generations and its anti-rollback floor stay untouched, and the run reports an error.
+    @Test
+    fun recovery_internal_or_argument_errors_never_reset() {
+        twoGenerations()
+        val newest = checkNotNull(store.active()).files.getValue("ads")
+        corruptPointer("garbage")
+        val pointer = File(root, "active").readBytes()
+
+        for (kind in listOf(KorinErrorKind.INTERNAL, KorinErrorKind.ARGUMENT)) {
+            val verify = failingVerify(KorinException("JNI error: x", kind))
+            assertEquals("$kind on every manifest", PointerRecovery.Inconclusive, store.recoverPointer(verify, keys()))
+            val check = failingCheck(newest, KorinException("internal error (panic in native code)", kind))
+            assertEquals("$kind on a list", PointerRecovery.Inconclusive, store.recoverPointer(check, keys()))
+            assertEquals("$kind: nothing deleted", 2, generations())
+            assertArrayEquals("$kind: the pointer (and its floor) untouched", pointer, File(root, "active").readBytes())
+        }
+        val limit = failingVerify(KorinException("manifest larger than 1 MiB", KorinErrorKind.LIMIT))
+        assertEquals("a limit is a verdict on the file", PointerRecovery.Reset, store.recoverPointer(limit, keys()))
+    }
+
+    private fun keys() = ListsKeys.PUBLIC_KEYS_HEX
+
     @Test
     fun recovery_list_check_out_of_memory_is_not_a_broken_list() {
         twoGenerations()

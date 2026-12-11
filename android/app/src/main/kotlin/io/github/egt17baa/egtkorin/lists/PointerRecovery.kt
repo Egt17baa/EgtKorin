@@ -143,10 +143,11 @@ private fun checkedGeneration(
 }
 
 /**
- * [dir]'s manifest if it is there and its signature verifies with [publicKeys]; null if not. A check the engine
- * could not finish for storage or memory ([KorinErrorKind.IO], [KorinErrorKind.MEMORY]) says nothing about the
- * generation: it is thrown as an [IOException] (the recovery is then inconclusive), never taken for a bad signature
- * that could reset the store (Task 8 review).
+ * [dir]'s manifest if it is there and its signature verifies with [publicKeys]; null if not. Only a refusal of the
+ * manifest itself ([KorinErrorKind.judgesInput]: content or a limit) is a bad signature. Any other failure (storage,
+ * memory, a panic, a bad argument, an unknown code) says nothing about the generation: it is thrown as an
+ * [IOException], the recovery is then inconclusive, and the store, its generations and its floor stay untouched
+ * (Task 8 review; Task 26 fix round 1, I1).
  */
 private fun verifiedManifest(
     native: KorinNativeApi,
@@ -171,8 +172,8 @@ private fun verifiedManifest(
 }
 
 /**
- * Whether [file] matches [list]; throws [IOException] if it cannot be read ([checkListAt]) or the engine ran out of
- * memory checking it (it may still match).
+ * Whether [file] matches [list]; throws [IOException] if it cannot be read ([checkListAt]) or the check failed for any
+ * reason that is not a verdict on the file ([KorinErrorKind.judgesInput]): it may still match.
  */
 private fun KorinNativeApi.checks(
     list: SignedList,
@@ -186,9 +187,9 @@ private fun KorinNativeApi.checks(
         false
     }
 
-/** A failure of storage or memory: worth another try, and no verdict on the file. */
+/** Not a verdict on the file (storage, memory, a panic, a bad argument, an unknown code): worth another try. */
 private val KorinException.transient: Boolean
-    get() = kind == KorinErrorKind.IO || kind == KorinErrorKind.MEMORY
+    get() = !kind.judgesInput
 
 /**
  * Checks [file] against the signed size and SHA-256 of [list] by its path: the engine reads it in chunks, never

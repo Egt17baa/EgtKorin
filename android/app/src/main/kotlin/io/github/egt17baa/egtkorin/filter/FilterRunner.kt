@@ -110,8 +110,17 @@ class FilterRunner(
     private var waiting: FilterState? = null // Active (or Paused) held back until the VPN network is up
     private var waitingSince = 0L
 
-    /** List files the engine could not load: left out (their category is reported missing) until they change. */
+    /** List files the engine refused (content, a limit): left out (category reported missing) until they change. */
     private val unusable = mutableSetOf<File>()
+
+    /**
+     * List files the engine could not check right now (storage, memory, any failure that is not a verdict on the list):
+     * left out like [unusable], so the rest filters at once, and checked again with a bounded backoff; one that loads
+     * is reloaded in place, without restarting the tunnel (Task 26 fix round 1, C1).
+     */
+    private val deferred = mutableSetOf<File>()
+    private var deferredRetryAt = 0L
+    private var deferredBackoffMs = DEFERRED_FIRST_RETRY_MS
 
     /** The running filter's handle (not the pass-through's), for the event pump; 0 if none. */
     val filterHandle: Long get() = if (passthrough) 0L else handle
@@ -178,6 +187,7 @@ class FilterRunner(
             else -> {
                 publishWaiting()
                 retryReload()
+                retryDeferred()
                 endExpiredPause()
             }
         }
@@ -216,6 +226,7 @@ class FilterRunner(
         retryPending = false
         currentLists?.let { reread -> desired = desired?.copy(lists = listsForRestart(reread)) }
         unusable.clear() // a list that failed to load gets another chance with a fresh start
+        clearDeferred()
         stopBridge()
         startFilter()
     }
@@ -295,60 +306,114 @@ class FilterRunner(
 
     private fun update(json: String): Boolean = guard("reload") { native.nativeFilterUpdate(handle, json) } != null
 
-    /** [inputs] without the lists in [unusable] (forgetting the ones that are no longer in the inputs). */
+    /** [inputs] without the lists in [unusable] or [deferred] (forgetting the ones no longer in the inputs). */
     private fun usable(inputs: FilterInputs): FilterInputs {
         val lists = inputs.lists
-        unusable.retainAll(
+        val current =
             lists
                 ?.files
                 ?.values
                 .orEmpty()
-                .toSet(),
-        )
-        return if (lists == null || unusable.isEmpty()) {
+                .toSet()
+        unusable.retainAll(current)
+        deferred.retainAll(current)
+        if (deferred.isEmpty()) clearDeferred()
+        return if (lists == null || (unusable.isEmpty() && deferred.isEmpty())) {
             inputs
         } else {
-            inputs.copy(lists = lists.copy(files = lists.files.filterValues { it !in unusable }))
+            inputs.copy(lists = lists.copy(files = lists.files.filterValues { it !in unusable && it !in deferred }))
         }
-    }
-
-    /** Asks the engine to load each filter list of [inputs] alone; true if some did not load (now [unusable]). */
-    private fun excludeBadLists(inputs: FilterInputs): Boolean {
-        val files = inputs.lists?.files.orEmpty()
-        val bad =
-            FilterCategory.entries.mapNotNull { c ->
-                val kind = EngineConfig.kindOf(c)
-                files[kind]?.takeIf { file -> !loads(kind, file) }
-            }
-        bad.forEach { safeLog("list ${it.name} does not load: filtering without it") }
-        return unusable.addAll(bad)
     }
 
     /**
-     * False only if the engine refuses the list itself ([KorinException] of any kind but [KorinErrorKind.IO] and
-     * [KorinErrorKind.MEMORY]). A list it cannot read or hold right now, and any other failure, says nothing about
-     * the list: its category is not dropped, and the start is retried as after any other failure (Task 8 review,
-     * docs/formats.md «Errores»: by the kind, never by the text).
+     * Asks the engine to load each filter list of [inputs] alone; true if some did not load: refused ones are now
+     * [unusable], the ones it could not check right now [deferred] (and checked again later, [retryDeferred]).
+     */
+    private fun excludeBadLists(inputs: FilterInputs): Boolean {
+        val checked = filterLists(inputs).map { (kind, file) -> file to check(kind, file) }
+        val bad = checked.filter { it.second == ListCheck.REFUSED }.map { it.first }
+        val later = checked.filter { it.second == ListCheck.NOT_NOW }.map { it.first }
+        bad.forEach { safeLog("list ${it.name} does not load: filtering without it") }
+        later.forEach { safeLog("list ${it.name} cannot be checked now: filtering without it, checked again later") }
+        if (later.isNotEmpty() && deferredRetryAt == 0L) deferredRetryAt = clock() + deferredBackoffMs
+        val added = unusable.addAll(bad)
+        return deferred.addAll(later) || added
+    }
+
+    /** The filter category lists of [inputs], as (kind, file). */
+    private fun filterLists(inputs: FilterInputs): List<Pair<String, File>> {
+        val files = inputs.lists?.files.orEmpty()
+        return FilterCategory.entries.mapNotNull { c ->
+            val kind = EngineConfig.kindOf(c)
+            files[kind]?.let { kind to it }
+        }
+    }
+
+    private enum class ListCheck { LOADS, REFUSED, NOT_NOW }
+
+    /**
+     * [ListCheck.REFUSED] only if the engine refuses the list itself ([KorinErrorKind.judgesInput]: its content or a
+     * limit). Any other [KorinException] (storage, memory, a panic, an unknown code) says nothing about the list:
+     * [ListCheck.NOT_NOW]. Any other failure of the check says nothing either, and the start goes on as if it loaded
+     * (a start that then fails is retried). By the kind, never by the text (docs/formats.md «Errores»).
      */
     @Suppress("TooGenericExceptionCaught")
-    private fun loads(
+    private fun check(
         kind: String,
         file: File,
-    ): Boolean =
+    ): ListCheck =
         try {
             native.nativeValidateListFile(kind, file.absolutePath)
-            true
+            ListCheck.LOADS
         } catch (e: KorinException) {
-            val transient = e.kind == KorinErrorKind.IO || e.kind == KorinErrorKind.MEMORY
-            if (transient) safeLog("list check failed (${e.kind.code}): retried, the list is kept")
-            transient
+            if (e.kind.judgesInput) ListCheck.REFUSED else ListCheck.NOT_NOW
         } catch (e: RuntimeException) {
             safeLog("list check failed: ${e.message}")
-            true
+            ListCheck.LOADS
         } catch (e: LinkageError) {
             safeLog("list check failed: ${e.message}")
-            true
+            ListCheck.LOADS
         }
+
+    /**
+     * Checks the [deferred] lists again when due: one that loads now is reloaded into the running filter, one the
+     * engine refuses joins [unusable]; while any is left, the next check waits twice as long, at most a minute.
+     */
+    private fun retryDeferred() {
+        val inputs = desired ?: return
+        val due = deferred.isNotEmpty() && clock() >= deferredRetryAt
+        if (!due || filterHandle == 0L) return
+        var back = false
+        for ((kind, file) in filterLists(inputs).filter { it.second in deferred }) {
+            when (check(kind, file)) {
+                ListCheck.LOADS -> {
+                    deferred.remove(file)
+                    back = true
+                }
+
+                ListCheck.REFUSED -> {
+                    deferred.remove(file)
+                    unusable.add(file)
+                    safeLog("list ${file.name} does not load: filtering without it")
+                }
+
+                ListCheck.NOT_NOW -> {}
+            }
+        }
+        if (deferred.isEmpty()) {
+            clearDeferred()
+        } else {
+            deferredBackoffMs = minOf(deferredBackoffMs * 2, RELOAD_MAX_RETRY_MS)
+            deferredRetryAt = clock() + deferredBackoffMs
+        }
+        if (back) reload(inputs)
+    }
+
+    private fun clearDeferred() {
+        deferred.clear()
+        deferredRetryAt = 0L
+        deferredBackoffMs = DEFERRED_FIRST_RETRY_MS
+    }
 
     private fun retryReload() {
         val due = reloadRetryAt != 0L && clock() >= reloadRetryAt
@@ -581,6 +646,7 @@ class FilterRunner(
         const val ENGINE_UNAVAILABLE = ENGINE_UNAVAILABLE_REASON
         const val RELOAD_FIRST_RETRY_MS = 1_000L
         const val RELOAD_MAX_RETRY_MS = 60_000L
+        const val DEFERRED_FIRST_RETRY_MS = 2_000L
         const val VPN_WAIT_MS = 2_000L
         const val INPUTS_WAIT_MS = 30_000L
     }
@@ -612,10 +678,11 @@ fun filterInputs(
 /**
  * The end of one VPN service instance: [EgtKorinVpnService.onRevoke] and `onDestroy` each queue one step
  * on the service's serial dispatcher. A revoke (another VPN took over, the user disconnected it) leaves
- * the filter off: its settings write can suspend and let the destroy step run first, so the destroy step
- * must never restart the service after a revoke, unless «VPN siempre activa» started it again after that
- * revoke ([systemStarting], spec 5b §6 M10): the system's start is a request like any other, and the last
- * request wins. [restart] asks Android to start the service again and says whether it accepted.
+ * the filter off: `onRevoke` queues the write of the setting on the app's command queue
+ * ([FilterCommands.disableByRevoke]), in order with the system's own writes, and the destroy step never restarts
+ * the service after a revoke, unless «VPN siempre activa» started this instance again after that revoke
+ * ([systemStarting], spec 5b §6 M10): the system's start is a request like any other, and the last request wins.
+ * [restart] asks Android to start the service again and says whether it accepted.
  */
 class FilterTeardown(
     private val runner: FilterRunner,
@@ -648,25 +715,17 @@ class FilterTeardown(
 
     /**
      * A start from the system («VPN siempre activa») reached this instance (`onStartCommand`, main thread, like
-     * [markRevoked]). Called before that start's own write of the filter setting is queued: a revoke's write that
-     * has not run yet then leaves the setting alone, and one that already ran comes before the system's write. If
-     * the instance was revoked, the revoke no longer ends the filter: [destroyed] relaunches it as it would after
-     * any other late start (spec 5b §6 M10).
+     * [markRevoked]). If the instance was revoked, the revoke no longer ends the filter: [destroyed] relaunches it as
+     * it would after any other late start, once the system's write (queued after the revoke's) has run (M10).
      */
     fun systemStarting() {
         if (revoked.get()) systemStartAfterRevoke.set(true)
     }
 
-    /**
-     * `onRevoke`: the filter stops, reports Off and stays off ([Settings.filterEnabled] false), unless the system
-     * started the service again since ([systemStarting]); its write is then the one that counts.
-     */
-    suspend fun revoke() {
+    /** `onRevoke`: the filter stops and reports Off; the setting's write is queued by `onRevoke` itself (I2). */
+    fun revoke() {
         markRevoked()
         runner.revoke()
-        // Decided inside the write: the settings run their writes one after another, so a system start either
-        // comes before this one (and it changes nothing) or its own write comes after it.
-        settings.update { if (systemStartAfterRevoke.get()) it else it.copy(filterEnabled = false) }
     }
 
     /**
