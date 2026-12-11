@@ -38,10 +38,22 @@ of the app's process names or a tail of at least 8 characters of one (red whatev
 when it is neither a head nor a tail of one of them (not ours, even on a pid that was ours: 37.2's UWB HAL crash
 loop on reused pids), and otherwise it cannot be told apart from ours (a head cut such as «io.github.egt17», which
 the e2e target's name shares, or a tail shorter than 8 characters): then, as for a line with no name (tombstoned's
-«received crash request for pid N»), the pid decides. A pid reused within the log stays mapped to the app's (n-1),
-so a line with no readable name fails closed. One exception, so that one foreign crash is one verdict: a nameless
-line of a pid whose named fault lines in the same window all name another process (and none ours) belongs to that
-crash.
+«received crash request for pid N»), the pid decides. A name that is no process's own is no name: a placeholder
+(bionic's «<unknown>», debuggerd's «>>> <unknown> <<<», «<pre-initialized>»), the zygote's or an unspecialised
+process's («zygote64», «usap64», «app_process64», «main»), or text no process is named (spaces, brackets): a crash of
+ours before or while it is specialised, or with its memory too broken to read its name, prints exactly these. A pid
+reused within the log stays mapped to the app's (n-1), so a line with no readable name fails closed, even next to
+another process's named lines on the same pid (review of 27+28 m1: no exception). A line that names one of the app's
+processes is labelled by that name, not by what the pid was last (review m2).
+
+The pid map starts again at a reboot of the device: after `adb reboot` the job writes the line
+«e2e-faults: device rebooted, pid map reset» into the streamed log, and the lines after it are read with the processes
+started after it only (review m3: boot daemons reuse the pids the app had).
+
+A death ActivityManager caused (`Killing <pid>:`, `am_kill`) is not a `kill` fault only for a listed reason (Task 7
+review m5; lmkd's kills always explain one): a low-memory one, or one of the system's own (`isolated not needed`, `stop <package>`, `finished inst`, `remove task`,
+a revoked permission, a cached or empty process trimmed). Any other reason (`excessive cpu`, ...) leaves the death a
+fault, reported with ActivityManager's line.
 
 Exit status: 0 green, 1 red, 3 killed (2 is a usage error). The lines each verdict rests on are printed.
 
@@ -76,8 +88,13 @@ class Patterns:
         self.died = re.compile(r"\bProcess %s \(pid (\d+)\) has died" % proc)
         self.died_event = re.compile(r"\bam_proc_died\s*:\s*\[\d+,(\d+),%s[,\]]" % proc)
         # ActivityManager's own kills (unbind of an isolated process, force stop at the end of `am instrument`...).
-        self.am_killing = re.compile(r"\bKilling (\d+):%s/" % proc)
-        self.am_kill_any = re.compile(r"\bam_kill\s*:\s*\[\d+,(\d+),%s," % proc)
+        # The reason is the last group: only a listed one explains a death (Task 7 review m5).
+        self.am_killing = re.compile(r"\bKilling (\d+):%s/\S*(?: \(adj -?\d+\))?:\s*(.*?)\s*$" % proc)
+        self.am_kill_any = re.compile(r"\bam_kill\s*:\s*\[\d+,(\d+),%s,-?\d+,([^\],]*)" % proc)
+        self.expected_kill = re.compile(
+            r"^(?:isolated not needed|stop %s(?:\s.*)?|.*\bfinished inst\b.*|remove task\b.*"
+            r"|.*\bpermissions? (?:revoked|changed?)\b.*|empty #\d+|cached #\d+|trim empty\b.*|too many cached\b.*"
+            r"|.*\blow ?mem\w*.*|.*\blmk\b.*)$" % pkg, re.IGNORECASE)
         # Faults with the process in the line.
         self.java_crash = re.compile(r"\bProcess: %s, PID: (\d+)\b" % proc)
         self.debug_name = re.compile(r">>> %s <<<" % proc)
@@ -111,10 +128,22 @@ def new_lines(before, after):
     return [line for line in after if line not in seen]
 
 
+# Written by the job into the streamed log after `adb reboot` (review m3): the pid map starts again there.
+REBOOT_MARK = "e2e-faults: device rebooted, pid map reset"
+
+
+def is_reboot(line):
+    return line.strip() == REBOOT_MARK
+
+
 def app_pids(p, lines):
-    """pid -> process name, from the process starts and deaths in the lines (the whole later snapshot)."""
+    """pid -> process name, from the process starts and deaths in the lines (the whole later snapshot), since the
+    last reboot mark."""
     pids = {}
     for line in lines:
+        if is_reboot(line):
+            pids = {}
+            continue
         for pattern in (p.start, p.proc_start_event):
             m = pattern.search(line)
             if m:
@@ -132,6 +161,17 @@ OWN_SUFFIXES = (":analyzer", ":analyzer:{package}.analyzer.FileAnalyzerService")
 MIN_TAIL = 8
 OURS, FOREIGN = "ours", "foreign"
 CMDLINE = re.compile(r">>> (.*?) <<<")
+# What a process is named: no spaces, no brackets (review I1).
+PROCESS_NAME = re.compile(r"[A-Za-z0-9_/][A-Za-z0-9_.:@/+$-]*")
+# Names that are no process's own: the zygotes' and an unspecialised process's (review I1).
+NOT_OWN = re.compile(r"(?:zygote(?:32|64)?|webview_zygote|usap(?:32|64)?|app_process(?:32|64)?|main)")
+
+
+def readable(name):
+    """True for a name a process of its own carries; False for a placeholder (`<unknown>`, `<pre-initialized>`), a
+    zygote's or an unspecialised process's name, empty text, or text no process is named (review I1)."""
+    n = (name or "").strip()
+    return bool(PROCESS_NAME.fullmatch(n)) and not NOT_OWN.fullmatch(n.rsplit("/", 1)[-1])
 
 
 def own_names(p, pids):
@@ -144,7 +184,7 @@ def owner(p, name, names):
     """OURS, FOREIGN or None (no readable name, or one that cannot be told apart from ours) for a process name as a
     fault line prints it (possibly cut, see the module's notes)."""
     n = (name or "").strip()
-    if not n:
+    if not readable(n):
         return None
     if n == p.package or n.startswith(p.package + ":") or any(
             n == f or (len(n) >= MIN_TAIL and f.endswith(n)) for f in names):
@@ -155,25 +195,30 @@ def owner(p, name, names):
 
 
 def named_full(p, name, names):
-    """The full process name a cut name of ours stands for (for its label)."""
+    """The full name of the app's process a name of ours stands for, when it stands for one process only (review
+    m2: the line's own name labels it, not what its pid was last); else None."""
     n = name.strip()
-    for f in sorted(names, key=len):
-        if n == f or f.endswith(n):
-            return f
-    return n if n.startswith(p.package) else p.package
+    if n == p.package or n.startswith(p.package + ":"):
+        return n
+    full = {f for f in names if n == f or (len(n) >= MIN_TAIL and f.endswith(n))}
+    return min(full, key=len) if len({p.label(f) for f in full}) == 1 else None
 
 
 def line_owner(p, line, names):
-    """(pid, owner) of a fault line that names its process (libc's Fatal signal, debuggerd's cmdline); else None."""
+    """(pid, owner, name) of a fault line that names its process (libc's Fatal signal, debuggerd's cmdline); else
+    None. The owner is None when the name is not readable (a placeholder such as `<unknown>`, review I1)."""
     m = p.fatal.search(line)
     if m:
-        return m.group(1), owner(p, m.group(2), names)
+        return m.group(1), owner(p, m.group(2), names), m.group(2).strip()
     c = CMDLINE.search(line)
     pid = p.debug_pid.search(line)
     if c and pid:
-        cmd = c.group(1).strip()
+        words = c.group(1).split()
+        cmd = words[0] if words else ""
+        if not readable(cmd):
+            return pid.group(1), None, cmd
         mine = cmd == p.package or cmd.startswith(p.package + ":")
-        return pid.group(1), OURS if mine else (FOREIGN if cmd else None)
+        return pid.group(1), OURS if mine else FOREIGN, cmd
     return None
 
 
@@ -183,12 +228,6 @@ def faults(p, lines, pids):
     are attributed by the name; the others by pid (see the module's notes)."""
     found, seen = [], set()
     names = own_names(p, pids)
-    owners = {}
-    for line in lines:
-        named = line_owner(p, line, names)
-        if named and named[1] is not None:
-            owners.setdefault(named[0], set()).add(named[1])
-    foreign_only = {pid for pid, o in owners.items() if o == {FOREIGN}}
 
     def add(process, kind, key, i, line):
         label = p.label(process)
@@ -221,7 +260,7 @@ def faults(p, lines, pids):
             pid, name = m.group(1), m.group(2)
             who = owner(p, name, names)
             if who == OURS:
-                add(pids.get(pid) or named_full(p, name, names), "signal", pid, i, line)
+                add(named_full(p, name, names) or pids.get(pid) or p.package, "signal", pid, i, line)
             elif who is None and pid in pids:
                 add(pids[pid], "signal", pid, i, line)
             continue
@@ -229,12 +268,11 @@ def faults(p, lines, pids):
         if named and named[1] == FOREIGN:
             continue  # debuggerd's report of another process, whatever its pid was once
         if named and named[1] == OURS:
-            pid = named[0]
-            add(pids.get(pid) or p.package, "signal", pid, i, line)
+            add(named[2], "signal", named[0], i, line)
             continue
         for pattern in (p.tombstoned, p.debug_pid):
             m = pattern.search(line)
-            if m and m.group(1) in pids and m.group(1) not in foreign_only:
+            if m and m.group(1) in pids:
                 add(pids[m.group(1)], "signal", m.group(1), i, line)
                 break
     return found
@@ -253,7 +291,7 @@ def kills(p, context, in_window, kernel_news, other):
         if m:
             kernel_pids.add(next(g for g in m.groups() if g))
     # Per pid: the instance number of each line (bumped at each start of that pid).
-    instance, evidence, deaths = {}, set(), []
+    instance, evidence, deaths, unlisted = {}, set(), [], {}
     window_index = -1
     for i, line in enumerate(context):
         if in_window(i):
@@ -262,10 +300,17 @@ def kills(p, context, in_window, kernel_news, other):
             m = pattern.search(line)
             if m:
                 instance[m.group(1)] = instance.get(m.group(1), 0) + 1
-        for pattern in (p.am_killing, p.am_kill_any, p.lmk_by_pid):
+        for pattern in (p.am_killing, p.am_kill_any):
             m = pattern.search(line)
             if m:
-                evidence.add((m.group(1), instance.get(m.group(1), 0)))
+                key = (m.group(1), instance.get(m.group(1), 0))
+                if p.expected_kill.match(m.group(m.lastindex)):
+                    evidence.add(key)
+                else:
+                    unlisted.setdefault(key, line)
+        m = p.lmk_by_pid.search(line)
+        if m:
+            evidence.add((m.group(1), instance.get(m.group(1), 0)))
         m = p.lmk_by_name.search(line)
         if m:
             evidence.add((m.group(2), instance.get(m.group(2), 0)))
@@ -284,7 +329,8 @@ def kills(p, context, in_window, kernel_news, other):
         if pid in other or pid in kernel_pids or (pid, inst) in evidence or (label, pid, inst) in seen:
             continue
         seen.add((label, pid, inst))
-        found.append((label, "kill", pid, index, line))
+        # ActivityManager's kill for a reason not listed is shown in place of the death (review m5).
+        found.append((label, "kill", pid, index, unlisted.get((pid, inst), line)))
     return found
 
 
@@ -353,8 +399,18 @@ def classify_window(package, mode, news, context, passed, died, kernel_news=None
     step added ([kernel_news]; None when the kernel log cannot be read on the image)."""
     p = Patterns(package)
     pids = app_pids(p, context)
-    other = faults(p, news, pids)
     first = len(context) - len(news)
+    if context[first:] == news and any(is_reboot(line) for line in news):
+        # Each part of the window between reboot marks is read with the processes of its own boot (review m3).
+        other, start = [], 0
+        for k, line in enumerate(news + [REBOOT_MARK]):
+            if is_reboot(line):
+                part = news[start:k]
+                other += [(f[0], f[1], f[2], f[3] + start, f[4])
+                          for f in faults(p, part, app_pids(p, context[:first + k]))]
+                start = k + 1
+    else:
+        other = faults(p, news, pids)
     if context[first:] == news:
         in_window = lambda i: i >= first  # noqa: E731 (a stream: the window is the context's tail)
     else:

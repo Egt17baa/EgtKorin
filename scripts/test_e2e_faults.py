@@ -234,9 +234,68 @@ class NamedLines(unittest.TestCase):
         self.assertEqual(want, verdict, "\n".join(report))
 
     def test_foreign_name_on_our_old_pid_is_not_ours(self):
+        added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)), line(2, self.UWB_DEBUG % (ANALYZER, ANALYZER))]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_nameless_line_next_to_a_foreign_crash_on_our_old_pid_keeps_the_pid_rule(self):
+        # Review of 27+28 m1: a line with no name keeps the pid rule, whatever the named lines of its pid say.
         added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)), line(2, self.UWB_DEBUG % (ANALYZER, ANALYZER)),
                  line(3, "I tombstoned: received crash request for pid %s" % ANALYZER)]
+        self.assertVerdict(ef.RED, run(added))
+
+    # Review of 27+28 I1: a name that is no process's own is no name: on our pid, red.
+    PLACEHOLDERS = ("<unknown>", "<pre-initialized>", "zygote64", "zygote", "zygote32", "usap64", "usap32",
+                    "app_process64", "main", "", " ", "not a name")
+
+    def test_placeholder_name_on_our_pid_is_red(self):
+        for pid in (MAIN, ANALYZER):
+            for name in self.PLACEHOLDERS:
+                added = [line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid %s (x), pid %s (%s)"
+                              % (pid, pid, name))]
+                self.assertVerdict(ef.RED, run(added))
+
+    def test_placeholder_name_with_a_tombstone_on_our_pid_is_red(self):
+        added = [line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid %s (x), pid %s (<unknown>)"
+                      % (ANALYZER, ANALYZER)),
+                 line(2, "I tombstoned: received crash request for pid %s" % ANALYZER)]
+        self.assertVerdict(ef.RED, run(added))
+
+    def test_debuggerd_placeholder_cmdline_on_our_pid_is_red(self):
+        for cmd in ("<unknown>", "zygote64", "usap64", "/system/bin/app_process64", ""):
+            added = [line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid %s (x), pid %s (<unknown>)"
+                          % (MAIN, MAIN)),
+                     line(2, "F DEBUG   : pid: %s, tid: %s, name: x  >>> %s <<<" % (MAIN, MAIN, cmd))]
+            self.assertVerdict(ef.RED, run(added))
+            self.assertVerdict(ef.RED, run([added[1]]))
+
+    def test_zygote_name_on_our_pid_is_red(self):
+        added = [line(1, "F libc    : Fatal signal 6 (SIGABRT), code -1 in tid %s (main), pid %s (zygote64)"
+                      % (MAIN, MAIN))]
+        self.assertVerdict(ef.RED, run(added))
+
+    def test_placeholder_on_a_pid_never_ours_is_not_ours(self):
+        added = [line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid 777 (x), pid 777 (<unknown>)"),
+                 line(2, "F DEBUG   : pid: 777, tid: 777, name: x  >>> <unknown> <<<")]
         self.assertVerdict(ef.GREEN, run(added))
+
+    def test_placeholders_are_not_readable(self):
+        p = ef.Patterns(PKG)
+        names = ef.own_names(p, {})
+        for name in self.PLACEHOLDERS:
+            self.assertIsNone(ef.owner(p, name, names), name)
+        for name in ("android.hardwar", "AnalyzerService", "/vendor/bin/hw/android.hardware.uwb-service", PKG):
+            self.assertTrue(ef.readable(name), name)
+
+    def test_our_name_labels_the_line_whatever_the_pid_was(self):
+        # Review of 27+28 m2: main's name on the analyzer's pid is main's crash, not the analyzer's declared one.
+        main_line = line(1, "F libc    : Fatal signal 6 (SIGABRT), code -1 in tid %s (x), pid %s (%s)"
+                         % (ANALYZER, ANALYZER, PKG[-15:]))
+        verdict, report = run([declare("analyzer", 1, n=0), main_line])
+        self.assertEqual(ef.RED, verdict, "\n".join(report))
+        self.assertIn("process main: signal fault undeclared (pid %s)" % ANALYZER, "\n".join(report))
+        self.assertVerdict(ef.GREEN, run([declare("main", 1, n=0), main_line]))
+        cmd_line = line(1, "F DEBUG   : pid: %s, tid: %s, name: x  >>> %s <<<" % (ANALYZER, ANALYZER, PKG))
+        self.assertVerdict(ef.GREEN, run([declare("main", 1, n=0), cmd_line]))
 
     def test_our_name_on_an_unknown_pid_is_red(self):
         verdict, report = run([line(1, self.OWN_FATAL % "6379")])
@@ -283,6 +342,75 @@ class NamedLines(unittest.TestCase):
         added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)),
                  line(2, "F DEBUG   : pid: %s, tid: %s, name: x  >>> %s:analyzer <<<" % (ANALYZER, ANALYZER, PKG))]
         self.assertVerdict(ef.RED, run(added))
+
+
+class KillReasons(unittest.TestCase):
+    """Task 7 review m5 (director decisions 6 §14): only a listed ActivityManager reason explains a death."""
+
+    def assertVerdict(self, want, result):
+        verdict, report = result
+        self.assertEqual(want, verdict, "\n".join(report))
+        return report
+
+    def am(self, pid, proc, reason):
+        return line(1, "I ActivityManager: Killing %s:%s/u0i39 (adj 0): %s" % (pid, proc, reason))
+
+    def test_excessive_cpu_kill_of_the_analyzer_is_red(self):
+        report = self.assertVerdict(ef.RED, run([self.am(ANALYZER, PKG + ":analyzer", "excessive cpu 10230 during "
+                                                         "300087 dur=1234 limit=2"), died(ANALYZER, PKG + ":analyzer")]))
+        self.assertIn("process analyzer: kill fault undeclared (pid %s)" % ANALYZER, "\n".join(report))
+        self.assertIn("excessive cpu", "\n".join(report))
+
+    def test_excessive_cpu_event_kill_is_red(self):
+        added = [line(1, "I am_kill : [0,%s,%s:analyzer,0,excessive cpu 10230 during 300087]" % (ANALYZER, PKG)),
+                 died(ANALYZER, PKG + ":analyzer")]
+        self.assertVerdict(ef.RED, run(added))
+
+    def test_unknown_reason_is_red(self):
+        self.assertVerdict(ef.RED, run([self.am(MAIN, PKG, "made up reason"), died(MAIN, PKG)]))
+
+    def test_listed_reasons_explain_a_death(self):
+        for reason in ("isolated not needed", "stop %s" % PKG, "stop %s due to finished inst" % PKG,
+                       "stop %s due to from pid 1234" % PKG, "remove task", "permissions revoked", "empty #17",
+                       "cached #3", "trim empty", "too many cached", "low memory", "lmk"):
+            self.assertVerdict(ef.GREEN, run([self.am(MAIN, PKG, reason), died(MAIN, PKG)]))
+            event = line(1, "I am_kill : [0,%s,%s,900,%s]" % (MAIN, PKG, reason))
+            self.assertVerdict(ef.GREEN, run([event, died(MAIN, PKG)]))
+
+    def test_stop_of_another_package_does_not_explain_a_death(self):
+        self.assertVerdict(ef.RED, run([self.am(MAIN, PKG, "stop %s" % TARGET), died(MAIN, PKG)]))
+
+
+class Reboot(unittest.TestCase):
+    """Review of 27+28 m3: after the job's reboot mark the pid map holds only the processes started after it."""
+
+    def stream(self, d, lines):
+        path = Path(d, "stream")
+        path.write_text("\n".join(lines) + "\n")
+        return path
+
+    def classify(self, path, start=0):
+        with redirect_stdout(io.StringIO()):
+            return ef.main(["classify", "--package", PKG, "--mode", "push", "--stream", str(path), "--start",
+                            str(start), "--end", str(path.stat().st_size), "--passed", "1", "--died", "0"])
+
+    def test_nameless_line_of_a_pid_ours_before_the_reboot_is_not_ours(self):
+        tomb = line(1, "I tombstoned: received crash request for pid %s" % ANALYZER)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(ef.GREEN, self.classify(self.stream(d, STARTS + [ef.REBOOT_MARK, tomb])))
+            self.assertEqual(ef.RED, self.classify(self.stream(d, STARTS + [tomb])))
+
+    def test_lines_before_the_mark_keep_the_map_of_their_boot(self):
+        tomb = line(1, "I tombstoned: received crash request for pid %s" % ANALYZER)
+        with tempfile.TemporaryDirectory() as d:
+            head = "\n".join(STARTS) + "\n"
+            path = self.stream(d, STARTS + [tomb, ef.REBOOT_MARK])
+            self.assertEqual(ef.RED, self.classify(path, len(head.encode())))
+
+    def test_a_start_after_the_reboot_maps_again(self):
+        tomb = line(1, "I tombstoned: received crash request for pid %s" % MAIN)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(ef.RED, self.classify(self.stream(d, STARTS + [ef.REBOOT_MARK, STARTS[0], tomb])))
 
 
 class Deaths(unittest.TestCase):
