@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.lists.ActiveLists
@@ -323,7 +324,12 @@ class FilterRunner(
         return unusable.addAll(bad)
     }
 
-    /** False only if the engine refuses the list ([KorinException]); any other failure says nothing about it. */
+    /**
+     * False only if the engine refuses the list itself ([KorinException] of any kind but [KorinErrorKind.IO] and
+     * [KorinErrorKind.MEMORY]). A list it cannot read or hold right now, and any other failure, says nothing about
+     * the list: its category is not dropped, and the start is retried as after any other failure (Task 8 review,
+     * docs/formats.md «Errores»: by the kind, never by the text).
+     */
     @Suppress("TooGenericExceptionCaught")
     private fun loads(
         kind: String,
@@ -332,8 +338,10 @@ class FilterRunner(
         try {
             native.nativeValidateListFile(kind, file.absolutePath)
             true
-        } catch (_: KorinException) {
-            false
+        } catch (e: KorinException) {
+            val transient = e.kind == KorinErrorKind.IO || e.kind == KorinErrorKind.MEMORY
+            if (transient) safeLog("list check failed (${e.kind.code}): retried, the list is kept")
+            transient
         } catch (e: RuntimeException) {
             safeLog("list check failed: ${e.message}")
             true

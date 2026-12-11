@@ -375,7 +375,9 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   reciente de las generaciones cuyo manifiesto firmado verifica, aunque alguna de sus listas ya no. Entonces,
   exactamente:
   - si alguna generación no se puede leer (error de almacenamiento: su fecha es desconocida), no se toca nada y
-    la ejecución falla como `STORAGE` (se reintenta en la siguiente);
+    la ejecución falla como `STORAGE` (se reintenta en la siguiente); lo mismo si el motor no termina la
+    comprobación del manifiesto o de una lista por un error `IO` o `MEMORY` (un fallo pasajero nunca cuenta como
+    firma mala ni lleva a `reset()`, revisión de la Tarea 8);
   - si ningún manifiesto verifica (nada en disco es de confianza con las claves actuales, p. ej. tras retirar
     una clave), `reset()` y se instala la instantánea de la APK (el suelo era del conjunto de claves retirado);
   - si la generación íntegra más reciente alcanza el suelo, el puntero se reescribe a ella, de forma atómica y
@@ -501,7 +503,9 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   y en ambos casos pide la instantánea de la APK (`AppGraph.reinstallBundledLists`, que después entrega al filtro lo que
   haya instalado; re-revisión N6): nunca se quedan listas de una clave retirada. Una lista que el motor no acepta
   (`nativeValidateListFile`) se deja fuera y el filtro arranca o recarga con las demás: estado `Active` con esa lista en
-  `missing`, en vez de caer en `Error` por una sola lista. Una recarga que falla (`nativeFilterUpdate` lanza) deja el
+  `missing`, en vez de caer en `Error` por una sola lista. Solo cuenta un rechazo por el contenido: si el motor no
+  pudo leer la lista o no tuvo memoria (`KorinErrorKind.IO` o `MEMORY`), no se sabe nada de ella, su categoría no se
+  quita y el arranque se reintenta como tras cualquier otro fallo (revisión de la Tarea 8). Una recarga que falla (`nativeFilterUpdate` lanza) deja el
   filtro con el motor anterior: ni se para ni se cierra el túnel, y el tic la reintenta con espera creciente (1 s, 2 s,
   4 s... hasta 60 s) hasta que el motor la acepta. Una configuración idéntica a la aplicada no se recarga.
 - **Política ante fallos del motor (decisión del usuario, 2026-12-08): disponibilidad antes que filtrado,

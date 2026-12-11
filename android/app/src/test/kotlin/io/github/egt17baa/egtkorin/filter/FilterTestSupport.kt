@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.data.AllowListUsage
@@ -41,6 +42,9 @@ internal class FakeFilterNative : KorinNativeApi {
 
     /** Kinds whose list file does not load: a start or reload naming it fails, and so does its validation. */
     var badLists = emptySet<String>()
+
+    /** The kind of the engine's refusal of a list in [badLists] when it validates one alone. */
+    var badListKind = KorinErrorKind.CONTENT
     val validations = mutableListOf<String>()
     var failPassthrough = false
     var failUpdate = false
@@ -121,7 +125,7 @@ internal class FakeFilterNative : KorinNativeApi {
         path: String,
     ) {
         validations += kind
-        if (kind in badLists) throw KorinException("invalid list $kind")
+        if (kind in badLists) throw KorinException("invalid list $kind", badListKind)
     }
 
     private fun refuseBadLists(configJson: String) {

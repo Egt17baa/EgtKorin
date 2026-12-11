@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -385,6 +386,38 @@ class FilterRunnerTest {
         assertEquals(2, native.starts.size) // the full start failed, the one without phishing ran
         assertFalse("\"kind\":\"phishing\"" in native.starts.last().second)
         assertEquals(0, host.errors)
+    }
+
+    // Task 8 review (fail-open): only a list the engine refuses for its content is left out. A read or memory
+    // failure says nothing about the list: its category must not be dropped, the start is retried instead.
+    @Test
+    fun `transient_list_errors_never_drop_a_category - io and memory are not content`() {
+        for (kind in listOf(KorinErrorKind.IO, KorinErrorKind.MEMORY)) {
+            val native = FakeFilterNative()
+            val status = FilterStatus()
+            val runner = FilterRunner(native, FakeHost(), status, clock).also { it.claim() }
+            native.badLists = setOf("phishing")
+            native.badListKind = kind
+
+            runner.apply(inputs())
+
+            assertEquals("$kind: no start without phishing", 1, native.starts.size)
+            assertEquals("$kind: retried, never Partial", FilterState.Retrying, status.state.value)
+            native.badLists = emptySet() // the storage or memory came back
+            clock.now += RestartPolicy.MAX_DELAY_MS
+            runner.tick()
+            assertEquals("$kind: every category filters", FilterState.Active(emptySet()), status.state.value)
+        }
+    }
+
+    @Test
+    fun `content_list_error_still_drops_its_category - only content is a bad list`() {
+        native.badLists = setOf("phishing")
+        native.badListKind = KorinErrorKind.CONTENT
+
+        runner.apply(inputs())
+
+        assertEquals(FilterState.Active(setOf(FilterCategory.PHISHING)), status.state.value)
     }
 
     @Test

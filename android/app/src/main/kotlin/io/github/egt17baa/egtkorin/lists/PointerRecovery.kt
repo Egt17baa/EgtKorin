@@ -142,7 +142,12 @@ private fun checkedGeneration(
     return CheckedGeneration(dir, manifest, intact)
 }
 
-/** [dir]'s manifest if it is there and its signature verifies with [publicKeys]; null if not. */
+/**
+ * [dir]'s manifest if it is there and its signature verifies with [publicKeys]; null if not. A check the engine
+ * could not finish for storage or memory ([KorinErrorKind.IO], [KorinErrorKind.MEMORY]) says nothing about the
+ * generation: it is thrown as an [IOException] (the recovery is then inconclusive), never taken for a bad signature
+ * that could reset the store (Task 8 review).
+ */
 private fun verifiedManifest(
     native: KorinNativeApi,
     publicKeys: List<String>,
@@ -157,14 +162,18 @@ private fun verifiedManifest(
         val sig = read(sigFile, SIGNATURE_BYTES)
         val bytes = read(manifestFile, MAX_MANIFEST_BYTES)
         SignedManifest.parse(native.nativeVerifyManifest(publicKeys.toTypedArray(), sig, bytes))
-    } catch (_: KorinException) {
+    } catch (e: KorinException) {
+        if (e.transient) throw IOException("manifest check did not finish")
         null
     } catch (_: JsonException) {
         null
     }
 }
 
-/** Whether [file] matches [list]; throws [IOException] if it cannot be read ([checkListAt]). */
+/**
+ * Whether [file] matches [list]; throws [IOException] if it cannot be read ([checkListAt]) or the engine ran out of
+ * memory checking it (it may still match).
+ */
 private fun KorinNativeApi.checks(
     list: SignedList,
     file: File,
@@ -172,9 +181,14 @@ private fun KorinNativeApi.checks(
     try {
         checkListAt(list, file)
         true
-    } catch (_: KorinException) {
+    } catch (e: KorinException) {
+        if (e.transient) throw IOException("list check did not finish")
         false
     }
+
+/** A failure of storage or memory: worth another try, and no verdict on the file. */
+private val KorinException.transient: Boolean
+    get() = kind == KorinErrorKind.IO || kind == KorinErrorKind.MEMORY
 
 /**
  * Checks [file] against the signed size and SHA-256 of [list] by its path: the engine reads it in chunks, never
