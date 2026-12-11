@@ -86,7 +86,11 @@ fn check(a: &FileAnalysis) {
         assert!(p.len() <= 4096);
     }
     if let Some(apk) = &a.apk {
-        assert!(apk.launcher.is_some() || a.issues.iter().any(|i| i == "manifest"));
+        // A manifest that was not read gives no facts; a manifest read whole
+        // may still leave the launcher unknown (an unresolved `enabled`).
+        if a.issues.iter().any(|i| i == "manifest") {
+            assert_eq!(apk.launcher, None);
+        }
     }
 }
 

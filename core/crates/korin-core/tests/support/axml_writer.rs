@@ -115,6 +115,8 @@ fn start_element(ns: u32, name: u32, attrs: &[(u32, u32, u32)]) -> Vec<u8> {
 
 /// Value type of a boolean attribute as aapt2 compiles it.
 const TYPE_INT_BOOLEAN: u8 = 0x12;
+/// Value type of a reference to a resource.
+const TYPE_REFERENCE: u8 = 0x01;
 
 fn start_element_typed(ns: u32, name: u32, attrs: &[(u32, u32, u32, u8, u32)]) -> Vec<u8> {
     // attrs: (ns, name, rawValue, typedValue.dataType, typedValue.data)
@@ -226,6 +228,9 @@ pub enum A {
     /// In the android namespace, with its resource id, compiled as a
     /// boolean (no raw string) from the value "true" or "false".
     Bool(&'static str, u32),
+    /// In the android namespace, with its resource id, compiled as a
+    /// reference to a resource (`@bool/…`), which only the device resolves.
+    Ref(&'static str, u32),
 }
 
 /// An element of a manifest tree: name, string attributes, children.
@@ -257,6 +262,11 @@ pub fn enabled(v: &'static str) -> (A, &'static str) {
     (A::Bool("enabled", ANDROID_ENABLED_RES_ID), v)
 }
 
+/// `android:enabled="@bool/…"`, a reference only the device resolves.
+pub fn enabled_ref() -> (A, &'static str) {
+    (A::Ref("enabled", ANDROID_ENABLED_RES_ID), "@bool/x")
+}
+
 /// `android:permission`.
 pub fn permission(v: &'static str) -> (A, &'static str) {
     (A::Android("permission", ANDROID_PERMISSION_RES_ID), v)
@@ -265,7 +275,7 @@ pub fn permission(v: &'static str) -> (A, &'static str) {
 fn intern_tree(pool: &mut Vec<String>, ids: &mut Vec<u32>, e: &El) {
     for (a, _) in &e.attrs {
         let (n, id) = match a {
-            A::Android(n, id) | A::Bool(n, id) => (*n, *id),
+            A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) => (*n, *id),
             A::Plain(n) => (*n, 0),
         };
         // Attribute names come first in the pool, as aapt2 lays them out, so
@@ -298,7 +308,7 @@ fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) 
         .iter()
         .map(|(a, v)| {
             let (ns, n, id) = match a {
-                A::Android(n, id) | A::Bool(n, id) => (uri, *n, *id),
+                A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) => (uri, *n, *id),
                 A::Plain(n) => (NONE, *n, 0),
             };
             let idx = pool
@@ -311,6 +321,7 @@ fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) 
                     let data = if *v == "true" { u32::MAX } else { 0 };
                     (ns, idx, NONE, TYPE_INT_BOOLEAN, data)
                 }
+                A::Ref(..) => (ns, idx, NONE, TYPE_REFERENCE, 0x7f05_0001),
                 _ => (ns, idx, find(v), 0x03, find(v)),
             }
         })

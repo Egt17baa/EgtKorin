@@ -5,7 +5,8 @@ use proptest::prelude::*;
 #[path = "support/axml_writer.rs"]
 mod axml_writer;
 use axml_writer::{
-    A, El, Spec, app_manifest, build, build_manifest, build_tree, el, enabled, name, permission,
+    A, El, Spec, app_manifest, build, build_manifest, build_tree, el, enabled, enabled_ref, name,
+    permission,
 };
 
 fn expected() -> ManifestInfo {
@@ -611,5 +612,75 @@ fn disabled_launcher_is_no_launcher() {
         );
         let i = parse_axml(&build_tree(utf8, &root)).expect("valid");
         assert_eq!(i.launcher, Some(false));
+    }
+}
+
+/// Review I5: an `android:enabled` that only the device can resolve (a
+/// resource reference) makes that launcher unknown, not absent: `None`,
+/// unless a launcher that is surely enabled is also found. The manifest is
+/// still read whole.
+#[test]
+fn launcher_with_unresolved_enabled_is_unknown() {
+    let by_ref = |kind| {
+        el(
+            kind,
+            vec![name("x.Main"), enabled_ref()],
+            vec![filter(MAIN, LAUNCHER)],
+        )
+    };
+    for kind in ["activity", "activity-alias"] {
+        for i in parsed(vec![by_ref(kind)]) {
+            assert_eq!(i.launcher, None, "{kind}");
+            assert!(!i.truncated);
+            assert_eq!(i.package.as_deref(), Some("com.example.app"));
+        }
+        // With a launcher that is surely enabled, in either order.
+        for children in [
+            vec![
+                by_ref(kind),
+                activity("activity", vec![filter(MAIN, LAUNCHER)]),
+            ],
+            vec![
+                activity("activity", vec![filter(MAIN, LAUNCHER)]),
+                by_ref(kind),
+            ],
+        ] {
+            for i in parsed(children) {
+                assert_eq!(i.launcher, Some(true), "{kind}");
+            }
+        }
+        // A surely disabled one does not make it known.
+        let off = el(
+            kind,
+            vec![name("x.Off"), enabled("false")],
+            vec![filter(MAIN, LAUNCHER)],
+        );
+        for i in parsed(vec![off, by_ref(kind)]) {
+            assert_eq!(i.launcher, None, "{kind}");
+        }
+    }
+    // An unresolved activity without MAIN and LAUNCHER changes nothing.
+    let plain = el(
+        "activity",
+        vec![name("x.A"), enabled_ref()],
+        vec![filter(MAIN, "x")],
+    );
+    for i in parsed(vec![plain]) {
+        assert_eq!(i.launcher, Some(false));
+    }
+    // An unresolved application makes its launchers unknown.
+    for utf8 in [false, true] {
+        let root = el(
+            "manifest",
+            vec![(A::Plain("package"), "com.example.app")],
+            vec![el(
+                "application",
+                vec![enabled_ref()],
+                vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+            )],
+        );
+        let i = parse_axml(&build_tree(utf8, &root)).expect("valid");
+        assert_eq!(i.launcher, None);
+        assert!(!i.truncated);
     }
 }

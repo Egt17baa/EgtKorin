@@ -54,9 +54,13 @@ pub struct ManifestInfo {
     pub notification_listener: bool,
     /// A `receiver` whose `android:permission` is `BIND_DEVICE_ADMIN`.
     pub device_admin: bool,
-    /// Some `activity` or `activity-alias` has an `intent-filter` with both the action
-    /// `MAIN` and the category `LAUNCHER`: `Some(true)`. `Some(false)` when the whole
-    /// manifest was read without finding one; `None` when it was not ([`Self::truncated`]).
+    /// Some enabled `activity` or `activity-alias`, a direct child of the root's
+    /// `<application>`, has a direct-child `intent-filter` with both the action `MAIN`
+    /// and the category `LAUNCHER`: `Some(true)`. `Some(false)` when the whole manifest
+    /// was read without finding one. `None` when it was not ([`Self::truncated`]), or
+    /// when the only such activities have an `android:enabled` that only the device
+    /// can resolve (a resource reference, on them or on `<application>`): unknown,
+    /// not absent.
     pub launcher: Option<bool>,
 }
 
@@ -229,19 +233,33 @@ struct Components {
     root: bool,
     /// An `<application>` under the root was seen (Android refuses a second).
     application_seen: bool,
-    /// The open `<application>`, when it is enabled.
+    /// The open `<application>`, unless it is surely disabled.
     application: Option<usize>,
+    /// The open `<application>`'s `android:enabled` is unresolved.
+    application_unknown: bool,
     activity: Option<usize>,
+    /// The open activity's (or its application's) `android:enabled` is
+    /// unresolved (review I5).
+    activity_unknown: bool,
     filter: Option<usize>,
     main: bool,
     category_launcher: bool,
+    /// A launcher that is surely enabled.
     launcher: bool,
+    /// A launcher whose `android:enabled` is unresolved.
+    launcher_unknown: bool,
 }
 
 impl Components {
     fn end(&mut self) {
         if self.filter == Some(self.depth) {
-            self.launcher |= self.main && self.category_launcher;
+            if self.main && self.category_launcher {
+                if self.activity_unknown {
+                    self.launcher_unknown = true;
+                } else {
+                    self.launcher = true;
+                }
+            }
             self.filter = None;
         }
         if self.activity == Some(self.depth) {
@@ -329,19 +347,28 @@ fn is_permission_attr(pool: &StringPool<'_>, res_map: Option<&[u8]>, a: &Attr) -
     }
 }
 
-/// Whether the start element `chunk` is enabled for Android: no
+/// Whether a component is enabled for Android.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Enabled {
+    Yes,
+    No,
+    /// Only the device can tell (a resource reference, an unreadable value).
+    Unknown,
+}
+
+/// Whether the start element `chunk` is enabled for Android: `Yes` with no
 /// `android:enabled` (read by resource id, or by namespace and name when it
-/// has none), or one that `TypedArray.getBoolean` reads as true: a nonzero
-/// number or boolean, or the string "1", "true" or "TRUE". A reference or
-/// any other value cannot be resolved here and counts as disabled (review
-/// m3: never a launcher that may not exist). `None`: unreadable attributes.
-fn is_enabled(
-    pool: &StringPool<'_>,
-    res_map: Option<&[u8]>,
-    chunk: &[u8],
-    ext: usize,
-) -> Option<bool> {
-    for a in attributes(chunk, ext)? {
+/// has none) or with one that `TypedArray.getBoolean` reads as true (a
+/// nonzero number or boolean, or the string "1", "true" or "TRUE"); `No`
+/// with a number, boolean or string it reads as false (review m3). A
+/// reference, an attribute or any other value, or attributes that cannot
+/// be read, is `Unknown` (review I5: an unknown fact, not an invented one).
+fn is_enabled(pool: &StringPool<'_>, res_map: Option<&[u8]>, chunk: &[u8], ext: usize) -> Enabled {
+    let Some(attrs) = attributes(chunk, ext) else {
+        return Enabled::Unknown;
+    };
+    let yes_no = |b: bool| if b { Enabled::Yes } else { Enabled::No };
+    for a in attrs {
         let is_enabled_attr = match res_id(res_map, a.name) {
             Some(id) if id != 0 => id == ANDROID_ENABLED_RES_ID,
             _ => pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"enabled"),
@@ -349,17 +376,17 @@ fn is_enabled(
         if !is_enabled_attr {
             continue;
         }
-        return Some(match a.data_type {
-            TYPE_FIRST_INT..=TYPE_LAST_INT => a.data != 0,
-            TYPE_STRING => a.value.is_some_and(|v| {
+        return match a.data_type {
+            TYPE_FIRST_INT..=TYPE_LAST_INT => yes_no(a.data != 0),
+            TYPE_STRING => yes_no(a.value.is_some_and(|v| {
                 [&b"1"[..], b"true", b"TRUE"]
                     .iter()
                     .any(|t| pool.eq_ascii(v, t))
-            }),
-            _ => false,
-        });
+            })),
+            _ => Enabled::Unknown,
+        };
     }
-    Some(true)
+    Enabled::Yes
 }
 
 /// `android:name` as Android reads it on an `action` or `category`: by
@@ -397,19 +424,22 @@ fn handle_component(
         Kind::Application => {
             if comp.root && comp.depth == 2 && !comp.application_seen {
                 comp.application_seen = true;
-                if is_enabled(pool, res_map, chunk, ext)? {
+                let enabled = is_enabled(pool, res_map, chunk, ext);
+                if enabled != Enabled::No {
                     comp.application = Some(comp.depth);
+                    comp.application_unknown = enabled == Enabled::Unknown;
                 }
             }
         }
         Kind::Activity => {
             let under_application =
                 comp.application.and_then(|d| d.checked_add(1)) == Some(comp.depth);
-            if under_application
-                && comp.activity.is_none()
-                && is_enabled(pool, res_map, chunk, ext)?
-            {
-                comp.activity = Some(comp.depth);
+            if under_application && comp.activity.is_none() {
+                let enabled = is_enabled(pool, res_map, chunk, ext);
+                if enabled != Enabled::No {
+                    comp.activity = Some(comp.depth);
+                    comp.activity_unknown = comp.application_unknown || enabled == Enabled::Unknown;
+                }
             }
         }
         Kind::IntentFilter => {
@@ -584,7 +614,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     info.launcher = if comp.launcher {
         Some(true)
     } else {
-        (!info.truncated).then_some(false)
+        (!info.truncated && !comp.launcher_unknown).then_some(false)
     };
     Some(info)
 }
