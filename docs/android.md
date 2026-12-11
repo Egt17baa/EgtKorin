@@ -1842,6 +1842,33 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Restauración a medias (tarea 15, M-e):** si `restored.put` falla dos veces, la ruta restaurada falta de
     `restored_files` hasta el siguiente arranque; mientras una fila `RESTORING` o `DELETING` la nombre
     (`Quarantine.restoreTargets`), la cola no la analiza, así que nunca la vuelve a mover a cuarentena.
+- **Vigilancia de archivos (tarea 19, spec §5.4, §5.7):** `WatchCoordinator` (`graph.fileWatch`, en su propio
+  despachador serie) decide quién vigila con `WatchPlan.owner`: módulo apagado o sin acceso ⇒ nadie; interruptor de
+  tiempo real apagado o versión sin soporte (`RealtimeSupport.UNSUPPORTED_SDKS`, vacío hasta medirlo en la tarea 28)
+  ⇒ solo la revisión de 15 min; filtro en marcha y no atascado ⇒ el servicio del filtro; si no, el servicio propio
+  `FileWatchService`. Cada cambio de dueño es un `FileWatchHost` nuevo (vigilante, `DownloadsObserver`, antirrebote y
+  revisión de recuperación, tras leer otra vez el acceso), así que cada traspaso hace una revisión de recuperación; el
+  paso a «solo 15 min» hace la suya. `files-periodic` (`FileScanWorker`, modo `PERIODIC`, cada 15 min, política
+  `UPDATE`) está en cola siempre que el módulo esté encendido con acceso, vigile quien vigile: es la red de seguridad.
+  - **Por qué `specialUse`:** como el filtro, el servicio no tiene requisito en tiempo de ejecución (un tipo con
+    requisito puede ver rechazado `startForeground`), y `dataSync` tiene cuota diaria desde Android 15 y no describe
+    una vigilancia local. Subtipo: «On-device watch of new downloads against a known-malware hash list». No
+    exportado: solo lo arranca esta app.
+  - **Una sola notificación continua:** con el filtro como dueño, su notificación añade
+    `watch_filter_notification_suffix` y `FileWatchService` no se quiere (se para solo, con el último `startId`). Canal
+    propio `file_watch`, importancia baja, privado en la pantalla de bloqueo; id `0x220000`.
+  - **Arranque rechazado:** Android puede negar `startForegroundService` desde segundo plano
+    (`ForegroundServiceStartNotAllowedException`) o `startForeground`: el modo es `STOPPED` [S14] (solo con
+    `files-periodic` en cola; si no se pudo poner en cola, el modo dice `PERIODIC`), la revisión de 15 min cubre y el
+    arranque se reintenta al abrir la app (`MainActivity.onResume` → `graph.watchFiles()`).
+  - **Tras reiniciar o actualizar:** `BootReceiver` arranca también la vigilancia (`graph.watchAfterBoot()`, espera la
+    decisión hasta 8 s dentro de `goAsync`): si el dueño es el servicio propio, la decisión lo arranca mientras la
+    difusión de arranque lo permite.
+  - **Filtro atascado (M10):** si la instancia del servicio VPN a la que se pidió parar no llega a `onDestroy` en 10 s,
+    la vigilancia pasa a `FileWatchService` y, si el usuario sigue queriendo el filtro encendido, el estado del filtro
+    pasa a error (`reportStuckFilter`; nada filtra), en vez de quedarse en «apagado».
+  - **Acceso retirado:** `StorageAccessMonitor.onRevoked` para los vigilantes al momento; el acceso se lee al arrancar
+    cada servicio, en cada revisión y al abrir la app.
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las
