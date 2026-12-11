@@ -15,6 +15,7 @@ import io.github.egt17baa.egtkorin.files.WatchMode
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
@@ -59,7 +60,9 @@ data class FilesModuleState(
     val analyzerUnstable: Boolean = false,
     /** A file alert would be shown now (`FileAlerts.canPost`). */
     val notificationsAllowed: Boolean = true,
-    /** The settings, the full scan cursor, the rows or the quarantine could not be read: nothing is claimed. */
+    /**
+     * The settings, the full scan cursor, the rows, the quarantine or the watch could not be read: nothing is claimed.
+     */
     val unreadable: Boolean = false,
     /** The permission could not be read (`StorageAccessMonitor.state` is null): never shown as granted or missing. */
     val accessUnknown: Boolean = false,
@@ -83,6 +86,11 @@ data class FilesModuleState(
     val fullUnlisted: Boolean = false,
     /** «Vigilancia en tiempo real» as the user set it (`Settings.realtimeWatch`); what runs is [watch]. */
     val realtimeSetting: Boolean = true,
+    /**
+     * [enabled] comes from a read of the settings. False before the first read and while they cannot be read: then
+     * «off» is not known, and an [unreadable] module makes the shield Unknown (review I1), never the Plan 5a one.
+     */
+    val settingRead: Boolean = true,
 ) {
     /**
      * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
@@ -101,8 +109,14 @@ data class FilesModuleState(
                 else -> null
             }
 
-    /** What the module claims cannot be known: only while it is on (off, the shield is the Plan 5a one). */
-    val stateUnknown: Boolean get() = enabled && (unreadable || accessUnknown)
+    /**
+     * What the module claims cannot be known: while it is on, or while a failed read leaves unknown whether it is on.
+     * Read as off, the shield is the Plan 5a one [B4].
+     */
+    val stateUnknown: Boolean get() = (enabled && (unreadable || accessUnknown)) || (!settingRead && unreadable)
+
+    /** The setting has not been read yet and nothing failed so far: the shield waits (Checking), never guesses. */
+    val settingPending: Boolean get() = !settingRead && !unreadable
 
     /** The last pass did not go through everything, and said so. */
     val fullIncomplete: Boolean get() = fullTruncated || fullUnlisted
@@ -206,36 +220,11 @@ fun filesModule(
     log: (String, Throwable?) -> Unit,
 ): Flow<FilesModuleState> =
     channelFlow {
-        val state = MutableStateFlow(FilesModuleState())
-        launch {
-            combine(sources.settings, sources.cursor, sources.rows, sources.quarantine, ::stored)
-                .retryWithBackoff { e ->
-                    log("files module: state unreadable", e)
-                    state.update { it.copy(unreadable = true) }
-                }.collect { read -> state.update(read) }
-        }
-        launch {
-            sources.access
-                .catch { e ->
-                    log("files module: access unreadable", e)
-                    emit(null)
-                }.collect { granted ->
-                    state.update { it.copy(access = granted == true, accessUnknown = granted == null) }
-                }
-        }
-        launch {
-            combine(sources.watch, sources.stoppedReason, sources.coverage) { mode, reason, coverage ->
-                { s: FilesModuleState ->
-                    s.copy(
-                        watch = mode,
-                        watchStoppedReason = reason,
-                        folders = coverage.watched.map { it.path },
-                        overflowFolders = coverage.overflow.size,
-                    )
-                }
-            }.catch { e -> log("files module: watch state unreadable", e) }
-                .collect { read -> state.update(read) }
-        }
+        // Not read yet: «off» is not known (review I1). Each failing source is a fault until it reads again.
+        val state = MutableStateFlow(FilesModuleState(settingRead = false))
+        val faults = MutableStateFlow(emptySet<FilesFault>())
+        val fault = { f: FilesFault, on: Boolean -> faults.update { if (on) it + f else it - f } }
+        followReads(sources, state, fault, log)
         launch {
             sources.progress
                 .catch { emit(FileScanProgress.IDLE) }
@@ -260,12 +249,92 @@ fun filesModule(
                 state.update { it.copy(notificationsAllowed = allowed) }
             }
         }
-        state.collect { send(it) }
+        combine(state, faults, ::withFaults).collect { send(it) }
     }
+
+/**
+ * The reads that could leave the state claiming what it no longer knows: the setting, the stored sources, the access
+ * and the watch. A failure is a [FilesFault] until that source reads again (retried with backoff), never frozen.
+ */
+private fun CoroutineScope.followReads(
+    sources: FilesSources,
+    state: MutableStateFlow<FilesModuleState>,
+    fault: (FilesFault, Boolean) -> Unit,
+    log: (String, Throwable?) -> Unit,
+) {
+    launch {
+        sources.settings
+            .retryWithBackoff { e ->
+                log("files module: settings unreadable", e)
+                fault(FilesFault.SETTINGS, true)
+            }.collect { settings ->
+                state.update {
+                    it.copy(
+                        enabled = settings.filesEnabled,
+                        realtimeSetting = settings.realtimeWatch,
+                        settingRead = true,
+                    )
+                }
+                fault(FilesFault.SETTINGS, false)
+            }
+    }
+    launch {
+        combine(sources.cursor, sources.rows, sources.quarantine, ::stored)
+            .retryWithBackoff { e ->
+                log("files module: state unreadable", e)
+                fault(FilesFault.STORED, true)
+            }.collect { read ->
+                state.update(read)
+                fault(FilesFault.STORED, false)
+            }
+    }
+    launch {
+        // A failed read is never left at its last value (possibly «granted»): unknown until it reads again.
+        sources.access
+            .retryWithBackoff { e ->
+                log("files module: access unreadable", e)
+                fault(FilesFault.ACCESS, true)
+            }.collect { granted ->
+                state.update { it.copy(access = granted == true, accessUnknown = granted == null) }
+                fault(FilesFault.ACCESS, false)
+            }
+    }
+    launch {
+        combine(sources.watch, sources.stoppedReason, sources.coverage) { mode, reason, coverage ->
+            { s: FilesModuleState ->
+                s.copy(
+                    watch = mode,
+                    watchStoppedReason = reason,
+                    folders = coverage.watched.map { it.path },
+                    overflowFolders = coverage.overflow.size,
+                )
+            }
+        }.retryWithBackoff { e ->
+            log("files module: watch state unreadable", e)
+            fault(FilesFault.WATCH, true)
+        }.collect { read ->
+            state.update(read)
+            fault(FilesFault.WATCH, false)
+        }
+    }
+}
+
+/** A source that cannot be read now: what it said last is not shown (review I1 and its minor on terminal catches). */
+private enum class FilesFault { SETTINGS, STORED, ACCESS, WATCH }
+
+private fun withFaults(
+    s: FilesModuleState,
+    faults: Set<FilesFault>,
+): FilesModuleState =
+    s.copy(
+        unreadable = FilesFault.SETTINGS in faults || FilesFault.STORED in faults || FilesFault.WATCH in faults,
+        access = s.access && FilesFault.ACCESS !in faults,
+        accessUnknown = s.accessUnknown || FilesFault.ACCESS in faults,
+        settingRead = s.settingRead && FilesFault.SETTINGS !in faults,
+    )
 
 /** What one good read of the four stored sources sets on the state. */
 private fun stored(
-    settings: Settings,
     cursor: FullScanCursor,
     rows: List<FileScanResultEntity>,
     quarantine: QuarantineUsage,
@@ -273,8 +342,6 @@ private fun stored(
     val noMatch = rows.filter { it.verdict == FileVerdict.NO_MATCH }
     return {
         it.copy(
-            enabled = settings.filesEnabled,
-            realtimeSetting = settings.realtimeWatch,
             initialFullDone = cursor.initialDoneMs != null,
             fullPassPending = cursor.passStartedMs != null,
             fullExamined = cursor.examined,
@@ -288,7 +355,6 @@ private fun stored(
             partial = noMatch.count { r -> r.status != FileStatus.COMPLETE },
             noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },
             quarantine = quarantine,
-            unreadable = false,
         )
     }
 }

@@ -183,7 +183,8 @@ data class HomeState(
     val shield: Shield
         get() =
             when {
-                checking -> Shield.Checking
+                // The file module's setting not read yet: whether it is on is not known (review I1).
+                checking || files.settingPending -> Shield.Checking
 
                 stateUnknown -> Shield.Unknown
 

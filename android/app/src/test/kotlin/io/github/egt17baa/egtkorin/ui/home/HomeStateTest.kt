@@ -285,7 +285,8 @@ class HomeStateTest {
         val offButFull =
             listOf(
                 FilesModuleState(),
-                FilesModuleState(threats = 3, risks = 2, unreadable = true),
+                // Read as off (settingRead), with the other stored sources unreadable: still off [B4].
+                FilesModuleState(threats = 3, risks = 2, unreadable = true, settingRead = true),
                 FilesModuleState(accessUnknown = true, initialFullDone = false),
                 FILES_PROTECTING.copy(enabled = false, threats = 1, access = false),
             )
@@ -375,6 +376,20 @@ class HomeStateTest {
             assertTrue(s.failed)
             assertEquals(ModuleStatus.NotActive, s.modules.single { it.kind == ModuleKind.Files }.status)
         }
+    }
+
+    // Review I1: a failed read that leaves unknown whether the module is on is never the Plan 5a shield.
+    @Test
+    fun unread_setting_with_a_failed_read_is_unknown_never_protected() {
+        for (base in plan5aStates()) {
+            val s = base.copy(files = FilesModuleState(settingRead = false, unreadable = true))
+            assertNotEquals("$base", Shield.Protected, s.shield)
+        }
+        val s = state(filtering, files = FilesModuleState(settingRead = false, unreadable = true))
+        assertEquals(Shield.Unknown, s.shield)
+        assertTrue(s.failed)
+        val pending = state(filtering, files = FilesModuleState(settingRead = false))
+        assertEquals("not read yet: the shield waits", Shield.Checking, pending.shield)
     }
 
     // Task 19 concern 1: the card follows the setting, not the watch mode (which reads PERIODIC when off).

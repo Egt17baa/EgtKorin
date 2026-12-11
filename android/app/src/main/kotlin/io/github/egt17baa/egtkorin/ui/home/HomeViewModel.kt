@@ -18,6 +18,7 @@ import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanControls
 import io.github.egt17baa.egtkorin.ui.apps.appsModule
 import io.github.egt17baa.egtkorin.ui.files.FilesAccess
+import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
 import io.github.egt17baa.egtkorin.ui.files.filesModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -72,7 +73,9 @@ class HomeViewModel(
         CoroutineScope(
             SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("home screen work failed", e) },
         )
-    private val mutableState = MutableStateFlow(HomeState())
+
+    // The file module's setting is not read yet: the shield waits for it (review I1).
+    private val mutableState = MutableStateFlow(HomeState(files = FilesModuleState(settingRead = false)))
     private val refreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val state: StateFlow<HomeState> = mutableState.asStateFlow()
     private val controls =

@@ -13,9 +13,15 @@ import io.github.egt17baa.egtkorin.files.QuarantineUsage
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchCoverage
 import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
+import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
+import io.github.egt17baa.egtkorin.ui.home.EngineStatus
+import io.github.egt17baa.egtkorin.ui.home.HomeState
+import io.github.egt17baa.egtkorin.ui.home.Shield
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +67,18 @@ internal fun storedRow(
 internal val FILES_PROTECTING =
     FilesModuleState(enabled = true, access = true, watch = WatchMode.REALTIME, initialFullDone = true)
 
+/** The home shield with the Plan 5a parts protecting, and [files] as given. */
+internal fun homeShield(files: FilesModuleState): Shield =
+    HomeState(
+        engine = EngineStatus.Ready("1"),
+        checking = false,
+        filter = FilterState.Active(emptySet()),
+        privateDnsBypass = false,
+        settings = Settings(filterEnabled = true, appScanEnabled = true),
+        apps = PROTECTING,
+        files = files,
+    ).shield
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class FilesModuleStateTest {
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
@@ -75,22 +93,26 @@ class FilesModuleStateTest {
     private var checks = 0
     private var canPost = true
 
-    private fun sources(cursorFlow: Flow<FullScanCursor> = cursor) =
-        FilesSources(
-            settings = settings,
-            access = access,
-            checkAccess = { checks++ },
-            cursor = cursorFlow,
-            rows = rows,
-            quarantine = quarantine,
-            watch = watch,
-            stoppedReason = reason,
-            coverage = MutableStateFlow(WatchCoverage(listOf(File("/storage/emulated/0/Download")), emptyList())),
-            progress = MutableStateFlow(FileScanProgress.IDLE),
-            fullRunning = MutableStateFlow(false),
-            analyzerUnstable = MutableStateFlow(false),
-            canPost = { canPost },
-        )
+    private fun sources(
+        cursorFlow: Flow<FullScanCursor> = cursor,
+        settingsFlow: Flow<Settings> = settings,
+        accessFlow: Flow<Boolean?> = access,
+        watchFlow: Flow<WatchMode> = watch,
+    ) = FilesSources(
+        settings = settingsFlow,
+        access = accessFlow,
+        checkAccess = { checks++ },
+        cursor = cursorFlow,
+        rows = rows,
+        quarantine = quarantine,
+        watch = watchFlow,
+        stoppedReason = reason,
+        coverage = MutableStateFlow(WatchCoverage(listOf(File("/storage/emulated/0/Download")), emptyList())),
+        progress = MutableStateFlow(FileScanProgress.IDLE),
+        fullRunning = MutableStateFlow(false),
+        analyzerUnstable = MutableStateFlow(false),
+        canPost = { canPost },
+    )
 
     private fun TestScope.follow(s: FilesSources = sources()): MutableList<FilesModuleState> {
         val seen = mutableListOf<FilesModuleState>()
@@ -263,12 +285,108 @@ class FilesModuleStateTest {
             assertTrue(seen.last().unreadable)
             assertFalse(seen.last().protects)
             assertEquals(R.string.files_state_unreadable, filesCardText(seen.last()))
+            assertEquals("never the Plan 5a «Estás protegido»", Shield.Unknown, homeShield(seen.last()))
             assertTrue(log.entries.any { it.second is IOException })
 
             advanceTimeBy(1_001)
             runCurrent()
             assertFalse(seen.last().unreadable)
             assertTrue(seen.last().protects)
+            assertEquals(Shield.Protected, homeShield(seen.last()))
+        }
+
+    // Review I1: an enabled module whose first read fails is Unknown, never «Estás protegido».
+    @Test
+    fun enabled_module_with_failing_first_read_is_unknown_never_protected() =
+        runTest {
+            access.value = false
+            val failing: Flow<FullScanCursor> = flow { throw IOException("datastore") }
+            val seen = follow(sources(cursorFlow = failing))
+
+            val s = seen.last()
+            assertTrue(s.enabled)
+            assertTrue(s.unreadable)
+            assertTrue(s.stateUnknown)
+            assertEquals(Shield.Unknown, homeShield(s))
+        }
+
+    @Test
+    fun failing_first_settings_read_is_unknown_and_off_once_read_is_plan_5a() =
+        runTest {
+            var reads = 0
+            val flaky: Flow<Settings> =
+                flow {
+                    reads++
+                    if (reads == 1) throw IOException("datastore")
+                    emit(Settings(filesEnabled = false))
+                }
+            val seen = follow(sources(settingsFlow = flaky))
+
+            assertFalse(seen.last().settingRead)
+            assertTrue(seen.last().stateUnknown)
+            assertEquals("off is not known: never the Plan 5a shield", Shield.Unknown, homeShield(seen.last()))
+
+            advanceTimeBy(1_001)
+            runCurrent()
+            assertTrue(seen.last().settingRead)
+            assertFalse(seen.last().stateUnknown)
+            assertEquals("[B4]: read as off, the Plan 5a shield", Shield.Protected, homeShield(seen.last()))
+        }
+
+    @Test
+    fun not_yet_read_setting_keeps_the_shield_checking() {
+        val pending = FilesModuleState(settingRead = false)
+        assertTrue(pending.settingPending)
+        assertEquals(Shield.Checking, homeShield(pending))
+        assertEquals(Shield.Unknown, homeShield(pending.copy(unreadable = true)))
+    }
+
+    // Review minor: a source that ends on an error never freezes the state on its last (protected) value.
+    @Test
+    fun access_read_failure_falls_to_unknown_then_recovers() =
+        runTest {
+            var reads = 0
+            val flaky: Flow<Boolean?> =
+                flow {
+                    reads++
+                    emit(true)
+                    if (reads == 1) throw IOException("binder")
+                    awaitCancellation()
+                }
+            val seen = follow(sources(accessFlow = flaky))
+
+            assertTrue(seen.last().accessUnknown)
+            assertFalse(seen.last().access)
+            assertFalse(seen.last().protects)
+            assertEquals(Shield.Unknown, homeShield(seen.last()))
+
+            advanceTimeBy(1_001)
+            runCurrent()
+            assertFalse(seen.last().accessUnknown)
+            assertTrue(seen.last().protects)
+        }
+
+    @Test
+    fun watch_read_failure_falls_to_unreadable_then_recovers() =
+        runTest {
+            var reads = 0
+            val flaky: Flow<WatchMode> =
+                flow {
+                    reads++
+                    emit(WatchMode.REALTIME)
+                    if (reads == 1) throw IOException("watch")
+                    awaitCancellation()
+                }
+            val seen = follow(sources(watchFlow = flaky))
+
+            assertTrue(seen.last().unreadable)
+            assertEquals(R.string.files_state_unreadable, filesCardText(seen.last()))
+            assertEquals(Shield.Unknown, homeShield(seen.last()))
+
+            advanceTimeBy(1_001)
+            runCurrent()
+            assertFalse(seen.last().unreadable)
+            assertEquals(R.string.files_card_realtime, filesCardText(seen.last()))
         }
 
     @Test
