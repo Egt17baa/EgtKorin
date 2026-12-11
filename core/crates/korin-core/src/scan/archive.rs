@@ -970,21 +970,25 @@ fn extra_fields(mut extra: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
     })
 }
 
-/// Whether the local header of an entry agrees with its directory record
-/// on what a streaming reader (`ZipInputStream`) goes by: the data
+/// Where a local entry can end (after its data and, with bit 3, its data
+/// descriptor): one place, or a few when a descriptor reads both ways.
+type LocalEnds = Vec<u64>;
+
+/// Where the local entry ends when its header agrees with its directory
+/// record on what a streaming reader (`ZipInputStream`) goes by: the data
 /// descriptor flag, the method, and the CRC and sizes (in the header, or
 /// in the data descriptor after the data, which is read to check it).
-/// Task 9 re-review o1: a reader that follows the local headers must not
-/// get other data than the walk reads.
+/// Empty when they disagree. Task 9 re-review o1: a reader that follows
+/// the local headers must not get other data than the walk reads.
 fn local_agrees<R: Read + Seek + ?Sized>(
     r: &mut R,
     local: &LocalHeader,
     entry: &impl HasZipMetadata,
-) -> io::Result<bool> {
+) -> io::Result<LocalEnds> {
     let meta = entry.get_metadata();
     let descriptor = local.flags & FLAG_DATA_DESCRIPTOR != 0;
     if descriptor != meta.is_using_data_descriptor() {
-        return Ok(false);
+        return Ok(Vec::new());
     }
     let method_agrees = match meta.compression_method {
         zip::CompressionMethod::Stored => local.method == 0,
@@ -993,13 +997,17 @@ fn local_agrees<R: Read + Seek + ?Sized>(
         _ => true,
     };
     if !method_agrees {
-        return Ok(false);
+        return Ok(Vec::new());
     }
     let (crc, csize, usize_) = (meta.crc32, meta.compressed_size, meta.uncompressed_size);
+    let Some(at) = local.data_start.checked_add(csize) else {
+        return Ok(Vec::new());
+    };
     if !descriptor {
-        return Ok(local.crc == crc
+        let agrees = local.crc == crc
             && local.compressed == Some(csize)
-            && local.uncompressed == Some(usize_));
+            && local.uncompressed == Some(usize_);
+        return Ok(if agrees { vec![at] } else { Vec::new() });
     }
     // With a descriptor the header's fields are zero (or the true values).
     let zero_or = |v: Option<u64>, want: u64| v.is_some_and(|v| v == 0 || v == want);
@@ -1007,22 +1015,66 @@ fn local_agrees<R: Read + Seek + ?Sized>(
         || !zero_or(local.compressed, csize)
         || !zero_or(local.uncompressed, usize_)
     {
-        return Ok(false);
+        return Ok(Vec::new());
     }
-    let Some(at) = local.data_start.checked_add(csize) else {
-        return Ok(false);
-    };
     seek_near(r, at)?;
     let mut d = Vec::with_capacity(24);
     r.take(24).read_to_end(&mut d)?;
     // APPNOTE 4.3.9: an optional signature, the CRC, then both sizes in 4
-    // bytes each (8 in a Zip64 entry). Any reading that matches agrees.
-    let bodies = [Some(&d[..]), d.strip_prefix(DESCRIPTOR_MAGIC)];
-    Ok(bodies.into_iter().flatten().any(|b| {
-        le_u32(b, 0) == Some(u64::from(crc))
-            && ((le_u32(b, 4) == Some(csize) && le_u32(b, 8) == Some(usize_))
-                || (le_u64(b, 4) == Some(csize) && le_u64(b, 12) == Some(usize_)))
-    }))
+    // bytes each (8 in a Zip64 entry). Every reading that matches agrees,
+    // and the entry may end after any of them.
+    let mut ends = Vec::new();
+    let bodies = [(0u64, Some(&d[..])), (4, d.strip_prefix(DESCRIPTOR_MAGIC))];
+    for (sig, body) in bodies {
+        let Some(b) = body else { continue };
+        if le_u32(b, 0) != Some(u64::from(crc)) {
+            continue;
+        }
+        if le_u32(b, 4) == Some(csize) && le_u32(b, 8) == Some(usize_) {
+            ends.push(at + sig + 12);
+        }
+        if le_u64(b, 4) == Some(csize) && le_u64(b, 12) == Some(usize_) {
+            ends.push(at + sig + 20);
+        }
+    }
+    Ok(ends)
+}
+
+/// Review I1: whether the local entries the directory names are all a
+/// streaming reader (`ZipInputStream`, which reads local headers from the
+/// start) can find. `spans` holds each entry's local header offset and
+/// where it can end. The entries must follow each other with no gap, the
+/// data before the first must not start with a local header (a ZIP in
+/// front of this one), and none must follow the last (a signing block or
+/// other data may). Reads at most 8 bytes; no search.
+fn local_layout_is_contiguous<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    mut spans: Vec<(u64, LocalEnds)>,
+) -> io::Result<bool> {
+    spans.sort_unstable_by_key(|(start, _)| *start);
+    let first = spans.first().map_or(u64::MAX, |(start, _)| *start);
+    let mut is_local_header = |at: u64| -> io::Result<bool> {
+        seek_near(r, at)?;
+        let mut sig = Vec::with_capacity(4);
+        (&mut *r).take(4).read_to_end(&mut sig)?;
+        Ok(sig == ZIP_MAGIC)
+    };
+    if first > 0 && is_local_header(0)? {
+        return Ok(false);
+    }
+    for pair in spans.windows(2) {
+        if !pair[0].1.contains(&pair[1].0) {
+            return Ok(false);
+        }
+    }
+    if let Some((_, ends)) = spans.last() {
+        for &end in ends {
+            if is_local_header(end)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Whether the last [`EOCD_WINDOW`] bytes of a `len`-byte source, `tail`
@@ -1115,6 +1167,8 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
     };
     // Sum of the compressed sizes claimed so far in this archive.
     let mut claimed_total = 0u64;
+    // Each entry's local header offset and where it can end (review I1).
+    let mut spans: Vec<(u64, LocalEnds)> = Vec::with_capacity(archive.len().min(1024));
     for i in 0..archive.len() {
         if st.expired() {
             return;
@@ -1149,8 +1203,9 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
         // o1: the local header's flags, method, CRC and sizes (or its data
         // descriptor) must agree with the directory record, or a reader
         // that follows the local headers may get other data.
-        if !local_agrees(r, &local, &entry).unwrap_or(false) {
-            st.walk.flag(WalkIssue::Unreadable);
+        match local_agrees(r, &local, &entry) {
+            Ok(ends) if !ends.is_empty() => spans.push((entry.header_start(), ends)),
+            _ => st.walk.flag(WalkIssue::Unreadable),
         }
         // Skipped as a directory only when every name ends in `/` (Android
         // treats only `/` as a directory; zip also takes `\`) and it holds
@@ -1270,6 +1325,17 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
                 st.walk.flag(WalkIssue::Depth);
             }
         }
+    }
+    // Review I1: a local entry no record names is read by a streaming
+    // reader and never by this walk. An entry whose local header could not
+    // be checked, or a name the directory holds twice (the ZIP reader keeps
+    // one record, so the other's local entry is a gap), has already made
+    // the walk incomplete.
+    if spans.len() == archive.len()
+        && !archive.has_duplicate_names()
+        && !local_layout_is_contiguous(r, spans).unwrap_or(false)
+    {
+        st.walk.flag(WalkIssue::Unreadable);
     }
 }
 

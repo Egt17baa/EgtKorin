@@ -1177,3 +1177,141 @@ fn issue_codes_match_formats_table() {
     let codes: Vec<&str> = FindingCode::ALL.iter().map(|c| c.code()).collect();
     assert_eq!(codes, FINDING_CODES);
 }
+
+/// A local header with no data descriptor, as a streaming reader sees it.
+fn raw_local(name: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut z = b"PK\x03\x04".to_vec();
+    z.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    z.extend_from_slice(&crc32(data).to_le_bytes());
+    z.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    z.extend_from_slice(&0u16.to_le_bytes());
+    z.extend_from_slice(name);
+    z.extend_from_slice(data);
+    z
+}
+
+/// The directory record of a [`raw_local`] entry at `offset`.
+fn raw_central(name: &[u8], data: &[u8], offset: usize) -> Vec<u8> {
+    let mut z = b"PK\x01\x02".to_vec();
+    z.extend_from_slice(&[20, 3, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    z.extend_from_slice(&crc32(data).to_le_bytes());
+    z.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    z.extend_from_slice(&[0; 12]);
+    z.extend_from_slice(&(offset as u32).to_le_bytes());
+    z.extend_from_slice(name);
+    z
+}
+
+/// Appends a directory of `records` and its end record to `z`.
+fn raw_directory(z: &mut Vec<u8>, records: &[Vec<u8>]) {
+    let start = z.len();
+    let dir: Vec<u8> = records.concat();
+    z.extend_from_slice(&dir);
+    z.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+    let n = (records.len() as u16).to_le_bytes();
+    z.extend_from_slice(&n);
+    z.extend_from_slice(&n);
+    z.extend_from_slice(&(dir.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(start as u32).to_le_bytes());
+    z.extend_from_slice(&[0, 0]);
+}
+
+/// Review I1: a local entry that no directory record names is extracted by
+/// a streaming reader (`ZipInputStream`) and never read by the walk, so
+/// the walk is incomplete: before the first entry (S1), in a gap between
+/// two (S2), after the last (S3), or a whole ZIP in front of another (S4).
+#[test]
+fn local_entries_outside_the_directory_are_incomplete() {
+    let evil = b"known bad payload (fabricated)".to_vec();
+    let ok: &[u8] = b"hello";
+    let mut cases: Vec<(&str, Vec<u8>)> = Vec::new();
+    // S1
+    let mut z = raw_local(b"evil.apk", &evil);
+    let a_at = z.len();
+    z.extend(raw_local(b"a.txt", ok));
+    raw_directory(&mut z, &[raw_central(b"a.txt", ok, a_at)]);
+    cases.push(("S1 before the first", z));
+    // S2
+    let mut z = raw_local(b"a.txt", ok);
+    z.extend(raw_local(b"evil.apk", &evil));
+    let b_at = z.len();
+    z.extend(raw_local(b"b.txt", ok));
+    let dir = [
+        raw_central(b"a.txt", ok, 0),
+        raw_central(b"b.txt", ok, b_at),
+    ];
+    raw_directory(&mut z, &dir);
+    cases.push(("S2 in a gap", z));
+    // S3
+    let mut z = raw_local(b"a.txt", ok);
+    z.extend(raw_local(b"evil.apk", &evil));
+    raw_directory(&mut z, &[raw_central(b"a.txt", ok, 0)]);
+    cases.push(("S3 after the last", z));
+    // S4
+    let mut z = stored(&[("evil.apk", &evil)]);
+    z.extend(stored(&[("a.txt", ok)]));
+    cases.push(("S4 a ZIP in front of another", z));
+    // A directory with no record at all, behind a local entry.
+    let mut z = raw_local(b"evil.apk", &evil);
+    raw_directory(&mut z, &[]);
+    cases.push(("empty directory behind a local entry", z));
+    let hashes = known(&[&evil]);
+    let t = trackers();
+    for (label, z) in &cases {
+        let a = analyze(z);
+        assert!(has(&a, "unreadable"), "{label}: {:?}", a.issues);
+        let w = walk_zip(z, "t.zip", &Limits::default(), &mut |_, _| {});
+        assert!(w.incomplete, "{label}");
+        let r = scan_bytes("f.zip", z, &scan_ctx(&hashes, &t));
+        assert!(r.incomplete || r.verdict == Verdict::Malware, "{label}");
+        // Nested, too.
+        let a = analyze(&stored(&[("in.zip", z)]));
+        assert!(has(&a, "unreadable"), "nested {label}: {:?}", a.issues);
+    }
+}
+
+/// Review I1: what is not a hidden entry stays complete: data before the
+/// first entry that is not a local header (a self-extracting stub), an
+/// APK signing block between the last entry and the directory, and
+/// entries written out of directory order.
+#[test]
+fn contiguous_layouts_stay_complete() {
+    let ok: &[u8] = b"hello";
+    let mut sfx = pe();
+    sfx.extend(stored(&[("a.txt", ok)]));
+    let a = analyze(&sfx);
+    assert!(a.issues.is_empty(), "sfx: {:?}", a.issues);
+    // A signing-block-like gap before the directory.
+    let mut z = raw_local(b"a.txt", ok);
+    let mut block = 24u64.to_le_bytes().to_vec();
+    block.extend_from_slice(&[0x55; 8]);
+    block.extend_from_slice(b"APK Sig Block 42");
+    z.extend(&block);
+    raw_directory(&mut z, &[raw_central(b"a.txt", ok, 0)]);
+    let a = analyze(&z);
+    assert!(a.issues.is_empty(), "signing block: {:?}", a.issues);
+    assert_eq!(paths(&a), ["a.txt"]);
+    // Directory order differs from the local order.
+    let mut z = raw_local(b"a.txt", ok);
+    let b_at = z.len();
+    z.extend(raw_local(b"b.txt", ok));
+    raw_directory(
+        &mut z,
+        &[
+            raw_central(b"b.txt", ok, b_at),
+            raw_central(b"a.txt", ok, 0),
+        ],
+    );
+    let a = analyze(&z);
+    assert!(a.issues.is_empty(), "order: {:?}", a.issues);
+    assert_eq!(a.entries.len(), 2);
+    // An empty ZIP.
+    let mut z = Vec::new();
+    raw_directory(&mut z, &[]);
+    let a = analyze(&z);
+    assert!(a.issues.is_empty(), "empty: {:?}", a.issues);
+}
