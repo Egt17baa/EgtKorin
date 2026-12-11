@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +44,11 @@ import io.github.egt17baa.egtkorin.ui.apps.AppScanPanel
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleCard
 import io.github.egt17baa.egtkorin.ui.apps.AppsTabActions
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
+import io.github.egt17baa.egtkorin.ui.files.FilesConsentDialog
+import io.github.egt17baa.egtkorin.ui.files.FilesFullScanOffer
+import io.github.egt17baa.egtkorin.ui.files.FilesModuleCard
+import io.github.egt17baa.egtkorin.ui.files.FilesTabActions
+import io.github.egt17baa.egtkorin.ui.files.FilesTabState
 import io.github.egt17baa.egtkorin.ui.listsDateText
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
@@ -54,6 +60,7 @@ private enum class Tab(
     Home(R.string.tab_home),
     Network(R.string.tab_network),
     Apps(R.string.tab_apps),
+    Files(R.string.files_tab),
     Advanced(R.string.tab_advanced),
 }
 
@@ -71,6 +78,8 @@ class HomeActions(
     val onResume: () -> Unit = {},
     val onOpen: (Route) -> Unit = {},
     val onNotificationSettings: () -> Unit = {},
+    /** The Files tab (Task 23); its switch, like the module tile, goes through [onModule] after the consent. */
+    val files: FilesTabActions = FilesTabActions(),
 )
 
 /** Hints from the permission flow ([ProtectionSwitch]). */
@@ -92,6 +101,19 @@ fun HomeScreen(
 ) {
     var selected by rememberSaveable { mutableIntStateOf(Tab.Home.ordinal) }
     val tab = Tab.entries[selected]
+    // Legal opinion C3: the file module is switched on (tile or tab) only after `files_access_explainer`;
+    // switching it off is direct.
+    var consent by rememberSaveable { mutableStateOf(false) }
+    val consented = withFilesConsent(actions) { consent = true }
+    if (consent) {
+        FilesConsentDialog(
+            onConfirm = {
+                consent = false
+                actions.onModule(ModuleKind.Files, true)
+            },
+            onDismiss = { consent = false },
+        )
+    }
     // The bar sits below the scrolling area, never on top of it: a node scrolled into view (a test's
     // performScrollTo, TalkBack or the keyboard bringing it into view) is never hidden under the bar.
     Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -106,7 +128,7 @@ fun HomeScreen(
             Header { actions.onOpen(Route.Settings) }
             when (tab) {
                 Tab.Home -> {
-                    HomeContent(state, actions, notice)
+                    HomeContent(state, consented, notice)
                 }
 
                 Tab.Network -> {
@@ -126,6 +148,10 @@ fun HomeScreen(
                             onNotificationSettings = actions.onNotificationSettings,
                         ),
                     )
+                }
+
+                Tab.Files -> {
+                    FilesModuleCard(filesTab(state), consented.files)
                 }
 
                 Tab.Advanced -> {
@@ -160,6 +186,7 @@ private fun HomeContent(
     notice: HomeNotice,
 ) {
     ShieldCard(state, actions = actions, notice = notice)
+    FilesFullScanOffer(filesTab(state), actions.files)
     ListsAgeCard(state)
     AppScanPanel(state.apps, state.appScanBusy, state.appScanFailed, actions.scan, level = GlassLevel.Subtle)
     ModuleGrid(
@@ -169,6 +196,45 @@ private fun HomeContent(
         files = state.files,
         filesBusy = state.filesBusy,
         onToggle = actions.onModule,
+    )
+}
+
+private fun filesTab(state: HomeState): FilesTabState {
+    val failed = state.filesFailed != null
+    return FilesTabState(state.files, state.filesBusy, failed, state.filesJustEnabled)
+}
+
+/** [actions] with the file module's «on» (tile and tab switch) asking for consent first through [ask]. */
+private fun withFilesConsent(
+    actions: HomeActions,
+    ask: () -> Unit,
+): HomeActions {
+    val onModule: (ModuleKind, Boolean) -> Unit = { kind, on ->
+        if (kind == ModuleKind.Files && on) ask() else actions.onModule(kind, on)
+    }
+    val f = actions.files
+    return HomeActions(
+        onToggle = actions.onToggle,
+        onModule = onModule,
+        scan = actions.scan,
+        onPause = actions.onPause,
+        onResume = actions.onResume,
+        onOpen = actions.onOpen,
+        onNotificationSettings = actions.onNotificationSettings,
+        files =
+            FilesTabActions(
+                onEnabled = { onModule(ModuleKind.Files, it) },
+                onRealtime = f.onRealtime,
+                onGrantAccess = f.onGrantAccess,
+                onFullScan = f.onFullScan,
+                onCancelFullScan = f.onCancelFullScan,
+                onDismissOffer = f.onDismissOffer,
+                onDismissMessage = f.onDismissMessage,
+                onOpenResults = { actions.onOpen(Route.Files) },
+                onOpenQuarantine = { actions.onOpen(Route.Quarantine) },
+                onNotificationSettings = actions.onNotificationSettings,
+                onAnalyzeFile = f.onAnalyzeFile,
+            ),
     )
 }
 

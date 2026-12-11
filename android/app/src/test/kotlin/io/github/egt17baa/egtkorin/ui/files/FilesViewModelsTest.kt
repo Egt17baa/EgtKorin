@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.files.MoveResult
+import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+/** The results, details and quarantine view models: what each reads, and that nothing acts but a call from a tap. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class FilesViewModelsTest {
+    private val id = "123e4567-e89b-12d3-a456-426614174000"
+    private val sha = "ab".repeat(32)
+    private val log = RecordingLog()
+    private val calls = mutableListOf<String>()
+
+    private fun held(
+        rowId: String = id,
+        state: QuarantineState = QuarantineState.HELD,
+        name: String = "factura‮exe.pdf",
+    ) = QuarantineEntity(
+        id = rowId,
+        storedName = "$rowId.q",
+        originalName = name,
+        originalDir = "/storage/emulated/0/Download",
+        origin = QuarantineOrigin.PATH,
+        addedMs = 1,
+        reason = QuarantineReason.KNOWN_MALWARE,
+        findings = listOf(FileFinding("known", null)),
+        sha256 = sha,
+        size = 10,
+        state = state,
+        restoreTarget = null,
+        restoreDev = null,
+        restoreIno = null,
+        alertedKind = null,
+    )
+
+    @Test
+    fun rows_sorted_by_gravity_no_match_only_counted() =
+        runTest {
+            val rows =
+                MutableStateFlow(
+                    listOf(
+                        storedRow("/sdcard/z.txt"),
+                        storedRow("/sdcard/y.txt"),
+                        storedRow("/sdcard/b.zip", FileVerdict.NO_MATCH, FileStatus.PARTIAL),
+                        storedRow("/sdcard/a.pdf", FileVerdict.RISK),
+                        storedRow("/sdcard/c.apk", FileVerdict.KNOWN_MALWARE),
+                    ),
+                )
+            val vm = FilesViewModel(rows, StandardTestDispatcher(testScheduler), log)
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.state.value
+            assertTrue(state.loaded)
+            assertEquals(listOf("c.apk", "a.pdf", "b.zip"), state.rows.map { it.name })
+            assertEquals(2, state.noMatch)
+            vm.close()
+        }
+
+    @Test
+    fun an_unreadable_list_says_so_and_recovers() =
+        runTest {
+            var failures = 1
+            val rows =
+                flow {
+                    if (failures-- > 0) throw IOException("db")
+                    emit(listOf(storedRow("/sdcard/a.pdf", FileVerdict.RISK)))
+                }
+            val vm = FilesViewModel(rows, StandardTestDispatcher(testScheduler), log)
+            testScheduler.runCurrent()
+            assertTrue(vm.state.value.unreadable)
+            testScheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.unreadable)
+            assertEquals(1, vm.state.value.rows.size)
+            vm.close()
+        }
+
+    private fun detail(
+        row: FileScanResultEntity?,
+        result: MoveResult? = MoveResult.Moved(id),
+        scheduler: kotlinx.coroutines.test.TestCoroutineScheduler,
+    ) = FileDetailViewModel(
+        FileDetailSources(
+            row = { MutableStateFlow(row?.takeIf { r -> r.path == it }) },
+            moveByUser = { path, hash ->
+                calls += "move:$path:$hash"
+                result
+            },
+        ),
+        StandardTestDispatcher(scheduler),
+        log,
+    )
+
+    @Test
+    fun detail_move_calls_move_by_user() =
+        runTest {
+            val row = storedRow("/sdcard/Download/d.pdf", FileVerdict.RISK, sha256 = sha)
+            val vm = detail(row, scheduler = testScheduler)
+            vm.show(row.path)
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.state.value.canMove)
+            assertTrue("nothing moves before the tap", calls.isEmpty())
+
+            vm.move()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("move:${row.path}:$sha"), calls)
+            assertEquals(FileMoveOutcome.Moved(id), vm.state.value.outcome)
+            vm.close()
+        }
+
+    @Test
+    fun detail_move_failure_says_why_and_a_match_is_never_moved_by_hand() =
+        runTest {
+            val risk = storedRow("/sdcard/Download/d.pdf", FileVerdict.RISK, sha256 = sha)
+            val vm = detail(risk, MoveResult.NotMoved(MoveFailure.NO_SPACE), testScheduler)
+            vm.show(risk.path)
+            testScheduler.advanceUntilIdle()
+            vm.move()
+            testScheduler.advanceUntilIdle()
+            assertEquals(FileMoveOutcome.NotMoved(MoveFailure.NO_SPACE), vm.state.value.outcome)
+            vm.close()
+
+            calls.clear()
+            val match = storedRow("/sdcard/Download/e.apk", FileVerdict.KNOWN_MALWARE, sha256 = sha)
+            val other = detail(match, scheduler = testScheduler)
+            other.show(match.path)
+            testScheduler.advanceUntilIdle()
+            assertFalse(other.state.value.canMove)
+            other.move()
+            testScheduler.advanceUntilIdle()
+            assertTrue(calls.isEmpty())
+            other.close()
+        }
+
+    private fun quarantine(
+        rows: MutableStateFlow<List<QuarantineEntity>>,
+        restore: RestoreResult = RestoreResult.Restored("/storage/emulated/0/Download/factura (1).pdf"),
+        delete: Boolean = true,
+        scheduler: kotlinx.coroutines.test.TestCoroutineScheduler,
+    ) = QuarantineViewModel(
+        QuarantineSources(
+            rows = rows,
+            restore = {
+                calls += "restore:$it"
+                restore
+            },
+            delete = {
+                calls += "delete:$it"
+                delete
+            },
+        ),
+        StandardTestDispatcher(scheduler),
+        log,
+    )
+
+    @Test
+    fun alert_action_opens_quarantine_on_that_id_without_acting() =
+        runTest {
+            val rows = MutableStateFlow(listOf(held(), held("223e4567-e89b-12d3-a456-426614174000")))
+            val vm = quarantine(rows, scheduler = testScheduler)
+            vm.show(id)
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.state.value
+            assertEquals(id, state.highlight)
+            assertEquals(2, state.items.size)
+            assertNull(state.message)
+            assertTrue("no row changes until the tap", calls.isEmpty())
+            // The name is cleaned (legal opinion C1): no bidirectional override reaches the screen.
+            assertFalse(
+                state.items
+                    .first()
+                    .name
+                    .contains('‮'),
+            )
+            assertEquals("Download", state.items.first().folder)
+            vm.close()
+        }
+
+    @Test
+    fun unknown_id_opens_list_without_revealing() =
+        runTest {
+            val gone = "323e4567-e89b-12d3-a456-426614174000"
+            val rows = MutableStateFlow(listOf(held(), held(gone, QuarantineState.DELETING)))
+            val vm = quarantine(rows, scheduler = testScheduler)
+            vm.show(gone)
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.state.value
+            assertNull(state.highlight)
+            assertNull(state.message)
+            assertEquals("only held files are listed", listOf(id), state.items.map { it.id })
+            assertTrue(calls.isEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun restore_and_delete_only_when_called_and_say_what_happened() =
+        runTest {
+            val rows = MutableStateFlow(listOf(held()))
+            val vm = quarantine(rows, scheduler = testScheduler)
+            testScheduler.advanceUntilIdle()
+
+            vm.restore(id)
+            vm.restore(id) // a second tap while the first is in flight is ignored
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("restore:$id"), calls)
+            assertEquals(QuarantineMessage.Restored("factura (1).pdf"), vm.state.value.message)
+            assertFalse(vm.state.value.busy)
+
+            vm.delete(id)
+            testScheduler.advanceUntilIdle()
+            assertEquals(QuarantineMessage.Deleted, vm.state.value.message)
+            vm.close()
+
+            val kept = quarantine(rows, RestoreResult.Kept(RestoreResult.Kept.NO_PERMISSION), false, testScheduler)
+            kept.restore(id)
+            testScheduler.advanceUntilIdle()
+            assertEquals(QuarantineMessage.Kept(RestoreResult.Kept.NO_PERMISSION), kept.state.value.message)
+            kept.delete(id)
+            testScheduler.advanceUntilIdle()
+            assertEquals(QuarantineMessage.DeleteFailed, kept.state.value.message)
+            kept.close()
+        }
+}

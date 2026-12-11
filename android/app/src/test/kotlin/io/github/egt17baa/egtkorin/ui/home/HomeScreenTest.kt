@@ -5,12 +5,19 @@ package io.github.egt17baa.egtkorin.ui.home
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -27,6 +34,7 @@ import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
 import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
+import io.github.egt17baa.egtkorin.ui.files.FILES_PROTECTING
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -486,6 +494,86 @@ class HomeScreenTest {
             .assertIsEnabled()
             .performClick()
         assertEquals(listOf(ModuleKind.Antivirus to false), changed)
+    }
+
+    @Test
+    fun files_module_asks_consent_before_switching_on() {
+        val changed = mutableListOf<Pair<ModuleKind, Boolean>>()
+        show(state(), HomeActions(onModule = { k, on -> changed += k to on }))
+        rule
+            .onNode(hasContentDescription("Archivos: Desactivado"))
+            .performScrollTo()
+            .assertIsOff()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals("nothing is switched on before the explainer is accepted", emptyList<Any>(), changed)
+        val explainer = hasText("Acceso a todos los archivos", substring = true)
+        rule.onNode(explainer and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(emptyList<Any>(), changed)
+
+        rule.onNode(hasContentDescription("Archivos: Desactivado")).performScrollTo().performClick()
+        rule.onNode(hasText("Continuar") and hasAnyAncestor(isDialog())).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf(ModuleKind.Files to true), changed)
+    }
+
+    @Test
+    fun files_tab_switch_off_is_direct_and_on_asks_consent() {
+        val changed = mutableListOf<Pair<ModuleKind, Boolean>>()
+        val opened = mutableListOf<Route>()
+        val actions = HomeActions(onModule = { k, on -> changed += k to on }, onOpen = { opened += it })
+        var files by mutableStateOf(FILES_PROTECTING)
+        rule.setContent { AuroraTheme { HomeScreen(state().copy(files = files), actions = actions) } }
+        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        rule.onNode(hasText("Archivos") and tab).performClick()
+
+        rule
+            .onNode(hasText("Antimalware de archivos") and isToggleable())
+            .performScrollTo()
+            .assertIsOn()
+            .performClick()
+        assertEquals(listOf(ModuleKind.Files to false), changed)
+
+        files = files.copy(enabled = false)
+        rule.waitForIdle()
+        rule.onNode(hasText("Antimalware de archivos") and isToggleable()).performScrollTo().performClick()
+        rule.onNode(hasText("Continuar") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(listOf(ModuleKind.Files to false, ModuleKind.Files to true), changed)
+
+        rule.onNodeWithText("Ver los resultados", substring = true).performScrollTo().performClick()
+        assertEquals(listOf(Route.Files), opened)
+    }
+
+    @Test
+    fun shield_with_a_file_match_opens_the_file_results() {
+        val opened = mutableListOf<Route>()
+        show(state().copy(files = FILES_PROTECTING.copy(threats = 1)), HomeActions(onOpen = { opened += it }))
+
+        rule.onNodeWithText("Atención: hay archivos que coinciden con la lista de malware conocido").assertExists()
+        rule.onNodeWithText("Ver las apps").assertDoesNotExist()
+        rule
+            .onNodeWithText("Ver los archivos")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(listOf(Route.Files), opened)
+    }
+
+    @Test
+    fun shield_says_why_an_incomplete_full_scan_does_not_count() {
+        val files = FILES_PROTECTING.copy(initialFullDone = false, fullUnlisted = true)
+        show(state().copy(files = files))
+
+        rule.onNodeWithText("Protección parcial").assertExists()
+        rule.onNodeWithText("una carpeta no se pudo leer", substring = true).assertExists()
+        rule.onNodeWithText("Estás protegido").assertDoesNotExist()
+    }
+
+    @Test
+    fun full_scan_offer_also_on_home_once_the_module_is_on() {
+        val files = FILES_PROTECTING.copy(initialFullDone = false)
+        show(state().copy(files = files, filesJustEnabled = true))
+        rule.onNodeWithText("¿Quieres hacer ahora un análisis completo?", substring = true).performScrollTo()
     }
 }
 

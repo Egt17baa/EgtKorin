@@ -13,15 +13,40 @@ import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
+import io.github.egt17baa.egtkorin.ui.files.FileDetailViewModel
+import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
+import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.log.LogViewModel
 import io.github.egt17baa.egtkorin.ui.settings.LicensesViewModel
 import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.util.Base64
 
-/** The app's screens. [Apps] is the app list (the Apps tab is a tab of [Home]); [AppDetail] needs a package. */
-enum class Route { Home, Log, AllowList, Settings, Apps, AppDetail, AppScanSettings, Licenses }
+/**
+ * The app's screens. [Apps] is the app list (the Apps tab is a tab of [Home]); [AppDetail] needs a package. [Files] is
+ * the file results (the Files tab is a tab of [Home]); [FileDetail] needs a path ([FileDetailArg]); [Quarantine] may
+ * name the held file an alert asked for ([QuarantineArg]).
+ */
+enum class Route {
+    Home,
+    Log,
+    AllowList,
+    Settings,
+    Apps,
+    AppDetail,
+    AppScanSettings,
+    Licenses,
+    Files,
+    FileDetail,
+    Quarantine,
+}
 
-/** One screen on the stack: a [route] and, for [Route.AppDetail] only, the package it shows ([arg]). */
+/**
+ * One screen on the stack: a [route] and, for [Route.AppDetail] the package, for [Route.FileDetail] the path in Base64
+ * URL without padding, for [Route.Quarantine] the id of the file to highlight ([arg]).
+ */
 data class Screen(
     val route: Route,
     val arg: String? = null,
@@ -40,15 +65,16 @@ data class BackStack(
     val canGoBack: Boolean get() = screens.size > 1
 
     /**
-     * [screen] on top. The current screen again changes nothing; a details screen whose package is not a valid name
-     * changes nothing; a details screen on top of another replaces it (two alerts do not stack two screens). An
-     * argument on any other route is dropped.
+     * [screen] on top. The current screen again changes nothing; a details screen whose package or path is not valid
+     * changes nothing; a details screen (or the quarantine) on top of one of its kind replaces it (two alerts do not
+     * stack two screens). An argument on any other route is dropped; a quarantine id that is not one is dropped too
+     * (the list opens, saying nothing).
      */
     fun push(screen: Screen): BackStack {
         val next = valid(screen) ?: return this
         return when {
             next == current -> this
-            next.route == Route.AppDetail && current.route == Route.AppDetail -> BackStack(screens.dropLast(1) + next)
+            next.route == current.route && next.route in REPLACED -> BackStack(screens.dropLast(1) + next)
             else -> BackStack(screens + next)
         }
     }
@@ -73,14 +99,71 @@ data class BackStack(
             return BackStack(listOf(Screen(Route.Home)) + screens.dropWhile { it.route == Route.Home })
         }
 
-        /** [screen] as it may be shown: null for a details screen without a valid package, no argument elsewhere. */
+        /** The screens a new one of the same kind replaces. */
+        private val REPLACED = setOf(Route.AppDetail, Route.FileDetail, Route.Quarantine)
+
+        /**
+         * [screen] as it may be shown: null for a details screen without a valid package or path, the quarantine
+         * without an id that is not one, no argument elsewhere.
+         */
         private fun valid(screen: Screen): Screen? =
-            if (screen.route == Route.AppDetail) {
-                screen.takeIf { it.arg != null && AppIntents.isPackageName(it.arg) }
-            } else {
-                Screen(screen.route)
+            when (screen.route) {
+                Route.AppDetail -> screen.takeIf { it.arg != null && AppIntents.isPackageName(it.arg) }
+                Route.FileDetail -> screen.takeIf { it.arg != null && FileDetailArg.decode(it.arg) != null }
+                Route.Quarantine -> Screen(Route.Quarantine, screen.arg?.takeIf(QuarantineArg::isId))
+                else -> Screen(screen.route)
             }
     }
+}
+
+/**
+ * A file's path as a [Screen.arg] of [Route.FileDetail]: its UTF-8 bytes in Base64 URL without padding (no `,` nor
+ * `:`, the stack's separators), at most [MAX_PATH_BYTES] bytes once decoded. Anything else decodes to null and is never
+ * stacked.
+ */
+object FileDetailArg {
+    const val MAX_PATH_BYTES = 4096
+
+    private val encoder = Base64.getUrlEncoder().withoutPadding()
+    private val ALPHABET = Regex("[A-Za-z0-9_-]+")
+
+    /** Null for an empty path or one over [MAX_PATH_BYTES] bytes. */
+    fun encode(path: String): String? {
+        val bytes = path.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty() || bytes.size > MAX_PATH_BYTES) return null
+        return encoder.encodeToString(bytes)
+    }
+
+    /** The path, or null when [arg] is not exactly what [encode] writes for a path. */
+    @Suppress("ReturnCount") // One early null per check the argument fails.
+    fun decode(arg: String): String? {
+        if (!ALPHABET.matches(arg)) return null
+        val bytes =
+            try {
+                Base64.getUrlDecoder().decode(arg)
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+        if (bytes.isEmpty() || bytes.size > MAX_PATH_BYTES) return null
+        val path =
+            try {
+                Charsets.UTF_8
+                    .newDecoder()
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+            } catch (_: CharacterCodingException) {
+                return null
+            }
+        // One spelling only: what encode writes for this path.
+        return path.takeIf { encode(it) == arg }
+    }
+}
+
+/** A quarantine row's id as a [Screen.arg] of [Route.Quarantine]: a UUID, as the quarantine writes them. */
+object QuarantineArg {
+    private val UUID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+    fun isId(arg: String): Boolean = UUID.matches(arg)
 }
 
 /** Shows the current screen through [screen]; the system back gesture pops the stack (and leaves the app at Home). */
@@ -104,4 +187,7 @@ class ScreenModels(
     val appList: () -> AppListViewModel,
     val appDetail: () -> AppDetailViewModel,
     val licenses: () -> LicensesViewModel,
+    val files: () -> FilesViewModel = { error("no files screen") },
+    val fileDetail: () -> FileDetailViewModel = { error("no file details screen") },
+    val quarantine: () -> QuarantineViewModel = { error("no quarantine screen") },
 )

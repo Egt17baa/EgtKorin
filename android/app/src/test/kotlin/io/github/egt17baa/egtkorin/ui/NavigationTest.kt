@@ -2,8 +2,11 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui
 
+import io.github.egt17baa.egtkorin.files.FileScreenRequest
+import io.github.egt17baa.egtkorin.files.QuarantineAsk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -83,5 +86,57 @@ class NavigationTest {
         assertEquals(s, BackStack.decode(s.encode()))
         assertEquals(Screen(Route.Settings), s.pop().current)
         assertEquals(listOf(home, Screen(Route.Licenses)), BackStack().push(Screen(Route.Licenses, "x")).screens)
+    }
+
+    @Test
+    fun backstack_roundtrips_file_detail_argument() {
+        val path = "/storage/emulated/0/Download/Factura ñ, 2026:final.pdf"
+        val arg = FileDetailArg.encode(path)!!
+        val s = BackStack().push(Screen(Route.Files)).push(Screen(Route.FileDetail, arg))
+
+        assertFalse("the argument never carries the separators", arg.contains(',') || arg.contains(':'))
+        assertEquals(s, BackStack.decode(s.encode()))
+        assertEquals(path, FileDetailArg.decode(BackStack.decode(s.encode()).current.arg!!))
+        // A second file's details replace the first.
+        val other = FileDetailArg.encode("/storage/emulated/0/b.zip")!!
+        val replaced = s.push(Screen(Route.FileDetail, other)).screens
+        assertEquals(listOf(home, Screen(Route.Files), Screen(Route.FileDetail, other)), replaced)
+    }
+
+    @Test
+    fun invalid_file_detail_argument_not_pushed() {
+        assertNull(FileDetailArg.encode(""))
+        assertNull(FileDetailArg.encode("a".repeat(FileDetailArg.MAX_PATH_BYTES + 1)))
+        // Not base64url, padded, not the canonical form, not UTF-8.
+        listOf("", "a/b", "YQ==", "YR", "_w").forEach { assertNull(it, FileDetailArg.decode(it)) }
+        assertEquals(BackStack(), BackStack().push(Screen(Route.FileDetail, "a/b")))
+        assertEquals(BackStack(), BackStack().push(Screen(Route.FileDetail)))
+        assertEquals(listOf(home), BackStack.decode("Home,FileDetail:a/b,FileDetail").screens)
+    }
+
+    @Test
+    fun quarantine_keeps_only_an_id_argument() {
+        val id = "123e4567-e89b-12d3-a456-426614174000"
+        assertEquals(Screen(Route.Quarantine, id), BackStack().push(Screen(Route.Quarantine, id)).current)
+        assertEquals(Screen(Route.Quarantine), BackStack().push(Screen(Route.Quarantine, "../x")).current)
+        assertEquals(Screen(Route.Quarantine, id), BackStack.decode("Home,Quarantine:$id").current)
+    }
+
+    @Test
+    fun alert_requests_open_their_screens_and_never_act() {
+        val id = "123e4567-e89b-12d3-a456-426614174000"
+        val path = "/storage/emulated/0/Download/a.apk"
+        assertEquals(
+            Screen(Route.FileDetail, FileDetailArg.encode(path)),
+            fileScreen(FileScreenRequest.FileDetails(path)),
+        )
+        assertEquals(Screen(Route.Files), fileScreen(FileScreenRequest.FileDetails("/" + "a".repeat(5000))))
+        assertEquals(Screen(Route.Files), fileScreen(FileScreenRequest.FilesList))
+        for (ask in QuarantineAsk.entries) {
+            assertEquals(Screen(Route.Quarantine, id), fileScreen(FileScreenRequest.QuarantineItem(id, ask)))
+        }
+        val bad = FileScreenRequest.QuarantineItem("bad id", QuarantineAsk.DELETE)
+        assertEquals(Screen(Route.Quarantine), fileScreen(bad))
+        assertEquals(Screen(Route.Quarantine), fileScreen(FileScreenRequest.QuarantineList))
     }
 }

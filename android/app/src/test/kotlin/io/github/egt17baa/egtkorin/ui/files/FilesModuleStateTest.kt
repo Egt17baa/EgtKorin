@@ -34,7 +34,7 @@ import java.io.File
 import java.io.IOException
 
 /** A file row; only what a test names differs from a complete «Sin coincidencias». */
-internal fun fileRow(
+internal fun storedRow(
     path: String,
     verdict: FileVerdict = FileVerdict.NO_MATCH,
     status: FileStatus = FileStatus.COMPLETE,
@@ -185,14 +185,14 @@ class FilesModuleStateTest {
             rows.value =
                 listOf(
                     // Not moved: the SD card refused.
-                    fileRow("/sdcard/a.apk", FileVerdict.KNOWN_MALWARE, moveFailure = MoveFailure.SD_READ_ONLY),
+                    storedRow("/sdcard/a.apk", FileVerdict.KNOWN_MALWARE, moveFailure = MoveFailure.SD_READ_ONLY),
                     // Restored by the user: back in place, its row is a match again.
-                    fileRow("/sdcard/Download/b.apk", FileVerdict.KNOWN_MALWARE),
-                    fileRow("/sdcard/c.pdf", FileVerdict.RISK),
-                    fileRow("/sdcard/d.zip", FileVerdict.UNSCANNED, FileStatus.FAILED),
-                    fileRow("/sdcard/e.rar", FileVerdict.NO_MATCH, FileStatus.PARTIAL),
-                    fileRow("/sdcard/f.txt"),
-                    fileRow("/sdcard/g.txt"),
+                    storedRow("/sdcard/Download/b.apk", FileVerdict.KNOWN_MALWARE),
+                    storedRow("/sdcard/c.pdf", FileVerdict.RISK),
+                    storedRow("/sdcard/d.zip", FileVerdict.UNSCANNED, FileStatus.FAILED),
+                    storedRow("/sdcard/e.rar", FileVerdict.NO_MATCH, FileStatus.PARTIAL),
+                    storedRow("/sdcard/f.txt"),
+                    storedRow("/sdcard/g.txt"),
                 )
             runCurrent()
 

@@ -11,11 +11,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.files.FileScreenRequests
+import io.github.egt17baa.egtkorin.files.StorageIntents
 import io.github.egt17baa.egtkorin.ui.allow.AllowListActions
 import io.github.egt17baa.egtkorin.ui.allow.AllowListScreen
 import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
@@ -29,6 +32,7 @@ import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsActions
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
+import io.github.egt17baa.egtkorin.ui.files.FilesTabActions
 import io.github.egt17baa.egtkorin.ui.home.HomeActions
 import io.github.egt17baa.egtkorin.ui.home.HomeNotice
 import io.github.egt17baa.egtkorin.ui.home.HomeScreen
@@ -51,6 +55,7 @@ import kotlinx.coroutines.launch
  * a system screen (uninstall, settings) through `SystemScreens` (CRY-017) and, while one was not found, shows
  * `system_screen_not_found` until dismissed.
  */
+@Suppress("LongParameterList", "CyclomaticComplexMethod") // The activity's inputs; one branch per route.
 @Composable
 fun AppContent(
     models: ScreenModels,
@@ -58,6 +63,7 @@ fun AppContent(
     openNotificationSettings: () -> Unit,
     detailRequests: AppDetailRequests,
     systemScreens: SystemScreenUi,
+    fileRequests: FileScreenRequests = FileScreenRequests(),
 ) {
     val launch = systemScreens.open
     AuroraTheme {
@@ -67,15 +73,52 @@ fun AppContent(
         if (refused) SystemScreenRefused(systemScreens.dismiss)
         AppNavigation { screen, navigate, back ->
             FollowDetailRequests(detailRequests, navigate)
+            FollowFileRequests(fileRequests, navigate)
             when (screen.route) {
-                Route.Home -> HomeRoute(models.home(), protection, navigate, openNotificationSettings)
-                Route.Log -> LogRoute(models.log(), back)
-                Route.AllowList -> AllowListRoute(models.allowList(), back)
-                Route.Settings -> SettingsRoute(models.settings(), navigate, back)
-                Route.Licenses -> LicensesRoute(models.licenses(), back)
-                Route.AppScanSettings -> AppScanSettingsRoute(models.appScanSettings(), protection, back)
-                Route.Apps -> AppListRoute(models.appList(), navigate, back)
-                Route.AppDetail -> screen.arg?.let { AppDetailRoute(models.appDetail(), it, launch, back) }
+                Route.Home -> {
+                    HomeRoute(models.home(), protection, navigate, openNotificationSettings, launch)
+                }
+
+                Route.Log -> {
+                    LogRoute(models.log(), back)
+                }
+
+                Route.AllowList -> {
+                    AllowListRoute(models.allowList(), back)
+                }
+
+                Route.Settings -> {
+                    SettingsRoute(models.settings(), navigate, back)
+                }
+
+                Route.Licenses -> {
+                    LicensesRoute(models.licenses(), back)
+                }
+
+                Route.AppScanSettings -> {
+                    AppScanSettingsRoute(models.appScanSettings(), protection, back)
+                }
+
+                Route.Apps -> {
+                    AppListRoute(models.appList(), navigate, back)
+                }
+
+                Route.AppDetail -> {
+                    screen.arg?.let { AppDetailRoute(models.appDetail(), it, launch, back) }
+                }
+
+                Route.Files -> {
+                    FilesRoute(models.files(), navigate, back)
+                }
+
+                Route.FileDetail -> {
+                    val path = screen.arg?.let(FileDetailArg::decode)
+                    path?.let { FileDetailRoute(models.fileDetail(), it, navigate, back) }
+                }
+
+                Route.Quarantine -> {
+                    QuarantineRoute(models.quarantine(), screen.arg, back)
+                }
             }
         }
     }
@@ -106,7 +149,9 @@ private fun HomeRoute(
     protection: ProtectionSwitch,
     navigate: (Screen) -> Unit,
     openNotificationSettings: () -> Unit,
+    launch: (Intent) -> Unit,
 ) {
+    val packageName = LocalContext.current.packageName
     val state by vm.state.collectAsStateWithLifecycle()
     val notice by protection.notice.collectAsStateWithLifecycle()
     val missing by protection.notificationsMissing.collectAsStateWithLifecycle()
@@ -120,6 +165,15 @@ private fun HomeRoute(
             onResume = vm::resume,
             onOpen = { navigate(Screen(it)) },
             onNotificationSettings = openNotificationSettings,
+            files =
+                FilesTabActions(
+                    onRealtime = vm::setRealtimeWatch,
+                    onGrantAccess = { launch(StorageIntents.allFilesAccess(packageName)) },
+                    onFullScan = vm::scanFilesNow,
+                    onCancelFullScan = vm::cancelFullFileScan,
+                    onDismissOffer = vm::dismissFilesOffer,
+                    onDismissMessage = vm::dismissFilesMessage,
+                ),
         )
     val hints =
         HomeNotice(

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.settings.retryWithBackoff
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** One file in the results ([name] and [folder] already clean, legal opinion C1). */
+data class FileRow(
+    val path: String,
+    val name: String,
+    val folder: String,
+    val verdict: FileVerdict,
+    val status: FileStatus,
+)
+
+/** A stored row as the results show it. */
+fun fileRow(row: FileScanResultEntity): FileRow =
+    FileRow(
+        path = row.path,
+        name = FileTexts.nameOf(row.path),
+        folder = FileTexts.folderOf(row.path).orEmpty(),
+        verdict = row.verdict,
+        status = row.status,
+    )
+
+/** A complete analysis with no match: «Sin coincidencias», counted and never listed one by one (spec §5.8). */
+fun isNoMatch(row: FileRow): Boolean = row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE
+
+/** KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL (no match, incomplete), then «Sin coincidencias». */
+private fun gravity(row: FileRow): Int =
+    when {
+        row.verdict == FileVerdict.KNOWN_MALWARE -> 0
+        row.verdict == FileVerdict.RISK -> 1
+        row.verdict == FileVerdict.UNSCANNED -> 2
+        !isNoMatch(row) -> 3
+        else -> 4
+    }
+
+/** By gravity (KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL), then by name, then by path. */
+fun sortFileRows(rows: List<FileRow>): List<FileRow> =
+    rows.sortedWith(
+        compareBy<FileRow> { gravity(it) }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            .thenBy { it.path },
+    )
+
+data class FilesListState(
+    val loaded: Boolean = false,
+    /** Only the rows with something to say, sorted ([sortFileRows]). */
+    val rows: List<FileRow> = emptyList(),
+    /** Files with «Sin coincidencias»: only counted. */
+    val noMatch: Int = 0,
+    /** The rows could not be read (logged, retried). */
+    val unreadable: Boolean = false,
+)
+
+class FilesListActions(
+    val onOpen: (String) -> Unit = {},
+    val onBack: () -> Unit = {},
+)
+
+/** The file results ([Route.Files]): the stored rows, read and sorted on [dispatcher]; a failed read is retried. */
+class FilesViewModel(
+    rows: Flow<List<FileScanResultEntity>>,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    log: (String, Throwable?) -> Unit = ::safeLog,
+) : ViewModel() {
+    private val scope =
+        CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("file list failed", e) })
+    private val mutableState = MutableStateFlow(FilesListState())
+    val state: StateFlow<FilesListState> = mutableState.asStateFlow()
+
+    init {
+        scope.launch {
+            rows
+                .map { stored -> read(stored) }
+                .retryWithBackoff { e ->
+                    log("file list unreadable", e)
+                    mutableState.update { it.copy(loaded = true, unreadable = true) }
+                }.collect { mutableState.value = it }
+        }
+    }
+
+    private fun read(stored: List<FileScanResultEntity>): FilesListState {
+        val (quiet, listed) = stored.map(::fileRow).partition(::isNoMatch)
+        return FilesListState(loaded = true, rows = sortFileRows(listed), noMatch = quiet.size)
+    }
+
+    fun close() = scope.cancel()
+
+    override fun onCleared() = close()
+
+    companion object {
+        fun factory(rows: () -> Flow<List<FileScanResultEntity>>): ViewModelProvider.Factory =
+            viewModelFactory { initializer { FilesViewModel(rows()) } }
+    }
+}

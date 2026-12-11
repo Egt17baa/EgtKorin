@@ -81,6 +81,8 @@ data class FilesModuleState(
     val fullTruncated: Boolean = false,
     /** The pass passed over a folder it could not read: it did not go through everything. */
     val fullUnlisted: Boolean = false,
+    /** «Vigilancia en tiempo real» as the user set it (`Settings.realtimeWatch`); what runs is [watch]. */
+    val realtimeSetting: Boolean = true,
 ) {
     /**
      * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
@@ -272,6 +274,7 @@ private fun stored(
     return {
         it.copy(
             enabled = settings.filesEnabled,
+            realtimeSetting = settings.realtimeWatch,
             initialFullDone = cursor.initialDoneMs != null,
             fullPassPending = cursor.passStartedMs != null,
             fullExamined = cursor.examined,

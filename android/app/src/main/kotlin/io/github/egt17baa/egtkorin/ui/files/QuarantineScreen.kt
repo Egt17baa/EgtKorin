@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.ui.ConfirmedButton
+import io.github.egt17baa.egtkorin.ui.Formats
+import io.github.egt17baa.egtkorin.ui.MessageCard
+import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
+import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+import io.github.egt17baa.egtkorin.ui.theme.glass
+
+/**
+ * The quarantine (spec Plan 5b §5.6, §5.8): each held file with its name, original folder, date and reason, and
+ * «Restaurar» and «Borrar», both [ConfirmedButton]s (obscured touches refused, CRY-020; a confirmation every time:
+ * `quarantine_confirm_restore_match` for a match, `quarantine_confirm_restore` otherwise, and
+ * `quarantine_confirm_delete` for every delete, legal opinion C4). Nothing is restored or deleted but by a confirmed
+ * tap here [N15]: an alert only highlights its row. The honest limit is always on screen.
+ */
+@Composable
+fun QuarantineScreen(
+    state: QuarantineScreenState,
+    actions: QuarantineActions = QuarantineActions(),
+) {
+    SubScreen(stringResource(R.string.files_action_quarantine_open), actions.onBack) {
+        item { NoticeCard(stringResource(R.string.quarantine_honest_limit)) }
+        state.message?.let { message -> item { MessageCard(messageText(message), actions.onDismiss) } }
+        if (state.unreadable) item { NoticeCard(stringResource(R.string.quarantine_unreadable)) }
+        if (state.loaded && !state.unreadable && state.items.isEmpty()) {
+            item { NoticeCard(stringResource(R.string.quarantine_empty)) }
+        }
+        items(state.items, key = { it.id }) { item ->
+            QuarantineRow(item, highlighted = item.id == state.highlight, enabled = !state.busy, actions)
+        }
+    }
+}
+
+@Composable
+private fun QuarantineRow(
+    item: QuarantineItem,
+    highlighted: Boolean,
+    enabled: Boolean,
+    actions: QuarantineActions,
+) {
+    val colors = LocalAuroraColors.current
+    val text = colors.onGlass(GlassLevel.Medium)
+    val body = MaterialTheme.typography.bodyMedium
+    val shape = RoundedCornerShape(24.dp)
+    val frame = if (highlighted) Modifier.border(2.dp, colors.seed, shape) else Modifier
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .glass(GlassLevel.Medium)
+            .then(frame)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (highlighted) Text(stringResource(R.string.quarantine_from_alert), color = text, style = body)
+        Text(item.name, color = text, style = MaterialTheme.typography.titleMedium)
+        val folder =
+            item.folder?.let { stringResource(R.string.quarantine_item_folder, it) }
+                ?: stringResource(R.string.quarantine_item_picked)
+        Text(folder, color = text, style = body)
+        Text(stringResource(R.string.quarantine_item_date, Formats.dateTime(item.addedMs)), color = text, style = body)
+        Text(stringResource(FileTexts.quarantineReason(item.reason)), color = text, style = body)
+        if (enabled) Buttons(item, actions)
+    }
+}
+
+/**
+ * «Restaurar» (a picked file is restored with «Guardar como», Task 24: not offered here) and «Borrar». While a call
+ * is in flight no button is shown, so no second confirmation can be asked.
+ */
+@Composable
+private fun Buttons(
+    item: QuarantineItem,
+    actions: QuarantineActions,
+) {
+    if (item.origin == QuarantineOrigin.PATH) {
+        val restore = stringResource(R.string.quarantine_action_restore)
+        ConfirmedButton(
+            label = restore,
+            title = stringResource(R.string.quarantine_confirm_restore_title),
+            text = stringResource(restoreConfirmation(item)),
+            confirmLabel = restore,
+            onConfirm = { actions.onRestore(item.id) },
+        )
+    }
+    val delete = stringResource(R.string.quarantine_action_delete)
+    ConfirmedButton(
+        label = delete,
+        title = stringResource(R.string.quarantine_confirm_delete_title),
+        text = stringResource(R.string.quarantine_confirm_delete),
+        confirmLabel = delete,
+        onConfirm = { actions.onDelete(item.id) },
+    )
+}
+
+/** Legal opinion C4: a match from a path, a match picked or shared, or a risk. */
+fun restoreConfirmation(item: QuarantineItem): Int =
+    when {
+        item.reason != QuarantineReason.KNOWN_MALWARE -> R.string.quarantine_confirm_restore
+        item.origin == QuarantineOrigin.PICKED -> R.string.quarantine_confirm_restore_match_picked
+        else -> R.string.quarantine_confirm_restore_match
+    }
+
+@Composable
+private fun messageText(message: QuarantineMessage): String =
+    when (message) {
+        is QuarantineMessage.Restored -> stringResource(R.string.quarantine_restored, message.name)
+        is QuarantineMessage.Kept -> stringResource(FileTexts.keptText(message.why))
+        QuarantineMessage.Deleted -> stringResource(R.string.quarantine_deleted)
+        QuarantineMessage.DeleteFailed -> stringResource(R.string.quarantine_delete_failed)
+        QuarantineMessage.NeedsSaveAs -> stringResource(R.string.files_picked_restore_may_not_return)
+    }

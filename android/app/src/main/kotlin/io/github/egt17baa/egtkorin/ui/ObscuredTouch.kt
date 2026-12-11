@@ -124,7 +124,7 @@ fun ConfirmedButton(
 
 /** Why a protected button did nothing: another app's window lies over EgtKorin (announced as it appears). */
 @Composable
-private fun ObscuredTouchNote(color: Color) {
+internal fun ObscuredTouchNote(color: Color) {
     Text(
         stringResource(R.string.obscured_touch_rejected),
         color = color,

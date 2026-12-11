@@ -75,6 +75,15 @@ fun ShieldCard(
                 Text(stringResource(R.string.apps_shield_open_list), color = text)
             }
         }
+        if (threat != null && threat.files > 0) {
+            OutlinedButton(
+                onClick = { actions.onOpen(Route.Files) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+            ) {
+                val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+                Text(stringResource(R.string.files_shield_open_list), color = text)
+            }
+        }
         ProtectionToggle(state.settings.filterEnabled, enabled = !state.checking, onToggle = actions.onToggle)
         PauseControls(state.filter, actions)
         ShieldHints(notice, actions.onNotificationSettings)

@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import android.text.format.Formatter
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.ui.Formats
+import io.github.egt17baa.egtkorin.ui.GlassCard
+import io.github.egt17baa.egtkorin.ui.LinkCard
+import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.MessageCard
+import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.buttonLabelColor
+import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
+import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+
+/**
+ * A file's details (spec Plan 5b §5.8): the verdict and its sentence, the reasons in plain words, the clean name with
+ * its folder, the size, the full SHA-256 (legal opinion C1), the dates of the analysis and of the list, and what could
+ * not be seen; «Mover a cuarentena» for a risk, «Ver en la cuarentena». The honest limit is on the same screen (C2).
+ */
+@Composable
+fun FileDetailScreen(
+    state: FileDetailState,
+    actions: FileDetailActions = FileDetailActions(),
+) {
+    SubScreen(stringResource(R.string.files_detail_title), actions.onBack) {
+        val row = state.row
+        when {
+            state.unreadable -> {
+                item { NoticeCard(stringResource(R.string.files_results_unreadable)) }
+            }
+
+            row != null -> {
+                item { Details(row) }
+            }
+
+            state.loaded && state.outcome !is FileMoveOutcome.Moved -> {
+                item { NoticeCard(stringResource(R.string.files_detail_not_found)) }
+            }
+        }
+        state.outcome?.let { outcome -> item { MessageCard(outcomeText(outcome), actions.onDismiss) } }
+        if (row != null && state.canMove) item { MoveButton(!state.moving, actions.onMove) }
+        val moved = (state.outcome as? FileMoveOutcome.Moved)?.id
+        item { LinkCard(stringResource(R.string.files_action_view_quarantine)) { actions.onOpenQuarantine(moved) } }
+        item { NoticeCard(stringResource(R.string.files_honest_limit)) }
+    }
+}
+
+@Composable
+private fun Details(row: FileScanResultEntity) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    val body = MaterialTheme.typography.bodyMedium
+    GlassCard(level = GlassLevel.Medium) {
+        Text(FileTexts.nameOf(row.path), color = text, style = MaterialTheme.typography.titleLarge)
+        Text(
+            stringResource(FileTexts.verdictTitle(row.verdict, row.status)),
+            color = text,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        FileTexts.verdictNote(row.verdict, row.status)?.let { Text(stringResource(it), color = text, style = body) }
+        row.moveFailure?.let { Text(stringResource(FileTexts.moveFailureText(it)), color = text, style = body) }
+        detailLines(row).forEach { Text(it, color = text, style = body) }
+    }
+    if (row.findings.isNotEmpty()) {
+        Section(stringResource(R.string.files_detail_reasons), row.findings.map { findingLine(it.code, it.path) })
+    }
+    if (row.issues.isNotEmpty()) {
+        // «Este formato solo se compara por su hash» stands for its own issue code (spec §5.8).
+        val hashOnly = FileTexts.hashOnly(row.issues)
+        val note = listOfNotNull(stringResource(R.string.files_hash_only_format).takeIf { hashOnly })
+        val others = row.issues.filterNot { hashOnly && FileTexts.isHashOnly(it) }.map { issueLine(it) }
+        Section(stringResource(R.string.files_detail_not_seen), note + others)
+    }
+}
+
+/** Folder, size, full SHA-256, the analysis date and the list's. */
+@Composable
+private fun detailLines(row: FileScanResultEntity): List<String> {
+    val size = Formatter.formatFileSize(LocalContext.current, row.size)
+    return listOfNotNull(
+        FileTexts.folderOf(row.path)?.let { stringResource(R.string.files_detail_folder, it) },
+        stringResource(R.string.files_detail_size, size),
+        row.sha256?.let { stringResource(R.string.files_detail_sha256, it) }
+            ?: stringResource(R.string.files_detail_sha256_none),
+        stringResource(R.string.files_detail_scanned, Formats.dateTime(row.scannedAtMs)),
+        row.hashesListAtUnix?.let { stringResource(R.string.files_detail_list, Formats.date(it)) }
+            ?: stringResource(R.string.files_detail_no_list),
+    )
+}
+
+@Composable
+private fun findingLine(
+    code: String,
+    inside: String?,
+): String {
+    val text = FileTexts.findingText(code)?.let { stringResource(it) } ?: code
+    return inside?.let { "$text (${FileTexts.shownName(it)})" } ?: text
+}
+
+@Composable
+private fun issueLine(code: String): String = FileTexts.issueText(code)?.let { stringResource(it) } ?: code
+
+@Composable
+private fun Section(
+    title: String,
+    lines: List<String>,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    GlassCard {
+        Text(
+            title,
+            color = text,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        lines.forEach { Text("• $it", color = text, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+@Composable
+private fun MoveButton(
+    enabled: Boolean,
+    onMove: () -> Unit,
+) {
+    val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    GlassCard {
+        OutlinedButton(
+            onClick = onMove,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+        ) {
+            Text(
+                stringResource(R.string.files_alert_quarantine),
+                color = buttonLabelColor(color, enabled),
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
+}
+
+@Composable
+private fun outcomeText(outcome: FileMoveOutcome): String =
+    when (outcome) {
+        is FileMoveOutcome.Moved -> {
+            stringResource(R.string.files_detail_moved)
+        }
+
+        is FileMoveOutcome.NotMoved -> {
+            stringResource(outcome.why?.let(FileTexts::moveFailureText) ?: R.string.files_move_failed_other)
+        }
+    }

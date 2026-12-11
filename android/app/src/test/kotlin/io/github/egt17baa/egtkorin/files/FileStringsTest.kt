@@ -251,6 +251,8 @@ class FileStringsTest {
                 // The shield's red state (Task 22): only rows of a hash match count.
                 "files_shield_threat",
                 "files_shield_threat_detail",
+                // The quarantine reason of a hash match (Task 23).
+                "quarantine_reason_known_match",
                 "files_alert_moved_title",
                 "files_alert_not_moved_title",
                 "files_honest_limit",

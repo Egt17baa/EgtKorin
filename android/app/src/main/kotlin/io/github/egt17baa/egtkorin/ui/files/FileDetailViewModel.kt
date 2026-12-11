@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.files.MoveResult
+import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.settings.retryWithBackoff
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Where the file details read from (the app graph's; tests pass their own). */
+class FileDetailSources(
+    /** The stored row of a path (Room): may throw. */
+    val row: (String) -> Flow<FileScanResultEntity?>,
+    /** `FileScanQueue.moveByUser` [S21]: moved only if the row is still that risk and the file still has that hash. */
+    val moveByUser: suspend (path: String, sha256: String) -> MoveResult?,
+)
+
+/** What «Mover a cuarentena» did. */
+sealed interface FileMoveOutcome {
+    /** In the quarantine as row [id]: «Ver en la cuarentena» opens it. */
+    data class Moved(
+        val id: String,
+    ) : FileMoveOutcome
+
+    /** Still in its place, for [why] (`files_not_moved_*`; null: `files_move_failed_other`). */
+    data class NotMoved(
+        val why: MoveFailure?,
+    ) : FileMoveOutcome
+}
+
+data class FileDetailState(
+    val path: String? = null,
+    val loaded: Boolean = false,
+    /** Null once loaded: no stored row (moved to the quarantine, gone, or never scanned). */
+    val row: FileScanResultEntity? = null,
+    val unreadable: Boolean = false,
+    /** A move is in flight: its button is disabled. */
+    val moving: Boolean = false,
+    val outcome: FileMoveOutcome? = null,
+) {
+    /** «Mover a cuarentena» only for a risk with a hash (spec §5.8; a match is moved by EgtKorin itself). */
+    val canMove: Boolean get() = row?.verdict == FileVerdict.RISK && row.sha256 != null
+}
+
+class FileDetailActions(
+    val onMove: () -> Unit = {},
+    /** «Ver en la cuarentena»; the id of the file just moved, or null for the list. */
+    val onOpenQuarantine: (String?) -> Unit = {},
+    val onDismiss: () -> Unit = {},
+    val onBack: () -> Unit = {},
+)
+
+/**
+ * The details of one file found by EgtKorin (spec Plan 5b §5.8): its stored row, followed while shown, read on
+ * [dispatcher]; a failed read is logged and retried. «Mover a cuarentena» calls [FileDetailSources.moveByUser] [S21].
+ */
+class FileDetailViewModel(
+    private val sources: FileDetailSources,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val log: (String, Throwable?) -> Unit = ::safeLog,
+) : ViewModel() {
+    private val scope =
+        CoroutineScope(
+            SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("file details failed", e) },
+        )
+    private val mutableState = MutableStateFlow(FileDetailState())
+    val state: StateFlow<FileDetailState> = mutableState.asStateFlow()
+    private var following: Job? = null
+
+    /** Follows [path]'s row; another path replaces the one shown (and its message). */
+    fun show(path: String) {
+        if (state.value.path == path && following != null) return
+        following?.cancel()
+        mutableState.value = FileDetailState(path = path)
+        following =
+            scope.launch {
+                sources
+                    .row(path)
+                    .retryWithBackoff { e ->
+                        log("file details unreadable", e)
+                        mutableState.update { if (it.path == path) it.copy(loaded = true, unreadable = true) else it }
+                    }.collect { row ->
+                        mutableState.update {
+                            if (it.path == path) it.copy(loaded = true, row = row, unreadable = false) else it
+                        }
+                    }
+            }
+    }
+
+    /** «Mover a cuarentena» of the risk shown: only on a tap in this screen. */
+    @Suppress("TooGenericExceptionCaught", "ReturnCount") // Whatever fails is «not moved», shown; no row, no move.
+    fun move() {
+        val current = state.value
+        val row = current.row ?: return
+        val sha = row.sha256 ?: return
+        if (!current.canMove || current.moving) return
+        mutableState.update { it.copy(moving = true, outcome = null) }
+        scope.launch {
+            val outcome =
+                try {
+                    outcomeOf(sources.moveByUser(row.path, sha))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("file details: move failed", e)
+                    FileMoveOutcome.NotMoved(null)
+                }
+            mutableState.update { if (it.path == row.path) it.copy(moving = false, outcome = outcome) else it }
+        }
+    }
+
+    fun dismissMessage() = mutableState.update { it.copy(outcome = null) }
+
+    fun close() = scope.cancel()
+
+    override fun onCleared() = close()
+
+    companion object {
+        /** Null (the row or the file changed, no access): nothing moved, no cause named. */
+        fun outcomeOf(result: MoveResult?): FileMoveOutcome =
+            when (result) {
+                is MoveResult.Moved -> FileMoveOutcome.Moved(result.id)
+                is MoveResult.NotMoved -> FileMoveOutcome.NotMoved(result.why)
+                MoveResult.Changed, null -> FileMoveOutcome.NotMoved(null)
+            }
+
+        fun factory(sources: () -> FileDetailSources): ViewModelProvider.Factory =
+            viewModelFactory { initializer { FileDetailViewModel(sources()) } }
+    }
+}

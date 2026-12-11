@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.text.DisplayText
+import java.io.File
+
+/** The texts of the Files tab, the file details and the quarantine (spec Plan 5b §5.8; legal opinion 2026-12-11). */
+@Suppress("TooManyFunctions") // One small lookup per text the file screens show.
+object FileTexts {
+    /** What a name that is only hidden characters shows (never the path). */
+    private const val NO_NAME = "?"
+
+    /** Legal opinion C1: one clean line of at most 40 characters. */
+    private const val MAX_NAME = 40
+
+    /**
+     * The verdict's title. Only a hash match says «Coincide con malware conocido»; an incomplete analysis without a
+     * match is «Análisis parcial», never «Sin coincidencias».
+     */
+    fun verdictTitle(
+        verdict: FileVerdict,
+        status: FileStatus,
+    ): Int =
+        when (verdict) {
+            FileVerdict.KNOWN_MALWARE -> R.string.files_verdict_known_match
+            FileVerdict.RISK -> R.string.files_verdict_risk
+            FileVerdict.UNSCANNED -> R.string.files_verdict_unscanned
+            FileVerdict.NO_MATCH -> if (status == FileStatus.COMPLETE) R.string.files_verdict_no_match else PARTIAL
+        }
+
+    private val PARTIAL = R.string.files_verdict_partial
+
+    /** The sentence under the verdict, if it has one. */
+    fun verdictNote(
+        verdict: FileVerdict,
+        status: FileStatus,
+    ): Int? =
+        when {
+            verdict == FileVerdict.KNOWN_MALWARE -> R.string.files_known_match_sentence
+            verdict == FileVerdict.RISK -> R.string.files_risk_note
+            verdict == FileVerdict.NO_MATCH && status == FileStatus.COMPLETE -> R.string.files_no_match_note
+            else -> null
+        }
+
+    /** `files_finding_<code>`; null for a code without a text (shown as the code, never dropped). */
+    @Suppress("CyclomaticComplexMethod") // One branch per code of the table (docs/formats.md).
+    fun findingText(code: String): Int? =
+        when (code) {
+            "office_macro" -> R.string.files_finding_office_macro
+            "embedded_apk" -> R.string.files_finding_embedded_apk
+            "embedded_executable" -> R.string.files_finding_embedded_executable
+            "pdf_javascript" -> R.string.files_finding_pdf_javascript
+            "double_extension" -> R.string.files_finding_double_extension
+            "misleading_name" -> R.string.files_finding_misleading_name
+            "apk_high_risk" -> R.string.files_finding_apk_high_risk
+            else -> null
+        }
+
+    /** `files_issue_<code>`: what could not be done; null for a code without a text (shown as the code). */
+    @Suppress("CyclomaticComplexMethod", "LongMethod") // One branch per code of the table (docs/formats.md).
+    fun issueText(code: String): Int? =
+        when (code) {
+            "structure_too_large" -> R.string.files_issue_structure_too_large
+            "hash_only_format" -> R.string.files_issue_hash_only_format
+            "depth" -> R.string.files_issue_depth
+            "entries" -> R.string.files_issue_entries
+            "total" -> R.string.files_issue_total
+            "entry_size" -> R.string.files_issue_entry_size
+            "ratio" -> R.string.files_issue_ratio
+            "directory" -> R.string.files_issue_directory
+            "zip64_locator" -> R.string.files_issue_zip64_locator
+            "unicode_path" -> R.string.files_issue_unicode_path
+            "duplicate_names" -> R.string.files_issue_duplicate_names
+            "name_too_long" -> R.string.files_issue_name_too_long
+            "dex_invalid" -> R.string.files_issue_dex_invalid
+            "dex_too_large" -> R.string.files_issue_dex_too_large
+            "manifest" -> R.string.files_issue_manifest
+            "launcher_unknown" -> R.string.files_issue_launcher_unknown
+            "unreadable" -> R.string.files_issue_unreadable
+            "time_limit" -> R.string.files_issue_time_limit
+            "findings_cap" -> R.string.files_issue_findings_cap
+            "result_limit" -> R.string.files_issue_result_limit
+            "too_large" -> R.string.files_issue_too_large
+            "analyzer_died" -> R.string.files_issue_analyzer_died
+            "analyzer_timeout" -> R.string.files_issue_analyzer_timeout
+            "analyzer_unavailable" -> R.string.files_issue_analyzer_unavailable
+            "invalid_reply" -> R.string.files_issue_invalid_reply
+            "no_hash_list" -> R.string.files_issue_no_hash_list
+            "engine_unavailable" -> R.string.files_issue_engine_unavailable
+            else -> null
+        }
+
+    /** The format is only compared by its hash (`files_hash_only_format`, spec §5.8). */
+    fun hashOnly(issues: List<String>): Boolean = issues.any(::isHashOnly)
+
+    fun isHashOnly(code: String): Boolean = code == HASH_ONLY
+
+    private const val HASH_ONLY = "hash_only_format"
+
+    /** Legal opinion C6: a failed move always says why. */
+    fun moveFailureText(f: MoveFailure): Int =
+        when (f) {
+            MoveFailure.SD_READ_ONLY -> R.string.files_not_moved_sd_read_only
+            MoveFailure.NO_PERMISSION -> R.string.files_not_moved_no_permission
+            MoveFailure.PROVIDER_REFUSED_DELETE -> R.string.files_not_moved_provider_refused_delete
+            MoveFailure.NO_SPACE -> R.string.files_not_moved_no_space
+            MoveFailure.OTHER -> R.string.files_move_failed_other
+        }
+
+    /** Why a file is in the quarantine. */
+    fun quarantineReason(reason: QuarantineReason): Int =
+        when (reason) {
+            QuarantineReason.KNOWN_MALWARE -> R.string.quarantine_reason_known_match
+            QuarantineReason.RISK_BY_USER -> R.string.quarantine_reason_risk_by_user
+        }
+
+    /** Why a restore kept the file in the quarantine ([RestoreResult.Kept.why]). */
+    fun keptText(why: String): Int =
+        when (why) {
+            RestoreResult.Kept.FOLDER_UNAVAILABLE -> R.string.quarantine_kept_folder_unavailable
+            RestoreResult.Kept.NO_PERMISSION -> R.string.quarantine_kept_no_permission
+            RestoreResult.Kept.NAMES_EXHAUSTED -> R.string.quarantine_kept_names_exhausted
+            RestoreResult.Kept.HASH_MISMATCH -> R.string.quarantine_kept_hash_mismatch
+            RestoreResult.Kept.NOT_HELD -> R.string.quarantine_kept_not_held
+            else -> R.string.quarantine_kept_other
+        }
+
+    /** A name chosen by someone else (legal opinion C1): one clean line of at most 40 characters. */
+    fun shownName(name: String): String = DisplayText.clean(name, NO_NAME, MAX_NAME)
+
+    /** The file name of [path], cleaned. */
+    fun nameOf(path: String): String = shownName(File(path).name)
+
+    /** The folder of [path] as the screens show it: its last segment, cleaned; null at the root. */
+    fun folderOf(path: String): String? = File(path).parent?.let(::folderName)
+
+    /** The last segment of [dir], cleaned; null when there is none. */
+    fun folderName(dir: String?): String? {
+        val name = dir?.let { File(it).name }?.takeIf { it.isNotBlank() } ?: return null
+        return shownName(name)
+    }
+}

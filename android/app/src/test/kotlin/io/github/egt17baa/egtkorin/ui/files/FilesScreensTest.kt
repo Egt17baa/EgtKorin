@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.files.WatchCoordinator
+import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** The Files tab, the results, a file's details and the quarantine as the user sees them (Robolectric, Spanish). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "es")
+class FilesScreensTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val calls = mutableListOf<String>()
+    private val honestLimit = "EgtKorin solo reconoce archivos que ya están en su lista de malware conocido"
+    private val sha = "0123456789abcdef".repeat(4)
+    private val id = "123e4567-e89b-12d3-a456-426614174000"
+
+    private val tabActions =
+        FilesTabActions(
+            onEnabled = { calls += "enabled:$it" },
+            onRealtime = { calls += "realtime:$it" },
+            onGrantAccess = { calls += "grant" },
+            onFullScan = { calls += "full" },
+            onCancelFullScan = { calls += "cancel" },
+            onDismissOffer = { calls += "later" },
+            onOpenResults = { calls += "results" },
+            onOpenQuarantine = { calls += "quarantine" },
+            onNotificationSettings = { calls += "notifications" },
+        )
+
+    private fun showTab(tab: FilesTabState) {
+        rule.setContent { AuroraTheme { Scrolling { FilesModuleCard(tab, tabActions) } } }
+    }
+
+    /** The tab sits in Home's scrolling column. */
+    @Composable
+    private fun Scrolling(content: @Composable () -> Unit) {
+        Column(Modifier.verticalScroll(rememberScrollState())) { content() }
+    }
+
+    private fun text(
+        value: String,
+        substring: Boolean = false,
+    ): SemanticsNodeInteraction = rule.onNodeWithText(value, substring = substring).performScrollTo()
+
+    /** A node of a lazy screen, scrolled into composition first. */
+    private fun lazy(
+        value: String,
+        substring: Boolean = false,
+    ): SemanticsNodeInteraction {
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(value, substring = substring))
+        return rule.onNodeWithText(value, substring = substring)
+    }
+
+    private fun count(
+        value: String,
+        substring: Boolean = true,
+    ) = rule.onAllNodesWithText(value, substring = substring).fetchSemanticsNodes().size
+
+    private fun item(
+        reason: QuarantineReason,
+        origin: QuarantineOrigin = QuarantineOrigin.PATH,
+        itemId: String = id,
+    ): QuarantineItem {
+        val folder = if (origin == QuarantineOrigin.PATH) "Download" else null
+        return QuarantineItem(itemId, "factura.pdf", folder, origin, 1, reason)
+    }
+
+    private fun showQuarantine(state: QuarantineScreenState) =
+        rule.setContent {
+            AuroraTheme {
+                QuarantineScreen(
+                    state,
+                    QuarantineActions(onRestore = { calls += "restore:$it" }, onDelete = { calls += "delete:$it" }),
+                )
+            }
+        }
+
+    private fun inDialog(value: String) {
+        rule.onNode(hasText(value, substring = true) and hasAnyAncestor(isDialog())).assertExists()
+    }
+
+    private fun dialogButton(label: String) = rule.onNode(hasText(label) and hasAnyAncestor(isDialog())).performClick()
+
+    @Test
+    fun no_access_says_only_analyze_file_works() {
+        showTab(FilesTabState(FILES_PROTECTING.copy(access = false)))
+
+        text("Sin acceso a todos los archivos solo funciona «Analizar archivo»", substring = true)
+        // Task 21's button: the explainer first (legal opinion C3), the system screen only after «Conceder».
+        text("Conceder acceso a todos los archivos").assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue(calls.isEmpty())
+        inDialog("Acceso a todos los archivos")
+        dialogButton("Conceder acceso a todos los archivos")
+        assertEquals(listOf("grant"), calls)
+        assertEquals("no real-time switch without access", 0, count("Vigilancia en tiempo real", substring = false))
+    }
+
+    @Test
+    fun stopped_watch_shown_with_reason() {
+        val refused = WatchCoordinator.START_REFUSED
+        val stopped = FILES_PROTECTING.copy(watch = WatchMode.STOPPED, watchStoppedReason = refused)
+        var state by mutableStateOf(FilesTabState(stopped))
+        rule.setContent { AuroraTheme { Scrolling { FilesModuleCard(state, tabActions) } } }
+        assertTrue(count("detenida por Android; la revisión cada 15 minutos sigue activa") > 0)
+
+        state = FilesTabState(stopped.copy(watchStoppedReason = "something else"))
+        rule.waitForIdle()
+        assertEquals("no Android cause claimed", 0, count("por Android"))
+        assertTrue(count("Vigilancia en tiempo real detenida; la revisión cada 15 minutos sigue activa") > 0)
+    }
+
+    @Test
+    fun realtime_switch_calls_the_setting() {
+        showTab(FilesTabState(FILES_PROTECTING))
+
+        text("Vigilancia en tiempo real").performClick()
+        assertEquals(listOf("realtime:false"), calls)
+    }
+
+    @Test
+    fun full_scan_offered_when_module_turned_on() {
+        showTab(FilesTabState(FILES_PROTECTING.copy(initialFullDone = false), offerFullScan = true))
+
+        text("¿Quieres hacer ahora un análisis completo?", substring = true)
+        rule
+            .onAllNodesWithText("Análisis completo")[0]
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        text("Más tarde").performClick()
+        assertEquals(listOf("full", "later"), calls)
+    }
+
+    @Test
+    fun full_scan_not_offered_once_done_or_without_the_offer() {
+        showTab(FilesTabState(FILES_PROTECTING, offerFullScan = true))
+        assertEquals(0, count("¿Quieres hacer ahora un análisis completo?"))
+    }
+
+    @Test
+    fun incomplete_full_scan_says_why_and_never_says_no_match() {
+        val files =
+            FILES_PROTECTING.copy(initialFullDone = false, lastFullDoneMs = 1_800_000_000_000, fullTruncated = true)
+        showTab(FilesTabState(files))
+
+        text("hay demasiados archivos o carpetas", substring = true)
+        text("Por eso el primer análisis completo todavía no cuenta como terminado.")
+        val noMatch = count("Sin coincidencias", false)
+        assertEquals("«Sin coincidencias» only after a pass that saw everything", 0, noMatch)
+    }
+
+    @Test
+    fun unreadable_folder_says_why() {
+        showTab(FilesTabState(FILES_PROTECTING.copy(initialFullDone = false, fullUnlisted = true)))
+        text("una carpeta no se pudo leer", substring = true)
+    }
+
+    @Test
+    fun notifications_missing_shows_hint() {
+        showTab(FilesTabState(FILES_PROTECTING.copy(notificationsAllowed = false)))
+
+        text("Las notificaciones están desactivadas", substring = true)
+        text("Permitir notificaciones").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("notifications"), calls)
+    }
+
+    @Test
+    fun honest_limit_always_visible() {
+        var screen by mutableIntStateOf(0)
+        rule.setContent {
+            AuroraTheme {
+                when (screen) {
+                    0 -> Scrolling { FilesModuleCard(FilesTabState(), tabActions) }
+                    1 -> FilesScreen(FilesListState(loaded = true))
+                    2 -> FileDetailScreen(FileDetailState(path = "/sdcard/a", loaded = true))
+                    else -> QuarantineScreen(QuarantineScreenState(loaded = true))
+                }
+            }
+        }
+        text(honestLimit, substring = true)
+        for (i in 1..2) {
+            screen = i
+            rule.waitForIdle()
+            lazy(honestLimit, substring = true)
+        }
+        screen = 3
+        rule.waitForIdle()
+        lazy("La cuarentena guarda los archivos solo en este móvil", substring = true)
+    }
+
+    @Test
+    fun rows_sorted_by_gravity_no_match_only_counted() {
+        val rows =
+            listOf(
+                storedRow("/sdcard/Download/zeta.txt"),
+                storedRow("/sdcard/Download/b.zip", FileVerdict.NO_MATCH, FileStatus.PARTIAL),
+                storedRow("/sdcard/Download/c.rar", FileVerdict.UNSCANNED, FileStatus.FAILED),
+                storedRow("/sdcard/Download/d.pdf", FileVerdict.RISK),
+                storedRow("/sdcard/Download/e.apk", FileVerdict.KNOWN_MALWARE),
+                storedRow("/sdcard/Download/alpha.txt"),
+            ).map(::fileRow)
+        val sorted = sortFileRows(rows)
+        assertEquals(
+            listOf("e.apk", "d.pdf", "c.rar", "b.zip", "alpha.txt", "zeta.txt"),
+            sorted.map { it.name },
+        )
+        val shown = sorted.filterNot(::isNoMatch)
+        rule.setContent {
+            AuroraTheme {
+                FilesScreen(
+                    FilesListState(loaded = true, rows = shown, noMatch = 2),
+                    FilesListActions(onOpen = { calls += it }),
+                )
+            }
+        }
+
+        lazy("2 archivos sin coincidencias no se muestran en la lista.")
+        assertEquals(0, count("zeta.txt"))
+        val e = hasContentDescription("e.apk. Coincide con malware conocido. Download")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(e)
+        rule.onNode(e).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("/sdcard/Download/e.apk"), calls)
+    }
+
+    @Test
+    fun detail_shows_full_sha256_and_hash_only_note() {
+        val row =
+            storedRow("/sdcard/Download/x.rar", FileVerdict.NO_MATCH, FileStatus.PARTIAL, sha256 = sha)
+                .copy(issues = listOf("hash_only_format"))
+        rule.setContent { AuroraTheme { FileDetailScreen(FileDetailState(path = row.path, loaded = true, row = row)) } }
+
+        lazy("SHA-256: $sha")
+        assertEquals("the note stands for its issue, once", 1, count("Este formato solo se compara por su hash"))
+        lazy("Carpeta: Download")
+        assertEquals("only a risk can be moved by hand", 0, count("Mover a cuarentena"))
+    }
+
+    @Test
+    fun detail_move_button_only_for_a_risk() {
+        val row = storedRow("/sdcard/Download/d.pdf", FileVerdict.RISK, sha256 = sha)
+        rule.setContent {
+            AuroraTheme {
+                FileDetailScreen(
+                    FileDetailState(path = row.path, loaded = true, row = row),
+                    FileDetailActions(onMove = { calls += "move" }, onOpenQuarantine = { calls += "open:$it" }),
+                )
+            }
+        }
+
+        lazy("Mover a cuarentena").assertHeightIsAtLeast(48.dp).performClick()
+        lazy("Ver en la cuarentena", substring = true).performClick()
+        assertEquals(listOf("move", "open:null"), calls)
+    }
+
+    @Test
+    fun restore_match_needs_confirmation() {
+        showQuarantine(QuarantineScreenState(loaded = true, items = listOf(item(QuarantineReason.KNOWN_MALWARE))))
+
+        lazy("Restaurar").assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue("a tap only asks", calls.isEmpty())
+        inDialog("Este archivo coincide con la lista de malware conocido")
+        dialogButton("Restaurar")
+        assertEquals(listOf("restore:$id"), calls)
+    }
+
+    @Test
+    fun restore_of_a_risk_also_needs_the_tap_and_its_confirmation() {
+        showQuarantine(QuarantineScreenState(loaded = true, items = listOf(item(QuarantineReason.RISK_BY_USER))))
+
+        lazy("Restaurar").performClick()
+        inDialog("Volverá a su carpeta")
+        assertTrue(calls.isEmpty())
+        dialogButton("Restaurar")
+        assertEquals(listOf("restore:$id"), calls)
+    }
+
+    @Test
+    fun delete_needs_confirmation() {
+        showQuarantine(QuarantineScreenState(loaded = true, items = listOf(item(QuarantineReason.RISK_BY_USER))))
+
+        lazy("Borrar").assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue(calls.isEmpty())
+        inDialog("Se borrará de la cuarentena para siempre")
+        dialogButton("Borrar")
+        assertEquals(listOf("delete:$id"), calls)
+    }
+
+    @Test
+    fun alert_highlight_opens_no_dialog_and_does_nothing() {
+        showQuarantine(
+            QuarantineScreenState(loaded = true, items = listOf(item(QuarantineReason.KNOWN_MALWARE)), highlight = id),
+        )
+
+        lazy("Este es el archivo del aviso.")
+        rule.onNode(isDialog()).assertDoesNotExist()
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun picked_file_is_not_restored_here_and_busy_hides_the_buttons() {
+        showQuarantine(
+            QuarantineScreenState(
+                loaded = true,
+                items = listOf(item(QuarantineReason.KNOWN_MALWARE, QuarantineOrigin.PICKED)),
+            ),
+        )
+        lazy("Archivo elegido o compartido, sin carpeta.")
+        assertEquals("«Guardar como» is Task 24", 0, count("Restaurar", false))
+        lazy("Borrar")
+    }
+
+    @Test
+    fun a_kept_restore_says_why() {
+        showQuarantine(
+            QuarantineScreenState(
+                loaded = true,
+                message = QuarantineMessage.Kept(RestoreResult.Kept.FOLDER_UNAVAILABLE),
+            ),
+        )
+        lazy("No restaurado: la carpeta original no está disponible", substring = true)
+        lazy("La cuarentena está vacía.")
+    }
+}

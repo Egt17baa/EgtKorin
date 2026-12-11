@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanPhase
 import io.github.egt17baa.egtkorin.ui.apps.FakeAppsSources
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
+import io.github.egt17baa.egtkorin.ui.files.FilesAccess
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +63,13 @@ class HomeViewModelTest {
                     written += "resume"
                     resumeAnswer
                 },
+            ),
+        files =
+            FilesAccess(
+                setEnabled = { written += "files:$it" },
+                setRealtime = { written += "realtime:$it" },
+                scanNow = { written += "full" },
+                cancelFull = { written += "cancel" },
             ),
     )
 
@@ -258,6 +266,43 @@ class HomeViewModelTest {
 
             assertEquals(listOf("setting:true", "setting:false"), written)
             assertTrue("the card never switches a filter category", controls.calls.isEmpty())
+            vm.close()
+        }
+
+    @Test
+    fun realtime_toggle_writes_setting_only() =
+        runTest {
+            val vm = viewModel()
+            vm.setRealtimeWatch(false)
+            testScheduler.advanceUntilIdle()
+            vm.setRealtimeWatch(true)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("realtime:false", "realtime:true"), written)
+            assertTrue("the watch switch never touches the filter", controls.calls.isEmpty())
+            assertEquals(null, vm.state.value.filesFailed)
+            vm.close()
+        }
+
+    @Test
+    fun full_scan_offered_when_module_turned_on() =
+        runTest {
+            val vm = viewModel()
+            vm.setModule(ModuleKind.Files, true) { written += "ask" }
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("files:true", "ask"), written)
+            assertTrue("the first full scan is offered at once", vm.state.value.filesJustEnabled)
+
+            vm.scanFilesNow()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("files:true", "ask", "full"), written)
+            assertFalse("the offer is answered", vm.state.value.filesJustEnabled)
+
+            vm.setModule(ModuleKind.Files, false) { written += "ask" }
+            testScheduler.advanceUntilIdle()
+            vm.cancelFullFileScan()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("files:true", "ask", "full", "files:false", "cancel"), written)
             vm.close()
         }
 

@@ -31,7 +31,12 @@ import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppsSources
+import io.github.egt17baa.egtkorin.ui.files.FileDetailSources
+import io.github.egt17baa.egtkorin.ui.files.FileDetailViewModel
 import io.github.egt17baa.egtkorin.ui.files.FilesAccess
+import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
+import io.github.egt17baa.egtkorin.ui.files.QuarantineSources
+import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
@@ -113,6 +118,17 @@ class MainActivity :
         LicensesViewModel.factory({ graph.notice }, { graph.legalTexts }, BuildConfig.VERSION_NAME)
     }
 
+    private val files by viewModels<FilesViewModel> { FilesViewModel.factory { graph.db.fileScans().observeAll() } }
+    private val fileDetail by viewModels<FileDetailViewModel> {
+        FileDetailViewModel.factory {
+            FileDetailSources({ graph.db.fileScans().observe(it) }, graph.fileQueue::moveByUser)
+        }
+    }
+    private val quarantine by viewModels<QuarantineViewModel> {
+        QuarantineViewModel.factory {
+            QuarantineSources(graph.db.quarantine().observeAll(), graph.quarantine::restore, graph.quarantine::delete)
+        }
+    }
     private val switchMemory by viewModels<SwitchMemory>()
 
     /** Every system screen goes through here: resolved to a system app off the main thread (CRY-017). */
@@ -173,9 +189,19 @@ class MainActivity :
                 appList = { appList },
                 appDetail = { appDetail },
                 licenses = { licenses },
+                files = { files },
+                fileDetail = { fileDetail },
+                quarantine = { quarantine },
             )
         setContent {
-            AppContent(models, protection, ::openNotificationSettings, graph.appDetailRequests, systemScreens.ui)
+            AppContent(
+                models,
+                protection,
+                ::openNotificationSettings,
+                graph.appDetailRequests,
+                systemScreens.ui,
+                graph.fileScreenRequests,
+            )
         }
         // A recreated activity already handled its intent.
         if (savedInstanceState == null) handleAlert(intent)
