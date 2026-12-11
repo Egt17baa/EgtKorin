@@ -1043,6 +1043,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   acto sin analizar nada (ninguna fila ni notificación de progreso) y no se notan en la batería.
 - **Instalación durante la primera pasada** (decisiones 4, preocupación 1): instalar una app mientras corre la
   primera pasada `FULL` → la app nueva se analiza al terminar la pasada (no se pierde) y se anota cuánto esperó.
+- **Velocidad y batería del análisis completo de archivos** (Plan 5b, tarea 20, [S7]): con muchos archivos en el
+  almacenamiento compartido (y una tarjeta SD, si la hay), lanzar «Análisis completo» y dejarlo terminar → anotar
+  los archivos por segundo que registra el log (`full scan (MANUAL): … files/s`) y el consumo en Ajustes → Batería;
+  después, con el móvil cargando y sin usar, comprobar que `files-weekly` corre y se para al desenchufar o encender
+  la pantalla, y sigue después desde donde iba.
 - **`BOOT_COUNT` ilegible:** en un móvil o imagen cuyo `adb shell settings get global boot_count` no dé un número →
   tras un reinicio, la siguiente ejecución periódica sigue funcionando (relee los datos de todas las apps, más
   lenta, pero sin errores ni avisos repetidos).
