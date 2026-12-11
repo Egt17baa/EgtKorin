@@ -50,6 +50,16 @@ class Missing(unittest.TestCase):
     def test_attribution_set_lives_here(self):
         self.assertEqual(cnc.ATTRIBUTION_LICENCES, frozenset({"CC-BY-4.0"}))
 
+    def test_cc_by_spellings_are_rejected_loudly(self):
+        # 7c review m4: a CC BY licence written another way must never skip the NOTICE check in silence.
+        for lic in ("CC BY 4.0", "cc-by-4.0", "CC-BY 4.0", "CC-BY-4.0 ", "CC_BY_4.0", "CC-BY-SA-4.0", "CC BY"):
+            problems = cnc.missing(manifest(("Odd", ECHAP + "samples.csv", lic)), "")
+            self.assertEqual(len(problems), 1, lic)
+            self.assertIn("not the canonical", problems[0])
+        for lic in ("CC0-1.0", "MIT", "LicenseRef-CERT-Polska-Warning-List", "BSD-2-Clause"):
+            self.assertFalse(cnc.looks_like_cc_by(lic), lic)
+        self.assertTrue(cnc.looks_like_cc_by("CC-BY-4.0"))
+
     def test_cc_by_source_covered(self):
         m = manifest(("Echap (hashes)", ECHAP + "samples.csv", "CC-BY-4.0"),
                      ("Echap (C2 domains)", ECHAP + "generated/hosts", "CC-BY-4.0"),

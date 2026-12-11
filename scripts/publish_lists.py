@@ -73,6 +73,24 @@ def release_body(repo, licences=frozenset()):
     return body
 
 
+# Base domains of shared hosting platforms: a bare one in a downloaded domains list would block everyone's site
+# on it (lists.yml «Echap in both lists»).
+BARE_PLATFORM_DOMAINS = frozenset({"appspot.com", "firebaseio.com"})
+
+
+def korin_domain(line):
+    """A `domains` list line as korin reads it (lists.rs, domain.rs): `#` comment and surrounding spaces removed,
+    ASCII lowercase, one trailing dot removed. Empty for a comment or blank line."""
+    d = line.split("#", 1)[0].strip().lower()
+    return d[:-1] if d.endswith(".") else d
+
+
+def bare_platform_domains(text):
+    """The bare platform domains a `domains` list would publish, sorted (7c review m1: compared after korin's
+    normalisation, so `firebaseio.com.` or `AppSpot.com # x` are caught too)."""
+    return sorted({korin_domain(line) for line in text.splitlines()} & BARE_PLATFORM_DOMAINS)
+
+
 class PublishError(Exception):
     """Publishing failed. The message never holds the token or request headers."""
 
