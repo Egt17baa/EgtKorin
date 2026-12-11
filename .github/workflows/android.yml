@@ -224,6 +224,13 @@ jobs:
       # assembleRelease is unsigned (signing happens outside Gradle) and runs R8.
       - name: build, unit tests, lint, licences
         run: cd android && ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee
+      # The APK ships the full licence text of every Android library in it: LICENSES/third-party-android.txt must be
+      # what the licensee report of the release variant gives now, and a non-Apache library needs its upstream
+      # licence file in android/third-party-notices/ (dictamen 2026-12-11-cambio-a-gpl-3.0-only, section 4.8).
+      - name: third-party licence texts (Android)
+        run: |
+          python3 -I scripts/third_party_licenses.py android \
+            --input android/app/build/reports/licensee/androidRelease/artifacts.json --check
       - name: compile instrumented tests
         run: cd android && ./gradlew --no-daemon --offline :app:assembleDebugAndroidTest
       # Zip alignment of the uncompressed .so entries (16 KB) and ELF LOAD
@@ -355,14 +362,19 @@ jobs:
             || { echo "::error::$apk: assets/trackers.json differs from data/trackers.json"; exit 1; }
           echo "ok assets/trackers.json"
       # NOTICE ships as the asset NOTICE, byte for byte: the "Licencias" screen shows it whole (BSD-2-Clause asks
-      # for the full licence text with the app).
-      - name: NOTICE asset is the repository NOTICE (release APK)
+      # for the full licence text with the app). So do LICENSE and LICENSES/.
+      - name: legal text assets are the repository's (release APK)
         run: |
           set -euo pipefail
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
-          unzip -p "$apk" assets/NOTICE | cmp - NOTICE \
-            || { echo "::error::$apk: assets/NOTICE differs from NOTICE"; exit 1; }
-          echo "ok assets/NOTICE"
+          # NOTICE, the GPL text (LICENSE), the Apache-2.0 text and the third-party licence texts, byte for byte
+          # (dictamen 2026-12-11-cambio-a-gpl-3.0-only, sections 4.6 and 4.8).
+          for f in NOTICE LICENSE LICENSES/Apache-2.0.txt LICENSES/third-party-rust.txt \
+            LICENSES/third-party-android.txt; do
+            unzip -p "$apk" "assets/$f" | cmp - "$f" \
+              || { echo "::error::$apk: assets/$f differs from $f"; exit 1; }
+            echo "ok assets/$f"
+          done
       # Every source of the bundled lists snapshot under an attribution licence (CC-BY-4.0) has its repository in
       # NOTICE (Plan 5b Task 7c, director N15): pins every build from 7c on, also against a later removal of the block.
       - name: NOTICE covers the bundled lists snapshot (release APK)
@@ -1222,13 +1234,18 @@ jobs:
           (cd android && ./gradlew --no-daemon --offline :app:assemblePrueba \
             -Pegtkorin.versionCode="$RUN_NUMBER" -Pegtkorin.versionName="0.0.0-prueba.$short_sha")
           echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
-      - name: NOTICE asset is the repository NOTICE (prueba APK)
+      - name: legal text assets are the repository's (prueba APK)
         run: |
           set -euo pipefail
           apk=android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
-          unzip -p "$apk" assets/NOTICE | cmp - NOTICE \
-            || { echo "::error::$apk: assets/NOTICE differs from NOTICE"; exit 1; }
-          echo "ok assets/NOTICE"
+          # NOTICE, the GPL text (LICENSE), the Apache-2.0 text and the third-party licence texts, byte for byte
+          # (dictamen 2026-12-11-cambio-a-gpl-3.0-only, sections 4.6 and 4.8).
+          for f in NOTICE LICENSE LICENSES/Apache-2.0.txt LICENSES/third-party-rust.txt \
+            LICENSES/third-party-android.txt; do
+            unzip -p "$apk" "assets/$f" | cmp - "$f" \
+              || { echo "::error::$apk: assets/$f differs from $f"; exit 1; }
+            echo "ok assets/$f"
+          done
       # Its own package (never the published app's), not debuggable, and the
       # name "EgtKorin (prueba)" in every locale the APK declares.
       - name: prueba APK identity (aapt2 dump badging)

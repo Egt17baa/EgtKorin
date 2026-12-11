@@ -463,12 +463,31 @@ val copyTrackers =
         outputDir.set(layout.buildDirectory.dir("generated/assets/trackers"))
     }
 
-// The repository's NOTICE ships as the asset `NOTICE`, byte for byte, in every build type: the "Licencias" screen shows
-// it whole (BSD-2-Clause asks for the full licence text with the app; Plan 5b Task 7b) and CI compares it with `cmp`.
+// The repository's legal texts ship as assets, byte for byte, in every build type, and CI compares each one with `cmp`:
+// `NOTICE` (Plan 5b Task 7b), `LICENSE` (the GNU GPL v3 text: GPLv3 sections 4 and 6 ask for a copy with the program)
+// and LICENSES/: the Apache License 2.0 text and the generated third-party licence texts of the Rust engine and of the
+// Android libraries (scripts/third_party_licenses.py). The "Licencias" screen shows them all (dictamen
+// 2026-12-11-cambio-a-gpl-3.0-only, sections 4.6 and 4.8).
 abstract class CopyNotice : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val source: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val license: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val apacheLicense: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val rustThirdParty: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val androidThirdParty: RegularFileProperty
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
@@ -478,14 +497,23 @@ abstract class CopyNotice : DefaultTask() {
         val out = outputDir.get().asFile
         out.listFiles()?.forEach { it.deleteRecursively() }
         source.get().asFile.copyTo(out.resolve("NOTICE"))
+        license.get().asFile.copyTo(out.resolve("LICENSE"))
+        apacheLicense.get().asFile.copyTo(out.resolve("LICENSES/Apache-2.0.txt"))
+        rustThirdParty.get().asFile.copyTo(out.resolve("LICENSES/third-party-rust.txt"))
+        androidThirdParty.get().asFile.copyTo(out.resolve("LICENSES/third-party-android.txt"))
     }
 }
 
 val copyNotice =
     tasks.register<CopyNotice>("copyNotice") {
         group = "build"
-        description = "Copies the repository NOTICE into the app assets."
-        source.set(rootDir.resolve("../NOTICE").canonicalFile)
+        description = "Copies NOTICE, LICENSE and the LICENSES/ texts of the repository into the app assets."
+        val repo = rootDir.resolve("..").canonicalFile
+        source.set(repo.resolve("NOTICE"))
+        license.set(repo.resolve("LICENSE"))
+        apacheLicense.set(repo.resolve("LICENSES/Apache-2.0.txt"))
+        rustThirdParty.set(repo.resolve("LICENSES/third-party-rust.txt"))
+        androidThirdParty.set(repo.resolve("LICENSES/third-party-android.txt"))
         outputDir.set(layout.buildDirectory.dir("generated/assets/notice"))
     }
 
