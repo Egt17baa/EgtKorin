@@ -93,6 +93,7 @@ class AppContentTest {
                 appScanSettings = { error("not shown") },
                 appList = { error("not shown") },
                 appDetail = { detail },
+                licenses = { error("not shown") },
             )
         rule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {

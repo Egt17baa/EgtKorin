@@ -34,6 +34,7 @@ import io.github.egt17baa.egtkorin.ui.home.PermissionGate
 import io.github.egt17baa.egtkorin.ui.home.ProtectionSwitch
 import io.github.egt17baa.egtkorin.ui.home.SwitchMemory
 import io.github.egt17baa.egtkorin.ui.log.LogViewModel
+import io.github.egt17baa.egtkorin.ui.settings.LicensesViewModel
 import io.github.egt17baa.egtkorin.ui.settings.ListsStatus
 import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
 import kotlinx.coroutines.flow.Flow
@@ -100,6 +101,8 @@ class MainActivity :
         SettingsViewModel.factory({ graph.settings }, { AppListsStatus(graph) }, { graph.filter.operatorFallback })
     }
 
+    private val licenses by viewModels<LicensesViewModel> { LicensesViewModel.factory { graph.notice } }
+
     private val switchMemory by viewModels<SwitchMemory>()
     private val alertRequests by lazy {
         AlertRequestHandler(
@@ -143,6 +146,7 @@ class MainActivity :
                 appScanSettings = { appScanSettings },
                 appList = { appList },
                 appDetail = { appDetail },
+                licenses = { licenses },
             )
         val launch: (Intent) -> Unit = { launchContained(it) }
         setContent { AppContent(models, protection, ::openNotificationSettings, graph.appDetailRequests, launch) }

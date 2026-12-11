@@ -154,5 +154,6 @@ class SettingsActions(
     val onUpstream: (Upstream) -> Unit = {},
     val onUpdateOnlyUnmetered: (Boolean) -> Unit = {},
     val onUpdateNow: () -> Unit = {},
+    val onLicenses: () -> Unit = {},
     val onBack: () -> Unit = {},
 )

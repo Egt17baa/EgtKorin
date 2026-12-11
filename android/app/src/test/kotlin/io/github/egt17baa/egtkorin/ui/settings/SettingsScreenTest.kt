@@ -77,4 +77,18 @@ class SettingsScreenTest {
         rule.setContent { AuroraTheme { SettingsScreen(state) } }
         rule.onNodeWithText("Las listas tienen más de 7 días", substring = true).performScrollTo().assertExists()
     }
+
+    @Test
+    fun `settings_links_to_licenses - the entry is a 48 dp button that opens the licences`() {
+        var opened = 0
+        rule.setContent {
+            AuroraTheme { SettingsScreen(SettingsState(), actions = SettingsActions(onLicenses = { opened++ })) }
+        }
+        rule
+            .onNodeWithText("Licencias")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, opened)
+    }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -44,6 +45,7 @@ fun SettingsScreen(
         if (state.failed) item { NoticeCard(stringResource(R.string.settings_failed)) }
         item { UpstreamCard(state, actions.onUpstream) }
         item { UpdatesCard(state, actions) }
+        item { LicensesEntry(actions.onLicenses) }
     }
 }
 
@@ -128,6 +130,13 @@ private fun ListsLines(state: SettingsState) {
             stringResource(R.string.settings_last_update, Formats.dateTime(last.first), result)
         }
     Text(lastLine, color = text, style = style)
+}
+
+@Composable
+private fun LicensesEntry(onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
+        Text(stringResource(R.string.licenses_open))
+    }
 }
 
 @Composable

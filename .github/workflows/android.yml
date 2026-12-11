@@ -353,6 +353,15 @@ jobs:
           unzip -p "$apk" assets/trackers.json | cmp - data/trackers.json \
             || { echo "::error::$apk: assets/trackers.json differs from data/trackers.json"; exit 1; }
           echo "ok assets/trackers.json"
+      # NOTICE ships as the asset NOTICE, byte for byte: the "Licencias" screen shows it whole (BSD-2-Clause asks
+      # for the full licence text with the app).
+      - name: NOTICE asset is the repository NOTICE (release APK)
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -p "$apk" assets/NOTICE | cmp - NOTICE \
+            || { echo "::error::$apk: assets/NOTICE differs from NOTICE"; exit 1; }
+          echo "ok assets/NOTICE"
       # Re-resolves every configuration the CI uses and rewrites the pinned
       # sha256s from the cached bytes, which gradle-deps downloaded from Maven
       # Central/Google with verification on: any change means the committed
@@ -1199,6 +1208,13 @@ jobs:
           (cd android && ./gradlew --no-daemon --offline :app:assemblePrueba \
             -Pegtkorin.versionCode="$RUN_NUMBER" -Pegtkorin.versionName="0.0.0-prueba.$short_sha")
           echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
+      - name: NOTICE asset is the repository NOTICE (prueba APK)
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
+          unzip -p "$apk" assets/NOTICE | cmp - NOTICE \
+            || { echo "::error::$apk: assets/NOTICE differs from NOTICE"; exit 1; }
+          echo "ok assets/NOTICE"
       # Its own package (never the published app's), not debuggable, and the
       # name "EgtKorin (prueba)" in every locale the APK declares.
       - name: prueba APK identity (aapt2 dump badging)

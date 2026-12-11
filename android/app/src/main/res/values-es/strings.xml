@@ -254,4 +254,8 @@
     <string name="apps_action_uninstall">Desinstalar</string>
     <string name="apps_uninstall_note">EgtKorin no desinstala nada por su cuenta: Android te pedirá que lo confirmes.</string>
     <string name="apps_action_app_settings">Abrir ajustes de la app</string>
+    <string name="licenses_open">Licencias</string>
+    <string name="licenses_title">Licencias</string>
+    <string name="licenses_intro">Aviso completo (NOTICE) de EgtKorin: los avisos y licencias del código que usa y de las fuentes de datos de sus listas, con su atribución. Puedes seleccionar y copiar el texto.</string>
+    <string name="licenses_unreadable">No se pudo leer el aviso de licencias.</string>
 </resources>

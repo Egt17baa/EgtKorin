@@ -37,6 +37,7 @@ import io.github.egt17baa.egtkorin.ui.home.SwitchNotice
 import io.github.egt17baa.egtkorin.ui.log.LogActions
 import io.github.egt17baa.egtkorin.ui.log.LogScreen
 import io.github.egt17baa.egtkorin.ui.log.LogViewModel
+import io.github.egt17baa.egtkorin.ui.settings.LicensesRoute
 import io.github.egt17baa.egtkorin.ui.settings.SettingsActions
 import io.github.egt17baa.egtkorin.ui.settings.SettingsScreen
 import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
@@ -63,7 +64,8 @@ fun AppContent(
                 Route.Home -> HomeRoute(models.home(), protection, navigate, openNotificationSettings)
                 Route.Log -> LogRoute(models.log(), back)
                 Route.AllowList -> AllowListRoute(models.allowList(), back)
-                Route.Settings -> SettingsRoute(models.settings(), back)
+                Route.Settings -> SettingsRoute(models.settings(), navigate, back)
+                Route.Licenses -> LicensesRoute(models.licenses(), back)
                 Route.AppScanSettings -> AppScanSettingsRoute(models.appScanSettings(), protection, back)
                 Route.Apps -> AppListRoute(models.appList(), navigate, back)
                 Route.AppDetail -> screen.arg?.let { AppDetailRoute(models.appDetail(), it, launch, back) }
@@ -217,10 +219,19 @@ private fun AllowListRoute(
 @Composable
 private fun SettingsRoute(
     vm: SettingsViewModel,
+    navigate: (Screen) -> Unit,
     back: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     // A message from an earlier visit is not news any more.
     LaunchedEffect(vm) { vm.clearRequest() }
-    SettingsScreen(state, actions = SettingsActions(vm::setUpstream, vm::setUpdateOnlyUnmetered, vm::updateNow, back))
+    val actions =
+        SettingsActions(
+            onUpstream = vm::setUpstream,
+            onUpdateOnlyUnmetered = vm::setUpdateOnlyUnmetered,
+            onUpdateNow = vm::updateNow,
+            onLicenses = { navigate(Screen(Route.Licenses)) },
+            onBack = back,
+        )
+    SettingsScreen(state, actions = actions)
 }

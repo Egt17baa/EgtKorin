@@ -51,6 +51,7 @@ import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import io.github.egt17baa.egtkorin.ui.settings.Notice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -115,6 +116,9 @@ class AppGraph(
 
     /** The snapshot bundled in the APK (verified on the home screen; the first generation of [listsStore]). */
     val bundledLists: BundledLists by lazy { BundledLists(AndroidAssetSource(appContext.assets), native) }
+
+    /** The `NOTICE` shipped in the APK (Gradle task `copyNotice`), for the licences screen. */
+    val notice: Notice by lazy { Notice { appContext.assets.open(NOTICE_ASSET) } }
 
     /** The project's tracker signatures, the APK asset `trackers.json` (read once, at most 1 MiB). */
     val trackerSignatures: TrackerSignatures by lazy { TrackerSignatures { appContext.assets.open(TRACKERS_ASSET) } }
@@ -371,6 +375,7 @@ class AppGraph(
         const val SCAN_CURSOR_FILE = "app_scan"
         const val LISTS_DIR = "lists"
         const val TRACKERS_ASSET = "trackers.json"
+        const val NOTICE_ASSET = "NOTICE"
         const val TAG = "EgtKorin"
     }
 }

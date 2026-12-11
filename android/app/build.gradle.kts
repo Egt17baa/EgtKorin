@@ -460,6 +460,32 @@ val copyTrackers =
         outputDir.set(layout.buildDirectory.dir("generated/assets/trackers"))
     }
 
+// The repository's NOTICE ships as the asset `NOTICE`, byte for byte, in every build type: the "Licencias" screen shows
+// it whole (BSD-2-Clause asks for the full licence text with the app; Plan 5b Task 7b) and CI compares it with `cmp`.
+abstract class CopyNotice : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val source: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.listFiles()?.forEach { it.deleteRecursively() }
+        source.get().asFile.copyTo(out.resolve("NOTICE"))
+    }
+}
+
+val copyNotice =
+    tasks.register<CopyNotice>("copyNotice") {
+        group = "build"
+        description = "Copies the repository NOTICE into the app assets."
+        source.set(rootDir.resolve("../NOTICE").canonicalFile)
+        outputDir.set(layout.buildDirectory.dir("generated/assets/notice"))
+    }
+
 // Debug build only (the APK of the emulator tests, Plan 5b Task 7): the asset `trackers.json` is data/trackers.json
 // plus the e2e target's own signature (android/e2e-target/tracker.json), so the isolated analyzer, which reads only
 // the APK's asset, finds the `e2e-test` tracker in the target. The merge is deterministic: trackers sorted by id, keys
@@ -525,6 +551,7 @@ extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { varia
     // Generated source directories make every merge*Assets / merge*Resources / lint task depend on them.
     variant.sources.assets?.addGeneratedSourceDirectory(fetchListsSnapshot, FetchListsSnapshot::outputDir)
     variant.sources.assets?.addGeneratedSourceDirectory(copyNeverBlock, CopyNeverBlock::outputDir)
+    variant.sources.assets?.addGeneratedSourceDirectory(copyNotice, CopyNotice::outputDir)
     if (variant.buildType == "debug") {
         variant.sources.assets?.addGeneratedSourceDirectory(mergeDebugTrackers, MergeDebugTrackers::outputDir)
     } else {

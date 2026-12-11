@@ -1642,6 +1642,31 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las
   pruebas JVM abren `java.io` a Robolectric (`--add-opens`), que lo necesita para `ParcelFileDescriptor`.
 
+### Pantalla «Licencias» y `NOTICE` en la APK (Plan 5b, tarea 7b)
+
+- **Por qué:** BSD-2-Clause (ESET malware-ioc) exige el texto completo de la licencia en la documentación que
+  acompaña al APK, y las fuentes con licencia de atribución piden su aviso (dictamen
+  `docs/legal/dictamenes/2026-12-10-ampliacion-licencias-de-datos.md`, §4.1 y §4.2.1). Hasta ahora la app no mostraba
+  nada.
+- **Asset:** la tarea de Gradle `copyNotice` (como `copyTrackers`, registrada en `onVariants` para todos los tipos de
+  compilación) copia el `NOTICE` de la raíz del repositorio a los assets como `NOTICE`, byte a byte. La CI lo
+  comprueba con `unzip -p … assets/NOTICE | cmp - NOTICE`: en el job `build` sobre la APK `release` y en el job `prueba
+  APK` sobre la APK de prueba (la APK de prueba solo se compila en ese job).
+- **Lectura:** `ui/settings/Notice` lee el asset una sola vez y como mucho 256 KiB (`readBounded`); falta o exceso es
+  `IOException`. `sections()` parte el texto por títulos subrayados (una línea seguida de una línea solo de `-`); el
+  texto anterior al primer título es la primera sección, sin título. `LicensesViewModel` lo lee fuera del hilo
+  principal y, si falla, registra y muestra `licenses_unreadable`: la app no se cierra.
+- **Pantalla:** Ajustes ⇒ «Licencias» (`Route.Licenses`, sin argumento) muestra `NOTICE` completo por secciones, con el
+  texto seleccionable y sin resumir ni reescribir. Los textos `licenses_*` pasan por la lectura de la tarea 12 y de la
+  tarea 29.
+- **Notas de la release de listas:** `scripts/publish_lists.py` pasa `manifest_licences(manifest)` a `release_body`; si
+  alguna fuente del manifiesto es `CC-BY-4.0` las notas añaden `CC_BY_SENTENCE` («Lists are modified versions of the
+  listed sources (normalised, deduplicated, filtered and merged); see NOTICE.»). Sin fuente CC-BY el cuerpo es byte a
+  byte el de siempre. Hoy ninguna fuente lo es; lo cubren los tests con un manifiesto de prueba.
+- **Pruebas:** `NoticeTest`, `LicensesViewModelTest` (JVM), `LicensesScreenTest`, `SettingsScreenTest` y
+  `NavigationTest` (Robolectric); `scripts/test_publish_lists.py`. `TestHooksTest` vive ahora en
+  `src/testDebug` (comprueba el comportamiento de depuración y fallaría en las ejecuciones de `release` y `prueba`).
+
 ## Publicar
 
 La firma y la publicación de la APK las hace [`.github/workflows/release.yml`](../.github/workflows/release.yml);

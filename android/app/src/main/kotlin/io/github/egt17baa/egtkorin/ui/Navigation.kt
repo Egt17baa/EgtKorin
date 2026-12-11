@@ -14,10 +14,11 @@ import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.log.LogViewModel
+import io.github.egt17baa.egtkorin.ui.settings.LicensesViewModel
 import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
 
 /** The app's screens. [Apps] is the app list (the Apps tab is a tab of [Home]); [AppDetail] needs a package. */
-enum class Route { Home, Log, AllowList, Settings, Apps, AppDetail, AppScanSettings }
+enum class Route { Home, Log, AllowList, Settings, Apps, AppDetail, AppScanSettings, Licenses }
 
 /** One screen on the stack: a [route] and, for [Route.AppDetail] only, the package it shows ([arg]). */
 data class Screen(
@@ -101,4 +102,5 @@ class ScreenModels(
     val appScanSettings: () -> AppScanSettingsViewModel,
     val appList: () -> AppListViewModel,
     val appDetail: () -> AppDetailViewModel,
+    val licenses: () -> LicensesViewModel,
 )
