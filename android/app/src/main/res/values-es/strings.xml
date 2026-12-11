@@ -287,7 +287,7 @@
     <string name="files_issue_ratio">Uno de los archivos de dentro se descomprimiría a un tamaño desproporcionado (más de 100 veces); no se ha revisado</string>
     <string name="files_issue_directory">El índice del archivo comprimido es demasiado grande o no se pudo leer; no se ha revisado todo</string>
     <string name="files_issue_zip64_locator">La estructura del archivo comprimido es de un tipo que EgtKorin no sabe leer con certeza; no se ha revisado todo</string>
-    <string name="files_issue_unicode_path">Uno de los nombres de dentro está escrito de dos formas distintas; esa entrada no se ha revisado</string>
+    <string name="files_issue_unicode_path">Uno de los nombres de dentro se lee de dos formas distintas; EgtKorin no puede saber cuál usaría Android</string>
     <string name="files_issue_duplicate_names">Tiene dos entradas con el mismo nombre; EgtKorin no puede saber cuál se usaría</string>
     <string name="files_issue_name_too_long">Un nombre de dentro es demasiado largo; esa entrada no se ha revisado</string>
     <string name="files_issue_dex_invalid">Un archivo de código (DEX) de dentro no se pudo leer</string>
@@ -326,7 +326,7 @@
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
     <string name="files_honest_limit">EgtKorin solo reconoce archivos que ya están en su lista de malware conocido y aplica unas reglas de riesgo. Un archivo nuevo puede ser peligroso aunque aquí no aparezca. No puede ver dentro de las carpetas privadas de otras apps, y algunos formatos (RAR, 7z, tar, gzip y documentos de Office antiguos) solo se comparan por su hash.</string>
     <string name="files_pdf_limit">En un PDF, EgtKorin solo busca JavaScript fuera de las partes comprimidas del archivo.</string>
-    <string name="files_access_explainer">Para vigilar tus descargas y revisar tus archivos, Android pide el permiso «Acceso a todos los archivos». EgtKorin lo usa solo para leer los archivos y, si uno coincide con la lista de malware conocido, moverlo a su cuarentena por su cuenta; puedes restaurarlo. Nunca borra un archivo tuyo sin que lo confirmes. Todo ocurre en tu móvil: ningún archivo, nombre ni resultado sale de él. Puedes retirar el permiso cuando quieras en los ajustes de Android. Sin él solo puedes usar «Analizar archivo» con los archivos que elijas.</string>
+    <string name="files_access_explainer">Para vigilar tus descargas y revisar tus archivos, Android pide el permiso «Acceso a todos los archivos». EgtKorin lo usa solo para leer los archivos; para mover a su cuarentena, por su cuenta, uno que coincida con la lista de malware conocido; para mover a ella un archivo con riesgo cuando tú se lo pides; y para devolver a su carpeta lo que restaures. Puedes restaurar lo que se mueva. Nunca borra un archivo tuyo sin que lo confirmes. Todo ocurre en tu móvil: ningún archivo, nombre ni resultado sale de él. Puedes retirar el permiso cuando quieras en los ajustes de Android. Sin él solo puedes usar «Analizar archivo» y «Compartir con EgtKorin» con los archivos que elijas.</string>
     <string name="files_tab">Archivos</string>
     <string name="files_module_title">Antimalware de archivos</string>
     <string name="files_action_analyze">Analizar archivo</string>
@@ -337,6 +337,7 @@
     <string name="quarantine_honest_limit">La cuarentena guarda los archivos solo en este móvil, en el almacenamiento privado de EgtKorin, apartados de tus carpetas. Si desinstalas EgtKorin o borras sus datos, Android los borra para siempre. Apartar un archivo no lo repara ni lo vuelve a analizar.</string>
     <string name="quarantine_confirm_restore_title">¿Restaurar este archivo?</string>
     <string name="quarantine_confirm_restore_match">Este archivo coincide con la lista de malware conocido. Si lo restauras, volverá a su carpeta y EgtKorin no lo moverá otra vez por su cuenta; seguirá apareciendo como coincidencia y el estado de la protección lo tendrá en cuenta mientras siga en tu móvil. Abrirlo o instalarlo puede perjudicar tu móvil o tus datos. Restáuralo solo si sabes lo que es. Un archivo que ya exista con ese nombre no se sobrescribe.</string>
+    <string name="quarantine_confirm_restore_match_picked">Este archivo coincide con la lista de malware conocido. Al restaurarlo eliges dónde guardarlo; EgtKorin no lo seguirá ni contará para el estado de la protección. Abrirlo o instalarlo puede perjudicar tu móvil o tus datos. Restáuralo solo si sabes lo que es.</string>
     <string name="quarantine_confirm_restore">Volverá a su carpeta. Un archivo que ya exista con ese nombre no se sobrescribe.</string>
     <string name="quarantine_confirm_delete_title">¿Borrar este archivo?</string>
     <string name="quarantine_confirm_delete">Se borrará de la cuarentena para siempre y no se podrá recuperar. EgtKorin solo borra archivos que ya están en su cuarentena y solo si lo confirmas.</string>
@@ -366,7 +367,7 @@
     <!-- «Analizar archivo» y «Compartir con EgtKorin»: resultados de una sola vez. -->
     <string name="files_picked_count">%1$d de %2$d archivos analizados</string>
     <string name="files_picked_delete_from_source">EgtKorin no puede borrar este archivo. Si quieres borrarlo, hazlo desde la app de la que lo has elegido o recibido.</string>
-    <string name="files_picked_restore_may_not_return">Sin el permiso «Acceso a todos los archivos», al restaurarlo quizá no pueda volver a su carpeta y tendrás que elegir dónde guardarlo.</string>
+    <string name="files_picked_restore_may_not_return">Al restaurarlo tendrás que elegir dónde guardarlo.</string>
     <string name="files_picked_not_stored">Este resultado es de una sola vez: EgtKorin no guarda la ruta del archivo, no lo sigue y no cuenta para el estado de la protección.</string>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">No se ha encontrado en este móvil la pantalla de ajustes que hace falta. No se ha abierto nada.</string>
