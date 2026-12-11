@@ -1,0 +1,917 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import android.os.ParcelFileDescriptor
+import io.github.egt17baa.egtkorin.apps.Published
+import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.data.RestoredFileEntity
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileNotFoundException
+import java.security.MessageDigest
+import java.util.Collections
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * The file scan queue (Plan 5b Task 16) over real files in a temporary folder, a double of the file scan engine (its
+ * hash is the real SHA-256 of what the descriptor reads; its analysis is scripted per file name), the real
+ * [Quarantine] over [FakeQuarantineFs], and in-memory tables.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@Suppress("LargeClass") // One test per rule of the queue (spec Plan 5b §5.1, §5.2, §5.5, §5.6), with their doubles.
+class FileScanQueueTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    /** No test of the queue may hang the suite. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
+    private lateinit var shared: File
+    private lateinit var privateDir: File
+    private lateinit var cutter: Cutter
+    private lateinit var fs: FakeQuarantineFs
+    private lateinit var qdao: FakeQuarantineDao
+    private lateinit var restored: FakeRestoredFileDao
+    private lateinit var results: FakeFileScanDao
+    private lateinit var engine: FakeEngine
+    private val settings = MutableStateFlow(Settings(filesEnabled = true))
+    private var granted = true
+    private var listAt: Long? = LIST_AT
+    private var version = 7
+    private val published =
+        Collections.synchronizedList(mutableListOf<Pair<FileScanResultEntity?, QuarantineEntity?>>())
+    private var publishAnswer = Published.POSTED
+    private var nextId = 0
+
+    @Before
+    fun setUp() {
+        shared = tmp.newFolder("storage")
+        privateDir = File(shared, "Android/media/io.github.egt17baa.egtkorin").apply { mkdirs() }
+        cutter = Cutter()
+        fs = FakeQuarantineFs(cutter)
+        qdao = FakeQuarantineDao(cutter)
+        restored = FakeRestoredFileDao(cutter)
+        results = FakeFileScanDao(cutter)
+        engine = FakeEngine()
+    }
+
+    @After
+    fun closeAll() = engine.closeAll()
+
+    // --- Doubles ---
+
+    private inner class FakeEngine : FileScanEngine {
+        val known = mutableSetOf<String>()
+        var hashesLoaded = true
+        var nameRuleRan = true
+        val nameFlags = mutableMapOf<String, Int>()
+        val opens = Collections.synchronizedList(mutableListOf<String>())
+        val hashes = Collections.synchronizedList(mutableListOf<String>())
+        val analyses = Collections.synchronizedList(mutableListOf<String>())
+        var releases = 0
+
+        /** Per file name, in order: what each analysis of it answers (the last one repeats). */
+        val script = mutableMapOf<String, MutableList<Answer>>()
+
+        /** Runs inside [analyze] before it answers, by file name (to change a file, or to wait). */
+        val during = mutableMapOf<String, suspend () -> Unit>()
+        private val pathOf = mutableMapOf<ParcelFileDescriptor, File>()
+        private val open = mutableListOf<OpenedFile>()
+
+        override suspend fun open(source: FileSource): OpenedFile {
+            val f = (source as FileSource.Path).file
+            opens += f.path
+            if (!f.isFile) throw FileNotFoundException(f.path)
+            val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+            pathOf[pfd] = f
+            return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
+        }
+
+        override suspend fun hash(file: OpenedFile): FileHash {
+            val f = pathOf.getValue(file.pfd)
+            hashes += f.path
+            val hex = sha(f.readBytes())
+            return FileHash(
+                hashesLoaded = hashesLoaded,
+                sha256 = hex,
+                size = f.length(),
+                hashIssue = null,
+                known = hashesLoaded && hex in known,
+                nameFlags = if (nameRuleRan) nameFlags[file.displayName] ?: 0 else 0,
+                nameRuleRan = nameRuleRan,
+            )
+        }
+
+        override suspend fun analyze(
+            file: OpenedFile,
+            hash: FileHash,
+        ): FileScanOutcome {
+            analyses += file.displayName
+            during[file.displayName]?.invoke()
+            val answers = script[file.displayName]
+            val answer =
+                when {
+                    answers == null -> Answer.Clean
+                    answers.size > 1 -> answers.removeAt(0)
+                    else -> answers[0]
+                }
+            return when (answer) {
+                Answer.Clean -> FileScanOutcome(hash, analysis(), null, emptyList(), null)
+                Answer.Risky -> FileScanOutcome(hash, analysis(listOf(MACRO)), null, emptyList(), null)
+                Answer.Container -> FileScanOutcome(hash, analysis(entries = 2), null, emptyList(), null)
+                is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null)
+            }
+        }
+
+        override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? {
+            if (!hashesLoaded) return null
+            return sha256s.map { it in known }
+        }
+
+        override fun releaseContext() {
+            releases++
+        }
+
+        fun closeAll() = open.forEach { it.close() }
+    }
+
+    private sealed interface Answer {
+        data object Clean : Answer
+
+        data object Risky : Answer
+
+        data object Container : Answer
+
+        data class Fails(
+            val issue: String,
+        ) : Answer
+    }
+
+    private fun analysis(
+        findings: List<FileFinding> = emptyList(),
+        entries: Int = 0,
+    ) = ParsedAnalysis(
+        format = if (entries > 0) "zip" else "other",
+        findings = findings,
+        entries = (1..entries).map { "e$it" to "%064x".format(it) },
+        apk = null,
+        issues = emptyList(),
+    )
+
+    private val settingsRepo =
+        object : SettingsRepository {
+            override val settings: Flow<Settings> = this@FileScanQueueTest.settings
+
+            override suspend fun update(transform: (Settings) -> Settings) {
+                this@FileScanQueueTest.settings.value = transform(this@FileScanQueueTest.settings.value)
+            }
+        }
+
+    private fun quarantine() =
+        Quarantine(
+            dir = File(tmp.root, "nobackup/quarantine"),
+            dao = qdao,
+            restored = restored,
+            fs = fs,
+            results = results,
+            analyzerVersion = { version },
+            hashesListAt = { listAt },
+            sharedRoots = { listOf(shared) },
+            clock = { NOW },
+            ids = { "id${++nextId}" },
+            restoredSuffix = { "restaurado" },
+        )
+
+    private fun queue(dispatcher: CoroutineDispatcher = Dispatchers.IO) =
+        FileScanQueue(
+            engine = engine,
+            results = results,
+            quarantine = quarantine(),
+            restored = restored,
+            alerts = { row, q ->
+                published += row to q
+                publishAnswer
+            },
+            settings = settingsRepo,
+            access = StorageAccess { granted },
+            hashesListAt = { listAt },
+            analyzerVersion = { version },
+            clock = { NOW },
+            dispatcher = dispatcher,
+            privateDirs = { listOf(privateDir) },
+        )
+
+    private fun file(
+        rel: String,
+        content: String = "content of $rel",
+    ): File = File(shared, rel).apply { parentFile!!.mkdirs() }.also { it.writeText(content) }
+
+    private fun sha(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha(f: File) = sha(f.readBytes())
+
+    private fun scan(
+        vararg files: File,
+        q: FileScanQueue = queue(),
+    ): PassResult = runBlocking { q.scanPaths(files.map { it.path }, ScanCause.WATCH) }
+
+    private fun row(f: File) = results.rows.value[f.path]
+
+    private fun quarantined(): Collection<QuarantineEntity> = qdao.rows.value.values
+
+    private fun knownMalware(rel: String): File = file(rel, "MALWARE $rel").also { engine.known += sha(it) }
+
+    // --- Step 1 is stored before step 2 [B3] ---
+
+    @Test
+    fun hash_row_stored_before_analysis() {
+        val f = file("Download/a.zip")
+        val inAnalysis = CompletableDeferred<FileScanResultEntity?>()
+        val go = CompletableDeferred<Unit>()
+        engine.during["a.zip"] = {
+            inAnalysis.complete(results.get(f.path))
+            go.await()
+        }
+        runBlocking {
+            val pass = async(Dispatchers.IO) { queue().scanPaths(listOf(f.path), ScanCause.WATCH) }
+            val stored = withTimeout(TIMEOUT_MS) { inAnalysis.await() }
+            assertNotNull("no row stored before the analysis", stored)
+            assertEquals(FileStatus.HASHED, stored!!.status)
+            assertEquals(FileVerdict.UNSCANNED, stored.verdict)
+            assertEquals(sha(f), stored.sha256)
+            go.complete(Unit)
+            assertEquals(1, pass.await().written)
+        }
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+    }
+
+    @Test
+    fun hashed_row_keeps_a_name_rule_that_did_not_run() {
+        // Review of Task 14, O-1: the HASHED row must say the name rule did not run, never «no name finding».
+        val f = file("Download/a.pdf")
+        engine.nameRuleRan = false
+        val inAnalysis = CompletableDeferred<FileScanResultEntity?>()
+        engine.during["a.pdf"] = { inAnalysis.complete(results.get(f.path)) }
+        scan(f)
+        val hashed = runBlocking { withTimeout(TIMEOUT_MS) { inAnalysis.await() } }!!
+        assertEquals(FileStatus.HASHED, hashed.status)
+        assertTrue(hashed.issues.toString(), "engine_unavailable" in hashed.issues)
+        // And the final row is never complete.
+        assertEquals(FileStatus.PARTIAL, row(f)?.status)
+        assertTrue("engine_unavailable" in row(f)!!.issues)
+    }
+
+    @Test
+    fun known_hash_row_is_stored_known_before_analysis() {
+        val f = knownMalware("Download/evil.apk")
+        val inAnalysis = CompletableDeferred<FileScanResultEntity?>()
+        engine.during["evil.apk"] = { inAnalysis.complete(results.get(f.path)) }
+        scan(f)
+        val hashed = runBlocking { withTimeout(TIMEOUT_MS) { inAnalysis.await() } }!!
+        assertEquals(FileStatus.HASHED, hashed.status)
+        assertEquals(FileVerdict.KNOWN_MALWARE, hashed.verdict)
+    }
+
+    // --- Known matches move on their own; risks never do ---
+
+    @Test
+    fun known_path_file_moved_automatically_and_alert_marked() {
+        val f = knownMalware("Download/evil.apk")
+        val result = scan(f)
+
+        assertFalse("the original is still there", f.exists())
+        assertNull("the path's row stays after the move", row(f))
+        val q = quarantined().single()
+        assertEquals(QuarantineState.HELD, q.state)
+        assertEquals(QuarantineReason.KNOWN_MALWARE, q.reason)
+        assertEquals(sha("MALWARE Download/evil.apk".toByteArray()), q.sha256)
+        assertEquals(f.parent, q.originalDir)
+        // The alert goes with the quarantine row, and its mark is written.
+        val (alertRow, alertQ) = published.single()
+        assertEquals(f.path, alertRow?.path)
+        assertEquals(q.id, alertQ?.id)
+        assertEquals("MOVED", q.alertedKind)
+        assertEquals(PassResult(1, 1, 1, false), result)
+    }
+
+    @Test
+    fun moved_alert_not_posted_leaves_no_mark() {
+        publishAnswer = Published.NOT_PERMITTED
+        scan(knownMalware("Download/evil.apk"))
+        assertNull(quarantined().single().alertedKind)
+    }
+
+    @Test
+    fun restored_path_and_hash_never_moved_again() {
+        val f = knownMalware("Download/evil.apk")
+        restored.rows[f.path] = RestoredFileEntity(f.path, sha(f), NOW)
+
+        scan(f)
+
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertNull(row(f)?.moveFailure)
+        assertTrue("a restored file was alerted again: $published", published.isEmpty())
+        assertNull(row(f)?.alertedKind)
+        // And it is not a pending move: the next pass skips it as unchanged.
+        engine.analyses.clear()
+        scan(f)
+        assertTrue(engine.analyses.isEmpty())
+    }
+
+    @Test
+    fun restored_path_with_another_hash_is_moved() {
+        val f = knownMalware("Download/evil.apk")
+        restored.rows[f.path] = RestoredFileEntity(f.path, "00".repeat(32), NOW)
+        scan(f)
+        assertFalse(f.exists())
+        assertEquals(1, quarantined().size)
+    }
+
+    @Test
+    fun same_hash_other_path_is_moved() {
+        val kept = knownMalware("Download/evil.apk")
+        restored.rows[kept.path] = RestoredFileEntity(kept.path, sha(kept), NOW)
+        val copy = file("Download/other/evil.apk", kept.readText())
+
+        scan(kept, copy)
+
+        assertTrue(kept.exists())
+        assertFalse(copy.exists())
+        assertEquals(copy.parent, quarantined().single().originalDir)
+    }
+
+    @Test
+    fun risk_alerts_and_is_never_moved() {
+        val f = file("Download/doc.docm")
+        engine.script["doc.docm"] = mutableListOf(Answer.Risky)
+
+        val result = scan(f)
+
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        assertEquals(listOf(MACRO), row(f)?.findings)
+        assertEquals(f.path, published.single().first?.path)
+        assertNull(published.single().second)
+        assertEquals("RISK", row(f)?.alertedKind)
+        assertEquals(PassResult(1, 1, 1, false), result)
+    }
+
+    @Test
+    fun not_moved_reason_stored_and_alerted() {
+        val f = knownMalware("Download/evil.apk")
+        fs.free = 0
+
+        scan(f)
+
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals(MoveFailure.NO_SPACE, row(f)?.moveFailure)
+        assertEquals(MoveFailure.NO_SPACE, published.single().first?.moveFailure)
+        assertEquals("NOT_MOVED", row(f)?.alertedKind)
+        // Not retried on its own while unchanged: the user was told why.
+        engine.analyses.clear()
+        scan(f)
+        assertTrue(engine.analyses.isEmpty())
+        assertEquals(1, published.size)
+    }
+
+    @Test
+    fun changed_before_move_is_rescanned_once() {
+        val f = knownMalware("Download/evil.apk")
+        // The file changes in place while it is analysed: the quarantine's copy no longer has the analysed hash.
+        engine.during["evil.apk"] = {
+            engine.during.remove("evil.apk")
+            f.writeText("harmless now")
+        }
+
+        scan(f)
+
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+        assertEquals(2, engine.hashes.count { it == f.path })
+        assertEquals(sha("harmless now".toByteArray()), row(f)?.sha256)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        assertTrue("a changed file was alerted: $published", published.isEmpty())
+    }
+
+    @Test
+    fun changed_twice_is_left_for_the_next_pass() {
+        val f = knownMalware("Download/evil.apk")
+        var n = 0
+        // Changes in place every time, to content that is known each time.
+        engine.during["evil.apk"] = {
+            n++
+            val next = "MALWARE v$n"
+            engine.known += sha(next.toByteArray())
+            f.writeText(next)
+        }
+        scan(f)
+        assertEquals(2, engine.analyses.size)
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+        // A pending move: known, no failure, never «unchanged».
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertNull(row(f)?.moveFailure)
+        engine.during.remove("evil.apk")
+        scan(f)
+        assertFalse(f.exists())
+        assertEquals(1, quarantined().size)
+    }
+
+    // --- The analyzer's deaths ---
+
+    @Test
+    fun analyzer_death_not_retried_until_changed() {
+        val f = file("Download/crash.zip")
+        engine.script["crash.zip"] = mutableListOf(Answer.Fails("analyzer_died"))
+
+        scan(f)
+        assertEquals(FileStatus.FAILED, row(f)?.status)
+        assertEquals(listOf("analyzer_died"), row(f)?.issues)
+        assertEquals(sha(f), row(f)?.sha256)
+
+        scan(f)
+        assertEquals("a file that killed the analyzer was analysed again", 1, engine.analyses.size)
+
+        f.writeText("another content")
+        scan(f)
+        assertEquals(2, engine.analyses.size)
+
+        // A new analyzer version retries it too.
+        version = 8
+        scan(f)
+        assertEquals(3, engine.analyses.size)
+    }
+
+    @Test
+    fun three_deaths_in_a_row_stop_the_pass() {
+        val files = (1..5).map { file("Download/c$it.zip") }
+        files.forEach { engine.script[it.name] = mutableListOf(Answer.Fails("analyzer_died")) }
+        val q = queue()
+
+        val result = runBlocking { q.scanPaths(files.map { it.path }, ScanCause.FULL) }
+
+        assertTrue(result.stoppedForCrashes)
+        assertEquals(3, engine.analyses.size)
+        assertEquals(3, result.written)
+        assertNull("the pass went on after the third death", row(files[3]))
+        assertTrue(q.analyzerUnstable.value)
+        // Until the next pass.
+        engine.script.clear()
+        runBlocking { q.scanPaths(listOf(files[3].path), ScanCause.FULL) }
+        assertFalse(q.analyzerUnstable.value)
+    }
+
+    @Test
+    fun death_then_success_resets_counter() {
+        val files = (1..5).map { file("Download/c$it.zip") }
+        listOf(0, 1, 3, 4).forEach { engine.script[files[it].name] = mutableListOf(Answer.Fails("analyzer_died")) }
+        val q = queue()
+
+        val result = runBlocking { q.scanPaths(files.map { it.path }, ScanCause.FULL) }
+
+        assertFalse(result.stoppedForCrashes)
+        assertEquals(5, engine.analyses.size)
+        assertFalse(q.analyzerUnstable.value)
+    }
+
+    // --- What is skipped ---
+
+    @Test
+    fun unchanged_file_skipped() {
+        val f = file("Download/a.pdf")
+        scan(f)
+        val result = scan(f)
+        assertEquals(1, engine.analyses.size)
+        assertEquals(1, engine.hashes.size)
+        assertEquals(PassResult(1, 0, 0, false), result)
+    }
+
+    @Test
+    fun container_rescanned_after_new_list() {
+        val zip = file("Download/a.zip")
+        val plain = file("Download/b.pdf")
+        engine.script["a.zip"] = mutableListOf(Answer.Container)
+        scan(zip, plain)
+        assertEquals(2, row(zip)?.entries)
+        assertEquals(LIST_AT, row(zip)?.hashesListAtUnix)
+
+        listAt = LIST_AT + 1
+        scan(zip, plain)
+
+        assertEquals(listOf("a.zip", "b.pdf", "a.zip"), engine.analyses)
+        assertEquals(LIST_AT + 1, row(zip)?.hashesListAtUnix)
+    }
+
+    @Test
+    fun failed_row_with_empty_issues_is_retried() {
+        val f = file("Download/a.pdf")
+        scan(f)
+        // A status this version does not know reads as FAILED, and a known one never has no issue [N19].
+        results.rows.value += f.path to row(f)!!.copy(status = FileStatus.FAILED, verdict = FileVerdict.UNSCANNED)
+        scan(f)
+        assertEquals(2, engine.analyses.size)
+    }
+
+    @Test
+    fun unknown_verdict_with_known_status_is_rescanned() {
+        // Task 4 review, M3: an unknown verdict reads as UNSCANNED; with a COMPLETE status the row must be redone.
+        val f = file("Download/a.pdf")
+        scan(f)
+        results.rows.value += f.path to row(f)!!.copy(verdict = FileVerdict.UNSCANNED)
+        scan(f)
+        assertEquals(2, engine.analyses.size)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+    }
+
+    @Test
+    fun retryable_failures_are_retried_without_changes() {
+        val f = file("Download/a.pdf")
+        engine.script["a.pdf"] = mutableListOf(Answer.Fails("engine_unavailable"))
+        scan(f)
+        engine.script.clear()
+        scan(f)
+        assertEquals(2, engine.analyses.size)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        // A row without a list is retried only once there is one.
+        engine.hashesLoaded = false
+        listAt = null
+        f.writeText("changed")
+        scan(f)
+        assertEquals(PARTIAL_NO_LIST, row(f)!!.status to row(f)!!.issues)
+        scan(f)
+        assertEquals("retried with no list to use", 3, engine.analyses.size)
+        engine.hashesLoaded = true
+        listAt = LIST_AT
+        scan(f)
+        assertEquals(4, engine.analyses.size)
+    }
+
+    @Test
+    fun analyzer_timeout_not_retried_until_changed() {
+        val f = file("Download/slow.zip")
+        engine.script["slow.zip"] = mutableListOf(Answer.Fails("analyzer_timeout"))
+        scan(f)
+        scan(f)
+        assertEquals(1, engine.analyses.size)
+    }
+
+    @Test
+    fun browser_temp_names_skipped() {
+        val temps =
+            listOf("a.crdownload", "b.part", "c.partial", "d.download", "e.tmp", ".pending-1-f.apk", ".trashed-1-g")
+                .map { file("Download/$it") } + file("Download/H.TMP")
+        val real = file("Download/real.apk")
+
+        val result = scan(*(temps + real).toTypedArray())
+
+        assertEquals(listOf(real.path), engine.opens)
+        assertEquals(1, result.examined)
+        assertEquals(setOf(real.path), results.rows.value.keys)
+    }
+
+    @Test
+    fun own_private_dir_never_scanned() {
+        val own = File(privateDir, "files/report.apk").apply { parentFile!!.mkdirs() }.also { it.writeText("x") }
+        engine.known += sha(own)
+        val sneaky = File(shared, "Download/../Android/media/io.github.egt17baa.egtkorin/files/report.apk")
+
+        val result = scan(own, sneaky)
+
+        assertTrue(engine.opens.isEmpty())
+        assertEquals(0, result.examined)
+        assertTrue(own.exists())
+        assertTrue(results.rows.value.isEmpty())
+    }
+
+    @Test
+    fun module_off_or_no_access_does_nothing() {
+        val f = knownMalware("Download/evil.apk")
+        results.rows.value += "/old" to row("/old", FileVerdict.RISK, sha256 = "11".repeat(32))
+        engine.known += "11".repeat(32)
+        for (setup in listOf({ settings.value = Settings(filesEnabled = false) }, { granted = false })) {
+            settings.value = Settings(filesEnabled = true)
+            granted = true
+            setup()
+            val q = queue()
+            assertEquals(PassResult(0, 0, 0, false), scan(f, q = q))
+            assertEquals(0, runBlocking { q.rematchStored() })
+            assertNull(runBlocking { q.moveByUser("/old", "11".repeat(32)) })
+        }
+        assertTrue(engine.opens.isEmpty())
+        assertTrue(f.exists())
+        assertEquals(setOf("/old"), results.rows.value.keys)
+        assertTrue(quarantined().isEmpty())
+        assertTrue(published.isEmpty())
+    }
+
+    @Test
+    fun cancel_between_files_keeps_written_rows() {
+        val a = file("Download/a.pdf")
+        val b = file("Download/b.pdf")
+        val c = file("Download/c.pdf")
+        val inB = CompletableDeferred<Unit>()
+        engine.during["b.pdf"] = {
+            inB.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }
+        runBlocking {
+            val pass = async(Dispatchers.IO) { queue().scanPaths(listOf(a, b, c).map { it.path }, ScanCause.FULL) }
+            withTimeout(TIMEOUT_MS) { inB.await() }
+            pass.cancel()
+            try {
+                pass.await()
+                fail("the pass was not cancelled")
+            } catch (_: CancellationException) {
+                // Expected.
+            }
+        }
+        assertEquals(FileStatus.COMPLETE, row(a)?.status)
+        // b keeps its hash row (step 1); c was never started.
+        assertEquals(FileStatus.HASHED, row(b)?.status)
+        assertNull(row(c))
+        assertFalse(c.path in engine.opens)
+    }
+
+    @Test
+    fun killed_before_move_is_moved_on_next_pass() {
+        val f = knownMalware("Download/evil.apk")
+        // The process dies as the move starts: the final row is stored, nothing is in the quarantine.
+        cutter.cutAt = "mkdirs"
+        try {
+            scan(f)
+            fail("the cut did not happen")
+        } catch (_: Cut) {
+            // The process "died".
+        }
+        cutter.disarm()
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertNull(row(f)?.moveFailure)
+        assertTrue(f.exists())
+
+        scan(f)
+
+        assertFalse(f.exists())
+        assertEquals(1, quarantined().size)
+        assertNull(row(f))
+    }
+
+    // --- The watchers' queue ---
+
+    @Test
+    fun burst_over_10000_falls_back_to_recovery() {
+        val scheduler = TestCoroutineScheduler()
+        val q = queue(StandardTestDispatcher(scheduler))
+        repeat(10_000) { assertTrue(q.offer("/storage/Download/f$it")) }
+        // Already pending: still accepted, nothing added.
+        assertTrue(q.offer("/storage/Download/f9999"))
+        assertFalse("a full queue said it took the path", q.offer("/storage/Download/one-more"))
+    }
+
+    @Test
+    fun offer_deduplicates_by_path_and_drains() {
+        val a = file("Download/a.pdf")
+        val b = file("Download/b.pdf")
+        val scheduler = TestCoroutineScheduler()
+        val q = queue(StandardTestDispatcher(scheduler))
+        assertTrue(q.offer(a.path))
+        assertTrue(q.offer(a.path))
+        assertTrue(q.offer(b.path))
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(a.path, b.path), engine.opens)
+        assertEquals(setOf(a.path, b.path), results.rows.value.keys)
+        assertTrue("the idle queue kept the engine's context", engine.releases > 0)
+    }
+
+    // --- «Pausar» of the app queue [D5-M6] ---
+
+    @Test
+    fun file_call_stopped_by_app_release_is_put_back() {
+        val f = file("Download/a.zip")
+        // The app queue's «Pausar» releases the shared analyzer: this file's call ends as analyzer_unavailable.
+        engine.script["a.zip"] = mutableListOf(Answer.Fails("analyzer_unavailable"), Answer.Clean)
+
+        val result = scan(f)
+
+        assertEquals(2, engine.analyses.size)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        assertEquals(1, result.written)
+    }
+
+    @Test
+    fun analyzer_still_unavailable_is_never_stored_as_failed() {
+        val f = file("Download/a.zip")
+        engine.script["a.zip"] = mutableListOf(Answer.Fails("analyzer_unavailable"))
+
+        val result = scan(f)
+
+        // Put back once, then left with its hash row for the next pass: never «No se pudo analizar».
+        assertEquals(2, engine.analyses.size)
+        assertEquals(FileStatus.HASHED, row(f)?.status)
+        assertEquals(0, result.written)
+        engine.script.clear()
+        scan(f)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+    }
+
+    @Test
+    fun known_match_moves_even_when_the_analyzer_is_unavailable() {
+        val f = knownMalware("Download/evil.apk")
+        engine.script["evil.apk"] = mutableListOf(Answer.Fails("analyzer_unavailable"))
+        scan(f)
+        assertFalse(f.exists())
+        assertEquals(1, quarantined().size)
+    }
+
+    // --- A new list ---
+
+    @Test
+    fun new_list_rematch_rehashes_before_moving() {
+        val f = file("Download/evil.apk", "MALWARE")
+        scan(f)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        engine.hashes.clear()
+        engine.known += sha(f)
+        listAt = LIST_AT + 1
+
+        val n = runBlocking { queue().rematchStored() }
+
+        assertEquals(1, n)
+        assertEquals("the file was moved without hashing it again", listOf(f.path), engine.hashes)
+        assertFalse(f.exists())
+        assertEquals(sha("MALWARE".toByteArray()), quarantined().single().sha256)
+        assertNull(row(f))
+    }
+
+    @Test
+    fun rematch_changed_file_is_rescanned_not_moved() {
+        val f = file("Download/evil.apk", "MALWARE")
+        scan(f)
+        engine.known += sha(f)
+        // Changed on disk since it was stored: the stored hash matches the new list, the file no longer does.
+        f.writeText("now harmless")
+
+        val n = runBlocking { queue().rematchStored() }
+
+        assertEquals(1, n)
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+        assertEquals(sha("now harmless".toByteArray()), row(f)?.sha256)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+    }
+
+    @Test
+    fun rematch_reads_no_file_without_a_new_match() {
+        val f = file("Download/a.pdf")
+        scan(f)
+        engine.opens.clear()
+        assertEquals(0, runBlocking { queue().rematchStored() })
+        assertTrue(engine.opens.isEmpty())
+    }
+
+    // --- «Mover a cuarentena» of a risk [S21] ---
+
+    @Test
+    fun move_by_user_rechecks_risk_and_hash() {
+        val f = file("Download/doc.docm")
+        engine.script["doc.docm"] = mutableListOf(Answer.Risky)
+        scan(f)
+        val stored = row(f)!!
+        val q = queue()
+        published.clear()
+
+        // Another hash than the stored one: nothing moves.
+        assertNull(runBlocking { q.moveByUser(f.path, "00".repeat(32)) })
+        // The file changed since: its hash is not the stored one any more.
+        f.writeText("edited")
+        assertNull(runBlocking { q.moveByUser(f.path, stored.sha256!!) })
+        assertTrue(f.exists())
+        f.writeText("content of Download/doc.docm")
+        // The row is no longer a risk.
+        results.rows.value += f.path to stored.copy(verdict = FileVerdict.NO_MATCH)
+        assertNull(runBlocking { q.moveByUser(f.path, stored.sha256!!) })
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+        assertTrue(published.isEmpty())
+
+        // The same risk with the same hash: moved, its alert retired, no new one.
+        results.rows.value += f.path to stored
+        publishAnswer = Published.RETIRED
+        val moved = runBlocking { q.moveByUser(f.path, stored.sha256!!) }
+        assertTrue(moved.toString(), moved is MoveResult.Moved)
+        assertFalse(f.exists())
+        val held = quarantined().single()
+        assertEquals(QuarantineReason.RISK_BY_USER, held.reason)
+        assertEquals(listOf(MACRO), held.findings)
+        assertNull(held.alertedKind)
+        assertNull(row(f))
+        assertEquals(f.path, published.single().first?.path)
+        assertEquals(held.id, published.single().second?.id)
+    }
+
+    // --- The analyzer's version [N8] ---
+
+    @Test
+    fun queue_uses_native_analyzer_version() {
+        version = 7
+        val f = file("Download/a.pdf")
+        scan(f)
+        assertEquals(7, row(f)?.analyzerVersion)
+    }
+
+    @Test
+    fun analyzer_version_unreadable_is_never_unchanged() {
+        val f = file("Download/a.pdf")
+        val q =
+            FileScanQueue(
+                engine = engine,
+                results = results,
+                quarantine = quarantine(),
+                restored = restored,
+                alerts = { _, _ -> Published.NOTHING },
+                settings = settingsRepo,
+                access = StorageAccess { true },
+                hashesListAt = { listAt },
+                analyzerVersion = { error("engine not loaded") },
+                clock = { NOW },
+            )
+        runBlocking {
+            q.scanPaths(listOf(f.path), ScanCause.WATCH)
+            q.scanPaths(listOf(f.path), ScanCause.WATCH)
+        }
+        assertEquals(2, engine.analyses.size)
+    }
+
+    private fun row(
+        path: String,
+        verdict: FileVerdict,
+        sha256: String?,
+    ) = FileScanResultEntity(
+        path = path,
+        size = 1,
+        mtimeMs = 1,
+        sha256 = sha256,
+        verdict = verdict,
+        status = FileStatus.COMPLETE,
+        findings = emptyList(),
+        issues = emptyList(),
+        entries = 0,
+        analyzerVersion = 7,
+        hashesListAtUnix = LIST_AT,
+        scannedAtMs = NOW,
+        moveFailure = null,
+        alertedKind = null,
+    )
+
+    private companion object {
+        const val NOW = 1_700_000_000_000L
+        const val LIST_AT = 1_700_000_000L
+        const val TIMEOUT_MS = 10_000L
+        val MACRO = FileFinding("office_macro", "word/vbaProject.bin")
+        val PARTIAL_NO_LIST = FileStatus.PARTIAL to listOf("no_hash_list")
+    }
+}

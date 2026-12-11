@@ -42,7 +42,9 @@ import java.util.UUID
  * hashed (0 without a hash). [hashIssue]: why there is no hash (`unreadable`, `too_large`, `time_limit`, or
  * `engine_unavailable` when the engine could not run). [nameFlags]: `nativeNameFindings` of the display name (bit 0
  * double extension, bit 1 direction characters); [nameRuleRan] false when the rule could not run (then [nameFlags] is
- * 0 and means nothing: the result is never complete, `engine_unavailable`).
+ * 0 and means nothing: the result is never complete, `engine_unavailable`). [nameRuleRan] has no default: whoever
+ * builds a [FileHash] says whether the rule ran (review of Task 14, O-1). The queue's HASHED row keeps it as
+ * `engine_unavailable` in its issues.
  */
 data class FileHash(
     val hashesLoaded: Boolean,
@@ -51,7 +53,7 @@ data class FileHash(
     val hashIssue: String?,
     val known: Boolean,
     val nameFlags: Int,
-    val nameRuleRan: Boolean = true,
+    val nameRuleRan: Boolean,
 )
 
 /**
@@ -93,6 +95,16 @@ interface FileScanEngine {
 
     /** Both steps, for a scan that stores nothing in between (`PickedScans`). */
     suspend fun scan(file: OpenedFile): FileScanOutcome = analyze(file, hash(file))
+
+    /**
+     * The stored SHA-256s [sha256s] (lowercase hex) matched with the current `hashes` list, in order, without reading
+     * any file (a new list, spec §5.5). Null when nothing can be said: no list, the engine cannot match, or a value is
+     * not a SHA-256; never «not known» for a hash that was not compared.
+     */
+    suspend fun knownHashes(sha256s: List<String>): List<Boolean>?
+
+    /** Lets the engine's scan context (and its hash list) go: the queue calls it when it goes idle. */
+    fun releaseContext() = Unit
 }
 
 /** How files are opened and read: a seam, so that the engine is tested on the JVM, where `Os` has no `fstat`. */
@@ -115,7 +127,8 @@ internal interface FileOpening {
 
     /**
      * Waits at most [timeoutMs] for [pfd] to have data or reach its end (`poll`, `POLLIN`): true then, false if the
-     * time ran out (or the wait was interrupted). A read after true does not block.
+     * time ran out (or the wait was interrupted, `EINTR`). A read after true does not block. Any other failure of the
+     * wait is an [IOException]: the caller never spins on an error that does not go away.
      */
     fun awaitReadable(
         pfd: ParcelFileDescriptor,
@@ -172,8 +185,10 @@ internal class AndroidFileOpening(
                     events = OsConstants.POLLIN.toShort()
                 }
             Os.poll(arrayOf(poll), timeoutMs) > 0
-        } catch (_: ErrnoException) {
-            false // EINTR: the caller waits again, within its deadline.
+        } catch (e: ErrnoException) {
+            // EINTR: the caller waits again, within its deadline. Anything else would fail again at once.
+            if (e.errno != OsConstants.EINTR) throw IOException("waiting for the provider failed", e)
+            false
         }
 
     override fun checkError(pfd: ParcelFileDescriptor) = pfd.checkError()
@@ -333,20 +348,20 @@ class NativeFileScanEngine internal constructor(
 
     /**
      * Copies up to [structureCap] + 1 bytes of [pipe]: one more than the cap says the source goes on. Every read waits
-     * first for data in short slices, so a cancellation stops the copy and a provider that stops sending ends it at
-     * [copyBudgetMs] ([IOException]), never a hang. At the end, a provider that died or closed with an error
-     * (`checkError`) is an [IOException]: a cut copy is never taken for the file.
+     * first for data in short slices, so a cancellation stops the copy; a provider that sends nothing for
+     * [copyBudgetMs] (an inactivity deadline, restarted by every read that brings data) ends it with an [IOException],
+     * never a hang, while a slow provider that keeps sending is copied whole. At the end, a provider that died or
+     * closed with an error (`checkError`) is an [IOException]: a cut copy is never taken for the file.
      */
     private suspend fun copyBounded(
         pipe: ParcelFileDescriptor,
         input: InputStream,
         output: OutputStream,
     ): Long {
-        val deadline = System.nanoTime() + copyBudgetMs * NS_PER_MS
         val buffer = ByteArray(COPY_BUFFER)
         var total = 0L
         while (total <= structureCap) {
-            awaitData(pipe, deadline)
+            awaitData(pipe, System.nanoTime() + copyBudgetMs * NS_PER_MS)
             val want = minOf(buffer.size.toLong(), structureCap + 1 - total).toInt()
             val n = input.read(buffer, 0, want)
             if (n < 0) {
@@ -367,7 +382,7 @@ class NativeFileScanEngine internal constructor(
         while (true) {
             currentCoroutineContext().ensureActive()
             val left = (deadline - System.nanoTime()) / NS_PER_MS
-            if (left <= 0) throw IOException("the provider stopped sending within ${copyBudgetMs / MS_PER_S} s")
+            if (left <= 0) throw IOException("the provider sent nothing for ${copyBudgetMs / MS_PER_S} s")
             if (opening.awaitReadable(pipe, minOf(left, WAIT_SLICE_MS).toInt())) return
         }
     }
@@ -420,7 +435,11 @@ class NativeFileScanEngine internal constructor(
                 }
             val flags = nameFlags(file.displayName)
             // The name rule could not run: kept apart from the hash's own reason, and never «no name finding».
-            if (flags != null) hashed.copy(nameFlags = flags) else hashed.copy(nameFlags = 0, nameRuleRan = false)
+            if (flags != null) {
+                hashed.copy(nameFlags = flags, nameRuleRan = true)
+            } else {
+                hashed.copy(nameFlags = 0, nameRuleRan = false)
+            }
         }
 
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Any failure: no hash, with its reason.
@@ -449,14 +468,37 @@ class NativeFileScanEngine internal constructor(
                 safeLog("file scan: engine not linked", e)
                 return noHash(ENGINE_UNAVAILABLE, context.hashes)
             }
-        // A pipe read in order may end early: what it declared must be what was hashed (review of Task 11, m2).
-        val shortOfDeclared = file.declaredSize?.let { hash.size != it } ?: false
-        if (file.streamOnly && hash.sha256 != null && shortOfDeclared) {
-            safeLog("file scan: the pipe ended before its declared size")
-            return hash.copy(sha256 = null, size = 0, hashIssue = UNREADABLE, known = false)
-        }
-        return hash
+        return if (file.streamOnly && hash.sha256 != null) streamChecked(file, hash) else hash
     }
+
+    /**
+     * The hash of a pipe read in order, kept only if it is the whole file: its provider did not die or close with an
+     * error (`checkError`, review of Task 14, O-2) and it gave the size it declared (review of Task 11, m2). Else no
+     * hash (`unreadable`): what was read is never stored as the file's hash.
+     */
+    private fun streamChecked(
+        file: OpenedFile,
+        hash: FileHash,
+    ): FileHash {
+        val shortOfDeclared = file.declaredSize?.let { hash.size != it } ?: false
+        if (shortOfDeclared) safeLog("file scan: the pipe ended before its declared size")
+        return if (shortOfDeclared || !providerSound(file)) {
+            hash.copy(sha256 = null, size = 0, hashIssue = UNREADABLE, known = false)
+        } else {
+            hash
+        }
+    }
+
+    /** `checkError` of a pipe the hash read to its end: false if its provider died or closed with an error. */
+    @Suppress("TooGenericExceptionCaught") // Any failure of the check: the provider is not known to be sound.
+    private fun providerSound(file: OpenedFile): Boolean =
+        try {
+            opening.checkError(file.pfd)
+            true
+        } catch (e: Exception) {
+            safeLog("file scan: the pipe's provider failed while it was hashed", e)
+            false
+        }
 
     /** The name rule; null if the engine could not run it. The rule reads only the first 255 bytes of the name. */
     @Suppress("TooGenericExceptionCaught") // Any failure leaves the rule unknown, never «no finding».
@@ -592,6 +634,27 @@ class NativeFileScanEngine internal constructor(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught", "ReturnCount") // Any failure: nothing is claimed.
+    override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? =
+        withContext(Dispatchers.IO) {
+            if (sha256s.any { !SHA256_HEX.matches(it) }) return@withContext null
+            if (sha256s.isEmpty()) return@withContext emptyList()
+            val context = acquire() ?: return@withContext null
+            try {
+                if (!context.hashes) return@withContext null
+                val found = native.nativeMatchHashes(context.handle, sha256s.map(::hexBytes).toTypedArray())
+                if (found.size == sha256s.size) found.toList() else null
+            } catch (e: Exception) {
+                safeLog("file scan: stored hashes not matched", e)
+                null
+            } catch (e: LinkageError) {
+                safeLog("file scan: stored hashes not matched", e)
+                null
+            } finally {
+                release(context)
+            }
+        }
+
     private fun ParsedAnalysis.withIssue(issue: String): ParsedAnalysis =
         if (issue in issues) {
             this
@@ -682,7 +745,7 @@ class NativeFileScanEngine internal constructor(
      * Closes the scan context (and frees its hash list) once no call uses it; the next call opens a new one. For the
      * queue when it goes idle.
      */
-    fun releaseContext() {
+    override fun releaseContext() {
         synchronized(contextLock) { current?.let(::retireLocked) }
     }
 
@@ -730,7 +793,10 @@ class NativeFileScanEngine internal constructor(
         /** Failures of the engine itself, not of the reply it was checking. */
         private val ENGINE_KINDS = setOf(KorinErrorKind.IO, KorinErrorKind.MEMORY, KorinErrorKind.INTERNAL)
 
-        private val ENGINE_FAILED = FileHash(false, null, 0, ENGINE_UNAVAILABLE, false, 0)
+        // The name rule is run (or not) by [hash], which sets [FileHash.nameRuleRan] last.
+        private val ENGINE_FAILED = FileHash(false, null, 0, ENGINE_UNAVAILABLE, false, 0, nameRuleRan = false)
+
+        private val SHA256_HEX = Regex("[0-9a-f]{64}")
 
         /** What the analyzer itself answers for a file over 256 MiB, without reading it. */
         private val TOO_LARGE =
@@ -742,7 +808,7 @@ class NativeFileScanEngine internal constructor(
         private fun noHash(
             issue: String,
             hashesLoaded: Boolean,
-        ) = FileHash(hashesLoaded, null, 0, issue, false, 0)
+        ) = FileHash(hashesLoaded, null, 0, issue, false, 0, nameRuleRan = false)
 
         private const val HEX_RADIX = 16
 
@@ -782,7 +848,8 @@ private object HashJson {
         ensure(issue == null || (issue is String && issue in AnalyzerCodes.ISSUES), "issue")
         ensure((sha == null) == (issue != null), "sha256 and issue disagree")
         ensure(!known || (sha != null && hashes), "known without a hash")
-        return FileHash(hashes, sha as String?, if (sha == null) 0 else size, issue as String?, known, 0)
+        // The name rule is not part of this reply: [NativeFileScanEngine.hash] sets it.
+        return FileHash(hashes, sha as String?, if (sha == null) 0 else size, issue as String?, known, 0, false)
     }
 
     private fun ensure(

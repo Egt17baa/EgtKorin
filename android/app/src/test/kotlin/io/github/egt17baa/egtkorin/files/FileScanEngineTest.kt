@@ -229,6 +229,7 @@ class FileScanEngineTest {
             ): Boolean {
                 waits.incrementAndGet()
                 waited.countDown()
+                if (slowMs > 0) Thread.sleep(slowMs)
                 if (!stalled) return true
                 Thread.sleep(minOf(timeoutMs, 5).toLong())
                 return false
@@ -238,6 +239,10 @@ class FileScanEngineTest {
                 pipeError?.let { throw it }
             }
         }
+
+    /** A provider that sends, but slowly: every wait for data takes this long before the data comes. */
+    @Volatile
+    private var slowMs = 0L
 
     /** A provider that never writes: every wait times out. */
     @Volatile
@@ -755,5 +760,54 @@ class FileScanEngineTest {
             // Expected.
         }
         assertTrue(cache.listFiles().orEmpty().isEmpty())
+    }
+
+    // --- Task 16 (carries of the Task 14 review: O-2, inactivity deadline) ---
+
+    @Test
+    fun truncated_stream_only_pipe_stores_no_hash() {
+        // No declared size, past the cap: copied, dropped, opened again and hashed in order (stream only).
+        val uri = picked(ByteArray(2048) { 7 }, pipe = true)
+        val engine = engine(cap = 1024)
+        runBlocking {
+            engine.open(FileSource.Picked(uri)).use { file ->
+                assertTrue(file.streamOnly)
+                // The provider died while the hash read it: what was read is not the file.
+                pipeError = IOException("provider died")
+                val hash = engine.hash(file)
+                assertNull("a truncated pipe's hash was stored as the file's", hash.sha256)
+                assertEquals("unreadable", hash.hashIssue)
+                assertFalse(hash.known)
+            }
+        }
+    }
+
+    @Test
+    fun slow_pipe_that_keeps_sending_is_copied() {
+        // Each wait takes 40 ms and the deadline is 100 ms of silence: the whole copy takes longer than 100 ms.
+        slowMs = 40
+        val bytes = ByteArray(5 * 64 * 1024) { (it % 251).toByte() }
+        val uri = picked(bytes, pipe = true)
+        val engine = engine(cap = 1024L * 1024, copyBudgetMs = 100)
+        runBlocking {
+            engine.open(FileSource.Picked(uri)).use { file ->
+                assertFalse(file.streamOnly)
+                assertEquals(bytes.size.toLong(), file.temp?.length())
+            }
+        }
+    }
+
+    @Test
+    fun stored_hashes_matched_on_the_engine_context() {
+        val a = "aa".repeat(32)
+        val b = "bb".repeat(32)
+        knownHashes += b
+        val engine = engine()
+        assertEquals(listOf(false, true), runBlocking { engine.knownHashes(listOf(a, b)) })
+        assertEquals(listOf(listOf(a, b)), matched)
+        // Without a list nothing is claimed either way.
+        assertNull(runBlocking { engine(hashes = null).knownHashes(listOf(a)) })
+        // A value that is not a SHA-256 is never matched and never «not known».
+        assertNull(runBlocking { engine.knownHashes(listOf("zz")) })
     }
 }

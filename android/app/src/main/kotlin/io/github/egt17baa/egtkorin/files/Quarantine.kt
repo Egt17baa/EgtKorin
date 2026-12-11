@@ -209,6 +209,15 @@ class Quarantine(
             }
         }
 
+    /** The row of [id], or null: for the alert of a file the queue just moved (Task 16). */
+    suspend fun row(id: String): QuarantineEntity? = withContext(dispatcher) { dao.get(id) }
+
+    /** Records [kind] (null: nothing) as posted for [id]'s row; no other column changes (spec §5.2 point 3). */
+    suspend fun markAlerted(
+        id: String,
+        kind: String?,
+    ) = withContext(dispatcher) { dao.setAlerted(id, kind) }
+
     /**
      * At start-up, in the app's process: finishes or undoes every `MOVING`, `RESTORING` and `DELETING` row (spec §5.6)
      * and deletes every `.part` without a `MOVING` row. Returns how many rows and files it settled. A row whose files

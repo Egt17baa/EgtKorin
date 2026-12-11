@@ -73,6 +73,26 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `settings_defaults_files_off_realtime_on - the file module comes off, its watch on for when it is turned on`() {
+        val settings = withRepository { it.settings.first() }
+
+        assertEquals(false, settings.filesEnabled)
+        assertEquals(true, settings.realtimeWatch)
+        assertEquals(false, Settings().filesEnabled)
+        assertEquals(true, Settings().realtimeWatch)
+    }
+
+    @Test
+    fun `settings_file_flags_persist - both file flags survive reopening the store`() {
+        withRepository { repo -> repo.update { it.copy(filesEnabled = true, realtimeWatch = false) } }
+
+        val settings = withRepository { it.settings.first() }
+
+        assertEquals(true, settings.filesEnabled)
+        assertEquals(false, settings.realtimeWatch)
+    }
+
+    @Test
     fun `settings_scan_flags_persist - both flags survive reopening the store`() {
         withRepository { repo -> repo.update { it.copy(appScanEnabled = true, scanSystemApps = true) } }
 

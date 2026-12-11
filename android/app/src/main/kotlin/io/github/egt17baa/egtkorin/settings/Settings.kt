@@ -23,6 +23,13 @@ data class Settings(
      * only compared with the known-malware hash list (`NOT_RATED`), unless the batch suspects root.
      */
     val scanSystemApps: Boolean = false,
+    /**
+     * The file antimalware (Plan 5b): off until the user turns it on (spec §5.9, §5.10): updating EgtKorin never asks
+     * for a permission, never moves a file and never lowers the shield.
+     */
+    val filesEnabled: Boolean = false,
+    /** «Vigilancia en tiempo real» (spec §5.4): on; off, new files are checked every 15 minutes instead. */
+    val realtimeWatch: Boolean = true,
 ) {
     companion object {
         const val PAUSED_UNTIL_REENABLED = Long.MAX_VALUE

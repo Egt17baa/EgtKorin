@@ -1712,12 +1712,29 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     borra; una `.q` sin fila no se borra nunca. Lo que no se puede leer ahora espera al arranque siguiente. Un corte
     entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie borra (aceptado, [S8]).
 - **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
-  documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y como
-  mucho a los 120 s (un proveedor colgado da `IOException`, «No se pudo analizar»), y al final pide
-  `checkError()`: un proveedor que murió o cerró con error tampoco deja una copia cortada. **Riesgo residual:** un
+  documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y cuando
+  el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un
+  proveedor colgado da `IOException`, «No se pudo analizar»; uno lento que sigue mandando se copia entero; Tarea 16),
+  y al final pide `checkError()`: un proveedor que murió o cerró con error tampoco deja una copia cortada. Un error de
+  `poll` que no es `EINTR` es una `IOException`, nunca una espera en bucle. La tubería de más de 256 MiB que solo se
+  hashea pide también `checkError()` después del hash: si su proveedor falló, no hay hash (`unreadable`), nunca el
+  de lo leído (revisión de la Tarea 14, O-2). **Riesgo residual:** un
   proveedor que entrega una tubería no fiable (sin `createReliablePipe`), no declara su tamaño
   (`OpenableColumns.SIZE`) y se corta antes de tiempo no se puede distinguir de un archivo completo; esa copia se
   analiza como el archivo entero. Con un tamaño declarado, el corte sí se detecta y se rechaza.
+- **Cola de archivos** (tarea 16; `files/FileScanQueue`, `AppGraph.fileQueue`): un archivo a la vez, con un
+  `Mutex`; con el módulo apagado (`Settings.filesEnabled`, que llega a `false`) o sin «Acceso a todos los archivos»
+  (`StorageAccessMonitor.check()` al empezar cada llamada; un estado desconocido nunca cuenta como concedido) no
+  toca nada. Por archivo: abrir ⇒ hash ⇒ fila `HASHED` **guardada** (con los motivos del paso 1: si la regla del
+  nombre no corrió, `engine_unavailable`) ⇒ análisis ⇒ `FileVerdicts.decide` ⇒ fila final ⇒ una coincidencia cuya
+  ruta y hash no restauró el usuario va a `Quarantine.move`. Una llamada parada porque se liberó el analizador
+  (`analyzer_unavailable`, el «Pausar» de la cola de apps) se **devuelve a la cola** una vez al final de la pasada y,
+  si sigue sin analizador, queda `HASHED` para la siguiente pasada; nunca se guarda como «No se pudo analizar» (una
+  coincidencia no espera: su hash es el veredicto y se mueve). La cola no libera el analizador al quedarse
+  inactiva (pararía una llamada de la cola de apps); sí suelta el contexto del motor (`releaseContext`). `offer`
+  acepta hasta 10 000 rutas pendientes y las analiza en pasadas en segundo plano. Al llegar una lista nueva,
+  `rematchStored()` compara los hashes guardados sin leer los archivos y vuelve a hashear cada coincidencia nueva
+  antes de moverla. Hasta la Tarea 17 los avisos no van a ninguna parte (sin marca: el barrido los publicará).
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las

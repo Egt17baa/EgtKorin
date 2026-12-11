@@ -16,13 +16,15 @@ import org.junit.Test
 class FileVerdictsTest {
     private val sha = "ab".repeat(32)
 
+    @Suppress("LongParameterList") // Every field of the hash step, each with its default.
     private fun hash(
         sha256: String? = sha,
         issue: String? = null,
         known: Boolean = false,
         hashesLoaded: Boolean = true,
         nameFlags: Int = 0,
-    ) = FileHash(hashesLoaded, sha256, if (sha256 == null) 0 else 10, issue, known, nameFlags)
+        nameRuleRan: Boolean = true,
+    ) = FileHash(hashesLoaded, sha256, if (sha256 == null) 0 else 10, issue, known, nameFlags, nameRuleRan)
 
     private fun analysis(
         format: String = "zip",

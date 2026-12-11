@@ -42,6 +42,8 @@ internal object SettingsKeys {
     val UPDATE_ONLY_UNMETERED = booleanPreferencesKey("update_only_unmetered")
     val APP_SCAN_ENABLED = booleanPreferencesKey("app_scan_enabled")
     val SCAN_SYSTEM_APPS = booleanPreferencesKey("scan_system_apps")
+    val FILES_ENABLED = booleanPreferencesKey("files_enabled")
+    val REALTIME_WATCH = booleanPreferencesKey("realtime_watch")
 }
 
 /** [SettingsRepository] over a Preferences DataStore. DataStore allows one active store per file and process. */
@@ -95,6 +97,8 @@ class DataStoreSettingsRepository(
                 updateOnlyUnmetered = prefs[SettingsKeys.UPDATE_ONLY_UNMETERED] ?: defaults.updateOnlyUnmetered,
                 appScanEnabled = prefs[SettingsKeys.APP_SCAN_ENABLED] ?: defaults.appScanEnabled,
                 scanSystemApps = prefs[SettingsKeys.SCAN_SYSTEM_APPS] ?: defaults.scanSystemApps,
+                filesEnabled = prefs[SettingsKeys.FILES_ENABLED] ?: defaults.filesEnabled,
+                realtimeWatch = prefs[SettingsKeys.REALTIME_WATCH] ?: defaults.realtimeWatch,
             )
 
         private fun upstreamNamed(name: String): Upstream? = Upstream.entries.firstOrNull { it.name == name }
@@ -113,6 +117,8 @@ class DataStoreSettingsRepository(
             prefs[SettingsKeys.UPDATE_ONLY_UNMETERED] = settings.updateOnlyUnmetered
             prefs[SettingsKeys.APP_SCAN_ENABLED] = settings.appScanEnabled
             prefs[SettingsKeys.SCAN_SYSTEM_APPS] = settings.scanSystemApps
+            prefs[SettingsKeys.FILES_ENABLED] = settings.filesEnabled
+            prefs[SettingsKeys.REALTIME_WATCH] = settings.realtimeWatch
         }
     }
 }

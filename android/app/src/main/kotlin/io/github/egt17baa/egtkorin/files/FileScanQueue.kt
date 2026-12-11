@@ -1,0 +1,696 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import io.github.egt17baa.egtkorin.apps.AlertSweeper
+import io.github.egt17baa.egtkorin.apps.Published
+import io.github.egt17baa.egtkorin.apps.SweepReason
+import io.github.egt17baa.egtkorin.data.FileScanDao
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.data.RestoredFileDao
+import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
+import java.nio.file.Paths
+
+/**
+ * The file scan queue (spec Plan 5b §5.1, §5.2, §5.5, §5.6): the one place where files EgtKorin found by itself (the
+ * watchers, the recovery and periodic checks, the full scan) are scanned, stored, moved and alerted.
+ *
+ * - **One file at a time**, under one [Mutex], on [dispatcher]; cancellation is checked between files. With the module
+ *   off (`Settings.filesEnabled`, read fail-safe), without «Acceso a todos los archivos» ([access], read at the start
+ *   of every call, never «granted» when unknown) every call returns 0 / null and touches nothing.
+ * - **Skipped**, never opened: a temporary name (`.crdownload`, `.part`, `.partial`, `.download`, `.tmp`, and the
+ *   `.pending-` / `.trashed-` prefixes) and anything under EgtKorin's own folders ([privateDirs]).
+ * - **Unchanged** files are not read again: same path, size and date, the same [analyzerVersion], and no inner hash
+ *   or the same `hashes` list ([hashesListAt]). Never unchanged: a HASHED row (its scan was cut), a row the reader
+ *   could not make sense of (an unknown verdict or status, Task 4 M3, [N19]), one whose failure may pass
+ *   (`engine_unavailable`, `analyzer_unavailable`, and `no_hash_list` once there is a list) and a pending move [S9]
+ *   (a known match with no `moveFailure` that the user did not restore). A FAILED row by `analyzer_died` (or
+ *   `analyzer_timeout`) is retried only once the file or the analyzer changes: it would kill the analyzer again.
+ * - **Per file** [B3]: open ⇒ [FileScanEngine.hash] ⇒ its HASHED row **stored** (known match or unscanned, the name
+ *   rule's findings and the hash step's issues, so a name rule that did not run is kept as `engine_unavailable`) ⇒
+ *   [FileScanEngine.analyze] ⇒ [FileVerdicts.decide] ⇒ the final row ⇒ for a known match whose path and hash were not
+ *   restored by the user, [Quarantine.move]: moved, the path's row goes and the alert goes with the quarantine row;
+ *   not moved, `moveFailure` and an alert; changed, the file is scanned once more (once). A risk is alerted and never
+ *   moved.
+ * - **[D5-M6]** a call stopped because the analyzer was released (the app queue's «Pausar») ends as
+ *   `analyzer_unavailable`: such a file is put back, once, at the end of the pass, and if the analyzer is still not
+ *   there it keeps its HASHED row (the next pass takes it again); it is never stored as «No se pudo analizar». A
+ *   known match does not wait for the analyzer: its hash is the verdict, and it is moved.
+ * - **Three analyzer deaths in a row**, on different files, stop the pass ([PassResult.stoppedForCrashes]) and set
+ *   [analyzerUnstable] until the next pass; an answer of the analyzer sets the count back to 0.
+ * - Alerts (spec §5.2 point 3): the row is stored, then [alerts] is told, then the mark is written; each of those runs
+ *   to its end once started, alone with [sweeper]'s sweeps. [sweeper] sweeps at the start of every pass.
+ * - When it goes idle (nothing offered is waiting), the engine's scan context is let go
+ *   ([FileScanEngine.releaseContext]). The analyzer is not released here: releasing it would stop a call of the app
+ *   queue that shares it.
+ *
+ * A Room write that fails ends the call with its exception; what was stored stays.
+ */
+@Suppress("LongParameterList", "TooManyFunctions") // The plan's collaborators; one function per step of the scan.
+class FileScanQueue(
+    private val engine: FileScanEngine,
+    private val results: FileScanDao,
+    private val quarantine: Quarantine,
+    private val restored: RestoredFileDao,
+    private val alerts: FileAlertSink,
+    private val settings: SettingsRepository,
+    private val access: StorageAccess,
+    private val hashesListAt: () -> Long?,
+    /** `KorinNativeApi.nativeAnalyzerVersion` [N8]. */
+    private val analyzerVersion: () -> Int,
+    private val clock: () -> Long,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** EgtKorin's own folders: nothing under them is ever scanned. */
+    private val privateDirs: () -> List<File> = { emptyList() },
+    /** The process's alert sweep: run at the start of every pass, and the lock each write shares with it. */
+    private val sweeper: AlertSweeper? = null,
+) {
+    private val lock = Mutex()
+    private val progressState = MutableStateFlow(FileScanProgress.IDLE)
+    private val unstable = MutableStateFlow(false)
+
+    /** Where the current call stands ([FileScanProgress.IDLE] when none runs). */
+    val progress: StateFlow<FileScanProgress> = progressState.asStateFlow()
+
+    /** True after a pass stopped for three analyzer deaths in a row, until the next pass starts. */
+    val analyzerUnstable: StateFlow<Boolean> = unstable.asStateFlow()
+
+    // The watchers' paths, waiting for the drain; guarded by [pendingLock].
+    private val pendingLock = Any()
+    private val pending = LinkedHashSet<String>()
+    private var draining = false
+    private val drainScope = CoroutineScope(SupervisorJob() + dispatcher)
+
+    /**
+     * Scans [paths] in order, as one pass ([cause] names it for the caller). Returns what the pass did; with the module
+     * off or without access, [PassResult] of zeros.
+     */
+    @Suppress("UnusedParameter") // Every cause follows the same rules; the cause names the pass for its callers.
+    suspend fun scanPaths(
+        paths: Collection<String>,
+        cause: ScanCause,
+    ): PassResult =
+        serial(NOTHING_DONE) {
+            unstable.value = false
+            sweeper?.sweep(SweepReason.PASS_START)
+            val pass = Pass(readVersion(), readListAt(), ownDirs())
+            val queue = ArrayDeque(paths.distinct())
+            val putBack = mutableSetOf<String>()
+            var total = queue.size
+            var done = 0
+            var stopped = false
+            while (queue.isNotEmpty()) {
+                currentCoroutineContext().ensureActive()
+                val path = queue.removeFirst()
+                progressState.value = FileScanProgress(true, done, total, path)
+                val outcome = scanOne(pass, path)
+                if (outcome == Outcome.PUT_BACK && putBack.add(path)) {
+                    queue.addLast(path)
+                    total++
+                }
+                done++
+                if (pass.deaths >= DEATHS_TO_STOP) {
+                    stopped = true
+                    unstable.value = true
+                    safeLog("file scan: three analyzer deaths in a row, pass stopped")
+                    break
+                }
+            }
+            PassResult(pass.examined, pass.written, pass.found, stopped)
+        }
+
+    /**
+     * A path from a watcher: queued once (a path already waiting is not added again) and scanned in the background, in
+     * passes. False when [MAX_PENDING] paths are already waiting: the path was not taken, and the watcher asks for a
+     * recovery scan instead.
+     */
+    @Suppress("ReturnCount") // Already waiting, or too many waiting: each its own answer.
+    fun offer(path: String): Boolean {
+        val start =
+            synchronized(pendingLock) {
+                if (path in pending) return true
+                if (pending.size >= MAX_PENDING) return false
+                pending += path
+                !draining.also { draining = true }
+            }
+        if (start) drainScope.launch { drain() }
+        return true
+    }
+
+    /**
+     * Scans what [offer] queued, a batch per pass, until nothing waits. A pass stopped for the analyzer's deaths, or
+     * one that failed, ends the drain: what still waits is scanned by the next offer's drain (or found by a recovery
+     * scan). The drain ends in the same lock in which it finds nothing waiting, so no offered path is left behind.
+     */
+    @Suppress("TooGenericExceptionCaught") // Contained: a failed pass ends the drain; the paths left wait for the next.
+    private suspend fun drain() {
+        var ended = false
+        try {
+            while (true) {
+                val batch =
+                    synchronized(pendingLock) {
+                        val next = pending.take(DRAIN_BATCH)
+                        pending.removeAll(next.toSet())
+                        if (next.isEmpty()) draining = false
+                        next
+                    }
+                if (batch.isEmpty()) {
+                    ended = true
+                    return
+                }
+                if (scanPaths(batch, ScanCause.WATCH).stoppedForCrashes) return
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("file scan: watched files not scanned", e)
+        } finally {
+            if (!ended) synchronized(pendingLock) { draining = false }
+        }
+    }
+
+    /**
+     * A new `hashes` list (spec §5.5): the stored hashes are matched with it without reading any file; each file whose
+     * stored hash is a new match is scanned again the normal way, its hash computed again first, so a file that
+     * changed since is analysed as it is now and never moved for what it was. Returns how many rows it wrote.
+     */
+    suspend fun rematchStored(): Int =
+        serial(0) {
+            val pass = Pass(readVersion(), readListAt(), ownDirs())
+            val rows = results.all().filter { it.sha256 != null && it.verdict != FileVerdict.KNOWN_MALWARE }
+            val known = if (rows.isEmpty()) null else engine.knownHashes(rows.map { it.sha256!! })
+            if (known == null || known.size != rows.size) return@serial 0
+            val matches = rows.filterIndexed { i, _ -> known[i] }
+            matches.forEachIndexed { i, row ->
+                currentCoroutineContext().ensureActive()
+                progressState.value = FileScanProgress(true, i, matches.size, row.path)
+                if (!restoredAs(row.path, row.sha256)) rescan(pass, row.path, row)
+            }
+            pass.written
+        }
+
+    /**
+     * «Mover a cuarentena» of a risk [S21] (the alert's action, the file's sheet): the file is opened and hashed again,
+     * and moved only if its row is still a risk with [sha256] and the file still has that hash (else null, nothing
+     * moves). Moved: its row goes and its alert is retired; no new alert is posted.
+     */
+    @Suppress("ReturnCount") // One early exit per check that keeps the file where it is.
+    suspend fun moveByUser(
+        path: String,
+        sha256: String,
+    ): MoveResult? =
+        serial(null) {
+            val row = results.get(path) ?: return@serial null
+            if (row.verdict != FileVerdict.RISK || !row.sha256.equals(sha256, ignoreCase = true)) return@serial null
+            if (skipped(path, ownDirs())) return@serial null
+            val file = openOrNull(path) ?: return@serial null
+            file.use {
+                val hash = engine.hash(it)
+                val sha = hash.sha256 ?: return@serial null
+                if (!sha.equals(sha256, ignoreCase = true)) return@serial null
+                val source = FileSource.Path(File(path))
+                val result = quarantine.move(it, source, sha, QuarantineReason.RISK_BY_USER, row.findings)
+                if (result is MoveResult.Moved) afterMove(row, result.id)
+                result
+            }
+        }
+
+    // --- The queue ---
+
+    /** What one pass knows from its start, and what it counted. */
+    private class Pass(
+        /** Null when it could not be read: no row is then unchanged. */
+        val version: Int?,
+        val listAt: Long?,
+        val ownDirs: List<Path>,
+    ) {
+        var examined = 0
+        var written = 0
+        var found = 0
+        var deaths = 0
+        var lastDeath: String? = null
+    }
+
+    private enum class Outcome { SKIPPED, UNOPENED, UNCHANGED, WRITTEN, PUT_BACK }
+
+    /** Runs [block] alone on the queue when the module is on with access; [off] otherwise. Idle afterwards. */
+    private suspend fun <T> serial(
+        off: T,
+        block: suspend () -> T,
+    ): T =
+        withContext(dispatcher) {
+            lock.withLock {
+                if (!enabled()) return@withLock off
+                try {
+                    block()
+                } finally {
+                    progressState.value = FileScanProgress.IDLE
+                    if (synchronized(pendingLock) { pending.isEmpty() }) releaseContext()
+                }
+            }
+        }
+
+    @Suppress("TooGenericExceptionCaught") // Unreadable settings or access: off, nothing touched.
+    private suspend fun enabled(): Boolean =
+        try {
+            settings.settings.first().filesEnabled && access.granted()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("file scan: settings or access unreadable", e)
+            false
+        }
+
+    @Suppress("TooGenericExceptionCaught") // Closing the context must never fail a call.
+    private fun releaseContext() {
+        try {
+            engine.releaseContext()
+        } catch (e: Exception) {
+            safeLog("file scan: context not released", e)
+        }
+    }
+
+    // --- One file ---
+
+    @Suppress("ReturnCount") // Skipped, not opened, or scanned.
+    private suspend fun scanOne(
+        pass: Pass,
+        path: String,
+    ): Outcome {
+        if (skipped(path, pass.ownDirs)) return Outcome.SKIPPED
+        pass.examined++
+        val previous = results.get(path)
+        val file = openOrNull(path) ?: return Outcome.UNOPENED
+        return file.use {
+            if (previous != null && unchanged(pass, previous, it.identity)) {
+                Outcome.UNCHANGED
+            } else {
+                scanOpened(pass, path, it, previous, retryChanged = true)
+            }
+        }
+    }
+
+    /** [path] scanned again from scratch, whatever is stored for it (a new list matched its stored hash). */
+    private suspend fun rescan(
+        pass: Pass,
+        path: String,
+        previous: FileScanResultEntity?,
+    ) {
+        if (skipped(path, pass.ownDirs)) return
+        val file = openOrNull(path) ?: return
+        file.use { scanOpened(pass, path, it, previous, retryChanged = true) }
+    }
+
+    /** The steps of one opened file [B3]; [retryChanged]: a file that changed before its move is scanned once more. */
+    @Suppress("ReturnCount") // One exit per way the file's scan ends.
+    private suspend fun scanOpened(
+        pass: Pass,
+        path: String,
+        file: OpenedFile,
+        previous: FileScanResultEntity?,
+        retryChanged: Boolean,
+    ): Outcome {
+        val hash = engine.hash(file)
+        // Another content than the stored one merits its own alert, even of the same kind.
+        val newContent = previous?.sha256 == null || previous.sha256 != hash.sha256
+        val hashed = hashedRow(pass, path, file, hash)
+        store(hashed, alert = false)
+        val outcome = engine.analyze(file, hash)
+        val known = hash.known && hash.sha256 != null
+        if (outcome.analyzerFailure == ANALYZER_UNAVAILABLE && !known) return Outcome.PUT_BACK
+        countDeaths(pass, path, outcome)
+        val decision = FileVerdicts.decide(outcome)
+        val row =
+            hashed.copy(
+                verdict = decision.verdict,
+                status = decision.status,
+                findings = decision.findings,
+                issues = decision.issues,
+                entries = outcome.analysis?.entries?.size ?: 0,
+                scannedAtMs = clock(),
+            )
+        val sha = row.sha256
+        if (row.verdict != FileVerdict.KNOWN_MALWARE || sha == null || restoredAs(path, sha)) {
+            store(row, alert = true, newContent = newContent)
+            count(pass, row)
+            return Outcome.WRITTEN
+        }
+        return moveKnown(pass, file, row, sha, newContent, retryChanged)
+    }
+
+    /**
+     * A known match whose path and hash the user did not restore: stored as a pending move [S9] (no alert: the alert
+     * goes with the move's result), then moved. Moved ⇒ the alert of the quarantine row; not moved ⇒ `moveFailure`
+     * and its alert; changed ⇒ scanned once more if [retryChanged], else left pending for the next pass.
+     */
+    @Suppress("LongParameterList") // The file's scan state, passed on as it is.
+    private suspend fun moveKnown(
+        pass: Pass,
+        file: OpenedFile,
+        row: FileScanResultEntity,
+        sha: String,
+        newContent: Boolean,
+        retryChanged: Boolean,
+    ): Outcome {
+        store(row, alert = false)
+        when (val moved = moveMatch(file, row.path, row, sha)) {
+            is MoveResult.Moved -> afterMove(row, moved.id)
+            is MoveResult.NotMoved -> store(row.copy(moveFailure = moved.why), alert = true, newContent = newContent)
+            MoveResult.Changed -> if (retryChanged) return rescanChanged(pass, row.path)
+            null -> Unit // Left pending: the next pass (or the recovery) tries again.
+        }
+        count(pass, row)
+        return Outcome.WRITTEN
+    }
+
+    /** A file that changed before its move: opened and scanned once more, never a third time. */
+    private suspend fun rescanChanged(
+        pass: Pass,
+        path: String,
+    ): Outcome {
+        val again = openOrNull(path) ?: return Outcome.UNOPENED
+        return again.use { scanOpened(pass, path, it, results.get(path), retryChanged = false) }
+    }
+
+    /** The quarantine's move of a known match; null if it failed in a way it could not settle (retried later). */
+    @Suppress("TooGenericExceptionCaught") // The row stays a pending move; the next pass tries again.
+    private suspend fun moveMatch(
+        file: OpenedFile,
+        path: String,
+        row: FileScanResultEntity,
+        sha: String,
+    ): MoveResult? =
+        try {
+            quarantine.move(file, FileSource.Path(File(path)), sha, QuarantineReason.KNOWN_MALWARE, row.findings)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("file scan: move failed, left for the next pass", e)
+            null
+        }
+
+    /**
+     * After a move to the quarantine row [id]: the path's row goes, then the sink is told (the path's alert is
+     * cancelled, the quarantine row's posted if it merits one), then the quarantine row's mark. To the end once
+     * started, alone with the sweeps.
+     */
+    private suspend fun afterMove(
+        row: FileScanResultEntity,
+        id: String,
+    ) = withContext(NonCancellable) {
+        alone {
+            results.delete(listOf(row.path))
+            val held = quarantine.row(id)
+            val merited = held?.let { FileAlertKind.of(it) }
+            val published = tell { alerts.publish(row, held) }
+            if (merited != null && published == Published.POSTED) quarantine.markAlerted(id, merited.name)
+        }
+    }
+
+    private fun count(
+        pass: Pass,
+        row: FileScanResultEntity,
+    ) {
+        pass.written++
+        if (row.verdict == FileVerdict.KNOWN_MALWARE || row.verdict == FileVerdict.RISK) pass.found++
+    }
+
+    /**
+     * The analyzer's deaths in a row on different files; an answer of the analyzer (a reply, even one refused) sets
+     * the count back to 0. A call that never reached it (the engine, a file over 256 MiB) changes nothing.
+     */
+    private fun countDeaths(
+        pass: Pass,
+        path: String,
+        outcome: FileScanOutcome,
+    ) {
+        when {
+            outcome.analyzerFailure == ANALYZER_DIED -> {
+                if (pass.lastDeath != path) pass.deaths++
+                pass.lastDeath = path
+            }
+
+            outcome.analyzerFailure == INVALID_REPLY || (outcome.analysis != null && !notAnalysed(outcome)) -> {
+                pass.deaths = 0
+                pass.lastDeath = null
+            }
+        }
+    }
+
+    /** The engine's own answer for a file it does not send to the analyzer (over 256 MiB, or a stream only). */
+    private fun notAnalysed(outcome: FileScanOutcome): Boolean {
+        val a = outcome.analysis ?: return true
+        return a.issues == listOf(STRUCTURE_TOO_LARGE) && a.findings.isEmpty() && a.entries.isEmpty() && a.apk == null
+    }
+
+    /**
+     * Step 1's row [B3]: the hash verdict (known match or unscanned), the name rule's findings and the hash step's
+     * issues (`engine_unavailable` when the name rule did not run, review of Task 14 O-1; `no_hash_list`; why there
+     * is no hash). Size and date are the opened descriptor's; -1 when they could not be read (never a made-up value;
+     * such a row is never «unchanged»).
+     */
+    private fun hashedRow(
+        pass: Pass,
+        path: String,
+        file: OpenedFile,
+        hash: FileHash,
+    ): FileScanResultEntity {
+        val stepOne = FileVerdicts.decide(FileScanOutcome(hash, null, null, emptyList(), null))
+        val known = hash.known && hash.sha256 != null
+        return FileScanResultEntity(
+            path = path,
+            size = file.identity?.size ?: UNKNOWN,
+            mtimeMs = file.identity?.mtimeMs ?: UNKNOWN,
+            sha256 = hash.sha256,
+            verdict = if (known) FileVerdict.KNOWN_MALWARE else FileVerdict.UNSCANNED,
+            status = FileStatus.HASHED,
+            findings = stepOne.findings,
+            issues = stepOne.issues,
+            entries = 0,
+            analyzerVersion = pass.version ?: UNKNOWN.toInt(),
+            hashesListAtUnix = if (hash.hashesLoaded) readListAt() else null,
+            scannedAtMs = clock(),
+            moveFailure = null,
+            // [store] carries the stored mark of now.
+            alertedKind = null,
+        )
+    }
+
+    /**
+     * Stores [row] and, if [alert], tells [alerts] what it merits and writes the mark (spec §5.2 point 3). The row
+     * carries the stored mark of now (what is posted for its path); the sink is told when what the row merits is not
+     * that mark, or when the row is about [newContent] and merits an alert (posted again for the new content). To the
+     * end once started, alone with the sweeps.
+     */
+    private suspend fun store(
+        row: FileScanResultEntity,
+        alert: Boolean,
+        newContent: Boolean = false,
+    ) = withContext(NonCancellable) {
+        alone {
+            val marked = row.copy(alertedKind = results.get(row.path)?.alertedKind)
+            results.upsert(marked)
+            val merited = FileAlertKind.of(marked)?.name
+            val repost = newContent && merited != null
+            if (alert && (merited != marked.alertedKind || repost)) {
+                when (tell { alerts.publish(marked, null) }) {
+                    Published.POSTED -> if (merited != null) results.setAlerted(marked.path, merited)
+                    Published.RETIRED -> if (merited == null) results.setAlerted(marked.path, null)
+                    Published.NOT_PERMITTED, Published.NOTHING -> Unit
+                }
+            }
+        }
+    }
+
+    /** Runs [block] alone with the alert sweeps (none: as it is). */
+    private suspend fun <T> alone(block: suspend () -> T): T = sweeper?.exclusive(block) ?: block()
+
+    /** The only call into the sink: any failure is logged and the queue goes on. */
+    @Suppress("TooGenericExceptionCaught") // The alert sink must never stop the queue.
+    private inline fun tell(publish: () -> Published): Published =
+        try {
+            publish()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("file scan: alert failed", e)
+            Published.NOTHING
+        }
+
+    // --- What is not scanned again ---
+
+    /** Whether [row] still holds for the file opened with [identity] (see the class's «Unchanged»). */
+    @Suppress("ReturnCount") // One exit per condition of «sin cambios».
+    private suspend fun unchanged(
+        pass: Pass,
+        row: FileScanResultEntity,
+        identity: FileIdentity?,
+    ): Boolean {
+        if (identity == null || row.size != identity.size || row.mtimeMs != identity.mtimeMs) return false
+        if (pass.version == null || row.analyzerVersion != pass.version) return false
+        if (row.entries != 0 && row.hashesListAtUnix != pass.listAt) return false
+        if (FileScanRules.mustRetry(row, listNow = pass.listAt != null)) return false
+        return !pendingMove(row)
+    }
+
+    /** A known match not moved yet [S9]: no `moveFailure`, and not the path and hash the user restored. */
+    private suspend fun pendingMove(row: FileScanResultEntity): Boolean =
+        row.verdict == FileVerdict.KNOWN_MALWARE && row.moveFailure == null && !restoredAs(row.path, row.sha256)
+
+    /** Whether the user restored [path] with [sha256] (never moved again, never alerted again). */
+    private suspend fun restoredAs(
+        path: String,
+        sha256: String?,
+    ): Boolean = sha256 != null && restored.get(path)?.sha256.equals(sha256, ignoreCase = true)
+
+    // --- Reading ---
+
+    @Suppress("TooGenericExceptionCaught") // A file that cannot be opened (gone, denied) is left as it is.
+    private suspend fun openOrNull(path: String): OpenedFile? =
+        try {
+            engine.open(FileSource.Path(File(path)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("file scan: a file could not be opened", e)
+            null
+        }
+
+    @Suppress("TooGenericExceptionCaught") // An engine that cannot say its version leaves nothing unchanged.
+    private fun readVersion(): Int? =
+        try {
+            analyzerVersion()
+        } catch (e: Exception) {
+            safeLog("file scan: analyzer version unreadable", e)
+            null
+        } catch (e: LinkageError) {
+            safeLog("file scan: analyzer version unreadable", e)
+            null
+        }
+
+    @Suppress("TooGenericExceptionCaught") // Unreadable: no list date to compare with (containers are scanned again).
+    private fun readListAt(): Long? =
+        try {
+            hashesListAt()
+        } catch (e: Exception) {
+            safeLog("file scan: list date unreadable", e)
+            null
+        }
+
+    /** EgtKorin's own folders, as written and through their links. Unreadable: none known (logged). */
+    @Suppress("TooGenericExceptionCaught") // Unreadable own folders: nothing under them is known.
+    private fun ownDirs(): List<Path> =
+        try {
+            privateDirs().flatMap { FileScanRules.forms(it.path) }.distinct()
+        } catch (e: Exception) {
+            safeLog("file scan: own folders unreadable", e)
+            emptyList()
+        }
+
+    private fun skipped(
+        path: String,
+        ownDirs: List<Path>,
+    ): Boolean = FileScanRules.temporary(File(path).name) || FileScanRules.own(path, ownDirs)
+
+    internal companion object {
+        /** `offer` refuses past this many waiting paths: the watcher asks for a recovery scan. */
+        const val MAX_PENDING = 10_000
+        private const val DRAIN_BATCH = 64
+        private const val DEATHS_TO_STOP = 3
+        private const val UNKNOWN = -1L
+        private const val ANALYZER_DIED = "analyzer_died"
+        private const val ANALYZER_UNAVAILABLE = "analyzer_unavailable"
+        private const val INVALID_REPLY = "invalid_reply"
+        private const val STRUCTURE_TOO_LARGE = "structure_too_large"
+        private val NOTHING_DONE = PassResult(0, 0, 0, false)
+    }
+}
+
+/** The pure rules of the queue: what is never scanned and which stored rows are scanned again. */
+internal object FileScanRules {
+    private val TEMP_SUFFIXES = listOf(".crdownload", ".part", ".partial", ".download", ".tmp")
+    private val TEMP_PREFIXES = listOf(".pending-", ".trashed-")
+
+    /** Failures that may pass: retried whatever else holds. */
+    private val ALWAYS_RETRIED = setOf("engine_unavailable", "analyzer_unavailable")
+    private const val NO_HASH_LIST = "no_hash_list"
+
+    /** A browser's or the system's temporary name (spec §5.5, «Qué se salta»): the final name comes with a rename. */
+    fun temporary(name: String): Boolean {
+        val lower = name.lowercase()
+        return TEMP_SUFFIXES.any { lower.endsWith(it) } || TEMP_PREFIXES.any { lower.startsWith(it) }
+    }
+
+    /**
+     * Whether [path] is under one of [ownDirs] (EgtKorin's own folders), compared by path components after `.` and
+     * `..` are resolved, and also through the links of both sides when they can be read. A path that is not absolute
+     * or cannot be read as one counts as own: it is never scanned.
+     */
+    @Suppress("ReturnCount") // Unreadable or relative: own; else by its forms.
+    fun own(
+        path: String,
+        ownDirs: List<Path>,
+    ): Boolean {
+        val p = normalized(path) ?: return true
+        if (!p.isAbsolute) return true
+        return forms(path).any { form -> ownDirs.any { form.startsWith(it) } }
+    }
+
+    /** [path] with `.` and `..` resolved, and through its links when they can be read. */
+    fun forms(path: String): List<Path> = listOfNotNull(normalized(path), canonical(path)).distinct()
+
+    private fun normalized(path: String): Path? =
+        try {
+            Paths.get(path).normalize()
+        } catch (_: InvalidPathException) {
+            null
+        }
+
+    private fun canonical(path: String): Path? =
+        try {
+            File(path).canonicalFile.toPath()
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+
+    /**
+     * Whether a stored [row] must be scanned again even if its file did not change: a cut scan (HASHED), a row the
+     * reader could not make sense of (an unknown verdict reads UNSCANNED, an unknown status FAILED: Task 4 M3, [N19];
+     * a FAILED row always has a reason and is always unscanned), a failure that may pass, or a missing list once there
+     * is one ([listNow]).
+     */
+    fun mustRetry(
+        row: FileScanResultEntity,
+        listNow: Boolean,
+    ): Boolean =
+        row.status == FileStatus.HASHED ||
+            (row.verdict == FileVerdict.UNSCANNED) != (row.status == FileStatus.FAILED) ||
+            (row.status == FileStatus.FAILED && row.issues.isEmpty()) ||
+            row.issues.any { it in ALWAYS_RETRIED } ||
+            (listNow && NO_HASH_LIST in row.issues)
+}

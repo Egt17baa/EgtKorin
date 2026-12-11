@@ -17,7 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * `MANAGE_EXTERNAL_STORAGE` and nothing else: no READ_/WRITE_EXTERNAL_STORAGE and no legacy storage flag.
  * A Binder call (app ops): never on the main thread.
  */
-interface StorageAccess {
+fun interface StorageAccess {
     fun granted(): Boolean
 }
 

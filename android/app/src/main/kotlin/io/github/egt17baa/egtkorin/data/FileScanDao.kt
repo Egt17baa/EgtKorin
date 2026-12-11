@@ -23,12 +23,15 @@ interface FileScanDao {
 
     /**
      * The rows under [dir] at any depth (`dir/…`; a trailing `/` on [dir] is ignored, so `/` is every row). The
-     * prefix is compared as text, not with `LIKE`: `_` and `%` in a folder name are plain characters, and the
-     * comparison keeps case (`a_b/` never finds `aXb/` nor `A_B/`).
+     * prefix is a range of the primary key (`d/` ≤ path < `d0`, `0` being the character after `/`), so the query uses
+     * its index and never `LIKE`: `_` and `%` in a folder name are plain characters. The comparison keeps case
+     * (`a_b/` never finds `A_B/`) although shared storage and SD cards are case-insensitive: a path written in
+     * another case is only missed here, which is safe for this query's callers (Task 4 review M1): a row not listed is
+     * never forgotten, it is only looked at again.
      */
     @Query(
         "SELECT * FROM file_scan_results " +
-            "WHERE substr(path, 1, length(rtrim(:dir, '/')) + 1) = rtrim(:dir, '/') || '/'",
+            "WHERE path >= rtrim(:dir, '/') || '/' AND path < rtrim(:dir, '/') || '0'",
     )
     suspend fun under(dir: String): List<FileScanResultEntity>
 

@@ -26,6 +26,7 @@ import io.github.egt17baa.egtkorin.apps.InstalledApps
 import io.github.egt17baa.egtkorin.apps.IsolatedTrackerAnalyzer
 import io.github.egt17baa.egtkorin.apps.NativeScanEngine
 import io.github.egt17baa.egtkorin.apps.PackageEvent
+import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.ScanCursorStore
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.apps.TrackerSignatures
@@ -42,9 +43,12 @@ import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
+import io.github.egt17baa.egtkorin.files.FileAlertSink
 import io.github.egt17baa.egtkorin.files.FileScanEngine
+import io.github.egt17baa.egtkorin.files.FileScanQueue
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.Quarantine
+import io.github.egt17baa.egtkorin.files.StorageAccess
 import io.github.egt17baa.egtkorin.files.StorageAccessMonitor
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
@@ -153,6 +157,7 @@ class AppGraph(
             onListsChanged = { active ->
                 listsListener?.onListsChanged(active)
                 rematchHashesSoon()
+                rematchFilesSoon()
             },
         )
     }
@@ -283,6 +288,48 @@ class AppGraph(
     }
 
     private val quarantineDir: File get() = File(appContext.noBackupFilesDir, QUARANTINE_DIR)
+
+    /**
+     * The process's only file scan queue (Plan 5b Task 16): the watchers (Task 18), the periodic check (Task 19) and
+     * the full scan (Task 20) hand it their paths. It reads «Acceso a todos los archivos» through [storageAccess] at
+     * the start of every call (an unknown state is never «granted»). Until Task 17 its alerts go nowhere: the rows keep
+     * no mark, and the alert sweep posts them once the file alerts exist. It gets no sweeper yet either: the only
+     * ledger today is the apps', which must not be swept while the app antivirus is off (Task 17 wires both).
+     */
+    val fileQueue: FileScanQueue by lazy {
+        FileScanQueue(
+            engine = fileScanEngine,
+            results = db.fileScans(),
+            quarantine = quarantine,
+            restored = db.restoredFiles(),
+            alerts = FileAlertSink { _, _ -> Published.NOTHING },
+            settings = settings,
+            access = StorageAccess { storageAccess.check() },
+            hashesListAt = { listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix },
+            analyzerVersion = native::nativeAnalyzerVersion,
+            clock = System::currentTimeMillis,
+            privateDirs = ::ownFolders,
+        )
+    }
+
+    /**
+     * EgtKorin's own folders, never scanned: its private data (not in shared storage, listed all the same) and its
+     * folders under `Android/data`, `Android/media` and `Android/obb` on every volume. Read off the main thread only.
+     */
+    private fun ownFolders(): List<File> {
+        val ctx = appContext
+        // `Android/data/<package>/files` and `…/cache`: their parent is the app's folder.
+        val data =
+            (ctx.getExternalFilesDirs(null).toList() + ctx.externalCacheDirs.toList())
+                .filterNotNull()
+                .map { it.parentFile ?: it }
+
+        // `Android/obb/<package>` and `Android/media/<package>` are the app's folders themselves.
+        @Suppress("DEPRECATION") // Still the name of Android/media/<package>.
+        val media = ctx.externalMediaDirs.toList()
+        val own = data + ctx.obbDirs.toList().filterNotNull() + media.filterNotNull()
+        return listOf(ctx.dataDir, ctx.noBackupFilesDir, ctx.cacheDir) + own
+    }
 
     private fun sharedStorageRoots(): List<File> {
         val volumes =
@@ -461,6 +508,20 @@ class AppGraph(
                 throw e
             } catch (e: Exception) {
                 safeLog("app scan: re-matching hashes failed", e)
+            }
+        }
+    }
+
+    /** A new list generation: match the stored file hashes again in the background (contained). */
+    @Suppress("TooGenericExceptionCaught") // Contained: the updater's callback must never fail.
+    private fun rematchFilesSoon() {
+        background.launch {
+            try {
+                fileQueue.rematchStored()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLog("file scan: re-matching hashes failed", e)
             }
         }
     }

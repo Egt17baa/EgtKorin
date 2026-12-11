@@ -1169,8 +1169,8 @@ hash. Un documento elegido que no admite `lseek` (una tubería) se copia a `cach
 256 MiB) y se hashea y analiza la copia; si el proveedor declaró su tamaño (`OpenableColumns.SIZE`) y la tubería da
 otro, la copia se rechaza (revisión de la Tarea 11, m2). Si la tubería pasa de 256 MiB, se descarta la copia, se
 vuelve a abrir el URI y se pasa la tubería a `nativeHashFd`; ese archivo no se analiza (`structure_too_large`, lo
-mismo que contestaría el analizador) y, si su tamaño declarado no casa con lo hasheado, no tiene hash
-(`unreadable`). Todo archivo de como mucho 256 MiB va a `analyzeFile(pfd, 60 000)`, sea del formato que sea.
+mismo que contestaría el analizador) y, si su tamaño declarado no casa con lo hasheado o su proveedor falló
+(`checkError()` tras el hash, Tarea 16), no tiene hash (`unreadable`). Todo archivo de como mucho 256 MiB va a `analyzeFile(pfd, 60 000)`, sea del formato que sea.
 
 `nativeAnalyzeFileFd(scan, fd, budgetMs)` es el **paso 2 de un archivo**, que la app solo llama en el
 proceso aislado `:analyzer` (`FileAnalyzerService.analyzeFile`): `analyze_file` (ver «Análisis de
