@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import android.os.ParcelFileDescriptor
+import java.io.Closeable
+import java.io.File
+
+/**
+ * What names a file's bytes: its device and inode, its size and its modification time in milliseconds
+ * (`st_mtim.tv_sec * 1000 + tv_nsec / 1_000_000`). The descriptor's identity (`fstat`) and a path's (`stat`) are read
+ * the same way, so equal identities mean the path still names the opened file, unchanged.
+ */
+data class FileIdentity(
+    val dev: Long,
+    val ino: Long,
+    val size: Long,
+    val mtimeMs: Long,
+)
+
+/**
+ * A file opened read-only for scanning (Task 14 opens it): [pfd] is the descriptor that was hashed and analysed, and
+ * the one the quarantine copies from; [identity] is its `fstat` when it was opened (null if it could not be read, or
+ * for a pipe); [displayName] is the file's name, or the provider's for a picked document; [temp] is a copy in
+ * `cacheDir` made for a pipe, deleted on [close].
+ */
+class OpenedFile(
+    val pfd: ParcelFileDescriptor,
+    val identity: FileIdentity?,
+    val displayName: String,
+    val temp: File?,
+) : Closeable {
+    override fun close() {
+        try {
+            pfd.close()
+        } finally {
+            temp?.delete()
+        }
+    }
+}

@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import io.github.egt17baa.egtkorin.data.FileScanDao
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.QuarantineDao
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.data.RestoredFileDao
+import io.github.egt17baa.egtkorin.data.RestoredFileEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import java.io.File
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.FileTime
+
+/** Thrown by [Cutter] to stand for the process dying: an `Error`, so the code under test never contains it. */
+class Cut(
+    step: String,
+) : Error("cut after $step")
+
+/**
+ * Counts the steps of the quarantine (every [FakeQuarantineFs] call and every write of the fake DAOs) and, when armed
+ * with [cutAfter], throws [Cut] right after that step has taken effect.
+ */
+class Cutter {
+    var cutAfter: Int? = null
+
+    /** Cuts after the first step named so, if set. */
+    var cutAt: String? = null
+    var count = 0
+        private set
+    val steps = mutableListOf<String>()
+
+    fun step(name: String) {
+        count++
+        steps += name
+        if (count == cutAfter) throw Cut(name)
+        if (name == cutAt) throw Cut(name)
+    }
+
+    fun disarm() {
+        cutAfter = null
+        cutAt = null
+    }
+}
+
+/**
+ * A [QuarantineFs] over real files (a test's temporary folder), whose identity is the real `unix:dev`/`unix:ino`, and
+ * whose copy is [AndroidQuarantineFs.copyFromStart]. Failures are injected per call; picked documents are [documents].
+ */
+class FakeQuarantineFs(
+    private val cutter: Cutter = Cutter(),
+) : QuarantineFs {
+    var free: Long = Long.MAX_VALUE
+    var copyFailure: FsFailure? = null
+    val deleteFailures = mutableMapOf<String, FsFailure>()
+    val createFailures = mutableMapOf<String, FsFailure>()
+    val unmakeable = mutableSetOf<String>()
+    var deleteDocumentSupported = true
+    val documents = mutableSetOf<Uri>()
+
+    /** Runs before [createExclusive] creates its file: another writer can take the name here. */
+    var beforeCreate: (File) -> Unit = {}
+
+    override fun copyToPart(
+        from: ParcelFileDescriptor,
+        part: File,
+    ): Long {
+        val failure = copyFailure
+        val n =
+            if (failure != null) {
+                part.writeBytes(ByteArray(PARTIAL_BYTES))
+                throw QuarantineFsException(failure, "copy failed")
+            } else {
+                AndroidQuarantineFs.copyFromStart(from, part)
+            }
+        cutter.step("copyToPart")
+        return n
+    }
+
+    override fun sync(f: File) {
+        check(f.exists()) { "sync of a missing file" }
+        cutter.step("sync")
+    }
+
+    override fun rename(
+        from: File,
+        to: File,
+    ) {
+        if (!from.renameTo(to)) throw QuarantineFsException(FsFailure.OTHER, "rename failed")
+        cutter.step("rename")
+    }
+
+    override fun delete(f: File): Boolean {
+        deleteFailures[f.path]?.let { throw QuarantineFsException(it, "delete failed") }
+        val existed = f.exists()
+        if (existed) check(f.delete())
+        cutter.step("delete ${f.name}")
+        return existed
+    }
+
+    override fun identity(path: File): FileIdentity? {
+        val id = identityOf(path)
+        cutter.step("identity")
+        return id
+    }
+
+    override fun createExclusive(f: File): OutputStream {
+        createFailures[f.path]?.let { throw QuarantineFsException(it, "create failed") }
+        beforeCreate(f)
+        val out = Files.newOutputStream(f.toPath(), StandardOpenOption.CREATE_NEW)
+        cutter.step("createExclusive")
+        return out
+    }
+
+    override fun mkdirs(dir: File): Boolean {
+        val ok = dir.path !in unmakeable && (dir.mkdirs() || dir.isDirectory)
+        cutter.step("mkdirs")
+        return ok
+    }
+
+    override fun freeBytes(dir: File): Long {
+        cutter.step("freeBytes")
+        return free
+    }
+
+    override fun deleteDocument(uri: Uri): Boolean {
+        val ok = deleteDocumentSupported && documents.remove(uri)
+        cutter.step("deleteDocument")
+        return ok
+    }
+
+    override fun hash(f: File): String? {
+        val h = AndroidQuarantineFs.sha256Of(f)
+        cutter.step("hash")
+        return h
+    }
+
+    companion object {
+        const val PARTIAL_BYTES = 10
+
+        /** The real identity of [path], read without counting a step. */
+        fun identityOf(path: File): FileIdentity? {
+            if (!path.exists()) return null
+            val p = path.toPath()
+            val attrs = Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime")
+            return FileIdentity(
+                dev = (attrs["dev"] as Number).toLong(),
+                ino = (attrs["ino"] as Number).toLong(),
+                size = (attrs["size"] as Number).toLong(),
+                mtimeMs = (attrs["lastModifiedTime"] as FileTime).toMillis(),
+            )
+        }
+    }
+}
+
+/** An in-memory [QuarantineDao] whose writes are steps of [cutter]. */
+class FakeQuarantineDao(
+    private val cutter: Cutter,
+) : QuarantineDao {
+    val rows = MutableStateFlow<Map<String, QuarantineEntity>>(emptyMap())
+
+    override fun observeAll(): Flow<List<QuarantineEntity>> =
+        rows.map { m -> m.values.sortedWith(compareByDescending<QuarantineEntity> { it.addedMs }.thenBy { it.id }) }
+
+    override suspend fun get(id: String): QuarantineEntity? = rows.value[id]
+
+    override suspend fun inState(states: List<QuarantineState>): List<QuarantineEntity> {
+        val all = rows.value.values
+        return all.filter { it.state in states }
+    }
+
+    override suspend fun upsert(e: QuarantineEntity) {
+        rows.value = rows.value + (e.id to e)
+        cutter.step("row ${e.state}")
+    }
+
+    override suspend fun delete(id: String) {
+        rows.value = rows.value - id
+        cutter.step("row deleted")
+    }
+
+    override suspend fun setAlerted(
+        id: String,
+        kind: String?,
+    ) {
+        rows.value[id]?.let { rows.value = rows.value + (id to it.copy(alertedKind = kind)) }
+    }
+}
+
+/** An in-memory [RestoredFileDao] whose writes are steps of [cutter]. */
+class FakeRestoredFileDao(
+    private val cutter: Cutter,
+) : RestoredFileDao {
+    val rows = mutableMapOf<String, RestoredFileEntity>()
+
+    override suspend fun get(path: String): RestoredFileEntity? = rows[path]
+
+    override suspend fun put(e: RestoredFileEntity) {
+        rows[e.path] = e
+        cutter.step("restored put")
+    }
+
+    override suspend fun delete(path: String) {
+        rows.remove(path)
+    }
+}
+
+/** An in-memory [FileScanDao] whose writes are steps of [cutter]. */
+class FakeFileScanDao(
+    private val cutter: Cutter,
+) : FileScanDao {
+    val rows = MutableStateFlow<Map<String, FileScanResultEntity>>(emptyMap())
+
+    override fun observeAll(): Flow<List<FileScanResultEntity>> = rows.map { m -> m.values.sortedBy { it.path } }
+
+    override fun observe(path: String): Flow<FileScanResultEntity?> = rows.map { it[path] }
+
+    override suspend fun get(path: String): FileScanResultEntity? = rows.value[path]
+
+    override suspend fun all(): List<FileScanResultEntity> = rows.value.values.toList()
+
+    override suspend fun under(dir: String): List<FileScanResultEntity> {
+        val prefix = dir.trimEnd('/') + "/"
+        return rows.value.values.filter { it.path.startsWith(prefix) }
+    }
+
+    override suspend fun upsert(r: FileScanResultEntity) {
+        rows.value = rows.value + (r.path to r)
+        cutter.step("result upsert")
+    }
+
+    override suspend fun delete(paths: List<String>) {
+        rows.value = rows.value - paths.toSet()
+    }
+
+    override suspend fun setAlerted(
+        path: String,
+        kind: String?,
+    ) {
+        rows.value[path]?.let { rows.value = rows.value + (path to it.copy(alertedKind = kind)) }
+    }
+}

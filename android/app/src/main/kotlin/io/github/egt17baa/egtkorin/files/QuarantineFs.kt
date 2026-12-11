@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import android.content.ContentResolver
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.os.StatFs
+import android.provider.DocumentsContract
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import io.github.egt17baa.egtkorin.safeLog
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+
+/**
+ * The file system operations of the quarantine, one call per step, so that a test can stop the process after any of
+ * them ([Quarantine.recover] must then leave exactly one copy of the file). Failures that say why are a
+ * [QuarantineFsException]; [createExclusive] on a name that exists throws [FileAlreadyExistsException].
+ */
+interface QuarantineFs {
+    /**
+     * Copies every byte of [from] to [part] (created or truncated) with positional reads from offset 0, whatever
+     * offset the descriptor was left at (spec Plan 5b [S5]: the hash may have read it to the end). Returns the bytes
+     * copied. [from] stays open and its offset is not moved.
+     */
+    fun copyToPart(
+        from: ParcelFileDescriptor,
+        part: File,
+    ): Long
+
+    /** Forces [f]'s bytes to the disk. */
+    fun sync(f: File)
+
+    /** Renames [from] to [to] atomically, in the same folder, and forces the folder's entry to the disk. */
+    fun rename(
+        from: File,
+        to: File,
+    )
+
+    /** Deletes [f]: true if it was deleted, false if it did not exist; any other failure throws. */
+    fun delete(f: File): Boolean
+
+    /** The identity of what [path] names now (`stat`); null if it does not exist or cannot be read. */
+    fun identity(path: File): FileIdentity?
+
+    /** Creates [f] only if no file has that name (`O_CREAT | O_EXCL`), never replacing one. */
+    fun createExclusive(f: File): OutputStream
+
+    /** Creates [dir] and its parents: true if it is a folder afterwards. */
+    fun mkdirs(dir: File): Boolean
+
+    /** The bytes free for the app on [dir]'s volume. */
+    fun freeBytes(dir: File): Long
+
+    /** Deletes a picked document through its provider: false if the provider refuses or cannot. */
+    fun deleteDocument(uri: Uri): Boolean
+
+    /** [f]'s SHA-256 in lowercase hex; null if it does not exist or cannot be read. */
+    fun hash(f: File): String?
+}
+
+/** Why a [QuarantineFs] operation failed, as far as it matters to the user (spec Plan 5b §5.6, §5.12). */
+enum class FsFailure { NO_SPACE, READ_ONLY, NO_PERMISSION, OTHER }
+
+/** A [QuarantineFs] failure with its [failure]. */
+class QuarantineFsException(
+    val failure: FsFailure,
+    message: String,
+    cause: Throwable? = null,
+) : IOException(message, cause)
+
+/** The real [QuarantineFs]: `Os.*`, `FileChannel.force`, `StatFs` and `DocumentsContract`. */
+@Suppress("TooManyFunctions") // The interface's operations and two private helpers.
+class AndroidQuarantineFs(
+    private val resolver: ContentResolver,
+) : QuarantineFs {
+    override fun copyToPart(
+        from: ParcelFileDescriptor,
+        part: File,
+    ): Long = guarded("copy") { copyFromStart(from, part) }
+
+    override fun sync(f: File) =
+        guarded("sync") {
+            FileChannel.open(f.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
+        }
+
+    override fun rename(
+        from: File,
+        to: File,
+    ) = guarded("rename") {
+        Os.rename(from.path, to.path)
+        syncFolder(to.parentFile)
+    }
+
+    override fun delete(f: File): Boolean =
+        guarded("delete") {
+            try {
+                Os.remove(f.path)
+                true
+            } catch (e: ErrnoException) {
+                if (e.errno == OsConstants.ENOENT) false else throw e
+            }
+        }
+
+    override fun identity(path: File): FileIdentity? =
+        try {
+            val st = Os.stat(path.path)
+            val mtimeMs = st.st_mtim.tv_sec * MS_PER_S + st.st_mtim.tv_nsec / NS_PER_MS
+            FileIdentity(st.st_dev, st.st_ino, st.st_size, mtimeMs)
+        } catch (_: ErrnoException) {
+            null
+        }
+
+    override fun createExclusive(f: File): OutputStream =
+        guarded("create") {
+            Files.newOutputStream(f.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        }
+
+    override fun mkdirs(dir: File): Boolean = dir.mkdirs() || dir.isDirectory
+
+    override fun freeBytes(dir: File): Long = guarded("statfs") { StatFs(dir.path).availableBytes }
+
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything; every failure is «refused».
+    override fun deleteDocument(uri: Uri): Boolean =
+        try {
+            DocumentsContract.deleteDocument(resolver, uri)
+        } catch (e: Exception) {
+            safeLog("quarantine: provider did not delete the document", e)
+            false
+        }
+
+    override fun hash(f: File): String? = sha256Of(f)
+
+    /** Best effort: a folder that cannot be synced still has the rename, which a crash may only undo. */
+    private fun syncFolder(dir: File?) {
+        if (dir == null) return
+        try {
+            val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
+            try {
+                Os.fsync(fd)
+            } finally {
+                Os.close(fd)
+            }
+        } catch (_: ErrnoException) {
+            // Nothing to undo: the rename stands.
+        }
+    }
+
+    /** Runs [block]; an `ErrnoException` or an `IOException` becomes a [QuarantineFsException] that says why. */
+    private inline fun <T> guarded(
+        what: String,
+        block: () -> T,
+    ): T =
+        try {
+            block()
+        } catch (e: QuarantineFsException) {
+            throw e
+        } catch (e: FileAlreadyExistsException) {
+            throw e
+        } catch (e: ErrnoException) {
+            throw QuarantineFsException(failureOf(e.errno), "$what failed", e)
+        } catch (e: IOException) {
+            val errno = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<ErrnoException>().firstOrNull()
+            throw QuarantineFsException(errno?.let { failureOf(it.errno) } ?: FsFailure.OTHER, "$what failed", e)
+        }
+
+    private fun failureOf(errno: Int): FsFailure =
+        when (errno) {
+            OsConstants.ENOSPC, OsConstants.EDQUOT -> FsFailure.NO_SPACE
+            OsConstants.EROFS -> FsFailure.READ_ONLY
+            OsConstants.EACCES, OsConstants.EPERM -> FsFailure.NO_PERMISSION
+            else -> FsFailure.OTHER
+        }
+
+    internal companion object {
+        private const val MS_PER_S = 1_000L
+        private const val NS_PER_MS = 1_000_000L
+        private const val BUFFER = 64 * 1024
+
+        /**
+         * The copy of [AndroidQuarantineFs.copyToPart], shared with the tests' fake so that they run this code: reads
+         * with `pread` (`FileChannel.read(buffer, position)`) from 0 to the end, so the descriptor's offset is neither
+         * read nor moved. The stream over [from]'s descriptor is not closed: on Android it does not own the descriptor,
+         * and closing it on the JVM would close [from].
+         */
+        fun copyFromStart(
+            from: ParcelFileDescriptor,
+            part: File,
+        ): Long {
+            val channel = FileInputStream(from.fileDescriptor).channel
+            val buffer = ByteBuffer.allocate(BUFFER)
+            var position = 0L
+            Files
+                .newOutputStream(
+                    part.toPath(),
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.WRITE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                ).use { out ->
+                    while (true) {
+                        buffer.clear()
+                        val n = channel.read(buffer, position)
+                        if (n < 0) break
+                        out.write(buffer.array(), 0, n)
+                        position += n
+                    }
+                }
+            return position
+        }
+
+        private fun digestAll(
+            input: FileInputStream,
+            digest: MessageDigest,
+        ) {
+            val buffer = ByteArray(BUFFER)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+
+        /** [f]'s SHA-256 in lowercase hex, or null if it cannot be read. */
+        fun sha256Of(f: File): String? =
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                FileInputStream(f).use { input -> digestAll(input, digest) }
+                digest.digest().joinToString("") { "%02x".format(it) }
+            } catch (_: IOException) {
+                null
+            }
+    }
+}

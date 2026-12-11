@@ -2,7 +2,9 @@
 package io.github.egt17baa.egtkorin
 
 import android.content.Context
+import android.os.Environment
 import android.os.SystemClock
+import android.os.storage.StorageManager
 import android.util.Log
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -38,6 +40,8 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.purgeExpired
+import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
+import io.github.egt17baa.egtkorin.files.Quarantine
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
@@ -68,6 +72,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import io.github.egt17baa.egtkorin.apps.pauseAppScan as persistPauseAndCancel
@@ -229,6 +234,59 @@ class AppGraph(
      */
     val analyzer: Analyzer by lazy { AnalyzerClient(ServiceAnalyzerBinder(appContext)) }
 
+    /**
+     * The process's only file quarantine (Plan 5b §5.6), in `noBackupFilesDir/quarantine`. A restore stays inside
+     * shared storage: the primary volume and every mounted one (an SD card).
+     */
+    val quarantine: Quarantine by lazy {
+        Quarantine(
+            dir = quarantineDir,
+            dao = db.quarantine(),
+            restored = db.restoredFiles(),
+            fs = AndroidQuarantineFs(appContext.contentResolver),
+            results = db.fileScans(),
+            analyzerVersion = native::nativeAnalyzerVersion,
+            hashesListAt = { listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix },
+            sharedRoots = ::sharedStorageRoots,
+            clock = System::currentTimeMillis,
+            ids = { UUID.randomUUID().toString() },
+            restoredSuffix = { appContext.getString(R.string.files_restored_name_suffix) },
+        )
+    }
+
+    private val quarantineDir: File get() = File(appContext.noBackupFilesDir, QUARANTINE_DIR)
+
+    private fun sharedStorageRoots(): List<File> {
+        val volumes =
+            appContext
+                .getSystemService(StorageManager::class.java)
+                ?.storageVolumes
+                .orEmpty()
+                .mapNotNull { it.directory }
+        // The primary shared storage root; «Acceso a todos los archivos» reaches it by path.
+        val primary = Environment.getExternalStorageDirectory()
+        return (listOf(primary) + volumes).distinct()
+    }
+
+    /**
+     * Finishes or undoes, in the background, what a dying process left half done in the quarantine (spec Plan 5b
+     * §5.6, §5.12). Called once per app process from `EgtKorinApplication.onCreate`, never in the isolated analyzer.
+     * Without a quarantine folder no row can exist (a move creates it first), so nothing is read. Contained.
+     */
+    @Suppress("TooGenericExceptionCaught") // Contained: start-up must never fail because of the quarantine.
+    fun recoverQuarantine() {
+        if (!quarantineDir.isDirectory) return
+        background.launch {
+            try {
+                quarantine.recover()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLog("quarantine: recovery failed", e)
+            }
+        }
+    }
+
     /** What the DNS filter is doing; written by the VPN service, read through [filter]. */
     val filterStatus = FilterStatus()
 
@@ -374,6 +432,7 @@ class AppGraph(
         const val SETTINGS_FILE = "settings"
         const val SCAN_CURSOR_FILE = "app_scan"
         const val LISTS_DIR = "lists"
+        const val QUARANTINE_DIR = "quarantine"
         const val TRACKERS_ASSET = "trackers.json"
         const val NOTICE_ASSET = "NOTICE"
         const val TAG = "EgtKorin"

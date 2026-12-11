@@ -1643,6 +1643,40 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   se lee como `UNSCANNED` y toda escritura válida empareja `UNSCANNED` con `FAILED`; una fila `UNSCANNED` con otro
   estado (`verdictUnread`) se vuelve a analizar desde sus APK en la siguiente pasada: nunca se salta, ni se vuelve a
   emparejar desde sus hashes, ni se repuntúa. Los archivos siguen la misma regla en la tarea 16.
+- **Cuarentena** (tarea 15; spec Plan 5b §5.6 y §5.12; `files/Quarantine.kt`, `QuarantineFs.kt`, `RestoreNames.kt`;
+  `AppGraph.quarantine`). Cada archivo se guarda como `noBackupFilesDir/quarantine/<id>.q`, sin su extensión; el
+  nombre, la carpeta, la fecha, el motivo, el SHA-256 y el tamaño están en Room (`quarantine`). Una operación a la vez
+  (`Mutex`), en `Dispatchers.IO`. Cada paso pasa por `QuarantineFs` (la real, `AndroidQuarantineFs`: `Os.rename` con
+  `fsync` de la carpeta, `Os.remove`, `Os.stat`, `FileChannel.force`, `StatFs`, `DocumentsContract.deleteDocument`,
+  creación exclusiva con `CREATE_NEW`), para que las pruebas corten el proceso tras cualquier paso.
+  - **Mover**: fila `MOVING` ⇒ si quedan menos de tamaño + 16 MiB libres, `NO_SPACE` ⇒ copia desde el **mismo**
+    descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
+    desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q` ⇒ ruta:
+    la identidad del descriptor (dispositivo, inodo, tamaño y fecha) debe ser la de la ruta (si no, `Changed`) y se
+    borra el original (`EROFS` ⇒ `SD_READ_ONLY`; `EACCES`/`EPERM` y cualquier otro error ⇒ `NO_PERMISSION`); elegido:
+    `deleteDocument` (falso ⇒ `PROVIDER_REFUSED_DELETE`) ⇒ `HELD`. Todo fallo anterior al borrado del original borra
+    `.part`, `.q` y la fila: el archivo sigue en su sitio y el resultado lo dice.
+  - **Restaurar** (la confirmación es de la interfaz): un archivo elegido o compartido da `NeedsSaveAs` y se
+    restaura con `restoreTo` en el documento que el usuario creó con «Guardar como»; no entra en `restored_files` ni
+    escribe fila de resultado (§5.6). Uno con ruta: hash de `.q`; la carpeta debe ser absoluta, sin `.` ni `..` y
+    estar dentro del almacenamiento compartido (`StorageManager.storageVolumes` y el principal) también tras resolver
+    enlaces; se recrea si falta (si no se puede ⇒ `Kept(folder_unavailable)`); nombre libre «nombre.ext», «nombre
+    (restaurado).ext», «nombre (restaurado 2).ext»… hasta 999 (`files_restored_name_suffix`), siempre creado con
+    creación exclusiva: nunca sobrescribe. Fila `RESTORING` con el destino **antes** de crear e identidad del creado
+    **antes** del primer byte [S8]; copia, hash del restaurado, `restored_files`, fila de `file_scan_results` con el
+    veredicto del motivo, la fecha y tamaño del restaurado, el analizador y la lista actuales y la marca que
+    merecería (`NOT_MOVED` para una coincidencia, `RISK` para un riesgo: no se publica nada) [S10]; se borran `.q` y
+    la fila. Motivos de `Kept`: `folder_unavailable`, `no_permission`, `names_exhausted`, `hash_mismatch` y
+    `not_held` (la fila ya no está retenida).
+  - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila.
+  - **Al arrancar** (`EgtKorinApplication.onCreate` ⇒ `AppGraph.recoverQuarantine()`, en segundo plano, solo en el
+    proceso de la app y solo si existe la carpeta): `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original
+    entero ⇒ se termina el borrado; `.q` correcto sin original ⇒ `HELD`; elegido con `.q` ⇒ `HELD`. Una `.q` que ya
+    no da su hash se borra solo si el original sigue entero; si no, se queda `HELD` (puede ser lo único que queda;
+    restaurarla dice `hash_mismatch`). `RESTORING`: destino con el hash ⇒ se termina; si no, se borra el destino solo
+    si su identidad es la guardada, y vuelve a `HELD`. `DELETING` ⇒ se termina. Todo `.part` sin fila `MOVING` se
+    borra; una `.q` sin fila no se borra nunca. Lo que no se puede leer ahora espera al arranque siguiente. Un corte
+    entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie borra (aceptado, [S8]).
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las

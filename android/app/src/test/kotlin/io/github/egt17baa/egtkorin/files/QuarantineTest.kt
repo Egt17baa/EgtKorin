@@ -1,0 +1,671 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.nio.file.Files
+import java.security.MessageDigest
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@Suppress("LargeClass") // One test per rule of the quarantine (spec Plan 5b §5.6), kept together with their fakes.
+class QuarantineTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var cutter: Cutter
+    private lateinit var fs: FakeQuarantineFs
+    private lateinit var dao: FakeQuarantineDao
+    private lateinit var restored: FakeRestoredFileDao
+    private lateinit var results: FakeFileScanDao
+    private lateinit var shared: File
+    private lateinit var qdir: File
+    private var nextId = 0
+    private var round = 0
+    private val opened = mutableListOf<OpenedFile>()
+
+    @Before
+    fun setUp() = fresh()
+
+    @After
+    fun closeAll() {
+        opened.forEach { it.close() }
+    }
+
+    /** A new world: empty shared storage, quarantine folder and tables. */
+    private fun fresh() {
+        round++
+        cutter = Cutter()
+        fs = FakeQuarantineFs(cutter)
+        dao = FakeQuarantineDao(cutter)
+        restored = FakeRestoredFileDao(cutter)
+        results = FakeFileScanDao(cutter)
+        shared = tmp.newFolder("storage$round")
+        qdir = File(tmp.root, "nobackup$round/quarantine")
+    }
+
+    private fun quarantine() =
+        Quarantine(
+            dir = qdir,
+            dao = dao,
+            restored = restored,
+            fs = fs,
+            results = results,
+            analyzerVersion = { ANALYZER_VERSION },
+            hashesListAt = { LIST_AT },
+            sharedRoots = { listOf(shared) },
+            clock = { NOW },
+            ids = { "id${++nextId}" },
+            restoredSuffix = { "restaurado" },
+        )
+
+    private fun file(
+        rel: String,
+        content: String = CONTENT,
+    ): File = File(shared, rel).apply { parentFile!!.mkdirs() }.also { it.writeText(content) }
+
+    private fun open(
+        f: File,
+        name: String = f.name,
+    ): OpenedFile =
+        OpenedFile(
+            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY),
+            FakeQuarantineFs.identityOf(f),
+            name,
+            null,
+        ).also { opened += it }
+
+    private suspend fun movePath(
+        f: File,
+        sha: String = sha(f.readText()),
+        reason: QuarantineReason = QuarantineReason.KNOWN_MALWARE,
+        findings: List<FileFinding> = emptyList(),
+        q: Quarantine = quarantine(),
+    ): MoveResult = q.move(open(f), FileSource.Path(f), sha, reason, findings)
+
+    /** A picked document: its bytes in a file outside shared storage, its existence in [FakeQuarantineFs.documents]. */
+    private suspend fun movePicked(q: Quarantine = quarantine()): Pair<MoveResult, Uri> {
+        val bytes = File(tmp.root, "provider$round").apply { writeText(CONTENT) }
+        val uri = Uri.parse("content://provider/document/$round")
+        fs.documents += uri
+        val opened = open(bytes, "evil.apk")
+        val result = q.move(opened, FileSource.Picked(uri), sha(CONTENT), QuarantineReason.KNOWN_MALWARE, emptyList())
+        return result to uri
+    }
+
+    private fun rows(): Collection<QuarantineEntity> = dao.rows.value.values
+
+    private fun qFiles(): List<File> = qdir.listFiles()?.toList().orEmpty()
+
+    private fun stored(row: QuarantineEntity) = File(qdir, row.storedName)
+
+    private fun assertNothingInQuarantine() {
+        assertTrue("rows: ${rows()}", rows().isEmpty())
+        assertTrue("files: ${qFiles()}", qFiles().isEmpty())
+    }
+
+    /** After recovery: only HELD rows, each with its `.q`, no `.part`, no `.q` without a row. */
+    private fun assertSettled() {
+        assertTrue("rows: ${rows()}", rows().all { it.state == QuarantineState.HELD })
+        assertTrue("parts: ${qFiles()}", qFiles().none { it.name.endsWith(".part") })
+        assertEquals(rows().map { it.storedName }.toSet(), qFiles().map { it.name }.toSet())
+    }
+
+    private fun copiesInQuarantine(): Int = rows().count { stored(it).exists() && stored(it).readText() == CONTENT }
+
+    // --- Moving ---
+
+    @Test
+    fun `move_path_cut_after_each_step_recovers - exactly one copy, the original or the q`() =
+        runBlocking {
+            var n = 1
+            while (true) {
+                fresh()
+                val f = file("Download/evil.apk")
+                cutter.cutAfter = n
+                val done =
+                    try {
+                        assertTrue(movePath(f) is MoveResult.Moved)
+                        true
+                    } catch (_: Cut) {
+                        false
+                    }
+                cutter.disarm()
+                quarantine().recover()
+                assertSettled()
+                val atPath = if (f.exists() && f.readText() == CONTENT) 1 else 0
+                assertEquals("cut after step $n (${cutter.steps.getOrNull(n - 1)})", 1, atPath + copiesInQuarantine())
+                if (done) break
+                n++
+            }
+            assertTrue("steps: $n", n > 6)
+        }
+
+    @Test
+    fun `move_picked_cut_after_each_step_recovers - never zero copies, never a pending row`() =
+        runBlocking {
+            var n = 1
+            while (true) {
+                fresh()
+                cutter.cutAfter = n
+                var uri: Uri? = null
+                val done =
+                    try {
+                        val (result, u) = movePicked()
+                        uri = u
+                        assertTrue(result is MoveResult.Moved)
+                        true
+                    } catch (_: Cut) {
+                        false
+                    }
+                cutter.disarm()
+                quarantine().recover()
+                assertSettled()
+                val document = if (fs.documents.isNotEmpty()) 1 else 0
+                assertTrue("cut after step $n", document + copiesInQuarantine() >= 1)
+                if (done) {
+                    assertTrue(uri !in fs.documents)
+                    assertEquals(1, copiesInQuarantine())
+                    break
+                }
+                n++
+            }
+            assertTrue("steps: $n", n > 5)
+        }
+
+    @Test
+    fun `copy_hash_mismatch_is_changed_not_moved`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            assertEquals(MoveResult.Changed, movePath(f, sha = sha("what was analysed")))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+        }
+
+    @Test
+    fun `original_replaced_after_analysis_is_changed_not_deleted`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val opened = open(f)
+            val sha = sha(CONTENT)
+            check(f.delete())
+            f.writeText("a new file under the same name")
+            val r = quarantine().move(opened, FileSource.Path(f), sha, QuarantineReason.KNOWN_MALWARE, emptyList())
+            assertEquals(MoveResult.Changed, r)
+            assertEquals("a new file under the same name", f.readText())
+            assertNothingInQuarantine()
+        }
+
+    @Test
+    fun `disk_full_during_copy_keeps_original_and_reports_no_space`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            fs.free = CONTENT.length + SPACE_MARGIN - 1
+            assertEquals(MoveResult.NotMoved(MoveFailure.NO_SPACE), movePath(f))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+
+            fs.free = Long.MAX_VALUE
+            fs.copyFailure = FsFailure.NO_SPACE
+            assertEquals(MoveResult.NotMoved(MoveFailure.NO_SPACE), movePath(f))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine() // review point 4: no `.part` left behind
+        }
+
+    @Test
+    fun `sd_read_only_reports_sd_card - and a refused delete reports the permission`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            fs.deleteFailures[f.path] = FsFailure.READ_ONLY
+            assertEquals(MoveResult.NotMoved(MoveFailure.SD_READ_ONLY), movePath(f))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+
+            fs.deleteFailures[f.path] = FsFailure.NO_PERMISSION
+            assertEquals(MoveResult.NotMoved(MoveFailure.NO_PERMISSION), movePath(f))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+        }
+
+    @Test
+    fun `picked_without_delete_support_is_provider_refused`() =
+        runBlocking {
+            fs.deleteDocumentSupported = false
+            val (result, uri) = movePicked()
+            assertEquals(MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE), result)
+            assertTrue(uri in fs.documents)
+            assertNothingInQuarantine()
+        }
+
+    @Test
+    fun `stored_name_has_no_original_extension`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            val row = dao.get(id)!!
+            assertEquals("$id.q", row.storedName)
+            assertEquals("evil.apk", row.originalName)
+            assertEquals(f.parent, row.originalDir)
+            assertEquals(QuarantineOrigin.PATH, row.origin)
+            assertEquals(CONTENT.length.toLong(), row.size)
+            assertEquals(sha(CONTENT), row.sha256)
+            assertEquals(listOf("$id.q"), qFiles().map { it.name })
+            assertFalse(f.exists())
+        }
+
+    @Test
+    fun `copy_after_hash_reads_from_offset_zero - the descriptor left at the end by a double hash`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val o = open(f)
+            val input = FileInputStream(o.pfd.fileDescriptor)
+            repeat(2) { check(input.readBytes().size >= 0) } // reads to the end and moves the shared offset there
+            assertEquals(CONTENT.length.toLong(), input.channel.position())
+            val r = quarantine().move(o, FileSource.Path(f), sha(CONTENT), QuarantineReason.KNOWN_MALWARE, emptyList())
+            val id = (r as MoveResult.Moved).id
+            assertEquals(CONTENT, stored(dao.get(id)!!).readText())
+        }
+
+    @Test
+    fun `usage_counts_files_and_bytes`() =
+        runBlocking {
+            val q = quarantine()
+            assertEquals(QuarantineUsage.EMPTY, q.usage.first())
+            movePath(file("Download/a.apk", "aaaa"), q = q)
+            movePath(file("Download/b.zip", "bbbbbbbbbb"), q = q)
+            assertEquals(QuarantineUsage(2, 14), q.usage.first())
+        }
+
+    // --- Restoring ---
+
+    @Test
+    fun `restore_recreates_missing_folder`() =
+        runBlocking {
+            val f = file("Download/Sub/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            check(f.parentFile!!.delete())
+            assertEquals(RestoreResult.Restored(f.path), quarantine().restore(id))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+        }
+
+    @Test
+    fun `restore_name_taken_uses_restaurado_then_2`() =
+        runBlocking {
+            val f = file("Download/name.ext")
+            val id = (movePath(f) as MoveResult.Moved).id
+            file("Download/name.ext", "x")
+            file("Download/name (restaurado).ext", "y")
+            val r = quarantine().restore(id)
+            val target = File(f.parentFile, "name (restaurado 2).ext")
+            assertEquals(RestoreResult.Restored(target.path), r)
+            assertEquals(CONTENT, target.readText())
+            assertEquals("x", f.readText())
+            assertEquals("y", File(f.parentFile, "name (restaurado).ext").readText())
+        }
+
+    @Test
+    fun `restore_never_overwrites_when_name_appears_meanwhile`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            fs.beforeCreate = { if (it.name == "evil.apk") it.writeText("foreign") }
+            val r = quarantine().restore(id)
+            val target = File(f.parentFile, "evil (restaurado).apk")
+            assertEquals(RestoreResult.Restored(target.path), r)
+            assertEquals("foreign", f.readText())
+            assertEquals(CONTENT, target.readText())
+        }
+
+    @Test
+    fun `restore_all_names_taken_keeps_it_in_quarantine`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            fs.beforeCreate = { it.writeText("foreign") }
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.NAMES_EXHAUSTED), quarantine().restore(id))
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertEquals(CONTENT, stored(dao.get(id)!!).readText())
+            assertTrue(f.parentFile!!.listFiles()!!.all { it.readText() == "foreign" })
+        }
+
+    @Test
+    fun `restore_cut_after_each_step_recovers - one full copy, at most an empty file of ours besides`() =
+        runBlocking {
+            var n = 1
+            while (true) {
+                fresh()
+                val f = file("Download/evil.apk")
+                val id = (movePath(f) as MoveResult.Moved).id
+                val before = cutter.count
+                cutter.cutAfter = before + n
+                val done =
+                    try {
+                        assertEquals(RestoreResult.Restored(f.path), quarantine().restore(id))
+                        true
+                    } catch (_: Cut) {
+                        false
+                    }
+                cutter.disarm()
+                quarantine().recover()
+                assertSettled()
+                val inFolder = f.parentFile!!.listFiles()!!.toList()
+                val full = inFolder.count { it.readText() == CONTENT }
+                val onlyOursOrEmpty = inFolder.all { it.readText() == CONTENT || it.length() == 0L }
+                assertTrue("cut after restore step $n: $inFolder", onlyOursOrEmpty)
+                assertEquals("cut after restore step $n", 1, full + copiesInQuarantine())
+                if (full == 1) {
+                    val path = inFolder.first { it.readText() == CONTENT }.path
+                    assertNotNull(restored.get(path))
+                    assertNotNull(results.get(path))
+                }
+                if (done) break
+                n++
+            }
+            assertTrue("steps: $n", n > 6)
+        }
+
+    @Test
+    fun `restore_cut_before_create_never_deletes_a_foreign_file`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            cutter.cutAt = "row RESTORING"
+            try {
+                quarantine().restore(id)
+                error("not cut")
+            } catch (_: Cut) {
+                cutter.disarm()
+            }
+            assertEquals(f.path, dao.get(id)!!.restoreTarget)
+            f.writeText("another writer took the name")
+            quarantine().recover()
+            assertEquals("another writer took the name", f.readText())
+            val row = dao.get(id)!!
+            assertEquals(QuarantineState.HELD, row.state)
+            assertNull(row.restoreTarget)
+            assertEquals(CONTENT, stored(row).readText())
+        }
+
+    @Test
+    fun `restore_cut_after_create_leaves_only_an_empty_file`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            cutter.cutAt = "createExclusive"
+            try {
+                quarantine().restore(id)
+                error("not cut")
+            } catch (_: Cut) {
+                cutter.disarm()
+            }
+            quarantine().recover()
+            assertTrue(f.exists())
+            assertEquals(0L, f.length())
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertEquals(CONTENT, stored(dao.get(id)!!).readText())
+            // The next restore never overwrites that empty file: it takes another name.
+            val next = File(f.parentFile, "evil (restaurado).apk")
+            assertEquals(RestoreResult.Restored(next.path), quarantine().restore(id))
+            assertEquals(0L, f.length())
+            assertEquals(CONTENT, next.readText())
+        }
+
+    @Test
+    fun `restore_rejects_slash_dot_dotdot_and_outside_shared_storage`() =
+        runBlocking {
+            val outside = tmp.newFolder("outside")
+            Files.createSymbolicLink(File(shared, "link").toPath(), outside.toPath())
+            val download = File(shared, "Download").apply { mkdirs() }
+            val cases =
+                listOf(
+                    "a/b" to download.path,
+                    "." to download.path,
+                    ".." to download.path,
+                    "" to download.path,
+                    "a\u0000b" to download.path,
+                    "evil.apk" to outside.path,
+                    "evil.apk" to "${shared.path}/../outside",
+                    "evil.apk" to File(shared, "link").path,
+                    "evil.apk" to "Download",
+                )
+            for ((name, dir) in cases) {
+                val row = held(name, dir)
+                val r = quarantine().restore(row.id)
+                assertEquals("$name in $dir", RestoreResult.Kept(RestoreResult.Kept.FOLDER_UNAVAILABLE), r)
+                assertEquals(QuarantineState.HELD, dao.get(row.id)!!.state)
+                assertEquals(CONTENT, stored(row).readText())
+            }
+            assertTrue(outside.listFiles()!!.isEmpty())
+            assertTrue(download.listFiles()!!.isEmpty())
+            assertTrue(restored.rows.isEmpty())
+        }
+
+    @Test
+    fun `unavailable_folder_keeps_in_quarantine_with_reason`() =
+        runBlocking {
+            val f = file("Card/Sub/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            check(f.parentFile!!.delete())
+            fs.unmakeable += f.parent!!
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.FOLDER_UNAVAILABLE), quarantine().restore(id))
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertEquals(CONTENT, stored(dao.get(id)!!).readText())
+
+            fs.unmakeable.clear()
+            fs.createFailures[f.path] = FsFailure.NO_PERMISSION
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.NO_PERMISSION), quarantine().restore(id))
+            val row = dao.get(id)!!
+            assertEquals(QuarantineState.HELD, row.state)
+            assertNull(row.restoreTarget)
+            assertEquals(CONTENT, stored(row).readText())
+            assertFalse(f.exists())
+        }
+
+    @Test
+    fun `restore_with_a_copy_that_no_longer_hashes_keeps_it`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            stored(dao.get(id)!!).writeText("damaged")
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH), quarantine().restore(id))
+            assertFalse(f.exists())
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+        }
+
+    @Test
+    fun `restored_match_recorded_in_restored_files`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            assertEquals(RestoreResult.Restored(f.path), quarantine().restore(id))
+            val rec = restored.get(f.path)!!
+            assertEquals(sha(CONTENT), rec.sha256)
+            assertEquals(NOW, rec.restoredMs)
+        }
+
+    @Test
+    fun `restore_writes_row_with_restored_stamp_and_mark`() =
+        runBlocking {
+            val match = file("Download/evil.apk")
+            val matchId = (movePath(match) as MoveResult.Moved).id
+            val findings = listOf(FileFinding("office_macro", "word/vbaProject.bin"))
+            val risk = file("Download/doc.docm", "macro")
+            val riskMove = movePath(risk, reason = QuarantineReason.RISK_BY_USER, findings = findings)
+            val riskId = (riskMove as MoveResult.Moved).id
+
+            quarantine().restore(matchId)
+            quarantine().restore(riskId)
+
+            val m = results.get(match.path)!!
+            val stamp = FakeQuarantineFs.identityOf(match)!!
+            assertEquals(FileVerdict.KNOWN_MALWARE, m.verdict)
+            assertEquals(FileStatus.COMPLETE, m.status)
+            assertEquals(stamp.size, m.size)
+            assertEquals(stamp.mtimeMs, m.mtimeMs)
+            assertEquals(sha(CONTENT), m.sha256)
+            assertEquals(ANALYZER_VERSION, m.analyzerVersion)
+            assertEquals(LIST_AT, m.hashesListAtUnix)
+            assertEquals(NOW, m.scannedAtMs)
+            assertNull(m.moveFailure)
+            assertEquals("NOT_MOVED", m.alertedKind)
+
+            val r = results.get(risk.path)!!
+            assertEquals(FileVerdict.RISK, r.verdict)
+            assertEquals(findings, r.findings)
+            assertEquals(FakeQuarantineFs.identityOf(risk)!!.size, r.size)
+            assertEquals("RISK", r.alertedKind)
+        }
+
+    @Test
+    fun `picked_restore_needs_save_as`() =
+        runBlocking {
+            val (result, _) = movePicked()
+            val id = (result as MoveResult.Moved).id
+            val row = dao.get(id)!!
+            assertEquals(QuarantineOrigin.PICKED, row.origin)
+            assertNull(row.originalDir)
+            assertEquals("evil.apk", row.originalName)
+
+            assertEquals(RestoreResult.NeedsSaveAs, quarantine().restore(id))
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertEquals(CONTENT, stored(row).readText())
+
+            val out = ByteArrayOutputStream()
+            assertTrue(quarantine().restoreTo(id, out) is RestoreResult.Restored)
+            assertEquals(CONTENT, out.toString(Charsets.UTF_8.name()))
+            assertNothingInQuarantine()
+            // §5.6: a document saved where the user chose has no known path: not recorded, not in the shield.
+            assertTrue(restored.rows.isEmpty())
+            assertTrue(results.rows.value.isEmpty())
+        }
+
+    // --- Deleting and recovery ---
+
+    @Test
+    fun `delete_cut_recovers - a confirmed delete always ends deleted`() =
+        runBlocking {
+            var n = 1
+            while (true) {
+                fresh()
+                val id = (movePath(file("Download/evil.apk")) as MoveResult.Moved).id
+                cutter.cutAfter = cutter.count + n
+                val done =
+                    try {
+                        assertTrue(quarantine().delete(id))
+                        true
+                    } catch (_: Cut) {
+                        false
+                    }
+                cutter.disarm()
+                quarantine().recover()
+                assertNothingInQuarantine()
+                if (done) break
+                n++
+            }
+            assertTrue("steps: $n", n >= 3)
+        }
+
+    @Test
+    fun `delete_of_an_unknown_id_deletes_nothing`() =
+        runBlocking {
+            val id = (movePath(file("Download/evil.apk")) as MoveResult.Moved).id
+            assertFalse(quarantine().delete("nope"))
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertEquals(1, qFiles().size)
+        }
+
+    @Test
+    fun `orphan_part_deleted_on_recover`() =
+        runBlocking {
+            qdir.mkdirs()
+            val orphan = File(qdir, "stray.part").apply { writeText("half") }
+            val strayQ = File(qdir, "stray.q").apply { writeText("never deleted without confirmation") }
+            assertTrue(quarantine().recover() >= 1)
+            assertFalse(orphan.exists())
+            assertTrue(strayQ.exists())
+        }
+
+    @Test
+    fun `recover_keeps_a_copy_that_no_longer_hashes_when_the_original_is_gone`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            val row = dao.get(id)!!
+            dao.upsert(row.copy(state = QuarantineState.MOVING))
+            stored(row).writeText("damaged")
+            quarantine().recover()
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertEquals("damaged", stored(row).readText())
+        }
+
+    /** A HELD row written directly (names and folders no move would store), with its `.q`. */
+    private suspend fun held(
+        name: String,
+        dir: String,
+    ): QuarantineEntity {
+        val id = "held${++nextId}"
+        qdir.mkdirs()
+        File(qdir, "$id.q").writeText(CONTENT)
+        val row =
+            QuarantineEntity(
+                id = id,
+                storedName = "$id.q",
+                originalName = name,
+                originalDir = dir,
+                origin = QuarantineOrigin.PATH,
+                addedMs = NOW,
+                reason = QuarantineReason.KNOWN_MALWARE,
+                findings = emptyList(),
+                sha256 = sha(CONTENT),
+                size = CONTENT.length.toLong(),
+                state = QuarantineState.HELD,
+                restoreTarget = null,
+                restoreDev = null,
+                restoreIno = null,
+                alertedKind = null,
+            )
+        dao.upsert(row)
+        return row
+    }
+
+    private companion object {
+        const val CONTENT = "X5O!P%@AP[4\\PZX54(P^)7CC)7}\$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!\$H+H*"
+        const val ANALYZER_VERSION = 7
+        const val LIST_AT = 1_234L
+        const val NOW = 5_000L
+        const val SPACE_MARGIN = 16L * 1024 * 1024
+
+        fun sha(s: String): String =
+            MessageDigest
+                .getInstance("SHA-256")
+                .digest(s.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+    }
+}
