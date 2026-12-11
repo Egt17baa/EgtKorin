@@ -1449,10 +1449,10 @@ fn build_csv_empty_file_hash_dropped() {
     let a = "a1".repeat(32);
     f.csv_source("csv", "SHA256", &format!("SHA256,x\n{empty},e\n{a},a\n"));
     let out = assert_ok(&f.run(&[]));
-    // The source read two valid hashes; the set drops the empty-file one and counts it as skipped.
+    // The empty-file hash is not an entry of its source (7c review m5): skipped there, and so for the kind.
     assert_eq!(
         BuildFixture::source_lines(&out),
-        ["source csv entries=2 skipped=0"]
+        ["source csv entries=1 skipped=1"]
     );
     assert!(
         stdout_line(&out, "hashes").starts_with("hashes entries=1 skipped=1 "),
@@ -1461,6 +1461,32 @@ fn build_csv_empty_file_hash_dropped() {
     let set = korin_core::hashset::HashSet256::from_bytes(&f.list_bytes("hashes")).unwrap();
     assert_eq!(set.len(), 1);
     assert!(!set.contains(&<[u8; 32]>::try_from(hex::decode(empty).unwrap()).unwrap()));
+}
+
+#[test]
+fn build_source_with_only_the_empty_file_hash_fails_with_2() {
+    // 7c review m5: the SHA-256 of zero bytes is never a hash-list entry, so a source whose only valid row is
+    // that hash has no valid entries and is refused like any other dead source (plain lines and CSV alike).
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let mut f = BuildFixture::new("csv-only-empty-hash");
+    f.source("dl", "ads", "domains", "a.example\n");
+    f.csv_source("csv", "SHA256", &format!("SHA256,x\n{empty},e\n"));
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("source csv has no valid entries"));
+    assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 0);
+
+    let mut f = BuildFixture::new("lines-only-empty-hash");
+    f.source("dl", "ads", "domains", "a.example\n");
+    f.source(
+        "h",
+        "hashes",
+        "hashes",
+        &format!("# only the empty file\n{}\n", empty.to_uppercase()),
+    );
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("source h has no valid entries"));
 }
 
 /// Runs a build with a `hashes-csv` source edited by `edit` (plus a domain source); returns exit code and stderr.

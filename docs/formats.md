@@ -110,7 +110,8 @@ campo de la columna no es exactamente 64 caracteres hexadecimales (mayúsculas o
 con `U+FFFD` de la lectura con pérdida tampoco lo es). Errores (`CsvHashError`): sin cabecera, o con una
 comilla sin cerrar (`NoHeader`); la cabecera no tiene la columna (`MissingColumn`) o la tiene dos veces
 (`DuplicateColumn`); cabecera de más de 64 KiB o de más de 256 campos (`HeaderTooLarge`). Como en la
-entrada por líneas, el SHA-256 del fichero vacío se devuelve y lo quita `HashSet256::build`.
+entrada por líneas, el SHA-256 del fichero vacío se devuelve y lo quita `HashSet256::build` (`korin lists
+build` no lo cuenta como entrada de su fuente).
 
 ## Manifiesto firmado
 
@@ -251,7 +252,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   así que `other.example.com` solo queda bloqueado si alguna fuente lo lista por sí mismo. No se
   aplica a `hashes`.
 - **Hashes.** `parse_hash_lines` (KHS1, arriba); el SHA-256 del fichero vacío se descarta y cuenta
-  en `skipped`.
+  en `skipped`, también en la línea de su fuente: nunca es una entrada válida, así que una fuente cuya
+  única fila válida es ese hash no tiene entradas válidas y la compilación se niega (código 2, como
+  cualquier fuente muerta; revisión de la Tarea 7c, m5).
 - **Hashes permitidos (`--hashes-allow`).** Fichero opcional (`lists.yml` pasa
   `data/hashes-allow.txt`): un SHA-256 por línea en hexadecimal **minúsculo** (64 caracteres), `#`
   inicia un comentario (también al final de la línea), líneas vacías ignoradas. Cualquier otra línea
@@ -305,7 +308,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   únicos quitados por `--hashes-allow`). Después, en la misma salida y en el orden de `sources.json`,
   una línea por fuente publicada (no las listas propias ni las fuentes `exclude`):
   `source <id> entries=<n> skipped=<m>` (`n`, entradas válidas leídas de esa fuente antes de
-  deduplicar, de `exclude`, de never-block y de `--hashes-allow`; `m`, sus líneas o filas saltadas).
+  deduplicar, de `exclude`, de never-block y de `--hashes-allow`; `m`, sus líneas o filas saltadas, con
+  el SHA-256 del fichero vacío).
   `lists.yml` las lee para comprobar las fuentes de Echap.
 - **Determinismo.** Con las mismas entradas, `manifest.json` y los `.khs` son idénticos byte a byte,
   salvo `file` y `sha256` de los `.kfl` (la clave SipHash de KFL2 es aleatoria en cada compilación).
