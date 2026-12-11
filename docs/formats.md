@@ -586,7 +586,7 @@ comprueba el plazo: está acotado antes por los dos topes del directorio.
 | `Ratio` | `ratio` | Una entrada que pasa `max_ratio` veces su tamaño comprimido (mínimo 1 MiB). |
 | `Directory` | `directory` | Un directorio central por encima de su tope de bytes o de búsqueda. |
 | `Zip64Locator` | `zip64_locator` | Un localizador ZIP64 que no apunta a su registro, en cualquier nivel. |
-| `Unreadable` | `unreadable` | No es un ZIP que el lector acepte, o una entrada no se puede leer: cifrada, método no admitido, cabecera o nombre ilegibles, tamaños declarados fuera del archivo, error de lectura; o la cabecera local de una entrada no coincide con su registro del directorio central (ver abajo). |
+| `Unreadable` | `unreadable` | No es un ZIP que el lector acepte, o una entrada no se puede leer: cifrada, método no admitido, cabecera o nombre ilegibles, tamaños declarados fuera del archivo, error de lectura; o la cabecera local de una entrada no coincide con su registro del directorio central, o hay entradas locales que el directorio no nombra (ver abajo). |
 | `TimeLimit` | `time_limit` | Venció el plazo; el recorrido para. |
 | `UnicodePath` | `unicode_path` | Los lectores no coinciden en el nombre de una entrada: un campo «Unicode Path» la nombra de otro modo que su cabecera (Rust M1), o la cabecera local de otro modo que el directorio central. |
 | `Duplicates` | `duplicates` | Un ZIP repite un nombre de entrada (en el primer nivel, además, `top_level_duplicates`). |
@@ -615,12 +615,27 @@ directorio. Si algo no coincide, el recorrido da `unreadable` y la entrada se le
 completo. Cada cabecera se lee con un desplazamiento relativo a la posición actual (r2-m1): un lector
 con búfer reutiliza su búfer en cabeceras seguidas, en vez de rellenar 8 KiB por entrada.
 
+**Entradas locales que el directorio no nombra (revisión de la Tarea 10, I1).** Un lector en flujo
+extrae, en orden, todas las entradas locales que encuentra desde el principio, también las que ningún
+registro del directorio nombra. Por eso, tras recorrer un nivel, sus entradas locales, ordenadas por
+posición, deben ir seguidas sin hueco: cada una acaba (datos y, con bit 3, descriptor) justo donde
+empieza la siguiente. Además, lo que hay antes de la primera no puede empezar por `PK\x03\x04` (un ZIP
+pegado delante de otro), y tras la última no puede haber otra cabecera local (sí el bloque de firma de
+un APK u otros datos). Si no, el recorrido da `unreadable`. Solo se leen 4 bytes al principio y 4 tras
+la última entrada; no se busca nada. Un archivo con nombres repetidos ya da `duplicate_names` y no se
+comprueba (el lector de ZIP guarda un solo registro por nombre).
+
 **ZIP detrás de otros datos (revisión de la Tarea 9, o3).** Una entrada se recorre como ZIP anidado si
 empieza por `PK\x03\x04` **o si en sus últimos 66 KiB hay un registro de fin** cuyo comentario cabe
-en ella (un ZIP con datos antepuestos, como un autoextraíble, que abre `java.util.zip.ZipFile`). Si no
-se puede abrir, el recorrido da su motivo (`unreadable`, `zip64_locator`, `directory`), nunca un
-completo. `korin scan` (`scan_bytes`) y `scan::file` aplican lo mismo al archivo de primer nivel. Coste
-conocido: un recurso que por casualidad acaba como un registro de fin deja el análisis incompleto. En `scan_bytes` (y `korin scan`), las reglas de
+en ella (un ZIP con datos antepuestos, como un autoextraíble, que abre `java.util.zip.ZipFile`) y que
+un lector puede abrir (revisión de la Tarea 10, m4): describe un ZIP vacío, necesita ZIP64, o hay una
+firma de registro del directorio (`PK\x01\x02`) donde dice su desplazamiento o justo antes del
+registro de fin según el tamaño del directorio. Si leer esa firma falla, se intenta igual. Un registro
+de fin que no apunta a ningún directorio no lo abre ningún lector y no esconde nada: los bytes son
+datos sin más. Si un ZIP así no se puede abrir, el recorrido da su motivo (`unreadable`,
+`zip64_locator`, `directory`), nunca un completo. `korin scan` (`scan_bytes`) y `scan::file` aplican
+lo mismo al archivo de primer nivel. Coste conocido: un recurso que por casualidad acaba como un
+registro de fin que apunta a una firma de directorio deja el análisis incompleto. En `scan_bytes` (y `korin scan`), las reglas de
 nombre (doble extensión, `.apk`, `classes*.dex` de primer nivel, `vbaProject.bin`) se aplican a
 **todos** los nombres; el hallazgo lleva la ruta del nombre que da el lector.
 
@@ -688,8 +703,9 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
 **APK de primer nivel.** `apk` lleva `package`, `permissions`, `accessibility_service` (un `service`
 cuyo `android:permission` es `BIND_ACCESSIBILITY_SERVICE`), `notification_listener`
 (`BIND_NOTIFICATION_LISTENER_SERVICE`), `device_admin` (un `receiver` con `BIND_DEVICE_ADMIN`),
-`launcher` (alguna `activity` o `activity-alias` con un `intent-filter` que tiene la acción `MAIN` y
-la categoría `LAUNCHER`; `null` si el manifiesto no se leyó entero) y `trackers`. El manifiesto se
+`launcher` (alguna `activity` o `activity-alias` habilitada, hija directa de `<application>`, con
+un `intent-filter` hijo directo que tiene la acción `MAIN` y la categoría `LAUNCHER`; `null` si el
+manifiesto no se leyó entero) y `trackers`. El manifiesto se
 analiza en cuanto se recorre su entrada, sin copiarlo; uno repetido, ilegible, cortado o sin paquete da
 `manifest`, y sus datos quedan desconocidos (`launcher` `null`). Los rastreadores salen del **paso de
 rastreadores de las apps** (`scan::app`) sobre los mismos bytes: los `classes*.dex` de primer nivel,
@@ -701,12 +717,19 @@ anidado no es de la app.
 por el id de recurso de `android:permission` (0x01010006), como Android, o, si el atributo no tiene id,
 por su nombre `permission` (más de lo que lee Android, nunca menos). Para el lanzador, el `name` de
 `action` y `category` se lee como lo lee Android en un `intent-filter`: por espacio de nombres
-`android` y nombre, no por id de recurso; solo cuentan los hijos directos de un `intent-filter` que
-está dentro de una actividad. `launcher` es `Some(true)` si se encontró, `Some(false)` si se leyó todo
+`android` y nombre, no por id de recurso. Solo cuenta lo que Android lee (revisión de la Tarea 10, I2
+y m3): una `activity` o `activity-alias` hija directa del `<application>` hijo del `<manifest>` raíz,
+un `intent-filter` hijo directo de esa actividad, y sus `action` y `category` hijos directos; Android
+se salta una actividad dentro de un `service`, `receiver`, `provider` u otra actividad, y un filtro más
+hondo. Una actividad, alias o aplicación con `android:enabled` falso no muestra icono y no cuenta:
+`android:enabled` se lee por id de recurso (0x0101000e) como lo lee `TypedArray.getBoolean` (un número
+o booleano distinto de 0, o la cadena `1`, `true` o `TRUE`, es verdadero); una referencia a un recurso
+no se puede resolver aquí y cuenta como deshabilitada (nunca un lanzador que quizá no exista). `launcher` es `Some(true)` si se encontró, `Some(false)` si se leyó todo
 el manifiesto sin encontrarlo y `None` si el análisis se cortó (`truncated`).
 
 **Gancho de prueba** (solo con `test-hooks`, ver «Respuesta del analizador»). Un archivo que empieza
-por `EGTKORIN-TEST-HOOK:crash` aborta el proceso; `…:hang` se queda dormido para siempre; `…:probe`
+por `egtkorin-test-hook:crash` (en mayúsculas o minúsculas; en la biblioteca la marca está en
+minúsculas, como la busca android.yml) aborta el proceso; `…:hang` se queda dormido para siempre; `…:probe`
 intenta abrir `/data/user/0/io.github.egt17baa.egtkorin/files`, la cuarentena (`no_backup/quarantine`,
 o `no_backup` si aún no existe) y una conexión TCP a `10.0.2.2:53`, y devuelve en `issues`
 `probe_files_<denied|open>`, `probe_quarantine_<denied|open>` y `probe_net_<denied|open>` (la red
