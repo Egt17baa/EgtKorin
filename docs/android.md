@@ -1121,15 +1121,18 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     `handover`), mira la notificación en primer plano cada 50 ms hasta el final. REPLACE borra el WorkSpec anterior,
     así que no se puede saber si el trabajo viejo ha acabado (re-revisión 3, m-R3-3): al empezar, la notificación id 3
     puede ser también la del worker viejo que se está parando; lo que sigue es del nuevo, y perder su primer plano da
-    un hueco o una cola por encima de los límites, rojo. Registra `background_replace done first_running= filter_off= new_id= handover= samples= fg_samples=
-    gaps= max_gap_ms= tail_ms= held= end= sdk=`. `held`: en primer plano hasta el final, con como mucho un hueco de
+    un hueco o una cola por encima de los límites, rojo. Registra `background_replace done case= first_running= filter_off= new_id= handover= samples=
+    fg_samples= gaps= max_gap_ms= tail_ms= held= end= sdk=`. `held`: en primer plano hasta el final, con como mucho un hueco de
     100 ms como mucho (el relevo de §11) y uno final, al acabar el trabajo, de 2 s como mucho. El worker escribe en
     debug `app scan: foreground entered work=<id>` cuando entra en primer plano: el script exige esa línea con el id
     del trabajo nuevo.
   - Cada segundo el script lee de `dumpsys activity services` las líneas `allow*`/`reason*` del `ServiceRecord` de
-    `SystemForegroundService` y saca los códigos (`allowStartForeground=`, `code:` de su información, el motivo de
-    «while in use») y `tempAllowListReason`: **la razón que da Android para permitir el arranque en primer plano**.
-    Los imprime con el resultado y en el resumen del job.
+    `SystemForegroundService`, y tras la marca la línea `Background started FGS` de `ActivityManager` para el paquete
+    (en API 34 el volcado no trae esos campos; ciclo 7 de la CI), y saca los códigos (`allowStartForeground=`,
+    `mAllowStart_*=`, `code:`, el motivo de «while in use») y `tempAllowListReason`: **la razón que da Android para
+    permitir el arranque en primer plano**. Los imprime con el resultado y en el resumen del job. En el ciclo 7 fue
+    `OP_ACTIVATE_VPN` en 34, 37.0 y 37.2: la app tiene el consentimiento de VPN. Decisiones del director 6 §16 (a):
+    con él, primer plano mantenido y `SUCCEEDED` es el aprobado de §11.
   - `APP_SCAN_END` quita la espera y apaga el módulo, como esperan los pasos siguientes.
   - Rojo si: no hay línea `done` en 16 min; no había un `FULL` en marcha (`first_running=false`); no hubo relevo; el
     filtro no estaba apagado; el `setForeground` del trabajo nuevo no volvió mientras corría (`handover=false`, salvo
@@ -1137,7 +1140,16 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     worker para ese id) ni «refused» (Importante, al director, sin repetir); primer plano perdido antes del final;
     primer plano y «refused» a la vez; ningún código leído del volcado; un código de exención que no es de la app
     (`INSTR`, `SHELL`, listas de permitidos, `TEMP`) o una lista temporal; o la comprobación de fallos de su ventana
-    no es verde. Un código distinto de `PROC_STATE_TOP` y `DENIED` sale como aviso, al director, hasta revisarlo.
+    no es verde. Un código distinto de los vistos (`PROC_STATE_TOP`, `DENIED`, `OP_ACTIVATE_VPN`) se avisa, al
+    director, y no falla.
+  - **Sin el consentimiento de VPN** (§16 b, el último paso del job): `appops set <pkg> ACTIVATE_VPN default`, y el
+    mismo paso dos veces: un `FULL` **arrancado** en el fondo (`APP_SCAN_BACKGROUND_START`, con la app ya en el fondo:
+    enciende el módulo, borra las filas y «Analizar ahora» sin espera; `case=start`) y uno **reemplazado** allí
+    (`case=replace`). Aprueba: primer plano mantenido por otro código legítimo (nunca `OP_ACTIVATE_VPN`, que diría que
+    la retirada no se aplicó), o la línea «refused» y el análisis acaba `SUCCEEDED` (el receptor espera también a una
+    ejecución reprogramada), con la comprobación de fallos limpia. Un análisis que ni entra en primer plano ni acaba es
+    rojo: Importante, al director, sin repetir. Después devuelve el consentimiento (`ACTIVATE_VPN allow`) y lo dice en
+    su registro.
 - **Medidas por API (de la CI).** Se anotan aquí tras cada ejecución. `RealtimeSupport.MEASURED_SDKS` es una lista
   de permitidos (§14, I4; §15): **34, 35, 36 y 37**, porque `FileObserver` vio la escritura de otra app en `Download`
   en cada ejecución medida de cada imagen (de 6,0 a 6,5 s). Cualquier otro SDK, también los futuros, tiene «Revisión

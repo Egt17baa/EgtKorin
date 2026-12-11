@@ -30,7 +30,7 @@ import java.util.UUID
  * (the shell started it), and so could not show what the app does in a real background.
  *
  * The receiver is exported but protected by `android.permission.DUMP`, which the shell holds and no ordinary app can.
- * Three actions:
+ * Four actions:
  * - [START] (the app on screen): the hold flag armed (`AppScanWorker.HOLD_FLAG`: the `FULL` run waits, in the
  *   foreground, before it scans, so there is always a running scan to replace), the module on, the app scan's rows
  *   deleted, «Analizar ahora»;
@@ -43,14 +43,18 @@ import java.util.UUID
  *   new one. What follows is the new work's: losing its foreground gives a gap or a tail over the bounds below, red.
  *   No trace in [RUNNING_TIMEOUT_MS] (a foreground refused, or never asked for): `handover=false` and no samples.
  *   One line is logged at the end:
- *   `background_replace done first_running=<bool> filter_off=<bool> new_id=<uuid|none> handover=<bool> samples=<n>
- *   fg_samples=<n> gaps=<n> max_gap_ms=<n> tail_ms=<n> held=<bool> end=<states> sdk=<n>`. `held`: in the foreground
- *   in the samples to the end, with at most one gap of at most [GAP_MS] (the §11 handover) and a last gap, as the
- *   work ends, of at most [TAIL_MS]. The worker's own trace (`app scan: foreground entered work=<id>`) and «foreground
- *   refused» warning, and the reason Android gives for allowing a foreground start (`dumpsys activity services`), are
- *   read by CI.
+ *   `background_replace done case=<replace|start> first_running=<bool> filter_off=<bool> new_id=<uuid|none>
+ *   handover=<bool> samples=<n> fg_samples=<n> gaps=<n> max_gap_ms=<n> tail_ms=<n> held=<bool> end=<states>
+ *   sdk=<n>`. `held`: in the foreground in the samples to the end, with at most one gap of at most [GAP_MS] (the §11
+ *   handover) and a last gap, as the work ends, of at most [TAIL_MS]. The worker's own trace (`app scan: foreground
+ *   entered work=<id>`) and «foreground refused» warning, and the reason Android gives for allowing a foreground start
+ *   (`dumpsys activity services`, or ActivityManager's «Background started FGS» line), are read by CI.
+ * - [BACKGROUND_START] (the app in the back, none running; director decisions 6 §16 b): the module on and its rows
+ *   deleted from here, then «Analizar ahora» with no hold; the new work is followed and logged as by [REPLACE]
+ *   (`case=start`; `first_running` is then whether one was running before, expected false).
  * - [END]: the hold flag removed and the module off again, as the following CI steps expect.
  */
+@Suppress("TooManyFunctions") // One function per action and per step of following the new work.
 class E2eAppScanReceiver : BroadcastReceiver() {
     override fun onReceive(
         context: Context,
@@ -70,7 +74,8 @@ class E2eAppScanReceiver : BroadcastReceiver() {
             try {
                 when (action) {
                     START -> start(app)
-                    REPLACE -> replace(app, finish)
+                    REPLACE -> replace(app, finish, fromBackground = false)
+                    BACKGROUND_START -> replace(app, finish, fromBackground = true)
                     END -> end(app)
                     else -> Log.w(TAG, "e2e app scan receiver: unknown action $action")
                 }
@@ -89,6 +94,12 @@ class E2eAppScanReceiver : BroadcastReceiver() {
         val hold = holdFile(app)
         hold.parentFile?.mkdirs()
         hold.writeText("")
+        moduleOnWithoutRows(graph)
+        Log.i(TAG, "e2e background_replace start hold=${hold.isFile} enqueued=${graph.resumeAppScan()}")
+    }
+
+    /** The app scan module on and its rows deleted, so that a `FULL` run has the whole scan to do. */
+    private suspend fun moduleOnWithoutRows(graph: AppGraph) {
         graph.settings.update { it.copy(appScanEnabled = true) }
         val dao = graph.db.appScans()
         dao
@@ -96,7 +107,6 @@ class E2eAppScanReceiver : BroadcastReceiver() {
             .map { it.packageName }
             .chunked(DELETE_CHUNK)
             .forEach { dao.delete(it) }
-        Log.i(TAG, "e2e background_replace start hold=${hold.isFile} enqueued=${graph.resumeAppScan()}")
     }
 
     private suspend fun end(app: Context) {
@@ -109,10 +119,13 @@ class E2eAppScanReceiver : BroadcastReceiver() {
     private suspend fun replace(
         app: Context,
         enqueued: () -> Unit,
+        fromBackground: Boolean,
     ) {
         val graph = (app as EgtKorinApplication).graph
         val work = WorkManager.getInstance(app)
         val before = full(work)
+        // [BACKGROUND_START]: the module turned on here, in the back (its own enqueue, if any, is replaced below).
+        if (fromBackground) moduleOnWithoutRows(graph)
         val firstRunning = before.any { it.state == WorkInfo.State.RUNNING }
         val filterOff = graph.filterStatus.state.value == FilterState.Off
         holdFile(app).delete()
@@ -138,7 +151,8 @@ class E2eAppScanReceiver : BroadcastReceiver() {
         val end = mine.map { it.state }
         Log.i(
             TAG,
-            "e2e background_replace done first_running=$firstRunning filter_off=$filterOff " +
+            "e2e background_replace done case=${if (fromBackground) "start" else "replace"} " +
+                "first_running=$firstRunning filter_off=$filterOff " +
                 "new_id=${mine.singleOrNull()?.id ?: "none"} handover=$handover ${samples.line()} " +
                 "end=${end.joinToString(",").ifEmpty { "none" }} sdk=${Build.VERSION.SDK_INT}",
         )
@@ -235,6 +249,7 @@ class E2eAppScanReceiver : BroadcastReceiver() {
         const val START = "io.github.egt17baa.egtkorin.e2e.APP_SCAN_START"
         const val REPLACE = "io.github.egt17baa.egtkorin.e2e.APP_SCAN_REPLACE"
         const val END = "io.github.egt17baa.egtkorin.e2e.APP_SCAN_END"
+        const val BACKGROUND_START = "io.github.egt17baa.egtkorin.e2e.APP_SCAN_BACKGROUND_START"
         private const val TAG = "EgtKorinE2E"
         private const val ENTERED = "app scan: foreground entered work="
         private const val DELETE_CHUNK = 500
