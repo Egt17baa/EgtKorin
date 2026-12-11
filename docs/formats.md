@@ -90,9 +90,10 @@ Lo genera `korin hashes compile --out <f.khs> <entradas>...`.
 Después, `count` digests SHA-256 de 32 bytes, en orden lexicográfico estrictamente ascendente.
 Longitud exacta `12 + 32 * count`. Se rechaza además un conjunto que contenga el SHA-256 del fichero
 vacío (`e3b0c442…b855`), que coincidiría con cualquier fichero vacío. Al escribir, más de `u32::MAX`
-hashes da el error `TooLarge`; al leer, también lo da no poder reservar memoria para la copia de los
-hashes (el proceso no aborta), que a través de JNI sale como `invalid list …: set has more than
-u32::MAX hashes` (el mensaje de `TooLarge` no cambia).
+hashes da el error `TooLarge` (`set has more than u32::MAX hashes`). Al leer, no poder reservar
+memoria para la copia de los hashes da `OutOfMemory` (`not enough memory for the hash list`; el
+proceso no aborta), que a través de JNI sale como `invalid list …: not enough memory for the hash
+list`, con el código `memory` (ver «Errores»).
 
 Entrada: un hash hexadecimal de 64 caracteres por línea, o líneas CSV en las que algún campo
 (opcionalmente entre comillas dobles) es un hash; gana el primero. `#` comenta la línea.
@@ -1267,11 +1268,31 @@ entradas son entradas como cualquier otra.
 
 Cualquier fallo (firma o JSON inválidos, límites, argumento `null` (mensaje `null argument:
 <nombre>`, p. ej. `null argument: sig`; un elemento `null` de `publicKeysHex`, `paths` o `hashes` da `null argument: <nombre>`), error de JNI) y
-cualquier pánico de Rust lanzan `io.github.egt17baa.egtkorin.core.KorinException(message)`, con
-constructor `(String)`. Lo hace la política de errores propia de `korin-jni`
-(`ThrowKorinAndDefault`): si no puede lanzar `KorinException`, lanza `RuntimeException` con el
-mismo mensaje, y si tampoco queda ninguna excepción pendiente llama a `FatalError`; un método nativo
-nunca devuelve su valor por defecto (`null`/`0`) sin excepción. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
+cualquier pánico de Rust lanzan `io.github.egt17baa.egtkorin.core.KorinException(code, message)`,
+con constructor `(String, String)` (`(Ljava/lang/String;Ljava/lang/String;)V`): `code` es el
+**código** estable del fallo y `message` el texto de siempre. Kotlin decide por el código
+(`KorinException.kind`, `KorinErrorKind`), **nunca** por el texto ni por un prefijo; un código que
+Kotlin no conoce se lee como `INTERNAL`, y el constructor `(String)` de Kotlin (solo mensaje) también
+da `INTERNAL`. `CsvHashError` (`korin lists build`) no cruza JNI y no tiene código. Lo hace la política
+de errores propia de `korin-jni` (`ThrowKorinAndDefault`): si no puede lanzar `KorinException`, lanza
+`RuntimeException` con el mismo mensaje, y si tampoco queda ninguna excepción pendiente llama a
+`FatalError`; un método nativo nunca devuelve su valor por defecto (`null`/`0`) sin excepción.
+
+| Código | `KorinErrorKind` | Cuándo | Mensajes |
+|---|---|---|---|
+| `io` | `IO` | Un fichero no se puede abrir o leer (almacenamiento: vale reintentar) | `cannot read list …` (salvo memoria agotada, abajo), `read error: …` |
+| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador |
+| `limit` | `LIMIT` | Por encima de un límite | `manifest larger than 1 MiB`, `list file larger than 64 MiB`, `list … is larger than 67108864 bytes`, `configJson`/`upstreamJson`/`trackersJson larger than 1 MiB`, `need 1 to 8 public keys`, `need 1 to 64 paths`, `need 1 to 64 fds`, `budget out of range`, `dex budget out of range`, `too many hashes`, `too many scan contexts`, `invalid trackers: too many trackers: …`, `reply too large`, `filter ids exhausted`, `scan ids exhausted` |
+| `memory` | `MEMORY` | Una reserva de memoria falló (el proceso no aborta) | `cannot read list …: out of memory`, `invalid list …: not enough memory for the hash list`, `invalid list …: not enough memory for the list` |
+| `argument` | `ARGUMENT` | Un argumento de la app que no vale | `null argument: …`, `wrong element type: …`, `list path must be absolute` (también dentro de `invalid filter config: …`), `list path too long`, `path must be absolute`, `path too long`, `sha256 must be 64 lowercase hex characters`, `hash must be 32 bytes`, `public key must be 64 lowercase hex characters`, `bad public key`, `negative size`, `unknown list kind`, `unknown reply kind`, `invalid fd`, `invalid tun fd`, `max must not be negative`, `unknown filter handle`, `filter is stopped`, `filter is a pass-through`, `unknown scan handle`, `scan has no hash list` |
+| `internal` | `INTERNAL` | Un pánico, un fallo de JNI o lo que no debería pasar | `internal error (panic in native code)`, `JNI error: …`, `filter setup failed: …`, `the filter is not running`, `system random number generator failed` dentro de `invalid list …` |
+
+Quién decide por el código: `PointerRecovery` (`checkListAt`: `IO` es almacenamiento, el resto un
+fichero que no casa) y el paso de carga de `ListsUpdater` (`checkListAt` y `nativeValidateListFile`,
+dentro de `engine()`: `IO` y `MEMORY` son `STORAGE`, transitorio; el resto `BAD_FILE`). La
+verificación de la firma y del JSON del manifiesto (`BAD_SIGNATURE` frente a `BAD_FILE`) sigue
+decidiendo por el texto fijo `invalid manifest JSON` y no cambia. En el análisis de apps
+(`failureOf`), cualquier `KorinException`, también `MEMORY`, es `ENGINE_ERROR`. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
 (`catch_unwind`) y el perfil `release` mantiene `panic = "unwind"`; `korin-jni` se niega a
 compilar (`compile_error!`) si cualquier configuración lo cambia a `abort`. El mensaje de un pánico es
 `internal error (panic in native code)`; el resto de mensajes son los de `korin-core` (p. ej.

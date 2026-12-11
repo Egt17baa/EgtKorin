@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.lists
 
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
+import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -398,5 +400,70 @@ class ListsRecoveryTest {
             store.installedGeneratedAtUnix()
         }
         assertTrue(newest.isFile)
+    }
+
+    // Spec 5b §6: the recovery tells a list it cannot read from one that does not match by the engine's kind
+    // (IO), never by the text of its message.
+
+    /** [engine], except that checking [file] throws [failure]. */
+    private fun failingCheck(
+        file: File,
+        failure: KorinException,
+    ) = object : KorinNativeApi by engine {
+        override fun nativeCheckListFileAt(
+            sha256Hex: String,
+            size: Long,
+            path: String,
+        ) {
+            if (File(path) == file) throw failure
+            engine.nativeCheckListFileAt(sha256Hex, size, path)
+        }
+    }
+
+    @Test
+    fun recovery_detects_storage_by_kind_not_prefix() {
+        twoGenerations()
+        val newest = checkNotNull(store.active()).files.getValue("ads")
+        corruptPointer("garbage")
+
+        val io = failingCheck(newest, KorinException("EIO without the usual words", KorinErrorKind.IO))
+        val outcome = store.recoverPointer(io, ListsKeys.PUBLIC_KEYS_HEX)
+        assertEquals("IO, whatever the text", PointerRecovery.Inconclusive, outcome)
+        assertEquals(2, generations())
+
+        val content = failingCheck(newest, KorinException("cannot read list \"$newest\": no", KorinErrorKind.CONTENT))
+        assertEquals(
+            "content, even with the old storage prefix: a list that does not match",
+            PointerRecovery.Blocked(release2.generatedAtUnix),
+            store.recoverPointer(content, ListsKeys.PUBLIC_KEYS_HEX),
+        )
+        assertNull(store.active())
+        assertEquals(2, generations())
+    }
+
+    /** Fixture #15 (pendientes 5a): a list with the signed size and another SHA-256 reaches the engine's hash check. */
+    @Test
+    fun recovery_with_right_size_wrong_hash_is_bad_file() {
+        twoGenerations()
+        val newest = checkNotNull(store.active()).files.getValue("ads")
+        val bytes = newest.readBytes()
+        newest.writeBytes(bytes.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() })
+        corruptPointer("garbage")
+        engine.pathChecks.set(0)
+
+        val outcome = store.recoverPointer(engine, ListsKeys.PUBLIC_KEYS_HEX)
+
+        assertEquals(bytes.size.toLong(), newest.length())
+        assertTrue("the size matched, so the engine checked the hash", engine.pathChecks.get() > 0)
+        val floor = PointerRecovery.Blocked(release2.generatedAtUnix)
+        assertEquals("a bad file keeps its generation's floor", floor, outcome)
+        assertNull("nothing older chosen", store.active())
+        assertEquals("nothing deleted", 2, generations())
+        val signed = release2.lists.first { it.kind == "ads" }
+        val refusal =
+            assertThrows(KorinException::class.java) {
+                engine.nativeCheckListFileAt(signed.sha256, signed.bytes.size.toLong(), newest.absolutePath)
+            }
+        assertEquals(KorinErrorKind.CONTENT, refusal.kind)
     }
 }

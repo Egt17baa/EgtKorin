@@ -6,11 +6,28 @@ package io.github.egt17baa.egtkorin.core;
 public final class JvmHarness {
     private JvmHarness() {}
 
+    /** The kind of the last KorinException [describe] saw on this thread, until [lastKind] reads it. */
+    private static final ThreadLocal<String> LAST_KIND = new ThreadLocal<>();
+
     private static String describe(Throwable t) {
         if (t instanceof KorinException) {
+            LAST_KIND.set(((KorinException) t).kind);
             return "KorinException: " + t.getMessage();
         }
+        LAST_KIND.set("-");
         return "OTHER " + t.getClass().getName() + ": " + t.getMessage();
+    }
+
+    /** The kind of the KorinException of the last call on this thread ("-": another exception; "none": no exception), then forgets it. */
+    public static String lastKind() {
+        String kind = LAST_KIND.get();
+        LAST_KIND.remove();
+        return kind == null ? "none" : kind;
+    }
+
+    /** `new KorinException(code, message)`'s kind, as the native side builds it. */
+    public static String kindOfCode(String code) {
+        return new KorinException(code, "m").kind;
     }
 
     public static String version() {

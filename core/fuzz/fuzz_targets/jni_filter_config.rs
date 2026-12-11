@@ -4,8 +4,9 @@
 //! layer behind `nativeFilterStart`, `nativeFilterUpdate` and
 //! `nativePassthroughStart`): arbitrary `configJson` / `upstreamJson` never
 //! panics and either parses within the documented limits or fails with a
-//! documented message.
-use korin_jni::api::{MAX_ALLOW_ENTRIES, parse_filter_config, parse_upstream};
+//! documented message and kind (never `io`, `memory` or `internal`: nothing
+//! is read or reserved beyond the bounded parse).
+use korin_jni::api::{ApiError, ErrorKind, MAX_ALLOW_ENTRIES, parse_filter_config, parse_upstream};
 use libfuzzer_sys::fuzz_target;
 
 const ERRORS: &[&str] = &[
@@ -16,9 +17,19 @@ const ERRORS: &[&str] = &[
     "more than one list for category ",
 ];
 
-fn check_err(e: &str) {
-    assert!(ERRORS.iter().any(|p| e.starts_with(p)), "{e:?}");
-    assert!(e.len() <= 1024, "unbounded error message");
+fn check_err(e: &ApiError) {
+    let m = &e.message;
+    assert!(ERRORS.iter().any(|p| m.starts_with(p)), "{e:?}");
+    assert!(m.len() <= 1024, "unbounded error message");
+    // The gates' messages exactly: a parse error may echo the input, "larger than 1 MiB" included.
+    let expected = if m == "configJson larger than 1 MiB" || m == "upstreamJson larger than 1 MiB" {
+        ErrorKind::Limit
+    } else if m.starts_with("invalid filter config: list path") {
+        ErrorKind::Argument
+    } else {
+        ErrorKind::Content
+    };
+    assert_eq!(e.kind, expected, "{e:?}");
 }
 
 fuzz_target!(|data: &[u8]| {

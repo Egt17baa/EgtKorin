@@ -145,7 +145,7 @@ proptest! {
         manifest in prop::collection::vec(any::<u8>(), 0..=4096),
     ) {
         let err = verify_manifest(&[&public_hex], &sig, &manifest).expect_err("random input verified");
-        assert_closed_verify_error(&err, &public_hex);
+        assert_closed_verify_error(&err.message, &public_hex);
     }
 
     /// P2 + P6 + P7: every valid signed manifest is accepted, mirrored field
@@ -234,7 +234,7 @@ proptest! {
         bytes in prop::collection::vec(any::<u8>(), 0..=4096),
     ) {
         if let Err(e) = check_list_file(&sha, size, &bytes) {
-            prop_assert!(LIST_ERRORS.contains(&e.as_str()), "unexpected error {:?}", e);
+            prop_assert!(LIST_ERRORS.contains(&e.message.as_str()), "unexpected error {:?}", e);
         }
     }
 
@@ -423,10 +423,10 @@ proptest! {
     #[test]
     fn c1_config_text_never_panics(text in prop_oneof![any::<String>(), "[\\[\\]{}\":,0-9a-z ]{0,200}"]) {
         if let Err(e) = parse_filter_config(&text) {
-            assert_closed_config_error(&e);
+            assert_closed_config_error(&e.message);
         }
         if let Err(e) = parse_upstream(&text) {
-            assert_closed_config_error(&e);
+            assert_closed_config_error(&e.message);
         }
     }
 
@@ -457,7 +457,7 @@ proptest! {
                 prop_assert!(spec.lists.iter().all(|l| l.path.is_absolute()));
                 prop_assert!(spec.allow.len() <= MAX_ALLOW_ENTRIES);
             }
-            Err(e) => assert_closed_config_error(&e),
+            Err(e) => assert_closed_config_error(&e.message),
         }
     }
 
@@ -539,7 +539,7 @@ proptest! {
                 prop_assert_eq!(scan_close(id), Ok(()));
             }
             Err(e) => {
-                let detail = e.strip_prefix("invalid trackers: ");
+                let detail = e.message.strip_prefix("invalid trackers: ");
                 prop_assert!(detail.is_some(), "unexpected error {:?}", e);
                 prop_assert!(detail.unwrap_or_default().chars().count() <= 200);
             }
@@ -572,7 +572,7 @@ proptest! {
         let r = hash_app(id, &paths, budget);
         scan_close(id).expect("close");
         match (expected, r) {
-            (Some(msg), r) => prop_assert_eq!(r, Err(msg.to_owned())),
+            (Some(msg), r) => prop_assert_eq!(r.map_err(|e| e.message), Err(msg.to_owned())),
             (None, Ok(json)) => {
                 let v: Value = serde_json::from_str(&json).expect("json");
                 prop_assert_eq!(v["files"].as_array().map(Vec::len), Some(paths.len()));

@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.lists
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.NoFilterNative
 import java.io.File
@@ -112,9 +113,9 @@ internal class FakeEngine(
         manifest: ByteArray,
     ): String {
         verifications.incrementAndGet()
-        if (manifest.size > 1 shl 20) refuse("manifest larger than 1 MiB")
+        if (manifest.size > 1 shl 20) refuse("manifest larger than 1 MiB", KorinErrorKind.LIMIT)
         if (sig.size != 64) refuse("signature must be 64 bytes")
-        if (publicKeysHex.toList() != expectedKeys) refuse("unexpected key set")
+        if (publicKeysHex.toList() != expectedKeys) refuse("unexpected key set", KorinErrorKind.ARGUMENT)
         if (!verifies(signer.keys.public, sig, manifest)) refuse("bad signature")
         return info(manifest.decodeToString())
     }
@@ -141,9 +142,9 @@ internal class FakeEngine(
                 if (unreadable(file)) throw IOException("Permission denied")
                 file.readBytes()
             } catch (e: IOException) {
-                refuse("cannot read list \"$path\": ${e.message}")
+                refuse("cannot read list \"$path\": ${e.message}", KorinErrorKind.IO)
             }
-        if (failsPartway(file)) refuse("read error: Input/output error (os error 5)")
+        if (failsPartway(file)) refuse("read error: Input/output error (os error 5)", KorinErrorKind.IO)
         checkBytes(sha256Hex, size, bytes)
     }
 
@@ -165,14 +166,18 @@ internal class FakeEngine(
             try {
                 File(path).readBytes()
             } catch (_: IOException) {
-                refuse("cannot read list")
+                refuse("cannot read list", KorinErrorKind.IO)
             }
         val magic = if (kind == "hashes") "KHS1" else "KFL2"
         if (!bytes.decodeToString().startsWith(magic)) refuse("invalid list")
         validated += path
     }
 
-    private fun refuse(message: String): Nothing = throw KorinException(message)
+    /** As the engine: the message and its kind (docs/formats.md, «Errores»). */
+    private fun refuse(
+        message: String,
+        kind: KorinErrorKind = KorinErrorKind.CONTENT,
+    ): Nothing = throw KorinException(message, kind)
 
     private fun verifies(
         key: PublicKey,
