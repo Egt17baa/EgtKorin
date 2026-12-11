@@ -176,8 +176,9 @@ pub enum WalkIssue {
     Unreadable,
     /// The deadline passed; the walk stopped.
     TimeLimit,
-    /// A Unicode Path extra field names an entry differently from its
-    /// header (Rust M1).
+    /// Readers disagree on an entry's name: a Unicode Path extra field
+    /// names it differently from its header (Rust M1), or its local header
+    /// differently from its directory record.
     UnicodePath,
     /// An archive repeats an entry name (see [`Walk::top_level_duplicates`]).
     Duplicates,
@@ -872,6 +873,19 @@ fn directory_issue<R: Read + Seek>(r: &mut R, depth: u32, st: &State<'_, '_>) ->
     None
 }
 
+/// The name bytes of the local header at `at`.
+fn local_name<R: Read + Seek>(r: &mut R, at: u64) -> io::Result<Vec<u8>> {
+    r.seek(SeekFrom::Start(at))?;
+    let mut fixed = [0u8; 30];
+    r.read_exact(&mut fixed)?;
+    if &fixed[..4] != ZIP_MAGIC {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut name = vec![0u8; usize::from(u16::from_le_bytes([fixed[26], fixed[27]]))];
+    r.read_exact(&mut name)?;
+    Ok(name)
+}
+
 /// Walks one archive level read through `r`; nested archives are walked
 /// from memory.
 fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut State<'_, '_>) {
@@ -935,9 +949,24 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
         if names.differ {
             st.walk.flag(WalkIssue::UnicodePath);
         }
-        // A directory only when every name says so; otherwise it is read
-        // as the file another reader (Android) sees.
-        if names.all(|n| n.ends_with('/') || n.ends_with('\\')) {
+        // Re-review I2 (and part of o1): the local header may name the
+        // entry differently from its directory record; a streaming reader
+        // (`ZipInputStream`) goes by the local name.
+        let central_raw = headers
+            .get(&entry.central_header_start())
+            .map_or(entry.name_raw(), |h| h.header.as_slice());
+        match local_name(r, entry.header_start()) {
+            Ok(local) if local != central_raw => st.walk.flag(WalkIssue::UnicodePath),
+            Ok(_) => {}
+            Err(_) => {
+                st.walk.flag(WalkIssue::Unreadable);
+                continue;
+            }
+        }
+        // Skipped as a directory only when every name ends in `/` (Android
+        // treats only `/` as a directory; zip also takes `\`) and it holds
+        // no data; otherwise it is read as the file another reader sees.
+        if names.all(|n| n.ends_with('/')) && entry.compressed_size() == 0 && entry.size() == 0 {
             continue;
         }
         let recorded = st.walk.entries.len() + st.walk.unrecorded.len();

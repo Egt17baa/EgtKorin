@@ -1009,3 +1009,80 @@ fn unicode_path_directory_name_does_not_hide_a_file() {
     assert!(!w.incomplete, "{:?}", w.issues);
     assert!(w.entries.is_empty());
 }
+
+/// Replaces the name `from` with `to` (same length) in the local header
+/// and/or the directory record of a stored archive.
+fn rename(z: &mut [u8], from: &[u8], to: &[u8], local: bool, central: bool) {
+    assert_eq!(from.len(), to.len());
+    let mut patched = 0;
+    for i in 0..z.len().saturating_sub(4) {
+        let name_at = match &z[i..i + 4] {
+            b"PK\x03\x04" if local => i + 30,
+            b"PK\x01\x02" if central => i + 46,
+            _ => continue,
+        };
+        if z.get(name_at..name_at + from.len()) == Some(from) {
+            z[name_at..name_at + from.len()].copy_from_slice(to);
+            patched += 1;
+        }
+    }
+    assert_eq!(patched, usize::from(local) + usize::from(central));
+}
+
+/// Task 9 re-review I2 and n1: no entry holding data that some reader
+/// extracts is skipped as a directory while the walk says it is complete.
+/// Each case must be hashed (and so found by its known hash), or the walk
+/// incomplete; `scan_bytes` never says a complete `Clean`.
+#[test]
+fn directory_like_names_never_hide_data() {
+    let payload = b"known bad payload".to_vec();
+    let sha = sha256_reader(&payload[..]).unwrap();
+    // D: a header name ending in `\`: a file for Android.
+    let mut d = build_stored(&[("p.apkX", &payload)]);
+    rename(&mut d, b"p.apkX", b"p.apk\\", true, true);
+    // F: a `d/` entry carrying data.
+    let mut f = build_stored(&[("dX", &payload)]);
+    rename(&mut f, b"dX", b"d/", true, true);
+    // G: central `dddd/`, local `p.apk`, data present: a streaming reader
+    // extracts `p.apk`.
+    let mut g = build_stored(&[("p.apk", &payload)]);
+    rename(&mut g, b"p.apk", b"dddd/", false, true);
+    // B (n1): a Unicode Path ending in `\`.
+    let b = zip_with_unicode_paths(&[("p.apk", Some("p.apk\\"), &payload)]);
+    // E: header `p.apk\`, Unicode Path `p.apk/`.
+    let mut e = zip_with_unicode_paths(&[("p.apkX", Some("p.apk/"), &payload)]);
+    {
+        // The field's CRC names `p.apkX`; rename the header after it, so zip
+        // keeps the header name (CRC mismatch) or not: both must be safe.
+        rename(&mut e, b"p.apkX", b"p.apk\\", true, true);
+    }
+    let hashes = HashSet256::build(vec![sha]);
+    let trackers =
+        TrackerDb::from_json(r#"{"format":1,"license":"Apache-2.0","trackers":[]}"#).unwrap();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    for (case, z, expect) in [
+        ("D", &d, issues(&[])),
+        ("F", &f, issues(&[])),
+        ("G", &g, issues(&[WalkIssue::UnicodePath])),
+        ("B", &b, issues(&[WalkIssue::UnicodePath])),
+        ("E", &e, issues(&[WalkIssue::UnicodePath])),
+    ] {
+        let w = walk_default(z);
+        assert_eq!(w.issues, expect, "{case}");
+        let hashed = w.entries.iter().any(|x| x.sha256 == sha);
+        assert!(hashed, "{case}: the data is hashed");
+        let w = walk_zip(z, "t.zip", &Limits::default(), &mut noop());
+        assert!(w.entries.iter().any(|x| x.sha256 == sha), "{case}");
+        let r = scan_bytes("t.zip", z, &ctx);
+        assert_eq!(
+            r.verdict,
+            korin_core::scan::Verdict::Malware,
+            "{case}: {:?}",
+            r.findings
+        );
+    }
+}
