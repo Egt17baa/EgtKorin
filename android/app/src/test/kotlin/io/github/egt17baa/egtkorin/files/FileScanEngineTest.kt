@@ -11,7 +11,11 @@ import io.github.egt17baa.egtkorin.core.NoFilterNative
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -29,6 +33,9 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The file scan engine (Plan 5b Task 14) over real read-only descriptors on temporary files, a double of the native
@@ -66,6 +73,9 @@ class FileScanEngineTest {
     private val matched = mutableListOf<List<String>>()
     private var hashFailure: KorinException? = null
     private var parseFailure: KorinException? = null
+    private var engineAvailable = true
+    private var hashJson: String? = null
+    private var nameFailure: KorinException? = null
 
     private fun sha(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -77,7 +87,7 @@ class FileScanEngineTest {
 
     private val native =
         object : NoFilterNative() {
-            override fun isEngineAvailable(): Boolean = true
+            override fun isEngineAvailable(): Boolean = engineAvailable
 
             override fun nativeVerifyManifest(
                 publicKeysHex: Array<String>,
@@ -108,6 +118,7 @@ class FileScanEngineTest {
                 budgetMs: Long,
             ): String {
                 hashFailure?.let { throw it }
+                hashJson?.let { return it }
                 hashedFds += fd
                 hashBudgets += budgetMs
                 val bytes = contentOf[fd] ?: error("descriptor $fd not known to the test")
@@ -117,7 +128,10 @@ class FileScanEngineTest {
                 return """{"hashes":$loaded,"sha256":"$hex","size":${bytes.size},"known":$known,"issue":null}"""
             }
 
-            override fun nativeNameFindings(name: String): Int = nameFlags[name] ?: 0
+            override fun nativeNameFindings(name: String): Int {
+                nameFailure?.let { throw it }
+                return nameFlags[name] ?: 0
+            }
 
             override fun nativeParseAnalysis(
                 reply: ByteArray,
@@ -208,7 +222,31 @@ class FileScanEngineTest {
             override fun declaredSize(uri: Uri): Long? = declared[uri]
 
             override fun displayName(uri: Uri): String? = "picked.bin"
+
+            override fun awaitReadable(
+                pfd: ParcelFileDescriptor,
+                timeoutMs: Int,
+            ): Boolean {
+                waits.incrementAndGet()
+                waited.countDown()
+                if (!stalled) return true
+                Thread.sleep(minOf(timeoutMs, 5).toLong())
+                return false
+            }
+
+            override fun checkError(pfd: ParcelFileDescriptor) {
+                pipeError?.let { throw it }
+            }
         }
+
+    /** A provider that never writes: every wait times out. */
+    @Volatile
+    private var stalled = false
+    private val waits = AtomicInteger()
+    private val waited = CountDownLatch(1)
+
+    /** What `checkError` reports once the pipe ended: the provider died or closed with an error. */
+    private var pipeError: IOException? = null
 
     private var identityOverride: ((ParcelFileDescriptor) -> FileIdentity?)? = null
 
@@ -216,6 +254,7 @@ class FileScanEngineTest {
         hashes: String? = "/lists/hashes.khs",
         trackers: Set<String> = setOf("ads"),
         cap: Long = 1024,
+        copyBudgetMs: Long = 60_000,
     ): NativeFileScanEngine {
         val open =
             identityOverride?.let { override ->
@@ -232,6 +271,7 @@ class FileScanEngineTest {
             trackerIds = { trackers },
             opening = open,
             structureCap = cap,
+            copyBudgetMs = copyBudgetMs,
         )
     }
 
@@ -610,5 +650,110 @@ class FileScanEngineTest {
                 assertNull(file.temp)
             }
         }
+    }
+
+    // --- Fix round 1 (review I-1, I-2, I-3, M-1) ---
+
+    @Test
+    fun unreadable_hash_with_a_list_claims_no_missing_list() {
+        hashFailure = KorinException("io", "read error")
+        val out = scanPath(engine(), file("a.bin", "x".toByteArray()))
+        assertTrue(out.hash.hashesLoaded)
+        val d = FileVerdicts.decide(out)
+        assertFalse(d.issues.toString(), "no_hash_list" in d.issues)
+        assertEquals(listOf("unreadable"), d.issues)
+    }
+
+    @Test
+    fun engine_down_over_256mib_is_failed() {
+        engineAvailable = false
+        nameFailure = KorinException("internal", "not loaded")
+        identityOverride = { FileIdentity(1, 1, 256L * 1024 * 1024 + 1, 0) }
+        val d = FileVerdicts.decide(scanPath(engine(cap = 256L * 1024 * 1024), file("big.bin", ByteArray(16))))
+        assertEquals(FileStatus.FAILED, d.status)
+        assertEquals(FileVerdict.UNSCANNED, d.verdict)
+    }
+
+    @Test
+    fun unreadable_over_256mib_is_failed() {
+        hashFailure = KorinException("io", "read error")
+        identityOverride = { FileIdentity(1, 1, 256L * 1024 * 1024 + 1, 0) }
+        val d = FileVerdicts.decide(scanPath(engine(cap = 256L * 1024 * 1024), file("big.bin", ByteArray(16))))
+        assertEquals(FileStatus.FAILED, d.status)
+        assertEquals(FileVerdict.UNSCANNED, d.verdict)
+    }
+
+    private val tooLargeHash = """{"hashes":true,"sha256":null,"size":0,"known":false,"issue":"too_large"}"""
+
+    @Test
+    fun over_4gib_with_name_rule_is_partial() {
+        hashJson = tooLargeHash
+        identityOverride = { FileIdentity(1, 1, 5L shl 30, 0) }
+        val d = FileVerdicts.decide(scanPath(engine(cap = 256L * 1024 * 1024), file("huge.iso", ByteArray(16))))
+        assertEquals(FileStatus.PARTIAL, d.status)
+        assertEquals(FileVerdict.NO_MATCH, d.verdict)
+        assertEquals(listOf("too_large", "structure_too_large"), d.issues)
+    }
+
+    @Test
+    fun over_4gib_without_name_rule_is_failed() {
+        hashJson = tooLargeHash
+        nameFailure = KorinException("internal", "panic")
+        identityOverride = { FileIdentity(1, 1, 5L shl 30, 0) }
+        val out = scanPath(engine(cap = 256L * 1024 * 1024), file("huge.iso", ByteArray(16)))
+        assertFalse(out.hash.nameRuleRan)
+        assertEquals("too_large", out.hash.hashIssue)
+        val d = FileVerdicts.decide(out)
+        assertEquals(FileStatus.FAILED, d.status)
+        assertEquals(FileVerdict.UNSCANNED, d.verdict)
+        assertTrue(d.issues.toString(), "engine_unavailable" in d.issues)
+    }
+
+    @Test
+    fun stalled_pipe_copy_times_out() {
+        stalled = true
+        val uri = picked(ByteArray(100), pipe = true)
+        val engine = engine(copyBudgetMs = 100)
+        try {
+            runBlocking { engine.open(FileSource.Picked(uri)) }
+            fail("a stalled provider was not stopped by the copy's deadline")
+        } catch (_: IOException) {
+            // Expected.
+        }
+        assertTrue(waits.get() > 0)
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun cancelling_open_stops_a_stalled_copy() {
+        stalled = true
+        val uri = picked(ByteArray(100), pipe = true)
+        val engine = engine(copyBudgetMs = 60_000)
+        runBlocking {
+            val job = async(Dispatchers.Default) { engine.open(FileSource.Picked(uri)) }
+            assertTrue("the copy never waited on the pipe", waited.await(5, TimeUnit.SECONDS))
+            job.cancel()
+            try {
+                withTimeout(5_000) { job.await() }
+                fail("a cancelled copy went on")
+            } catch (e: CancellationException) {
+                assertTrue(job.isCancelled)
+                assertFalse(e.toString(), e is kotlinx.coroutines.TimeoutCancellationException)
+            }
+        }
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun provider_error_at_the_end_is_refused() {
+        pipeError = IOException("provider died")
+        val uri = picked("PK partial".toByteArray(), pipe = true)
+        try {
+            runBlocking { engine().open(FileSource.Picked(uri)) }
+            fail("a pipe whose provider failed was taken as the whole file")
+        } catch (_: IOException) {
+            // Expected.
+        }
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
     }
 }

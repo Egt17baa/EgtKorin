@@ -26,7 +26,9 @@ data class FileDecision(
  * 2. a rule finding, of the analysis or of the name, or an APK of high risk (`apk_high_risk`) ⇒ [FileVerdict.RISK];
  * 3. the analyzer died, hung, was unavailable, its reply did not validate or the engine failed ⇒
  *    [FileStatus.FAILED] / [FileVerdict.UNSCANNED];
- * 4. no hash and no analysis ⇒ [FileStatus.FAILED] / [FileVerdict.UNSCANNED];
+ * 4. no hash and no analysis ⇒ [FileStatus.FAILED] / [FileVerdict.UNSCANNED]. Over 256 MiB «no analysis» is the
+ *    analyzer's own `structure_too_large` alone (nothing of the structure was read); the one exception is a file over
+ *    4 GiB (`too_large`) whose name rule ran (spec §5.11: «Demasiado grande», partial);
  * 5. no hash list, any issue, no hash or no analysis of the structure ⇒ [FileStatus.PARTIAL] / [FileVerdict.NO_MATCH];
  * 6. otherwise [FileStatus.COMPLETE] / [FileVerdict.NO_MATCH].
  *
@@ -44,6 +46,8 @@ object FileVerdicts {
     private const val ENGINE_UNAVAILABLE = "engine_unavailable"
     private const val LAUNCHER_UNKNOWN = "launcher_unknown"
     private const val MANIFEST = "manifest"
+    private const val STRUCTURE_TOO_LARGE = "structure_too_large"
+    private const val TOO_LARGE = "too_large"
 
     fun decide(scan: FileScanOutcome): FileDecision {
         val issues = issuesOf(scan)
@@ -51,7 +55,7 @@ object FileVerdicts {
         val hash = scan.hash
         val known = (hash.known && hash.sha256 != null) || scan.knownEntries.isNotEmpty()
         val failed = scan.analyzerFailure != null
-        val nothing = hash.sha256 == null && scan.analysis == null
+        val nothing = hash.sha256 == null && !readSomething(scan)
         val incomplete = issues.isNotEmpty() || hash.sha256 == null || scan.analysis == null || failed
         val partialOrComplete = if (incomplete) FileStatus.PARTIAL else FileStatus.COMPLETE
         return when {
@@ -63,11 +67,26 @@ object FileVerdicts {
         }
     }
 
+    /**
+     * Whether step 2 read anything: a real analysis, or, for a file over 4 GiB (`too_large`), the name rule (spec
+     * §5.11). `structure_too_large` alone is the absence of an analysis, not one.
+     */
+    private fun readSomething(scan: FileScanOutcome): Boolean {
+        val analysis = scan.analysis ?: return false
+        val structureOnly =
+            analysis.issues == listOf(STRUCTURE_TOO_LARGE) &&
+                analysis.findings.isEmpty() &&
+                analysis.entries.isEmpty() &&
+                analysis.apk == null
+        return !structureOnly || (scan.hash.hashIssue == TOO_LARGE && scan.hash.nameRuleRan)
+    }
+
     /** Why the scan is incomplete, in order: the hash step's, the list's, the analysis's, then the analyzer's. */
     private fun issuesOf(scan: FileScanOutcome): List<String> {
         val hash = scan.hash
         val issues = linkedSetOf<String>()
         hash.hashIssue?.let(issues::add)
+        if (!hash.nameRuleRan) issues += ENGINE_UNAVAILABLE
         // A hash step the engine could not run says nothing about the list: only a run without one is `no_hash_list`.
         if (!hash.hashesLoaded && hash.hashIssue != ENGINE_UNAVAILABLE) issues += NO_HASH_LIST
         scan.analysis?.let { analysis ->

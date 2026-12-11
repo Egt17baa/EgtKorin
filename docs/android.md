@@ -1711,6 +1711,13 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     toca el archivo). Todo `.part` sin fila `MOVING` se
     borra; una `.q` sin fila no se borra nunca. Lo que no se puede leer ahora espera al arranque siguiente. Un corte
     entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie borra (aceptado, [S8]).
+- **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
+  documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y como
+  mucho a los 120 s (un proveedor colgado da `IOException`, «No se pudo analizar»), y al final pide
+  `checkError()`: un proveedor que murió o cerró con error tampoco deja una copia cortada. **Riesgo residual:** un
+  proveedor que entrega una tubería no fiable (sin `createReliablePipe`), no declara su tamaño
+  (`OpenableColumns.SIZE`) y se corta antes de tiempo no se puede distinguir de un archivo completo; esa copia se
+  analiza como el archivo entero. Con un tamaño declarado, el corte sí se detecta y se rechaza.
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las
