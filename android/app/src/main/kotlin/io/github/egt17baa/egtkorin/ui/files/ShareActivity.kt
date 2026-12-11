@@ -116,9 +116,16 @@ class ShareActivity : ComponentActivity() {
         try {
             val authority = uri.authority.orEmpty()
             val owner = packageManager.resolveContentProvider(authority, PackageManager.ComponentInfoFlags.of(0))
-            owner?.packageName != packageName &&
-                checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
-                PackageManager.PERMISSION_GRANTED
+            val own = owner?.packageName == packageName
+            val granted =
+                !own &&
+                    checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                    PackageManager.PERMISSION_GRANTED
+            // Never the URI itself (it names someone's file): only why it is not read.
+            if (!granted) {
+                safeLog(if (own) "share: refused, one of this app's own providers" else "share: refused, no grant")
+            }
+            granted
         } catch (e: Exception) {
             safeLog("share: permission unreadable", e)
             false

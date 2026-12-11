@@ -601,6 +601,20 @@ class FileScanQueueTest {
 
     // --- What is skipped ---
 
+    /** CI cycle 4 of Tasks 27+28: a file not read whole is read again on the next pass, even unchanged. */
+    @Test
+    fun unreadable_file_is_read_again_while_unchanged() {
+        val f = file("Download/short.bin")
+        engine.script["short.bin"] = mutableListOf(Answer.Fails("unreadable"), Answer.Clean)
+        scan(f)
+        assertEquals(FileVerdict.UNSCANNED, row(f)?.verdict)
+
+        scan(f)
+
+        assertEquals(2, engine.analyses.size)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+    }
+
     @Test
     fun unchanged_file_skipped() {
         val f = file("Download/a.pdf")

@@ -21,6 +21,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -407,6 +408,9 @@ class FileScanEngineTest {
     fun structure_over_256mib_is_partial() {
         val f = file("big.bin", ByteArray(16))
         identityOverride = { FileIdentity(1, 1, 256L * 1024 * 1024 + 1, 0) }
+        // The hash read the whole opened size (the file here only stands for it).
+        hashJson = """{"hashes":true,"sha256":"${"ab".repeat(32)}","size":${256L * 1024 * 1024 + 1},""" +
+            """"known":false,"issue":null}"""
         val out = scanPath(engine(cap = 256L * 1024 * 1024), f)
         assertTrue(analyzed.isEmpty())
         assertEquals(listOf("structure_too_large"), out.analysis?.issues)
@@ -659,6 +663,35 @@ class FileScanEngineTest {
         } catch (_: IllegalStateException) {
             true
         }
+
+    /**
+     * CI cycle 4 of Tasks 27+28 (fail-open): the hash read fewer bytes than the descriptor's size when it was opened
+     * (a file being written, or a cache that showed it short). What it read is never the file's hash, and an analysis
+     * that could not read the file either is «not analysed», never «no match».
+     */
+    @Test
+    fun hash_short_of_the_opened_size_is_no_hash_and_unscanned() {
+        val f = file("short.bin", "EGTKORIN".toByteArray())
+        identityOverride = { FileIdentity(1, 1, 24, 0) }
+        answer = reply(issues = """["unreadable"]""")
+        val out = scanPath(engine(), f)
+        assertNull(out.hash.sha256)
+        assertEquals("unreadable", out.hash.hashIssue)
+        assertFalse(out.hash.known)
+        val d = FileVerdicts.decide(out)
+        assertEquals(FileStatus.FAILED, d.status)
+        assertEquals(FileVerdict.UNSCANNED, d.verdict)
+    }
+
+    @Test
+    fun hash_of_the_whole_opened_size_is_kept() {
+        val bytes = "EGTKORIN".toByteArray()
+        val f = file("whole.bin", bytes)
+        identityOverride = { FileIdentity(1, 1, bytes.size.toLong(), 0) }
+        val out = scanPath(engine(), f)
+        assertNotNull(out.hash.sha256)
+        assertNull(out.hash.hashIssue)
+    }
 
     @Test
     fun path_identity_is_the_descriptors() {

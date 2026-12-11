@@ -469,7 +469,22 @@ class NativeFileScanEngine internal constructor(
                 safeLog("file scan: engine not linked", e)
                 return noHash(ENGINE_UNAVAILABLE, context.hashes)
             }
-        return if (file.streamOnly && hash.sha256 != null) streamChecked(file, hash) else hash
+        return when {
+            file.streamOnly && hash.sha256 != null -> streamChecked(file, hash)
+            hash.sha256 != null && file.identity != null && hash.size != file.identity.size -> notWhole(hash)
+            else -> hash
+        }
+    }
+
+    /**
+     * CI cycle 4 (Tasks 27+28): the hash read a different length than the descriptor's `fstat` when it was opened, the
+     * size and date the row is stamped with. The bytes read are not the file the stamp names (it was being written,
+     * or a cache showed it short), so they are never its hash: no hash (`unreadable`). Kept, such a row would read
+     * as «unchanged» on the next pass and the file would never be read whole.
+     */
+    private fun notWhole(hash: FileHash): FileHash {
+        safeLog("file scan: the file was not read at its opened size")
+        return hash.copy(sha256 = null, size = 0, hashIssue = UNREADABLE, known = false)
     }
 
     /**

@@ -28,8 +28,9 @@ data class FileDecision(
  * 3. the analyzer died, hung, was unavailable, its reply did not validate or the engine failed ⇒
  *    [FileStatus.FAILED] / [FileVerdict.UNSCANNED];
  * 4. no hash and no analysis ⇒ [FileStatus.FAILED] / [FileVerdict.UNSCANNED]. Over 256 MiB «no analysis» is the
- *    analyzer's own `structure_too_large` alone (nothing of the structure was read); the one exception is a file over
- *    4 GiB (`too_large`) whose name rule ran (spec §5.11: «Demasiado grande», partial);
+ *    analyzer's own `structure_too_large` alone (nothing of the structure was read), and so is its `unreadable` alone
+ *    with nothing found (the file could not be read); the one exception is a file over 4 GiB (`too_large`) whose name
+ *    rule ran (spec §5.11: «Demasiado grande», partial);
  * 5. no hash list, any issue, no hash or no analysis of the structure ⇒ [FileStatus.PARTIAL] / [FileVerdict.NO_MATCH];
  * 6. otherwise [FileStatus.COMPLETE] / [FileVerdict.NO_MATCH].
  *
@@ -49,6 +50,7 @@ object FileVerdicts {
     private const val MANIFEST = "manifest"
     private const val STRUCTURE_TOO_LARGE = "structure_too_large"
     private const val TOO_LARGE = "too_large"
+    private const val UNREADABLE = "unreadable"
 
     fun decide(scan: FileScanOutcome): FileDecision {
         val issues = issuesOf(scan)
@@ -74,12 +76,11 @@ object FileVerdicts {
      */
     private fun readSomething(scan: FileScanOutcome): Boolean {
         val analysis = scan.analysis ?: return false
-        val structureOnly =
-            analysis.issues == listOf(STRUCTURE_TOO_LARGE) &&
-                analysis.findings.isEmpty() &&
-                analysis.entries.isEmpty() &&
-                analysis.apk == null
-        return !structureOnly || (scan.hash.hashIssue == TOO_LARGE && scan.hash.nameRuleRan)
+        val nothingFound = analysis.findings.isEmpty() && analysis.entries.isEmpty() && analysis.apk == null
+        val structureOnly = analysis.issues == listOf(STRUCTURE_TOO_LARGE) && nothingFound
+        // CI cycle 4 (Tasks 27+28): an analysis that could not read the file (`unreadable` alone) read nothing either.
+        val unreadableOnly = analysis.issues == listOf(UNREADABLE) && nothingFound
+        return !unreadableOnly && (!structureOnly || (scan.hash.hashIssue == TOO_LARGE && scan.hash.nameRuleRan))
     }
 
     /** Why the scan is incomplete, in order: the hash step's, the list's, the analysis's, then the analyzer's. */

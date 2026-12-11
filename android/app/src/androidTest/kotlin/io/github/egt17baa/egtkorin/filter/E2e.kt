@@ -2,8 +2,10 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.filter
 
+import android.app.ActivityOptions
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
@@ -220,6 +222,35 @@ object E2e {
         return "uid $uid API ${Build.VERSION.SDK_INT} $LOCAL_NETWORK granted=$local\n" +
             "process:\n$process\nnetpolicy:\n$policy"
     }
+
+    /**
+     * What the system's notification shade passes when it sends a tap on a notification or one of its actions: the
+     * sender lets the activity start through (Android asks the sender of a `PendingIntent` to say so). A plain
+     * `PendingIntent.send()` from the test leaves that out, and the start may be refused.
+     */
+    fun tapOptions(): Bundle =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            val always = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+            ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(always).toBundle()
+        } else {
+            @Suppress("DEPRECATION") // replaced by ALLOW_ALWAYS in API 36, used above from there
+            val allowed = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(allowed).toBundle()
+        }
+
+    /** The screen on and the keyguard dismissed, so an activity started now is resumed. */
+    fun wakeAndUnlock() {
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    }
+
+    /** The resumed activities as `dumpsys activity activities` lists them (diagnostics). */
+    fun resumedActivities(): String =
+        shell("dumpsys activity activities")
+            .lineSequence()
+            .filter { "ResumedActivity" in it }
+            .joinToString("\n") { it.trim() }
 
     /**
      * Polls [condition] every [pollMs] until it holds; fails with [what] after [timeoutMs], adding

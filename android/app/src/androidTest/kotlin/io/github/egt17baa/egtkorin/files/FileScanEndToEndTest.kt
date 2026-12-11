@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.net.Uri
@@ -61,6 +62,7 @@ import org.junit.Test
 import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -98,6 +100,7 @@ class FileScanEndToEndTest {
     private val written = mutableListOf<File>()
     private val heldIds = mutableListOf<String>()
     private var scenario: ActivityScenario<MainActivity>? = null
+    private var opened: Activity? = null
     private var hashesFile: File? = null
     private var moduleTurnedOn = false
     private var providerUsed = false
@@ -129,6 +132,7 @@ class FileScanEndToEndTest {
             }
         } finally {
             scenario?.close()
+            opened?.let { activity -> instrumentation.runOnMainSync { activity.finish() } }
             written.forEach { it.delete() }
             hashesFile?.delete()
             // Only a test that used the provider cleans it, and a failure here never hides the test's own (review
@@ -217,12 +221,23 @@ class FileScanEndToEndTest {
             alert.notification.actions
                 .orEmpty()
                 .single { it.title.toString() == deleteLabel }
-        scenario = ActivityScenario.launch(MainActivity::class.java)
+        // MainActivity as the root of the app's task, as the launcher opens it, and the action sent as the shade
+        // sends a tap (CI cycle 3: a plain send() from the test, over an ActivityScenario, never showed the
+        // quarantine).
+        E2e.wakeAndUnlock()
+        val launch =
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        opened = instrumentation.startActivitySync(launch)
+        instrumentation.waitForIdleSync()
         val before = checkNotNull(runBlocking { graph.db.quarantine().get(held.id) })
 
-        action.actionIntent.send()
+        action.actionIntent.send(context, 0, null, null, null, null, E2e.tapOptions())
         val fromAlert = context.getString(R.string.quarantine_from_alert)
-        E2e.waitUntil("the quarantine open on the alert's row", STEP_TIMEOUT_MS) { nodes(fromAlert).isNotEmpty() }
+        E2e.waitUntil("the quarantine open on the alert's row", STEP_TIMEOUT_MS, diagnose = {
+            val window = instrumentation.uiAutomation.rootInActiveWindow?.packageName
+            "resumed: ${E2e.resumedActivities()}\nwindow: $window"
+        }) { nodes(fromAlert).isNotEmpty() }
         SystemClock.sleep(SETTLE_MS)
         assertEquals("the alert's intent changed no row", before, runBlocking { graph.db.quarantine().get(held.id) })
 
@@ -288,11 +303,14 @@ class FileScanEndToEndTest {
         // Declared before the file exists: the watch itself may hand it to the queue first (once: a FAILED row by
         // analyzer_died is not retried for the same file).
         E2e.declareFault("analyzer", FaultKind.SIGNAL, 1, "the crash file's hook aborts the analyzer")
-        val crash = writeDownload("egtkorin-e2e-crash.bin", "EGTKORIN-TEST-HOOK:crash".toByteArray())
+        // Whole before its name appears (CI cycle 4): written under a temporary name the queue skips, synced, then
+        // renamed, so the watch can never open it short. Its row is the crash's.
+        val crash = writeDownloadWhole("egtkorin-e2e-crash.bin", "EGTKORIN-TEST-HOOK:crash".toByteArray())
         runBlocking { graph.fileQueue.scanPaths(listOf(crash.path), ScanCause.WATCH) }
 
         val row = checkNotNull(fileRow(crash)) { "no row for the crash file" }
-        assertEquals(FileVerdict.UNSCANNED, row.verdict)
+        E2e.log("$TEST crash row: $row; file size ${crash.length()} sha ${sha256Of(crash.readBytes())}")
+        assertEquals("the crash file's row: $row", FileVerdict.UNSCANNED, row.verdict)
         assertEquals(FileStatus.FAILED, row.status)
         assertTrue("analyzer_died: ${row.issues}", "analyzer_died" in row.issues)
         assertEquals("the hash is kept", sha256Of(crash.readBytes()), row.sha256?.lowercase())
@@ -473,7 +491,8 @@ class FileScanEndToEndTest {
 
     /**
      * Task 24: a real `ACTION_SEND` from another uid (the shell, `am start`) of a document its provider granted to the
-     * app is analysed (`checkUriPermission` passes); one of a `file://` URI is refused before anything is opened.
+     * app is analysed (`checkUriPermission` passes); one of a `file://` URI is refused before anything is opened, and
+     * so is a document of the same provider that was never granted.
      */
     @Test
     fun share_accepts_a_granted_content_uri_and_rejects_file() {
@@ -492,7 +511,16 @@ class FileScanEndToEndTest {
         assertEquals("one file came", 1, refused.total)
         assertEquals("file:// is never opened", 0, refused.analysed)
         assertTrue(refused.results.isEmpty())
-        passed("share_accepts_a_granted_content_uri_and_rejects_file", "content:// analysed, file:// refused")
+
+        // The same provider, a document it never granted: the check is not vacuous.
+        val ungranted = putDocument("doc-ungranted.txt", "EgtKorin e2e: not granted".toByteArray())
+        val notGranted = share(ungranted.toString())
+        assertEquals("one file came", 1, notGranted.total)
+        assertEquals("a content:// not granted is never opened", 0, notGranted.analysed)
+        passed(
+            "share_accepts_a_granted_content_uri_and_rejects_file",
+            "content:// granted analysed, file:// refused, content:// not granted refused",
+        )
     }
 
     // ---- killed mid-move and between the file row and its alert (script-driven, two runs each) ----
@@ -639,6 +667,26 @@ class FileScanEndToEndTest {
         val file = File(downloads, name)
         file.writeBytes(bytes)
         written += file
+        return file
+    }
+
+    /**
+     * [bytes] at `Download/<name>`, whole before the name exists: written and synced under `.pending-<name>` (a name
+     * the queue skips), then renamed.
+     */
+    private fun writeDownloadWhole(
+        name: String,
+        bytes: ByteArray,
+    ): File {
+        val temp = File(downloads, ".pending-$name")
+        written += temp
+        FileOutputStream(temp).use { out ->
+            out.write(bytes)
+            out.fd.sync()
+        }
+        val file = File(downloads, name)
+        written += file
+        assertTrue("rename of ${temp.name}", temp.renameTo(file))
         return file
     }
 

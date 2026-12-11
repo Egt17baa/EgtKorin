@@ -4,7 +4,10 @@
 <!-- The test APK only (never the app): «another app's» documents for the emulator tests of «Analizar archivo» and
      «Compartir con EgtKorin» (Plan 5b Task 27, TestDocumentsProvider). It runs in the test package's own process
      and uid. [N14]: the test FileScanEndToEndTest.test_documents_provider_is_registered_from_the_test_apk checks on
-     each emulator that the system registers it from this APK (docs/android.md, «Pruebas en el emulador»). -->
+     each emulator that the system registers it from this APK (docs/android.md, «Pruebas en el emulador»).
+     forceUriPermissions (CI cycle 3): the provider is exported without a permission, so without it the system does
+     not record a grant to a package that can read it anyway, and the share's checkUriPermission, which reads
+     recorded grants only, says no. MediaStore sets it for the same reason. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
@@ -12,6 +15,7 @@
             android:name="io.github.egt17baa.egtkorin.files.TestDocumentsProvider"
             android:authorities="io.github.egt17baa.egtkorin.test.documents"
             android:exported="true"
+            android:forceUriPermissions="true"
             android:grantUriPermissions="true">
             <intent-filter>
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />

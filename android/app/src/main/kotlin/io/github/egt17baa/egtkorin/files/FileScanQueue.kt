@@ -776,8 +776,12 @@ internal object FileScanRules {
     private val TEMP_SUFFIXES = listOf(".crdownload", ".part", ".partial", ".download", ".tmp")
     private val TEMP_PREFIXES = listOf(".pending-", ".trashed-")
 
-    /** Failures that may pass: retried whatever else holds. */
-    private val ALWAYS_RETRIED = setOf("engine_unavailable", "analyzer_unavailable")
+    /**
+     * Failures that may pass: retried whatever else holds. `unreadable` (CI cycle 4 of Tasks 27+28): a file not read
+     * whole at its stamped size and date may read whole later at the same ones (a cache that showed it short), so its
+     * row is never «unchanged».
+     */
+    private val ALWAYS_RETRIED = setOf("engine_unavailable", "analyzer_unavailable", "unreadable")
     private const val NO_HASH_LIST = "no_hash_list"
 
     /** A browser's or the system's temporary name (spec §5.5, «Qué se salta»): the final name comes with a rename. */
