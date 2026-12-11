@@ -601,6 +601,7 @@ revise y se añada aquí con su motivo.
 | `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización de listas y el del análisis de apps. |
 | `QUERY_ALL_PACKAGES` | app | Antivirus de apps (Plan 5a): en Android 11+ es la única forma de ver todas las apps instaladas para analizarlas (y los gestores de root de `RootSignals`). La APK se publica solo en GitHub, no en Google Play, cuya política restringe este permiso. La lista de apps, sus hashes y los resultados **no salen del móvil** (spec Plan 5a §3); la política de privacidad lo dirá (Plan 6). |
 | `REQUEST_DELETE_PACKAGES` | app | «Desinstalar» en un aviso de malware conocido (Plan 5a, tarea 12): con targetSdk ≥ 28, `ACTION_DELETE` no abre nada sin él. Solo permite abrir el diálogo de desinstalación del sistema; nada se desinstala sin que el usuario lo confirme ahí. |
+| `MANAGE_EXTERNAL_STORAGE` | app | «Acceso a todos los archivos» del antimalware de archivos (Plan 5b, spec §5.9; tarea 21): vigilar Descargas y las carpetas de mensajería, el análisis completo y mover a la cuarentena (y devolver lo que se restaura). El módulo llega apagado; el permiso se pide solo después de que el usuario lo encienda, con `files_access_explainer` delante (dictamen 2026-12-11, C3), en la pantalla del sistema `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` resuelta a una app del sistema (CRY-017). Sin él solo quedan «Analizar archivo» y «Compartir con EgtKorin». Se lee al abrir la app, al arrancar cada servicio y en cada pasada (`StorageAccessMonitor`); retirado, se para la vigilancia sin notificación. Android 14+ (2026-12-11): **no** se piden `READ_`/`WRITE_EXTERNAL_STORAGE` (ni con `maxSdkVersion="29"`) ni se declara `requestLegacyExternalStorage`; lo fijan `ManifestTest` y `test_check_apk_manifest.py`. `tools:ignore="ScopedStorage"`: la APK no va a Google Play. Ningún archivo, nombre ni resultado sale del móvil. |
 | `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
 
 El mismo script exige `android:allowBackup="false"` y que ningún componente (actividad, servicio, receptor,
@@ -616,6 +617,19 @@ proveedor) esté exportado, salvo esta lista revisada, cada uno con su permiso e
 siempre activa»), ni `BootReceiver` (las difusiones de arranque son protegidas y llegan igual) ni
 `NotificationActionReceiver`. Un componente sin `android:exported` cuenta como exportado si tiene
 `intent-filter`.
+
+**Intents del sistema (CRY-017).** Todo intent implícito del sistema (`ACTION_DELETE`, los ajustes que abre la ficha
+de una app, los ajustes de notificaciones y «Acceso a todos los archivos») pasa por `SystemIntents.resolve`:
+`queryIntentActivities(…, MATCH_SYSTEM_ONLY)` y, además, solo apps con `FLAG_SYSTEM`; ninguna ⇒ no se lanza nada y la
+interfaz dice `system_screen_not_found`; una ⇒ esa; varias ⇒ la predeterminada de Android si está entre ellas y no es
+el selector, si no la primera por paquete. Se lanza con su componente explícito, y la resolución (Binder) corre fuera
+del hilo principal (`SystemScreens`). Una app que declara los mismos filtros nunca recibe esos intents.
+
+**Toques ocultos (CRY-020).** «Confío en esta app», «Restaurar», «Borrar» y «Conceder acceso a todos los archivos»
+usan `ConfirmedButton`: `Modifier.rejectObscuredTouches()` descarta, antes que el botón, todo toque con
+`FLAG_WINDOW_IS_OBSCURED` o `FLAG_WINDOW_IS_PARTIALLY_OBSCURED` (y uno sin `MotionEvent`), y la acción solo ocurre tras
+una confirmación cuyo botón hace lo mismo. La activación por accesibilidad o teclado no pasa por ahí. Falta la prueba
+con una superposición real (lista manual).
 
 ### Interfaz y pruebas de interfaz
 

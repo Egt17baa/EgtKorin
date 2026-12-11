@@ -41,7 +41,9 @@ import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
+import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
 import io.github.egt17baa.egtkorin.files.Quarantine
+import io.github.egt17baa.egtkorin.files.StorageAccessMonitor
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
@@ -375,6 +377,17 @@ class AppGraph(
      */
     fun sweepAlerts(reason: SweepReason) {
         background.launch { sweepIfEnabled(reason) }
+    }
+
+    /**
+     * «Acceso a todos los archivos» (spec Plan 5b §5.9): the one reader. The file services and passes call
+     * [StorageAccessMonitor.check] when they start; the watch (Task 19) registers on [StorageAccessMonitor.onRevoked].
+     */
+    val storageAccess: StorageAccessMonitor by lazy { StorageAccessMonitor(AndroidStorageAccess(appContext)) }
+
+    /** At every app open: the permission is read again in the background; a withdrawn one stops the watch. */
+    fun checkStorageAccess() {
+        background.launch { storageAccess.check() }
     }
 
     /**

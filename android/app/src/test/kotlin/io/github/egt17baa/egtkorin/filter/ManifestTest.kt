@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.filter
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -33,7 +34,7 @@ class ManifestTest {
     ): Element = manifest.all(tag).single { it.getAttribute("android:name") == name }
 
     @Test
-    fun `permissions_are_exactly_plan_4_and_5a - nothing else`() {
+    fun `permissions_are_exactly_plan_4_5a_and_5b - nothing else`() {
         val permissions = manifest.all("uses-permission").map { it.getAttribute("android:name") }.toSet()
 
         assertEquals(
@@ -46,9 +47,31 @@ class ManifestTest {
                 "android.permission.RECEIVE_BOOT_COMPLETED",
                 "android.permission.QUERY_ALL_PACKAGES", // Plan 5a: the installed-app scan
                 "android.permission.REQUEST_DELETE_PACKAGES", // Plan 5a: the system uninstall dialog
+                "android.permission.MANAGE_EXTERNAL_STORAGE", // Plan 5b: «Acceso a todos los archivos»
             ),
             permissions,
         )
+    }
+
+    /**
+     * Spec Plan 5b §5.9 and the user's decision of 2026-12-11 (Android 14+ only): «Acceso a todos los archivos» and
+     * nothing of Android 10 and older, so no READ_/WRITE_EXTERNAL_STORAGE (with or without maxSdkVersion) and no
+     * requestLegacyExternalStorage.
+     */
+    @Test
+    fun manifest_storage_permissions_and_legacy_flag() {
+        val permissions = manifest.all("uses-permission")
+        val manage =
+            permissions.single { it.getAttribute("android:name") == "android.permission.MANAGE_EXTERNAL_STORAGE" }
+        assertEquals("", manage.getAttribute("android:maxSdkVersion"))
+        for (legacy in listOf("READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE")) {
+            val name = "android.permission.$legacy"
+            val tags = listOf("uses-permission", "uses-permission-sdk-23")
+            assertTrue(name, tags.flatMap { manifest.all(it) }.none { it.getAttribute("android:name") == name })
+        }
+        val application = manifest.all("application").single()
+        assertFalse(application.hasAttribute("android:requestLegacyExternalStorage"))
+        assertFalse(application.hasAttribute("android:preserveLegacyExternalStorage"))
     }
 
     @Test

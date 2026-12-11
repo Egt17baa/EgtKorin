@@ -333,6 +333,7 @@
     <string name="files_action_analyze">Analizar archivo</string>
     <string name="files_action_full">Análisis completo</string>
     <string name="files_action_quarantine_open">Cuarentena</string>
+    <string name="files_action_grant_access">Conceder acceso a todos los archivos</string>
     <string name="files_restored_name_suffix">restaurado</string>
     <!-- Cuarentena: límite honesto y confirmaciones (sin «¿Seguro…?»). -->
     <string name="quarantine_honest_limit">La cuarentena guarda los archivos solo en este móvil, en el almacenamiento privado de EgtKorin, apartados de tus carpetas. Si desinstalas EgtKorin o borras sus datos, Android los borra para siempre. Apartar un archivo no lo repara ni lo vuelve a analizar.</string>
