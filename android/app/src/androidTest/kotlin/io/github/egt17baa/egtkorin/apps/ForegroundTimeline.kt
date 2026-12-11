@@ -224,15 +224,19 @@ internal object ServiceDumps {
         return ServiceSample(startMs, endMs, service, analyzer)
     }
 
-    /** The lines of WorkManager's service record, for the log (the format is checked by eye on each API). */
-    fun excerpt(dump: String): String =
-        records(dump)
-            .entries
-            .firstOrNull { it.key.endsWith(FOREGROUND_SERVICE) }
-            ?.value
-            ?.take(EXCERPT_LINES)
-            ?.joinToString(" | ") { it.trim() }
-            .orEmpty()
+    /**
+     * The first lines of WorkManager's service record and, wherever they are, its foreground lines, for the log (the
+     * format is checked by eye on each API; on API 37 the foreground line comes after the first lines: review m6).
+     */
+    fun excerpt(dump: String): String {
+        val record = records(dump).entries.firstOrNull { it.key.endsWith(FOREGROUND_SERVICE) }
+        val block = record?.value.orEmpty()
+        val later =
+            block.drop(EXCERPT_LINES).filter { line ->
+                FOREGROUND.containsMatchIn(line) || FOREGROUND_ID.containsMatchIn(line)
+            }
+        return (block.take(EXCERPT_LINES) + later).joinToString(" | ") { it.trim() }
+    }
 
     /** Component name to the lines of its record (the header and what follows until the next record). */
     private fun records(dump: String): Map<String, List<String>> {
