@@ -1451,3 +1451,94 @@ fn zip64_end_record_behind_prepended_data_is_walked() {
     let r = scan_bytes("f.bin", &z, &scan_ctx(&hashes, &t));
     assert!(r.incomplete || r.verdict == Verdict::Malware);
 }
+
+/// A zipflinger "virtual entry" (Android Gradle Plugin): a local header
+/// with no name, no data, CRC 0 and sizes 0, whose extra field covers a
+/// hole of `hole` bytes in total.
+fn virtual_entry(hole: usize) -> Vec<u8> {
+    let extra = hole - 30;
+    let mut z = b"PK\x03\x04".to_vec();
+    z.extend_from_slice(&[0; 22]);
+    z.extend_from_slice(&0u16.to_le_bytes());
+    z.extend_from_slice(&(extra as u16).to_le_bytes());
+    z.extend(std::iter::repeat_n(0u8, extra));
+    z
+}
+
+/// Review I4: holes the AGP writer fills with virtual entries hide nothing
+/// (`ZipInputStream` reads them as empty, nameless entries): before the
+/// first entry, between two, and after the last, chains of them keep the
+/// analysis complete. Any other header in a hole is incomplete.
+#[test]
+fn zipflinger_virtual_entries_stay_complete() {
+    let ok: &[u8] = b"hello";
+    let layout = |before: Vec<u8>, between: Vec<u8>, after: Vec<u8>| {
+        let mut z = before;
+        let a_at = z.len();
+        z.extend(raw_local(b"a.txt", ok));
+        z.extend(between);
+        let b_at = z.len();
+        z.extend(raw_local(b"b.txt", ok));
+        z.extend(after);
+        let dir = [
+            raw_central(b"a.txt", ok, a_at),
+            raw_central(b"b.txt", ok, b_at),
+        ];
+        raw_directory(&mut z, &dir);
+        z
+    };
+    let chain = [
+        virtual_entry(23_069),
+        virtual_entry(4_226),
+        virtual_entry(30),
+    ]
+    .concat();
+    let complete = [
+        layout(Vec::new(), virtual_entry(23_069), Vec::new()),
+        layout(Vec::new(), chain.clone(), Vec::new()),
+        layout(virtual_entry(100), Vec::new(), Vec::new()),
+        layout(Vec::new(), Vec::new(), virtual_entry(4_226)),
+    ];
+    for (n, z) in complete.iter().enumerate() {
+        let a = analyze(z);
+        assert!(a.issues.is_empty(), "case {n}: {:?}", a.issues);
+        assert_eq!(paths(&a), ["a.txt", "b.txt"], "case {n}");
+    }
+    // A chain that stops short of the next entry, or runs past it.
+    let mut short = virtual_entry(200);
+    short.push(0);
+    let mut over = virtual_entry(200);
+    over.truncate(150);
+    // A header in a hole with a name, or with data.
+    let mut named = raw_local(b"x", b"");
+    named.extend(virtual_entry(60));
+    let mut with_data = virtual_entry(60);
+    with_data[18..22].copy_from_slice(&3u32.to_le_bytes());
+    with_data[22..26].copy_from_slice(&3u32.to_le_bytes());
+    let mut flagged = virtual_entry(60);
+    flagged[6] = 8;
+    let hidden = [raw_local(b"evil.apk", b"payload"), virtual_entry(60)].concat();
+    for (label, hole) in [
+        ("short", short),
+        ("over", over),
+        ("named", named),
+        ("with data", with_data),
+        ("flagged", flagged),
+        (
+            "hidden entry after virtual",
+            [virtual_entry(60), raw_local(b"evil.apk", b"x")].concat(),
+        ),
+        ("hidden entry before virtual", hidden),
+    ] {
+        let a = analyze(&layout(Vec::new(), hole.clone(), Vec::new()));
+        assert!(has(&a, "unreadable"), "gap {label}: {:?}", a.issues);
+    }
+    // After the last entry: a virtual chain then a hidden entry.
+    let after = [virtual_entry(60), raw_local(b"evil.apk", b"x")].concat();
+    let a = analyze(&layout(Vec::new(), Vec::new(), after));
+    assert!(has(&a, "unreadable"), "after: {:?}", a.issues);
+    // Before the first: a virtual chain then a hidden entry.
+    let before = [virtual_entry(60), raw_local(b"evil.apk", b"x")].concat();
+    let a = analyze(&layout(before, Vec::new(), Vec::new()));
+    assert!(has(&a, "unreadable"), "before: {:?}", a.issues);
+}

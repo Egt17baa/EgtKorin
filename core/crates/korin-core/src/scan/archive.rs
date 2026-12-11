@@ -970,9 +970,33 @@ fn extra_fields(mut extra: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
     })
 }
 
-/// Where a local entry can end (after its data and, with bit 3, its data
-/// descriptor): one place, or a few when a descriptor reads both ways.
-type LocalEnds = Vec<u64>;
+/// Where a local entry can end: right after its data, or, with bit 3,
+/// after a data descriptor that matched in one of its four forms (with or
+/// without signature, 4- or 8-byte sizes). Stored inline (review n1: no
+/// heap list per directory record): the data's end and a mask of the
+/// forms, bit 0 for no descriptor.
+#[derive(Clone, Copy, Default)]
+struct LocalEnds {
+    data_end: u64,
+    forms: u8,
+}
+
+impl LocalEnds {
+    /// What each bit of `forms` adds to `data_end`.
+    const LENGTHS: [u64; 5] = [0, 12, 16, 20, 24];
+
+    fn is_empty(self) -> bool {
+        self.forms == 0
+    }
+
+    fn iter(self) -> impl Iterator<Item = u64> {
+        Self::LENGTHS
+            .into_iter()
+            .enumerate()
+            .filter(move |(bit, _)| self.forms & (1 << bit) != 0)
+            .filter_map(move |(_, len)| self.data_end.checked_add(len))
+    }
+}
 
 /// Where the local entry ends when its header agrees with its directory
 /// record on what a streaming reader (`ZipInputStream`) goes by: the data
@@ -988,7 +1012,7 @@ fn local_agrees<R: Read + Seek + ?Sized>(
     let meta = entry.get_metadata();
     let descriptor = local.flags & FLAG_DATA_DESCRIPTOR != 0;
     if descriptor != meta.is_using_data_descriptor() {
-        return Ok(Vec::new());
+        return Ok(LocalEnds::default());
     }
     let method_agrees = match meta.compression_method {
         zip::CompressionMethod::Stored => local.method == 0,
@@ -997,17 +1021,22 @@ fn local_agrees<R: Read + Seek + ?Sized>(
         _ => true,
     };
     if !method_agrees {
-        return Ok(Vec::new());
+        return Ok(LocalEnds::default());
     }
     let (crc, csize, usize_) = (meta.crc32, meta.compressed_size, meta.uncompressed_size);
     let Some(at) = local.data_start.checked_add(csize) else {
-        return Ok(Vec::new());
+        return Ok(LocalEnds::default());
+    };
+    let mut ends = LocalEnds {
+        data_end: at,
+        forms: 0,
     };
     if !descriptor {
         let agrees = local.crc == crc
             && local.compressed == Some(csize)
             && local.uncompressed == Some(usize_);
-        return Ok(if agrees { vec![at] } else { Vec::new() });
+        ends.forms = u8::from(agrees);
+        return Ok(ends);
     }
     // With a descriptor the header's fields are zero (or the true values).
     let zero_or = |v: Option<u64>, want: u64| v.is_some_and(|v| v == 0 || v == want);
@@ -1015,7 +1044,7 @@ fn local_agrees<R: Read + Seek + ?Sized>(
         || !zero_or(local.compressed, csize)
         || !zero_or(local.uncompressed, usize_)
     {
-        return Ok(Vec::new());
+        return Ok(ends);
     }
     seek_near(r, at)?;
     let mut d = Vec::with_capacity(24);
@@ -1023,53 +1052,107 @@ fn local_agrees<R: Read + Seek + ?Sized>(
     // APPNOTE 4.3.9: an optional signature, the CRC, then both sizes in 4
     // bytes each (8 in a Zip64 entry). Every reading that matches agrees,
     // and the entry may end after any of them.
-    let mut ends = Vec::new();
-    let bodies = [(0u64, Some(&d[..])), (4, d.strip_prefix(DESCRIPTOR_MAGIC))];
-    for (sig, body) in bodies {
+    // Bits of `LocalEnds::forms`: 12 and 20 bytes without the signature,
+    // 16 and 24 with it.
+    let bodies = [(0u8, Some(&d[..])), (1, d.strip_prefix(DESCRIPTOR_MAGIC))];
+    for (signed, body) in bodies {
         let Some(b) = body else { continue };
         if le_u32(b, 0) != Some(u64::from(crc)) {
             continue;
         }
         if le_u32(b, 4) == Some(csize) && le_u32(b, 8) == Some(usize_) {
-            ends.push(at + sig + 12);
+            ends.forms |= 1 << (1 + signed);
         }
         if le_u64(b, 4) == Some(csize) && le_u64(b, 12) == Some(usize_) {
-            ends.push(at + sig + 20);
+            ends.forms |= 1 << (3 + signed);
         }
     }
     Ok(ends)
 }
 
+/// Most zipflinger virtual entries one level may skip (review I4); past
+/// it the layout is not judged, and the walk is incomplete.
+const MAX_VIRTUAL_ENTRIES: u32 = 1 << 16;
+
+/// Past the zipflinger "virtual entries" from `at` (review I4): local
+/// headers with no name, no flags, method 0, CRC 0 and sizes 0, whose
+/// extra field fills a hole the Android Gradle Plugin's writer left. A
+/// streaming reader reads each as an empty entry with no name: they hide
+/// nothing. Stops at `limit`, past it, or at anything else; each one
+/// costs one of `budget` (an error when spent).
+fn skip_virtual_entries<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    mut at: u64,
+    limit: Option<u64>,
+    budget: &mut u32,
+) -> io::Result<u64> {
+    loop {
+        if limit.is_some_and(|l| at >= l) {
+            return Ok(at);
+        }
+        seek_near(r, at)?;
+        let mut h = Vec::with_capacity(LFH_LEN as usize);
+        (&mut *r).take(LFH_LEN).read_to_end(&mut h)?;
+        let zero =
+            |from: usize, to: usize| h.get(from..to).is_some_and(|b| b.iter().all(|&x| x == 0));
+        let is_virtual =
+            h.len() == LFH_LEN as usize && h.starts_with(ZIP_MAGIC) && zero(6, 10) && zero(14, 28);
+        if !is_virtual {
+            return Ok(at);
+        }
+        *budget = budget.checked_sub(1).ok_or(io::ErrorKind::QuotaExceeded)?;
+        let extra = u64::from(u16::from_le_bytes([h[28], h[29]]));
+        at = at
+            .checked_add(LFH_LEN + extra)
+            .ok_or(io::ErrorKind::InvalidData)?;
+    }
+}
+
 /// Review I1: whether the local entries the directory names are all a
 /// streaming reader (`ZipInputStream`, which reads local headers from the
 /// start) can find. `spans` holds each entry's local header offset and
-/// where it can end. The entries must follow each other with no gap, the
-/// data before the first must not start with a local header (a ZIP in
-/// front of this one), and none must follow the last (a signing block or
-/// other data may). Reads at most 8 bytes; no search.
+/// where it can end. The entries must follow each other, with nothing in
+/// between but zipflinger virtual entries (review I4) that end exactly at
+/// the next; data before the first must not start with a local header (a
+/// ZIP in front of this one) once past virtual entries, and none must
+/// follow the last past virtual entries (a signing block or other data
+/// may). Reads 30 bytes per virtual entry, a bounded number; no search.
 fn local_layout_is_contiguous<R: Read + Seek + ?Sized>(
     r: &mut R,
     mut spans: Vec<(u64, LocalEnds)>,
 ) -> io::Result<bool> {
     spans.sort_unstable_by_key(|(start, _)| *start);
-    let first = spans.first().map_or(u64::MAX, |(start, _)| *start);
-    let mut is_local_header = |at: u64| -> io::Result<bool> {
+    let mut budget = MAX_VIRTUAL_ENTRIES;
+    let is_local_header = |r: &mut R, at: u64| -> io::Result<bool> {
         seek_near(r, at)?;
         let mut sig = Vec::with_capacity(4);
         (&mut *r).take(4).read_to_end(&mut sig)?;
         Ok(sig == ZIP_MAGIC)
     };
-    if first > 0 && is_local_header(0)? {
-        return Ok(false);
+    let first = spans.first().map(|(start, _)| *start);
+    if first != Some(0) {
+        let past = skip_virtual_entries(r, 0, first, &mut budget)?;
+        if Some(past) != first && is_local_header(r, past)? {
+            return Ok(false);
+        }
     }
     for pair in spans.windows(2) {
-        if !pair[0].1.contains(&pair[1].0) {
+        let next = pair[1].0;
+        let mut reaches = false;
+        for end in pair[0].1.iter() {
+            if skip_virtual_entries(r, end, Some(next), &mut budget)? == next {
+                reaches = true;
+                break;
+            }
+        }
+        if !reaches {
             return Ok(false);
         }
     }
     if let Some((_, ends)) = spans.last() {
-        for &end in ends {
-            if is_local_header(end)? {
+        for end in ends.iter() {
+            let past = skip_virtual_entries(r, end, None, &mut budget)?;
+            if is_local_header(r, past)? {
                 return Ok(false);
             }
         }
@@ -1224,7 +1307,8 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
     // Sum of the compressed sizes claimed so far in this archive.
     let mut claimed_total = 0u64;
     // Each entry's local header offset and where it can end (review I1).
-    let mut spans: Vec<(u64, LocalEnds)> = Vec::with_capacity(archive.len().min(1024));
+    // Sized once by the parsed directory, 24 bytes a record (review n1).
+    let mut spans: Vec<(u64, LocalEnds)> = Vec::with_capacity(archive.len());
     for i in 0..archive.len() {
         if st.expired() {
             return;
