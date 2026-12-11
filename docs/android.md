@@ -1883,9 +1883,13 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   son los del motor.
   - **Recorrido:** orden fijo (componente a componente, cada nombre por punto de código; las carpetas donde ordena su
     nombre), sin seguir ningún enlace simbólico (ni a archivo ni a carpeta: no hay ciclos) y sin entrar en
-    `Android/data`, `Android/obb` (de cada volumen) ni en las carpetas propias de EgtKorin. Topes: 32 niveles y
-    200 000 archivos por pasada; superarlos queda en el resultado (`truncated`) y en el cursor. Una carpeta que no se
-    puede listar se salta y también queda dicho (`unlisted`): esa pasada no es completa.
+    `Android/data`, `Android/obb` (de cada volumen) ni en las carpetas propias de EgtKorin. Topes: 32 niveles,
+    200 000 archivos por pasada, 1 000 000 de entradas de cualquier tipo por vuelta (un laberinto de carpetas vacías
+    también acaba) y 100 000 entradas por carpeta (una carpeta mayor no se lee entera ni se recorre); superarlos queda
+    en el resultado (`truncated`) y en el cursor. Una carpeta que no se puede listar, o una entrada cuyos atributos no
+    se pueden leer (salvo que haya desaparecido de verdad), se salta y queda dicho (`unlisted`): esa pasada no es
+    completa. Las dos marcas viajan en cada escritura del cursor, así que una vuelta parada no las pierde. El recorrido
+    pregunta si su vuelta sigue activa antes de cada entrada y carpeta: parar el trabajo para también el listado.
   - **Cursor** (`FullScanCursor`, DataStore `file_scan`): inicio de la pasada, última ruta hecha (se guarda tras cada
     archivo), examinados y encontrados, `truncated`/`unlisted` (añadidos al brief: sin ellos una pasada recortada en
     una vuelta anterior parecería completa), fin y hallazgos de la última pasada y `initialDoneMs` (la primera pasada
