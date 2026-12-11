@@ -100,6 +100,7 @@ class FileScanEndToEndTest {
     private var scenario: ActivityScenario<MainActivity>? = null
     private var hashesFile: File? = null
     private var moduleTurnedOn = false
+    private var providerUsed = false
 
     @Before
     fun setUp() {
@@ -130,8 +131,12 @@ class FileScanEndToEndTest {
             scenario?.close()
             written.forEach { it.delete() }
             hashesFile?.delete()
-            documents(TestDocumentsProvider.METHOD_RELEASE)
-            documents(TestDocumentsProvider.METHOD_RESET)
+            // Only a test that used the provider cleans it, and a failure here never hides the test's own (review
+            // m10; a missing provider costs each call the system's wait for it to publish).
+            if (providerUsed) {
+                cleanProvider(TestDocumentsProvider.METHOD_RELEASE)
+                cleanProvider(TestDocumentsProvider.METHOD_RESET)
+            }
         }
     }
 
@@ -688,12 +693,24 @@ class FileScanEndToEndTest {
         extras: Bundle.() -> Unit = {},
     ): Bundle =
         try {
+            providerUsed = true
             context.contentResolver.call(TestDocumentsProvider.AUTHORITY, method, arg, Bundle().apply(extras))
                 ?: Bundle()
         } catch (e: IllegalArgumentException) {
             fail("the test documents provider is not there: $e")
             Bundle()
         }
+
+    /** A clean-up call to the provider: a failure is logged, never thrown over the test's own (review m10). */
+    private fun cleanProvider(method: String) {
+        try {
+            documents(method)
+        } catch (e: AssertionError) {
+            E2e.log("$TEST provider clean-up $method failed: $e")
+        } catch (e: IllegalStateException) {
+            E2e.log("$TEST provider clean-up $method failed: $e")
+        }
+    }
 
     private fun putDocument(
         id: String,

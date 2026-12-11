@@ -1001,7 +1001,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   - `isolated_process_cannot_read_files_quarantine_or_open_a_socket`: `EGTKORIN-TEST-HOOK:probe` → `probe_files_denied`,
     `probe_quarantine_denied` y `probe_net_denied`;
   - «Analizar archivo» y «Compartir» contra el proveedor de otra app, `TestDocumentsProvider`, que va **solo en la APK
-    de pruebas** (`src/androidTest/AndroidManifest.xml`; corre en el proceso y el uid del paquete de pruebas). [N14]:
+    de pruebas** (`src/androidTest/AndroidManifest.xml`; corre en el proceso y el uid del paquete de pruebas). Está
+    escrito en Java (`src/androidTest/java`) y solo usa el framework y `java.*`: en su propio proceso solo se carga la
+    APK de pruebas, de la que la compilación quita las bibliotecas que ya lleva la app, también la de Kotlin (ciclo 1
+    de la CI: `NoClassDefFoundError: kotlin/text/Regex` en su inicializador, «Unknown authority» y el proceso de la
+    app muerto con él). [N14]:
     `test_documents_provider_is_registered_from_the_test_apk` comprueba en cada imagen que el sistema lo registra desde
     esa APK y que `DocumentsContract.isDocumentUri` lo reconoce (si no, pasaría a `src/debug/AndroidManifest.xml`).
     `picked_match_not_moved_nor_counted` (coincidencia mostrada y ofrecida para mover, nada movido, guardado ni
