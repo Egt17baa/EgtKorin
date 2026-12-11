@@ -32,7 +32,7 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   el paquete aparece justo debajo.
 - **Fijar el certificado de las tiendas que 17c-B deja sin fijar** (Neo Store, Droid-ify, F-Droid Basic, Amazon y las
   tiendas de fabricante), cada una con una fuente primaria y su fecha. Informe: `task-17cB-review.md` (M1). Coste
-  abierto: esas tiendas salen como origen desconocido en API 26–29 y las que no son apps del sistema, también en 30+.
+  abierto: esas tiendas salen como origen desconocido en API 26–29 y las que no son apps del sistema, también en 30+. *(API 26–29: ya no aplica, Android 14+, 2026-12-11.)*
   Hoy solo está fijado `org.fdroid.fdroid`.
 - **Un tipo de error a través de JNI** para las comprobaciones y cargas de listas (E/S o contenido), de modo que
   Kotlin deje de reconocer los prefijos `cannot read list` y `read error`. Informe: cierre de 15c. Coste abierto: un
@@ -157,5 +157,5 @@ Lo que el informe final dice que no se comprobó:
 - Los nombres de instalador de Huawei AppGallery y Xiaomi GetApps: `com.xiaomi.mipicks` no tiene fuente primaria y los
   otros dos tienen código del fabricante en GitHub cuya organización no se verificó. Desviación abierta de la
   especificación §10; después de 17c-B solo cuentan si el instalador es una app del sistema.
-- Las adaptaciones (*back-ports*) de AOSP de la corrección del instalador (`236687884`) a Android 10–12: no verificadas.
+- Las adaptaciones (*back-ports*) de AOSP de la corrección del instalador (`236687884`) a Android 10–12: no verificadas. *(Ya no aplica, Android 14+, 2026-12-11.)*
 - Todo lo que figura en «Comprobaciones manuales pendientes» de `docs/android.md`.

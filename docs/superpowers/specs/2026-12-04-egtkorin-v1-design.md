@@ -140,6 +140,9 @@ propios, con las licencias de §5.
 - Compilación reproducible apta para F-Droid (incluida la parte Rust).
 - Sin root.
 - Android mínimo: **8.0 (API 26)**; objetivo: la API estable más reciente.
+  > **Nota 2026-12-11 (decisión del usuario):** por orden del usuario, Android 14 (API 34) en adelante; Android 8 a 13
+  > ya no se admiten. Texto original conservado.
+
 - Plugins/agentes: se usan los existentes (ingeniero móvil senior, auditor
   Android cripto, doctor Rust PhD, ingeniero web PhD para la web del
   proyecto si se hace, abogado digital, superpowers). **Cualquier plugin
@@ -252,7 +255,7 @@ activos, y si no, "Protección parcial" con lo que falta.
 ### 8.2 Antimalware de archivos
 
 - **Permisos**: "Acceso a todos los archivos" (`MANAGE_EXTERNAL_STORAGE`,
-  Android 11+) o `READ/WRITE_EXTERNAL_STORAGE` (Android 8–10). Se pide con
+  Android 11+) o `READ/WRITE_EXTERNAL_STORAGE` (Android 8–10) *[nota 2026-12-11, decisión del usuario: Android 14+ es el mínimo; la rama de Android 8–10 ya no aplica]*. Se pide con
   una explicación clara; sin él, solo funciona el análisis de archivos
   elegidos a mano.
 - **Formas de analizar**:
@@ -517,7 +520,7 @@ Presente en todo el proyecto. Entregables de la v1:
 - Puente `jni` en lugar de UniFFI (por licencias).
 - VPN solo-DNS en v1; el túnel de paquetes completos llega con el
   cortafuegos.
-- minSdk 26, español + inglés.
+- minSdk 26, español + inglés. *[Nota 2026-12-11, decisión del usuario: minSdk 34 (Android 14 en adelante).]*
 - Fondos Claro y Negro como opciones; contraste automático; Haze para el
   desenfoque.
 - Lista de firmas de rastreadores y reglas de archivos propias (Apache-2.0).

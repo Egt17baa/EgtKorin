@@ -433,7 +433,7 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   queda fuera de su propia VPN, así que los sockets del hilo Rust (y las descargas de listas) salen por la red
   física sin `VpnService.protect()`, también con «Bloquear conexiones sin VPN» (Android siempre exime a la app
   dueña de la VPN). Consecuencia: las consultas DNS de la propia app no se filtran.
-- **No medida**: `setMetered(false)` (Android 10+); si no, con el filtro activo todas las redes contarían como
+- **No medida**: `setMetered(false)` (siempre disponible desde Android 14); si no, con el filtro activo todas las redes contarían como
   medidas y la actualización «solo Wi-Fi» no correría nunca.
 - **Servicio en primer plano**: tipo `specialUse` (`FOREGROUND_SERVICE_SPECIAL_USE`, con la propiedad
   `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`). Android 14+ también admite `systemExempted` para apps VPN, pero solo si la
@@ -487,7 +487,7 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   termine) va al despachador serie, fuera del hilo principal.
 - **Fallos** (`FilterRunner`, `RestartPolicy`): estado `2` del hilo (o un fallo al arrancar) se relanza tras 1 s, 10 s y
   60 s, hasta 3 veces en 10 min (revisión final I3); el 4.º fallo en esa ventana abandona: con «Bloquear conexiones sin
-  VPN» (`isLockdownEnabled`, Android 10+) arranca el paso directo de reserva (`nativePassthroughStart` sobre un `dup`
+  VPN» (`isLockdownEnabled`) arranca el paso directo de reserva (`nativePassthroughStart` sobre un `dup`
   nuevo, estado `Fallback`, aviso «La protección está detenida por un error; tienes internet sin filtrar»); sin él
   cierra el túnel (estado `Error`, aviso «La protección se ha detenido por un error») y para el servicio. Mientras se
   espera el reinicio, un paso directo puente (`nativePassthroughStart`) mantiene la resolución de nombres sin filtrar
@@ -553,11 +553,11 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   defecto, así que no apaga un filtro encendido (M5; la interfaz sigue usando `settings`, que sí los emite).
 - **Pausa**: `paused: true` sin cerrar el túnel; alarma inexacta (`setAndAllowWhileIdle`, sin permiso de alarmas
   exactas) a `NotificationActionReceiver`, y el tic de 1 s reanuda en cuanto vence si el móvil está despierto.
-- **DNS privado estricto** (`PrivateDnsMonitor`, Android 9+): `isPrivateDnsActive` con nombre de servidor en la
+- **DNS privado estricto** (`PrivateDnsMonitor`): `isPrivateDnsActive` con nombre de servidor en la
   red por defecto ⇒ `privateDnsBypass` y la notificación lo dice. El modo automático no cuenta: sus consultas van
   a los servidores del túnel.
 - **Eventos** (`EventPump`): cada segundo, hasta 1024 eventos por llamada, una inserción por lote en Room,
-  atribución con `getConnectionOwnerUid(IPPROTO_UDP, origen, destino)` en Android 10+ («app desconocida» antes;
+  atribución con `getConnectionOwnerUid(IPPROTO_UDP, origen, destino)` siempre («app desconocida» solo si el sistema no da el dueño;
   la etiqueta de la app solo si el sistema deja ver el paquete; las etiquetas se guardan por UID, como mucho 64)
   y borrado de eventos de más de 7 días una vez al día. La consulta del dueño se hace hasta ≈ 1 s después de la
   pregunta DNS, cuando el socket UDP puede estar ya cerrado: la atribución puede fallar a menudo (se comprueba en
@@ -566,10 +566,10 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   «Hasta reactivar» y «Reanudar») y canal `filter_alerts` (prioridad alta): avisos de peligro solo para phishing y
   malware, como mucho uno por dominio cada 10 minutos (como mucho 256 dominios recordados), con «Permitir este dominio».
   Pantalla de bloqueo (CRY-009): ambos canales y las notificaciones son `VISIBILITY_PRIVATE` y llevan versión pública
-  (solo el nombre de la app y «Alerta de seguridad»: ni dominio, ni app, ni acciones); en Android 12+ «Permitir este
-  dominio» y las tres de pausa exigen desbloquear el móvil (`setAuthenticationRequired`); en Android 8–11, que no lo
-  tienen, el receptor ignora «Permitir este dominio» si el teclado está bloqueado (`AllowActionPolicy`) y la alerta se
-  queda para abrirla en la app. El identificador de cada alerta (y el `requestCode` de su `PendingIntent`) lo asigna un
+  (solo el nombre de la app y «Alerta de seguridad»: ni dominio, ni app, ni acciones); «Permitir este
+  dominio» y las tres de pausa exigen desbloquear el móvil (`setAuthenticationRequired`, siempre en Android 14+). La
+  rama de Android 8–11 (`AllowActionPolicy`, que ignoraba «Permitir este dominio» con el teclado bloqueado) se quitó el
+  2026-12-11: ya no aplica. El identificador de cada alerta (y el `requestCode` de su `PendingIntent`) lo asigna un
   contador por dominio (`DangerIds`, tabla acotada a 256 dominios), no 16 bits del `hashCode` (CRY-014). Todas las
   acciones son `PendingIntent` explícitos e inmutables hacia un receptor no exportado. Sin el permiso
   `POST_NOTIFICATIONS` (Android 13+) no se muestran; pedirlo en contexto es de la interfaz.
@@ -619,11 +619,11 @@ siempre activa»), ni `BootReceiver` (las difusiones de arranque son protegidas 
 
 ### Interfaz y pruebas de interfaz
 
-- Desenfoque de cristal: Haze (`haze` + `haze-blur`, Apache-2.0), solo en Android 12+ (API 31); por debajo se usa
-  translucidez sin desenfoque.
+- Desenfoque de cristal: Haze (`haze` + `haze-blur`, Apache-2.0), siempre (Android 14+ es el mínimo, desde 2026-12-11; la
+  translucidez sin desenfoque de antes de la API 31 ya no aplica).
 - Pruebas de Compose en la JVM con Robolectric 4.18.1 (MIT, solo `testImplementation`; no entra en el APK) y
   `ui-test-junit4` (Apache-2.0). `ui-test-manifest` es `debugImplementation`: no llega al APK de release.
-- Los `android-all-instrumented` de Robolectric (SDK 26 y 35, los de `@Config(sdk = ...)`) son código que se ejecuta en
+- Los `android-all-instrumented` de Robolectric (solo SDK 35 desde 2026-12-11; el 26 ya no aplica, los de `@Config(sdk = ...)`) son código que se ejecuta en
   la JVM de las pruebas, así que no se dejan a su resolvedor propio (que no verifica SHA-256): los resuelve Gradle
   mediante la configuración `robolectricRuntime` (sus SHA-256 están en `verification-metadata.xml`), la tarea
   `syncRobolectricRuntime` los copia a `app/build/robolectric-deps` y las pruebas se ejecutan con
@@ -647,7 +647,7 @@ siempre activa»), ni `BootReceiver` (las difusiones de arranque son protegidas 
 - **Barra inferior**: va debajo del contenido desplazable, no encima; así nada que se desplace hasta el borde
   (pruebas, TalkBack, teclado) queda tapado por la barra.
 - **Interruptor**: primero el consentimiento de VPN (`VpnService.prepare` con la API ActivityResult; si se niega,
-  sigue apagado y lo dice), después se arranca el filtro y solo entonces, en Android 13+, se pide
+  sigue apagado y lo dice), después se arranca el filtro y solo entonces se pide
   `POST_NOTIFICATIONS` (nunca al abrir la app y nunca bloquea el filtro). Si falta el permiso, el escudo avisa de
   que los avisos de peligro están ocultos, con un botón a los ajustes de notificaciones de la app. Si el usuario
   niega el permiso no se vuelve a pedir en ese proceso; el aviso y la negativa sobreviven a la rotación
@@ -721,7 +721,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   APK; esa lista tiene formato `domains`, nombres exactos, así que sus subdominios **no** se bloquean) queda bloqueado:
   la prueba es el evento de bloqueo que el filtro guarda en Room para ese nombre, y además `ping` muestra la dirección
   del sumidero (`0.0.0.0`/`::`, o `127.0.0.1`: ping de iputils cambia un destino sin especificar por su dirección de
-  origen; visto en las API 26 y 37). Tras arrancar el filtro se resuelve un nombre de calentamiento hasta que ping
+  origen; visto en las API 26 (ya no se prueba, 2026-12-11) y 37). Tras arrancar el filtro se resuelve un nombre de calentamiento hasta que ping
   recibe el sumidero y su evento aparece: justo después de levantarse la VPN, Android puede mandar una consulta aún por
   la red anterior (visto en la API 37: dirección real con la red VPN ya listada). Es una ventana de la puesta en marcha
   de Android, no del filtro: Android aplica la VPN a las demás apps un instante después de que `establish()` devuelva el
@@ -740,13 +740,12 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   real de un nombre bloqueado (el emulador sale a internet por el runner); apagar y encender al momento (sin esperar a
   que se vaya la instancia vieja) acaba en `Active` con una red VPN y un nombre bloqueado recibe el sumidero. La app
   está excluida de su propia VPN, así que las consultas las hace el usuario `shell` con `ping`, que resuelve con el
-  resolvedor de Android e imprime la dirección (en Android 12+ también su stderr). Android guarda en caché las
+  resolvedor de Android e imprime la dirección (también su stderr). Android guarda en caché las
   respuestas por red y cada arranque del filtro es una red VPN nueva; dentro de una prueba se usan nombres distintos de
   esa lista. Si una espera falla, el mensaje incluye el estado del filtro, las redes VPN, `dumpsys activity services` y
-  las líneas VPN de `dumpsys connectivity`. En Android 10+ mide la atribución de `getConnectionOwnerUid` (cuántos
-  eventos guardados tienen UID; se registra en logcat, etiqueta `EgtKorinE2E`, y la CI lo imprime). En Android 9+
-  comprueba que el DNS privado estricto (`settings put global private_dns_mode hostname`) se refleja como
-  `privateDnsBypass` y restaura el ajuste. Las pruebas de Android 9/10+ se omiten (`Assume`) en la API 26.
+  las líneas VPN de `dumpsys connectivity`. Mide la atribución de `getConnectionOwnerUid` (cuántos
+  eventos guardados tienen UID; se registra en logcat, etiqueta `EgtKorinE2E`, y la CI lo imprime). Comprueba que el DNS privado estricto (`settings put global private_dns_mode hostname`) se refleja como
+  `privateDnsBypass` y restaura el ajuste. Ya no hay `Assume` por versión: con Android 14+ como mínimo corren siempre (2026-12-11).
 - **`LargeReplyTest`** (motor real sobre un tun simulado, `FakeTun`: un par `SOCK_SEQPACKET` no
   bloqueante): sin EDNS0, una respuesta de ~990 bytes llega **entera y sin TC** (el motor pide 1232 bytes al
   resolvedor y quita el OPT; no se sirve DNS por TCP en la dirección virtual, así que truncar la perdería) y
@@ -806,7 +805,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `scripts/build_e2e_target.sh <sdk> <salida>` (javac → d8 → aapt2 link → zipalign → apksigner, con la plataforma y las
   build-tools fijadas y una clave EC efímera creada con `keytool` y borrada al terminar) y deja `e2e-target.apk` y su
   SHA-256 en `e2e-target.sha256`. **No entra nunca en la APK de la app**: solo se instala en el emulador (el hash de la
-  APK reproducible no cambia). La CI la instala junto a la app, concede `POST_NOTIFICATIONS` en la API 33+ (`pm grant`;
+  APK reproducible no cambia). La CI la instala junto a la app, concede `POST_NOTIFICATIONS` siempre (`pm grant`;
   sin él Android descarta los avisos) y lanza esta clase sola y antes que las demás con `-e e2eTargetSha256 <sha256>`;
   la ejecución principal la excluye (`-e notClass`). La prueba escribe en `cacheDir` su propia lista KHS1 (`KHS1`,
   versión 1, el hash inyectado) y usa una firma de rastreador propia (`e2e-test`, prefijo
@@ -903,7 +902,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   sigue desde donde iba, sin volver a cero.
 - **«Analizar ahora» con una pasada en marcha** → no aparece una segunda notificación de progreso.
 - **Fin de una pasada `FULL`** → la notificación de progreso desaparece.
-- **Filtro encendido, API 34+** (revisión final R3 M2): primera pasada `FULL` hasta el final, y otra con «Pausar» y
+- **Filtro encendido** (Android 14+, siempre; revisión final R3 M2): primera pasada `FULL` hasta el final, y otra con «Pausar» y
   «Reanudar» → la app no se cierra y el filtro sigue «Activo»; instalar una app con el filtro encendido → su fila
   aparece sin esperar al periódico. La CI cubre la pasada hasta el final y la instalación en los emuladores
   (`AppScanWorkerEndToEndTest`), no «Pausar» y «Reanudar» ni un móvil real.
@@ -912,10 +911,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Notificación de un trabajo parado** (tarea 11, re-revisión 2): pausar o desactivar el módulo con la pasada en
   marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
 - **Toque en un aviso en API 34 y 35** (revisión final, T16 menor 1): `AppScanEndToEndTest.tapOptions()` tiene una
-  rama para API 34 y 35 que ninguna imagen de la CI ejecuta (las imágenes son API 26, 37.0 y 37.2, y desde la 36 se
-  usa la otra rama). Si la matriz de emuladores gana una API 34 o 35, esa rama se ejecuta por primera vez ahí; hasta
-  entonces no está comprobada.
-- **Permiso de notificaciones** (API 33+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
+  rama para API 34 y 35. Desde 2026-12-11 la matriz de la CI es 34, 37.0 y 37.2, así que la rama de la API 34 se
+  ejecuta en la CI; la API 35 sigue sin imagen.
+- **Permiso de notificaciones** (siempre aplica en Android 14+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
   la pestaña Apps cambia según la respuesta.
 - **«Ver detalles» y «Desinstalar» de un aviso** → ambos abren la ficha de esa app; «Desinstalar» abre antes el
@@ -940,9 +938,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Origen de cada tienda de la tabla de «Tiendas conocidas»:** con cada una (Play, F-Droid y sus clientes, Amazon,
   Samsung, Huawei y Xiaomi), instalar una app desde ella y abrir su ficha → el origen se lee como conocido (no sale
   «EgtKorin no ha podido comprobar que la instalara una tienda que reconoce»). Anotar qué tiendas instalan mediante
-  el diálogo del instalador del sistema (las que lo hagan pueden salir como desconocidas en API 30+).
-- **Móvil actualizado de Android 10 a 11 o posterior:** con apps instaladas antes de la actualización → anotar si su
-  origen sale como desconocido hasta que se actualizan.
+  el diálogo del instalador del sistema (las que lo hagan pueden salir como desconocidas).
+- ~~**Móvil actualizado de Android 10 a 11 o posterior:** con apps instaladas antes de la actualización → anotar si su
+  origen sale como desconocido hasta que se actualizan.~~ — ya no aplica (Android 14+, 2026-12-11).
 - **CRY-017, intents implícitos del sistema** (`ACTION_DELETE` y los ajustes que lanza la ficha): con una segunda
   app de prueba que declare el mismo filtro de intent, tocar «Desinstalar» y cada acceso a ajustes de la ficha →
   anotar si el sistema muestra un selector o abre la app de prueba en vez de la pantalla del sistema.
@@ -1025,12 +1023,13 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     desconocido.
   - Origen (CRY-016; regla de `director-decisions-8.md` §1): `KnownStores.originOf(InstallSource, SDK)`, función pura
     sobre lo que Android registró. `InstallSource` lleva el instalador
-    (`getInstallSourceInfo(pkg).installingPackageName` en API 30+, `getInstallerPackageName` antes), en API 30+ el
+    (`getInstallSourceInfo(pkg).installingPackageName`; la rama `getInstallerPackageName` de antes de la API 30 se quitó el
+    2026-12-11), el
     iniciador (`initiatingPackageName`) y su firmante (`initiatingPackageSigningInfo`), que el sistema fija con el uid
     que pidió la instalación, y si el paquete instalador es una app del sistema (`FLAG_SYSTEM` o
     `FLAG_UPDATED_SYSTEM_APP`; un instalador que no está instalado no lo es). Es «tienda conocida» solo si el nombre
-    está en `KnownStores.INSTALLERS`, en API 30+ el iniciador es ese mismo nombre, y el instalador es de fiar como
-    paquete: app del sistema (cualquier API) o, solo en API 30+, firmado con el certificado fijado para ese nombre
+    está en `KnownStores.INSTALLERS`, el iniciador es ese mismo nombre, y el instalador es de fiar como
+    paquete: app del sistema o firmado con el certificado fijado para ese nombre
     (`KnownStores.SIGNERS`); si no, «desconocido». Un firmante con varios certificados nunca casa con un pin; con
     historial de rotación vale cualquier certificado del historial. **Una app del sistema tiene siempre origen «tienda
     conocida»** (es del fabricante), así no se puntúan como «fuera de tienda» las apps de fábrica cuando hay root o
@@ -1042,9 +1041,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     siguiente `reconcile` vuelve a puntuar, sin migración.
   - Oculta del lanzador: sin actividad `MAIN`/`LAUNCHER` y no del sistema (una app del sistema da `false`).
   - `SigningDigest`: identificador del firmante para «Confío en esta app», no una comprobación de certificados.
-    API 28+: SHA-256 (hex en minúsculas) del certificado **más antiguo** de `signingCertificateHistory`, que sobrevive
+    SHA-256 (hex en minúsculas) del certificado **más antiguo** de `signingCertificateHistory`, que sobrevive
     a la rotación de clave; con varios firmantes, los SHA-256 de `apkContentsSigners` ordenados y unidos por «,»;
-    antes de API 28, lo mismo con `signatures` (`GET_SIGNATURES`).
+    (la rama de antes de la API 28 con `signatures`/`GET_SIGNATURES` se quitó el 2026-12-11).
   - `changedSince(seq)`: `getChangedPackages`; `null` solo cuando Android dice que no cambió nada desde `seq`. Una
     lectura que falla **lanza** (no se confunde con «nada cambió»). La secuencia vive en memoria y empieza de cero al
     arrancar, así que solo vale en el arranque en que se leyó: quien la usa la guarda con el número de arranque (ver
@@ -1151,8 +1150,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Eventos de paquete**: `AppGraph.packageEvents` (búfer de 64, se descarta el más viejo; `emitPackageEvent` usa
     `tryEmit` y nunca suspende). `collectPackageEvents` convierte cada evento en `scanPackages(listOf(nombre))` (una
     app desinstalada se borra porque ya no tiene hechos) y contiene sus excepciones. Un evento perdido lo recupera la
-    siguiente vuelta `CHANGES` (tarea 11). Los borrados van en trozos de como mucho 900 nombres (`IN (…)` en API
-    26–29).
+    siguiente vuelta `CHANGES` (tarea 11). Los borrados van en trozos de como mucho 900 nombres (`IN (…)`; el tope de 900 era por la API
+    26–29, que ya no aplica desde 2026-12-11).
 - **Trabajo en segundo plano (tarea 11)**: `AppScanWorker` (WorkManager) solo construye un `ScanModeRunner` con la
   cola (`AppScanQueue`, que implementa `AppScanner`), el cursor y `AppGraph.installedApps` (una sola instancia, la
   misma que usa la cola), y traduce su resultado: terminado ⇒ `success`, sin terminar ⇒ `retry`. La cancelación
@@ -1256,7 +1255,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     está solo en la app (decidido en la tarea 13: una acción en la notificación necesitaría su propio receptor y un
     `PendingIntent`, una superficie de seguridad propia, para ahorrar un toque; la notificación ya abre la app).
   - **Receptor de paquetes (`PackageChangeReceiver`)**: lo registra `EgtKorinVpnService` (tras
-    `startListsMaintenance()`, que ya entrega `packageEvents` a la cola) con `RECEIVER_NOT_EXPORTED` en API 33+
+    `startListsMaintenance()`, que ya entrega `packageEvents` a la cola) con `RECEIVER_NOT_EXPORTED` siempre
     (`ContextCompat.registerReceiver`; son difusiones protegidas del sistema) y lo quita en `onDestroy`. `onReceive`
     solo llama a `AppGraph.emitPackageEvent`, sin E/S ni `goAsync`, y contiene sus excepciones:
     `PACKAGE_ADDED` y `PACKAGE_REPLACED` ⇒ `Changed`, `PACKAGE_FULLY_REMOVED` ⇒ `Removed`; un `PACKAGE_ADDED` con
@@ -1317,7 +1316,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Pantalla de bloqueo** (CRY-009). Todo aviso, también el resumen, es `VISIBILITY_PRIVATE` con una versión
     pública «EgtKorin» / «Aviso de EgtKorin sobre una app», sin etiqueta, paquete, motivo ni acciones.
   - **Acciones**. «Ver detalles» (también al tocar el aviso) en los dos tipos; «Desinstalar» solo en malware
-    conocido. Las dos piden el móvil desbloqueado (`setAuthenticationRequired`, Android 12+); `setAutoCancel`.
+    conocido. Las dos piden el móvil desbloqueado (`setAuthenticationRequired`, siempre en Android 14+); `setAutoCancel`.
   - **Intents** (`AppIntents`). Los dos `PendingIntent` van a `MainActivity` (explícito), con la acción
     `io.github.egt17baa.egtkorin.apps.DETAILS` o `.UNINSTALL`, `data = package:<paquete>` (los hace distintos por
     paquete, `Intent.filterEquals`) y el extra `io.github.egt17baa.egtkorin.apps.PACKAGE` (el contrato con la tarea
@@ -1335,7 +1334,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     Android rechaza por sí mismo) ⇒ el diálogo del sistema (`ACTION_DELETE`, `package:<paquete>`) y después la ficha.
     Si el diálogo no arranca (`ActivityNotFoundException`, `SecurityException`) se registra y la ficha se muestra
     igual. Nada se desinstala sin el diálogo del sistema.
-  - **Permiso de notificaciones** (Android 13+). Esta tarea no lo pide (no tiene pantalla). Lo pide la tarea 13 al
+  - **Permiso de notificaciones** (siempre en Android 14+). Esta tarea no lo pide (no tiene pantalla). Lo pide la tarea 13 al
     activar el antivirus de apps (tarjeta Antivirus o ajustes del módulo), después de escribir el ajuste; nunca al abrir
     la app ni otra vez tras una negativa en el mismo proceso. `AppAlerts.canPost()` dice si un aviso se vería ahora; un
     `SecurityException` se contiene. **El punto 11 del informe de cierre del Plan 5a ya no vale** (decisión 7 del
@@ -1423,19 +1422,16 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   que figuran arriba con su URL y su fecha; buscar el resto con fuente primaria está en
   `docs/superpowers/plans/2026-12-09-pendientes-plan-5a.md`.
 - **Lo que cierra la regla de origen y lo que no** (CRY-016):
-  - Cerrado: un dropper que lleva el nombre de una tienda (en toda API para las tiendas que son apps del sistema; en
-    API 30+ para F-Droid fijado); el `EXTRA_INSTALLER_PACKAGE_NAME` copiado a través del instalador del sistema y
-    `pm install -i` en API 30+ (el iniciador registrado no es la tienda).
-  - **Abierto en Android 8 a 10 (API 26–29), aceptado:** el sistema no registra nada propio, así que
+  - Cerrado: un dropper que lleva el nombre de una tienda (para las tiendas que son apps del sistema y para F-Droid fijado); el `EXTRA_INSTALLER_PACKAGE_NAME` copiado a través del instalador del sistema y
+    `pm install -i` (el iniciador registrado no es la tienda).
+  - **Cerrado desde 2026-12-11 (antes, abierto en Android 8 a 10, API 26–29, aceptado):** ya no aplica, porque Android 14 es el mínimo. Texto histórico: el sistema no registra nada propio, así que
     una app instalada a través del instalador del sistema con el nombre de Play sigue contando como de Play cuando Play
     está presente. En esas versiones el origen lo puede falsificar un dropper al que el usuario ya dejó instalar apps.
     La coincidencia con malware conocido no depende del origen.
-  - **Coste en falsos «desconocido»:** F-Droid y sus clientes en API 26–29 siempre; los clientes sin pin (Neo Store,
+  - **Coste en falsos «desconocido»:** los clientes sin pin (Neo Store,
     Droid-ify, F-Droid Basic), Amazon fuera de los Fire y Play en una ROM donde no es app del sistema, siempre;
-    cualquier tienda que instale mediante el diálogo del instalador del sistema en API 30+ (qué tiendas lo hacen **no se
-    sabe**: hace falta un dispositivo con cada una). Tras pasar de Android 10 a 11 o posterior, puede que las apps
-    instaladas antes figuren como de origen desconocido hasta que se actualicen (**no comprobado**: hace falta un móvil
-    que se haya actualizado así). El origen solo no cambia ningún veredicto: cuenta únicamente junto con otras señales,
+    cualquier tienda que instale mediante el diálogo del instalador del sistema (qué tiendas lo hacen **no se
+    sabe**: hace falta un dispositivo con cada una). (La nota sobre pasar de Android 10 a 11 ya no aplica, 2026-12-11.) El origen solo no cambia ningún veredicto: cuenta únicamente junto con otras señales,
     y lo hace en estas reglas de `RiskScorer` (la primera que se cumple decide; «origen desconocido» es
     `origin == UNKNOWN`): ALTO con un administrador de dispositivo activo (H2); ALTO con instalar apps y estar oculta
     del lanzador (H3); ALTO con accesibilidad activa y SMS o acceso a notificaciones activo (H4); MEDIO con
@@ -1494,9 +1490,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   comprueban que el analizador queda desenlazado sin esperar a la llamada.
 - **Argumentos y descriptores, antes de enlazar**: el cliente comprueba los mismos límites que el servicio (1 a 64
   descriptores, `budgetMs` de 1 a 600 000, `dexBudgetBytes` de 0 a 512 MiB) y que cada descriptor sea **de solo
-  lectura** (`flags & O_ACCMODE == O_RDONLY`: desde API 30 con `fcntl(F_GETFL)`, que antes de API 30 no es API
-  pública; en API 26 a 29 leyendo el campo `flags:` en octal de `/proc/self/fdinfo/<fd>`, fuera del hilo de quien
-  llama). La comprobación falla cerrada: un descriptor que no se puede consultar cuenta como que no. Si algo
+  lectura** (`flags & O_ACCMODE == O_RDONLY`: con `fcntl(F_GETFL)`; la rama de API 26 a 29 que leía `flags:` de
+  `/proc/self/fdinfo/<fd>` se quitó el 2026-12-11). La comprobación falla cerrada: un descriptor que no se puede consultar cuenta como que no. Si algo
   falla, no enlaza, contesta `Unavailable` y lo registra: es un fallo de quien llama, y no cuenta para la pausa. Así
   un analizador comprometido nunca recibe un descriptor con el que pueda escribir en un archivo del usuario.
   Cualquier cosa que lance la llamada Binder en su hilo, también un `Error`, es `Unavailable`: nada escapa del hilo
@@ -1507,8 +1502,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   última. Un cuelgue es `analyzer_timeout`, nunca `analyzer_died`. Comprueba los plazos cada segundo.
 - **`EgtKorinApplication`** también arranca en el proceso aislado; allí no hace nada (ni grafo, ni WorkManager, ni
   barrido), y el grafo no se puede construir (`IllegalStateException`). `isAnalyzerProcess()` usa `Process.isIsolated()`
-  desde la API 28; en 26 y 27, el uid: el id de app de un uid aislado está en 99000..99999 en cualquier usuario
-  (`uid % 100000`), así que un usuario secundario también cuenta (1099005) [N16]. WorkManager y los demás proveedores
+  [N16]; la rama de 26 y 27 por uid (`uid % 100000`) ya no aplica (2026-12-11). WorkManager y los demás proveedores
   solo se instalan en el proceso principal.
 - **Ganchos de prueba** [S3]: la `.so` de depuración (`buildRustLibsHeapStats`, con `heap-stats,test-hooks`) hace caer
   el analizador ante una entrada `egtkorin-test-hook-crash` y lo cuelga ante `egtkorin-test-hook-hang` (las pruebas en
@@ -1678,7 +1672,7 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   en verde con un invitado de 4 KB; si no puede medirlo, el error incluye la salida cruda de `getconf`.
   `am instrument` va acotado con `timeout` y tras la ejecución se imprimen las líneas `EgtKorinE2E` de logcat
   (mediciones). Además, el job construye la APK objetivo de `AppScanEndToEndTest` con
-  `scripts/build_e2e_target.sh` (SDK fijado, clave efímera), la instala, concede `POST_NOTIFICATIONS` en la API 33+ y
+  `scripts/build_e2e_target.sh` (SDK fijado, clave efímera), la instala, concede `POST_NOTIFICATIONS` siempre y
   lanza esa clase sola, primero, con su SHA-256; exige la línea `EgtKorinE2E` de cada una de sus ocho pruebas. El
   nombre del job se fija con `name:` para que la clave nueva no cambie
   los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
