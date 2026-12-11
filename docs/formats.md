@@ -711,9 +711,9 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
 **APK de primer nivel.** `apk` lleva `package`, `permissions`, `accessibility_service` (un `service`
 cuyo `android:permission` es `BIND_ACCESSIBILITY_SERVICE`), `notification_listener`
 (`BIND_NOTIFICATION_LISTENER_SERVICE`), `device_admin` (un `receiver` con `BIND_DEVICE_ADMIN`),
-`launcher` (alguna `activity` o `activity-alias` habilitada, hija directa de `<application>`, con
-un `intent-filter` hijo directo que tiene la acción `MAIN` y la categoría `LAUNCHER`; `null` si el
-manifiesto no se leyó entero o su `android:enabled` no se puede resolver aquí) y `trackers`. El manifiesto se
+`launcher` (alguna `activity` o `activity-alias` habilitada que Android adjunta a la `<application>`,
+con un `intent-filter` que Android le adjunta y que tiene la acción `MAIN` y la categoría `LAUNCHER`;
+`null` si el manifiesto no se leyó entero o algo que solo el dispositivo resuelve decide si lo hay) y `trackers`. El manifiesto se
 analiza en cuanto se recorre su entrada, sin copiarlo; uno repetido, ilegible, cortado o sin paquete da
 `manifest`, y sus datos quedan desconocidos (`launcher` `null`). Los rastreadores salen del **paso de
 rastreadores de las apps** (`scan::app`) sobre los mismos bytes: los `classes*.dex` de primer nivel,
@@ -732,20 +732,36 @@ revisión de la Tarea 10, I6): no la acepta si algún `<data>` tiene `mimeType`,
 `host` o rutas, sin esquema ni tipo, sí la acepta. Esos atributos se leen por id de recurso
 (0x01010026, 0x01010027, 0x01010028) o, sin id, por espacio de nombres y nombre; un valor que no es
 una cadena (una referencia) o un `<data>` ilegible deja ese lanzador desconocido, como un
-`android:enabled` sin resolver. Solo cuenta lo que Android lee (revisión de la Tarea 10, I2
-y m3): una `activity` o `activity-alias` hija directa del `<application>` hijo del `<manifest>` raíz,
-un `intent-filter` hijo directo de esa actividad, y sus `action` y `category` hijos directos; Android
-se salta una actividad dentro de un `service`, `receiver`, `provider` u otra actividad, y un filtro más
-hondo. Una actividad, alias o aplicación con `android:enabled` falso no muestra icono y no cuenta:
-`android:enabled` se lee por id de recurso (0x0101000e) como lo lee `TypedArray.getBoolean` (un número
-o booleano distinto de 0, o la cadena `1`, `true` o `TRUE`, es verdadero; cualquier otro número,
-booleano o cadena es falso). Una referencia a un recurso (`@bool/…`), en la actividad o en
+`android:enabled` sin resolver; un `<data android:mimeGroup>` también, porque sus tipos se añaden
+en tiempo de ejecución (revisión de la Tarea 10, ronda 4, q2).
+
+Solo cuenta lo que Android lee, y el recorrido copia la forma de sus bucles de análisis
+(`ParsingPackageUtils.parseBaseApkTags`, `parseBaseApplication`, `ParsedActivityUtils` y
+`ParsedIntentInfoUtils.parseIntentInfo`; revisión de la Tarea 10, I2, m3 y ronda 4, I7 y q1). Cada
+bucle mira las etiquetas de inicio de su subárbol: una etiqueta que el bucle conoce y procesa sin
+leer sus hijos (`meta-data`, `property`, `action`, `category`, `data`…) deja que el mismo bucle vea
+sus hijos; una etiqueta desconocida, o una que consume sus hijos con su propio bucle (`service`,
+`receiver`, `provider`, `uses-permission`, `queries`…), oculta su subárbol. Así, en el `<manifest>`
+raíz la `<application>` es la primera que su bucle encuentra (también bajo `uses-feature` u otra
+etiqueta que no lee hijos; las siguientes se ignoran); en ella cuentan las `activity` y
+`activity-alias` también bajo `meta-data`, `property`, `uses-library` y similares; en la actividad,
+los `intent-filter` también bajo `meta-data`, `property` o (no en un alias) `layout`; y en el
+filtro, `action`, `category` y `data` a cualquier profundidad salvo bajo una etiqueta desconocida
+(un `<data scheme>` dentro de una `category` o de otro `<data>` cuenta). Lo que el dispositivo decide
+deja el lanzador desconocido (`None` sin motivo `manifest`): `android:featureFlag` en cualquier
+elemento bajo la raíz (con la bandera apagada Android salta ese elemento sin saltar sus hijos), una
+`<application>` bajo una etiqueta cuyo bucle depende del dispositivo (`permission`, `uses-sdk`,
+`instrumentation`…) y una actividad bajo `uses-static-library` (Android la consume según el
+`targetSdk`). Una actividad, alias o aplicación con `android:enabled` falso no muestra icono y no
+cuenta: `android:enabled` se lee por id de recurso (0x0101000e) como lo lee `TypedArray.getBoolean`
+(un número o booleano distinto de 0, o la cadena `1`, `true` o `TRUE`, es verdadero; cualquier otro
+número, booleano o cadena es falso). Una referencia a un recurso (`@bool/…`), en la actividad o en
 `<application>`, u otro valor que solo el dispositivo resuelve, deja ese lanzador **desconocido**
 (revisión de la Tarea 10, I5): `launcher` es `Some(true)` si además hay un lanzador seguro, y si no
 `None`, sin motivo `manifest` (el manifiesto se leyó entero; solo ese dato queda sin saber, como en una
 app instalada). `launcher` es `Some(true)` si se encontró uno seguro, `Some(false)` si se
 leyó todo el manifiesto sin encontrar ninguno (ni seguro ni desconocido) y `None` si el análisis se
-cortó (`truncated`) o los únicos lanzadores tienen un `android:enabled` sin resolver.
+cortó (`truncated`) o algo de lo anterior dejó el lanzador desconocido.
 
 **Gancho de prueba** (solo con `test-hooks`, ver «Respuesta del analizador»). Un archivo que empieza
 por `egtkorin-test-hook:crash` (en mayúsculas o minúsculas; en la biblioteca la marca está en
