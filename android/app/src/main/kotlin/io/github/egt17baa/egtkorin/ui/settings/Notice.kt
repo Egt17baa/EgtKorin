@@ -4,6 +4,8 @@ package io.github.egt17baa.egtkorin.ui.settings
 import io.github.egt17baa.egtkorin.lists.readBounded
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 
 /** One part of the NOTICE: [title] is empty for the text before the first title. */
 data class NoticeSection(
@@ -19,10 +21,25 @@ data class NoticeSection(
 class Notice(
     private val open: () -> InputStream,
 ) {
-    private val text: String by lazy { open().use { String(readBounded(it, MAX_BYTES), Charsets.UTF_8) } }
+    private val text: String by lazy { decode(open().use { readBounded(it, MAX_BYTES) }) }
 
-    /** The file, read once and at most 256 KiB. Throws [IOException] if the asset is missing or longer than that. */
+    /**
+     * The file, read once and at most 256 KiB. Throws [IOException] if the asset is missing, longer than that, not
+     * valid UTF-8 (never shown with replacement characters: an attribution must not be altered silently) or blank.
+     */
     fun text(): String = text
+
+    private fun decode(bytes: ByteArray): String {
+        val decoded =
+            Charsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)) // CharacterCodingException is an IOException
+                .toString()
+        if (decoded.isBlank()) throw IOException("empty NOTICE")
+        return decoded
+    }
 
     /**
      * The file by sections, in order. A title is a line followed by a line of only `-` (three or more); the text

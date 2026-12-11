@@ -27,6 +27,18 @@ class LicensesViewModelTest {
     }
 
     @Test
+    fun `an empty or malformed NOTICE is shown as failed, like a missing one`() {
+        for (bytes in listOf(ByteArray(0), byteArrayOf(0x41, 0xC3.toByte()))) {
+            val logged = mutableListOf<String>()
+            val vm = LicensesViewModel(Notice { ByteArrayInputStream(bytes) }, Dispatchers.Unconfined) { m, _ -> logged += m }
+            assertTrue(vm.state.value.failed)
+            assertEquals(emptyList<NoticeSection>(), vm.state.value.sections)
+            assertEquals(1, logged.size)
+            vm.close()
+        }
+    }
+
+    @Test
     fun `an unreadable NOTICE is logged and shown as failed, never thrown`() {
         val logged = mutableListOf<String>()
         val notice = Notice { throw FileNotFoundException("NOTICE") }

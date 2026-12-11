@@ -27,9 +27,9 @@ class NoticeTest {
         assertEquals(1, opened)
 
         val limit = 256 * 1024
-        assertEquals(limit, notice(" ".repeat(limit)).text().length)
+        assertEquals(limit, notice("x".repeat(limit)).text().length)
         try {
-            notice(" ".repeat(limit + 1)).text()
+            notice("x".repeat(limit + 1)).text()
             fail("a NOTICE over 256 KiB must not be read")
         } catch (_: IOException) {
         }
@@ -66,21 +66,73 @@ class NoticeTest {
     }
 
     @Test
-    fun `sections handle CRLF, a dashed line that underlines nothing, and an empty file`() {
+    fun `sections handle CRLF and a dashed line that underlines nothing`() {
         assertEquals(
             listOf(NoticeSection("T", "x")),
             notice("T\r\n---\r\nx\r\n").sections(),
         )
         assertEquals(listOf(NoticeSection("", "---\ntext")), notice("---\ntext").sections())
-        assertEquals(emptyList<NoticeSection>(), notice("").sections())
     }
 
     @Test
+    fun `empty_notice_is_unreadable - an empty or blank NOTICE throws, so the screen says it cannot be read`() {
+        for (text in listOf("", " \n\n\t\r\n")) {
+            assertUnreadable(notice(text))
+        }
+    }
+
+    @Test
+    fun `malformed_utf8_is_unreadable - a decoding error throws, never replacement characters`() {
+        // A truncated two-byte sequence, a lone continuation byte, and an overlong encoding of '/'.
+        for (bytes in listOf(
+            byteArrayOf(0x41, 0xC3.toByte()),
+            byteArrayOf(0x80.toByte(), 0x41),
+            byteArrayOf(0xC0.toByte(), 0xAF.toByte()),
+        )) {
+            assertUnreadable(Notice { ByteArrayInputStream(bytes) })
+        }
+        // Valid multi-byte UTF-8 is read as it is.
+        assertEquals("Écrit — ok\n", Notice { ByteArrayInputStream("Écrit — ok\n".toByteArray(Charsets.UTF_8)) }.text())
+    }
+
+    private fun assertUnreadable(notice: Notice) {
+        try {
+            notice.text()
+            fail("text() must throw")
+        } catch (_: IOException) {
+        }
+        try {
+            notice.sections()
+            fail("sections() must throw")
+        } catch (_: IOException) {
+        }
+    }
+
+    @Test
+    fun `bundled_notice_sections_keep_every_line - sectioning the real NOTICE drops only blank and underline lines`() {
+        val file = repositoryNotice()
+        val kept =
+            file
+                .readText(Charsets.UTF_8)
+                .split('\n')
+                .filter { line -> line.isNotBlank() && !(line.length >= 3 && line.all { it == '-' }) }
+        val sections = Notice { file.inputStream() }.sections()
+        val shown =
+            sections.flatMap { s ->
+                (if (s.title.isEmpty()) emptyList() else listOf(s.title)) + s.body.split('\n').filter { it.isNotBlank() }
+            }
+        assertEquals(kept, shown)
+        assertTrue(sections.any { it.body.contains("Redistributions in binary form must reproduce") })
+    }
+
+    private fun repositoryNotice(): File =
+        generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "NOTICE") }
+            .first { it.isFile }
+
+    @Test
     fun `bundled_notice_has_eset_bsd_full_text - the repository NOTICE keeps the BSD-2-Clause notice and licence`() {
-        val file =
-            generateSequence(File("").absoluteFile) { it.parentFile }
-                .map { File(it, "NOTICE") }
-                .first { it.isFile }
+        val file = repositoryNotice()
         val text = Notice { file.inputStream() }.text()
         assertTrue(text.contains("ESET malware-ioc (BSD-2-Clause)"))
         assertTrue(text.contains("Copyright (c) 2014-2018 ESET spol. s r.o."))
