@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Safe, JNI-free API behind the native entry points. Every function takes
 //! untrusted input from the app and reports failures as `Err(`[`ApiError`]`)`:
 //! a stable [`ErrorKind`] and a message, which become the code and the text of

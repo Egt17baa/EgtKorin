@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! The analyzer's reply: what the isolated process (`:analyzer`) sends back
 //! to the app, and its validation in the app's process (spec 5b §5.1, «El
 //! resultado es no fiable»; `docs/formats.md`, «Respuesta del analizador»).

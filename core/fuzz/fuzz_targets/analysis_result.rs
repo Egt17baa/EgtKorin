@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 #![no_main]
 //! `korin_core::scan::parse_reply` (the validator `nativeParseAnalysis` runs
 //! in the app's process on what the isolated analyzer sends back) on

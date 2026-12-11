@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE. -->
 <resources>
     <string name="app_name">EgtKorin</string>
 
@@ -256,8 +257,17 @@
     <string name="apps_action_app_settings">Open app settings</string>
     <string name="licenses_open">Licences</string>
     <string name="licenses_title">Licences</string>
-    <string name="licenses_intro">The full NOTICE of EgtKorin: the notices and licences of the code it uses and of the data sources of its lists, with their attribution. You can select and copy the text.</string>
+    <string name="licenses_intro">EgtKorin is free software under the GNU General Public License, version 3 (GPL-3.0-only), and comes with no warranty, to the extent permitted by applicable law (sections 15 and 16 of the licence). Here are its legal notice (NOTICE), the full text of the licence, and the licences and notices of the code and data sources it uses. You can select and copy the text.</string>
     <string name="licenses_unreadable">The licences notice could not be read.</string>
+    <string name="licenses_version">Version: %1$s</string>
+    <string name="licenses_source">Source code of this version: %1$s</string>
+    <string name="licenses_gpl_open">EgtKorin licence (GNU GPL v3)</string>
+    <string name="licenses_apache_title">Apache License 2.0 (own data files and Apache-licensed libraries)</string>
+    <string name="licenses_rust_title">Third-party code licences: Rust engine</string>
+    <string name="licenses_android_title">Third-party code licences: Android libraries</string>
+    <string name="licenses_show">Show the full text</string>
+    <string name="licenses_hide">Hide the text</string>
+    <string name="licenses_document_unreadable">This text could not be read.</string>
     <!-- Archivos (Plan 5b, tarea 12): veredictos. Solo un hash exacto dice «malware conocido»; lo demás es «riesgo»; sin hallazgos es «Sin coincidencias». -->
     <string name="files_verdict_known_match">Matches known malware</string>
     <string name="files_known_match_sentence">This file matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)</string>

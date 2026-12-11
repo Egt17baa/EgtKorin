@@ -15,6 +15,7 @@ El entorno de compilación Android es reproducible: las versiones están fijadas
 | build-tools | 37.0.0 | idem |
 | NDK | 30.0.16248370 (r30) | idem |
 | cargo-ndk | 4.1.2 (Apache-2.0 OR MIT) | crates.io |
+| cargo-about | 0.9.3 (MIT OR Apache-2.0), con la característica `cli` | crates.io |
 
 El script no usa `sdkmanager`: descarga directamente los tres zips (`platformUrl`, `buildToolsUrl`,
 `ndkUrl`) y aborta si el SHA-256 de alguno no coincide con el fijado (`platformSha256`,
@@ -68,6 +69,14 @@ cargo +1.100.1 install cargo-ndk --version 4.1.2 --locked   # versión = cargoNd
 
 `cargo-ndk` es una herramienta de compilación (no se enlaza ni se distribuye), por lo que no entra en
 `NOTICE` ni en la comprobación de licencias directas.
+
+`cargo-about` (versión = `cargoAbout` en `sdk-versions.properties`; aprobado por el titular el 2026-12-11 como
+herramienta solo de compilación) genera `LICENSES/third-party-rust.txt`, los textos completos de las licencias de las
+crates del motor (ver «Pantalla "Licencias"»). Tampoco se distribuye:
+
+```sh
+cargo +1.100.1 install cargo-about --version 0.9.3 --features cli --locked   # versión = cargoAbout
+```
 
 ## Compilar
 
@@ -1905,7 +1914,43 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   ejecuta en el job `build` sobre `assets/lists/manifest.json` de la APK `release` y en el job `reproducible` sobre la
   instantánea descargada.
 - **Pruebas:** `NoticeTest`, `LicensesViewModelTest` (JVM), `LicensesScreenTest`, `SettingsScreenTest` y
-  `NavigationTest` (Robolectric); `scripts/test_publish_lists.py`. `TestHooksTest` vive ahora en
+  `NavigationTest` (Robolectric); `scripts/test_publish_lists.py`.
+- **Cambio a GPL-3.0-only (2026-12-11; dictamen `docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`, §4.6 y
+  §4.8):**
+  - **Assets:** `copyNotice` copia también `LICENSE` (texto literal de la GNU GPL v3), `LICENSES/Apache-2.0.txt`,
+    `LICENSES/third-party-rust.txt` y `LICENSES/third-party-android.txt`, byte a byte. La CI compara los cinco
+    (`NOTICE` incluido) con `cmp` en las APK `release` y `prueba` (paso «legal text assets are the repository's»).
+  - **Textos de terceros:** `scripts/third_party_licenses.py` genera los dos ficheros `LICENSES/third-party-*.txt` con
+    el aviso de copyright y el texto completo de la licencia de cada librería de la APK. Rust: desde la salida JSON de
+    `cargo about generate --frozen -m crates/korin-jni/Cargo.toml --format json` (configuración `core/about.toml`:
+    destinos Android, sin dependencias de compilación ni de desarrollo; las crates propias `korin-*` se omiten).
+    Android: desde el informe de `licensee` de la variante `release`
+    (`app/build/reports/licensee/androidRelease/artifacts.json`); las librerías Apache-2.0 llevan el texto de
+    `LICENSES/Apache-2.0.txt` y cualquier otra licencia necesita el fichero de licencia original, con su copyright, en
+    `android/third-party-notices/<groupId>__<artifactId>.txt` (hoy solo el runtime *lite* de Protocol Buffers,
+    BSD-3-Clause). Con `--check` falla si a una librería le falta el texto o si el fichero no es exactamente el que
+    sale de las entradas actuales: `core.yml` (job `core`) lo comprueba para Rust y `android.yml` (job `build`, tras
+    `:app:licensee`) para Android. **Al cambiar una dependencia** (Cargo.lock o Gradle), regenérelos:
+
+    ```sh
+    (cd core && cargo about generate --frozen -m crates/korin-jni/Cargo.toml --format json -o /tmp/about.json)
+    python3 scripts/third_party_licenses.py rust --input /tmp/about.json --write
+    (cd android && ./gradlew :app:licenseeAndroidRelease)
+    python3 scripts/third_party_licenses.py android \
+      --input android/app/build/reports/licensee/androidRelease/artifacts.json --write
+    ```
+  - **Pantalla:** en este orden, la cabecera de `NOTICE` (copyright, sin garantía, GPL-3.0-only, código fuente), la
+    versión y el enlace al código fuente de esta compilación (`sourceUrl`: la etiqueta `vX.Y.Z` en una release, el
+    *commit* en una APK «prueba» `0.0.0-prueba.<sha>`, y si no el repositorio), el texto completo de la GPL (se abre
+    con un botón), el resto de `NOTICE` (términos del §7, avisos de terceros, datos) y, también con un botón, el texto
+    de Apache-2.0 y los textos de terceros de Rust y de Android. Cada texto se lee como `NOTICE` (256 KiB, UTF-8
+    estricto); uno ilegible se registra y se dice (`licenses_document_unreadable`) sin ocultar los demás. Pruebas:
+    `LegalTextsTest` (los textos del repositorio se leen enteros dentro del límite; `sourceUrl`).
+  - **Cabeceras:** `scripts/check_spdx_headers.py` (job `scripts` de `core.yml`) exige
+    `SPDX-License-Identifier: GPL-3.0-only` más la línea «Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3,
+    section 7): see NOTICE.» en todo fichero fuente versionado; solo `data/hashes-allow.txt` (datos propios) conserva
+    Apache-2.0, y los ficheros de Gradle (`gradlew`, `gradlew.bat`, el *wrapper*, `verification-metadata.xml`) quedan
+    fuera. `TestHooksTest` vive ahora en
   `src/testDebug` (comprueba el comportamiento de depuración y fallaría en las ejecuciones de `release` y `prueba`).
 
 ## Publicar
@@ -1953,7 +1998,11 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
 - **publish** (`contents: write`, sin secretos; necesita `sign` y `verify-signed`): resuelve la etiqueta con la
   API REST (pelando etiquetas anotadas) y exige que apunte al commit compilado (`github.sha`); después crea la
   release `vX.Y.Z` (no prerelease; `gh release create` falla si ya existe, así que nunca reemplaza una publicada)
-  con la APK, el `.sha256` y el texto «Huella del certificado: …».
+  con la APK, el `.sha256` y el texto «Huella del certificado: …». Desde el 2026-12-11 (GPL-3.0-only, §6(d)) adjunta
+  también el código fuente correspondiente, `EgtKorin-X.Y.Z-source.tar.gz` (`git archive` del *commit* compilado, que
+  el job **build** genera y sube como artefacto `release-source`) con su `.sha256`, `LICENSE.txt` y `NOTICE.txt`, y
+  las notas dicen «Licencia: GPL-3.0-only … Código fuente correspondiente: https://github.com/<repo>/tree/vX.Y.Z y el
+  archivo … adjunto». **No borre nunca** una etiqueta `v*` publicada: es la referencia del código fuente de su APK.
 
 **Ensayo (dry run), sin publicar nada:** **Actions → release → Run workflow** con `dry_run` marcado (es el valor
 por defecto). Como `workflow_dispatch` solo existe para flujos de la rama por defecto, cada *push* a una rama que

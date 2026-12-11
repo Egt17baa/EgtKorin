@@ -1,7 +1,17 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 [licenses]
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "0BSD", "Unicode-3.0"]
 confidence-threshold = 0.9
+# The workspace's own crates are GPL-3.0-only (owner decision 2026-12-11; dictamen
+# docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md, section 5.2). GPL-3.0-only is allowed
+# for these crates by name only: it is never added to the global allow list, so a third-party GPL
+# crate still fails.
+exceptions = [
+    { crate = "korin-core", allow = ["GPL-3.0-only"] },
+    { crate = "korin-cli", allow = ["GPL-3.0-only"] },
+    { crate = "korin-jni", allow = ["GPL-3.0-only"] },
+]
 
 [advisories]
 yanked = "deny"

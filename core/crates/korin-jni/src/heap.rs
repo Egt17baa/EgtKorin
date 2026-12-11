@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Live and peak bytes of the Rust heap of `libkorin_jni.so`, counted by its global allocator.
 //!
 //! [`Counting`] wraps the system allocator (`malloc`/`free` of bionic) and only adds two relaxed

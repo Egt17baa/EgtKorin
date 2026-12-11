@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.settings
 
 import io.github.egt17baa.egtkorin.lists.readBounded
@@ -16,7 +17,9 @@ data class NoticeSection(
 /**
  * The `NOTICE` shipped as the APK asset of the same name, byte for byte (Gradle task `copyNotice`): the licences and
  * attributions of the code dependencies and of every data source. [open] gives a fresh stream of the asset (AppGraph:
- * `{ assets.open("NOTICE") }`). Shown whole, never summarised (BSD-2-Clause asks for the full text with the app).
+ * `{ assets.open("NOTICE") }`). Shown whole, never summarised (BSD-2-Clause asks for the full text with the app). The
+ * full licence texts shipped next to it ([LegalDocumentKind]) are read the same way, with the same limit and the same
+ * strict decoding.
  */
 class Notice(
     private val open: () -> InputStream,

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 # Construye la APK objetivo de AppScanEndToEndTest (Plan 5a, tarea 16) desde android/e2e-target:
 # javac → d8 → aapt2 link → zipalign → apksigner, con la plataforma y las build-tools fijadas en
 # android/sdk-versions.properties (instaladas por scripts/android-sdk.sh) y una clave efímera creada aquí con

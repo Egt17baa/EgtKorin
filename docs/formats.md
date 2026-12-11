@@ -391,7 +391,8 @@ rastreadores. `TrackerDb::from_json` la rechaza entera si no cumple todas estas 
 - Solo existen estos campos, en el objeto raíz y en cada firma: un campo desconocido o ausente es
   un error.
 - `format`: entero, exactamente `1`.
-- `license`: obligatorio y exactamente `"Apache-2.0"`, la licencia del proyecto; así una lista de
+- `license`: obligatorio y exactamente `"Apache-2.0"`, la licencia de los datos propios (el código es GPL-3.0-only
+  desde el 2026-12-11; los datos siguen con Apache-2.0); así una lista de
   firmas con otra licencia no se puede cargar por error.
 - `id`: no vacío, de como mucho 64 bytes, solo `[a-z0-9-]`, único en el fichero. Es lo que aparece en
   `apk.trackers` del informe de `korin scan`.

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! SipHash-2-4 (64-bit output, 128-bit key), Aumasson and Bernstein 2012.
 //!
 //! Used as a keyed PRF over domain names in `KFL2` sets: with a secret, per-build random key an

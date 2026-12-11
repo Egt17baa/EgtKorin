@@ -2,7 +2,8 @@
 
 - **Qué es:** la lista de firmas de SDK de publicidad, analítica, marketing y errores que EgtKorin
   usa para decir qué componentes lleva cada app instalada. La escribe el proyecto y se distribuye
-  bajo Apache-2.0, como el resto del repositorio.
+  bajo Apache-2.0, como el resto del repositorio. *[Nota 2026-12-11: el código pasa a GPL-3.0-only; esta lista,
+  como los demás datos propios, sigue con Apache-2.0 (`LICENSES/Apache-2.0.txt`).]*
 - **Dictamen que la ampara:** `docs/legal/dictamenes/2026-12-08-firmas-de-rastreadores.md`
   (favorable con condiciones). Este documento cumple su condición 4: por **cada** `id`, la página
   pública del propio fabricante de la que se tomó el nombre de paquete, y la fecha de consulta.

@@ -1,7 +1,54 @@
 EgtKorin
-Copyright 2026 EgtKorin contributors
+Copyright (C) 2026 Egt17baa
 
-Licensed under the Apache License, Version 2.0.
+EgtKorin is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, version 3 of the License only (SPDX: GPL-3.0-only).
+
+EgtKorin is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+A PARTICULAR PURPOSE. See sections 15 to 17 of the GNU General Public License.
+
+You should have received a copy of the GNU General Public License along with
+EgtKorin (the file LICENSE, also shown in the app under Settings > Licences).
+If not, see <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+Source code: https://github.com/Egt17baa/EgtKorin. The Corresponding Source of
+each app release vX.Y.Z is its tag and the source archive attached to it.
+
+Versions published before 2026-12-11 (up to commit
+bcb89e110c0800fb78c78894eea5e7210205d1a2ff1d67da559957f1c60990e4, tag
+apache-2.0-final) were released under the Apache License, Version 2.0, and
+remain available under it.
+
+The project's own data files (data/lists/*.txt, data/never-block.txt,
+data/hashes-allow.txt, data/trackers.json) are licensed under the Apache
+License, Version 2.0 (LICENSES/Apache-2.0.txt), not under the GPL. The text of
+the Apache License 2.0, which also applies to the Apache-licensed components
+listed below, is in LICENSES/Apache-2.0.txt.
+
+The full licence texts and copyright notices of the third-party code built
+into the app are in LICENSES/third-party-rust.txt (Rust engine) and
+LICENSES/third-party-android.txt (Android libraries), also shown in the app
+under Settings > Licences.
+
+Additional terms (GNU GPL version 3, section 7)
+-----------------------------------------------
+These terms supplement the GNU GPL version 3 for the material written for
+EgtKorin by its copyright holder, as allowed by section 7 of that License:
+
+(b) Every copy and every modified version must preserve, in this NOTICE file
+    and in the app's Appropriate Legal Notices, the copyright notice, these
+    additional terms, and the third-party notices and data source
+    attributions that apply to the material it contains. Notices may be
+    added.
+(c) The origin of the material must not be misrepresented: a modified version
+    must be marked in a reasonable way as different from the original and must
+    not be presented as EgtKorin as released by Egt17baa.
+(d) The names "Egt17baa" and "EgtKorin" may not be used for publicity purposes
+    to promote or endorse a modified version without prior written permission.
+(e) No rights are granted under trademark law to use the name "EgtKorin" or
+    its logos.
 
 Third-party notices
 -------------------

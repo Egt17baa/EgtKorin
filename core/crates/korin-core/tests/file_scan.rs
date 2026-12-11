@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! `scan::file`: bounded analysis of one file from a reader (spec 5b §5.3,
 //! §5.11). Every file here is fabricated by the test; nothing is real
 //! malware.

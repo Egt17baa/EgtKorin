@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! DNS filter loop over a fake tun (`socketpair`, `SOCK_DGRAM`) and a fake resolver on 127.0.0.1.
 #![cfg(any(target_os = "linux", target_os = "android"))]
 

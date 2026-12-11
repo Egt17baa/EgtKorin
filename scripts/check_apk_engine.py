@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Engine gate for a built APK: the packaged libkorin_jni.so is the plain build, not a test variant.
 
 Two modes (both exit 0 on success, 1 on any failure with the reasons on stderr; standard library only):

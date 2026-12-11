@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Fails if product code could open a listening socket or an exported runtime receiver (a door).
 
 Scans android/app/src (Kotlin, Java; every source set except test*/androidTest*) and core/crates/*/src

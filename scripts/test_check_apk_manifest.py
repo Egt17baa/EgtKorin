@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests for check_apk_manifest.py. Uses `aapt2 dump` output recorded from build-tools 37.0.0 and a fake
 aapt2 script; the real aapt2 runs on the release and prueba APKs in the android workflow."""
 import os

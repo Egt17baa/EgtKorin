@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Fabricated APKs for the app-scan tests (`tests/api.rs`, `tests/jvm.rs`): a minimal writer of
 //! stored (uncompressed) ZIP archives, so `korin-jni` needs no `zip` dev-dependency, and a
 //! one-tracker `trackers.json`. The DEX inside comes from `korin-core`'s test builder. All data is

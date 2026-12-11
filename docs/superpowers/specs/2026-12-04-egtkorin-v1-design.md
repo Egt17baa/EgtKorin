@@ -9,6 +9,10 @@ antiphishing, bloqueo de anuncios y rastreadores; más adelante cortafuegos,
 antispam y más) **100 % de código abierto y con licencias permisivas
 (Apache-2.0 o MIT)**: código propio, librerías, algoritmos y bases de datos.
 
+> **Nota 2026-12-11 (decisión del titular):** el código propio pasa a **GPL-3.0-only** (licencia libre con
+> copyleft); las librerías siguen siendo permisivas (MIT, Apache-2.0 y las indirectas del §5) y los datos propios
+> siguen con Apache-2.0. Dictamen: `docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`. Texto original conservado.
+
 Es para **cualquier persona** (familia, mayores): abrir, ver "Estás
 protegido", pulsar "Analizar ahora". Para quien quiera más, hay un **modo
 avanzado opcional**.
@@ -25,6 +29,9 @@ todas las versiones:**
 - **Gratis**: sin precio, sin suscripciones, sin compras dentro de la app y
   sin funciones de pago.
 - **Código abierto**: todo el código y los datos propios bajo Apache-2.0.
+  > **Nota 2026-12-11 (decisión del titular):** el código, bajo GPL-3.0-only desde el 2026-12-11 (lo publicado
+  > antes sigue disponible con Apache-2.0, etiqueta `apache-2.0-final`); los datos propios, bajo Apache-2.0.
+  > Texto original conservado.
 - **Sin ánimo de lucro**: sin publicidad, sin venta ni cesión de datos, sin
   patrocinios que condicionen el producto. Titular: el seudónimo Egt17baa.
 
@@ -74,6 +81,9 @@ propios, con las licencias de §5.
 - **Incluir cualquier componente GPL/LGPL/AGPL/MPL/CC-BY-SA/no comercial**,
   ya sea código o datos. Esto incluye código copiado de NetGuard, DNS66,
   personalDNSfilter, ClamAV, EasyList, AdGuard, Hagezi y Disconnect.
+  > **Nota 2026-12-11 (decisión del titular):** este anti-objetivo se refiere a **componentes de terceros** y sigue
+  > vigente aunque el código propio sea GPL-3.0-only: el proyecto no admite dependencias con copyleft sin decisión
+  > nominativa (dictamen `docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`, §4.3). Para los datos, manda la ampliación del §5.
 - **Falsos positivos alarmistas**: decirle a alguien que su app del banco es
   un virus. Solo una coincidencia exacta (hash o certificado en una base de
   malware) se presenta como "malware". Las heurísticas se presentan como
@@ -90,6 +100,10 @@ propios, con las licencias de §5.
 - Interfaz: **Jetpack Compose** + Material 3.
 - Licencias (aprobado por el usuario):
   - **Código propio**: Apache-2.0.
+    > **Nota 2026-12-11 (decisión del titular):** código propio **GPL-3.0-only** (cabecera
+    > `SPDX-License-Identifier: GPL-3.0-only` y la línea «Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL
+    > v3, section 7): see NOTICE.»); términos adicionales (b) a (e) del §7 de la GPLv3 en `NOTICE`. Los datos
+    > propios (`data/`) siguen con Apache-2.0. Dictamen: `docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`. Texto original conservado.
   - **Dependencias directas**: solo Apache-2.0 o MIT (o dual MIT/Apache).
     Una disyunción SPDX (`A OR B`) que incluye MIT o Apache-2.0 se usa bajo esa
     licencia y así se anota en `NOTICE` («used under MIT or Apache-2.0»).
@@ -126,6 +140,26 @@ propios, con las licencias de §5.
     Cualquier otra licencia o fuente fuera de esta lista necesita su propia
     decisión del usuario. Dictámenes: `docs/legal/fuentes-de-datos.md` y
     `docs/legal/dictamenes/2026-12-10-ampliacion-licencias-de-datos.md`.
+    **Ampliación del 2026-12-11 (decisión del titular, tras el cambio del código a
+    GPL-3.0-only):** se admiten también CC-BY-SA-4.0 (solo la versión internacional
+    4.0), GPL-3.0-only, GPL-3.0-or-later, LGPL-3.0 y MPL-2.0 sin el aviso
+    «Incompatible With Secondary Licenses», con estas condiciones: (1) los datos se
+    distribuyen solo como listas compiladas separadas, nunca dentro del código ni de
+    `trackers.json`; (2) toda lista compilada que los incluya se licencia en su
+    conjunto con GPL-3.0-only (o con CC-BY-SA-4.0 si solo hay datos CC-BY-SA y
+    permisivos), y así consta en el manifiesto, en `NOTICE` y en las notas de la
+    release; (3) cada release de esas listas adjunta su fuente (los ficheros de
+    entrada tal como se descargaron) y, en MPL-2.0, el fichero original con su
+    licencia; (4) la atribución y los avisos que exija cada licencia van en
+    `NOTICE`, en la pantalla «Licencias» y en `README.md`. Ninguna de estas fuentes
+    entra en `data/sources.json` hasta que `publish_lists.py` cumpla (2) y (3), y
+    cada fuente nueva necesita además la aprobación del titular. **Siguen
+    excluidas:** GPL-2.0-only, AGPL, ODbL, EPL, CDDL, CC-BY-SA-3.0 o anteriores y
+    versiones adaptadas a un país, cualquier cláusula NC o ND, las licencias propias
+    con obligaciones añadidas y las condiciones de uso que prohíban la descarga
+    automatizada, el uso comercial o la redistribución. Cada fuente sigue
+    necesitando su ficha y el veredicto del abogado. Dictamen:
+    `docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`, §6.
   - **Excepción nominativa de herramientas de prueba** (decisión del usuario,
     2026-12-04): JUnit 4 (EPL-1.0) solo como dependencia de pruebas
     (`testImplementation`); nunca entra en la APK ni se redistribuye.
@@ -419,6 +453,10 @@ Presente en todo el proyecto. Entregables de la v1:
    dictamen de 2026-12-04: URLhaus y MalwareBazaar rechazadas, ver §8.4 y §11).
 2. `LICENSE` (Apache-2.0, ya existe), `NOTICE` y atribuciones de terceros
    visibles en la app ("Licencias").
+   > **Nota 2026-12-11 (decisión del titular):** `LICENSE` es ahora el texto literal de la GNU GPL v3
+   > (GPL-3.0-only); el de Apache-2.0 está en `LICENSES/Apache-2.0.txt` (datos propios y librerías Apache). La APK
+   > lleva `LICENSE`, `NOTICE` y los textos completos de las licencias de terceros (`LICENSES/`), y la pantalla
+   > «Licencias» los muestra. Texto original conservado.
 3. Política de privacidad (RGPD/LOPDGDD): sin datos personales fuera del
    dispositivo; qué se descarga y de dónde.
    **La redacta el plugin abogado digital** cuando haga falta (antes de la
@@ -443,6 +481,8 @@ Presente en todo el proyecto. Entregables de la v1:
      negativos y bloquear dominios legítimos; el usuario puede desactivarla.
    - **Limitación de responsabilidad** en la medida máxima que permita la ley
      (base: cláusulas 7 y 8 de Apache-2.0).
+     > **Nota 2026-12-11 (decisión del titular):** el proyecto es GPL-3.0-only; la base pasa a ser §15 a §17 de
+     > la GPLv3 (dictamen `docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`, §7.1). Texto original conservado.
    - Dónde va: **no en la política de privacidad** (esa solo trata datos), sino
      en un documento propio «Aviso legal / Condiciones de uso» enlazado desde
      la app (pantalla «Acerca de/Legal», primer arranque) y el README, junto a
