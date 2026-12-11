@@ -22,9 +22,9 @@ internal data class RecordedTimeline(
      * first look that saw the work RUNNING, and the start of the work's own first FG3 sample (the first service sample
      * that starts at or after that look and says foreground with id 3; after a replacement, the first one after the gap
      * between works, see [replacementGapMs]). With no such sample ([WorkWindow.firstForegroundMs] null) the work has no
-     * R1 window (it is listed, for R6, but [WorkWindow.fits] no sample: director decisions 6 §12). It closes at the last look (stamped before its query) at
-     * which the work is RUNNING. A work has a window only if a look saw its own id-3 notification (posted since the
-     * work was first seen).
+     * R1 window (it is listed, for R6, but [WorkWindow.fits] no sample: director decisions 6 §12). It closes at the
+     * last look (stamped before its query) at which the work is RUNNING. A work has a window only if a look saw its
+     * own id-3 notification (posted since the work was first seen).
      *
      * The service's own state anchors the window, not the notification's post time: Android 12+ may defer a
      * foreground service's notification by about 10 s, and R6 bounds both delays. Sorted by start. All times are the
@@ -67,22 +67,23 @@ internal data class RecordedTimeline(
      * a fault. False for a work not seen RUNNING, or not first seen (not in [firstSeen]).
      */
     fun ownForegroundSeen(workId: String): Boolean {
-        val since = firstSeen[workId] ?: return false
+        val since = firstSeen[workId]
         val running = polls.filter { poll -> poll.works.any { it.id == workId && it.state == RUNNING } }
-        val firstRunning = running.firstOrNull()?.atMs ?: return false
+        val firstRunning = running.firstOrNull()?.atMs
+        if (since == null || firstRunning == null) return false
         val firstPost =
             running
                 .mapNotNull { poll -> poll.notification?.postTimeMs?.takeIf { it >= since } }
                 .minOrNull() ?: Long.MAX_VALUE
-        val foreground = ownForegroundMs(firstRunning, Long.MAX_VALUE, firstPost) ?: return false
-        return running.any { it.atMs >= foreground }
+        val foreground = ownForegroundMs(firstRunning, Long.MAX_VALUE, firstPost)
+        return foreground != null && running.any { it.atMs >= foreground }
     }
 
     /**
-     * The work's own FG3: the earliest sample that starts inside the work (from its first RUNNING look to [lastRunning]),
-     * whatever the order of [samples]. A sample still FG3 from a previous work, started before this one ran, never
-     * anchors it, so R6's service bound is never vacuous (review of d46dd36, M2); after a replacement the first FG3
-     * after the gap between works ([replacementGapMs]). Null: none.
+     * The work's own FG3: the earliest sample that starts inside the work (from its first RUNNING look to
+     * [lastRunning]), whatever the order of [samples]. A sample still FG3 from a previous work, started before this
+     * one ran, never anchors it, so R6's service bound is never vacuous (review of d46dd36, M2); after a replacement
+     * the first FG3 after the gap between works ([replacementGapMs]). Null: none.
      */
     private fun ownForegroundMs(
         firstRunning: Long,

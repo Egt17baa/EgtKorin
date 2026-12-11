@@ -487,13 +487,12 @@ class ForegroundRulesTest {
         assertTrue(v.toString(), v.any { it.startsWith("R6: work w1: no own foreground sample") })
     }
 
-    /** §12, other side: exactly 2 s RUNNING (5..2005) without an own foreground is not R6 (the bound is «more than»). */
+    /** §12, other side: exactly 2 s RUNNING (5..2005) with no own foreground is not R6 (the bound is «more than»). */
     @Test
     fun running_two_seconds_without_an_own_foreground_is_not_red_on_r6() {
         val v = ForegroundRules.check(firstWork(lastLookMs = 2_005, foregroundFromMs = null))
         assertEquals(emptyList<String>(), v.filter { it.startsWith("R6") })
     }
-
 
     /**
      * Red, product fault (a), later in the run: `w2` foreground from 3150, then not foreground 6000..6040 while it is
