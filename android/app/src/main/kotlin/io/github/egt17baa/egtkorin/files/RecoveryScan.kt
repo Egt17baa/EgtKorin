@@ -40,9 +40,12 @@ class RecoveryScan(
     private val stamp: (File) -> FileStamp? = FileStamps::read,
     private val listDir: (File) -> List<String>? = { it.list()?.toList() },
     private val hashesListAt: () -> Long? = { null },
+    /** The clock the queue stamps `scannedAtMs` with: a row scanned since this run started is never forgotten. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     suspend fun run(): RecoveryResult {
         if (!Absence.granted(access)) return RecoveryResult(0, 0)
+        val startedAt = clock()
         val listAt = contained("list date") { hashesListAt() }
         var queued = 0
         var forgotten = 0
@@ -55,7 +58,7 @@ class RecoveryScan(
                 seen += file.path
                 if (needsScan(file, listAt) && queue.offer(file.path)) queued++
             }
-            forgotten += forget(root, seen, listed)
+            forgotten += forget(root, seen, startedAt)
         }
         return RecoveryResult(queued, forgotten)
     }
@@ -104,16 +107,24 @@ class RecoveryScan(
         listAt: Long?,
     ): Boolean = row.entries != 0 && row.sha256 != null && listAt != null && row.hashesListAtUnix != listAt
 
+    /**
+     * Forgets the rows under [root] not [seen] in the walk whose absence is established **now** (review I2): the
+     * folders are listed again here, never taken from the walk's listings, since a file may have arrived (and the queue
+     * written its row) after its folder was walked. A row scanned since [startedAt] is never forgotten either.
+     */
     private suspend fun forget(
         root: WatchedRoot,
         seen: Set<String>,
-        listed: (File) -> List<String>?,
+        startedAt: Long,
     ): Int {
+        val listings = HashMap<File, List<String>?>()
+        val fresh: (File) -> List<String>? = { d -> listings.getOrPut(d) { contained("list") { listDir(d) } } }
         val gone =
             results
                 .under(root.dir.path)
+                .filter { it.path !in seen && it.scannedAtMs < startedAt }
                 .map { it.path }
-                .filter { it !in seen && Absence.established(File(it), access, listed, root.dir) }
+                .filter { Absence.established(File(it), access, fresh, root.dir) }
         // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
         if (gone.isEmpty() || !Absence.granted(access)) return 0
         results.delete(gone)

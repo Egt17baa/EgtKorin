@@ -1797,7 +1797,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Olvidar solo con ausencia establecida [S22]** (`Absence.established`): acceso concedido antes y después de
     listar, ruta bajo una raíz que se lista y una carpeta padre listada que no tiene el nombre (sin distinguir
     mayúsculas). Una carpeta que no se lista pregunta a la de arriba (hasta la raíz) si sigue ahí: una carpeta borrada
-    se lleva sus archivos; una ilegible no dice nada. El acceso se vuelve a leer justo antes de borrar. Una raíz sin
+    se lleva sus archivos; una ilegible no dice nada. Las carpetas se listan de nuevo al olvidar (nunca con
+    los listados del recorrido: un archivo llegado después sigue ahí) y una fila analizada desde que empezó la revisión
+    no se olvida. El acceso se vuelve a leer justo antes de borrar. Una raíz sin
     montar, una carpeta ilegible o un acceso perdido a mitad no olvidan nada.
   - **Restauración a medias (tarea 15, M-e):** si `restored.put` falla dos veces, la ruta restaurada falta de
     `restored_files` hasta el siguiente arranque; mientras una fila `RESTORING` o `DELETING` la nombre

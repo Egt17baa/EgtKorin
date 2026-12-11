@@ -31,6 +31,7 @@ class RecoveryScanTest {
     private var granted = true
     private val unreadable = mutableSetOf<File>()
     private var listAt: Long? = LIST_AT
+    private var onOffer: (String) -> Unit = {}
 
     @Before
     fun setUp() {
@@ -43,7 +44,7 @@ class RecoveryScanTest {
         RecoveryScan(
             roots = { roots },
             results = results,
-            queue = { path -> accepts.also { if (it) offered += path } },
+            queue = { path -> accepts.also { if (it) offered += path }.also { onOffer(path) } },
             access = access,
             stamp = { f -> if (f.isFile) FileStamp(f.length(), f.lastModified()) else null },
             listDir = { d -> if (d in unreadable) null else d.list()?.toList() },
@@ -140,6 +141,22 @@ class RecoveryScanTest {
         assertNotNull(row(kept))
         assertEquals(3, result.forgotten)
         assertEquals(listOf(newName.path), offered)
+    }
+
+    @Test
+    fun row_written_after_the_walk_survives_forget() {
+        // Review I2 [S22]: a file that arrives after its folder was listed, and whose row the queue writes before the
+        // forget step, is present: its row must not be forgotten on the strength of the older listing.
+        file("new.pdf")
+        var late: File? = null
+        onOffer = {
+            if (late == null) late = file("late.pdf").also { f -> stored(f) }
+        }
+
+        val result = run()
+
+        assertNotNull(row(late!!))
+        assertEquals(0, result.forgotten)
     }
 
     @Test
