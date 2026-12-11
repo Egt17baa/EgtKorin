@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Looper
-import androidx.work.Configuration
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.ListenableWorker
@@ -19,6 +18,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.TestWorkManager
 import io.github.egt17baa.egtkorin.foregroundServiceBehavior
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
@@ -50,7 +50,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.IOException
 import java.util.Collections
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -172,18 +171,7 @@ class AppScanWorkerTest {
     @Before
     fun setUp() {
         Doubles.reset()
-        if (!WorkManager.isInitialized()) {
-            // Worker threads, not the test (main) thread: Room refuses the main thread, and startWork runs there.
-            val threads = Executors.newFixedThreadPool(2)
-            val configuration =
-                Configuration
-                    .Builder()
-                    .setExecutor(threads)
-                    .setTaskExecutor(threads)
-                    .setWorkerFactory(DoublesFactory())
-                    .build()
-            WorkManager.initialize(context, configuration)
-        }
+        TestWorkManager.ensure(context, DoublesFactory())
         work.cancelAllWork().result.get()
         work.pruneWork().result.get()
     }
