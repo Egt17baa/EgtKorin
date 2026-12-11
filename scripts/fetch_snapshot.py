@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Fetch and verify the signed threat-list snapshot that is bundled in the APK.
 
 Downloads manifest.json, manifest.sig and every list named by the manifest from
@@ -167,7 +168,8 @@ def _write_lock(path, sha, generated_at):
     """Atomically replaces path with a lock pinning (sha, generated_at)."""
     path = Path(path)
     body = (
-        "# SPDX-License-Identifier: Apache-2.0\n"
+        "# SPDX-License-Identifier: GPL-3.0-only\n"
+        "# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.\n"
         "# Floor for the threat-list snapshot bundled in the APK (CRY-004). The build fails if the\n"
         "# downloaded lists-current manifest.json is older than generated_at, or has this generated_at\n"
         "# but another SHA-256. Raise it with a normal commit: scripts/fetch_snapshot.py --write-lock\n"

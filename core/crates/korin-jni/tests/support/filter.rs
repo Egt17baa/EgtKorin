@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Shared helpers for the filter bridge tests (`tests/api.rs`, `tests/jvm.rs`): a `socketpair`
 //! standing in for the tun device, an IPv4/UDP DNS query builder, fabricated KFL2/KHS1 lists in a
 //! temporary directory and `configJson` builders. All data is fabricated.

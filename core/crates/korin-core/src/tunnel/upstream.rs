@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Non-blocking UDP forwarding to the upstream resolvers with a bounded pending-query table.
 //!
 //! A *slot* is one connected socket to one resolver. Each resolver in the configuration has one

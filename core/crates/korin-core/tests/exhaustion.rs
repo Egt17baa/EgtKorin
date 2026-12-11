@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Regression tests for resource-exhaustion scenarios (hostile APKs and ZIPs).
 
 use std::io::{Cursor, Write};

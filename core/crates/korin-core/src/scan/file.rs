@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Bounded analysis of one file from a reader (spec 5b §5.3, §5.11): what
 //! the isolated analyzer (`:analyzer`) runs on a descriptor the app opened.
 //!

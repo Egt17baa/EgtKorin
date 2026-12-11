@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Test harness for `korin_core::tunnel`: a `socketpair` standing in for the tun device, IP/UDP DNS
 //! query builders with chosen ID and source port, reply parsers and a fake upstream resolver on
 //! `127.0.0.1`.

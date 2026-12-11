@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 #![no_main]
 //! `korin_jni::api::verify_manifest` (the JNI-free layer behind
 //! `nativeVerifyManifest`): length gates, key hex, signature, JSON, summary.

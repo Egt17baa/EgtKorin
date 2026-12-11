@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests for check_apk_engine.py. The section dump (llvm-objcopy) is replaced by a stand-in that reads
 fake libraries ("section=content" lines); the real tool runs on the release APK in the release workflow."""
 import sys

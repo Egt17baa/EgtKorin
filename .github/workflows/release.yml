@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 # Signed APK release. Builds the unsigned release APK, signs it with apksigner (v2 + v3, no v1),
 # checks the certificate fingerprint against the release certificate (hard-coded in
 # scripts/check_apk_cert.py and published in README.md) and publishes a GitHub release vX.Y.Z.

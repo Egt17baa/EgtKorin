@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests for e2e_faults.py (Task 6d, Task 7; director decisions 6 §4, §5 n-1 to n-3): made-up log excerpts in the
 formats of AOSP's AndroidRuntime, libc, debuggerd, tombstoned, ActivityManager (and its event log), lmkd and the
 kernel low-memory killer."""

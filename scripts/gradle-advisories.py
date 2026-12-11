@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Known-vulnerability check for the Gradle modules and the workflow Actions, against OSV.
 
 Gradle: every component of android/gradle/verification-metadata.xml is asked about by its exact version

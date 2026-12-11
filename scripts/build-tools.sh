@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 # Instala solo build-tools (apksigner, zipalign) desde el zip fijado en android/sdk-versions.properties
 # (buildToolsUrl + buildToolsSha256), sin sdkmanager ni NDK: es lo que usa el job de firma de release.yml.
 # Uso: scripts/build-tools.sh <directorio>   (imprime BUILD_TOOLS=<dir con apksigner y zipalign>)

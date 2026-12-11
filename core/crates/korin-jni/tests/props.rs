@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Property tests of the safe JNI-free API (`korin_jni::api`): random and
 //! corrupted input must never panic and must always come back as `Ok`/`Err`
 //! with the documented message. Properties P1-P12 of the Plan 3 Rust audit.

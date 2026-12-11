@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 
 // Build tooling only, never in the APK: raises vulnerable modules that AGP 9.5.3 (and licensee, for plexus-utils)
 // put on the plugin classpath to fixed versions. Delete this whole block when AGP is 9.6.0 or later. Advisory IDs as

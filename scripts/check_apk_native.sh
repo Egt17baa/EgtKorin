@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 # Native-library checks of an APK, the same ones .github/workflows/android.yml runs:
 # - 16 KB: zip alignment of the uncompressed .so entries (zipalign -c -P 16) and every ELF LOAD
 #   segment aligned to >= 0x4000 (llvm-readelf from the pinned NDK);
