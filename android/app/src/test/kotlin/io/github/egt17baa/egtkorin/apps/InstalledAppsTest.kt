@@ -264,6 +264,30 @@ class InstalledAppsTest {
         assertEquals(false, checkNotNull(unreadable.facts("com.example.nooverlay", noCaps)).overlayAllowed)
     }
 
+    /**
+     * Director decisions 6 §3.4/§10: where AppOps will not answer about another app (Android 8 threw
+     * «UPDATE_APP_OPS_STATS» from `checkOpNoThrow`; on 14+ `checkOperation` no longer asks for it, and any other
+     * exception from the call is the same case), the overlay is «unknown», never «no»: the fact is null and the row's
+     * reasons (ScanRows stores `RiskScorer.score(facts).reasons`) keep OVERLAY from the requested permission.
+     */
+    @Test
+    fun overlay_unreadable_is_stored_as_unknown_never_no() {
+        install("com.example.overlay", permissions = mapOf("android.permission.SYSTEM_ALERT_WINDOW" to false))
+        val failures =
+            listOf<() -> Int>(
+                { throw SecurityException("uid 10077 does not have android.permission.UPDATE_APP_OPS_STATS.") },
+                { throw IllegalStateException("system server died") },
+            )
+        for (failure in failures) {
+            val facts = checkNotNull(apps(overlayMode = { _, _ -> failure() }).facts("com.example.overlay", noCaps))
+            assertNull(facts.overlayAllowed)
+            assertTrue(RiskReason.OVERLAY in RiskScorer.score(facts).reasons)
+        }
+        // The real «no» (AppOps answers MODE_IGNORED) is the only way OVERLAY leaves the row.
+        val refused = apps(overlayMode = { _, _ -> AppOpsManager.MODE_IGNORED }).facts("com.example.overlay", noCaps)
+        assertFalse(RiskReason.OVERLAY in RiskScorer.score(checkNotNull(refused)).reasons)
+    }
+
     @Test
     fun notification_listeners_unreadable_is_unknown() {
         val unreadable = apps(secureSetting = { throw SecurityException("not readable") })
