@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import io.github.egt17baa.egtkorin.apps.RiskLevel
+import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+
+/**
+ * What a file's scan decided: its [status], its [verdict], every finding ([findings]: the analyzer's, the name rule's
+ * and `apk_high_risk`, a null path being the file itself) and every reason it is incomplete ([issues], codes of
+ * `AnalyzerCodes.ISSUES`; empty only for [FileStatus.COMPLETE]).
+ */
+data class FileDecision(
+    val status: FileStatus,
+    val verdict: FileVerdict,
+    val findings: List<FileFinding>,
+    val issues: List<String>,
+)
+
+/**
+ * The verdict of a file (spec Plan 5b §5.3), decided in the app from its hash and the validated analysis; the analyzer
+ * never gives one. In this order:
+ *
+ * 1. a known hash, of the file or of an entry ⇒ [FileVerdict.KNOWN_MALWARE];
+ * 2. a rule finding, of the analysis or of the name, or an APK of high risk (`apk_high_risk`) ⇒ [FileVerdict.RISK];
+ * 3. the analyzer died, hung, was unavailable, its reply did not validate or the engine failed ⇒
+ *    [FileStatus.FAILED] / [FileVerdict.UNSCANNED];
+ * 4. no hash and no analysis ⇒ [FileStatus.FAILED] / [FileVerdict.UNSCANNED];
+ * 5. no hash list, any issue, no hash or no analysis of the structure ⇒ [FileStatus.PARTIAL] / [FileVerdict.NO_MATCH];
+ * 6. otherwise [FileStatus.COMPLETE] / [FileVerdict.NO_MATCH].
+ *
+ * A known match or a risk with anything missing is [FileStatus.PARTIAL]. Nothing incomplete is ever «Sin
+ * coincidencias» complete.
+ */
+object FileVerdicts {
+    /** `nativeNameFindings` bit 0: a misleading double extension. */
+    private const val NAME_DOUBLE_EXTENSION = 1
+
+    /** `nativeNameFindings` bit 1: direction control characters. */
+    private const val NAME_DIRECTION_CHARS = 2
+
+    private const val NO_HASH_LIST = "no_hash_list"
+    private const val ENGINE_UNAVAILABLE = "engine_unavailable"
+    private const val LAUNCHER_UNKNOWN = "launcher_unknown"
+    private const val MANIFEST = "manifest"
+
+    fun decide(scan: FileScanOutcome): FileDecision {
+        val issues = issuesOf(scan)
+        val findings = findingsOf(scan)
+        val hash = scan.hash
+        val known = (hash.known && hash.sha256 != null) || scan.knownEntries.isNotEmpty()
+        val failed = scan.analyzerFailure != null
+        val nothing = hash.sha256 == null && scan.analysis == null
+        val incomplete = issues.isNotEmpty() || hash.sha256 == null || scan.analysis == null || failed
+        val partialOrComplete = if (incomplete) FileStatus.PARTIAL else FileStatus.COMPLETE
+        return when {
+            known -> FileDecision(partialOrComplete, FileVerdict.KNOWN_MALWARE, findings, issues)
+            findings.isNotEmpty() -> FileDecision(partialOrComplete, FileVerdict.RISK, findings, issues)
+            failed || nothing -> FileDecision(FileStatus.FAILED, FileVerdict.UNSCANNED, findings, issues)
+            incomplete -> FileDecision(FileStatus.PARTIAL, FileVerdict.NO_MATCH, findings, issues)
+            else -> FileDecision(FileStatus.COMPLETE, FileVerdict.NO_MATCH, findings, issues)
+        }
+    }
+
+    /** Why the scan is incomplete, in order: the hash step's, the list's, the analysis's, then the analyzer's. */
+    private fun issuesOf(scan: FileScanOutcome): List<String> {
+        val hash = scan.hash
+        val issues = linkedSetOf<String>()
+        hash.hashIssue?.let(issues::add)
+        // A hash step the engine could not run says nothing about the list: only a run without one is `no_hash_list`.
+        if (!hash.hashesLoaded && hash.hashIssue != ENGINE_UNAVAILABLE) issues += NO_HASH_LIST
+        scan.analysis?.let { analysis ->
+            issues += analysis.issues
+            // The validator already requires it; an unknown launcher must never leave a complete result.
+            val unknownLauncher = analysis.apk != null && analysis.apk.launcher == null
+            if (unknownLauncher && LAUNCHER_UNKNOWN !in issues && MANIFEST !in issues) issues += LAUNCHER_UNKNOWN
+        }
+        if (scan.apkRisk?.unknown?.isNotEmpty() == true && LAUNCHER_UNKNOWN !in issues && MANIFEST !in issues) {
+            issues += LAUNCHER_UNKNOWN
+        }
+        scan.analyzerFailure?.let(issues::add)
+        return issues.toList()
+    }
+
+    /** The analyzer's findings, then the file name's, then `apk_high_risk`; each once. */
+    private fun findingsOf(scan: FileScanOutcome): List<FileFinding> {
+        val findings = linkedSetOf<FileFinding>()
+        scan.analysis?.let { findings += it.findings }
+        val flags = scan.hash.nameFlags
+        if (flags and NAME_DOUBLE_EXTENSION != 0) findings += FileFinding("double_extension", null)
+        if (flags and NAME_DIRECTION_CHARS != 0) findings += FileFinding("misleading_name", null)
+        if (scan.apkRisk?.level == RiskLevel.HIGH) findings += FileFinding("apk_high_risk", null)
+        return findings.toList()
+    }
+}

@@ -1160,6 +1160,18 @@ directorio, un socket) o uno que no se puede duplicar da `unreadable`. Resultado
 `size` es entonces `0`: nunca un hash de parte del archivo. Errores, por este orden: `invalid fd`
 (negativo, en la capa JNI); `budget out of range`; `unknown scan handle`.
 
+**Cómo lo llama la app** (`files/NativeFileScanEngine`, Plan 5b, Tarea 14). Con `budgetMs` = **120 000**
+[N6] (`HASH_BUDGET_MS`), sobre su **propio** contexto (`nativeScanOpen` tras la comprobación del SHA-256 del
+motor, con la lista `hashes` **opcional**: sin ella el hash se calcula igual, `known` es `false` y el resultado es
+parcial con `no_hash_list`). El JSON se lee con campos y tipos exactos y con los invariantes de arriba; un JSON que
+no casa o una `KorinException` dan «sin hash» con `engine_unavailable` (`unreadable` si el tipo es `IO`), nunca un
+hash. Un documento elegido que no admite `lseek` (una tubería) se copia a `cacheDir/scan-<uuid>.tmp` (como mucho
+256 MiB) y se hashea y analiza la copia; si el proveedor declaró su tamaño (`OpenableColumns.SIZE`) y la tubería da
+otro, la copia se rechaza (revisión de la Tarea 11, m2). Si la tubería pasa de 256 MiB, se descarta la copia, se
+vuelve a abrir el URI y se pasa la tubería a `nativeHashFd`; ese archivo no se analiza (`structure_too_large`, lo
+mismo que contestaría el analizador) y, si su tamaño declarado no casa con lo hasheado, no tiene hash
+(`unreadable`). Todo archivo de como mucho 256 MiB va a `analyzeFile(pfd, 60 000)`, sea del formato que sea.
+
 `nativeAnalyzeFileFd(scan, fd, budgetMs)` es el **paso 2 de un archivo**, que la app solo llama en el
 proceso aislado `:analyzer` (`FileAnalyzerService.analyzeFile`): `analyze_file` (ver «Análisis de
 archivos») con los `FileLimits` por defecto y un plazo de `budgetMs` (de 1 a 600 000 ms; el motor para

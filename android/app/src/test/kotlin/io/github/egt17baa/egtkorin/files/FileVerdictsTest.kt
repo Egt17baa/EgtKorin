@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import io.github.egt17baa.egtkorin.apps.Risk
+import io.github.egt17baa.egtkorin.apps.RiskLevel
+import io.github.egt17baa.egtkorin.apps.RiskReason
+import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The verdict of a file from its hash, the validated analysis and the analyzer's failure (spec Plan 5b §5.3). */
+class FileVerdictsTest {
+    private val sha = "ab".repeat(32)
+
+    private fun hash(
+        sha256: String? = sha,
+        issue: String? = null,
+        known: Boolean = false,
+        hashesLoaded: Boolean = true,
+        nameFlags: Int = 0,
+    ) = FileHash(hashesLoaded, sha256, if (sha256 == null) 0 else 10, issue, known, nameFlags)
+
+    private fun analysis(
+        format: String = "zip",
+        findings: List<FileFinding> = emptyList(),
+        apk: ParsedApk? = null,
+        issues: List<String> = emptyList(),
+    ) = ParsedAnalysis(format, findings, listOf("a.txt" to "cd".repeat(32)), apk, issues)
+
+    private fun outcome(
+        hash: FileHash = hash(),
+        analysis: ParsedAnalysis? = analysis(),
+        failure: String? = null,
+        knownEntries: List<String> = emptyList(),
+        apkRisk: Risk? = null,
+    ) = FileScanOutcome(hash, analysis, failure, knownEntries, apkRisk)
+
+    private fun decide(o: FileScanOutcome) = FileVerdicts.decide(o)
+
+    @Test
+    fun known_entry_wins() {
+        val d =
+            decide(
+                outcome(
+                    analysis = analysis(findings = listOf(FileFinding("embedded_apk", "a.apk"))),
+                    knownEntries = listOf("a.apk"),
+                ),
+            )
+        assertEquals(FileVerdict.KNOWN_MALWARE, d.verdict)
+        assertEquals(FileStatus.COMPLETE, d.status)
+        assertEquals(listOf(FileFinding("embedded_apk", "a.apk")), d.findings)
+    }
+
+    @Test
+    fun known_file_wins_over_analyzer_death() {
+        val d = decide(outcome(hash = hash(known = true), analysis = null, failure = "analyzer_died"))
+        assertEquals(FileVerdict.KNOWN_MALWARE, d.verdict)
+        assertEquals(FileStatus.PARTIAL, d.status)
+        assertEquals(listOf("analyzer_died"), d.issues)
+    }
+
+    @Test
+    fun rule_finding_is_risk_never_known() {
+        val macro = FileFinding("office_macro", "word/vbaProject.bin")
+        val d = decide(outcome(analysis = analysis(findings = listOf(macro))))
+        assertEquals(FileVerdict.RISK, d.verdict)
+        assertEquals(FileStatus.COMPLETE, d.status)
+    }
+
+    @Test
+    fun apk_high_is_risk_medium_is_not() {
+        val apk = ParsedApk("com.example", emptyList(), false, false, false, false, emptyList())
+        val high = Risk(RiskLevel.HIGH, "H3", listOf(RiskReason.INSTALLS_APPS))
+        val medium = Risk(RiskLevel.MEDIUM, "M3", listOf(RiskReason.OVERLAY))
+
+        val h = decide(outcome(analysis = analysis(format = "apk", apk = apk), apkRisk = high))
+        assertEquals(FileVerdict.RISK, h.verdict)
+        assertEquals(listOf(FileFinding("apk_high_risk", null)), h.findings)
+
+        val m = decide(outcome(analysis = analysis(format = "apk", apk = apk), apkRisk = medium))
+        assertEquals(FileVerdict.NO_MATCH, m.verdict)
+        assertEquals(FileStatus.COMPLETE, m.status)
+        assertTrue(m.findings.isEmpty())
+    }
+
+    @Test
+    fun misleading_name_is_risk() {
+        val d = decide(outcome(hash = hash(nameFlags = 2)))
+        assertEquals(FileVerdict.RISK, d.verdict)
+        assertEquals(listOf(FileFinding("misleading_name", null)), d.findings)
+
+        val both = decide(outcome(hash = hash(nameFlags = 3)))
+        assertEquals(
+            listOf(FileFinding("double_extension", null), FileFinding("misleading_name", null)),
+            both.findings,
+        )
+    }
+
+    @Test
+    fun analyzer_death_without_findings_is_failed_never_no_match() {
+        for (failure in listOf("analyzer_died", "analyzer_timeout", "analyzer_unavailable", "engine_unavailable")) {
+            val d = decide(outcome(analysis = null, failure = failure))
+            assertEquals(failure, FileVerdict.UNSCANNED, d.verdict)
+            assertEquals(failure, FileStatus.FAILED, d.status)
+            assertEquals(listOf(failure), d.issues)
+        }
+    }
+
+    @Test
+    fun invalid_reply_is_failed() {
+        val d = decide(outcome(analysis = null, failure = "invalid_reply"))
+        assertEquals(FileVerdict.UNSCANNED, d.verdict)
+        assertEquals(FileStatus.FAILED, d.status)
+    }
+
+    @Test
+    fun no_hash_list_is_partial() {
+        val d = decide(outcome(hash = hash(hashesLoaded = false)))
+        assertEquals(FileVerdict.NO_MATCH, d.verdict)
+        assertEquals(FileStatus.PARTIAL, d.status)
+        assertEquals(listOf("no_hash_list"), d.issues)
+    }
+
+    @Test
+    fun hash_only_format_is_partial() {
+        val d = decide(outcome(analysis = analysis(format = "rar", issues = listOf("hash_only_format"))))
+        assertEquals(FileVerdict.NO_MATCH, d.verdict)
+        assertEquals(FileStatus.PARTIAL, d.status)
+        assertEquals(listOf("hash_only_format"), d.issues)
+    }
+
+    @Test
+    fun structure_over_256mib_is_partial() {
+        val d = decide(outcome(analysis = analysis(format = "other", issues = listOf("structure_too_large"))))
+        assertEquals(FileVerdict.NO_MATCH, d.verdict)
+        assertEquals(FileStatus.PARTIAL, d.status)
+    }
+
+    @Test
+    fun hash_too_large_without_findings_is_partial() {
+        val d = decide(outcome(hash = hash(sha256 = null, issue = "too_large")))
+        assertEquals(FileVerdict.NO_MATCH, d.verdict)
+        assertEquals(FileStatus.PARTIAL, d.status)
+        assertEquals(listOf("too_large"), d.issues)
+    }
+
+    @Test
+    fun no_hash_and_no_analysis_is_failed() {
+        val d = decide(outcome(hash = hash(sha256 = null, issue = "unreadable"), analysis = null))
+        assertEquals(FileVerdict.UNSCANNED, d.verdict)
+        assertEquals(FileStatus.FAILED, d.status)
+    }
+
+    @Test
+    fun no_analysis_without_a_failure_is_partial_never_complete() {
+        val d = decide(outcome(analysis = null))
+        assertEquals(FileVerdict.NO_MATCH, d.verdict)
+        assertEquals(FileStatus.PARTIAL, d.status)
+    }
+
+    @Test
+    fun complete_without_findings_is_no_match() {
+        val d = decide(outcome())
+        assertEquals(FileVerdict.NO_MATCH, d.verdict)
+        assertEquals(FileStatus.COMPLETE, d.status)
+        assertTrue(d.issues.isEmpty())
+        assertTrue(d.findings.isEmpty())
+    }
+
+    @Test
+    fun risk_with_analyzer_failure_is_risk_partial() {
+        val d = decide(outcome(hash = hash(nameFlags = 1), analysis = null, failure = "analyzer_timeout"))
+        assertEquals(FileVerdict.RISK, d.verdict)
+        assertEquals(FileStatus.PARTIAL, d.status)
+        assertEquals(listOf("analyzer_timeout"), d.issues)
+    }
+
+    @Test
+    fun unknown_launcher_is_never_complete() {
+        val apk = ParsedApk("com.example", emptyList(), false, false, false, null, emptyList())
+        val risk = Risk(RiskLevel.LOW, null, emptyList(), unknown = listOf(RiskReason.HIDDEN_FROM_LAUNCHER))
+        val d = decide(outcome(analysis = analysis(format = "apk", apk = apk), apkRisk = risk))
+        assertNotEquals(FileStatus.COMPLETE, d.status)
+        assertEquals(listOf("launcher_unknown"), d.issues)
+    }
+
+    @Test
+    fun engine_failure_of_the_hash_step_claims_no_missing_list() {
+        val d = decide(outcome(hash = hash(sha256 = null, issue = "engine_unavailable", hashesLoaded = false)))
+        assertEquals(FileStatus.PARTIAL, d.status)
+        assertEquals(listOf("engine_unavailable"), d.issues)
+    }
+}

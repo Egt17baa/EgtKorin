@@ -21,13 +21,17 @@ data class FileIdentity(
  * A file opened read-only for scanning (Task 14 opens it): [pfd] is the descriptor that was hashed and analysed, and
  * the one the quarantine copies from; [identity] is its `fstat` when it was opened (null if it could not be read, or
  * for a pipe); [displayName] is the file's name, or the provider's for a picked document; [temp] is a copy in
- * `cacheDir` made for a pipe, deleted on [close].
+ * `cacheDir` made for a pipe, deleted on [close]. [streamOnly]: [pfd] is a pipe opened again because it went past the
+ * copy cap (256 MiB): it is hashed in order and never analysed (`structure_too_large`). [declaredSize]: the size a
+ * provider declared for a picked document (`OpenableColumns.SIZE`), null if it gave none, and for a path.
  */
 class OpenedFile(
     val pfd: ParcelFileDescriptor,
     val identity: FileIdentity?,
     val displayName: String,
     val temp: File?,
+    val streamOnly: Boolean = false,
+    val declaredSize: Long? = null,
 ) : Closeable {
     override fun close() {
         try {
