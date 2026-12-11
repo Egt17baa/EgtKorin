@@ -4,9 +4,12 @@ package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -114,14 +117,25 @@ class FullScanRunner(
     private suspend fun walkOn(start: FullScanCursor): Walked {
         var c = start
         var takeUp = true
-        for (paths in walker.walk(c.lastPath, c.examined).map { it.path }.chunked(batch)) {
+        val context = currentCoroutineContext()
+        val files = walker.walk(c.lastPath, c.examined) { context.isActive }
+        for (paths in files.map { it.path }.chunked(batch)) {
             var done = 0
             val result =
                 if (Absence.granted(access)) {
                     queue.scanPaths(paths, ScanCause.FULL, takeUpStored = takeUp) { path, found ->
                         done++
                         val count = if (found) c.found + 1 else c.found
-                        c = c.copy(lastPath = later(c.lastPath, path), examined = c.examined + 1, found = count)
+                        // The walk's flags go with every write: a run stopped later never loses them (they are
+                        // merged, never cleared within a pass), so a resumed run cannot call the pass complete.
+                        c =
+                            c.copy(
+                                lastPath = later(c.lastPath, path),
+                                examined = c.examined + 1,
+                                found = count,
+                                truncated = c.truncated || walker.truncated,
+                                unlisted = c.unlisted || walker.unlisted,
+                            )
                         cursor.write(c)
                         examinedState.value = c.examined
                     }
@@ -131,6 +145,8 @@ class FullScanRunner(
             takeUp = false
             if (result == null || result.stoppedForCrashes || done < paths.size) return Walked(c, stopped = true)
         }
+        // A walk that ended because the run was stopped is not the end of the walk.
+        context.ensureActive()
         return Walked(c, stopped = false)
     }
 

@@ -178,10 +178,12 @@ class FullScanRunnerTest {
 
     private fun walker(
         maxFiles: Int = 200_000,
+        maxDepth: Int = 32,
         listDir: (File) -> Array<String>? = { it.list() },
     ) = FullScanWalker(
         { listOf(root) },
         { FullScanRoots.excluded(listOf(root), emptyList()) },
+        maxDepth = maxDepth,
         maxFiles = maxFiles,
         listDir = listDir,
     )
@@ -260,6 +262,39 @@ class FullScanRunnerTest {
         assertEquals(now, done.lastDoneMs)
         assertEquals(1, done.lastFound)
         scope.cancel()
+    }
+
+    @Test
+    fun stopped_run_keeps_the_pass_incomplete() {
+        // Review I1: a folder the first run could not list (or that was too deep), then a stop further on.
+        for ((name, firstWalker) in listOf(
+            "unlisted" to walker(listDir = { if (it.name == "b") null else it.list() }),
+            "too deep" to walker(maxDepth = 1),
+        )) {
+            tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+            root = tmp.newFolder("storage")
+            listOf("a.txt", "b/deeper/x.txt", "c.txt", "d.txt", "e.txt").forEach(::file)
+            results.rows.value = emptyMap()
+            stored(gone("gone.txt"))
+            cursor.value = FullScanCursor()
+            engine.analysed.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            lateinit var job: Deferred<FullScanOutcome>
+            engine.during["d.txt"] = { job.cancel() }
+            job = scope.async(start = CoroutineStart.LAZY) { runner(firstWalker, batch = 1).run(FullScanKind.WEEKLY) }
+            job.start()
+            assertTrue(name, runBlocking { runCatching { job.await() } }.exceptionOrNull() is CancellationException)
+            engine.during.clear()
+
+            // The next run resumes after `d.txt` and never sees that folder again: the pass is still not complete.
+            val outcome = runBlocking { runner(walker()).run(FullScanKind.WEEKLY) }
+            assertFalse(name, outcome.completed)
+            assertEquals(name, 0, outcome.forgotten)
+            assertNull(name, cursor.value.initialDoneMs)
+            assertTrue(name, "${root.path}/gone.txt" in results.rows.value)
+            assertTrue(name, cursor.value.truncated || cursor.value.unlisted)
+            scope.cancel()
+        }
     }
 
     @Test
