@@ -60,7 +60,8 @@ fun interface AppAlertSink {
  * [TrackerIssue.ANALYZER_DIED] or [TrackerIssue.ANALYZER_TIMEOUT] stop step 2 for the rest of the call: the apps after
  * them are left HASHED (pending, never marked), and the stop is recorded in the scan cursor. An unchanged row left
  * PARTIAL by such a failure gets step 2 again only once [analyzerVersion] differs from the one the cursor stored at
- * the end of the last full pass (director decisions 5 §2, Minor 8). Every public method takes the queue, first runs
+ * the end of the last healthy full pass, which also clears the stop (director decisions 5 §2, Minor 8;
+ * decisions 6 §1). Every public method takes the queue, first runs
  * [sweeper]'s sweep (Plan 5b §5.2: «al empezar cada pasada»), lets the analyzer go when it ends
  * ([AppTrackerAnalyzer.release]), runs on [dispatcher] (I/O), checks cancellation between apps, opens at most one
  * native session per call, writes each app in its own short statement (never one transaction for a pass)
@@ -134,7 +135,7 @@ class AppScanner(
     /** Every installed app; rows of apps no longer installed are deleted. [force] re-reads unchanged apps too. */
     suspend fun scanAll(force: Boolean = false): Int =
         serial { start ->
-            Batch(start, force).use { batch -> pass(batch).written.also { recordAnalyzerVersion(batch) } }
+            Batch(start, force).use { batch -> pass(batch).written.also { recordHealthyPass(batch) } }
         }
 
     /**
@@ -150,7 +151,7 @@ class AppScanner(
                 progressState.value = ScanProgress(running = true, done = pass.apps, total = pass.apps, current = null)
                 val written = pass.written + rescoreRows(batch, results.all(), progress = false)
                 recordReconcile()
-                recordAnalyzerVersion(batch)
+                recordHealthyPass(batch)
                 written
             }
         }
@@ -288,6 +289,12 @@ class AppScanner(
 
         /** Step 2 is stopped for the rest of this call: the apps left are pending (HASHED), not marked. */
         var trackersStopped = false
+
+        /** A step-2 call of this call ended [TrackerIssue.ANALYZER_UNAVAILABLE] (refused, paused, released…). */
+        var analyzerUnavailable = false
+
+        /** A full pass that ends so was healthy: step 2 neither stopped nor met an unavailable analyzer. */
+        val healthy: Boolean get() = !trackersStopped && !analyzerUnavailable
         val caps: ActiveCapabilities by lazy { apps.capabilities() }
         private val rootSuspected: Boolean by lazy { root.check().also { rootState.value = it }.isNotEmpty() }
         private var session: ScanSession? = null
@@ -679,7 +686,10 @@ class AppScanner(
         // «Pausar» cancels the run: a cancelled step writes nothing and the row stays HASHED.
         currentCoroutineContext().ensureActive()
         if (outcome == null || outcome == TrackerOutcome.Failed(TrackerIssue.ANALYZER_UNAVAILABLE)) {
-            outcome?.let { safeLog("app scan: analyzer unavailable, tracker step left for a later pass") }
+            outcome?.let {
+                batch.analyzerUnavailable = true
+                safeLog("app scan: analyzer unavailable, tracker step left for a later pass")
+            }
             return null
         }
         val (found, issues) =
@@ -882,12 +892,16 @@ class AppScanner(
     private suspend fun recordReconcile() = updateCursor { it.copy(lastFullReconcileMs = clock()) }
 
     /**
-     * A full pass ended: the analyzer's version it ran with, so the next pass retries its failures only if it changes.
-     * Not when step 2 was stopped: the apps it did not reach keep their retry.
+     * A full pass ([scanAll], [reconcile]) ran to its end: when it was healthy ([Batch.healthy]), one cursor write
+     * records the analyzer's version it ran with (the next pass retries the analyzer's failures only if it changes)
+     * and clears the stop of an earlier pass (director decisions 6 §1, N2 and N3). Not when step 2 was stopped or met
+     * an unavailable analyzer: the apps waiting for a retry keep it, and the stop has not been seen to go away. A
+     * cancelled pass never gets here; [scanPackages] never calls it.
      */
-    private suspend fun recordAnalyzerVersion(batch: Batch) {
-        val version = batch.start.analyzerVersion ?: return
-        if (!batch.trackersStopped) updateCursor { it.copy(analyzerVersion = version) }
+    private suspend fun recordHealthyPass(batch: Batch) {
+        if (!batch.healthy) return
+        val version = batch.start.analyzerVersion
+        updateCursor { it.copy(analyzerVersion = version ?: it.analyzerVersion, trackerStepStoppedMs = null) }
     }
 
     // A cursor that cannot be written only makes the next reconcile sooner, or a retry come again.

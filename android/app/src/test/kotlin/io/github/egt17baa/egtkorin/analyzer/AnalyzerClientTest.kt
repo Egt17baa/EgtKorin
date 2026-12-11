@@ -207,6 +207,42 @@ class AnalyzerClientTest {
         }
 
     @Test
+    fun `bind_slower_than_the_budget_times_out_before_the_version_check`() =
+        runBlocking {
+            var elapsed = 0L
+            val binder =
+                FakeBinder {
+                    elapsed += 90_001 // The bind spent the whole budget.
+                    FakeService()
+                }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+
+            assertSame(AnalyzerOutcome.TimedOut, client.analyzeAppFilesWithin(listOf(pfd()), { 90_000 - elapsed }, 0))
+            val service = binder.services.single()
+            assertEquals("no version check", 0, service.versionCalls.get())
+            assertEquals(0, service.appCalls.get())
+        }
+
+    @Test
+    fun `worst_case_ends_by_the_budget_plus_the_margin - 90 s + 15 s on the fake clock`() =
+        runBlocking {
+            // The worst case: the bind leaves 1 ms, and the version check then waits its whole timeout, which is
+            // min(connect timeout, what is left + margin) = 10 s.
+            var elapsed = 0L
+            val binder =
+                FakeBinder {
+                    elapsed += 89_999
+                    FakeService(onVersion = { elapsed += AnalyzerClient.CONNECT_TIMEOUT_MS })
+                }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+
+            assertSame(AnalyzerOutcome.TimedOut, client.analyzeAppFilesWithin(listOf(pfd()), { 90_000 - elapsed }, 0))
+            val service = binder.services.single()
+            assertEquals("nothing left after the version check: no call", 0, service.appCalls.get())
+            assertTrue("ended by 90 s + 15 s: $elapsed", elapsed <= 90_000 + ANALYZER_MARGIN_MS)
+        }
+
+    @Test
     fun `binding_waits_no_longer_than_what_is_left_plus_the_margin - the app's 90 s + 15 s bound`() =
         runBlocking {
             val binder = FakeBinder(connect = false) { FakeService() }

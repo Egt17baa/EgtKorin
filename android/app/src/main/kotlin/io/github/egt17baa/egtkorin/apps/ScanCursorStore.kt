@@ -22,10 +22,11 @@ import java.io.File
  * [firstScanPausedMs]: when the user paused the first full scan («Pausar»); written only while [initialScanDoneMs] is
  * null, so a pause means the first scan is not done. It has no expiry: only «Reanudar», «Analizar ahora» or the module
  * switched off clear it.
- * [analyzerVersion]: the engine's `ANALYZER_VERSION` of the last full pass that ended with its tracker step running;
- * another version gets the apps left incomplete by a dead or timed-out analyzer analysed again (director decisions 5
- * §2, Minor 8). [trackerStepStoppedMs]: when a pass last stopped the tracker step after three analyzer failures in a
- * row (the Apps tab says it, Tasks 12-13).
+ * [analyzerVersion]: the engine's `ANALYZER_VERSION` of the last healthy full pass (it ran to its end, its tracker step
+ * was not stopped and no call of it found the analyzer unavailable); another version gets the apps left incomplete by
+ * a dead or timed-out analyzer analysed again (director decisions 5 §2, Minor 8; decisions 6 §1).
+ * [trackerStepStoppedMs]: non-null = the tracker step was stopped (three analyzer failures in a row) and no healthy
+ * full pass has ended since; the time of the latest stop. The Apps tab says it exactly then (Tasks 12-13).
  */
 data class ScanCursor(
     val sequence: Int? = null,

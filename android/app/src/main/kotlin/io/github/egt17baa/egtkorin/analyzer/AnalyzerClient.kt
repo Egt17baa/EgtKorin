@@ -191,6 +191,8 @@ class AnalyzerClient(
         // Binding and the version check wait [connectTimeoutMs], never past what is left plus the margin.
         val setupTimeout = { minOf(connectTimeoutMs, remainingMs().coerceAtLeast(0) + marginMs) }
         val conn = connection ?: connect(stop, setupTimeout()) ?: return AnalyzerOutcome.Unavailable
+        // A bind that spent the budget: no version check (it would wait past the budget plus the margin).
+        if (remainingMs() <= 0) return AnalyzerOutcome.TimedOut
         val service = IFileAnalyzer.Stub.asInterface(conn.binder)
         if (!conn.versionChecked) {
             val version = invoke(conn, stop, setupTimeout()) { service.protocolVersion() }

@@ -1107,10 +1107,14 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     `analyzer_died` o `analyzer_timeout` paran el paso 2 el resto de la llamada. Las tres guardan su aviso; las
     siguientes quedan HASHED (pendientes, sin marcar) y su paso 2 se repite en la pasada siguiente. Cualquier otro
     resultado del analizador pone la cuenta a cero; «no disponible» ni cuenta ni la pone a cero. El cursor (DataStore)
-    guarda la hora de la parada (`trackerStepStoppedMs`, para que la pantalla lo diga) y el `ANALYZER_VERSION` del
-    motor al terminar una pasada completa sin parada (`analyzerVersion`). Si en una llamada la versión es otra, las
-    filas sin cambios PARTIAL con `analyzer_died` o `analyzer_timeout` repiten solo el paso 2; no hay otro reintento
-    automático (una app que mata al analizador lo mataría en cada pasada). Veredictos y avisos no cambian.
+    guarda la hora de la última parada (`trackerStepStoppedMs`; no nulo = hubo parada y desde entonces no ha terminado
+    ninguna pasada sana, y la pantalla lo dice) y el `ANALYZER_VERSION` del motor (`analyzerVersion`). Una pasada
+    completa (`scanAll`, `reconcile`) es **sana** si llegó al final, el paso 2 no se paró y ninguna llamada del paso 2
+    acabó «no disponible»; solo al terminar una pasada sana se guarda la versión y se borra la parada, en una sola
+    escritura (decisión del director 6 §1). Una pasada cancelada o pausada y `scanPackages` no hacen ninguna de las
+    dos cosas. Si en una llamada la versión es otra (o no hay ninguna guardada), las filas sin cambios PARTIAL con
+    `analyzer_died` o `analyzer_timeout` repiten solo el paso 2; no hay otro reintento automático (una app que mata al
+    analizador lo mataría en cada pasada). Veredictos y avisos no cambian.
   - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
     acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre los
     datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis completo que no
