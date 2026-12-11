@@ -174,8 +174,12 @@ class Quarantine(
     /**
      * Restores the held picked file [id] into [document], one the user created with «Guardar como»
      * (`ACTION_CREATE_DOCUMENT`, so it may be read back): written, synced and closed, then read back; the copy goes
-     * only once the document has the held hash. Otherwise the file stays held and the caller deletes that document. Not
-     * recorded in `restored_files` and no result row: it has no path EgtKorin knows (spec §5.6, §5.8).
+     * only once the document has the held hash. Not recorded in `restored_files` and no result row: it has no path
+     * EgtKorin knows (spec §5.6, §5.8).
+     *
+     * The caller deletes the created document **only** on a returned [RestoreResult.Kept] or
+     * [RestoreResult.NeedsSaveAs], never on [RestoreResult.Restored] and never on an exception: once the document
+     * reads back whole the copy may already be gone, and an exception says nothing about the document.
      */
     @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
     suspend fun restoreTo(
@@ -249,16 +253,31 @@ class Quarantine(
         }
     }
 
+    /**
+     * A row left `DELETING` is a committed restore (re-review N1): the result is [RestoreResult.Restored] even when its
+     * last writes keep failing, so a caller never deletes the only copy left (the saved document) on an exception.
+     */
+    @Suppress("TooGenericExceptionCaught") // A settle that fails again leaves the row as it is; its state decides.
     private suspend fun settleRestore(id: String): RestoreResult? {
         val before = dao.get(id) ?: return null
-        when (before.state) {
-            QuarantineState.RESTORING -> recoverRestore(before)
-            QuarantineState.DELETING -> recoverDelete(before)
-            else -> Unit
+        try {
+            when (before.state) {
+                QuarantineState.RESTORING -> recoverRestore(before)
+                QuarantineState.DELETING -> recoverDelete(before)
+                else -> Unit
+            }
+        } catch (e: Exception) {
+            safeLog("quarantine: restore not settled in line", e)
         }
-        val after = dao.get(id)
+        val after =
+            try {
+                dao.get(id)
+            } catch (e: Exception) {
+                safeLog("quarantine: restore row not read back", e)
+                before
+            }
         return when (after?.state) {
-            null -> RestoreResult.Restored(before.restoreTarget.orEmpty())
+            null, QuarantineState.DELETING -> RestoreResult.Restored(before.restoreTarget.orEmpty())
             QuarantineState.HELD -> kept(RestoreResult.Kept.OTHER)
             else -> null
         }
@@ -485,7 +504,24 @@ class Quarantine(
     ) {
         val committed = row.copy(state = QuarantineState.DELETING)
         dao.upsert(committed)
-        completeRestored(committed, target, verified = true)
+        // Committed (re-review N1): what is left never turns the restore into an exception; the next start finishes it.
+        afterCommit { completeRestored(committed, target, verified = true) }
+    }
+
+    /**
+     * Runs what follows a commit (idempotent), once more in line if it fails (review I3); a second failure is logged
+     * and left to [recover], never thrown: the result is already decided (re-review N1).
+     */
+    @Suppress("TooGenericExceptionCaught") // After the commit, the result is decided; a failure only postpones work.
+    private inline fun afterCommit(block: () -> Unit) {
+        repeat(COMMIT_ATTEMPTS) { attempt ->
+            try {
+                block()
+                return
+            } catch (e: Exception) {
+                safeLog("quarantine: finishing a committed operation failed (attempt ${attempt + 1})", e)
+            }
+        }
     }
 
     /**
@@ -578,8 +614,9 @@ class Quarantine(
         // Review C1: the copy goes only once the document, closed and committed, reads back whole.
         if (!sameHash(fs.hashDocument(document), row.sha256)) return kept(RestoreResult.Kept.HASH_MISMATCH)
         dao.upsert(row.copy(state = QuarantineState.DELETING))
-        // A copy that cannot be deleted now stays DELETING: the next start deletes it; the document is saved.
-        quietly("quarantine: saved copy not deleted") { recoverDelete(row) }
+        // Committed (re-review N1): nothing below may turn this into an exception. A copy or row that cannot go now
+        // stays DELETING, and the next start finishes it; the document is saved.
+        afterCommit { recoverDelete(row) }
         return RestoreResult.Restored("")
     }
 
@@ -747,6 +784,9 @@ class Quarantine(
 
         /** The last «(restaurado n)» tried. */
         const val MAX_RESTORE_N = 999
+
+        /** How many times what follows a commit is tried in line before it is left to the next start. */
+        const val COMMIT_ATTEMPTS = 2
 
         /** The `FileAlertKind` (Task 17) names a restored file's row is marked with, so it never alerts [S10]. */
         const val RESTORED_MATCH_MARK = "NOT_MOVED"

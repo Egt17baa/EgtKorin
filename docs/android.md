@@ -1683,7 +1683,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     `not_held` (la fila ya no está retenida) y `other` (causa desconocida).
   - **Sin estados a medias en el proceso vivo**: cada operación corre en `NonCancellable` (quien llama puede irse,
     la operación termina), y una excepción que no es de E/S (un fallo de Room, un error) se resuelve en el momento con
-    las reglas del arranque antes de devolver un resultado o relanzarla.
+    las reglas del arranque antes de devolver un resultado o relanzarla. Tras confirmarse (fila `DELETING`), una restauración nunca acaba en excepción: lo que
+    queda se reintenta una vez y, si vuelve a fallar, lo termina el arranque siguiente; el resultado es `Restored`.
+    Quien llama a `restoreTo` borra el documento creado **solo** ante un `Kept` o `NeedsSaveAs` devuelto, nunca ante
+    una excepción.
   - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila.
   - **Al arrancar** (`EgtKorinApplication.onCreate` ⇒ `AppGraph.recoverQuarantine()`, en segundo plano, solo en el
     proceso de la app y solo si existe la carpeta): `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original

@@ -39,6 +39,18 @@ class Cutter {
     /** Throws an ordinary exception (not an I/O one), once, after the step named so: a bug or a full database. */
     var failAt: String? = null
 
+    /** Refuses the step named so, before it takes effect, this many times (a database that stays full). */
+    var refuseAt: String? = null
+    var refusals = 0
+
+    /** Throws before the step [name] takes effect while [refuseAt] names it and [refusals] remain. */
+    fun refuse(name: String) {
+        if (name == refuseAt && refusals > 0) {
+            refusals--
+            error("simulated refusal of $name")
+        }
+    }
+
     /** Suspends at the step named so, after signalling [paused]: lets a test cancel the caller there. */
     var pauseAt: String? = null
     val paused = CompletableDeferred<Unit>()
@@ -238,6 +250,7 @@ class FakeQuarantineDao(
     }
 
     override suspend fun delete(id: String) {
+        cutter.refuse("row deleted")
         rows.value = rows.value - id
         cutter.step("row deleted")
     }

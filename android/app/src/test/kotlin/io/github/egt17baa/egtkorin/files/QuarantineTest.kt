@@ -799,6 +799,44 @@ class QuarantineTest {
             assertEquals(1, (if (f.exists()) 1 else 0) + copiesInQuarantine())
         }
 
+    // --- Fix round 2 (re-review N1) ---
+
+    @Test
+    fun `save_as_committed_then_row_delete_failing_twice_is_restored_and_keeps_the_document`() =
+        runBlocking {
+            val id = (movePicked().first as MoveResult.Moved).id
+            val doc = document()
+            cutter.refuseAt = "row deleted"
+            cutter.refusals = 2
+            assertEquals(RestoreResult.Restored(""), quarantine().restoreTo(id, doc))
+            assertEquals(CONTENT, fs.documentFiles.getValue(doc).readText())
+            assertEquals(QuarantineState.DELETING, dao.get(id)!!.state)
+            quarantine().recover()
+            assertNothingInQuarantine()
+            assertEquals(CONTENT, fs.documentFiles.getValue(doc).readText())
+        }
+
+    @Test
+    fun `restore_committed_then_failing_twice_is_restored_and_keeps_the_file`() =
+        runBlocking {
+            for (step in listOf("row deleted", "restored put")) {
+                fresh()
+                val f = file("Download/evil.apk")
+                val id = (movePath(f) as MoveResult.Moved).id
+                if (step == "row deleted") {
+                    cutter.refuseAt = step
+                    cutter.refusals = 2
+                } else {
+                    cutter.failAt = step
+                }
+                assertEquals(step, RestoreResult.Restored(f.path), quarantine().restore(id))
+                assertEquals(step, CONTENT, f.readText())
+                quarantine().recover()
+                assertNothingInQuarantine()
+                assertEquals(step, CONTENT, f.readText())
+            }
+        }
+
     /** A HELD row written directly (names and folders no move would store), with its `.q`. */
     private suspend fun held(
         name: String,
