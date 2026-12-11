@@ -39,13 +39,38 @@ FILE_RE = re.compile(r"^(ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kf
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def release_body(repo):
-    """Release notes: attribution pointers for people who download only the release assets."""
+CC_BY_SENTENCE = ("Lists are modified versions of the listed sources (normalised, deduplicated, filtered and "
+                  "merged); see NOTICE.")
+CC_BY_LICENCE = "CC-BY-4.0"
+
+
+def manifest_licences(manifest):
+    """The `license` of every lists[].sources[] entry of a parsed manifest (anything malformed adds nothing)."""
+    found = set()
+    lists = manifest.get("lists") if isinstance(manifest, dict) else None
+    for item in lists if isinstance(lists, list) else ():
+        sources = item.get("sources") if isinstance(item, dict) else None
+        for source in sources if isinstance(sources, list) else ():
+            licence = source.get("license") if isinstance(source, dict) else None
+            if isinstance(licence, str):
+                found.add(licence)
+    return frozenset(found)
+
+
+def release_body(repo, licences=frozenset()):
+    """Release notes: attribution pointers for people who download only the release assets.
+
+    With a CC-BY-4.0 source among `licences` the notes also say that the lists are modified versions (CC-BY-4.0
+    asks to indicate changes); without one the text is exactly the one this release has always had.
+    """
     base = "https://github.com/%s/blob/main" % repo
-    return ("Signed EgtKorin lists (automatic). Not an app release.\n\n"
+    body = ("Signed EgtKorin lists (automatic). Not an app release.\n\n"
             "The lists derive from third-party sources, each under its own licence. "
             "Attribution and licence notices: %s/NOTICE (also attached here as %s). "
             "Source-by-source licence review: %s/docs/legal/fuentes-de-datos.md" % (base, NOTICE_ASSET, base))
+    if CC_BY_LICENCE in licences:
+        body += "\n\n" + CC_BY_SENTENCE
+    return body
 
 
 class PublishError(Exception):
@@ -248,7 +273,7 @@ def load_notice(path):
 def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print):
     manifest, sig, files = load_local(directory)
     notice = load_notice(notice_path)
-    body = release_body(repo)
+    body = release_body(repo, manifest_licences(json.loads(manifest)))
     new_names = set(files)
     verb = "would " if dry_run else ""
     release = api.get_release_by_tag(TAG) if api else None

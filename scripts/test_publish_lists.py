@@ -372,6 +372,53 @@ class PublishTests(unittest.TestCase):
         self.assertIn("NOTICE.txt", body)
         self.assertIn("third-party", body)
 
+    def cc_by_manifest(self):
+        return {"format": 1, "lists": [
+            {"file": "malware-bbbbbbbbbbbbbbbb.khs", "sources": [
+                {"id": "a", "license": "MIT"}, {"id": "echap", "license": "CC-BY-4.0"}]},
+            {"file": "ads-aaaaaaaaaaaaaaaa.kfl", "sources": [{"id": "b", "license": "Unlicense"}]}]}
+
+    def test_release_body_adds_cc_by_sentence(self):
+        licences = pl.manifest_licences(self.cc_by_manifest())
+        body = pl.release_body("o/r", licences)
+        self.assertIn(pl.CC_BY_SENTENCE, body)
+        self.assertEqual(
+            pl.CC_BY_SENTENCE,
+            "Lists are modified versions of the listed sources (normalised, deduplicated, filtered and "
+            "merged); see NOTICE.")
+        self.assertTrue(body.startswith(pl.release_body("o/r")))
+        self.assertEqual(body.count(pl.CC_BY_SENTENCE), 1)
+
+    def test_release_body_without_cc_by_is_unchanged(self):
+        base = pl.release_body("o/r")
+        self.assertEqual(pl.release_body("o/r", frozenset()), base)
+        self.assertEqual(pl.release_body("o/r", frozenset({"MIT", "BSD-2-Clause", "cc-by-4.0"})), base)
+        self.assertEqual(base, (
+            "Signed EgtKorin lists (automatic). Not an app release.\n\n"
+            "The lists derive from third-party sources, each under its own licence. "
+            "Attribution and licence notices: https://github.com/o/r/blob/main/NOTICE (also attached here as "
+            "NOTICE.txt). Source-by-source licence review: "
+            "https://github.com/o/r/blob/main/docs/legal/fuentes-de-datos.md"))
+
+    def test_manifest_licences_reads_every_source(self):
+        self.assertEqual(pl.manifest_licences(self.cc_by_manifest()), frozenset({"MIT", "CC-BY-4.0", "Unlicense"}))
+        self.assertEqual(pl.manifest_licences({"lists": [{"sources": []}, {"file": "x"}]}), frozenset())
+        # A malformed manifest adds nothing (the publish step has validated its structure already).
+        for bad in ({}, [], None, {"lists": "x"}, {"lists": [None, {"sources": [None, {"license": 3}, "x"]}]}):
+            self.assertEqual(pl.manifest_licences(bad), frozenset())
+
+    def test_publish_passes_the_manifest_licences_to_the_release_body(self):
+        files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"}
+        d = make_dir(self.tmp.name, files)
+        doc = json.loads((d / "manifest.json").read_bytes())
+        doc["lists"][0]["sources"] = [{"id": "echap", "license": "CC-BY-4.0"}]
+        (d / "manifest.json").write_bytes(json.dumps(doc).encode())
+        api = FakeApi(body="old")
+        code, _, _ = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice)], api=api, environ={})
+        self.assertEqual(code, 0)
+        self.assertEqual(api.body, pl.release_body("o/r", frozenset({"CC-BY-4.0"})))
+        self.assertIn(pl.CC_BY_SENTENCE, api.body)
+
     def test_stale_release_body_is_updated(self):
         api = FakeApi(body="Signed EgtKorin lists (automatic). Not an app release.")
         self.assertEqual(self.go(api)[0], 0)
