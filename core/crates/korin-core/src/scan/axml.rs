@@ -27,6 +27,8 @@ const TYPE_LAST_INT: u8 = 0x1f;
 const ANDROID_MIME_TYPE_RES_ID: u32 = 0x0101_0026;
 const ANDROID_SCHEME_RES_ID: u32 = 0x0101_0027;
 const ANDROID_HOST_RES_ID: u32 = 0x0101_0028;
+/// Resource id of `android:mimeGroup` (public-final.xml).
+const ANDROID_MIME_GROUP_RES_ID: u32 = 0x0101_0615;
 const ANDROID_NS: &[u8] = b"http://schemas.android.com/apk/res/android";
 const BIND_ACCESSIBILITY: &[u8] = b"android.permission.BIND_ACCESSIBILITY_SERVICE";
 const BIND_LISTENER: &[u8] = b"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE";
@@ -60,13 +62,16 @@ pub struct ManifestInfo {
     pub notification_listener: bool,
     /// A `receiver` whose `android:permission` is `BIND_DEVICE_ADMIN`.
     pub device_admin: bool,
-    /// Some enabled `activity` or `activity-alias`, a direct child of the root's
-    /// `<application>`, has a direct-child `intent-filter` with both the action `MAIN`
-    /// and the category `LAUNCHER`: `Some(true)`. `Some(false)` when the whole manifest
-    /// was read without finding one. `None` when it was not ([`Self::truncated`]), or
-    /// when the only such activities have an `android:enabled` that only the device
-    /// can resolve (a resource reference, on them or on `<application>`): unknown,
-    /// not absent.
+    /// Some enabled `activity` or `activity-alias` that Android's manifest parser takes
+    /// has an `intent-filter` it takes whose actions, categories and data (read at any
+    /// depth inside it, as AOSP's `parseIntentInfo` reads them) accept the launcher
+    /// intent (`MAIN`, `LAUNCHER`, no type, no data): `Some(true)`. `Some(false)` when
+    /// the whole manifest was read without finding one. `None` when it was not
+    /// ([`Self::truncated`]); when the only candidates depend on what only the device
+    /// knows (an `android:enabled` or `<data>` value that is a resource reference, a
+    /// `mimeGroup`, a `uses-static-library` whose children depend on the target SDK);
+    /// or when the tree Android reads is not known here (an `android:featureFlag`, or
+    /// an `<application>` under a tag this parse does not model).
     pub launcher: Option<bool>,
 }
 
@@ -208,31 +213,17 @@ impl<'a> StringPool<'a> {
 enum Kind {
     Manifest,
     Permission,
-    Application,
     Service,
     Receiver,
-    /// `activity` or `activity-alias`.
-    Activity,
-    IntentFilter,
-    Action,
-    Category,
-    Data,
 }
 
 fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
-    const NAMES: [(&[u8], Kind); 12] = [
+    const NAMES: [(&[u8], Kind); 5] = [
         (b"manifest", Kind::Manifest),
-        (b"application", Kind::Application),
         (b"uses-permission", Kind::Permission),
         (b"uses-permission-sdk-23", Kind::Permission),
         (b"service", Kind::Service),
         (b"receiver", Kind::Receiver),
-        (b"activity", Kind::Activity),
-        (b"activity-alias", Kind::Activity),
-        (b"intent-filter", Kind::IntentFilter),
-        (b"action", Kind::Action),
-        (b"category", Kind::Category),
-        (b"data", Kind::Data),
     ];
     NAMES
         .iter()
@@ -240,38 +231,216 @@ fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
         .map(|&(_, kind)| kind)
 }
 
-/// Where the walk is among the components of the manifest, for the launcher
-/// rule: element depth, and the depth of the open `<application>`, activity
-/// and intent filter that Android reads (review I2: an activity counts only
-/// as a direct child of the root's `<application>`, a filter only as a
-/// direct child of that activity; Android skips any other).
+/// What a parser loop of AOSP does with a start tag (review I7, q1):
+/// handles it from its attributes and goes on with its children in the
+/// same loop (`Open`), hands it and its subtree to another loop (`Enter`),
+/// or skips it with its subtree (`Skip`: `ParsingUtils.unknownTag`, or a
+/// handler that reads the subtree for something else). `Unsure`: a handler
+/// this parse does not model, whose subtree may or may not be read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Open,
+    Enter,
+    Skip,
+    Unsure,
+}
+
+/// The loop that reads the current element's children.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Loop {
+    /// Outside the root element, or under a root that is not `<manifest>`.
+    None,
+    /// `ParsingPackageUtils.parseBaseApkTags`.
+    Manifest,
+    /// `ParsingPackageUtils.parseBaseApplication`.
+    Application,
+    /// `ParsedActivityUtils.parseActivityOrAlias`; `alias` for an alias.
+    Activity { alias: bool },
+    /// `ParsedIntentInfoUtils.parseIntentInfo`.
+    Filter,
+}
+
+/// What `loop_` does with the tag `name` (ParsingPackageUtils,
+/// ParsedActivityUtils, ParsedIntentInfoUtils, main branch).
+fn step(loop_: Loop, name: &[u8]) -> Step {
+    match loop_ {
+        Loop::None => Step::Skip,
+        Loop::Manifest => match name {
+            b"application" => Step::Enter,
+            // Attributes only.
+            b"overlay"
+            | b"uses-configuration"
+            | b"uses-feature"
+            | b"supports-screens"
+            | b"protected-broadcast"
+            | b"original-package"
+            | b"adopt-permissions"
+            | b"restrict-update" => Step::Open,
+            // Handled by code this parse does not model (or only on some
+            // target SDKs).
+            b"uses-sdk"
+            | b"permission"
+            | b"permission-group"
+            | b"permission-tree"
+            | b"attribution"
+            | b"feature"
+            | b"instrumentation"
+            | b"install-constraints" => Step::Unsure,
+            // Read their children (`uses-permission`, `key-sets`,
+            // `feature-group`, `queries`), skipped, or unknown.
+            _ => Step::Skip,
+        },
+        Loop::Application => match name {
+            b"activity" | b"activity-alias" => Step::Enter,
+            b"meta-data"
+            | b"property"
+            | b"sdk-library"
+            | b"static-library"
+            | b"library"
+            | b"uses-library"
+            | b"uses-native-library"
+            | b"uses-package"
+            | b"profileable" => Step::Open,
+            // Reads its `additional-certificate` children only from target
+            // SDK 27.
+            b"uses-static-library" => Step::Unsure,
+            // Components, `processes`, `uses-sdk-library` (which read their
+            // subtree) and unknown tags.
+            _ => Step::Skip,
+        },
+        Loop::Activity { alias } => match name {
+            b"intent-filter" => Step::Enter,
+            b"meta-data" | b"property" => Step::Open,
+            b"layout" if !alias => Step::Open,
+            // `preferred` filters are not the activity's; the rest unknown.
+            _ => Step::Skip,
+        },
+        Loop::Filter => match name {
+            b"action" | b"category" | b"data" => Step::Open,
+            // `uri-relative-filter-group` reads its own `data`.
+            _ => Step::Skip,
+        },
+    }
+}
+
+/// The launcher rule, walked as AOSP's manifest parser walks the tree
+/// (reviews I2, I5, I6, I7, q1, q2): which `<application>`, activities and
+/// intent filters Android takes, and what each filter declares.
 #[derive(Default)]
 struct Components {
     depth: usize,
     /// The root element is `<manifest>`.
     root: bool,
-    /// An `<application>` under the root was seen (Android refuses a second).
+    /// Inside a subtree that no loop reads: from this depth.
+    skip: Option<usize>,
+    /// Inside a subtree that a loop may or may not read: from this depth.
+    unsure: Option<usize>,
+    /// The application Android takes was seen (a later one is ignored).
     application_seen: bool,
     /// The open `<application>`, unless it is surely disabled.
     application: Option<usize>,
-    /// The open `<application>`'s `android:enabled` is unresolved.
+    /// The open `<application>`'s `android:enabled` is unresolved, or the
+    /// application may not be the one Android takes.
     application_unknown: bool,
-    activity: Option<usize>,
-    /// The open activity's (or its application's) `android:enabled` is
-    /// unresolved (review I5).
+    /// The open activity, and whether it is an alias.
+    activity: Option<(usize, bool)>,
+    /// The open activity (or its application) is unresolved or may not be
+    /// read (review I5).
     activity_unknown: bool,
     filter: Option<usize>,
     main: bool,
     category_launcher: bool,
-    /// What the open filter's direct `<data>` children declare (review I6).
+    /// What the open filter's `<data>` declare (review I6).
     data: FilterData,
     /// A launcher that is surely enabled.
     launcher: bool,
-    /// A launcher whose `android:enabled` is unresolved.
+    /// A launcher that may or may not be one.
     launcher_unknown: bool,
+    /// The tree Android reads is not known here: some element has
+    /// `android:featureFlag` (AOSP drops it, not its subtree, by the
+    /// device's flags), or an `<application>` is under a tag this parse
+    /// does not model (it may or may not be the one Android takes).
+    unknown_tree: bool,
 }
 
 impl Components {
+    /// The loop that reads the children of the current element.
+    fn current_loop(&self) -> Loop {
+        if self.filter.is_some() {
+            Loop::Filter
+        } else if let Some((_, alias)) = self.activity {
+            Loop::Activity { alias }
+        } else if self.application.is_some() {
+            Loop::Application
+        } else if self.root {
+            Loop::Manifest
+        } else {
+            Loop::None
+        }
+    }
+
+    /// A start element at `self.depth` (already counted), named `name`
+    /// (`None`: unreadable), with `enabled` its `android:enabled`.
+    fn start(&mut self, name: Option<&[u8]>, enabled: impl FnOnce() -> Enabled) {
+        if self.skip.is_some() {
+            return;
+        }
+        if self.depth == 1 {
+            self.root = name == Some(b"manifest".as_slice());
+            if !self.root {
+                self.skip = Some(1);
+            }
+            return;
+        }
+        let loop_ = self.current_loop();
+        let Some(name) = name else {
+            self.skip = Some(self.depth);
+            return;
+        };
+        let unsure = self.unsure.is_some();
+        match step(loop_, name) {
+            Step::Skip => self.skip = Some(self.depth),
+            Step::Unsure => {
+                self.unsure.get_or_insert(self.depth);
+            }
+            Step::Open => {}
+            Step::Enter => match loop_ {
+                Loop::Manifest => {
+                    if self.application_seen {
+                        // Ignored, and its children are read by the
+                        // manifest loop, which skips components.
+                        return;
+                    }
+                    self.application_seen = true;
+                    self.unknown_tree |= unsure;
+                    match enabled() {
+                        // Its components are all disabled.
+                        Enabled::No => self.skip = Some(self.depth),
+                        e => {
+                            self.application = Some(self.depth);
+                            self.application_unknown = e == Enabled::Unknown;
+                        }
+                    }
+                }
+                Loop::Application => match enabled() {
+                    Enabled::No => self.skip = Some(self.depth),
+                    e => {
+                        self.activity = Some((self.depth, name == b"activity-alias"));
+                        self.activity_unknown =
+                            self.application_unknown || unsure || e == Enabled::Unknown;
+                    }
+                },
+                Loop::Activity { .. } => {
+                    self.filter = Some(self.depth);
+                    self.main = false;
+                    self.category_launcher = false;
+                    self.data = FilterData::default();
+                }
+                Loop::Filter | Loop::None => {}
+            },
+        }
+    }
+
     fn end(&mut self) {
         if self.filter == Some(self.depth) {
             if self.main && self.category_launcher {
@@ -283,13 +452,36 @@ impl Components {
             }
             self.filter = None;
         }
-        if self.activity == Some(self.depth) {
+        if self.activity.is_some_and(|(d, _)| d == self.depth) {
             self.activity = None;
         }
         if self.application == Some(self.depth) {
             self.application = None;
         }
+        if self.skip == Some(self.depth) {
+            self.skip = None;
+        }
+        if self.unsure == Some(self.depth) {
+            self.unsure = None;
+        }
         self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// The launcher fact once the whole manifest was walked.
+    fn launcher(&self, truncated: bool) -> Option<bool> {
+        if self.unknown_tree {
+            None
+        } else if self.launcher {
+            Some(true)
+        } else {
+            (!truncated && !self.launcher_unknown).then_some(false)
+        }
+    }
+
+    /// Whether the current element is an `action`, `category` or `data`
+    /// that the filter loop reads.
+    fn in_filter_loop(&self) -> bool {
+        self.skip.is_none() && self.filter.is_some_and(|f| self.depth > f)
     }
 }
 
@@ -341,8 +533,14 @@ impl FilterData {
                 _ if pool.eq_ascii(a.name, b"scheme") => ANDROID_SCHEME_RES_ID,
                 _ if pool.eq_ascii(a.name, b"mimeType") => ANDROID_MIME_TYPE_RES_ID,
                 _ if pool.eq_ascii(a.name, b"host") => ANDROID_HOST_RES_ID,
+                _ if pool.eq_ascii(a.name, b"mimeGroup") => ANDROID_MIME_GROUP_RES_ID,
                 _ => continue,
             };
+            // Review q2: a MIME group gets its types at run time.
+            if id == ANDROID_MIME_GROUP_RES_ID {
+                self.unknown = true;
+                continue;
+            }
             if ![
                 ANDROID_SCHEME_RES_ID,
                 ANDROID_MIME_TYPE_RES_ID,
@@ -495,8 +693,7 @@ fn is_android_name_attr(pool: &StringPool<'_>, a: &Attr) -> bool {
     pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"name")
 }
 
-/// The facts of an `application`, `service`, `receiver`, activity, `intent-filter`,
-/// `action` or `category` start element (at `comp.depth`, already counted).
+/// The facts of a `service` or `receiver` start element.
 fn handle_component(
     kind: Kind,
     chunk: &[u8],
@@ -504,7 +701,6 @@ fn handle_component(
     pool: &StringPool<'_>,
     res_map: Option<&[u8]>,
     info: &mut ManifestInfo,
-    comp: &mut Components,
 ) -> Option<()> {
     match kind {
         Kind::Service | Kind::Receiver => {
@@ -521,60 +717,103 @@ fn handle_component(
                 }
             }
         }
-        Kind::Application => {
-            if comp.root && comp.depth == 2 && !comp.application_seen {
-                comp.application_seen = true;
-                let enabled = is_enabled(pool, res_map, chunk, ext);
-                if enabled != Enabled::No {
-                    comp.application = Some(comp.depth);
-                    comp.application_unknown = enabled == Enabled::Unknown;
-                }
-            }
-        }
-        Kind::Activity => {
-            let under_application =
-                comp.application.and_then(|d| d.checked_add(1)) == Some(comp.depth);
-            if under_application && comp.activity.is_none() {
-                let enabled = is_enabled(pool, res_map, chunk, ext);
-                if enabled != Enabled::No {
-                    comp.activity = Some(comp.depth);
-                    comp.activity_unknown = comp.application_unknown || enabled == Enabled::Unknown;
-                }
-            }
-        }
-        Kind::IntentFilter => {
-            let under_activity = comp.activity.and_then(|d| d.checked_add(1)) == Some(comp.depth);
-            if under_activity && comp.filter.is_none() {
-                comp.filter = Some(comp.depth);
-                comp.main = false;
-                comp.category_launcher = false;
-                comp.data = FilterData::default();
-            }
-        }
-        Kind::Action | Kind::Category => {
-            if comp.filter.and_then(|f| f.checked_add(1)) != Some(comp.depth) {
-                return Some(());
-            }
-            for a in attributes(chunk, ext)? {
+        Kind::Manifest | Kind::Permission => {}
+    }
+    Some(())
+}
+
+/// The tag names the launcher rule tells apart; any other is unknown.
+const LAUNCHER_TAGS: [&[u8]; 39] = [
+    b"manifest",
+    b"application",
+    b"overlay",
+    b"uses-configuration",
+    b"uses-feature",
+    b"supports-screens",
+    b"protected-broadcast",
+    b"original-package",
+    b"adopt-permissions",
+    b"restrict-update",
+    b"uses-sdk",
+    b"permission",
+    b"permission-group",
+    b"permission-tree",
+    b"attribution",
+    b"feature",
+    b"instrumentation",
+    b"install-constraints",
+    b"activity",
+    b"activity-alias",
+    b"meta-data",
+    b"property",
+    b"sdk-library",
+    b"static-library",
+    b"library",
+    b"uses-library",
+    b"uses-native-library",
+    b"uses-package",
+    b"profileable",
+    b"uses-static-library",
+    b"intent-filter",
+    b"layout",
+    b"action",
+    b"category",
+    b"data",
+    b"service",
+    b"receiver",
+    b"provider",
+    b"uri-relative-filter-group",
+];
+
+/// An element name no loop knows (any name not in [`LAUNCHER_TAGS`]).
+const UNKNOWN_TAG: &[u8] = b"?";
+
+/// The launcher rule's view of a start element: the loop that reads it
+/// (see [`Components`]), its `android:featureFlag`, and, in an intent
+/// filter, its `action`, `category` or `data` facts.
+fn launcher_start(
+    chunk: &[u8],
+    ext: usize,
+    pool: &StringPool<'_>,
+    res_map: Option<&[u8]>,
+    name_idx: u32,
+    comp: &mut Components,
+) {
+    let name = LAUNCHER_TAGS
+        .iter()
+        .copied()
+        .find(|t| pool.eq_ascii(name_idx, t))
+        .unwrap_or(UNKNOWN_TAG);
+    if comp.skip.is_none() && comp.depth > 1 {
+        // `AconfigFlags.skipCurrentElement` reads it by namespace and name.
+        comp.unknown_tree |= attributes(chunk, ext).is_some_and(|mut attrs| {
+            attrs.any(|a| pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"featureFlag"))
+        });
+    }
+    comp.start(Some(name), || is_enabled(pool, res_map, chunk, ext));
+    if !comp.in_filter_loop() {
+        return;
+    }
+    match name {
+        b"data" => comp.data.record(pool, res_map, chunk, ext),
+        b"action" | b"category" => {
+            let Some(attrs) = attributes(chunk, ext) else {
+                return;
+            };
+            for a in attrs {
                 let Some(v) = a.value else { continue };
                 if !is_android_name_attr(pool, &a) {
                     continue;
                 }
-                if kind == Kind::Action {
+                if name == b"action" {
                     comp.main |= pool.eq_ascii(v, ACTION_MAIN);
                 } else {
                     comp.category_launcher |= pool.eq_ascii(v, CATEGORY_LAUNCHER);
                 }
             }
         }
-        Kind::Data => {
-            if comp.filter.and_then(|f| f.checked_add(1)) == Some(comp.depth) {
-                comp.data.record(pool, res_map, chunk, ext);
-            }
-        }
-        Kind::Manifest | Kind::Permission => {}
+        _ => {}
     }
-    Some(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -589,12 +828,15 @@ fn handle_start(
     comp: &mut Components,
 ) -> Option<()> {
     let ext = header_size;
-    let kind = element_kind(pool, u32_at(chunk, ext.checked_add(4)?)?)?;
-    if kind == Kind::Manifest && comp.depth == 1 {
-        comp.root = true;
-    }
+    let Some(name_idx) = ext.checked_add(4).and_then(|o| u32_at(chunk, o)) else {
+        // No name: no loop knows it.
+        comp.start(None, || Enabled::Unknown);
+        return None;
+    };
+    launcher_start(chunk, ext, pool, res_map, name_idx, comp);
+    let kind = element_kind(pool, name_idx)?;
     if !matches!(kind, Kind::Manifest | Kind::Permission) {
-        return handle_component(kind, chunk, ext, pool, res_map, info, comp);
+        return handle_component(kind, chunk, ext, pool, res_map, info);
     }
     for a in attributes(chunk, ext)? {
         let wanted = match kind {
@@ -703,6 +945,8 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
                     let _ = handle_start(
                         chunk, hs, p, res_map, &mut info, &mut perms, &mut dec, &mut comp,
                     );
+                } else {
+                    comp.start(None, || Enabled::Unknown);
                 }
             }
             RES_XML_END_ELEMENT if hs >= 16 => comp.end(),
@@ -717,11 +961,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     }
     // A malformed chunk stopped the walk: whatever followed it was never seen.
     info.truncated |= !clean;
-    info.launcher = if comp.launcher {
-        Some(true)
-    } else {
-        (!info.truncated && !comp.launcher_unknown).then_some(false)
-    };
+    info.launcher = comp.launcher(info.truncated);
     Some(info)
 }
 

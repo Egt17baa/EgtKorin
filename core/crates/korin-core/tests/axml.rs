@@ -496,15 +496,8 @@ fn launcher_only_where_android_reads_it() {
             "activity",
             vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
         ),
-        // The filter one level too deep (L1), or inside another filter.
-        activity(
-            "activity",
-            vec![el(
-                "meta-data",
-                vec![name("m")],
-                vec![filter(MAIN, LAUNCHER)],
-            )],
-        ),
+        // A filter inside another filter (L1, a filter under `meta-data`,
+        // is a launcher since review q1: see `launcher_follows_aosp_nesting`).
         activity(
             "activity",
             vec![el("intent-filter", vec![], vec![filter(MAIN, LAUNCHER)])],
@@ -793,5 +786,261 @@ fn launcher_filter_with_unreadable_data_is_unknown() {
         m[d + 16 + 10..d + 16 + 12].copy_from_slice(&8u16.to_le_bytes());
         let i = parse_axml(&m).expect("parsed");
         assert_eq!(i.launcher, None, "utf8 {utf8}");
+    }
+}
+
+/// `android:mimeGroup`'s resource id.
+const MIME_GROUP_ID: u32 = 0x0101_0615;
+
+fn tag(name: &'static str, children: Vec<El>) -> El {
+    el(name, vec![], children)
+}
+
+fn data(attrs: Vec<(A, &'static str)>, children: Vec<El>) -> El {
+    el("data", attrs, children)
+}
+
+fn action(value: &'static str, children: Vec<El>) -> El {
+    el("action", vec![name(value)], children)
+}
+
+fn category(value: &'static str, children: Vec<El>) -> El {
+    el("category", vec![name(value)], children)
+}
+
+/// A manifest whose `<application>` holds `children`, as a root element.
+fn root(children: Vec<El>) -> El {
+    el(
+        "manifest",
+        vec![(A::Plain("package"), "com.example.app")],
+        children,
+    )
+}
+
+fn launcher_of(root: &El) -> Vec<Option<bool>> {
+    [false, true]
+        .into_iter()
+        .map(|utf8| parse_axml(&build_tree(utf8, root)).expect("valid").launcher)
+        .collect()
+}
+
+/// Review I7, q1: the launcher rule follows AOSP's parser loops
+/// (ParsedIntentInfoUtils.parseIntentInfo, ParsedActivityUtils,
+/// ParsingPackageUtils.parseBaseApplication): `action`, `category` and
+/// `data` are read at any depth inside an intent filter, since those tags
+/// do not skip their subtree; any other tag there (and its subtree) is
+/// skipped. An intent filter under an activity's `meta-data`, `property` or
+/// `layout`, and an activity under the application's `meta-data`,
+/// `property`, `uses-library` and similar, are the real ones.
+#[test]
+fn launcher_follows_aosp_nesting() {
+    let scheme = || (A::Android("scheme", SCHEME_ID), "x");
+    let mime = || (A::Android("mimeType", MIME_TYPE_ID), "a/b");
+    let host = || (A::Android("host", HOST_ID), "h");
+    let in_filter = |children: Vec<El>| activity("activity", vec![tag("intent-filter", children)]);
+    // I7: nested data reaches the filter.
+    let hidden = [
+        in_filter(vec![
+            action(MAIN, vec![]),
+            category(LAUNCHER, vec![data(vec![scheme()], vec![])]),
+        ]),
+        in_filter(vec![
+            action(MAIN, vec![data(vec![mime()], vec![])]),
+            category(LAUNCHER, vec![]),
+        ]),
+        in_filter(vec![
+            action(MAIN, vec![]),
+            category(LAUNCHER, vec![]),
+            data(vec![host()], vec![data(vec![scheme()], vec![])]),
+        ]),
+    ];
+    for (n, a) in hidden.into_iter().enumerate() {
+        for i in parsed(vec![a]) {
+            assert_eq!(i.launcher, Some(false), "I7 case {n}");
+        }
+    }
+    // Nested action and category count too; anything under another tag
+    // inside the filter is skipped.
+    let shown = [
+        in_filter(vec![action(MAIN, vec![category(LAUNCHER, vec![])])]),
+        in_filter(vec![data(
+            vec![host()],
+            vec![action(MAIN, vec![]), category(LAUNCHER, vec![])],
+        )]),
+        in_filter(vec![
+            action(MAIN, vec![]),
+            category(LAUNCHER, vec![]),
+            tag("extra", vec![data(vec![scheme()], vec![])]),
+        ]),
+        in_filter(vec![
+            action(MAIN, vec![]),
+            category(LAUNCHER, vec![]),
+            tag(
+                "uri-relative-filter-group",
+                vec![data(vec![scheme()], vec![])],
+            ),
+        ]),
+    ];
+    for (n, a) in shown.into_iter().enumerate() {
+        for i in parsed(vec![a]) {
+            assert_eq!(i.launcher, Some(true), "shown case {n}");
+        }
+    }
+    let skipped = in_filter(vec![tag(
+        "extra",
+        vec![action(MAIN, vec![]), category(LAUNCHER, vec![])],
+    )]);
+    for i in parsed(vec![skipped]) {
+        assert_eq!(i.launcher, Some(false));
+    }
+    // q1: the activity loop does not skip `meta-data`, `property` or (for
+    // an activity) `layout`; it skips any other tag, and `preferred`
+    // filters are not the activity's.
+    for wrapper in ["meta-data", "property", "layout"] {
+        let a = activity("activity", vec![tag(wrapper, vec![filter(MAIN, LAUNCHER)])]);
+        for i in parsed(vec![a]) {
+            assert_eq!(i.launcher, Some(true), "{wrapper}");
+        }
+    }
+    for (kind, wrapper) in [
+        ("activity", "preferred"),
+        ("activity", "other"),
+        ("activity-alias", "layout"),
+        ("activity-alias", "preferred"),
+    ] {
+        let a = activity(kind, vec![tag(wrapper, vec![filter(MAIN, LAUNCHER)])]);
+        for i in parsed(vec![a]) {
+            assert_eq!(i.launcher, Some(false), "{kind} {wrapper}");
+        }
+    }
+    // The application loop does not skip `meta-data`, `property`,
+    // `uses-library` and the like; it skips components and unknown tags.
+    for wrapper in [
+        "meta-data",
+        "property",
+        "uses-library",
+        "uses-native-library",
+        "profileable",
+    ] {
+        let a = tag(
+            wrapper,
+            vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+        );
+        for i in parsed(vec![a]) {
+            assert_eq!(i.launcher, Some(true), "{wrapper}");
+        }
+    }
+    for wrapper in [
+        "service",
+        "receiver",
+        "provider",
+        "processes",
+        "uses-sdk-library",
+        "other",
+    ] {
+        let a = tag(
+            wrapper,
+            vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+        );
+        for i in parsed(vec![a]) {
+            assert_eq!(i.launcher, Some(false), "{wrapper}");
+        }
+    }
+    // `uses-static-library` takes its children only from target SDK 27,
+    // which this parse does not weigh: unknown.
+    let a = tag(
+        "uses-static-library",
+        vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+    );
+    for i in parsed(vec![a]) {
+        assert_eq!(i.launcher, None);
+    }
+}
+
+/// Which `<application>` Android takes: the first that the manifest loop
+/// sees, also under a tag that does not skip its subtree; none under one
+/// that does. Under a tag whose handling this parse does not model, it is
+/// unknown.
+#[test]
+fn application_is_the_first_the_manifest_loop_sees() {
+    let app = |children: Vec<El>| tag("application", children);
+    let launcher = || activity("activity", vec![filter(MAIN, LAUNCHER)]);
+    // Under `uses-feature` (attributes only): that empty one is the app.
+    let r = root(vec![
+        tag("uses-feature", vec![app(vec![])]),
+        app(vec![launcher()]),
+    ]);
+    assert_eq!(launcher_of(&r), [Some(false), Some(false)]);
+    let r = root(vec![tag("uses-feature", vec![app(vec![launcher()])])]);
+    assert_eq!(launcher_of(&r), [Some(true), Some(true)]);
+    // Under `uses-permission` or `queries` (which read their children) or
+    // an unknown tag: never seen.
+    for wrapper in ["uses-permission", "queries", "other"] {
+        let r = root(vec![tag(wrapper, vec![app(vec![])]), app(vec![launcher()])]);
+        assert_eq!(launcher_of(&r), [Some(true), Some(true)], "{wrapper}");
+    }
+    // Under `permission` (its handler is not modelled here): unknown.
+    let r = root(vec![
+        tag("permission", vec![app(vec![])]),
+        app(vec![launcher()]),
+    ]);
+    assert_eq!(launcher_of(&r), [None, None]);
+    // A second application is ignored.
+    let r = root(vec![app(vec![]), app(vec![launcher()])]);
+    assert_eq!(launcher_of(&r), [Some(false), Some(false)]);
+}
+
+/// q2: a `mimeGroup` gets its types at run time, so that filter's launcher
+/// is unknown unless another one is sure; and an `android:featureFlag`
+/// anywhere drops elements by the device's flags, so the launcher is
+/// unknown.
+#[test]
+fn mime_group_and_feature_flags_leave_the_launcher_unknown() {
+    let group = || (A::Android("mimeGroup", MIME_GROUP_ID), "g");
+    let grouped = activity(
+        "activity",
+        vec![tag(
+            "intent-filter",
+            vec![
+                action(MAIN, vec![]),
+                category(LAUNCHER, vec![]),
+                data(vec![group()], vec![]),
+            ],
+        )],
+    );
+    for i in parsed(vec![grouped.clone()]) {
+        assert_eq!(i.launcher, None);
+    }
+    for i in parsed(vec![
+        grouped,
+        activity("activity-alias", vec![filter(MAIN, LAUNCHER)]),
+    ]) {
+        assert_eq!(i.launcher, Some(true));
+    }
+    let flagged = el(
+        "data",
+        vec![
+            (A::Android("featureFlag", 0x0101_068c), "f"),
+            (A::Android("scheme", SCHEME_ID), "x"),
+        ],
+        vec![],
+    );
+    let a = activity(
+        "activity",
+        vec![tag(
+            "intent-filter",
+            vec![action(MAIN, vec![]), category(LAUNCHER, vec![]), flagged],
+        )],
+    );
+    for i in parsed(vec![a]) {
+        assert_eq!(i.launcher, None);
+    }
+    let flagged_activity = el(
+        "activity",
+        vec![name("x.A"), (A::Android("featureFlag", 0x0101_068c), "!f")],
+        vec![filter(MAIN, LAUNCHER)],
+    );
+    for i in parsed(vec![flagged_activity]) {
+        assert_eq!(i.launcher, None);
     }
 }
