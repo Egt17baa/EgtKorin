@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin
 
 import android.content.Context
 import android.os.Process
+import android.util.Log
 import java.io.File
 
 /**
@@ -43,6 +44,15 @@ object TestHooks {
         return base != null && NAME.matches(name) && runCatching { File(base, name).isFile }.getOrDefault(false)
     }
 
+    /**
+     * A line for the emulator tests, tag `EgtKorinE2E` (re-review 27+28 N6: the app scan's worker says which work
+     * entered the foreground). Nothing in release and prueba.
+     */
+    fun trace(message: String) {
+        Log.i(TRACE_TAG, message)
+    }
+
+    private const val TRACE_TAG = "EgtKorinE2E"
     private const val DIR = "test-hooks"
     private val NAME = Regex("[a-z0-9][a-z0-9-]{0,63}")
 }

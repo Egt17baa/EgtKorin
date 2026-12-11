@@ -19,6 +19,7 @@
             <intent-filter>
                 <action android:name="io.github.egt17baa.egtkorin.e2e.APP_SCAN_START" />
                 <action android:name="io.github.egt17baa.egtkorin.e2e.APP_SCAN_REPLACE" />
+                <action android:name="io.github.egt17baa.egtkorin.e2e.APP_SCAN_END" />
             </intent-filter>
         </receiver>
     </application>

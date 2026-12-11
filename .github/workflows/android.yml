@@ -1305,15 +1305,19 @@ jobs:
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           echo "full file pass on API $sdk: $({ grep -oE '(files_per_second|cursor_write_ms)=[0-9.]+|unlisted=[a-z]+' \
             <<<"$logged" || true; } | tr '\n' ' ')"
-          # Director decisions 6 §11, §14 (I2; re-review of 27+28 N1): a FULL app scan replaced while the app is in the
-          # back and the filter off enters the foreground (id 3) or logs the worker's «refused» line. Driven from here,
-          # outside any instrumentation (an instrumented process may start a foreground service from the background
-          # because the shell started it): the app process only, the test APK not running, the app really in the back.
-          # The debug build's E2eAppScanReceiver (DUMP: the shell only) starts the FULL run with the app on screen and,
-          # after HOME and 15 s (longer than the grace after leaving the screen), replaces it. The reason Android gives
-          # for allowing SystemForegroundService's foreground start is read from dumpsys activity services while the
-          # new work runs; an instrumentation or shell exemption there is red. Neither outcome ⇒ Important, to the
-          # director.
+          # Director decisions 6 §11, §14 (I2; re-reviews of 27+28 N1, N6, N7, N8): a FULL app scan replaced while the
+          # app is in the back and the filter off enters the foreground (id 3) and keeps it to its end, or logs the
+          # worker's «refused» line. Driven from here, outside any instrumentation (an instrumented process may start a
+          # foreground service from the background because the shell started it): the app process only, the test APK
+          # not running, the app really in the back. The debug build's E2eAppScanReceiver (DUMP: the shell only):
+          # START arms the hold (the first FULL waits in the foreground before it scans, so there is always a running
+          # scan to replace), REPLACE releases it and replaces the run, and samples the new work's foreground from the
+          # app every 50 ms once every earlier work has finished; END removes the hold and turns the module off again.
+          # The reason Android gives for allowing SystemForegroundService's foreground start is read from dumpsys
+          # activity services each second while the new work runs. Red: nothing to replace, no handover, the new work
+          # not SUCCEEDED, neither a held foreground (with the worker's trace for that work id) nor «refused», a
+          # foreground lost before the end, an exemption that is not the app's own (instrumentation, shell, an allow
+          # list), an unreadable dump, or a fault. Neither outcome ⇒ Important, to the director.
           clear_log
           prepare_step "$step_before"
           adb shell am force-stop "$pkg.test"
@@ -1338,11 +1342,27 @@ jobs:
             echo "::error::the test APK's process runs ($test_pid) during the background replace"
             exit 1
           fi
+          # The app really in the back: its uid's process state below TOP (2) and BOUND_TOP (3), and no activity of it
+          # resumed. A dump that says neither is red (N8), never read as «in the back».
+          app_uid="$(adb shell cmd package list packages -U "$pkg" | tr -d '\r' \
+            | sed -n "s/^package:$pkg uid:\([0-9][0-9]*\).*/\1/p" | head -n 1)"
+          uid_state="$(adb shell am get-uid-state "$app_uid" 2>&1 | tr -d '\r' || true)"
+          echo "the app's uid $app_uid after HOME and 15 s on API $sdk: $uid_state"
+          uid_proc="$(sed -n 's/^\([0-9][0-9]*\).*/\1/p' <<<"$uid_state" | head -n 1)"
+          if [ -z "$uid_proc" ] || [ "$uid_proc" -lt 4 ]; then
+            echo "::error::the app's uid is not in the back after HOME (API $sdk): '$uid_state'"
+            dump_failure
+            exit 1
+          fi
           # Not a pipe into grep -q: with pipefail, an early stop would read as not resumed.
           bg_resumed="$(adb shell dumpsys activity activities 2>/dev/null || true)"
-          bg_resumed="$(grep -E 'mResumedActivity|topResumedActivity' <<<"$bg_resumed" || true)"
+          bg_resumed="$(grep -E 'mResumedActivity|topResumedActivity|ResumedActivity' <<<"$bg_resumed" || true)"
+          if [ -z "$bg_resumed" ]; then
+            echo "::error::dumpsys activity activities names no resumed activity field (API $sdk)"
+            exit 1
+          fi
           if grep -qF "$pkg/" <<<"$bg_resumed"; then
-            echo "::error::an activity of the app is still resumed after HOME (API $sdk)"
+            echo "::error::an activity of the app is still resumed after HOME (API $sdk): $bg_resumed"
             exit 1
           fi
           bg_mark="e2e-background-replace-$$"
@@ -1351,39 +1371,80 @@ jobs:
             > /dev/null
           bg_allow=""
           bg_done=""
+          svc_up=0
+          svc_down=0
           for _ in $(seq 1 960); do
             bg_allow="$(printf '%s\n%s\n' "$bg_allow" "$(service_allow_lines SystemForegroundService)" \
               | grep -v '^$' | sort -u || true)"
+            if service_up SystemForegroundService; then svc_up=$((svc_up + 1)); else svc_down=$((svc_down + 1)); fi
             bg_done="$({ adb logcat -d -s EgtKorinE2E:I | grep -oE 'background_replace done .*' || true; } | tail -n 1)"
             [ -n "$bg_done" ] && break
             sleep 1
           done
-          bg_refused="$(adb logcat -d | sed -n "/$bg_mark/,\$p" | grep -cF 'app scan: foreground refused' || true)"
-          bg_fg=no
-          grep -qF 'fg_notification=true' <<<"$bg_done" && bg_fg=yes
+          bg_after="$(adb logcat -d | sed -n "/$bg_mark/,\$p" || true)"
+          adb shell am broadcast -n "$pkg/.E2eAppScanReceiver" -a io.github.egt17baa.egtkorin.e2e.APP_SCAN_END \
+            > /dev/null || true
+          bg_refused="$(grep -cF 'app scan: foreground refused' <<<"$bg_after" || true)"
+          new_id="$(sed -n 's/.* new_id=\([0-9a-f-]*\) .*/\1/p' <<<"$bg_done")"
+          bg_entered=no
+          if [ -n "$new_id" ] && grep -qF "app scan: foreground entered work=$new_id" <<<"$bg_after"; then
+            bg_entered=yes
+          fi
+          bg_held=no
+          grep -qF 'held=true' <<<"$bg_done" && bg_held=yes
           bg_outcome=neither
-          if [ "$bg_fg" = "yes" ] && [ "$bg_refused" -gt 0 ]; then
+          if [ "$bg_entered" = "yes" ] && [ "$bg_refused" -gt 0 ]; then
             bg_outcome=foreground+refused
-          elif [ "$bg_fg" = "yes" ]; then
+          elif [ "$bg_entered" = "yes" ] && [ "$bg_held" = "yes" ]; then
             bg_outcome=foreground
+          elif [ "$bg_entered" = "yes" ]; then
+            bg_outcome=foreground-lost
           elif [ "$bg_refused" -gt 0 ]; then
             bg_outcome=refused
           fi
+          # The codes Android printed for the foreground start (allowStartForeground=, its info's code:, the while-in-use
+          # reason) and the temp allow list's reason.
+          bg_codes="$({ grep -oE '(allowStartForeground=|code:|InFgsReason=)[A-Za-z_]+' <<<"$bg_allow" || true; } \
+            | sed 's/^[^=:]*[=:]//' | sort -u | tr '\n' ' ')"
+          bg_temp="$({ grep -oE 'tempAllowListReason:[^;]*' <<<"$bg_allow" || true; } | sort -u | tr '\n' ' ')"
           echo "app scan replaced in the background on API $sdk: outcome=$bg_outcome (${bg_done:-no done line})"
-          echo "foreground start allowed because (dumpsys activity services, SystemForegroundService):"
+          echo "the worker's foreground trace for $new_id: $bg_entered; «refused» lines after the replace: $bg_refused"
+          echo "SystemForegroundService in the foreground in $svc_up of $((svc_up + svc_down)) one-second samples"
+          echo "foreground start allowed because (dumpsys activity services, SystemForegroundService): codes [$bg_codes]" \
+            "temp allow list [$bg_temp]"
           printf '%s\n' "${bg_allow:-(no allow/reason line)}"
-          echo "- app scan replaced in the background, API $sdk: outcome=$bg_outcome;" \
-            "allowed: $(tr '\n' ' ' <<<"${bg_allow:-none}")" >> "$GITHUB_STEP_SUMMARY"
+          echo "- app scan replaced in the background, API $sdk: outcome=$bg_outcome; allow codes: ${bg_codes:-none}" \
+            >> "$GITHUB_STEP_SUMMARY"
           faults_verdict "$step_before" "" push
           bg_fail=""
-          [ -z "$bg_done" ] && bg_fail="no background_replace done line within 16 min"
-          grep -qF 'filter_off=true' <<<"$bg_done" || bg_fail="${bg_fail:+$bg_fail; }the filter was not off"
-          grep -qE 'end=SUCCEEDED( |$)' <<<"$bg_done" || bg_fail="${bg_fail:+$bg_fail; }the new work did not end SUCCEEDED"
-          [ "$bg_outcome" = "neither" ] \
-            && bg_fail="${bg_fail:+$bg_fail; }neither foreground nor refused (Important, to the director)"
-          grep -qE 'INSTR|SHELL' <<<"$bg_allow" \
-            && bg_fail="${bg_fail:+$bg_fail; }the foreground start was allowed by an instrumentation or shell exemption"
-          [ "$verdict" != "green" ] && bg_fail="${bg_fail:+$bg_fail; }a fault of the app or :analyzer (lines above)"
+          add_fail() { bg_fail="${bg_fail:+$bg_fail; }$1"; }
+          [ -z "$bg_done" ] && add_fail "no background_replace done line within 16 min"
+          grep -qF 'first_running=true' <<<"$bg_done" || add_fail "no FULL run was running at the replace"
+          grep -qF 'handover=true' <<<"$bg_done" || add_fail "the new work never ran alone (no handover)"
+          grep -qF 'filter_off=true' <<<"$bg_done" || add_fail "the filter was not off"
+          grep -qE 'end=SUCCEEDED( |$)' <<<"$bg_done" || add_fail "the new work did not end SUCCEEDED"
+          case "$bg_outcome" in
+            neither) add_fail "neither foreground nor refused (Important, to the director)" ;;
+            foreground-lost) add_fail "the new work entered the foreground and lost it before its end (Important)" ;;
+            foreground+refused) add_fail "the new work both entered the foreground and logged «refused»" ;;
+          esac
+          [ -z "$bg_codes" ] && add_fail "no allow/reason code read from dumpsys activity services"
+          grep -qE 'INSTR|SHELL|ALLOWLIST|ALLOW_LIST|TEMP' <<<"$bg_codes" \
+            && add_fail "the foreground start was allowed by an exemption that is not the app's own ($bg_codes)"
+          if grep -qE 'tempAllowListReason:[^<]' <<<"$bg_temp"; then
+            add_fail "the foreground start was on a temp allow list ($bg_temp)"
+          fi
+          for code in $bg_codes; do
+            case "$code" in
+              PROC_STATE_TOP | DENIED) ;;
+              *)
+                echo "::warning::foreground start allow code $code on API $sdk (to the director)"
+                echo "- API $sdk: foreground start allow code $code, not yet reviewed (to the director)" \
+                  >> "$GITHUB_STEP_SUMMARY"
+                ;;
+            esac
+          done
+          [ "$verdict" != "green" ] && add_fail "a fault of the app or :analyzer (lines above)"
           if [ -n "$bg_fail" ]; then
             echo "::error::app scan replaced in the background (API $sdk): $bg_fail"
             dump_failure

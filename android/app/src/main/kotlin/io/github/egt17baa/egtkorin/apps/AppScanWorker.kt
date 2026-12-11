@@ -13,6 +13,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -64,6 +65,8 @@ class AppScanWorker internal constructor(
         return try {
             val run = scan()
             val inForeground = mode == ScanMode.FULL && enterForeground(run)
+            if (inForeground) TestHooks.trace("app scan: foreground entered work=$id")
+            if (mode == ScanMode.FULL) holdForTests()
             val done =
                 coroutineScope {
                     val reporting = launch { run.progress.collect { report(it) } }
@@ -83,6 +86,20 @@ class AppScanWorker internal constructor(
         } catch (e: Exception) {
             safeLog("app scan: $mode work failed", e)
             Result.retry()
+        }
+    }
+
+    /**
+     * The debug build's emulator test of the background replace (director decisions 6 §11, §14; re-review 27+28 N7)
+     * holds a `FULL` run here, after its foreground call and before it scans, while the flag [HOLD_FLAG] is armed, so
+     * that there is always a running scan to replace; at most [HOLD_MAX_MS]. Release and prueba: the flag is never
+     * armed, so this returns at once.
+     */
+    private suspend fun holdForTests() {
+        var held = 0L
+        while (held < HOLD_MAX_MS && TestHooks.flag(HOLD_FLAG)) {
+            delay(HOLD_POLL_MS)
+            held += HOLD_POLL_MS
         }
     }
 
@@ -143,6 +160,11 @@ class AppScanWorker internal constructor(
 
         /** Free: the filter uses 1 and 2, its danger alerts 0x1000 and up. */
         const val NOTIFICATION_ID = 3
+
+        /** [holdForTests]'s flag (`filesDir/test-hooks/app-scan-hold`, debug build only). */
+        const val HOLD_FLAG = "app-scan-hold"
+        private const val HOLD_POLL_MS = 100L
+        private const val HOLD_MAX_MS = 10 * 60_000L
         const val CHANNEL = "app_scan"
 
         private fun graphRun(context: Context): AppScanRun {

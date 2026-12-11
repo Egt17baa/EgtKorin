@@ -15,4 +15,6 @@ object TestHooks {
     fun point(name: String) = Unit
 
     fun flag(name: String): Boolean = false
+
+    fun trace(message: String) = Unit
 }

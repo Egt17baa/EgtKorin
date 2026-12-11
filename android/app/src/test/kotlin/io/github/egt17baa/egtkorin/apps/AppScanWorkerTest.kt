@@ -49,6 +49,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -221,6 +222,30 @@ class AppScanWorkerTest {
             assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, foreground.foregroundServiceType)
             assertEquals(AppScanWorker.CHANNEL, foreground.notification.channelId)
         }
+    }
+
+    /**
+     * The debug build's hold (re-review 27+28 N7): while `test-hooks/app-scan-hold` exists a FULL run is in the
+     * foreground and RUNNING but has not started to scan; once the flag goes, it scans and succeeds.
+     */
+    @Test
+    fun full_work_held_by_the_debug_flag_until_it_goes() {
+        val hold = File(File(context.filesDir, "test-hooks"), AppScanWorker.HOLD_FLAG)
+        hold.parentFile?.mkdirs()
+        hold.writeText("")
+        try {
+            startFull()
+            awaitWork(AppScanScheduler.FULL_WORK) {
+                it.state == WorkInfo.State.RUNNING && Doubles.foregroundCalls.get() >= 1
+            }
+            Thread.sleep(HOLD_CHECK_MS)
+            assertEquals(WorkInfo.State.RUNNING, latest(AppScanScheduler.FULL_WORK)?.state)
+            assertTrue("held before the scan: ${Doubles.modes}", Doubles.modes.isEmpty())
+        } finally {
+            hold.delete()
+        }
+        assertEquals(WorkInfo.State.SUCCEEDED, awaitWork(AppScanScheduler.FULL_WORK, ::finished).state)
+        assertEquals(listOf(ScanMode.FULL), Doubles.modes)
     }
 
     @Test
@@ -766,5 +791,6 @@ class AppScanWorkerTest {
         const val WAIT_MS = 10_000L
         const val POLL_MS = 10L
         const val HOLD_MS = 300L
+        const val HOLD_CHECK_MS = 400L
     }
 }

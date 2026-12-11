@@ -20,23 +20,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 
 /**
- * The background replace of director decisions 6 §11 and §14 (I2; re-review of 27+28 N1), in the debug build only
- * (`src/debug/AndroidManifest.xml`; never in release or prueba). It lets CI drive the app scan from outside any
+ * The background replace of director decisions 6 §11 and §14 (I2; re-reviews of 27+28 N1, N6, N7), in the debug build
+ * only (`src/debug/AndroidManifest.xml`; never in release or prueba). It lets CI drive the app scan from outside any
  * instrumentation: a test run in the app's process would be exempt from the background limits on foreground services
  * (the shell started it), and so could not show what the app does in a real background.
  *
  * The receiver is exported but protected by `android.permission.DUMP`, which the shell holds and no ordinary app can.
- * Two actions:
- * - [START] (the app on screen): the module on, the app scan's rows deleted (so the pass is long), «Analizar ahora»;
- * - [REPLACE] (the app in the back): «Analizar ahora» again, which replaces the running `FULL` work. The new work is
- *   followed from this process and one line is logged when it ends: `background_replace done first_running=<bool>
- *   filter_off=<bool> new_running=<bool> fg_notification=<bool> end=<states> sdk=<n>` (`fg_notification`: the id-3
- *   foreground notification posted after the replace; `end`: the new works not CANCELLED). The worker's own
- *   «foreground refused» warning, and the reason Android gives for allowing a foreground start
- *   (`dumpsys activity services`), are read by CI.
+ * Three actions:
+ * - [START] (the app on screen): the hold flag armed (`AppScanWorker.HOLD_FLAG`: the `FULL` run waits, in the
+ *   foreground, before it scans, so there is always a running scan to replace), the module on, the app scan's rows
+ *   deleted, «Analizar ahora»;
+ * - [REPLACE] (the app in the back): whether a `FULL` work is RUNNING, the hold released, «Analizar ahora» again, which
+ *   replaces it. The new work is followed from this process: once it is RUNNING and every earlier work has finished
+ *   (so an id-3 notification can only be the new work's), the foreground notification (id 3,
+ *   `FLAG_FOREGROUND_SERVICE`) is sampled every [SAMPLE_MS] until the work ends. One line is logged at the end:
+ *   `background_replace done first_running=<bool> filter_off=<bool> new_id=<uuid|none> handover=<bool> samples=<n>
+ *   fg_samples=<n> gaps=<n> max_gap_ms=<n> tail_ms=<n> held=<bool> end=<states> sdk=<n>`. `held`: in the foreground
+ *   in the samples to the end, with at most one gap of at most [GAP_MS] (the §11 handover) and a last gap, as the
+ *   work ends, of at most [TAIL_MS]. The worker's own trace (`app scan: foreground entered work=<id>`) and «foreground
+ *   refused» warning, and the reason Android gives for allowing a foreground start (`dumpsys activity services`), are
+ *   read by CI.
+ * - [END]: the hold flag removed and the module off again, as the following CI steps expect.
  */
 class E2eAppScanReceiver : BroadcastReceiver() {
     override fun onReceive(
@@ -47,20 +55,35 @@ class E2eAppScanReceiver : BroadcastReceiver() {
         val action = intent.action
         val pending = goAsync()
         scope.launch {
+            var finished = false
+            val finish = {
+                if (!finished) {
+                    finished = true
+                    pending.finish()
+                }
+            }
             try {
                 when (action) {
                     START -> start(app)
-                    REPLACE -> replace(app) { pending.finish() }
+                    REPLACE -> replace(app, finish)
+                    END -> end(app)
                     else -> Log.w(TAG, "e2e app scan receiver: unknown action $action")
                 }
+            } catch (
+                @Suppress("TooGenericExceptionCaught") e: Exception,
+            ) {
+                Log.e(TAG, "e2e background_replace failed in $action", e)
             } finally {
-                if (action != REPLACE) pending.finish()
+                finish()
             }
         }
     }
 
     private suspend fun start(app: Context) {
         val graph = (app as EgtKorinApplication).graph
+        val hold = holdFile(app)
+        hold.parentFile?.mkdirs()
+        hold.writeText("")
         graph.settings.update { it.copy(appScanEnabled = true) }
         val dao = graph.db.appScans()
         dao
@@ -68,7 +91,14 @@ class E2eAppScanReceiver : BroadcastReceiver() {
             .map { it.packageName }
             .chunked(DELETE_CHUNK)
             .forEach { dao.delete(it) }
-        Log.i(TAG, "e2e background_replace start enqueued=${graph.resumeAppScan()}")
+        Log.i(TAG, "e2e background_replace start hold=${hold.isFile} enqueued=${graph.resumeAppScan()}")
+    }
+
+    private suspend fun end(app: Context) {
+        val graph = (app as EgtKorinApplication).graph
+        holdFile(app).delete()
+        graph.settings.update { it.copy(appScanEnabled = false) }
+        Log.i(TAG, "e2e background_replace end: hold removed, module off")
     }
 
     private suspend fun replace(
@@ -80,7 +110,7 @@ class E2eAppScanReceiver : BroadcastReceiver() {
         val before = full(work)
         val firstRunning = before.any { it.state == WorkInfo.State.RUNNING }
         val filterOff = graph.filterStatus.state.value == FilterState.Off
-        val at = System.currentTimeMillis()
+        holdFile(app).delete()
         val started =
             try {
                 graph.resumeAppScan()
@@ -89,19 +119,43 @@ class E2eAppScanReceiver : BroadcastReceiver() {
             }
         Log.i(TAG, "e2e background_replace enqueued=$started first_running=$firstRunning")
         val earlier = before.map { it.id }.toSet()
-        val newRunning = waitFor(RUNNING_TIMEOUT_MS) { mine(work, earlier).any { it.state == WorkInfo.State.RUNNING } }
+        val handover =
+            waitFor(RUNNING_TIMEOUT_MS) {
+                val all = full(work)
+                all.any { it.id !in earlier && it.state == WorkInfo.State.RUNNING } &&
+                    all.filter { it.id in earlier }.all { it.state.isFinished }
+            }
         val notifications = checkNotNull(app.getSystemService(NotificationManager::class.java))
-        val fg = newRunning && waitFor(NOTIFICATION_TIMEOUT_MS) { foregroundPostedSince(notifications, at) }
-        waitFor(END_TIMEOUT_MS) {
-            mine(work, earlier).let { all -> all.isNotEmpty() && all.all { it.state.isFinished } }
-        }
-        val end = mine(work, earlier).filter { it.state != WorkInfo.State.CANCELLED }.map { it.state }
+        val samples = if (handover) sample(work, earlier, notifications) else Samples()
+        waitFor(END_TIMEOUT_MS) { allFinished(mine(work, earlier)) }
+        val mine = mine(work, earlier).filter { it.state != WorkInfo.State.CANCELLED }
+        val end = mine.map { it.state }
         Log.i(
             TAG,
-            "e2e background_replace done first_running=$firstRunning filter_off=$filterOff new_running=$newRunning " +
-                "fg_notification=$fg end=${end.joinToString(",").ifEmpty { "none" }} sdk=${Build.VERSION.SDK_INT}",
+            "e2e background_replace done first_running=$firstRunning filter_off=$filterOff " +
+                "new_id=${mine.singleOrNull()?.id ?: "none"} handover=$handover ${samples.line()} " +
+                "end=${end.joinToString(",").ifEmpty { "none" }} sdk=${Build.VERSION.SDK_INT}",
         )
     }
+
+    /** The id-3 foreground notification, sampled every [SAMPLE_MS] until every new work has finished. */
+    private suspend fun sample(
+        work: WorkManager,
+        earlier: Set<UUID>,
+        notifications: NotificationManager,
+    ): Samples {
+        val samples = Samples()
+        val until = SystemClock.elapsedRealtime() + END_TIMEOUT_MS
+        while (SystemClock.elapsedRealtime() < until) {
+            if (allFinished(mine(work, earlier))) break
+            samples.add(SystemClock.elapsedRealtime(), foregroundNow(notifications))
+            delay(SAMPLE_MS)
+        }
+        samples.close(SystemClock.elapsedRealtime())
+        return samples
+    }
+
+    private fun allFinished(works: List<WorkInfo>): Boolean = works.isNotEmpty() && works.all { it.state.isFinished }
 
     private fun full(work: WorkManager): List<WorkInfo> {
         val infos = work.getWorkInfosForUniqueWork(AppScanScheduler.FULL_WORK)
@@ -113,15 +167,11 @@ class E2eAppScanReceiver : BroadcastReceiver() {
         earlier: Set<UUID>,
     ): List<WorkInfo> = full(work).filter { it.id !in earlier }
 
-    private fun foregroundPostedSince(
-        notifications: NotificationManager,
-        at: Long,
-    ): Boolean =
+    private fun foregroundNow(notifications: NotificationManager): Boolean =
         notifications.activeNotifications.any {
             it.id == AppScanWorker.NOTIFICATION_ID &&
                 it.tag == null &&
-                it.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 &&
-                it.postTime >= at
+                it.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0
         }
 
     private suspend fun waitFor(
@@ -136,15 +186,59 @@ class E2eAppScanReceiver : BroadcastReceiver() {
         return condition()
     }
 
+    /** The foreground samples of the new work: how many, and its gaps (from the first sample down to the next up). */
+    private class Samples {
+        private var count = 0
+        private var up = 0
+        private var gaps = 0
+        private var maxGapMs = 0L
+        private var tailMs = 0L
+        private var downSince = -1L
+
+        fun add(
+            at: Long,
+            foreground: Boolean,
+        ) {
+            count++
+            if (foreground) {
+                up++
+                if (downSince >= 0) {
+                    gaps++
+                    maxGapMs = maxOf(maxGapMs, at - downSince)
+                    downSince = -1
+                }
+            } else if (downSince < 0) {
+                downSince = at
+            }
+        }
+
+        /** A gap still open at the end is the tail (the work's foreground ends with it), not a gap. */
+        fun close(at: Long) {
+            if (downSince >= 0) tailMs = at - downSince
+        }
+
+        private fun held(): Boolean = up > 0 && gaps <= 1 && maxGapMs <= GAP_MS && tailMs <= TAIL_MS
+
+        fun line(): String {
+            val gapsPart = "gaps=$gaps max_gap_ms=$maxGapMs tail_ms=$tailMs"
+            return "samples=$count fg_samples=$up $gapsPart held=${held()}"
+        }
+    }
+
     companion object {
         const val START = "io.github.egt17baa.egtkorin.e2e.APP_SCAN_START"
         const val REPLACE = "io.github.egt17baa.egtkorin.e2e.APP_SCAN_REPLACE"
+        const val END = "io.github.egt17baa.egtkorin.e2e.APP_SCAN_END"
         private const val TAG = "EgtKorinE2E"
         private const val DELETE_CHUNK = 500
         private const val POLL_MS = 100L
+        private const val SAMPLE_MS = 50L
+        private const val GAP_MS = 100L
+        private const val TAIL_MS = 2_000L
         private const val RUNNING_TIMEOUT_MS = 60_000L
-        private const val NOTIFICATION_TIMEOUT_MS = 30_000L
         private const val END_TIMEOUT_MS = 15 * 60_000L
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        private fun holdFile(app: Context) = File(File(app.filesDir, "test-hooks"), AppScanWorker.HOLD_FLAG)
     }
 }

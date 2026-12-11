@@ -994,7 +994,15 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   - `analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive`: con el módulo y la vigilancia reales encendidos,
     un archivo `EGTKORIN-TEST-HOOK:crash` por la cola de la app (fallo declarado, `signal` de `analyzer`) → fila
     `FAILED`, `UNSCANNED`, `analyzer_died` **con su hash**; el proceso, el modo y el dueño de la vigilancia (y
-    `FileWatchService`, si es el dueño) siguen, y el archivo siguiente se analiza;
+    `FileWatchService`, si es el dueño) siguen, y el archivo siguiente se analiza. El archivo se escribe entero bajo
+    `.pending-<nombre>` (nombre que la cola salta), con `fsync`, y se renombra: la vigilancia nunca lo abre a medias
+    (ciclo 4 de la CI: la fila salió `NO_MATCH` sin que el analizador muriera; la prueba registra ahora la fila entera
+    para confirmar la causa). Buscándola se halló un fallo abierto de la app, corregido: una lectura que no llegaba al tamaño
+    del `fstat` con que se abrió el archivo (el tamaño y la fecha con que se sella la fila) se guardaba como su hash y
+    su análisis («Sin coincidencias» parcial), y la pasada siguiente la daba por «sin cambios». Ahora el hash corto no
+    es hash (`unreadable`), un análisis que solo dice `unreadable` sin nada encontrado no cuenta como leído (así queda
+    `FAILED`/`UNSCANNED`), y una fila con `unreadable` se reintenta siempre (`FileScanEngineTest`,
+    `FileScanQueueTest`);
   - `analyzer_hang_unbind_kills_isolated_process` [N11]: `AnalyzerHangProbe` sobre `analyzeFile` con
     `EGTKORIN-TEST-HOOK:hang` y 5 s → `TimedOut`, nunca `Died`; registra `killed_by=` [B1] y, desde esta tarea (menor
     m4 de la tarea 7), las dos horas desde el inicio de la llamada (`goneAfterCallMs`, `watchdogAfterMs`);
@@ -1015,7 +1023,13 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     `SecurityException`: la copia queda y se avisa `sourceLeft`), `stuck_provider_read_is_abandoned_at_its_deadline`
     (una lectura que no acaba se abandona en su plazo, con el tiempo registrado) y
     `share_accepts_a_granted_content_uri_and_rejects_file` (un `ACTION_SEND` real del usuario `shell` con `am start`:
-    el documento que su proveedor concedió a la app se analiza, `checkUriPermission` mediante; un `file://` no se abre).
+    el documento que su proveedor concedió a la app se analiza, `checkUriPermission` mediante; un `file://` no se abre,
+    ni un documento del mismo proveedor que no se concedió). El proveedor de prueba lleva `forceUriPermissions` (ciclo
+    3 de la CI): está exportado sin permiso, y sin eso el sistema no anota la concesión a un paquete que ya puede
+    leerlo, y `checkUriPermission`, que solo mira concesiones anotadas, dice que no (MediaStore lo lleva por lo mismo).
+    Límite conocido y deliberado de la app: un archivo compartido desde un proveedor exportado sin permiso y sin
+    `forceUriPermissions` no se analiza («share: refused, no grant» en el registro); leerlo con los derechos de
+    EgtKorin en nombre de quien lo comparte podría ser un diputado confundido.
   Cuatro pruebas más, en dos fases dirigidas por el script (`-e e2eFilesPhase`): `kill_mid_move_phase_a`
   (`kill-move-a`, punto `mid-move-after-q` en `Quarantine.moveLocked`: `<id>.q` escrito, fila `MOVING`, original en su
   sitio) y `kill_mid_move_phase_b` (`kill-move-b`: tras la recuperación del arranque, un solo ejemplar —en su sitio o
@@ -1071,28 +1085,38 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   baja de donde se paró y el inicio de la pasada es el mismo, y se la ve seguir más allá de ese punto (revisión I3).
   Sin biblioteca de pruebas de WorkManager. El script exige la línea «WatchEndToEndTest passed <prueba>» de las
   catorce e imprime las medidas por API.
-- **Reemplazo en segundo plano del escaneo de apps** (decisiones del director 6 §11 y §14, I2; revisión 27+28 N1): su
-  propio paso de la CI, **fuera de toda instrumentación**. Una prueba instrumentada corre en el proceso de la app con la
-  exención de instrumentación (la lanzó el shell), así que Android le deja arrancar un servicio en primer plano desde el
-  fondo haga lo que haga la app: no prueba nada. Por eso el paso lo lleva el script con el receptor
-  `E2eAppScanReceiver`, solo de la variante debug (`src/debug`; exportado pero protegido por
-  `android.permission.DUMP`, que tiene el shell y ninguna app normal; nunca en release ni prueba): para el APK de
-  pruebas y la app (`am force-stop`), abre la app, la acción `APP_SCAN_START` (módulo encendido, filas del escaneo
-  borradas, «Analizar ahora») y espera a `SystemForegroundService` en primer plano; HOME y 15 s (más que el margen
-  tras dejar la pantalla); comprueba que el proceso del APK de pruebas no corre y que ninguna actividad de la app está
-  reanudada; y la acción `APP_SCAN_REPLACE` («Analizar ahora» otra vez, que reemplaza el `FULL` en marcha). El receptor
-  sigue el trabajo nuevo desde el proceso de la app y registra `background_replace done first_running=<bool>
-  filter_off=<bool> new_running=<bool> fg_notification=<bool> end=<estados> sdk=<n>`. Mientras corre, el script lee
-  cada segundo de `dumpsys activity services` las líneas `allow*`/`reason*` del `ServiceRecord` de
-  `SystemForegroundService` (con su id: un registro nuevo tras una parada tiene otro), es decir, **la razón que da
-  Android para permitir el arranque en primer plano**, y las imprime con el resultado (`outcome=foreground`, `refused`
-  —la línea «foreground refused» del worker tras la marca del paso— o ambos) y en el resumen del job. Rojo si: no hay
-  línea `done` en 16 min, el filtro no estaba apagado, el trabajo nuevo no acaba `SUCCEEDED`, ni primer plano ni
-  «refused» (Importante, al director, sin repetir), **la razón es una exención de instrumentación o del shell**
-  (`INSTR`, `SHELL`), o la comprobación de fallos de su ventana no es verde. `first_running=false` (el primer `FULL`
-  ya acabó: dura unos 16–22 s en la CI) se registra y no falla: entonces el reemplazo es un arranque desde el fondo sin
-  servicio previo. Si `first_running=true` y el `ServiceRecord` sigue siendo el del arranque con la app en pantalla, la
-  razón impresa es la de ese arranque; el id del registro lo dice.
+- **Reemplazo en segundo plano del escaneo de apps** (decisiones del director 6 §11 y §14, I2; revisiones 27+28 N1,
+  N6, N7 y N8): su propio paso de la CI, **fuera de toda instrumentación**. Una prueba instrumentada corre en el
+  proceso de la app con la exención de instrumentación (la lanzó el shell), así que Android le deja arrancar un
+  servicio en primer plano desde el fondo haga lo que haga la app: no prueba nada. Por eso el paso lo lleva el script
+  con el receptor `E2eAppScanReceiver`, solo de la variante debug (`src/debug`; exportado pero protegido por
+  `android.permission.DUMP`, que tiene el shell y ninguna app normal; nunca en release ni prueba).
+  - `APP_SCAN_START`, con la app abierta (`am force-stop` antes del APK de pruebas y de la app): arma la bandera de
+    depuración `app-scan-hold` (el `FULL` entra en primer plano y espera ahí antes de analizar, como mucho 10 min; en
+    release y prueba la bandera nunca está armada), enciende el módulo, borra las filas del escaneo y «Analizar
+    ahora». Así siempre hay un análisis en marcha que reemplazar.
+  - El script espera a `SystemForegroundService` en primer plano, HOME y 15 s; comprueba que el proceso del APK de
+    pruebas no corre, que el estado del uid de la app (`am get-uid-state`) está por debajo de `TOP` y `BOUND_TOP`, y
+    que ninguna actividad de la app está reanudada (un volcado sin el campo es rojo, no «en el fondo»).
+  - `APP_SCAN_REPLACE`: anota si hay un `FULL` en marcha, suelta la espera y «Analizar ahora» otra vez, que lo
+    reemplaza. Desde el proceso de la app, cuando el trabajo nuevo está `RUNNING` y todos los anteriores han acabado
+    (así una notificación id 3 solo puede ser del nuevo), mira la notificación en primer plano cada 50 ms hasta el
+    final y registra `background_replace done first_running= filter_off= new_id= handover= samples= fg_samples=
+    gaps= max_gap_ms= tail_ms= held= end= sdk=`. `held`: en primer plano hasta el final, con como mucho un hueco de
+    100 ms como mucho (el relevo de §11) y uno final, al acabar el trabajo, de 2 s como mucho. El worker escribe en
+    debug `app scan: foreground entered work=<id>` cuando entra en primer plano: el script exige esa línea con el id
+    del trabajo nuevo.
+  - Cada segundo el script lee de `dumpsys activity services` las líneas `allow*`/`reason*` del `ServiceRecord` de
+    `SystemForegroundService` y saca los códigos (`allowStartForeground=`, `code:` de su información, el motivo de
+    «while in use») y `tempAllowListReason`: **la razón que da Android para permitir el arranque en primer plano**.
+    Los imprime con el resultado y en el resumen del job.
+  - `APP_SCAN_END` quita la espera y apaga el módulo, como esperan los pasos siguientes.
+  - Rojo si: no hay línea `done` en 16 min; no había un `FULL` en marcha (`first_running=false`); no hubo relevo; el
+    filtro no estaba apagado; el trabajo nuevo no acaba `SUCCEEDED`; ni primer plano mantenido (con la línea del
+    worker para ese id) ni «refused» (Importante, al director, sin repetir); primer plano perdido antes del final;
+    primer plano y «refused» a la vez; ningún código leído del volcado; un código de exención que no es de la app
+    (`INSTR`, `SHELL`, listas de permitidos, `TEMP`) o una lista temporal; o la comprobación de fallos de su ventana
+    no es verde. Un código distinto de `PROC_STATE_TOP` y `DENIED` sale como aviso, al director, hasta revisarlo.
 - **Medidas por API (de la CI; pendientes hasta la primera ejecución con estas pruebas).** Se anotan aquí tras cada
   ejecución. `RealtimeSupport.MEASURED_SDKS` es una lista de permitidos (§14, I4): un SDK entra solo si **los dos**
   disparadores vieron la escritura en su imagen de la CI; cualquier otro, también los futuros, tiene «Revisión cada 15
