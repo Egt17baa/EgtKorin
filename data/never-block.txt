@@ -1,5 +1,5 @@
 # EgtKorin never-block list (allow-list applied after every source list)
-# License: Apache-2.0 (see LICENSE).
+# License: Apache-2.0 (see LICENSES/Apache-2.0.txt).
 # Format: one domain per line, '#' starts a comment.
 # A name listed here is never blocked even if a source list contains it.
 

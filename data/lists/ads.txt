@@ -1,5 +1,5 @@
 # EgtKorin own list: advertising endpoints
-# License: Apache-2.0 (see LICENSE). Written by the project; not copied from any other list.
+# License: Apache-2.0 (see LICENSES/Apache-2.0.txt). Written by the project; not copied from any other list.
 # Format: one domain per line (exact name), '#' starts a comment.
 # Inclusion criterion: hostname that the vendor's own public documentation or SDK
 # identifies as an ad-serving, ad-auction or ad-mediation endpoint, and that has no
