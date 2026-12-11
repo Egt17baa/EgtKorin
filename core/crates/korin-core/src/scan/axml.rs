@@ -21,6 +21,12 @@ const ANDROID_ENABLED_RES_ID: u32 = 0x0101_000e;
 /// Value types `TypedArray.getBoolean` reads as a number (int and boolean).
 const TYPE_FIRST_INT: u8 = 0x10;
 const TYPE_LAST_INT: u8 = 0x1f;
+/// Resource ids of `android:mimeType`, `android:scheme` and `android:host`,
+/// the `<data>` attributes that decide whether a filter takes an intent
+/// with no data (review I6).
+const ANDROID_MIME_TYPE_RES_ID: u32 = 0x0101_0026;
+const ANDROID_SCHEME_RES_ID: u32 = 0x0101_0027;
+const ANDROID_HOST_RES_ID: u32 = 0x0101_0028;
 const ANDROID_NS: &[u8] = b"http://schemas.android.com/apk/res/android";
 const BIND_ACCESSIBILITY: &[u8] = b"android.permission.BIND_ACCESSIBILITY_SERVICE";
 const BIND_LISTENER: &[u8] = b"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE";
@@ -167,6 +173,17 @@ impl<'a> StringPool<'a> {
 
     /// True when string `idx` equals the ASCII bytes `want`, compared in
     /// place without allocating (cost is bounded by `want.len()`).
+    /// Whether string `idx` is empty; `None` when it cannot be read.
+    fn is_empty_str(&self, idx: u32) -> Option<bool> {
+        let pos = self.locate(idx)?;
+        let raw = if self.utf8 {
+            self.raw_utf8(pos)
+        } else {
+            self.raw_utf16(pos)
+        };
+        raw.map(<[u8]>::is_empty)
+    }
+
     fn eq_ascii(&self, idx: u32, want: &[u8]) -> bool {
         let Some(pos) = self.locate(idx) else {
             return false;
@@ -199,10 +216,11 @@ enum Kind {
     IntentFilter,
     Action,
     Category,
+    Data,
 }
 
 fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
-    const NAMES: [(&[u8], Kind); 11] = [
+    const NAMES: [(&[u8], Kind); 12] = [
         (b"manifest", Kind::Manifest),
         (b"application", Kind::Application),
         (b"uses-permission", Kind::Permission),
@@ -214,6 +232,7 @@ fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
         (b"intent-filter", Kind::IntentFilter),
         (b"action", Kind::Action),
         (b"category", Kind::Category),
+        (b"data", Kind::Data),
     ];
     NAMES
         .iter()
@@ -244,6 +263,8 @@ struct Components {
     filter: Option<usize>,
     main: bool,
     category_launcher: bool,
+    /// What the open filter's direct `<data>` children declare (review I6).
+    data: FilterData,
     /// A launcher that is surely enabled.
     launcher: bool,
     /// A launcher whose `android:enabled` is unresolved.
@@ -254,10 +275,10 @@ impl Components {
     fn end(&mut self) {
         if self.filter == Some(self.depth) {
             if self.main && self.category_launcher {
-                if self.activity_unknown {
-                    self.launcher_unknown = true;
-                } else {
-                    self.launcher = true;
+                match self.data.takes_no_data() {
+                    Some(true) if !self.activity_unknown => self.launcher = true,
+                    Some(true) | None => self.launcher_unknown = true,
+                    Some(false) => {}
                 }
             }
             self.filter = None;
@@ -269,6 +290,85 @@ impl Components {
             self.application = None;
         }
         self.depth = self.depth.saturating_sub(1);
+    }
+}
+
+/// The `<data>` facts of one intent filter that decide, as Android's
+/// `IntentFilter.matchData` does, whether it takes the launcher intent,
+/// which has no type and no data (review I6).
+#[derive(Default)]
+struct FilterData {
+    /// Some `mimeType`.
+    mime_type: bool,
+    /// Some non-empty `scheme`.
+    scheme: bool,
+    /// Some empty `scheme` (`matchData` looks a missing scheme up as "").
+    empty_scheme: bool,
+    /// Some `host` (an authority).
+    host: bool,
+    /// A value only the device resolves, or a `<data>` that cannot be read.
+    unknown: bool,
+}
+
+impl FilterData {
+    /// Whether the filter takes an intent with no type and no data:
+    /// `matchData` refuses it with any type; with schemes, unless one is
+    /// empty and there is no authority; it takes it with neither. `None`:
+    /// it depends on a value this parse cannot read.
+    fn takes_no_data(&self) -> Option<bool> {
+        if self.mime_type {
+            return Some(false);
+        }
+        if self.unknown {
+            return None;
+        }
+        let schemes = self.scheme || self.empty_scheme;
+        Some(!schemes || (self.empty_scheme && !self.host))
+    }
+
+    /// Records the `scheme`, `mimeType` and `host` of a `<data>` start
+    /// element: read by resource id, or by namespace and name when an
+    /// attribute has none (as the other attributes here).
+    fn record(&mut self, pool: &StringPool<'_>, res_map: Option<&[u8]>, chunk: &[u8], ext: usize) {
+        let Some(attrs) = attributes(chunk, ext) else {
+            self.unknown = true;
+            return;
+        };
+        for a in attrs {
+            let id = match res_id(res_map, a.name) {
+                Some(id) if id != 0 => id,
+                _ if !pool.eq_ascii(a.ns, ANDROID_NS) => continue,
+                _ if pool.eq_ascii(a.name, b"scheme") => ANDROID_SCHEME_RES_ID,
+                _ if pool.eq_ascii(a.name, b"mimeType") => ANDROID_MIME_TYPE_RES_ID,
+                _ if pool.eq_ascii(a.name, b"host") => ANDROID_HOST_RES_ID,
+                _ => continue,
+            };
+            if ![
+                ANDROID_SCHEME_RES_ID,
+                ANDROID_MIME_TYPE_RES_ID,
+                ANDROID_HOST_RES_ID,
+            ]
+            .contains(&id)
+            {
+                continue;
+            }
+            // Only a plain string is known here; a reference is resolved
+            // (or dropped) by the device.
+            let empty = match (a.data_type, a.value) {
+                (TYPE_STRING, Some(v)) => pool.is_empty_str(v),
+                _ => None,
+            };
+            let Some(empty) = empty else {
+                self.unknown = true;
+                continue;
+            };
+            match id {
+                ANDROID_SCHEME_RES_ID if empty => self.empty_scheme = true,
+                ANDROID_SCHEME_RES_ID => self.scheme = true,
+                ANDROID_MIME_TYPE_RES_ID => self.mime_type = true,
+                _ => self.host = true,
+            }
+        }
     }
 }
 
@@ -448,6 +548,7 @@ fn handle_component(
                 comp.filter = Some(comp.depth);
                 comp.main = false;
                 comp.category_launcher = false;
+                comp.data = FilterData::default();
             }
         }
         Kind::Action | Kind::Category => {
@@ -464,6 +565,11 @@ fn handle_component(
                 } else {
                     comp.category_launcher |= pool.eq_ascii(v, CATEGORY_LAUNCHER);
                 }
+            }
+        }
+        Kind::Data => {
+            if comp.filter.and_then(|f| f.checked_add(1)) == Some(comp.depth) {
+                comp.data.record(pool, res_map, chunk, ext);
             }
         }
         Kind::Manifest | Kind::Permission => {}

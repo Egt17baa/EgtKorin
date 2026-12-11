@@ -684,3 +684,114 @@ fn launcher_with_unresolved_enabled_is_unknown() {
         assert!(!i.truncated);
     }
 }
+
+/// Resource ids of `android:mimeType`, `android:scheme` and `android:host`.
+const MIME_TYPE_ID: u32 = 0x0101_0026;
+const SCHEME_ID: u32 = 0x0101_0027;
+const HOST_ID: u32 = 0x0101_0028;
+
+/// A MAIN + LAUNCHER filter with direct `<data>` children.
+fn filter_with_data(data: Vec<Vec<(A, &'static str)>>) -> El {
+    let mut children = vec![
+        el("action", vec![name(MAIN)], vec![]),
+        el("category", vec![name(LAUNCHER)], vec![]),
+    ];
+    children.extend(data.into_iter().map(|attrs| el("data", attrs, vec![])));
+    el("intent-filter", vec![], children)
+}
+
+/// Review I6: Android's `IntentFilter.matchData` refuses the launcher
+/// intent (no type, no data) when the filter has a MIME type, or has
+/// schemes none of which is empty, or has an empty scheme and an
+/// authority. A `<data>` with only a host or path (no scheme, no type)
+/// still matches: the filter has neither, so an intent with no data does.
+#[test]
+fn launcher_filter_with_data_follows_match_data() {
+    let scheme = |v| (A::Android("scheme", SCHEME_ID), v);
+    let mime = |v| (A::Android("mimeType", MIME_TYPE_ID), v);
+    let host = |v| (A::Android("host", HOST_ID), v);
+    let path = (A::Android("path", 0x0101_002a), "/p");
+    let not_launcher = [
+        vec![vec![scheme("x")]],
+        vec![vec![mime("a/b")]],
+        vec![vec![scheme("x"), mime("a/b")]],
+        vec![vec![host("h")], vec![scheme("https")]],
+        // An empty scheme matches no data, but not with an authority.
+        vec![vec![scheme(""), host("h")]],
+        vec![vec![scheme("")], vec![mime("a/b")]],
+    ];
+    for (n, data) in not_launcher.into_iter().enumerate() {
+        for i in parsed(vec![activity("activity", vec![filter_with_data(data)])]) {
+            assert_eq!(i.launcher, Some(false), "case {n}");
+        }
+    }
+    let launcher = [
+        vec![vec![host("h")]],
+        vec![vec![host("h"), path.clone()]],
+        vec![vec![path.clone()]],
+        vec![vec![scheme("")]],
+        vec![vec![scheme("x")], vec![scheme("")]],
+    ];
+    for (n, data) in launcher.into_iter().enumerate() {
+        for i in parsed(vec![activity("activity", vec![filter_with_data(data)])]) {
+            assert_eq!(i.launcher, Some(true), "case {n}");
+        }
+    }
+    // Another filter of the same activity, without data, still counts.
+    let both = activity(
+        "activity",
+        vec![
+            filter_with_data(vec![vec![scheme("x")]]),
+            filter(MAIN, LAUNCHER),
+        ],
+    );
+    for i in parsed(vec![both]) {
+        assert_eq!(i.launcher, Some(true));
+    }
+}
+
+/// Review I6: a `<data>` value only the device resolves (a reference), or
+/// a `<data>` whose attributes cannot be read, leaves that launcher
+/// unknown, unless another launcher is sure.
+#[test]
+fn launcher_filter_with_unreadable_data_is_unknown() {
+    let by_ref = filter_with_data(vec![vec![(A::Ref("scheme", SCHEME_ID), "@string/s")]]);
+    for i in parsed(vec![activity("activity", vec![by_ref.clone()])]) {
+        assert_eq!(i.launcher, None);
+        assert!(!i.truncated);
+    }
+    for i in parsed(vec![
+        activity("activity", vec![by_ref]),
+        activity("activity-alias", vec![filter(MAIN, LAUNCHER)]),
+    ]) {
+        assert_eq!(i.launcher, Some(true));
+    }
+    // A MIME type decides even next to an unresolved value.
+    let typed = filter_with_data(vec![
+        vec![(A::Ref("scheme", SCHEME_ID), "@string/s")],
+        vec![(A::Android("mimeType", MIME_TYPE_ID), "a/b")],
+    ]);
+    for i in parsed(vec![activity("activity", vec![typed])]) {
+        assert_eq!(i.launcher, Some(false));
+    }
+    // A `<data>` start element with an attribute size too small to read.
+    for utf8 in [false, true] {
+        let data = filter_with_data(vec![vec![(A::Android("host", HOST_ID), "h")]]);
+        let b = app_manifest(utf8, vec![activity("activity", vec![data])]);
+        assert_eq!(parse_axml(&b).unwrap().launcher, Some(true));
+        let mut starts = Vec::new();
+        let mut pos = 8;
+        while pos + 8 <= b.len() {
+            if u16::from_le_bytes([b[pos], b[pos + 1]]) == 0x0102 {
+                starts.push(pos);
+            }
+            pos += le32(&b, pos + 4);
+        }
+        // manifest, application, activity, intent-filter, action, category, data
+        let d = starts[6];
+        let mut m = b.clone();
+        m[d + 16 + 10..d + 16 + 12].copy_from_slice(&8u16.to_le_bytes());
+        let i = parse_axml(&m).expect("parsed");
+        assert_eq!(i.launcher, None, "utf8 {utf8}");
+    }
+}
