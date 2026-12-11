@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -27,9 +28,11 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.UUID
 
 /**
  * The app scan's worker on the emulator (final review R3 M2): the app's own scheduler enqueues the `FULL` run
@@ -47,6 +50,11 @@ import org.junit.runner.RunWith
  * before each `FULL` run, so the run reads every app again and lasts long enough to be seen. CI pushes the target's
  * APK and passes its path (`-e e2eTargetApk`); without it every test fails. Each test logs one `EgtKorinE2E` line when
  * it passes, and CI requires all of them (docs/android.md, «Pruebas en el emulador»).
+ *
+ * Each `FULL` run also records its foreground timeline ([ForegroundTimeline], director decisions 6 §2, Task 6d): it
+ * is logged (`timeline` and `shape` lines, tagged with `-e e2eRunTag`) before the run's assertions, which it does not
+ * change, and its shape is in the «passed» line. [full_scan_replaced_while_running_keeps_the_foreground] runs only
+ * with `-e e2eForegroundReplace true` (CI's manual stress input).
  */
 @RunWith(AndroidJUnit4::class)
 class AppScanWorkerEndToEndTest {
@@ -105,7 +113,7 @@ class AppScanWorkerEndToEndTest {
 
     @Test
     fun full_scan_runs_as_foreground_work_to_the_end() {
-        val run = runFull()
+        val run = runFull("full_scan_runs_as_foreground_work_to_the_end")
         assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
         passed("full_scan_runs_as_foreground_work_to_the_end", "$run, pid $pid")
     }
@@ -114,7 +122,10 @@ class AppScanWorkerEndToEndTest {
     fun full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end() {
         startFilter()
         val left = mutableSetOf<String>()
-        val run = runFull { state -> if (state !is FilterState.Active) left += state.toString() }
+        val run =
+            runFull("full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end") { state ->
+                if (state !is FilterState.Active) left += state.toString()
+            }
         assertTrue("the filter left Active during the FULL run: $left", left.isEmpty())
         assertFilterActive()
         assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
@@ -159,6 +170,62 @@ class AppScanWorkerEndToEndTest {
         )
     }
 
+    /**
+     * The directed reproduction of director decisions 6 §2 step 6, run only by CI's manual stress input: a `FULL` run
+     * is replaced («Analizar ahora» again) as soon as it runs with its notification shown, [REPLACES] times, and the
+     * last one runs to its end. The timeline covers every work. It fails on reading (ii) or (iii) only (service not
+     * in the foreground while a work ran, or a notification left behind); (i) is logged in the shape.
+     */
+    @Test
+    fun full_scan_replaced_while_running_keeps_the_foreground() {
+        assumeTrue(
+            "run with `-e $REPLACE_ARGUMENT true` (CI's manual foreground stress input)",
+            InstrumentationRegistry.getArguments().getString(REPLACE_ARGUMENT) == "true",
+        )
+        val test = "full_scan_replaced_while_running_keeps_the_foreground"
+        settleBeforeFull()
+        deleteRows()
+        val earlier = infos(AppScanScheduler.FULL_WORK).map { it.id }.toSet()
+        val startAt = System.currentTimeMillis()
+        val timeline = ForegroundTimeline(context.packageName, startAt).apply { start() }
+        var last = emptyList<WorkInfo>()
+        try {
+            repeat(REPLACES) { round ->
+                val before = infos(AppScanScheduler.FULL_WORK).map { it.id }.toSet()
+                val enqueuedAt = System.currentTimeMillis()
+                if (round > 0) timeline.enqueued()
+                assertTrue("«Analizar ahora» did not start FULL run $round", runBlocking { graph.resumeAppScan() })
+                val what = "FULL run $round running with its notification"
+                E2e.waitUntil(what, STEP_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
+                    "${timelineText(timeline, startAt)}\n${diagnostics()}"
+                }) {
+                    val (all, shown) = look(timeline)
+                    val running = all.any { it.id !in before && it.state == WorkInfo.State.RUNNING }
+                    running && shown != null && shown.postTime >= enqueuedAt
+                }
+            }
+            timeline.enqueued()
+            assertTrue("«Analizar ahora» did not start the last FULL run", runBlocking { graph.resumeAppScan() })
+            E2e.waitUntil("the last FULL work to end", FULL_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
+                "FULL work: ${describe(last)}\n${timelineText(timeline, startAt)}\n${diagnostics()}"
+            }) {
+                last = look(timeline).first.filter { it.id !in earlier }
+                ended(last)
+            }
+            timeline.ended()
+            watchTail(timeline)
+        } finally {
+            timeline.stop()
+        }
+        val shape = logTimeline(test, timeline, startAt)
+        val mine = last.filter { it.state != WorkInfo.State.CANCELLED }
+        assertEquals("one FULL work not replaced: ${describe(last)}", 1, mine.size)
+        assertEquals("the last FULL work's end: ${describe(last)}", WorkInfo.State.SUCCEEDED, mine.single().state)
+        assertTrue("foreground fault after $REPLACES replacements: $shape", !shape.faults)
+        assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
+        passed(test, "$REPLACES replaced, last SUCCEEDED, foreground timeline $shape, pid $pid")
+    }
+
     // ---- the FULL run ----
 
     /**
@@ -166,36 +233,41 @@ class AppScanWorkerEndToEndTest {
      * its foreground notification; [during] sees the filter's state at each look. Returns what the run's passed line
      * says.
      */
-    private fun runFull(during: (FilterState) -> Unit = {}): String {
+    private fun runFull(
+        test: String,
+        during: (FilterState) -> Unit = {},
+    ): String {
         settleBeforeFull()
-        runBlocking {
-            val dao = graph.db.appScans()
-            dao
-                .all()
-                .map { it.packageName }
-                .chunked(DELETE_CHUNK)
-                .forEach { dao.delete(it) }
-        }
+        deleteRows()
         // This run's work is the one whose id is new (one the module enqueued is replaced, and ends CANCELLED).
         val earlier = infos(AppScanScheduler.FULL_WORK).map { it.id }.toSet()
         val startAt = System.currentTimeMillis()
-        assertTrue("«Analizar ahora» did not start the FULL run", runBlocking { graph.resumeAppScan() })
+        val timeline = ForegroundTimeline(context.packageName, startAt).apply { start() }
         var last = emptyList<WorkInfo>()
         var foreground: StatusBarNotification? = null
         var seenRunning = false
-        E2e.waitUntil("the FULL work to end", FULL_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
-            "FULL work: ${describe(last)}\n${diagnostics()}"
-        }) {
-            last = infos(AppScanScheduler.FULL_WORK).filter { it.id !in earlier }
-            if (last.any { it.state == WorkInfo.State.RUNNING }) {
-                seenRunning = true
-                // Only one posted after this run was enqueued is this run's.
-                if (foreground == null) foreground = foregroundNotification()?.takeIf { it.postTime >= startAt }
+        try {
+            assertTrue("«Analizar ahora» did not start the FULL run", runBlocking { graph.resumeAppScan() })
+            E2e.waitUntil("the FULL work to end", FULL_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
+                "FULL work: ${describe(last)}\n${timelineText(timeline, startAt)}\n${diagnostics()}"
+            }) {
+                val (all, shown) = look(timeline)
+                last = all.filter { it.id !in earlier }
+                if (last.any { it.state == WorkInfo.State.RUNNING }) {
+                    seenRunning = true
+                    // Only one posted after this run was enqueued is this run's.
+                    if (foreground == null) foreground = shown?.takeIf { it.postTime >= startAt }
+                }
+                during(graph.filterStatus.state.value)
+                ended(last)
             }
-            during(graph.filterStatus.state.value)
-            ended(last)
+            timeline.ended()
+            watchTail(timeline)
+        } finally {
+            timeline.stop()
         }
         val tookMs = System.currentTimeMillis() - startAt
+        val shape = logTimeline(test, timeline, startAt)
         val mine = last.filter { it.state != WorkInfo.State.CANCELLED }
         assertEquals("one FULL work of this run that was not replaced: ${describe(last)}", 1, mine.size)
         val end = mine.single().state
@@ -221,7 +293,71 @@ class AppScanWorkerEndToEndTest {
         val rows = runBlocking { graph.db.appScans().all() }.count { it.scannedAtMs >= startAt }
         assertTrue("no row written by the FULL run", rows > 0)
         return "FULL SUCCEEDED in ${tookMs}ms, foreground notification ${AppScanWorker.NOTIFICATION_ID} on " +
-            "${AppScanWorker.CHANNEL}, $rows rows"
+            "${AppScanWorker.CHANNEL}, $rows rows, foreground timeline $shape"
+    }
+
+    private fun deleteRows() {
+        runBlocking {
+            val dao = graph.db.appScans()
+            dao
+                .all()
+                .map { it.packageName }
+                .chunked(DELETE_CHUNK)
+                .forEach { dao.delete(it) }
+        }
+    }
+
+    // ---- the foreground timeline (director decisions 6 §2) ----
+
+    /** One look: every `FULL` work and the id-3 notification, recorded in [timeline]; returns both. */
+    private fun look(timeline: ForegroundTimeline): Pair<List<WorkInfo>, StatusBarNotification?> {
+        val all = infos(AppScanScheduler.FULL_WORK)
+        noteFinished(all)
+        val shown = foregroundNotification()
+        timeline.poll(all, shown)
+        return all to shown
+    }
+
+    /** Keeps looking for [TAIL_MS] after the end: a notification left behind is seen (reading (iii)). */
+    private fun watchTail(timeline: ForegroundTimeline) {
+        val until = System.currentTimeMillis() + TAIL_MS
+        while (System.currentTimeMillis() < until) {
+            look(timeline)
+            SystemClock.sleep(POLL_MS)
+        }
+        look(timeline)
+    }
+
+    /** The earlier `FULL` works as first seen finished, for the time between the previous run's end and this one. */
+    private fun noteFinished(works: List<WorkInfo>) {
+        val now = System.currentTimeMillis()
+        for (work in works) if (work.state.isFinished && work.id !in finishedSeenAt) finishedSeenAt[work.id] = now
+    }
+
+    private fun timelineText(
+        timeline: ForegroundTimeline,
+        startAt: Long,
+    ): String = (listOf(previousFull(startAt)) + timeline.lines()).joinToString("\n")
+
+    private fun previousFull(startAt: Long): String =
+        finishedSeenAt.entries
+            .filter { it.value <= startAt }
+            .maxByOrNull { it.value }
+            ?.let { "previous FULL ${it.key.short()} first seen finished ${startAt - it.value}ms before the enqueue" }
+            ?: "no earlier FULL seen finished in this process"
+
+    /** Logs the timeline and its shape (CI counts the shapes); returns the shape. */
+    private fun logTimeline(
+        test: String,
+        timeline: ForegroundTimeline,
+        startAt: Long,
+    ): ForegroundShape {
+        val shape = timeline.shape()
+        val tag = runTag()
+        E2e.log("$TEST timeline [$tag] $test: ${previousFull(startAt)}")
+        timeline.lines().forEach { E2e.log("$TEST timeline [$tag] $test: $it") }
+        E2e.log("$TEST shape [$tag] $test: $shape (API ${Build.VERSION.SDK_INT})")
+        return shape
     }
 
     /**
@@ -236,8 +372,8 @@ class AppScanWorkerEndToEndTest {
             }
         }
         E2e.waitUntil("no RECONCILE or earlier FULL work pending", FULL_TIMEOUT_MS, diagnose = ::diagnostics) {
-            infos(AppScanScheduler.RECONCILE_WORK).all { it.state.isFinished } &&
-                infos(AppScanScheduler.FULL_WORK).all { it.state.isFinished }
+            val full = infos(AppScanScheduler.FULL_WORK).also(::noteFinished)
+            infos(AppScanScheduler.RECONCILE_WORK).all { it.state.isFinished } && full.all { it.state.isFinished }
         }
     }
 
@@ -380,6 +516,17 @@ class AppScanWorkerEndToEndTest {
 
         /** Instrumentation argument: where CI pushed the target's APK (`adb push`, readable by the shell user). */
         const val TARGET_APK_ARGUMENT = "e2eTargetApk"
+
+        /** Instrumentation arguments of CI's manual stress input: the directed reproduction, and a tag for the logs. */
+        const val REPLACE_ARGUMENT = "e2eForegroundReplace"
+        const val RUN_TAG_ARGUMENT = "e2eRunTag"
+        const val REPLACES = 3
+
+        /** How long the notification is watched after the end (director decisions 5 §1: 5 s). */
+        const val TAIL_MS = 5_000L
+
+        /** When each `FULL` work was first seen finished, across the tests of one run of the class (one process). */
+        val finishedSeenAt = mutableMapOf<UUID, Long>()
         const val TEST = "AppScanWorkerEndToEndTest"
         const val PASSED = "$TEST passed"
         const val POST_NOTIFICATIONS = Manifest.permission.POST_NOTIFICATIONS
@@ -404,6 +551,8 @@ class AppScanWorkerEndToEndTest {
             }
             return value
         }
+
+        fun runTag(): String = InstrumentationRegistry.getArguments().getString(RUN_TAG_ARGUMENT) ?: "-"
 
         fun passed(
             test: String,

@@ -7,6 +7,22 @@ name: android
 on:
   push:
   pull_request:
+  # Task 6d (director decisions 6 §2): a manual run may add the foreground stress of the emulator job. Off by
+  # default; push and pull_request runs never set it, so their jobs are unchanged.
+  workflow_dispatch:
+    inputs:
+      foreground_stress:
+        description: "Emulator jobs: run AppScanWorkerEndToEndTest N times and its directed reproduction M times"
+        type: boolean
+        default: false
+      foreground_stress_runs:
+        description: "N: runs of the AppScanWorkerEndToEndTest class in one emulator session"
+        type: number
+        default: 50
+      foreground_replace_runs:
+        description: "M: runs of full_scan_replaced_while_running_keeps_the_foreground"
+        type: number
+        default: 10
 permissions:
   contents: read
 env:
@@ -442,7 +458,8 @@ jobs:
     # report its required check as passed. Here it fails at the restore step.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # The manual foreground stress (Task 6d) runs the worker class 50 times: about an hour on API 37.
+    timeout-minutes: ${{ inputs.foreground_stress && 300 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -588,22 +605,37 @@ jobs:
           if [[ "$sdk" =~ ^[0-9]+$ ]] && [ "$sdk" -ge 33 ]; then
             adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
           fi
+          # What a failed run leaves to read: the app's own warnings, crashes, the VPN, the system's view of the
+          # app's services and notifications (ActivityManager, NotificationService, WorkManager's WM-* tags, at the
+          # INFO level WorkManager logs by default; Task 6d), the default network and the stub's log.
+          dump_failure() {
+            echo "--- logcat (EgtKorin, AndroidRuntime, linker, DEBUG, Vpn, ActivityManager, NotificationService, WM-*)"
+            adb logcat -d \
+              | grep -E ' [VDIWEF] (EgtKorin|AndroidRuntime|linker|DEBUG|Vpn|ActivityManager|NotificationService|WM-[A-Za-z]+) *: ' \
+              | tail -n 1500 || true
+            echo "--- dumpsys activity services $pkg"
+            adb shell dumpsys activity services "$pkg" | head -n 200 || true
+            echo "--- dumpsys notification (records of $pkg)"
+            adb shell dumpsys notification | grep -A 25 "pkg=$pkg" | head -n 300 || true
+            echo "--- dumpsys connectivity (VPN and DNS lines)"
+            adb shell dumpsys connectivity | grep -iE 'vpn|dns' | head -n 60 || true
+            echo "--- e2e DNS stub log"
+            tail -n 50 "$RUNNER_TEMP/e2e-stub.log" || true
+          }
+          # True when an `am instrument` output ($1) is a pass.
+          run_passed() {
+            grep -Eq '^OK \([1-9][0-9]* tests?\)' <<<"$1" \
+              && ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$1"
+          }
           # Prints the run's output and its measurements; fails the job (with the app's logs) unless it passed.
           check_run() {
             printf '%s\n' "$2"
             # Measurements of the end-to-end tests (attribution hit rate, soak counters, reply sizes).
             adb logcat -d -s EgtKorinE2E:I || true
-            if ! grep -Eq '^OK \([1-9][0-9]* tests?\)' <<<"$2" \
-              || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$2"; then
+            if ! run_passed "$2"; then
               echo "::error::$1 failed on the emulator"
-              # The stack traces are in the instrument output above; here the app's own warnings, crashes,
-              # the VPN and the default network as the system sees them and the stub's log.
-              echo "--- logcat (EgtKorin, AndroidRuntime, linker, DEBUG, Vpn)"
-              adb logcat -d -s EgtKorin AndroidRuntime linker DEBUG Vpn | tail -n 300 || true
-              echo "--- dumpsys connectivity (VPN and DNS lines)"
-              adb shell dumpsys connectivity | grep -iE 'vpn|dns' | head -n 60 || true
-              echo "--- e2e DNS stub log"
-              tail -n 50 "$RUNNER_TEMP/e2e-stub.log" || true
+              # The stack traces are in the instrument output above.
+              dump_failure
               exit 1
             fi
           }
@@ -631,6 +663,9 @@ jobs:
           adb push "$RUNNER_TEMP/e2e-target/e2e-target.apk" "$target_on_device"
           out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" \
             -e class "$worker_test" "$runner" 2>&1 || true)"
+          # Task 6d: the app's app-ops warning (InstalledApps reads another app's overlay op), counted in every run,
+          # green or red, so the count can be compared between them.
+          echo "EgtKorin warnings naming UPDATE_APP_OPS_STATS: $(adb logcat -d -s EgtKorin:W | grep -c UPDATE_APP_OPS_STATS || true)"
           check_run "app scan worker end to end (final review R3 M2)" "$out"
           passed="$(adb logcat -d -s EgtKorinE2E:I || true)"
           for t in full_scan_runs_as_foreground_work_to_the_end \
@@ -641,6 +676,47 @@ jobs:
               exit 1
             fi
           done
+          # Task 6d (director decisions 6 §2), manual input only: the worker class FOREGROUND_STRESS_RUNS times in this
+          # emulator session, then its directed reproduction (a FULL run replaced while it runs) FOREGROUND_REPLACE_RUNS
+          # times. Each run is tagged (-e e2eRunTag) and its foreground shapes are counted; a red run does not stop the
+          # loop: its output, timelines and the system's view are printed, and the job fails at the end.
+          if [ "${FOREGROUND_STRESS:-false}" = "true" ]; then
+            shapes="$RUNNER_TEMP/foreground-shapes.txt"
+            : > "$shapes"
+            red=0
+            stress_run() {
+              local kind="$1" tag="$2" out lines
+              shift 2
+              adb logcat -c || true
+              out="$(timeout 2700 adb shell am instrument -w -e e2eTargetApk "$target_on_device" -e e2eRunTag "$tag" \
+                "$@" "$runner" 2>&1 || true)"
+              lines="$(adb logcat -d -s EgtKorinE2E:I | grep -F "[$tag]" || true)"
+              { grep -F " shape [$tag] " <<<"$lines" || true; } | sed "s/.* shape \[[^]]*\] /$kind /" >> "$shapes"
+              if ! run_passed "$out" || ! grep -qF " shape [$tag] " <<<"$lines"; then
+                red=$((red + 1))
+                echo "::warning::foreground stress run $tag ($kind) red or without a shape"
+                printf '%s\n' "$out" "$lines"
+                dump_failure
+              elif grep -F " shape [$tag] " <<<"$lines" | grep -vqF 'class=ok '; then
+                printf '%s\n' "$lines"
+              fi
+            }
+            for i in $(seq 1 "$FOREGROUND_STRESS_RUNS"); do
+              stress_run class "class-$i" -e class "$worker_test"
+            done
+            for i in $(seq 1 "$FOREGROUND_REPLACE_RUNS"); do
+              stress_run replace "replace-$i" -e e2eForegroundReplace true \
+                -e class "$worker_test#full_scan_replaced_while_running_keeps_the_foreground"
+            done
+            echo "--- foreground shapes on API $sdk (count, run kind, test: shape)"
+            sort "$shapes" | uniq -c
+            total=$((FOREGROUND_STRESS_RUNS + FOREGROUND_REPLACE_RUNS))
+            echo "foreground stress on API $sdk: $red red of $total runs"
+            if [ "$red" -ne 0 ]; then
+              echo "::error::foreground stress: $red red of $total runs on API $sdk"
+              exit 1
+            fi
+          fi
           adb logcat -c || true
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
@@ -673,6 +749,10 @@ jobs:
       - name: engine smoke test (API ${{ matrix.api-level }}, ${{ matrix.target }}, x86_64)
         env:
           EXPECTED_PAGE_SIZE: ${{ matrix.page-size }}
+          # Task 6d: the manual foreground stress (empty inputs on push and pull_request: off).
+          FOREGROUND_STRESS: ${{ inputs.foreground_stress && 'true' || 'false' }}
+          FOREGROUND_STRESS_RUNS: ${{ inputs.foreground_stress_runs || 50 }}
+          FOREGROUND_REPLACE_RUNS: ${{ inputs.foreground_replace_runs || 10 }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}
