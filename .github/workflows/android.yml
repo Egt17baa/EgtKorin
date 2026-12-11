@@ -653,6 +653,8 @@ jobs:
           adb install -r "$apks/debug/app-debug.apk"
           adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
           adb install -r "$RUNNER_TEMP/e2e-target/e2e-target.apk"
+          # Plan 5b Task 28 (CRY-017): the decoy that declares the system screens' filters (no permission, no code).
+          adb install -r "$RUNNER_TEMP/e2e-target/e2e-decoy.apk"
           target_sha="$(cat "$RUNNER_TEMP/e2e-target/e2e-target.sha256")"
           echo "e2e target APK SHA-256: $target_sha"
           # Task 7 (n-2, o-3): the main, system, crash and events buffers are streamed to one file for the whole job,
@@ -671,9 +673,14 @@ jobs:
           apps_test="$pkg.apps.AppScanEndToEndTest"
           worker_test="$pkg.apps.AppScanWorkerEndToEndTest"
           analyzer_test="$pkg.apps.AnalyzerEndToEndTest"
+          files_test="$pkg.files.FileScanEndToEndTest"
+          watch_test="$pkg.files.WatchEndToEndTest"
           sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
           # The app alerts need POST_NOTIFICATIONS (the tests check it is granted).
           adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          # Plan 5b Task 27: «Acceso a todos los archivos» (an app op; Android 14+ only, so no pm grant of the old
+          # storage permissions). The file tests check it; the no-access and 5a-install runs deny it for their run.
+          adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
           # What a failed run leaves to read: the app's own warnings, crashes, the VPN, the system's view of the
           # app's services and notifications (ActivityManager, NotificationService, WorkManager's WM-* tags; Task 6d),
           # the low-memory killer and the memory left (Task 6d round 3: a run killed for memory, not by a fault, must
@@ -736,6 +743,12 @@ jobs:
               sleep 0.1
             done
             return 1
+          }
+          # Task 7 m2: a clear between steps drops the lines the stream has not read yet, so the stream catches up first
+          # (a lag is left to the next step's fault check, which then fails on it).
+          clear_log() {
+            sync_stream || echo "::warning::the streamed log lags before a clear (the next fault check reads it)"
+            adb logcat -c || true
           }
           # Sets every buffer to 16 MiB and reads the sizes back; false when one did not take.
           set_log_buffers() {
@@ -888,7 +901,7 @@ jobs:
           # Plan 5b Task 7: the isolated analyzer. The tracker step in :analyzer (isolated uid), the trackers asset,
           # the crash variant (declared signal of :analyzer) with the filter Active, the hang variant (unbind kills
           # :analyzer; killed_by is logged) with a 5 s budget, and the watchdog (declared kill of :analyzer).
-          adb logcat -c || true
+          clear_log
           prepare_step "$step_before"
           out="$(timeout 900 adb shell am instrument -w -e e2eTargetApk "$target_on_device" \
             -e e2eTargetCrashApk "$crash_on_device" -e e2eTargetHangApk "$hang_on_device" -e analyzerBudgetMs 5000 \
@@ -903,7 +916,7 @@ jobs:
           # build's fault point after-verdict-write and the app's process kills itself there: this is the only run
           # where «Process crashed» is its expected end, and the fault check accepts it only as the kill of the main
           # process the test declared. Phase b, the next process: its start-up sweep posts the alert.
-          adb logcat -c || true
+          clear_log
           prepare_step "$step_before"
           out="$(timeout 300 adb shell am instrument -w -e e2eAnalyzerPhase kill-a -e e2eTargetApk "$target_on_device" \
             -e class "$analyzer_test#kill_between_write_and_alert_phase_a" "$runner" 2>&1 || true)"
@@ -922,7 +935,7 @@ jobs:
             dump_failure
             exit 1
           fi
-          adb logcat -c || true
+          clear_log
           prepare_step "$step_before"
           out="$(timeout 300 adb shell am instrument -w -e e2eAnalyzerPhase kill-b -e e2eTargetApk "$target_on_device" \
             -e class "$analyzer_test#kill_between_write_and_alert_phase_b" "$runner" 2>&1 || true)"
@@ -931,14 +944,14 @@ jobs:
           # Task 5 carry: POST_NOTIFICATIONS revoked (which ends the app's process, so it happens between runs), a
           # verdict stored without it, then granted: the process's first read posts the pending alert.
           adb shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS
-          adb logcat -c || true
+          clear_log
           prepare_step "$step_before"
           out="$(timeout 300 adb shell am instrument -w -e e2eAnalyzerPhase permission -e e2eTargetApk "$target_on_device" \
             -e class "$analyzer_test#first_permission_read_posts_the_pending_alert" "$runner" 2>&1 || true)"
           adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
           check_step "first permission read posts the pending alert (Plan 5b Task 5)" "$step_before" "$out"
           require_analyzer_passed first_permission_read_posts_the_pending_alert
-          adb logcat -c || true
+          clear_log
           # Final review R3 M2: the FULL run through WorkManager as foreground work, alone and second, then with the
           # filter Active, and the target installed again while it is (from the APK pushed above, readable by the
           # shell user). Each FULL run reads every app again (rooted-looking images: full analysis of every app).
@@ -1011,7 +1024,7 @@ jobs:
             stress_run() {
               local kind="$1" tag="$2" want="$3" out lines count before
               shift 3
-              adb logcat -c || true
+              clear_log
               before="$RUNNER_TEMP/stress-before.log"
               prepare_step "$before"
               out="$(timeout 900 adb shell am instrument -w -e e2eTargetApk "$target_on_device" -e e2eRunTag "$tag" \
@@ -1083,11 +1096,11 @@ jobs:
               exit 1
             fi
           fi
-          adb logcat -c || true
+          clear_log
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
-            -e notClass "$apps_test,$worker_test,$analyzer_test" "$runner" 2>&1 || true)"
+            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$watch_test" "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
           # prueba builds do not declare. Revoking kills the app's process, so it happens here, between two
@@ -1096,7 +1109,7 @@ jobs:
             adb shell pm revoke "$pkg" android.permission.ACCESS_LOCAL_NETWORK \
               || echo "::warning::pm revoke of ACCESS_LOCAL_NETWORK failed (the test reports the permission state)"
             adb shell dumpsys package "$pkg" | grep -A1 ACCESS_LOCAL_NETWORK | head -n 6 || true
-            adb logcat -c || true
+            clear_log
             prepare_step "$step_before"
             out="$(timeout 300 adb shell am instrument -w -e e2eLocalNetworkRevoked true \
               -e class "$pkg.filter.FilterEndToEndTest#operator_dns_works_without_local_network_permission" \
@@ -1108,6 +1121,162 @@ jobs:
               exit 1
             fi
           fi
+          # Plan 5b Tasks 27 and 28: the file antimalware end to end (docs/android.md, «Pruebas en el emulador»).
+          # A test skipped by an assumption also reports OK: require the line each named test ($2…) of class $1 logs
+          # when it passed, in the log since the last clear.
+          require_passed() {
+            local cls="$1" logged t
+            shift
+            logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+            for t in "$@"; do
+              if ! grep -q "$cls passed $t:" <<<"$logged"; then
+                echo "::error::$cls.$t did not log that it passed (skipped or not run)"
+                exit 1
+              fi
+            done
+          }
+          # A run whose expected end is the app's death at an armed fault point of the debug build: «Process
+          # crashed», the test's mark ($2) logged, and the declared kill of the main process alone ($1 the step's
+          # name; the rest are am instrument's arguments).
+          killed_run() {
+            local name="$1" mark="$2" logged
+            shift 2
+            clear_log
+            prepare_step "$step_before"
+            out="$(timeout 300 adb shell am instrument -w "$@" "$runner" 2>&1 || true)"
+            printf '%s\n' "$out"
+            logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+            printf '%s\n' "$logged"
+            if ! grep -qF 'Process crashed' <<<"$out" || ! grep -qF "$mark" <<<"$logged"; then
+              echo "::error::$name: the armed run did not end with the app's death"
+              dump_failure
+              exit 1
+            fi
+            faults_verdict "$step_before" "$out" push
+            if [ "$verdict" != "green" ]; then
+              echo "::error::$name: the death was not the declared kill of the main process alone (lines above)"
+              dump_failure
+              exit 1
+            fi
+          }
+          # One run of the named tests ($2: class#test or class), its output checked as a step ($1 its name; the rest
+          # are more am instrument arguments).
+          e2e_run() {
+            local name="$1" target="$2"
+            shift 2
+            clear_log
+            prepare_step "$step_before"
+            out="$(timeout 1200 adb shell am instrument -w "$@" -e class "$target" "$runner" 2>&1 || true)"
+            check_step "$name" "$step_before" "$out"
+          }
+          # Task 27: a known match in Download moved and alerted, a restore under a taken name, a delete only after a
+          # tap and its confirmation, an Office macro alerted and not moved, the isolated analyzer's crash (declared
+          # signal of :analyzer), hang (unbind kills it; killed_by logged) and probe (nothing reachable), and another
+          # app's documents (the test APK's provider): picked, moved, saved as, refused, stuck, and a real share.
+          e2e_run "file scan end to end (Plan 5b Task 27)" "$files_test" -e analyzerBudgetMs 5000
+          require_passed FileScanEndToEndTest eicar_in_downloads_is_moved_and_alerts_with_sound \
+            restore_with_taken_name_uses_restaurado_suffix \
+            delete_from_alert_opens_quarantine_and_deletes_only_after_tap_and_confirm \
+            docx_with_macro_alerts_risk_and_is_not_moved analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive \
+            analyzer_hang_unbind_kills_isolated_process isolated_process_cannot_read_files_quarantine_or_open_a_socket \
+            test_documents_provider_is_registered_from_the_test_apk picked_match_not_moved_nor_counted \
+            picked_move_and_save_as_restore picked_delete_refused_by_security_exception_keeps_copy_and_says_so \
+            stuck_provider_read_is_abandoned_at_its_deadline share_accepts_a_granted_content_uri_and_rejects_file
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          echo "file analyzer hang on API $sdk: $({ grep -oE 'killed_by=[a-z]+' <<<"$logged" || true; } | tail -n 1)"
+          # Task 27: killed with <id>.q written and the original still in place (mid-move-after-q), then killed with
+          # a RISK row stored and its alert not posted (after-file-verdict-write); each phase b, in the next process,
+          # finds one copy and nothing lost, or the alert posted by the start-up sweep.
+          killed_run "kill mid move, phase a (Plan 5b Task 27)" "phase_a armed mid-move-after-q" \
+            -e e2eFilesPhase kill-move-a -e class "$files_test#kill_mid_move_phase_a"
+          e2e_run "kill mid move, phase b (Plan 5b Task 27)" "$files_test#kill_mid_move_phase_b" -e e2eFilesPhase kill-move-b
+          require_passed FileScanEndToEndTest kill_mid_move_phase_a kill_mid_move_phase_b
+          killed_run "kill between file write and alert, phase a (Plan 5b Task 27)" \
+            "phase_a armed after-file-verdict-write" \
+            -e e2eFilesPhase kill-alert-a -e class "$files_test#kill_between_file_write_and_alert_phase_a"
+          e2e_run "kill between file write and alert, phase b (Plan 5b Task 27)" \
+            "$files_test#kill_between_file_write_and_alert_phase_b" -e e2eFilesPhase kill-alert-b
+          require_passed FileScanEndToEndTest kill_between_file_write_and_alert_phase_a \
+            kill_between_file_write_and_alert_phase_b
+          # Task 28: what each trigger sees of the shell's write (measured, logged), the version list checked against
+          # it, the notifications of each owner, the periodic check without real time and CRY-017's decoy.
+          e2e_run "file watch end to end (Plan 5b Task 28)" "$watch_test"
+          require_passed WatchEndToEndTest shell_write_seen_by_file_observer_within_30s \
+            shell_write_seen_by_media_store_within_30s unsupported_versions_match_measurements \
+            filter_on_one_ongoing_notification filter_off_watch_service_notification \
+            realtime_off_no_ongoing_and_periodic_finds_new_file system_intents_never_reach_the_decoy
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          echo "file watch triggers on API $sdk: $({ grep -oE 'trigger=[a-z_]+ sdk=[0-9]+ seen=[a-z]+ ms=-?[0-9]+' \
+            <<<"$logged" || true; } | sort -u | tr '\n' ' ')"
+          # Task 28: no real time (the debug flag force-no-realtime, read when the process makes its watch, so it is
+          # armed here with run-as before the run, and taken away after it).
+          adb shell "run-as $pkg sh -c 'mkdir -p files/test-hooks && touch files/test-hooks/force-no-realtime'"
+          e2e_run "no real time (Plan 5b Task 28)" "$watch_test#no_realtime_shows_periodic_and_no_second_notification" \
+            -e e2eWatchPhase no-realtime
+          adb shell "run-as $pkg rm -f files/test-hooks/force-no-realtime" || true
+          require_passed WatchEndToEndTest no_realtime_shows_periodic_and_no_second_notification
+          # Task 28: without «Acceso a todos los archivos» (denied between runs: a change of the app op may end the
+          # app's process), then a 5a database with the module off, as a fresh install (no access) finds it.
+          adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE deny
+          e2e_run "without access (Plan 5b Task 28)" "$watch_test#without_access_screen_and_shield_say_so" \
+            -e e2eWatchPhase no-access
+          adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
+          require_passed WatchEndToEndTest without_access_screen_and_shield_say_so
+          e2e_run "5a database, phase a (Plan 5b Task 28)" "$watch_test#module_off_install_and_5a_database_phase_a" \
+            -e e2eWatchPhase db5a-a
+          adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE deny
+          e2e_run "5a database, phase b (Plan 5b Task 28)" "$watch_test#module_off_install_and_5a_database_change_nothing" \
+            -e e2eWatchPhase db5a-b
+          adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
+          require_passed WatchEndToEndTest module_off_install_and_5a_database_change_nothing
+          # Task 28 [S7]: the weekly pass through WorkManager (charging and idle, set by the test with dumpsys battery
+          # and cmd activity idle-maintenance), interrupted by an unplug and resumed; its speed is a number, not a gate.
+          e2e_run "weekly pass (Plan 5b Task 28)" "$watch_test#weekly_pass_runs_interrupted_and_resumes" \
+            -e e2eWatchPhase weekly
+          adb shell dumpsys battery reset || true
+          require_passed WatchEndToEndTest weekly_pass_runs_interrupted_and_resumes
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          echo "full file pass on API $sdk: $({ grep -oE '(files_per_second|cursor_write_ms)=[0-9.]+|unlisted=[a-z]+' \
+            <<<"$logged" || true; } | tr '\n' ' ')"
+          # Task 28 (Task 19's device items): after a reboot the boot receiver starts FileWatchService in the boot
+          # window. am instrument stops the app first, so whether it runs is read here, before the check's run. The
+          # streamed log ends with the device's adb connection: a new reader appends to the same file after the boot,
+          # and the next window starts there (the boot's own lines are read with it).
+          e2e_run "boot, prepare (Plan 5b Task 28)" "$watch_test#boot_prepare" -e e2eWatchPhase boot-prepare
+          kill "$stream_pid" 2>/dev/null || true
+          adb reboot
+          timeout 300 adb wait-for-device
+          booted=0
+          for _ in $(seq 1 150); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              booted=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$booted" -ne 1 ]; then
+            echo "::error::the emulator did not finish booting after adb reboot (API $sdk)"
+            exit 1
+          fi
+          window_start="$(stat -c %s "$stream")"
+          adb logcat -b main -b system -b crash -b events >> "$stream" 2>/dev/null &
+          stream_pid=$!
+          trap 'sudo -n kill "$stub" 2>/dev/null || true; kill "$stream_pid" 2>/dev/null || true' EXIT
+          boot_service=absent
+          boot_seconds=none
+          for i in $(seq 1 60); do
+            if adb shell dumpsys activity services "$pkg" | grep -q FileWatchService; then
+              boot_service=running
+              boot_seconds="$i"
+              break
+            fi
+            sleep 1
+          done
+          echo "file watch after boot on API $sdk: FileWatchService $boot_service (${boot_seconds}s after boot_completed)"
+          adb shell dumpsys activity services "$pkg" | head -n 40 || true
+          e2e_run "boot, check (Plan 5b Task 28)" "$watch_test#boot_starts_watch_service_on_this_sdk" \
+            -e e2eWatchPhase boot-check -e e2eBootService "$boot_service" -e e2eBootSeconds "$boot_seconds"
+          require_passed WatchEndToEndTest boot_starts_watch_service_on_this_sdk
           # Task 7 (o-3): the lines after the last step are read too (no run: any fault there is red). Not a step:
           # its cost is left out of the largest one.
           cost_max_steps="$check_cost_max"

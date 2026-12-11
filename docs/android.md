@@ -974,12 +974,104 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   marca, la prueba concede el permiso y la primera lectura del proceso por `AppGraph.checkAlertPermission` (lo que
   llama `MainActivity.onResume`) publica el aviso pendiente. El script exige la línea «AnalyzerEndToEndTest passed
   <prueba>» de las ocho.
+- **`FileScanEndToEndTest`** (`files/`, Plan 5b tarea 27; spec §5.13 «Emulador», puntos 1–6 y 8): el antimalware de
+  archivos de principio a fin. La única coincidencia es la cadena EICAR, que la prueba construye en tiempo de ejecución
+  (`E2eSamples`, en dos mitades: ningún archivo del repositorio la contiene entera) y cuyo SHA-256 escribe en una lista
+  KHS1 propia en `cacheDir`; una `FileScanQueue` de la prueba la lee y usa todo lo demás de la app (Room, cuarentena,
+  avisos, analizador, `ProviderGate`, «Guardar como»). La CI concede «Acceso a todos los archivos» con `appops set
+  <paquete> MANAGE_EXTERNAL_STORAGE allow` (solo Android 14+: ningún `pm grant` de los permisos antiguos) y
+  `POST_NOTIFICATIONS`. Comprueba:
+  - `eicar_in_downloads_is_moved_and_alerts_with_sound`: EICAR en `Download` → fila `HELD`, el original fuera, sin fila
+    de archivo, y aviso en `file_alerts` (importancia alta, con sonido) con «Restaurar», «Borrar» y «Ver detalles»;
+  - `restore_with_taken_name_uses_restaurado_suffix`: con el nombre ocupado, se restaura como «nombre (sufijo).ext»
+    (`files_restored_name_suffix`: «restaurado» en español, «restored» en la imagen en inglés) y el otro archivo no se
+    toca;
+  - `delete_from_alert_opens_quarantine_and_deletes_only_after_tap_and_confirm` [N15]: el intent de «Borrar» del aviso
+    solo abre la cuarentena en esa fila (ninguna fila cambia); el borrado llega tras un toque real (`input tap`) en
+    «Borrar» y otro en la confirmación;
+  - `docx_with_macro_alerts_risk_and_is_not_moved`: un `.docx` hecho con `java.util.zip` con `word/vbaProject.bin` →
+    `RISK` con `office_macro`, aviso en el grupo de riesgo con «Mover a cuarentena», nunca movido;
+  - `analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive`: con el módulo y la vigilancia reales encendidos,
+    un archivo `EGTKORIN-TEST-HOOK:crash` por la cola de la app (fallo declarado, `signal` de `analyzer`) → fila
+    `FAILED`, `UNSCANNED`, `analyzer_died` **con su hash**; el proceso, el modo y el dueño de la vigilancia (y
+    `FileWatchService`, si es el dueño) siguen, y el archivo siguiente se analiza;
+  - `analyzer_hang_unbind_kills_isolated_process` [N11]: `AnalyzerHangProbe` sobre `analyzeFile` con
+    `EGTKORIN-TEST-HOOK:hang` y 5 s → `TimedOut`, nunca `Died`; registra `killed_by=` [B1] y, desde esta tarea (menor
+    m4 de la tarea 7), las dos horas desde el inicio de la llamada (`goneAfterCallMs`, `watchdogAfterMs`);
+  - `isolated_process_cannot_read_files_quarantine_or_open_a_socket`: `EGTKORIN-TEST-HOOK:probe` → `probe_files_denied`,
+    `probe_quarantine_denied` y `probe_net_denied`;
+  - «Analizar archivo» y «Compartir» contra el proveedor de otra app, `TestDocumentsProvider`, que va **solo en la APK
+    de pruebas** (`src/androidTest/AndroidManifest.xml`; corre en el proceso y el uid del paquete de pruebas). [N14]:
+    `test_documents_provider_is_registered_from_the_test_apk` comprueba en cada imagen que el sistema lo registra desde
+    esa APK y que `DocumentsContract.isDocumentUri` lo reconoce (si no, pasaría a `src/debug/AndroidManifest.xml`).
+    `picked_match_not_moved_nor_counted` (coincidencia mostrada y ofrecida para mover, nada movido, guardado ni
+    contado), `picked_move_and_save_as_restore` (movido como `PICKED`, borrado por su proveedor y restaurado con
+    «Guardar como» en un documento que rechaza `"wt"`: la app cae a `"w"`, tarea 24),
+    `picked_delete_refused_by_security_exception_keeps_copy_and_says_so` (un proveedor que dice borrar pero lanza
+    `SecurityException`: la copia queda y se avisa `sourceLeft`), `stuck_provider_read_is_abandoned_at_its_deadline`
+    (una lectura que no acaba se abandona en su plazo, con el tiempo registrado) y
+    `share_accepts_a_granted_content_uri_and_rejects_file` (un `ACTION_SEND` real del usuario `shell` con `am start`:
+    el documento que su proveedor concedió a la app se analiza, `checkUriPermission` mediante; un `file://` no se abre).
+  Cuatro pruebas más, en dos fases dirigidas por el script (`-e e2eFilesPhase`): `kill_mid_move_phase_a`
+  (`kill-move-a`, punto `mid-move-after-q` en `Quarantine.moveLocked`: `<id>.q` escrito, fila `MOVING`, original en su
+  sitio) y `kill_mid_move_phase_b` (`kill-move-b`: tras la recuperación del arranque, un solo ejemplar —en su sitio o
+  `HELD`— con los bytes de EICAR, ningún `.part`); `kill_between_file_write_and_alert_phase_a` (`kill-alert-a`, punto
+  `after-file-verdict-write` en `FileScanQueue.store`, tras guardar una fila que avisa) y `_phase_b` (`kill-alert-b`: el
+  barrido del arranque publica el aviso de riesgo y escribe `alertedKind`). El script exige la línea
+  «FileScanEndToEndTest passed <prueba>» de las diecisiete.
+- **`WatchEndToEndTest`** (`files/`, Plan 5b tarea 28; spec §5.13 puntos 7 y 9–14, §5.4, §5.9, §6 CRY-017). «Otra
+  app» escribe como el usuario `shell`: un guion que se pasa a `sh` por `UiAutomation.executeShellCommandRw`
+  (`printf … > /sdcard/Download/<nombre>`). Banderas de depuración (`TestHooks.flag`, ver abajo):
+  `watch-only-file-observer` y `watch-only-media-store` dejan un solo disparador (se leen al crear el anfitrión de la
+  vigilancia; la prueba apaga y enciende el tiempo real para crear uno nuevo), y `force-no-realtime` fuerza «sin tiempo
+  real» (se lee al crear el coordinador, así que la CI la arma con `run-as` antes de su ejecución). La ejecución sin
+  fase comprueba:
+  - `shell_write_seen_by_file_observer_within_30s` y `shell_write_seen_by_media_store_within_30s`: medidas, no
+    puertas; cada una registra `trigger=<nombre> sdk=<n> seen=<bool> ms=<n>` (la fila llega a Room en 30 s o no);
+  - `unsupported_versions_match_measurements`: falla, con el SDK que añadir o quitar, si ningún disparador vio la
+    escritura y el SDK no está en `RealtimeSupport.UNSUPPORTED_SDKS`, o al revés;
+  - `filter_on_one_ongoing_notification` (el filtro aloja la vigilancia: una sola notificación continua, nunca la de
+    `FileWatchService`), `filter_off_watch_service_notification` (`FileWatchService` con su notificación en
+    `file_watch`, la única), `realtime_off_no_ongoing_and_periodic_finds_new_file` (ninguna continua; la comprobación
+    de 15 minutos, `AppGraph.periodicFileCheck` como la corre su trabajo, encuentra el archivo nuevo);
+  - `system_intents_never_reach_the_decoy` (CRY-017): `e2e-decoy.apk` (paquete `io.github.egt17baa.e2edecoy`, sin
+    permisos ni código, de `android/e2e-decoy`, construido por `scripts/build_e2e_target.sh`) declara los filtros de
+    `ACTION_DELETE` `package:`, `ACTION_APPLICATION_DETAILS_SETTINGS`, `ACTION_ACCESSIBILITY_SETTINGS`,
+    `ACTION_SECURITY_SETTINGS` y `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`; la prueba comprueba que el señuelo
+    compite de verdad (sale sin `MATCH_SYSTEM_ONLY`) y que `SystemIntents.resolve` da una app del sistema, nunca él.
+  En su propio paso (`-e e2eWatchPhase`): `no_realtime_shows_periodic_and_no_second_notification` (`no-realtime`),
+  `without_access_screen_and_shield_say_so` (`no-access`, tras `appops … deny`: tarjeta y escudo con `NO_ACCESS`),
+  `module_off_install_and_5a_database_change_nothing` (`db5a-a` escribe una base de datos versión 2 con el DDL del 5a y
+  EICAR en `Download`; la CI deniega el acceso, como una instalación nueva; `db5a-b`: migrada y conservada, escudo como
+  en el 5a, EICAR en su sitio, nada analizado ni movido, ninguna pantalla de permiso abierta),
+  `weekly_pass_runs_interrupted_and_resumes` (`weekly`: 600 archivos; `files-weekly` corre al cargar y estar inactivo,
+  con `dumpsys battery set ac 1` y `cmd activity idle-maintenance` —y `cmd jobscheduler run -f` si el planificador
+  espera—, se para al desenchufar y sigue desde el cursor en la misma pasada hasta el final; registra
+  `files_per_second=<n> sdk=<n>` [S7], `cursor_write_ms=` (media de 200 escrituras del cursor en un almacén propio) y
+  `unlisted=`/`truncated=`; falla si una carpeta del almacenamiento compartido no se pudo listar, que dejaría todas las
+  pasadas incompletas, tarea 20) y `boot_starts_watch_service_on_this_sdk` (`boot-prepare` deja el módulo encendido
+  con tiempo real y el filtro apagado; `adb reboot` y `wait-for-device`; la CI lee si `FileWatchService` corre antes de
+  `boot-check`, porque `am instrument` para la app, y lo pasa con `-e e2eBootService`). Sin biblioteca de pruebas de
+  WorkManager. El script exige la línea «WatchEndToEndTest passed <prueba>» de las doce e imprime las medidas por API.
+- **Medidas por API (de la CI; pendientes hasta la primera ejecución con estas pruebas).** Se anotan aquí tras cada
+  ejecución, y `RealtimeSupport.UNSUPPORTED_SDKS` se fija con ellas (vacía si los dos disparadores ven la escritura en
+  las tres imágenes). **Ninguna versión se da por «Tiempo real» sin esta medida.**
+
+  | API | `FileObserver` (`seen`, ms) | MediaStore (`seen`, ms) | `FileWatchService` tras reiniciar | archivos/s semanal | escritura del cursor (ms) | `unlisted` |
+  |---|---|---|---|---|---|---|
+  | 34 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
+  | 37.0 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
+  | 37.2 | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente |
 - **Puntos de fallo de la app (`TestHooks`)**: `TestHooks.point(name)` existe en los tres tipos de compilación
   (`src/debug`, `src/release`, `src/prueba`). En release y prueba está vacío; en debug, si existe
   `filesDir/test-hooks/<name>`, lo borra (se dispara una vez) y hace `Process.killProcess(myPid())`. Es inerte hasta que
   `EgtKorinApplication` le da el `Context` (solo en el proceso principal) y nunca lanza; en las pruebas JVM no hace
-  nada. Hoy hay un punto, `after-verdict-write`, en `AppScanner.write()` entre (1) guardar la fila y (2) publicar su
-  aviso. El job **build** comprueba que la cadena `test-hooks` está en algún `classes*.dex` de la APK debug (si no, la
+  nada. Hay tres puntos: `after-verdict-write`, en `AppScanner.write()` entre (1) guardar la fila y (2) publicar su
+  aviso; `after-file-verdict-write`, en `FileScanQueue.store()` tras guardar una fila que avisa y antes de avisar, y
+  `mid-move-after-q`, en `Quarantine.moveLocked()` con `<id>.q` completo y el original aún en su sitio (tarea 27).
+  `TestHooks.flag(name)` (tarea 28) es un interruptor: activo mientras exista el fichero, nunca se gasta ni mata; en
+  release y prueba siempre es falso. Banderas: `watch-only-file-observer` y `watch-only-media-store`
+  (`AppGraph.newWatchHost`) y `force-no-realtime` (`AppGraph.fileWatch`). El job **build** comprueba que la cadena `test-hooks` está en algún `classes*.dex` de la APK debug (si no, la
   comprobación estaría ciega) y en ninguno de la de release, y el job de la APK de prueba, en ninguno de la suya.
 
 #### Comprobación de fallos de cada paso y estrés de primer plano
@@ -1126,6 +1218,17 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **CRY-017, intents implícitos del sistema** (`ACTION_DELETE` y los ajustes que lanza la ficha): con una segunda
   app de prueba que declare el mismo filtro de intent, tocar «Desinstalar» y cada acceso a ajustes de la ficha →
   anotar si el sistema muestra un selector o abre la app de prueba en vez de la pantalla del sistema.
+  En el emulador lo comprueba `WatchEndToEndTest.system_intents_never_reach_the_decoy` (resolución, sin tocar); en un
+  móvil real, tocar cada entrada con el señuelo instalado.
+- **Archivos en un móvil real** (tareas 19, 24 y 11; Plan 5b): (1) con el filtro apagado y el módulo encendido,
+  reiniciar → `FileWatchService` arranca en la ventana del arranque (Android 14, 15 y 16+, `specialUse`); (2) un
+  `startForeground` que falla (p. ej. sin permiso de notificaciones y con la app en segundo plano) seguido de
+  `stopSelf` no produce el cierre «did not call startForeground»; (3) matar el proceso con `FileWatchService` en
+  marcha → el sistema lo vuelve a arrancar (sticky) desde segundo plano; (4) compartir un archivo desde otra app real
+  (Archivos, un navegador) → se analiza; compartir un `file://` → no se abre; (5) «Mover a cuarentena» de un documento
+  compartido solo con lectura → la copia queda y se pide borrarlo en su app (`SecurityException` del proveedor); (6) un
+  proveedor real que no acepta `"wt"` al «Guardar como» → se escribe con `"w"`; (7) una APK de más de 256 MiB → «No se
+  pudo analizar» o «Análisis incompleto» sin cierre (tarea 11, preocupación 2).
 - **CRY-020, toque sobre «Confío en esta app»:** con una app de prueba (con superposición concedida) que envíe la
   acción `DETAILS` con su propio paquete y pinte una superposición parcial sobre el veredicto → anotar si el toque
   llega a «Confío» y si el toque trae `FLAG_WINDOW_IS_PARTIALLY_OBSCURED`.
@@ -2203,7 +2306,10 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `scripts/build_e2e_target.sh` (SDK fijado, clave efímera), la instala, concede `POST_NOTIFICATIONS` siempre y
   lanza esa clase sola, primero, con su SHA-256; exige la línea `EgtKorinE2E` de cada una de sus ocho pruebas. Después
   corren `AnalyzerEndToEndTest` (con las dos variantes del objetivo), sus dos fases y la prueba del permiso, cada una en
-  su paso, y `AppScanWorkerEndToEndTest` (tope de 900 s); la ejecución principal excluye las tres clases. Cada paso
+  su paso, y `AppScanWorkerEndToEndTest` (tope de 900 s); al final, `FileScanEndToEndTest` y `WatchEndToEndTest` (Plan
+  5b, tareas 27 y 28), cada fase en su paso, con el señuelo `e2e-decoy.apk` instalado y un `adb reboot` (el lector del
+  registro continuo se arranca de nuevo tras él); la ejecución principal excluye las cinco clases. Antes de cada
+  `adb logcat -c` entre pasos, el registro continuo se pone al día (`clear_log`, menor m2 de la tarea 7). Cada paso
   pasa además la comprobación de fallos de «Comprobación de fallos de cada paso y estrés de primer plano». El
   nombre del job se fija con `name:` para que la clave nueva no cambie
   los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema

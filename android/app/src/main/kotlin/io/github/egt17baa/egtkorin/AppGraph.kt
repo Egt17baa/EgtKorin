@@ -405,7 +405,9 @@ class AppGraph(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + failures("file watch")),
             settings = settings.stored,
             access = storageAccess,
-            realtimeSupported = RealtimeSupport.supported(Build.VERSION.SDK_INT),
+            // `force-no-realtime`: a debug-only flag for the emulator test of the periodic-only watch (Task 28).
+            realtimeSupported =
+                RealtimeSupport.supported(Build.VERSION.SDK_INT) && !TestHooks.flag("force-no-realtime"),
             newRun = ::newWatchHost,
             startService = { FileWatchService.start(appContext) },
             periodic =
@@ -550,6 +552,9 @@ class AppGraph(
             handler = Handler(Looper.getMainLooper()),
             parent = background,
             prepare = { storageAccess.check() },
+            // Debug-only flags: the emulator tests measure each trigger alone (Task 28); never armed otherwise.
+            fileObserver = !TestHooks.flag("watch-only-media-store"),
+            mediaStore = !TestHooks.flag("watch-only-file-observer"),
         )
 
     /** The screen the last file alert asked for (`MainActivity` sets it; the Files tab, Task 23, navigates). */

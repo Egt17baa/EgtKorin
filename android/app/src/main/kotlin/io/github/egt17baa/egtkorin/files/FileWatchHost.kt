@@ -110,7 +110,8 @@ class FileWatchHost(
          * A host over [roots] with its parts wired: the [FileWatcher] ([observerFactory]: `FileObserver` on the device)
          * hands written files to a [Debouncer] ([stamp]), whose stable files go to [queue]; a [DownloadsObserver] on
          * [resolver] (callbacks on [handler]) and a full queue ask for the [RecoveryScan] that [recovery] builds over
-         * [queue]. Everything runs in a child of [parent], which [stop] cancels.
+         * [queue]. Everything runs in a child of [parent], which [stop] cancels. [fileObserver] and [mediaStore] are
+         * true in the app; the emulator tests turn one off to measure the other alone.
          */
         @Suppress("LongParameterList") // Each part's real collaborator, as seams for the tests.
         fun create(
@@ -125,12 +126,16 @@ class FileWatchHost(
             observerFactory: (File, (Int, String?) -> Unit) -> Stoppable = FileWatcher::androidObserver,
             stamp: (File) -> FileStamp? = FileStamps::read,
             quietMs: Long = RECOVERY_QUIET_MS,
+            fileObserver: Boolean = true,
+            mediaStore: Boolean = true,
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
             val debouncer = Debouncer(scope, quietMs, stamp) { host.offer(it) }
-            val watcher = FileWatcher(roots, observerFactory, debouncer::touch, access)
-            val observer = DownloadsObserver(resolver, handler) { host.requestRecovery() }
+            // [fileObserver] or [mediaStore] false (debug test flags only): that trigger is not watched.
+            val factory = if (fileObserver) observerFactory else { _, _ -> Stoppable {} }
+            val watcher = FileWatcher(roots, factory, debouncer::touch, access)
+            val observer = DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery() }
             host = FileWatchHost(watcher, observer, debouncer, recovery(queue), queue, scope, prepare, quietMs)
             return host
         }

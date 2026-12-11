@@ -43,8 +43,10 @@ object WatchPlan {
 
 /**
  * The Android versions where neither trigger of the watch sees what another app writes (spec §5.4: «Nunca se dice
- * Tiempo real si no lo hay»). Measured by the CI's emulator test (spec §5.13, Task 28), never guessed: empty until
- * then.
+ * Tiempo real si no lo hay»). Measured by the CI's emulator test (spec §5.13, Task 28:
+ * `WatchEndToEndTest.unsupported_versions_match_measurements` fails on an image where this set and the measurement
+ * disagree), never guessed. Empty until the three images of the CI (API 34, 37.0, 37.2) have been measured; the
+ * results are in docs/android.md («Pruebas en el emulador», «Vigilancia»).
  * On such a version the watch is the 15-minute check only and there is no second ongoing notification.
  */
 object RealtimeSupport {

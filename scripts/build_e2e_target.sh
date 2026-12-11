@@ -11,6 +11,9 @@
 # con la misma clave, más una entrada vacía en la raíz llamada egtkorin-test-hook-crash o egtkorin-test-hook-hang.
 # Solo el motor de la APK debug (feature test-hooks) reacciona a ese nombre, en el proceso aislado :analyzer:
 # abort() o una espera sin fin. Ninguna de las tres es malware ni se ejecuta.
+# Deja además e2e-decoy.apk (Plan 5b, tarea 28, CRY-017) desde android/e2e-decoy: paquete
+# io.github.egt17baa.e2edecoy, sin permisos ni código, con los filtros de las pantallas del sistema que abre la app;
+# WatchEndToEndTest comprueba que ninguna de ellas se resuelve a ella. Firmada con la misma clave efímera.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -84,6 +87,9 @@ for hook in crash hang; do
   (cd "$tmp/$hook" && zip -q -X "$tmp/unaligned-$hook.apk" "egtkorin-test-hook-$hook")
   sign "$tmp/unaligned-$hook.apk" "e2e-target-$hook"
 done
+# El señuelo: solo el manifiesto (hasCode="false"), sin DEX ni recursos.
+"$bt/aapt2" link -I "$jar" --manifest "$root/android/e2e-decoy/AndroidManifest.xml" -o "$tmp/unaligned-decoy.apk"
+sign "$tmp/unaligned-decoy.apk" e2e-decoy
 sign "$tmp/unaligned.apk" e2e-target
 unset E2E_TARGET_KS_PASS
 cat "$out/e2e-target.sha256"
