@@ -284,6 +284,8 @@ tasks.withType<Test>().configureEach {
     jvmArgs("-Djava.library.path=${hostLibDir.path}")
     // Robolectric's ParcelFileDescriptor reads and closes java.io.FileDescriptor's private fd (the analyzer tests).
     jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
+    // CI logs show only "AssertionError at Foo.kt:89" by default; print the message and the stack.
+    testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
 // --- Bundled lists snapshot ----------------------------------------------------------------------
