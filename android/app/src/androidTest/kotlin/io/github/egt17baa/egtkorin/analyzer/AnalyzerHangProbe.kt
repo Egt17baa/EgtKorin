@@ -144,19 +144,35 @@ class AnalyzerHangProbe(
          * that process whose pid or uid is not a number fails the test with the line: never read as "no process".
          */
         fun analyzerProcesses(context: Context): List<AnalyzerProcess> {
-            val name = "${context.packageName}:analyzer"
-            return E2e
-                .shell("ps -A -o PID,UID,NAME")
+            val ps = E2e.shell("ps -A -o PID,UID,NAME")
+            return readPs(context.packageName, ps)
+        }
+
+        /** The `:analyzer` rows of a `ps -A -o PID,UID,NAME` output; pure (`AnalyzerProcessNameTest`). */
+        fun readPs(
+            packageName: String,
+            ps: String,
+        ): List<AnalyzerProcess> =
+            ps
                 .lineSequence()
                 .map { it.trim().split(Regex("\\s+")) }
-                .filter { it.size == PS_COLUMNS && it[2] == name }
+                .filter { it.size == PS_COLUMNS && isAnalyzer(packageName, it[2]) }
                 .map { cols ->
                     val pid = cols[0].toIntOrNull()
                     val uid = cols[1].toIntOrNull()
-                    if (pid == null || uid == null) fail("ps line of $name not understood: $cols")
+                    if (pid == null || uid == null) fail("ps line of ${cols[2]} not understood: $cols")
                     AnalyzerProcess(checkNotNull(pid), checkNotNull(uid))
                 }.toList()
-        }
+
+        /**
+         * Whether a process name is the app's `:analyzer`: `<package>:analyzer`, or, for the isolated process on
+         * Android 14+, `<package>:analyzer:<service class>` (push run 48739766636 on API 34, 37.0 and 37.2:
+         * `…:analyzer:….analyzer.FileAnalyzerService`; the exact name alone never matched there).
+         */
+        fun isAnalyzer(
+            packageName: String,
+            name: String,
+        ): Boolean = name == "$packageName:analyzer" || name.startsWith("$packageName:analyzer:")
 
         private const val PS_COLUMNS = 3
     }

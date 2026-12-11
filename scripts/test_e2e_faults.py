@@ -270,6 +270,57 @@ class Deaths(unittest.TestCase):
         self.assertVerdict(ef.RED, run([LMKD_MAIN], passed=False, died=False))
 
 
+class IsolatedName(unittest.TestCase):
+    """The name Android 14+ gives the isolated `:analyzer` (push run 48739766636, API 34, 37.0 and 37.2):
+    `<package>:analyzer:<service class>`, in ActivityManager's start, kill and death lines and in debuggerd's.
+    Before Task 7's follow-up the classifier read none of them: a crash of the real analyzer went unseen."""
+    NAME = PKG + ":analyzer:" + PKG + ".analyzer.FileAnalyzerService"
+    PID = "5430"
+
+    def assertVerdict(self, want, result):
+        verdict, report = result
+        self.assertEqual(want, verdict, "\n".join(report))
+
+    def start(self, n=0):
+        return line(n, "I ActivityManager: Start proc %s:%s/u0i6 for service {%s/%s.analyzer.FileAnalyzerService}"
+                    % (self.PID, self.NAME, PKG, PKG))
+
+    def test_real_name_is_labelled_analyzer(self):
+        self.assertEqual("analyzer", ef.Patterns(PKG).label(self.NAME))
+        self.assertEqual("analyzer", ef.Patterns(PKG).label(PKG + ":analyzer"))
+        self.assertEqual("main", ef.Patterns(PKG).label(PKG))
+
+    def test_undeclared_crash_of_the_real_analyzer_is_red(self):
+        verdict, report = run([self.start()] + native_crash(self.PID, self.NAME, 10))
+        self.assertEqual(ef.RED, verdict, "\n".join(report))
+        self.assertIn("process analyzer: signal fault undeclared", "\n".join(report))
+
+    def test_declared_crash_of_the_real_analyzer_is_green(self):
+        added = [self.start(), declare("analyzer", 1, n=5)] + native_crash(self.PID, self.NAME, 10)
+        added.append(line(20, "I ActivityManager: Process %s (pid %s) has died: vis BTOP" % (self.NAME, self.PID)))
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_unbind_kill_of_the_real_analyzer_is_not_a_fault(self):
+        added = [self.start(),
+                 line(10, "I ActivityManager: Killing %s:%s/u0a192i6 (adj 0): isolated not needed"
+                      % (self.PID, self.NAME)),
+                 died(self.PID, self.NAME, 11)]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_undeclared_self_kill_of_the_real_analyzer_is_red(self):
+        self.assertVerdict(ef.RED, run([self.start(), died(self.PID, self.NAME, 95)]))
+
+    def test_declared_self_kill_of_the_real_analyzer_is_green(self):
+        added = [self.start(), declare("analyzer", 1, "kill", 5), died(self.PID, self.NAME, 95)]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_event_log_names_of_the_real_analyzer(self):
+        added = [line(1, "I am_kill : [0,%s,%s,0,isolated not needed]" % (self.PID, self.NAME)),
+                 line(2, "I am_proc_died: [0,%s,%s,0,19]" % (self.PID, self.NAME))]
+        self.assertVerdict(ef.GREEN, run(added))
+        self.assertVerdict(ef.RED, run([line(2, "I am_proc_died: [0,%s,%s,0,19]" % (self.PID, self.NAME))]))
+
+
 class Buffers(unittest.TestCase):
     API_26 = ("main: ring buffer is 16Mb (2Mb consumed), max entry is 5120b, max payload is 4068b\n"
               "system: ring buffer is 16Mb (1Mb consumed), max entry is 5120b, max payload is 4068b\n")

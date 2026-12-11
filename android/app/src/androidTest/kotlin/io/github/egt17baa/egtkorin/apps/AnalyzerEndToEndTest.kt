@@ -167,30 +167,43 @@ class AnalyzerEndToEndTest {
 
     // ---- the tracker step in the isolated process ----
 
-    /** Step 2 ran in `:analyzer`, an isolated uid that is not the app's, and found the target's tracker [S2]. */
+    /**
+     * Step 2 ran in `:analyzer`, an isolated uid that is not the app's, and found the target's tracker [S2]. The scan
+     * lets the analyzer go when it ends (AppScanner's pass releases it: push run 48739766636 saw the process killed,
+     * «isolated not needed», before the old check read `ps`). So the test holds a binding of its own from before the
+     * scan: the scan binds to that same process, which is still there to be read after it, with the same pid.
+     */
     @Test
     fun tracker_phase_runs_in_the_isolated_process() {
         requireModuleOffAndIdle()
         useHashList(otherSha256())
-        val client = client(ServiceAnalyzerBinder(context))
-        val db = memoryDb()
-        assertEquals("rows written", 1, runBlocking { scanner(client, db).scanPackages(listOf(TARGET), force = false) })
-
-        val row = row(db, TARGET)
-        E2e.log("$TEST tracker step: ${row.status}, trackers ${row.trackers}, issues ${row.trackerIssues}")
-        assertEquals("step 2 complete: ${row.trackerIssues}", ScanStatus.COMPLETE, row.status)
-        assertEquals(listOf(E2E_TRACKER), row.trackers)
-        assertEquals(AppVerdict.LOW, row.verdict)
-
-        // A reply keeps the binding: the process that answered is still there.
-        val analyzers = AnalyzerHangProbe.analyzerProcesses(context)
-        assertEquals("one :analyzer process while bound: $analyzers", 1, analyzers.size)
-        val analyzer = analyzers.single()
+        awaitNoAnalyzer()
+        val holder = DirectBinding(context)
+        val (row, analyzer) =
+            try {
+                holder.connect()
+                val before = AnalyzerHangProbe.analyzerProcesses(context)
+                assertEquals("one :analyzer process once bound: $before", 1, before.size)
+                val client = client(ServiceAnalyzerBinder(context))
+                val db = memoryDb()
+                val written = runBlocking { scanner(client, db).scanPackages(listOf(TARGET), force = false) }
+                assertEquals("rows written", 1, written)
+                val row = row(db, TARGET)
+                E2e.log("$TEST tracker step: ${row.status}, trackers ${row.trackers}, issues ${row.trackerIssues}")
+                assertEquals("step 2 complete: ${row.trackerIssues}", ScanStatus.COMPLETE, row.status)
+                assertEquals(listOf(E2E_TRACKER), row.trackers)
+                assertEquals(AppVerdict.LOW, row.verdict)
+                // The scan answered from the process bound before it: no other one, and no restart.
+                val after = AnalyzerHangProbe.analyzerProcesses(context)
+                assertEquals("the :analyzer process the scan used: before $before, after $after", before, after)
+                row to after.single()
+            } finally {
+                holder.unbind()
+            }
         val appUid = context.applicationInfo.uid
         assertNotEquals("the analyzer runs under the app's uid", appUid, analyzer.uid)
         assertTrue("uid ${analyzer.uid} is not an isolated uid", Process.isIsolatedUid(analyzer.uid))
         assertFalse("this process (the app's) is not isolated", Process.isIsolated())
-        client.release()
         awaitNoAnalyzer()
         passed(
             "tracker_phase_runs_in_the_isolated_process",

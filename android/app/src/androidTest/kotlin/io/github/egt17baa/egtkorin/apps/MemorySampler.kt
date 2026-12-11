@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.os.Debug
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerHangProbe
 import io.github.egt17baa.egtkorin.filter.E2e
 import java.io.File
 
@@ -163,7 +164,7 @@ internal object MemInfo {
             cols.getOrNull(pidColumn)?.takeIf { pid -> pid.isNotEmpty() && pid.all { it.isDigit() } }
         }
         val body = rows.drop(1)
-        val analyzer = body.firstOrNull { it.last().startsWith("$packageName:analyzer") }
+        val analyzer = body.firstOrNull { AnalyzerHangProbe.isAnalyzer(packageName, it.last()) }
         return when {
             header.isEmpty() -> {
                 PsRead.Unknown("no output")

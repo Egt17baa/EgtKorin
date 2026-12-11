@@ -9,12 +9,13 @@ log streamed for the whole job (`--stream FILE --start N --end M`: the complete 
 steps' windows follow each other, so the lines written between two steps are read too). Then:
 
 - a **fault** is a fault of one of the app's own processes, the package itself (`main`) or `<package>:<suffix>`
-  (`analyzer`), of one of four kinds: `crash` (a Java crash), `signal` (a fatal signal, tombstone or debuggerd
-  report), `anr`, and `kill` (Task 7): a process instance that died with none of the other three, no kill by
-  ActivityManager (`Killing <pid>:` or `am_kill`) and no low-memory kill evidence, which is how a process that
-  kills itself (`Process.killProcess`) or is killed by its own watchdog ends. Every pattern is anchored to the
-  package name, so another app whose name starts the same way (the e2e target app) or the image's own crash loops
-  never count. Faults are counted per process and kind as the number of process instances (pids) that faulted;
+  (`analyzer`; on Android 14+ the isolated one is named `<package>:analyzer:<service class>`), of one of four kinds:
+  `crash` (a Java crash), `signal` (a fatal signal, tombstone or debuggerd report), `anr`, and `kill` (Task 7): a
+  process instance that died with none of the other three, no kill by ActivityManager (`Killing <pid>:` or `am_kill`)
+  and no low-memory kill evidence, which is how a process that kills itself (`Process.killProcess`) or is killed by its
+  own watchdog ends. Every pattern is anchored to the package name, so another app whose name starts the same way (the
+  e2e target app) or the image's own crash loops never count. Faults are counted per process and kind as the number of
+  process instances (pids) that faulted;
 - a test that faults a process on purpose declares it first in the EgtKorinE2E log
   (`e2e-declared-fault process=<main|analyzer> kind=<crash|signal|anr|kill> count=<n> what=<text>`). Per process
   and kind, every fault found must come **after** a declaration with a count left (n-3, o-2), and every declared
@@ -54,7 +55,9 @@ class Patterns:
 
     def __init__(self, package):
         pkg = re.escape(package)
-        proc = r"(%s(?::[A-Za-z0-9_]+)?)" % pkg
+        # The package, or one of its processes: `<package>:<name>`, and for an isolated process on Android 14+
+        # `<package>:<name>:<service class>` (push run 48739766636: `…:analyzer:….analyzer.FileAnalyzerService`).
+        proc = r"(%s(?::[A-Za-z0-9_]+(?::[A-Za-z0-9_.$]+)?)?)" % pkg
         self.package = package
         # Process starts: pid -> process name.
         self.start = re.compile(r"\bStart proc (\d+):%s/" % proc)
@@ -86,8 +89,9 @@ class Patterns:
             r"|\bKilled process (\d+)\b|oom_reaper: reaped process (\d+)\b|\boom-kill:.*\bpid=(\d+)\b")
 
     def label(self, process):
-        """`main` for the package itself, else the suffix after `:`."""
-        return "main" if process == self.package else process.split(":", 1)[1]
+        """`main` for the package itself, else the process's own name after `:` (without the service class an
+        isolated process's name ends with)."""
+        return "main" if process == self.package else process.split(":")[1]
 
 
 def new_lines(before, after):

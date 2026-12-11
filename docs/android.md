@@ -875,9 +875,12 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   prueba que instala una variante deja el objetivo normal al terminar. Cada una exige al empezar que el módulo esté
   apagado y sin trabajos pendientes, y libera el cliente del propio grafo (`graph.analyzer.release()`), para que solo
   sus clientes tengan el analizador. Comprueba:
-  - `tracker_phase_runs_in_the_isolated_process`: la fila del objetivo es `COMPLETE` con `[e2e-test]`, y mientras el
-    cliente sigue enlazado `ps -A -o PID,UID,NAME` muestra un único `:analyzer` con un uid aislado
-    (`Process.isIsolatedUid`) distinto del de la app;
+  - `tracker_phase_runs_in_the_isolated_process`: la fila del objetivo es `COMPLETE` con `[e2e-test]`; la prueba
+    mantiene un enlace propio desde antes del escaneo (la pasada suelta el analizador al acabar y Android mata el
+    proceso aislado: «isolated not needed»), y `ps -A -o PID,UID,NAME` muestra antes y después el mismo y único
+    `:analyzer`, con un uid aislado (`Process.isIsolatedUid`) distinto del de la app. En Android 14+ el proceso
+    aislado se llama `<paquete>:analyzer:<clase del servicio>` (ejecución 48739766636); las pruebas y
+    `e2e_faults.py` aceptan ese nombre y `<paquete>:analyzer`;
   - `analyzer_reads_trackers_asset`: el cableado por defecto de `AnalyzerClient` (la comprobación de solo lectura del
     dispositivo, revisión 6e menor 1): un descriptor de lectura y escritura se rechaza sin enlazar, y la APK del objetivo
     recibe una respuesta (la comprobación del uid llamante del servicio pasa en un dispositivo) con `e2e-test`, leída
@@ -929,7 +932,8 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   cada paso los búferes se fijan en 16 MiB y se releen (en el estrés, uno menor hace rojo el paso). Cada paso imprime
   cuánto costó la comprobación frente a la duración del paso («fault check cost»), y al final el mayor porcentaje de
   la API; por encima del 10 % lo avisa para el director.
-- **Fallos:** de los procesos de la propia app, el paquete (`main`) y `:analyzer` (`analyzer`), de cuatro tipos:
+- **Fallos:** de los procesos de la propia app, el paquete (`main`) y `:analyzer` (`analyzer`; en Android 14+ el
+  sistema lo nombra `<paquete>:analyzer:<clase del servicio>`, que cuenta igual), de cuatro tipos:
   `crash` (Java), `signal` (señal fatal, tombstone, informe de debuggerd), `anr` y `kill` (una instancia de proceso que
   murió sin ninguno de los otros tres, sin que la matara ActivityManager —`Killing <pid>:` o `am_kill`, como al
   desenlazar un proceso aislado o al terminar `am instrument`— y sin rastro del matador por falta de memoria: así acaba
