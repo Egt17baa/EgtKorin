@@ -332,6 +332,7 @@
     <string name="files_action_analyze">Analyse file</string>
     <string name="files_action_full">Full scan</string>
     <string name="files_action_quarantine_open">Quarantine</string>
+    <string name="files_action_grant_access">Grant all files access</string>
     <string name="files_restored_name_suffix">restored</string>
     <!-- Cuarentena: límite honesto y confirmaciones (sin «¿Seguro…?»). -->
     <string name="quarantine_honest_limit">The quarantine keeps files only on this phone, in EgtKorin\'s private storage, set apart from your folders. If you uninstall EgtKorin or clear its data, Android deletes them for good. Setting a file aside does not repair it or analyse it again.</string>

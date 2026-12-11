@@ -2,11 +2,9 @@
 package io.github.egt17baa.egtkorin
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,6 +19,8 @@ import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.ui.AppContent
 import io.github.egt17baa.egtkorin.ui.ScreenModels
+import io.github.egt17baa.egtkorin.ui.SystemIntents
+import io.github.egt17baa.egtkorin.ui.SystemScreens
 import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailSources
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
@@ -104,11 +104,20 @@ class MainActivity :
     private val licenses by viewModels<LicensesViewModel> { LicensesViewModel.factory { graph.notice } }
 
     private val switchMemory by viewModels<SwitchMemory>()
+
+    /** Every system screen goes through here: resolved to a system app off the main thread (CRY-017). */
+    private val systemScreens by lazy {
+        SystemScreens(
+            resolve = { SystemIntents.resolve(packageManager, it) },
+            start = ::startActivity,
+            scope = lifecycleScope,
+        )
+    }
     private val alertRequests by lazy {
         AlertRequestHandler(
             row = { graph.db.appScans().get(it) },
             activeAdmins = { graph.installedApps.capabilities().deviceAdmins },
-            startUninstall = ::startActivity,
+            startUninstall = systemScreens::open,
             showDetails = graph.appDetailRequests::request,
         )
     }
@@ -148,8 +157,9 @@ class MainActivity :
                 appDetail = { appDetail },
                 licenses = { licenses },
             )
-        val launch: (Intent) -> Unit = { launchContained(it) }
-        setContent { AppContent(models, protection, ::openNotificationSettings, graph.appDetailRequests, launch) }
+        setContent {
+            AppContent(models, protection, ::openNotificationSettings, graph.appDetailRequests, systemScreens.ui)
+        }
         // A recreated activity already handled its intent.
         if (savedInstanceState == null) handleAlert(intent)
     }
@@ -169,6 +179,8 @@ class MainActivity :
         super.onResume()
         // The user may come back from the system settings (notifications) or after an update in the background.
         protection.refresh()
+        // Spec Plan 5b §5.9: «Acceso a todos los archivos» is read again at every app open (in the background).
+        graph.checkStorageAccess()
         home.refresh()
         // Back from the notification settings with alerts now allowed: post what is pending (in the background).
         graph.checkAlertPermission()
@@ -212,12 +224,7 @@ class MainActivity :
     }
 
     private fun openNotificationSettings() {
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-        try {
-            startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
-            safeLog("no notification settings screen", e)
-        }
+        systemScreens.open(AppIntents.notificationSettings(packageName))
     }
 }
 
@@ -236,17 +243,6 @@ private fun appDetailSources(graph: AppGraph) =
         scan = { names, force -> graph.appScanner.scanPackages(names, force) },
         clock = System::currentTimeMillis,
     )
-
-/** A system screen the details asked for; one that is missing or refused is logged and the screen stays. */
-private fun ComponentActivity.launchContained(intent: Intent) {
-    try {
-        startActivity(intent)
-    } catch (e: ActivityNotFoundException) {
-        safeLog("no activity for ${intent.action}", e)
-    } catch (e: SecurityException) {
-        safeLog("activity refused: ${intent.action}", e)
-    }
-}
 
 /** The settings screen's view of the app's single list updater and store. */
 private class AppListsStatus(

@@ -46,8 +46,9 @@ import kotlinx.coroutines.launch
 
 /**
  * The whole app UI: the Aurora theme around the screens and the navigation between them. [detailRequests] is the app
- * alerts' «Ver detalles» (decisions D7): each request opens that app's details and is consumed. [launch] starts a
- * system screen (uninstall, settings); it is contained by the caller.
+ * alerts' «Ver detalles» (decisions D7): each request opens that app's details and is consumed. [systemScreens] opens
+ * a system screen (uninstall, settings) through `SystemScreens` (CRY-017) and, while one was not found, shows
+ * `system_screen_not_found` until dismissed.
  */
 @Composable
 fun AppContent(
@@ -55,9 +56,12 @@ fun AppContent(
     protection: ProtectionSwitch,
     openNotificationSettings: () -> Unit,
     detailRequests: AppDetailRequests,
-    launch: (Intent) -> Unit,
+    systemScreens: SystemScreenUi,
 ) {
+    val launch = systemScreens.open
     AuroraTheme {
+        val missing by systemScreens.missing.collectAsStateWithLifecycle()
+        if (missing) SystemScreenNotFound(systemScreens.dismiss)
         AppNavigation { screen, navigate, back ->
             FollowDetailRequests(detailRequests, navigate)
             when (screen.route) {

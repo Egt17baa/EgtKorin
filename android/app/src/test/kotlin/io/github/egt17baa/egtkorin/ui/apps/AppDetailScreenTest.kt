@@ -7,6 +7,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -236,6 +239,8 @@ class AppDetailScreenTest {
 
         text("otro certificado", substring = true)
         button("Confío en esta app").performClick()
+        assertEquals(emptyList<String>(), calls) // CRY-020: a confirmation first
+        rule.onNode(hasText("Confío en esta app") and hasAnyAncestor(isDialog())).performClick()
         button("Ya no confío").performClick()
         assertEquals(listOf("trust", "untrust"), calls)
     }

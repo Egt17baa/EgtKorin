@@ -29,6 +29,7 @@ uses-permission: name='android.permission.RECEIVE_BOOT_COMPLETED'
 uses-permission: name='android.permission.QUERY_ALL_PACKAGES'
 uses-permission: name='android.permission.REQUEST_DELETE_PACKAGES'
 uses-permission: name='android.permission.WAKE_LOCK'
+uses-permission: name='android.permission.MANAGE_EXTERNAL_STORAGE'
 uses-permission: name='io.github.egt17baa.egtkorin.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
 """
 
@@ -112,6 +113,18 @@ class PermissionsTest(unittest.TestCase):
     def test_another_package_id_is_not_normalised(self):
         dump = PERMISSIONS.replace(PKG, "com.example")
         self.assertTrue(cm.compare_permissions(cm.normalised_permissions(dump, PKG), self.expected()))
+
+    def test_storage_is_all_files_access_only(self):
+        # Plan 5b §5.9, Android 14+ only (2026-12-11): MANAGE_EXTERNAL_STORAGE, and no READ_/WRITE_EXTERNAL_STORAGE,
+        # not even with maxSdkVersion='29'.
+        expected = self.expected()
+        self.assertIn("uses-permission: name='android.permission.MANAGE_EXTERNAL_STORAGE'", expected)
+        self.assertFalse([line for line in expected if "_EXTERNAL_STORAGE'" in line and "MANAGE_" not in line])
+        for legacy in ("READ", "WRITE"):
+            dump = PERMISSIONS + "uses-permission: name='android.permission.%s_EXTERNAL_STORAGE' maxSdkVersion='29'\n" % legacy
+            errors = cm.compare_permissions(cm.normalised_permissions(dump, PKG), expected)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("%s_EXTERNAL_STORAGE" % legacy, errors[0])
 
     def test_comments_and_blank_lines_are_ignored(self):
         self.assertEqual(cm.expected_lines("# c\n\n  a  \n#d\nb\n"), ["a", "b"])

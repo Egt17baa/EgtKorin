@@ -21,6 +21,7 @@ import io.github.egt17baa.egtkorin.apps.reasonText
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.ui.ConfirmedButton
 import io.github.egt17baa.egtkorin.ui.DisplayText
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
@@ -34,7 +35,8 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
 /**
  * The details of [packageName] (decisions D6, D10 to D12). A state for another package is not shown. Every action
- * goes through [actions]; «Desinstalar» and the settings buttons only launch the system's own screens.
+ * goes through [actions]; «Desinstalar» and the settings buttons only launch the system's own screens (resolved to a
+ * system app by `SystemScreens`, CRY-017); «Confío en esta app» ignores obscured touches and asks first (CRY-020).
  */
 @Composable
 fun AppDetailScreen(
@@ -172,7 +174,11 @@ private fun ActionsCard(
             }
             DetailButton(stringResource(R.string.apps_action_rescan), state.canRescan, actions.onRescan)
         }
-        if (state.canTrust) DetailButton(stringResource(R.string.apps_action_trust), onClick = actions.onTrust)
+        if (state.canTrust) {
+            // CRY-020: an overlay must not be able to make the user trust an app; a confirmation says what it means.
+            val trust = stringResource(R.string.apps_action_trust)
+            ConfirmedButton(trust, null, stringResource(R.string.apps_trusted_note), trust, actions.onTrust)
+        }
         if (state.noSigner) Body(stringResource(R.string.apps_detail_no_signer))
         if (state.canUntrust) DetailButton(stringResource(R.string.apps_action_untrust), onClick = actions.onUntrust)
         // Plan 5b §6: a declared capability Android did not say is on or off (legal opinion C9).

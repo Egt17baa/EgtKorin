@@ -27,6 +27,14 @@
          without it. It only lets the app open the system's uninstall dialog: nothing is uninstalled unless the user
          confirms there (docs/android.md, "Permisos"). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- File antimalware (spec Plan 5b §5.9): «Acceso a todos los archivos», to watch Downloads and the messaging
+         folders, run the full scan and move a match to the quarantine (and back). Asked only after the user turns the
+         file module on, with files_access_explainer first, on the system screen resolved to a system app (CRY-017).
+         Android 14+ only: no READ_/WRITE_EXTERNAL_STORAGE and no requestLegacyExternalStorage (2026-12-11). Published on
+         GitHub, not on Google Play (docs/android.md, "Permisos"). -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
 
     <application
         android:name=".EgtKorinApplication"
