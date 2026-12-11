@@ -295,7 +295,7 @@ internal object ForegroundShapes {
         val during = polls.filter { it.atMs < end && inWindow(it.atMs) }
         val gaps = polls.filter { it.atMs in firstFrom until end && !inWindow(it.atMs) }
         val after = polls.filter { it.atMs >= end }
-        val fitted = samples.filter { s -> windows.any { it.fits(s) } }
+        val fitted = samples.filter { s -> windows.any { it.within(s) } }
         return ForegroundShape(
             labels = labels(windows.isEmpty(), during, gaps, after, fitted),
             notifInWindows = runs(during.map { it.notifState.name }),
