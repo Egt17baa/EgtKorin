@@ -30,7 +30,8 @@ class LicensesViewModelTest {
     fun `an empty or malformed NOTICE is shown as failed, like a missing one`() {
         for (bytes in listOf(ByteArray(0), byteArrayOf(0x41, 0xC3.toByte()))) {
             val logged = mutableListOf<String>()
-            val vm = LicensesViewModel(Notice { ByteArrayInputStream(bytes) }, Dispatchers.Unconfined) { m, _ -> logged += m }
+            val notice = Notice { ByteArrayInputStream(bytes) }
+            val vm = LicensesViewModel(notice, Dispatchers.Unconfined) { m, _ -> logged += m }
             assertTrue(vm.state.value.failed)
             assertEquals(emptyList<NoticeSection>(), vm.state.value.sections)
             assertEquals(1, logged.size)

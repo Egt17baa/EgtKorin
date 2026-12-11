@@ -124,7 +124,7 @@ class AppDetailScreenTest {
         text("Coincide con malware conocido")
         text(
             "Uno de sus archivos coincide con una muestra de la lista de malware conocido " +
-                "(fuentes de la lista: ESET y Cisco Talos)",
+                "(fuentes de la lista: ESET, Cisco Talos y Echap)",
         )
         text("base.apk", substring = true)
         text("ab12cd34", substring = true)

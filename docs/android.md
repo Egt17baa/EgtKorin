@@ -1657,8 +1657,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Asset:** la tarea de Gradle `copyNotice` (como `copyTrackers`, registrada en `onVariants` para todos los tipos de
   compilación) copia el `NOTICE` de la raíz del repositorio a los assets como `NOTICE`, byte a byte. La CI lo
   comprueba con `unzip -p … assets/NOTICE | cmp - NOTICE`: en el job `build` sobre la APK `release` y en el job `prueba
-  APK` sobre la APK de prueba (la APK de prueba solo se compila en ese job).
-- **Lectura:** `ui/settings/Notice` lee el asset una sola vez y como mucho 256 KiB (`readBounded`); falta o exceso es
+  APK` sobre la APK de prueba que se firma y se publica. (El job `build` también compila la APK de prueba, en el paso
+  «dependency verification metadata is reproducible», pero no comprueba su `NOTICE`.)
+- **Lectura:** `ui/settings/Notice` lee el asset una sola vez y como mucho 256 KiB (`readBounded`); falta, exceso,
+  UTF-8 inválido (decodificación estricta: nunca caracteres de sustitución en una atribución) o un fichero vacío es
   `IOException`. `sections()` parte el texto por títulos subrayados (una línea seguida de una línea solo de `-`); el
   texto anterior al primer título es la primera sección, sin título. `LicensesViewModel` lo lee fuera del hilo
   principal y, si falla, registra y muestra `licenses_unreadable`: la app no se cierra.
@@ -1668,7 +1670,14 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Notas de la release de listas:** `scripts/publish_lists.py` pasa `manifest_licences(manifest)` a `release_body`; si
   alguna fuente del manifiesto es `CC-BY-4.0` las notas añaden `CC_BY_SENTENCE` («Lists are modified versions of the
   listed sources (normalised, deduplicated, filtered and merged); see NOTICE.»). Sin fuente CC-BY el cuerpo es byte a
-  byte el de siempre. Hoy ninguna fuente lo es; lo cubren los tests con un manifiesto de prueba.
+  byte el de siempre. Desde la tarea 7c lo es Echap (`echap-stalkerware-hashes` y `echap-stalkerware-domains`), y su
+  `license` en `data/sources.json` es exactamente `CC-BY-4.0` (`test_echap_licence_is_the_exact_cc_by_key`: otra
+  grafía quitaría la frase en silencio). `lists.yml` comprueba en cada compilación que la frase está en el cuerpo.
+- **`NOTICE` cubre la instantánea (tarea 7c):** `scripts/check_notice_covers.py` falla si una fuente del manifiesto con
+  licencia de `ATTRIBUTION_LICENCES` (hoy `CC-BY-4.0`) no tiene la URL de su repositorio
+  (`https://github.com/<owner>/<repo>`, deducida de la URL de descarga) en `NOTICE`, o si no se puede deducir. La CI lo
+  ejecuta en el job `build` sobre `assets/lists/manifest.json` de la APK `release` y en el job `reproducible` sobre la
+  instantánea descargada.
 - **Pruebas:** `NoticeTest`, `LicensesViewModelTest` (JVM), `LicensesScreenTest`, `SettingsScreenTest` y
   `NavigationTest` (Robolectric); `scripts/test_publish_lists.py`. `TestHooksTest` vive ahora en
   `src/testDebug` (comprueba el comportamiento de depuración y fallaría en las ejecuciones de `release` y `prueba`).
@@ -1732,6 +1741,14 @@ job) y que la comprobación de publicación la **rechace**; **verify-signed-dry-
 **Primera publicación desde las restricciones de AGP** («Restricciones sobre módulos de AGP 9.5.3»): compare la
 salida del paso de firma con la de la publicación anterior (`release.yml` no se ejecuta en la CI de las ramas).
 
+**Ninguna release desde un commit anterior a la tarea 7c (Plan 5b).** La APK lleva la última instantánea publicada de
+las listas; desde que se publique Echap (CC-BY-4.0), esa instantánea exige su atribución en `NOTICE` y la pantalla
+«Licencias». Un commit anterior a la tarea 7c no tiene la comprobación de `NOTICE` frente a la instantánea
+(`check_notice_covers.py`) ni, antes de la 7b, la pantalla «Licencias». Residuo razonado: Echap solo se publica desde
+`main` (`lists.yml`, jobs `sign` y `publish`), es decir, tras la fusión de la V1, y no hay ninguna release de la app
+(solo `lists-current`). Queda en las «Condiciones abiertas» de la ficha de Echap
+(`docs/legal/fuentes-de-datos.md`, §9) para el procedimiento de release del Plan 6.
+
 Verificar una APK descargada: `sha256sum -c EgtKorin-X.Y.Z.apk.sha256` y
 `apksigner verify --print-certs EgtKorin-X.Y.Z.apk` (la huella debe ser la del README).
 
@@ -1787,9 +1804,11 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `egtkorin-test-hook`; el job de la APK de prueba comprueba lo mismo en la suya); que la cadena `test-hooks` (los
   puntos de fallo de la app, `TestHooks`) esté en un `classes*.dex` de la APK debug y en ninguno de la de release
   (también en la de prueba, en su job); que el `assets/trackers.json` de la APK debug sea `data/trackers.json` más la
-  firma `e2e-test`, ordenado por id; la
+  firma `e2e-test`, ordenado por id; que `NOTICE` atribuya cada fuente con licencia de atribución del
+  `assets/lists/manifest.json` de la APK de release (`scripts/check_notice_covers.py`); la
   reproducibilidad de `verification-metadata.xml`, y la subida del APK de depuración como artefacto (7 días).
-- **reproducible**: descarga y verifica una vez la instantánea de listas, copia el árbol con `git archive` a dos
+- **reproducible**: descarga y verifica una vez la instantánea de listas, comprueba que `NOTICE` atribuya sus fuentes
+  con licencia de atribución (`scripts/check_notice_covers.py`), copia el árbol con `git archive` a dos
   directorios limpios con rutas de distinta longitud y compila `assembleRelease` en cada uno con
   `--no-build-cache` y `-PlistsSnapshotDir`. Los dos APK sin firmar deben tener el mismo SHA-256; si no, el job
   descomprime ambos y lista las entradas que difieren (`unzip` + `cmp`, más `zipinfo`), porque `diffoscope` no

@@ -158,7 +158,7 @@
     <!-- App alerts (Plan 5a task 12). Only a hash match says «malware», with the fixed sentence; never a family. -->
     <string name="apps_alert_channel">App alerts</string>
     <string name="apps_alert_malware_title">Known-malware match: %1$s</string>
-    <string name="apps_known_malware_match">One of its files matches a sample in the known-malware list (list sources: ESET and Cisco Talos)</string>
+    <string name="apps_known_malware_match">One of its files matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)</string>
     <string name="apps_alert_high_title">High risk: %1$s</string>
     <string name="apps_alert_high_summary">%1$d apps with high risk</string>
     <string name="apps_alert_public">EgtKorin alert about an app</string>

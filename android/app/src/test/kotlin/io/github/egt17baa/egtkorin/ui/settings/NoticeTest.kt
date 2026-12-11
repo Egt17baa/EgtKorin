@@ -119,7 +119,8 @@ class NoticeTest {
         val sections = Notice { file.inputStream() }.sections()
         val shown =
             sections.flatMap { s ->
-                (if (s.title.isEmpty()) emptyList() else listOf(s.title)) + s.body.split('\n').filter { it.isNotBlank() }
+                val title = if (s.title.isEmpty()) emptyList() else listOf(s.title)
+                title + s.body.split('\n').filter { it.isNotBlank() }
             }
         assertEquals(kept, shown)
         assertTrue(sections.any { it.body.contains("Redistributions in binary form must reproduce") })
@@ -129,6 +130,23 @@ class NoticeTest {
         generateSequence(File("").absoluteFile) { it.parentFile }
             .map { File(it, "NOTICE") }
             .first { it.isFile }
+
+    @Test
+    fun `bundled_notice_has_echap_cc_by_credit - the repository NOTICE holds the whole Echap CC BY block`() {
+        // The same string as ECHAP_NOTICE in scripts/test_data_files.py (Task 7c, director S7).
+        val echap =
+            "- Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -\n" +
+                "  https://github.com/AssoEchap/stalkerware-indicators - files samples.csv (SHA256 column) and\n" +
+                "  generated/hosts - licensed under CC BY 4.0\n" +
+                "  (https://creativecommons.org/licenses/by/4.0/). Provided \"as is\", without warranties; see\n" +
+                "  the licence, section 5. The source states: \"there is no guarantee that it is accurate\".\n" +
+                "  Modified by EgtKorin: entries normalised, deduplicated, filtered (EgtKorin allow-lists and\n" +
+                "  corrections) and merged with other lists, then compiled to the EgtKorin binary list format.\n" +
+                "  No cooperation, partnership or endorsement by Echap is implied.\n"
+        val text = Notice { repositoryNotice().inputStream() }.text()
+        assertTrue(text.contains(echap))
+        assertTrue(text.indexOf(echap) > text.indexOf("ESET spol. s r.o."))
+    }
 
     @Test
     fun `bundled_notice_has_eset_bsd_full_text - the repository NOTICE keeps the BSD-2-Clause notice and licence`() {

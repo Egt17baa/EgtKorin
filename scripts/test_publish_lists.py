@@ -27,6 +27,15 @@ def manifest_for(files):
     return json.dumps({"format": 1, "generated_at": "2026-12-04T00:00:00Z", "lists": lists}).encode()
 
 
+ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
+
+
+def echap_sources():
+    """The Echap entries of data/sources.json, found by URL prefix (never by name)."""
+    doc = json.loads((Path(__file__).resolve().parent.parent / "data" / "sources.json").read_text(encoding="utf-8"))
+    return [s for s in doc["sources"] if s["url"].startswith(ECHAP_PREFIX)]
+
+
 def make_dir(root, files, sig=b"s" * 64):
     d = Path(root)
     for n, data in files.items():
@@ -428,6 +437,43 @@ class PublishTests(unittest.TestCase):
         code, out, _ = self.go(api, "--dry-run")
         self.assertEqual(api.ops(), [])
         self.assertIn("would update release notes", out)
+
+    def echap_manifest_dir(self):
+        """A local dir whose manifest names the real Echap entries of data/sources.json (name, url, license)."""
+        files = {"hashes-aaaaaaaaaaaaaaaa.khs": b"HHH", "malware-bbbbbbbbbbbbbbbb.kfl": b"MMM"}
+        d = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        make_dir(d, files)
+        doc = json.loads((d / "manifest.json").read_bytes())
+        for lst in doc["lists"]:
+            lst["sources"] = [{k: s[k] for k in ("name", "url", "license")} for s in echap_sources()
+                              if (s["kind"] == "hashes") == (lst["kind"] == "hashes")]
+        (d / "manifest.json").write_bytes(json.dumps(doc).encode())
+        return d
+
+    def test_publish_updates_release_notes_when_cc_by_source_appears(self):
+        # Task 7c: lists-current already exists with today's notes; the first build with Echap updates them.
+        d = self.echap_manifest_dir()
+        argv = ["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice)]
+        api = FakeApi(body=pl.release_body("o/r"))
+        code, out, _ = run(argv + ["--dry-run"], api=api, environ={})
+        self.assertEqual(code, 0)
+        self.assertIn("would update release notes", out)
+        self.assertEqual(api.ops(), [])
+        code, out, _ = run(argv, api=api, environ={})
+        self.assertEqual(code, 0)
+        self.assertIn("update release notes", out)
+        self.assertEqual(api.ops()[0], ("update_release", 5))
+        self.assertEqual(api.body, pl.release_body("o/r") + "\n\n" + pl.CC_BY_SENTENCE)
+
+    def test_echap_licence_is_the_exact_cc_by_key(self):
+        # The CC-BY sentence keys on the exact string: another spelling would drop the attribution silently.
+        echap = echap_sources()
+        self.assertEqual(len(echap), 2)
+        for s in echap:
+            self.assertEqual(s["license"], pl.CC_BY_LICENCE, s["id"])
+        manifest = {"lists": [{"sources": [{k: s[k] for k in ("name", "url", "license")}]} for s in echap]}
+        self.assertIn(pl.CC_BY_LICENCE, pl.manifest_licences(manifest))
+        self.assertIn(pl.CC_BY_SENTENCE, pl.release_body("o/r", pl.manifest_licences(manifest)))
 
     def test_signature_and_manifest_replaced_back_to_back(self):
         """I2: the window without a matching pair is only delete+upload, nothing in between."""

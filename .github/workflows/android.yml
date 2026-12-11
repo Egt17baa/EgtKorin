@@ -362,6 +362,14 @@ jobs:
           unzip -p "$apk" assets/NOTICE | cmp - NOTICE \
             || { echo "::error::$apk: assets/NOTICE differs from NOTICE"; exit 1; }
           echo "ok assets/NOTICE"
+      # Every source of the bundled lists snapshot under an attribution licence (CC-BY-4.0) has its repository in
+      # NOTICE (Plan 5b Task 7c, director N15): pins every build from 7c on, also against a later removal of the block.
+      - name: NOTICE covers the bundled lists snapshot (release APK)
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -p "$apk" assets/lists/manifest.json > "$RUNNER_TEMP/bundled-manifest.json"
+          python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/bundled-manifest.json" --notice NOTICE
       # Re-resolves every configuration the CI uses and rewrites the pinned
       # sha256s from the cached bytes, which gradle-deps downloaded from Maven
       # Central/Google with verification on: any change means the committed
@@ -456,6 +464,9 @@ jobs:
           python3 scripts/fetch_snapshot.py --public data/keys/lists.pub \
             --korin core/target/release/korin --out "$RUNNER_TEMP/snapshot" \
             --lock android/lists-snapshot.lock
+      # Plan 5b Task 7c (director N15): NOTICE attributes every attribution-licence source of the snapshot.
+      - name: NOTICE covers the lists snapshot
+        run: python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/snapshot/manifest.json" --notice NOTICE
       # --no-build-cache: the second build must not reuse the first one's outputs.
       - name: two release builds in clean directories
         run: |
