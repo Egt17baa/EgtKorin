@@ -57,8 +57,8 @@ class ServiceLifecycleTest {
 
     /**
      * Task 26 m-R1: the real service's `onRevoke` queues [FilterCommands.disableByRevoke] on the app's command queue
-     * (`graph.filter`), the queue «VPN siempre activa»'s on goes through: once the queue has run what was asked before a
-     * later command, the setting reads off.
+     * (`graph.filter`), the queue «VPN siempre activa»'s on goes through: once the queue has run what was asked
+     * before a later command, the setting reads off.
      */
     @Test
     fun `on_revoke_queues_disable_by_revoke - the setting goes off through the app's command queue`() =
