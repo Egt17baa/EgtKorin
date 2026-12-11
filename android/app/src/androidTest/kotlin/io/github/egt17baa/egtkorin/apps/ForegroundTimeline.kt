@@ -97,6 +97,9 @@ internal class ForegroundTimeline(
         endSeenAtMs = clock()
     }
 
+    /** Whether the work has its own FG3 sampled and a later look saw it RUNNING ([RecordedTimeline.ownForegroundSeen]). */
+    fun ownForegroundSeen(workId: UUID): Boolean = recorded().ownForegroundSeen(workId.short())
+
     fun recorded() = RecordedTimeline(polls.toList(), samples.toList(), firstSeen.toMap(), endSeenAtMs)
 
     fun shape(): ForegroundShape = ForegroundShapes.classify(recorded())

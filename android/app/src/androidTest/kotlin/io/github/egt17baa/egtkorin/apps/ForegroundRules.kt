@@ -3,6 +3,8 @@ package io.github.egt17baa.egtkorin.apps
 
 import androidx.work.WorkInfo
 
+private val RUNNING = WorkInfo.State.RUNNING.name
+
 /**
  * What one `FULL` run recorded ([ForegroundTimeline]): the looks, the service samples, when each work was enqueued
  * (the latest «Analizar ahora» before it was first seen) and when the test saw the run end.
@@ -44,13 +46,7 @@ internal data class RecordedTimeline(
                 // The work's own FG3: the earliest sample that starts inside the work (from its first RUNNING look),
                 // whatever the order of [samples]. A sample still FG3 from a previous work, started before this one
                 // ran, never anchors it, so R6's service bound is never vacuous (review of d46dd36, M2).
-                val sorted = samples.sortedBy { it.startMs }
-                val gapMs = replacementGapMs(sorted, firstRunning, firstPost)
-                val foreground =
-                    sorted
-                        .filter { it.category == SCAN_FOREGROUND && it.startMs in firstRunning..lastRunning }
-                        .firstOrNull { gapMs == null || it.startMs > gapMs }
-                        ?.startMs
+                val foreground = ownForegroundMs(firstRunning, lastRunning, firstPost)
                 WorkWindow(
                     workId = id,
                     fromMs = maxOf(firstRunning, foreground ?: firstRunning),
@@ -61,6 +57,45 @@ internal data class RecordedTimeline(
                     firstForegroundMs = foreground,
                 )
             }.sortedBy { it.fromMs }
+
+    /**
+     * Whether the work [workId] has its own foreground behind it (director decisions 6 §12): an own FG3 sample, found
+     * by the rule of [windows], has started, and a later look, stamped at or after the start of that sample, saw the
+     * work RUNNING. The replace test replaces a work only once this holds, so that the work's window always reaches
+     * its own FG3 and opens there: a work replaced before it (stress 48802279252: the look that showed its
+     * notification came 5-40 ms before the service's FG3 sample) has only its pre-foreground samples, which are not
+     * a fault. False for a work not seen RUNNING, or not first seen (not in [firstSeen]).
+     */
+    fun ownForegroundSeen(workId: String): Boolean {
+        val since = firstSeen[workId] ?: return false
+        val running = polls.filter { poll -> poll.works.any { it.id == workId && it.state == RUNNING } }
+        val firstRunning = running.firstOrNull()?.atMs ?: return false
+        val firstPost =
+            running
+                .mapNotNull { poll -> poll.notification?.postTimeMs?.takeIf { it >= since } }
+                .minOrNull() ?: Long.MAX_VALUE
+        val foreground = ownForegroundMs(firstRunning, Long.MAX_VALUE, firstPost) ?: return false
+        return running.any { it.atMs >= foreground }
+    }
+
+    /**
+     * The work's own FG3: the earliest sample that starts inside the work (from its first RUNNING look to [lastRunning]),
+     * whatever the order of [samples]. A sample still FG3 from a previous work, started before this one ran, never
+     * anchors it, so R6's service bound is never vacuous (review of d46dd36, M2); after a replacement the first FG3
+     * after the gap between works ([replacementGapMs]). Null: none.
+     */
+    private fun ownForegroundMs(
+        firstRunning: Long,
+        lastRunning: Long,
+        firstPost: Long,
+    ): Long? {
+        val sorted = samples.sortedBy { it.startMs }
+        val gapMs = replacementGapMs(sorted, firstRunning, firstPost)
+        return sorted
+            .filter { it.category == SCAN_FOREGROUND && it.startMs in firstRunning..lastRunning }
+            .firstOrNull { gapMs == null || it.startMs > gapMs }
+            ?.startMs
+    }
 
     /**
      * The gap between a replaced work and the next (director decisions 6 §10, approved (a)): the service was still in
@@ -131,7 +166,6 @@ internal object ForegroundRules {
     /** Director decisions 6 §11: ... and comes at most this long after another FULL work ended CANCELLED. */
     const val HANDOVER_AFTER_CANCEL_MS = 2_000L
     private val CANCELLED = WorkInfo.State.CANCELLED.name
-    private val RUNNING = WorkInfo.State.RUNNING.name
     private const val LISTED = 5
 
     fun check(timeline: RecordedTimeline): List<String> {

@@ -549,6 +549,60 @@ class ForegroundRulesTest {
         assertRules(v, "R1")
     }
 
+    // ---- ownForegroundSeen and no own foreground (director decisions 6 §12) ----
+
+    /**
+     * The first work of the chain, as stress 48802279252 recorded it on API 37.2: looks at +5 (no notification yet)
+     * and +78 (flagged, posted +115, so stamped before the post), the service ABSENT at +1, +30, then FG3 sampled from
+     * +83. The last look sees the work RUNNING before the FG3 sample starts: not ready. Logged mutation: the later
+     * look not required ⇒ this test green.
+     */
+    @Test
+    fun own_foreground_not_seen_when_the_look_comes_before_the_foreground_sample() {
+        val timeline = firstWork(lastLookMs = 78)
+        assertEquals(false, timeline.ownForegroundSeen("w1"))
+        val window = timeline.windows().single()
+        assertEquals(null, window.firstForegroundMs)
+    }
+
+    /** The same run, at the next look (+128, RUNNING): the FG3 sample (+83) is now followed by a look: ready. */
+    @Test
+    fun own_foreground_seen_at_the_next_look() {
+        val timeline = firstWork(lastLookMs = 128)
+        assertEquals(true, timeline.ownForegroundSeen("w1"))
+        val window = timeline.windows().single()
+        assertEquals(83L, window.firstForegroundMs)
+        assertEquals(emptyList<String>(), ForegroundRules.check(timeline).filter { it.startsWith("R1") })
+    }
+
+    /** A look at the very start of the FG3 sample (stamped at or after it) counts. */
+    @Test
+    fun own_foreground_seen_by_a_look_at_the_start_of_the_sample() {
+        assertEquals(true, firstWork(lastLookMs = 83).ownForegroundSeen("w1"))
+        assertEquals(false, firstWork(lastLookMs = 82).ownForegroundSeen("w1"))
+    }
+
+    /** No look of that work, or an unknown work: not ready. */
+    @Test
+    fun own_foreground_not_seen_for_an_unknown_work() {
+        assertEquals(false, firstWork(lastLookMs = 128).ownForegroundSeen("nope"))
+    }
+
+    /**
+     * A middle work (API 34, `20249fdc`): first RUNNING look at 410, last look at 580 (flagged, posted 607), the
+     * previous work's FG3 lingering until 400 and the service stopping for it (ABSENT 431..536, NOTFG 547..588), then
+     * its own FG3 from 608. The look at 580 comes before it: not ready, however many samples are not FG3. A FG3 sample
+     * at 420 is the old work's service lingering (the gap starts at 431), so it never anchors. At the next look (630)
+     * it is ready.
+     */
+    @Test
+    fun a_middle_work_is_ready_only_after_its_own_foreground_sample() {
+        assertEquals(false, middleWork(lastLookMs = 580).ownForegroundSeen("w2"))
+        assertEquals(true, middleWork(lastLookMs = 630).ownForegroundSeen("w2"))
+        val ready = middleWork(lastLookMs = 630)
+        assertEquals(608L, ready.windows().single { it.workId == "w2" }.firstForegroundMs)
+    }
+
     // ---- the made-up timelines ----
 
     /**
@@ -597,6 +651,61 @@ class ForegroundRulesTest {
                 ServiceSample(s, s + SAMPLE_MS, state(if (s < RUN_MS) service(s) else "ABSENT"), false)
             }
         return RecordedTimeline(polls, samples.toList(), mapOf("w1" to 0L, "w2" to replacedAtMs), end)
+    }
+
+    /**
+     * The first work of a chain, as stress 48802279252 recorded it on API 37.2 (times relative to the enqueue): looks
+     * at 5 (no notification yet) and 78 (flagged, posted 115: the look is stamped before the post), one more at each
+     * 50 ms from 128 and at [lastLookMs]; the end seen 50 ms after it, then the 5 s tail. The service is ABSENT at 1
+     * and 30 and from then every 25 ms until FG3 from [foregroundFromMs] (null: ABSENT throughout).
+     */
+    private fun firstWork(
+        lastLookMs: Long,
+        foregroundFromMs: Long? = 83,
+    ): RecordedTimeline {
+        val looks = (listOf(5L, 78L) + generateSequence(128L) { it + 50 }.takeWhile { it < lastLookMs } + lastLookMs)
+        val running =
+            looks.distinct().sorted().map { at ->
+                TimelinePoll(at, listOf(WorkSeen("w1", "RUNNING")), flagged(115).takeIf { at >= 78 })
+            }
+        val end = lastLookMs + 50
+        val tail = generateSequence(end) { it + LOOK_MS }.takeWhile { it <= end + RULED_TAIL_MS }
+        val polls = running + tail.map { TimelinePoll(it, listOf(WorkSeen("w1", "SUCCEEDED")), null) }
+        val before = listOf(1L, 30L) + generateSequence(55L) { it + 25 }.takeWhile { it < (foregroundFromMs ?: end) }
+        val during = foregroundFromMs?.let { generateSequence(it) { s -> s + 25 }.takeWhile { s -> s < end } }
+        val after = generateSequence(end) { it + 25 }.takeWhile { it <= end + RULED_TAIL_MS }
+        val starts =
+            before.map { it to "ABSENT" } + during.orEmpty().map { it to FG } + after.map { it to "ABSENT" }
+        val samples = starts.map { (at, category) -> ServiceSample(at, at + SAMPLE_MS, state(category), false) }
+        return RecordedTimeline(polls, samples, mapOf("w1" to 0L), end)
+    }
+
+    /**
+     * A middle work of a chain (API 34, `20249fdc` of the same stress): `w1` RUNNING with its flagged notification
+     * (posted 80) until 300 and FG3 until 400, `w2` first seen RUNNING at 410 (enqueued at 400, so `w1`'s
+     * notification is not its own), the service FG3 at 420 (`w1`'s, lingering), ABSENT 431..536, NOTFG 547..588, FG3
+     * from 608; `w2`'s own flagged notification posted 607, seen from the look at 580. Looks at 410, 480, 540, 580 and
+     * [lastLookMs] (630 or 580).
+     */
+    private fun middleWork(lastLookMs: Long): RecordedTimeline {
+        val first = (20L..300L step 50).map { TimelinePoll(it, listOf(WorkSeen("w1", "RUNNING")), flagged(80)) }
+        val looks = (listOf(410L, 480L, 540L, 580L) + lastLookMs).distinct()
+        val second =
+            looks.map { at ->
+                TimelinePoll(at, listOf(WorkSeen("w2", "RUNNING")), if (at >= 580) flagged(607) else flagged(80))
+            }
+        val end = lastLookMs + 50
+        val tail = generateSequence(end) { it + LOOK_MS }.takeWhile { it <= end + RULED_TAIL_MS }
+        val polls = first + second + tail.map { TimelinePoll(it, listOf(WorkSeen("w2", "SUCCEEDED")), null) }
+        val starts =
+            (0L..400L step 25).map { it to FG } +
+                listOf(420L to FG) +
+                (431L..509L step 26).map { it to "ABSENT" } +
+                listOf(547L to "NOTFG", 573L to "NOTFG") +
+                (608L..end step 25).map { it to FG } +
+                listOf(end + 25 to "ABSENT")
+        val samples = starts.map { (at, category) -> ServiceSample(at, at + SAMPLE_MS, state(category), false) }
+        return RecordedTimeline(polls, samples, mapOf("w1" to 0L, "w2" to 400L), end)
     }
 
     /**
