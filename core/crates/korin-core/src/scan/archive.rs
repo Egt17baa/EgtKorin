@@ -1079,37 +1079,70 @@ fn local_layout_is_contiguous<R: Read + Seek + ?Sized>(
 
 /// Whether the last [`EOCD_WINDOW`] bytes of a `len`-byte source, `tail`
 /// (which starts at `tail_start`), hold an end-of-central-directory record
-/// whose comment fits in the source: a ZIP that an end-record reader
-/// (`java.util.zip.ZipFile`, the ZIP reader here) opens, even behind other
-/// data (Task 9 re-review o3).
-pub(crate) fn tail_has_end_record(tail: &[u8], tail_start: u64, len: u64) -> bool {
+/// that a ZIP reader may open (`java.util.zip.ZipFile`, libziparchive, the
+/// ZIP reader here), even behind other data (Task 9 re-review o3): its
+/// comment fits in the source, and it describes an empty ZIP, needs Zip64
+/// (tried, never judged here), or has a directory record signature where
+/// it says the directory is or just before itself by the directory's size
+/// (review m4: a record no reader opens hides nothing). `is_directory_at`
+/// says whether a directory record signature is at an offset; a read
+/// error there must answer `true` (try it: never a skipped ZIP).
+fn end_record_opens(
+    tail: &[u8],
+    tail_start: u64,
+    len: u64,
+    is_directory_at: &mut dyn FnMut(u64) -> bool,
+) -> bool {
     let from = len
         .saturating_sub(EOCD_WINDOW as u64)
         .saturating_sub(tail_start);
     let Ok(from) = usize::try_from(from) else {
         return false;
     };
-    tail.get(from..).is_some_and(|t| {
-        t.windows(4).enumerate().any(|(i, w)| {
-            w == EOCD_MAGIC
-                && le_u16(t, i + 20).is_some_and(|comment| {
-                    (tail_start + (from + i) as u64)
-                        .checked_add(EOCD_LEN as u64 + comment)
-                        .is_some_and(|end| end <= len)
-                })
-        })
+    let Some(t) = tail.get(from..) else {
+        return false;
+    };
+    t.windows(4).enumerate().any(|(i, w)| {
+        let at = tail_start + (from + i) as u64;
+        let fits = le_u16(t, i + 20).is_some_and(|comment| {
+            at.checked_add(EOCD_LEN as u64 + comment)
+                .is_some_and(|end| end <= len)
+        });
+        if w != EOCD_MAGIC || !fits {
+            return false;
+        }
+        let (Some(entries), Some(size), Some(offset)) =
+            (le_u16(t, i + 10), le_u32(t, i + 12), le_u32(t, i + 16))
+        else {
+            return false;
+        };
+        if entries == 0 && size == 0 {
+            return true;
+        }
+        if entries == 0xFFFF || size == 0xFFFF_FFFF || offset == 0xFFFF_FFFF {
+            return true;
+        }
+        is_directory_at(offset) || at.checked_sub(size).is_some_and(&mut *is_directory_at)
     })
 }
 
 /// Whether `bytes` are a ZIP the walk opens: a local header first, or an
 /// end record at the end (a ZIP behind prepended data, such as a
-/// self-extracting archive, Task 9 re-review o3).
+/// self-extracting archive, Task 9 re-review o3; see [`end_record_opens`]).
 pub(crate) fn looks_like_zip(bytes: &[u8]) -> bool {
-    bytes.starts_with(ZIP_MAGIC) || tail_has_end_record(bytes, 0, bytes.len() as u64)
+    let mut is_directory_at = |at: u64| {
+        usize::try_from(at)
+            .ok()
+            .and_then(|at| bytes.get(at..at.checked_add(4)?))
+            == Some(CDFH_MAGIC)
+    };
+    bytes.starts_with(ZIP_MAGIC)
+        || end_record_opens(bytes, 0, bytes.len() as u64, &mut is_directory_at)
 }
 
-/// Whether the `len` bytes of `r` end with an end record (see
-/// [`tail_has_end_record`]); reads only the last [`EOCD_WINDOW`] bytes.
+/// Whether the `len` bytes of `r` end with an end record that a ZIP reader
+/// may open (see [`end_record_opens`]); reads the last [`EOCD_WINDOW`]
+/// bytes and 4 bytes where a record says its directory is.
 pub(crate) fn reader_has_end_record<R: Read + Seek + ?Sized>(
     r: &mut R,
     len: u64,
@@ -1119,7 +1152,24 @@ pub(crate) fn reader_has_end_record<R: Read + Seek + ?Sized>(
         vec![0u8; usize::try_from(len - start).map_err(|_| io::ErrorKind::InvalidInput)?];
     r.seek(SeekFrom::Start(start))?;
     r.read_exact(&mut tail)?;
-    Ok(tail_has_end_record(&tail, start, len))
+    let mut is_directory_at = |at: u64| {
+        if let Some(sig) = at
+            .checked_sub(start)
+            .and_then(|o| usize::try_from(o).ok())
+            .and_then(|o| tail.get(o..o.checked_add(4)?))
+        {
+            return sig == CDFH_MAGIC;
+        }
+        if at.checked_add(4).is_none_or(|end| end > len) {
+            return false;
+        }
+        let mut sig = [0u8; 4];
+        // A read error: try it as a ZIP (the walk then says it failed).
+        r.seek(SeekFrom::Start(at))
+            .and_then(|_| r.read_exact(&mut sig))
+            .map_or(true, |()| sig == CDFH_MAGIC)
+    };
+    Ok(end_record_opens(&tail, start, len, &mut is_directory_at))
 }
 
 /// Walks one archive level read through `r`; nested archives are walked

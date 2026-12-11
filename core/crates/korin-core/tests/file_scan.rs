@@ -986,11 +986,14 @@ fn prepended_zip_is_walked() {
     }
 }
 
-/// o3: bytes that merely end like a ZIP are tried, and when they are not
-/// one the analysis is incomplete, never a complete result.
+/// o3: bytes that end like a ZIP whose end record points at a directory
+/// record are tried, and when they are not a ZIP the analysis is
+/// incomplete, never a complete result.
 #[test]
 fn fake_end_record_is_unreadable_never_complete() {
-    let mut fake = b"plain data ".to_vec();
+    let mut fake = b"pla".to_vec();
+    // A directory signature where the record says, and nothing valid after.
+    fake.extend_from_slice(b"PK\x01\x02 plain data");
     fake.extend_from_slice(b"PK\x05\x06");
     fake.extend_from_slice(&[0, 0, 0, 0, 1, 0, 1, 0, 46, 0, 0, 0, 3, 0, 0, 0, 0, 0]);
     let a = analyze(&fake);
@@ -1314,4 +1317,52 @@ fn contiguous_layouts_stay_complete() {
     raw_directory(&mut z, &[]);
     let a = analyze(&z);
     assert!(a.issues.is_empty(), "empty: {:?}", a.issues);
+}
+
+/// Review m4: an end record whose directory is neither where it says nor
+/// just before it (by its size) is opened by no ZIP reader, so it hides
+/// nothing: the bytes are plain data and the analysis complete. An empty
+/// ZIP's record and a Zip64 one are still tried.
+#[test]
+fn end_record_pointing_nowhere_is_plain_data() {
+    let record = |entries: u16, size: u32, offset: u32| {
+        let mut r = b"PK\x05\x06\0\0\0\0".to_vec();
+        r.extend_from_slice(&entries.to_le_bytes());
+        r.extend_from_slice(&entries.to_le_bytes());
+        r.extend_from_slice(&size.to_le_bytes());
+        r.extend_from_slice(&offset.to_le_bytes());
+        r.extend_from_slice(&[0, 0]);
+        r
+    };
+    let mut data = noise(5000);
+    data.retain(|&b| b != b'P');
+    let mut plain = data.clone();
+    plain.extend(record(1, 46, 3));
+    let a = analyze(&plain);
+    assert_eq!(a.format, FileFormat::Other);
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    let nested = stored(&[("f.bin", &plain)]);
+    let a = analyze(&nested);
+    assert!(a.issues.is_empty(), "nested: {:?}", a.issues);
+    assert_eq!(paths(&a), ["f.bin"]);
+    let hashes = known(&[]);
+    let t = trackers();
+    assert!(!scan_bytes("f.bin", &plain, &scan_ctx(&hashes, &t)).incomplete);
+    // The directory just before the record, by its size, counts: the
+    // record's offset is relative to a ZIP behind other data.
+    let mut behind = data.clone();
+    behind.extend_from_slice(b"PK\x01\x02");
+    behind.extend_from_slice(&[0; 42]);
+    behind.extend(record(1, 46, 0));
+    assert!(has(&analyze(&behind), "unreadable"), "behind");
+    // An empty ZIP's record, and a record that needs Zip64, are tried.
+    let mut empty = data.clone();
+    empty.extend(record(0, 0, 0));
+    assert_eq!(analyze(&empty).format, FileFormat::Zip);
+    let mut zip64 = data.clone();
+    zip64.extend_from_slice(b"PK\x06\x07");
+    zip64.extend_from_slice(&[0; 16]);
+    zip64.extend(record(0xFFFF, u32::MAX, u32::MAX));
+    let a = analyze(&zip64);
+    assert!(!a.issues.is_empty(), "zip64: {:?}", a.issues);
 }
