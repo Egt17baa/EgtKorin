@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
+
+/** The full scan's walk (spec Plan 5b §5.5, «Qué recorre»; Task 20) over real folders. */
+class FullScanWalkerTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun file(
+        root: File,
+        rel: String,
+    ): File = File(root, rel).apply { parentFile!!.mkdirs() }.also { it.writeText(rel) }
+
+    private fun rel(
+        root: File,
+        files: Sequence<File>,
+    ): List<String> = files.map { it.path.removePrefix(root.path + "/") }.toList()
+
+    @Test
+    fun walk_is_ordered_and_resumes_after_last_path() {
+        val root = tmp.newFolder("storage")
+        // Created out of order: the walk sorts folders and names by code point, a folder's files where it sorts.
+        listOf("b.txt", "a/z.txt", "a/b/c.txt", "a.txt", "B.txt", "_.txt").forEach { file(root, it) }
+        val walker = FullScanWalker({ listOf(root) }, { emptyList() })
+        val all = rel(root, walker.walk(null))
+        assertEquals(listOf("B.txt", "_.txt", "a/b/c.txt", "a/z.txt", "a.txt", "b.txt"), all)
+        // Names compare by code point (the test JVM's file names may not be UTF-8): U+FFFD sorts before U+1F600, where
+        // a UTF-16 comparison would put the surrogates first.
+        assertEquals(
+            listOf("a", "\u00E9", "\uFFFD", "\uD83D\uDE00"),
+            listOf("\uD83D\uDE00", "\uFFFD", "a", "\u00E9").sortedWith(FullScanWalker.CODE_POINTS),
+        )
+        assertFalse(walker.truncated)
+        // The order is the one of FullScanWalker.ORDER over whole paths.
+        assertEquals(all, all.sortedWith { x, y -> FullScanWalker.ORDER.compare("${root.path}/$x", "${root.path}/$y") })
+
+        // Resumed after each path, the walk gives exactly what follows it.
+        for ((i, done) in all.withIndex()) {
+            assertEquals(all.drop(i + 1), rel(root, walker.walk("${root.path}/$done")))
+        }
+        // A last path that is gone since: the walk goes on from where it would sort.
+        assertEquals(
+            listOf("a/z.txt", "a.txt", "b.txt"),
+            rel(root, walker.walk("${root.path}/a/b/gone.txt")),
+        )
+        assertEquals(
+            listOf("a.txt", "b.txt"),
+            rel(root, walker.walk("${root.path}/a/zz")),
+        )
+    }
+
+    @Test
+    fun walk_skips_symlinks_android_data_obb_and_own_dir() {
+        val root = tmp.newFolder("storage")
+        val outside = tmp.newFolder("outside")
+        file(outside, "secret.txt")
+        file(root, "Download/x.apk")
+        file(root, "Android/data/com.other/files/d.bin")
+        file(root, "Android/obb/com.other/o.obb")
+        file(root, "Android/media/io.github.egt17baa.egtkorin/own.bin")
+        file(root, "Android/media/com.other/m.bin")
+        Files.createSymbolicLink(File(root, "link-dir").toPath(), outside.toPath())
+        Files.createSymbolicLink(File(root, "link-file.txt").toPath(), File(outside, "secret.txt").toPath())
+        val excluded =
+            FullScanRoots.excluded(listOf(root), listOf(File(root, "Android/media/io.github.egt17baa.egtkorin")))
+        val walker = FullScanWalker({ listOf(root) }, { excluded })
+
+        assertEquals(listOf("Android/media/com.other/m.bin", "Download/x.apk"), rel(root, walker.walk(null)))
+        assertTrue(walker.excludes("${root.path}/Android/data/com.other/files/d.bin"))
+        assertTrue(walker.excludes("${root.path}/android/OBB/x")) // shared storage ignores case
+        assertFalse(walker.excludes("${root.path}/Android/database.txt"))
+    }
+
+    @Test
+    fun symlink_cycle_not_followed() {
+        val root = tmp.newFolder("storage")
+        file(root, "a/f.txt")
+        Files.createSymbolicLink(File(root, "a/loop").toPath(), root.toPath())
+        Files.createSymbolicLink(File(root, "a/self").toPath(), File(root, "a").toPath())
+        val walker = FullScanWalker({ listOf(root) }, { emptyList() })
+        assertEquals(listOf("a/f.txt"), rel(root, walker.walk(null)))
+        assertFalse(walker.truncated)
+    }
+
+    @Test
+    fun depth_and_file_caps_reported() {
+        val root = tmp.newFolder("storage")
+        file(root, "1/2/ok.txt")
+        file(root, "1/2/3/deep.txt")
+        val shallow = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 2)
+        assertEquals(listOf("1/2/ok.txt"), rel(root, shallow.walk(null)))
+        assertTrue("a folder below the depth cap is said", shallow.truncated)
+        val deep = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3)
+        assertEquals(listOf("1/2/3/deep.txt", "1/2/ok.txt"), rel(root, deep.walk(null)))
+        assertFalse(deep.truncated)
+
+        listOf("a", "b", "c").forEach { file(root, "$it.txt") }
+        val capped = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3, maxFiles = 4)
+        assertEquals(listOf("1/2/3/deep.txt", "1/2/ok.txt", "a.txt", "b.txt"), rel(root, capped.walk(null)))
+        assertTrue(capped.truncated)
+        // The cap is per pass: a resumed walk counts what the pass already walked.
+        assertEquals(listOf("b.txt"), rel(root, capped.walk("${root.path}/a.txt", counted = 3)))
+        assertTrue(capped.truncated)
+        // Exactly the cap: nothing more to walk, nothing truncated.
+        val exact = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3, maxFiles = 5)
+        assertEquals(5, exact.walk(null).count())
+        assertFalse(exact.truncated)
+    }
+
+    @Test
+    fun sd_card_roots_included() {
+        val primary = tmp.newFolder("emulated", "0")
+        val sd = tmp.newFolder("1234-ABCD")
+        file(primary, "Download/p.apk")
+        file(sd, "DCIM/s.jpg")
+        file(sd, "Android/data/com.other/x.bin")
+        // The primary storage, then every mounted volume (an unmounted one has no directory); no root twice.
+        val roots = FullScanRoots.of(primary, listOf(primary, null, sd))
+        assertEquals(listOf(primary, sd), roots)
+        val walker = FullScanWalker({ roots }, { FullScanRoots.excluded(roots, emptyList()) })
+        val walked = walker.walk(null).map { it.path }.toList()
+        assertEquals(setOf("${primary.path}/Download/p.apk", "${sd.path}/DCIM/s.jpg"), walked.toSet())
+        // Roots are walked in the walk's own order, so a resume after the SD card's file is the end.
+        assertEquals(walked.sortedWith(FullScanWalker.ORDER), walked)
+        assertEquals(emptyList<File>(), walker.walk(walked.last()).toList())
+        assertEquals(listOf(walked.last()), walker.walk(walked.first()).map { it.path }.toList())
+    }
+}

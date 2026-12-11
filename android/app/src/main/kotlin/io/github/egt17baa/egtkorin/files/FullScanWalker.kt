@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import io.github.egt17baa.egtkorin.safeLog
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
+
+/**
+ * The full scan's walk (spec Plan 5b §5.5, «Qué recorre»): the regular files under [roots], in a fixed order, never
+ * through a symbolic link (a link to a file or to a folder is skipped, so no cycle can be followed), and nothing under
+ * [excluded] (`Android/data`, `Android/obb` and EgtKorin's own folders: [FullScanRoots.excluded]).
+ *
+ * **Order** ([ORDER]): roots and paths compare component by component, each name by Unicode code point; a folder's
+ * files come where its name sorts among its siblings. So the walk is resumable from the last path done ([walk]'s
+ * `after`), even when that path is gone since: the walk goes on from where it would sort.
+ *
+ * **Caps**: folders deeper than [maxDepth] levels under a root are not walked, and a pass walks at most [maxFiles]
+ * files (counted over the whole pass: a resumed walk is told how many it already walked). Either is said by
+ * [truncated], read once the sequence is consumed: a hostile tree never hangs a pass, and the result never claims it
+ * walked everything. A folder that cannot be listed is passed over (it is not a cap).
+ */
+class FullScanWalker(
+    private val roots: () -> List<File>,
+    private val excluded: () -> List<File>,
+    private val maxDepth: Int = 32,
+    private val maxFiles: Int = 200_000,
+) {
+    /** Whether the last walk met a cap (set while its sequence is consumed). */
+    @Volatile
+    var truncated: Boolean = false
+        private set
+
+    /** The roots of now, in the walk's order, without one that is inside another. */
+    fun rootsNow(): List<File> {
+        val sorted = roots().distinctBy { it.path }.sortedWith { a, b -> ORDER.compare(a.path, b.path) }
+        return sorted.filter { root -> sorted.none { it !== root && under(parts(root.path), parts(it.path)) } }
+    }
+
+    /** Whether [path] is under a folder the walk never enters (compared ignoring case, as shared storage does). */
+    fun excludes(path: String): Boolean {
+        val p = parts(path)
+        return excluded().any { underIgnoringCase(p, parts(it.path)) }
+    }
+
+    /**
+     * The regular files after [after] (null: from the start), in [ORDER]; [counted]: how many files this pass already
+     * walked, for the cap. Lazy: a folder is listed when the walk reaches it.
+     */
+    fun walk(
+        after: String?,
+        counted: Int = 0,
+    ): Sequence<File> =
+        sequence {
+            truncated = false
+            val walk = Walk(after?.let(::parts), excluded().map { parts(it.path) }, counted)
+            for (root in rootsNow()) {
+                if (walk.full) break
+                val rootParts = parts(root.path)
+                val from = walk.after
+                val before = from != null && !under(from, rootParts) && compareParts(rootParts, from) < 0
+                if (!before) visit(walk, root, rootParts, 0, from?.takeIf { under(it, rootParts) })
+            }
+        }
+
+    private class Walk(
+        val after: List<String>?,
+        val excluded: List<List<String>>,
+        var count: Int,
+    ) {
+        var full = false
+    }
+
+    /** Walks [dir] ([depth] levels under its root); [after] is set while the walk is on the resumed path's way. */
+    private suspend fun SequenceScope<File>.visit(
+        walk: Walk,
+        dir: File,
+        dirParts: List<String>,
+        depth: Int,
+        after: List<String>?,
+    ) {
+        val names = list(dir) ?: return
+        val next = after?.getOrNull(dirParts.size)
+        for (name in names.sortedWith(CODE_POINTS)) {
+            if (walk.full) return
+            val childParts = dirParts + name
+            val position = position(name, next, after, childParts.size)
+            if (position != Position.SKIP && walk.excluded.none { underIgnoringCase(childParts, it) }) {
+                entry(walk, File(dir, name), childParts, depth, after.takeIf { position == Position.ON_THE_WAY })
+            }
+        }
+    }
+
+    /** Where a name stands with the resumed path: before it, the path itself, on its way, or after it. */
+    private enum class Position { SKIP, ON_THE_WAY, AFTER }
+
+    private fun position(
+        name: String,
+        next: String?,
+        after: List<String>?,
+        size: Int,
+    ): Position {
+        if (after == null || next == null) return Position.AFTER
+        val c = CODE_POINTS.compare(name, next)
+        return when {
+            c < 0 -> Position.SKIP
+
+            c > 0 -> Position.AFTER
+
+            // The last path done itself; else the folder it was in, followed with the rest of the path.
+            after.size == size -> Position.SKIP
+
+            else -> Position.ON_THE_WAY
+        }
+    }
+
+    /** One entry of a folder: a link is skipped, a folder walked (or the depth cap said), a regular file yielded. */
+    private suspend fun SequenceScope<File>.entry(
+        walk: Walk,
+        child: File,
+        childParts: List<String>,
+        depth: Int,
+        after: List<String>?,
+    ) {
+        val attributes = attributes(child) ?: return
+        when {
+            // A link is never followed, to a file or to a folder (no cycle can be walked).
+            attributes.isSymbolicLink -> {}
+
+            attributes.isDirectory -> {
+                if (depth >= maxDepth) truncated = true else visit(walk, child, childParts, depth + 1, after)
+            }
+
+            attributes.isRegularFile -> {
+                if (walk.count >= maxFiles) {
+                    truncated = true
+                    walk.full = true
+                } else {
+                    walk.count++
+                    yield(child)
+                }
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // A folder that cannot be listed is passed over, never a failed pass.
+    private fun list(dir: File): Array<String>? =
+        try {
+            dir.list()
+        } catch (e: Exception) {
+            safeLog("full scan: a folder could not be listed", e)
+            null
+        }
+
+    /** [file]'s own attributes, never through a link; null when they cannot be read. */
+    private fun attributes(file: File): BasicFileAttributes? =
+        try {
+            Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: InvalidPathException) {
+            null
+        } catch (_: UnsupportedOperationException) {
+            null
+        }
+
+    companion object {
+        /** Names by Unicode code point (not by UTF-16 unit: a character beyond U+FFFF sorts after U+FFFD). */
+        val CODE_POINTS: Comparator<String> =
+            Comparator { a, b ->
+                var i = 0
+                var j = 0
+                var result = 0
+                while (result == 0 && i < a.length && j < b.length) {
+                    val x = a.codePointAt(i)
+                    val y = b.codePointAt(j)
+                    result = x.compareTo(y)
+                    i += Character.charCount(x)
+                    j += Character.charCount(y)
+                }
+                if (result != 0) result else (a.length - i).compareTo(b.length - j)
+            }
+
+        /** The walk's order of whole paths: component by component, by [CODE_POINTS]; a folder before what it holds. */
+        val ORDER: Comparator<String> = Comparator { a, b -> compareParts(parts(a), parts(b)) }
+
+        private fun parts(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }
+
+        private fun compareParts(
+            a: List<String>,
+            b: List<String>,
+        ): Int {
+            for (i in 0 until minOf(a.size, b.size)) {
+                val c = CODE_POINTS.compare(a[i], b[i])
+                if (c != 0) return c
+            }
+            return a.size.compareTo(b.size)
+        }
+
+        /** Whether [path] is [dir] or under it. */
+        private fun under(
+            path: List<String>,
+            dir: List<String>,
+        ): Boolean = path.size >= dir.size && dir.indices.all { path[it] == dir[it] }
+
+        private fun underIgnoringCase(
+            path: List<String>,
+            dir: List<String>,
+        ): Boolean = path.size >= dir.size && dir.indices.all { path[it].equals(dir[it], ignoreCase = true) }
+    }
+}
+
+/** The full scan's roots and the folders it never enters (spec Plan 5b §5.5). */
+object FullScanRoots {
+    /**
+     * The primary shared storage and every mounted volume (`StorageVolume.directory`; null for one not mounted), an SD
+     * card included, each once.
+     */
+    fun of(
+        primary: File,
+        volumes: List<File?>,
+    ): List<File> = (listOf(primary) + volumes.filterNotNull()).distinctBy { it.path }
+
+    /** `Android/data` and `Android/obb` of every root (Android does not let them be read), and the [own] folders. */
+    fun excluded(
+        roots: List<File>,
+        own: List<File>,
+    ): List<File> = roots.flatMap { listOf(File(it, "Android/data"), File(it, "Android/obb")) } + own
+}
