@@ -257,7 +257,7 @@
     <string name="apps_action_app_settings">Open app settings</string>
     <string name="licenses_open">Licences</string>
     <string name="licenses_title">Licences</string>
-    <string name="licenses_intro">EgtKorin is free software under the GNU General Public License, version 3 (GPL-3.0-only), and comes with no warranty. Here are its legal notice (NOTICE), the full text of the licence, and the licences and notices of the code and data sources it uses. You can select and copy the text.</string>
+    <string name="licenses_intro">EgtKorin is free software under the GNU General Public License, version 3 (GPL-3.0-only), and comes with no warranty, to the extent permitted by applicable law (sections 15 and 16 of the licence). Here are its legal notice (NOTICE), the full text of the licence, and the licences and notices of the code and data sources it uses. You can select and copy the text.</string>
     <string name="licenses_unreadable">The licences notice could not be read.</string>
     <string name="licenses_version">Version: %1$s</string>
     <string name="licenses_source">Source code of this version: %1$s</string>

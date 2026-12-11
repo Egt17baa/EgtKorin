@@ -301,3 +301,7 @@ estas cautelas obligatorias:
 
 **Es una decisión del titular:** cambiar el nombre ahora (recomendado) o mantenerlo con las cautelas
 anteriores, asumiendo de forma expresa el riesgo residual.
+
+## Decisión del titular (2026-12-11)
+
+El titular decide cambiar el nombre del proyecto antes de la primera APK pública, siguiendo la recomendación de la Adenda 3. El nombre nuevo se buscará en TMview (red EUIPN, OMPI; clases 9, 42 y 45) antes de adoptarse.

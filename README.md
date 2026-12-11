@@ -70,7 +70,8 @@ artículo 7 de la GPLv3 y los avisos de terceros están en [`NOTICE`](NOTICE).
   [`LICENSES/`](LICENSES/) y en la app (Ajustes ⇒ «Licencias»).
 - La GPL no da derechos sobre el nombre «EgtKorin». Una versión modificada debe indicar que lo es.
 
-El código de EgtKorin se escribe con ayuda de IA (Claude, de Anthropic), bajo la dirección y la revisión del
-titular, Egt17baa.
+La mayor parte del código de EgtKorin la genera una IA (Claude, de Anthropic) por encargo y bajo la
+dirección del titular, Egt17baa, que decide qué se publica. Anthropic no patrocina ni respalda este
+proyecto.
 
 Por ahora no se aceptan contribuciones externas (*pull requests* de terceros).

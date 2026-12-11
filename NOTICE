@@ -37,9 +37,11 @@ Additional terms (GNU GPL version 3, section 7)
 These terms supplement the GNU GPL version 3 for the material written for
 EgtKorin by its copyright holder, as allowed by section 7 of that License:
 
-(b) Every copy and every modified version must keep this NOTICE file intact,
-    including the third-party notices and the data source attributions, and
-    must keep showing them in the app's Appropriate Legal Notices.
+(b) Every copy and every modified version must preserve, in this NOTICE file
+    and in the app's Appropriate Legal Notices, the copyright notice, these
+    additional terms, and the third-party notices and data source
+    attributions that apply to the material it contains. Notices may be
+    added.
 (c) The origin of the material must not be misrepresented: a modified version
     must be marked in a reasonable way as different from the original and must
     not be presented as EgtKorin as released by Egt17baa.

@@ -882,3 +882,123 @@ donaciones. **No cambia ninguna recomendación y refuerza tres conclusiones:**
    no tenga ánimo de lucro. La GPLv3 (§10) prohíbe imponer restricciones adicionales a los destinatarios, que
    pueden redistribuir con fines comerciales. Además, las condiciones NC y ND no son libres (FSF) y no se pueden
    trasladar a quien recibe la APK o las listas.
+
+## Adenda — lectura de los textos (2026-12-11)
+
+He leído los textos de la rama `gpl` (*worktree* `.worktrees/gpl`, *commit* `2e1e30d`) antes de que se
+fusione. Los he comparado con este dictamen, con las decisiones del titular y con la regla «en caso de duda,
+se rechaza». Ningún texto usa «KORIN» solo como nombre.
+
+- `korin-core`, `korin-jni` y los demás nombres internos de los *crates* aparecen en `NOTICE`, pero son
+  identificadores técnicos, no uso como marca.
+- Se cambiarán cuando el titular cambie el nombre del proyecto.
+
+### Precondición que no se cumple todavía: la etiqueta `apache-2.0-final`
+
+`NOTICE` y `README.md` afirman que existe la etiqueta `apache-2.0-final` en el *commit*
+`bcb89e110c0800fb78c78894eea5e7210205d1a2ff1d67da559957f1c60990e4`. He comprobado lo siguiente:
+
+- El *commit* existe. Es el padre del primer *commit* del cambio de licencia, y su `LICENSE` es la Apache 2.0.
+- El repositorio usa SHA-256, así que un *hash* de 64 caracteres es correcto.
+- **La etiqueta no existe**, ni en local ni en `origin`. Solo existe `lists-current`.
+
+Hay que **crear y publicar la etiqueta** `apache-2.0-final` en ese *commit* **antes** de fusionar (decisión 5
+del titular). Si no, los dos textos afirman un hecho falso.
+
+### 1. `NOTICE`
+
+- **Cabecera GPL:** OK.
+  - Es el aviso estándar de la FSF, adaptado a «version 3 only».
+  - Remite a las secciones 15 a 17.
+  - Dice dónde está la fuente correspondiente (la etiqueta y el archivo adjunto de cada `vX.Y.Z`).
+  - Separa las versiones Apache anteriores y los datos propios Apache.
+- **Términos (c), (d) y (e):** OK. Coinciden con el §5.4.3 y con la decisión 3 del titular.
+- **Término (b): cambiar.** Exigir el fichero `NOTICE` «intact» a toda versión modificada va más allá de
+  lo que permite el §7(b), que solo autoriza a exigir que se conserven avisos «razonables».
+  - Con ese texto, quien quite una dependencia no podría quitar su aviso, y quien añada otra no podría
+    añadir el suyo.
+  - Un término que excede el §7 es una «further restriction» que el destinatario puede eliminar (§7,
+    párrafo 4). Eso debilitaría el término entero.
+  - El error estaba ya en mi propuesta del §5.4.3. Lo corrijo aquí.
+
+  **Actual:**
+
+  ```
+  (b) Every copy and every modified version must keep this NOTICE file intact,
+      including the third-party notices and the data source attributions, and
+      must keep showing them in the app's Appropriate Legal Notices.
+  ```
+
+  **Sustituir por:**
+
+  ```
+  (b) Every copy and every modified version must preserve, in this NOTICE file
+      and in the app's Appropriate Legal Notices, the copyright notice, these
+      additional terms, and the third-party notices and data source
+      attributions that apply to the material it contains. Notices may be
+      added.
+  ```
+
+### 2. `README.md`
+
+- **Línea 2, «App antimalware para Android.»:** OK. Es descriptiva y no promete eficacia.
+- **Sección «Licencia»:** OK. Coincide con el §5.4.4. Las salvedades son la etiqueta pendiente (ver arriba)
+  y la frase sobre el nombre, que es correcta (§7(e)).
+- **Frase de proyecto sin ánimo de lucro (es/en):** OK. «En principio» evita prometerlo para siempre.
+- **«Por ahora no se aceptan contribuciones externas»:** OK. Coincide con la decisión 8.
+- **Línea de la IA: cambiar.** «Se escribe con ayuda de IA» se queda corto frente a los hechos: 462 de los
+  466 *commits* son de Claude. Además, «bajo la revisión del titular» afirma una revisión de todo el código
+  que no consta. La mención de «Claude» y de «Anthropic» es un uso descriptivo admisible (art. 37 LM), pero
+  conviene descartar expresamente que Anthropic respalde el proyecto.
+
+  **Actual:**
+
+  > El código de EgtKorin se escribe con ayuda de IA (Claude, de Anthropic), bajo la dirección y la revisión
+  > del titular, Egt17baa.
+
+  **Sustituir por:**
+
+  > La mayor parte del código de EgtKorin la genera una IA (Claude, de Anthropic) por encargo y bajo la
+  > dirección del titular, Egt17baa, que decide qué se publica. Anthropic no patrocina ni respalda este
+  > proyecto.
+
+### 3. Pantalla «Licencias» y cadenas `licenses_*`
+
+- **Orden:** OK. Coincide con el §5.2.
+  1. Cabecera de `NOTICE`, con la versión y el enlace a la fuente de esa versión.
+  2. Texto completo de la GPL v3.
+  3. Resto de `NOTICE`: términos del §7, avisos de terceros y datos.
+  4. Texto de la Apache 2.0.
+  5. Licencias de terceros de Rust.
+  6. Licencias de terceros de Android.
+  - El texto se puede seleccionar y no se resume.
+- **Enlace a la fuente:** OK. `sourceUrl` apunta a la etiqueta `vX.Y.Z` en una *release*, al *commit* en una
+  compilación de prueba y, en otro caso, al repositorio.
+- **Títulos** (`licenses_gpl_open`, `licenses_apache_title`, `licenses_rust_title`,
+  `licenses_android_title`, `licenses_version`, `licenses_source`, etc.): OK.
+- **`licenses_intro`: cambiar.** «Sin ninguna garantía», sin más matiz, promete una exclusión que la ley
+  española no admite en todos los casos (art. 1102 CC; §15 y §16 de la GPL: «to the extent permitted by
+  applicable law»). Hay que recoger ese límite.
+  - **`values/strings.xml`. Actual:** «EgtKorin is free software under the GNU General Public License,
+    version 3 (GPL-3.0-only), and comes with no warranty. Here are…»
+    **Sustituir por:** «EgtKorin is free software under the GNU General Public License, version 3
+    (GPL-3.0-only), and comes with no warranty, to the extent permitted by applicable law (sections 15 and 16
+    of the licence). Here are…» El resto no cambia.
+  - **`values-es/strings.xml`. Actual:** «EgtKorin es software libre con la Licencia Pública General de GNU,
+    versión 3 (GPL-3.0-only), y se ofrece sin ninguna garantía. Aquí están…»
+    **Sustituir por:** «EgtKorin es software libre con la Licencia Pública General de GNU, versión 3
+    (GPL-3.0-only), y se ofrece sin ninguna garantía, en la medida en que lo permita la ley aplicable
+    (secciones 15 y 16 de la licencia). Aquí están…» El resto no cambia.
+
+### 4. Notas de la *release* (`.github/workflows/release.yml`)
+
+**OK.** El texto es «Licencia: GPL-3.0-only (LICENSE.txt; términos adicionales y avisos de terceros en
+NOTICE.txt). Código fuente correspondiente: https://github.com/…/tree/<etiqueta> y el archivo … adjunto
+(SHA-256 …)». Cumple el §6(d):
+
+- la fuente correspondiente se ofrece desde el mismo lugar que la APK;
+- el archivo se genera con `git archive` del *commit* compilado, y no hay `export-ignore` que excluya nada;
+- se adjuntan `LICENSE.txt` y `NOTICE.txt`.
+
+Sigue vigente la regla de **no borrar nunca** las etiquetas `v*` ni los archivos de fuentes de las
+*release* publicadas.
