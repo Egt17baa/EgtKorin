@@ -1542,3 +1542,49 @@ fn zipflinger_virtual_entries_stay_complete() {
     let a = analyze(&layout(before, Vec::new(), Vec::new()));
     assert!(has(&a, "unreadable"), "before: {:?}", a.issues);
 }
+
+/// Review p1: a long chain of virtual entries is walked with the deadline
+/// checked; one that expires inside it gives `time_limit`.
+#[test]
+fn virtual_entry_chain_checks_the_deadline() {
+    let ok: &[u8] = b"hello";
+    let build = |links: usize| {
+        let mut z = raw_local(b"a.txt", ok);
+        for _ in 0..links {
+            z.extend(virtual_entry(30));
+        }
+        let b_at = z.len();
+        z.extend(raw_local(b"b.txt", ok));
+        raw_directory(
+            &mut z,
+            &[
+                raw_central(b"a.txt", ok, 0),
+                raw_central(b"b.txt", ok, b_at),
+            ],
+        );
+        z
+    };
+    let checks = |z: &[u8]| {
+        let c = Counter::never();
+        let a = analyze_with(z, &FileLimits::default(), &c);
+        assert!(a.issues.is_empty(), "{:?}", a.issues);
+        c.checks.get()
+    };
+    let (plain, chain) = (build(0), build(3000));
+    let (without, with) = (checks(&plain), checks(&chain));
+    assert!(
+        with > without,
+        "{with} checks with the chain, {without} without"
+    );
+    let mut timed_out = false;
+    for n in 0..with {
+        let a = analyze_with(&chain, &FileLimits::default(), &Counter::after(n));
+        if a.issues.is_empty() {
+            assert_eq!(a.entries.len(), 2, "n {n}");
+        } else {
+            assert_eq!(a.issues, vec!["time_limit".to_string()], "n {n}");
+            timed_out = true;
+        }
+    }
+    assert!(timed_out);
+}

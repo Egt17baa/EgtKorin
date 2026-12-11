@@ -1079,12 +1079,14 @@ const MAX_VIRTUAL_ENTRIES: u32 = 1 << 16;
 /// extra field fills a hole the Android Gradle Plugin's writer left. A
 /// streaming reader reads each as an empty entry with no name: they hide
 /// nothing. Stops at `limit`, past it, or at anything else; each one
-/// costs one of `budget` (an error when spent).
+/// costs one of `budget` (an error when spent), and every 256th checks the
+/// deadline (review p1; a `TimedOut` error when expired).
 fn skip_virtual_entries<R: Read + Seek + ?Sized>(
     r: &mut R,
     mut at: u64,
     limit: Option<u64>,
     budget: &mut u32,
+    deadline: &dyn Deadline,
 ) -> io::Result<u64> {
     loop {
         if limit.is_some_and(|l| at >= l) {
@@ -1101,6 +1103,9 @@ fn skip_virtual_entries<R: Read + Seek + ?Sized>(
             return Ok(at);
         }
         *budget = budget.checked_sub(1).ok_or(io::ErrorKind::QuotaExceeded)?;
+        if *budget % 256 == 0 && deadline.expired() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let extra = u64::from(u16::from_le_bytes([h[28], h[29]]));
         at = at
             .checked_add(LFH_LEN + extra)
@@ -1120,6 +1125,7 @@ fn skip_virtual_entries<R: Read + Seek + ?Sized>(
 fn local_layout_is_contiguous<R: Read + Seek + ?Sized>(
     r: &mut R,
     mut spans: Vec<(u64, LocalEnds)>,
+    deadline: &dyn Deadline,
 ) -> io::Result<bool> {
     spans.sort_unstable_by_key(|(start, _)| *start);
     let mut budget = MAX_VIRTUAL_ENTRIES;
@@ -1131,7 +1137,7 @@ fn local_layout_is_contiguous<R: Read + Seek + ?Sized>(
     };
     let first = spans.first().map(|(start, _)| *start);
     if first != Some(0) {
-        let past = skip_virtual_entries(r, 0, first, &mut budget)?;
+        let past = skip_virtual_entries(r, 0, first, &mut budget, deadline)?;
         if Some(past) != first && is_local_header(r, past)? {
             return Ok(false);
         }
@@ -1140,7 +1146,7 @@ fn local_layout_is_contiguous<R: Read + Seek + ?Sized>(
         let next = pair[1].0;
         let mut reaches = false;
         for end in pair[0].1.iter() {
-            if skip_virtual_entries(r, end, Some(next), &mut budget)? == next {
+            if skip_virtual_entries(r, end, Some(next), &mut budget, deadline)? == next {
                 reaches = true;
                 break;
             }
@@ -1151,7 +1157,7 @@ fn local_layout_is_contiguous<R: Read + Seek + ?Sized>(
     }
     if let Some((_, ends)) = spans.last() {
         for end in ends.iter() {
-            let past = skip_virtual_entries(r, end, None, &mut budget)?;
+            let past = skip_virtual_entries(r, end, None, &mut budget, deadline)?;
             if is_local_header(r, past)? {
                 return Ok(false);
             }
@@ -1471,11 +1477,15 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
     // be checked, or a name the directory holds twice (the ZIP reader keeps
     // one record, so the other's local entry is a gap), has already made
     // the walk incomplete.
-    if spans.len() == archive.len()
-        && !archive.has_duplicate_names()
-        && !local_layout_is_contiguous(r, spans).unwrap_or(false)
-    {
-        st.walk.flag(WalkIssue::Unreadable);
+    if spans.len() == archive.len() && !archive.has_duplicate_names() {
+        match local_layout_is_contiguous(r, spans, st.deadline) {
+            Ok(true) => {}
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                st.walk.flag(WalkIssue::TimeLimit);
+                st.stop = true;
+            }
+            Ok(false) | Err(_) => st.walk.flag(WalkIssue::Unreadable),
+        }
     }
 }
 
