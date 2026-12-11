@@ -1791,6 +1791,21 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   documento es de un `DocumentsProvider` con `FLAG_SUPPORTS_DELETE` en `FLAGS`; se abre y se hashea otra vez y solo
   se mueve si sigue siendo el analizado (coincidencia ⇒ `KNOWN_MALWARE`, marcada como ya avisada porque la movió el
   usuario; riesgo ⇒ `RISK_BY_USER`). Si no, la pantalla dice que se borre desde la app de origen.
+- **`ProviderGate`: el proveedor de otra app nunca bloquea nada de la app** (tarea 24, revisión I1 e I2;
+  `files/ProviderGate`). Toda llamada al proveedor de un documento elegido o compartido (`query` del nombre, el
+  tamaño y `FLAGS`, `openFileDescriptor`, la lectura y `deleteDocument`) va por esta puerta, una sola para todo el
+  proceso: en sus propios hilos (como mucho 4, nunca `Dispatchers.IO`), con plazo y `CancellationSignal`. Pasado el
+  plazo la llamada se abandona (se cancela la señal y se cierra el descriptor; lo que devuelva luego se cierra y se
+  borra) y el archivo queda «No se pudo analizar» (`unreadable`), nunca «Sin coincidencias». Con todos los hilos
+  ocupados por proveedores que no contestan, una llamada nueva se rechaza en el acto. Como mucho 2 archivos elegidos
+  o compartidos se analizan o se mueven a la vez en todo el proceso (los demás esperan su turno sin hilo); cada
+  documento se copia primero a `cacheDir/picked` (como mucho 256 MiB; más, o menos de lo que declaró, es
+  `unreadable`) y todas las copias juntas no pasan de 512 MiB. El motor y la cuarentena solo leen esa copia.
+  «Mover a cuarentena»: la cuarentena guarda la copia privada (`Quarantine.move` rechaza un documento elegido sin
+  copia privada), y **después, fuera de su cerrojo**, se pide al proveedor que borre el documento (30 s). Si dice que
+  no, la copia se borra otra vez y el archivo no se movió (`PROVIDER_REFUSED_DELETE`); si no contesta o falla, la
+  copia se queda en la cuarentena y la pantalla dice que se borre desde su app. Un proveedor colgado nunca retiene el
+  cerrojo de la cuarentena ni la cola de capturas automáticas.
 - **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
   documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y cuando
   el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un

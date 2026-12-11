@@ -95,13 +95,13 @@ class SaveAsRestoreTest {
         runBlocking {
             val bytes = File(tmp.root, "picked").apply { writeText(CONTENT) }
             val uri = Uri.parse("content://provider/document/picked")
-            fs.documents += uri
+            // Its private copy, as PickedScans hands it to the quarantine.
             val file =
                 OpenedFile(
                     ParcelFileDescriptor.open(bytes, ParcelFileDescriptor.MODE_READ_ONLY),
                     FakeQuarantineFs.identityOf(bytes),
                     "evil.apk",
-                    null,
+                    bytes,
                 ).also { opened += it }
             val moved =
                 quarantine.move(file, FileSource.Picked(uri), sha(CONTENT), QuarantineReason.KNOWN_MALWARE, emptyList())

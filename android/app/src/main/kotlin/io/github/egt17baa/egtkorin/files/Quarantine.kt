@@ -134,9 +134,13 @@ class Quarantine(
      * Moves [file] (opened from [source], analysed with [sha256]) to the quarantine (spec §5.6, «Mover»): row
      * `MOVING`; at least its size + 16 MiB free, or [MoveFailure.NO_SPACE]; a copy from the same descriptor, from
      * offset 0, to `<id>.part`, synced, whose hash must be [sha256] (if not, [MoveResult.Changed]); renamed to
-     * `<id>.q`; then the original goes: a path only if it still names the opened file (if not, [MoveResult.Changed]),
-     * a picked document through its provider (refused: [MoveFailure.PROVIDER_REFUSED_DELETE]); row `HELD`. Any
-     * failure before the original goes deletes the copy and the row and leaves the file where it was.
+     * `<id>.q`; then a path goes only if it still names the opened file (if not, [MoveResult.Changed]); row `HELD`.
+     * Any failure before the original goes deletes the copy and the row and leaves the file where it was.
+     *
+     * A picked document is never read nor deleted here (review of Task 24, I1: nothing under [lock] may wait for
+     * another app's provider): [file] must be its private copy ([OpenedFile.temp], made by [ProviderGate.stage]), and
+     * the caller asks its provider to delete it once this returns [MoveResult.Moved]. Without a private copy it is
+     * [MoveFailure.OTHER], untouched.
      */
     @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
     suspend fun move(
@@ -331,6 +335,8 @@ class Quarantine(
         reason: QuarantineReason,
         findings: List<FileFinding>,
     ): MoveResult {
+        // A picked document is read only from its private copy: never another app's descriptor under the lock.
+        if (source is FileSource.Picked && file.temp == null) return MoveResult.NotMoved(MoveFailure.OTHER)
         val part = File(dir, id + PART)
         val q = File(dir, id + STORED)
         val size = file.identity?.size ?: file.pfd.statSize
@@ -350,12 +356,9 @@ class Quarantine(
         } catch (e: IOException) {
             return abandon(row, MoveResult.NotMoved(moveFailureOf(e)))
         }
-        // `<id>.q` holds the analysed bytes and the original is still in its place: now the original goes.
-        val refused =
-            when (source) {
-                is FileSource.Path -> releasePath(file, source.file)
-                is FileSource.Picked -> releasePicked(source)
-            }
+        // `<id>.q` holds the analysed bytes and the original is still in its place: now a path goes (a picked
+        // document goes afterwards, through its provider, outside the lock: PickedScans.move).
+        val refused = (source as? FileSource.Path)?.let { releasePath(file, it.file) }
         if (refused != null) return abandon(row, refused)
         dao.upsert(row.copy(state = QuarantineState.HELD, size = copied))
         return MoveResult.Moved(id)
@@ -407,9 +410,6 @@ class Quarantine(
             MoveResult.NotMoved(moveFailureOf(e))
         }
     }
-
-    private fun releasePicked(source: FileSource.Picked): MoveResult? =
-        if (fs.deleteDocument(source.uri)) null else MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE)
 
     /**
      * Undoes a move whose original is still in its place: the part, the copy, then the row. A copy that cannot be

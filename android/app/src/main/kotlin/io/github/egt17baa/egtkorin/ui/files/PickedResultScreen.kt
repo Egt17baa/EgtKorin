@@ -139,6 +139,8 @@ private fun Details(
     if (verdict == FileVerdict.KNOWN_MALWARE || verdict == FileVerdict.RISK) {
         if (moved) {
             NoticeCard(stringResource(R.string.files_detail_moved))
+            // Its provider did not say it deleted the document: it may still be in that app.
+            if (result.sourceLeft) NoticeCard(stringResource(R.string.files_picked_delete_from_source))
         } else if (result.canMove) {
             MoveButton(enabled = !moving, onMove = onMove)
             NoticeCard(stringResource(R.string.files_picked_restore_may_not_return))

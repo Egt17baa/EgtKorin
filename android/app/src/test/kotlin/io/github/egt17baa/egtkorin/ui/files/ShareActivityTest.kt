@@ -8,9 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.files.AndroidDocumentCalls
+import io.github.egt17baa.egtkorin.files.DocumentCalls
 import io.github.egt17baa.egtkorin.files.FileHash
 import io.github.egt17baa.egtkorin.files.FileScanEngine
 import io.github.egt17baa.egtkorin.files.FileScanOutcome
@@ -20,6 +24,7 @@ import io.github.egt17baa.egtkorin.files.OpenedFile
 import io.github.egt17baa.egtkorin.files.ParsedAnalysis
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.PipeProvider
+import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.ui.PICK
 import io.github.egt17baa.egtkorin.ui.PICK_TYPES
 import org.junit.After
@@ -37,6 +42,7 @@ import org.w3c.dom.Element
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -60,18 +66,27 @@ class ShareActivityTest {
             .setType("*/*")
             .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(streams))
 
-    // --- A scan over the real resolver: the engine opens each document read-only and hashes what it reads ---
+    // --- A scan over the real resolver: the gate opens each document read-only; the engine hashes its copy ---
 
-    private val opens = mutableListOf<Uri>()
+    private val opens = CopyOnWriteArrayList<Uri>()
+
+    /** The device's provider calls, recording what is opened. */
+    private val documentCalls by lazy {
+        val device = AndroidDocumentCalls(context.contentResolver)
+        object : DocumentCalls by device {
+            override fun open(
+                uri: Uri,
+                signal: CancellationSignal,
+            ): ParcelFileDescriptor {
+                opens += uri
+                return device.open(uri, signal)
+            }
+        }
+    }
 
     private val engine =
         object : FileScanEngine {
-            override suspend fun open(source: FileSource): OpenedFile {
-                val uri = (source as FileSource.Picked).uri
-                opens += uri
-                val pfd = context.contentResolver.openFileDescriptor(uri, "r")!!
-                return OpenedFile(pfd, null, "shared.bin", null)
-            }
+            override suspend fun open(source: FileSource): OpenedFile = error("the gate opens, never the engine")
 
             override suspend fun hash(file: OpenedFile): FileHash {
                 val bytes = FileInputStream(file.pfd.fileDescriptor).readBytes()
@@ -104,7 +119,16 @@ class ShareActivityTest {
         Robolectric.setupContentProvider(PipeProvider::class.java, "pipes")
         ShareActivity.overrides =
             ShareActivity.Overrides(
-                scans = { PickedScans(engine, { _, _, _, _, _ -> error("never moved here") }, {}, { false }) },
+                scans = {
+                    PickedScans(
+                        engine = engine,
+                        gate = ProviderGate(documentCalls, File(it.cacheDir, "picked")),
+                        hold = { _, _, _, _, _ -> error("never moved here") },
+                        discard = { error("never moved here") },
+                        markTold = {},
+                        isDocumentUri = { false },
+                    )
+                },
                 readable = { uri ->
                     readableAsked += uri
                     uri.authority == "pipes"

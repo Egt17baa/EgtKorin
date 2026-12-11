@@ -8,6 +8,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -23,12 +24,15 @@ import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -42,10 +46,16 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * «Analizar archivo» and «Compartir» (Plan 5b Task 24, spec §5.8): one-off results over a fake engine and the real
- * quarantine with its fakes, and the real engine over a real `ContentProvider` that hands out a pipe.
+ * «Analizar archivo» and «Compartir» (Plan 5b Task 24, spec §5.8): one-off results over a fake engine, the real
+ * [ProviderGate] over a fake provider whose calls may block for real (a latch, as a Binder call that never returns),
+ * and the real quarantine with its fakes; then the real engine over real `ContentProvider`s through the real resolver.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -59,10 +69,13 @@ class PickedScansTest {
     private val restored = FakeRestoredFileDao(cutter)
     private val results = FakeFileScanDao(cutter)
     private var nextId = 0
-    private val opened = mutableListOf<OpenedFile>()
+    private val opened = CopyOnWriteArrayList<OpenedFile>()
+    private val calls = FakeDocumentCalls()
 
     @After
     fun closeAll() {
+        calls.hang.countDown()
+        StallProvider.hang.countDown()
         opened.forEach { it.close() }
     }
 
@@ -82,29 +95,25 @@ class PickedScansTest {
         )
     }
 
-    // --- A fake engine: each document's bytes live in a file; known hashes and findings are set per test ---
+    private val staging by lazy { File(tmp.root, "cache/picked") }
+    private val gate by lazy { ProviderGate(calls, staging) }
 
-    private val documents = mutableMapOf<Uri, File>()
+    // --- A fake engine: it only ever sees the private copy; known hashes and findings are set per test ---
+
     private val known = mutableSetOf<String>()
     private var findings = emptyList<FileFinding>()
-    private val engineOpens = mutableListOf<FileSource>()
-    private var openFailure: Exception? = null
-    private var openDelayMs = 0L
+    private val scanning = AtomicInteger()
+    private val mostScanning = AtomicInteger()
+    private var scanDelayMs = 0L
 
     private val engine =
         object : FileScanEngine {
-            override suspend fun open(source: FileSource): OpenedFile {
-                engineOpens += source
-                openFailure?.let { throw it }
-                if (openDelayMs > 0) delay(openDelayMs)
-                val uri = (source as FileSource.Picked).uri
-                val file = documents[uri] ?: throw FileNotFoundException("no document")
-                val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                return OpenedFile(pfd, FakeQuarantineFs.identityOf(file), "evil.apk", null).also { opened += it }
-            }
+            override suspend fun open(source: FileSource): OpenedFile = error("PickedScans opens nothing itself")
 
             override suspend fun hash(file: OpenedFile): FileHash {
-                val bytes = documents.values.first { FakeQuarantineFs.identityOf(it) == file.identity }.readBytes()
+                val copy = checkNotNull(file.temp) { "only the private copy is ever hashed" }
+                assertTrue("the copy is private", copy.startsWith(staging))
+                val bytes = copy.readBytes()
                 val sha = sha(bytes)
                 return FileHash(true, sha, bytes.size.toLong(), null, sha in known, 0, nameRuleRan = true)
             }
@@ -112,14 +121,21 @@ class PickedScansTest {
             override suspend fun analyze(
                 file: OpenedFile,
                 hash: FileHash,
-            ): FileScanOutcome =
-                FileScanOutcome(
+            ): FileScanOutcome {
+                mostScanning.accumulateAndGet(scanning.incrementAndGet(), ::maxOf)
+                try {
+                    if (scanDelayMs > 0) delay(scanDelayMs)
+                } finally {
+                    scanning.decrementAndGet()
+                }
+                return FileScanOutcome(
                     hash,
                     ParsedAnalysis("other", findings, emptyList(), null, emptyList()),
                     null,
                     emptyList(),
                     null,
                 )
+            }
 
             override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? = null
         }
@@ -129,22 +145,25 @@ class PickedScansTest {
         content: String = "content $n",
     ): Uri {
         val uri = Uri.parse("content://provider/document/$n")
-        documents[uri] = File(tmp.root, "doc$n").apply { writeText(content) }
-        fs.documents += uri
+        calls.documents[uri] = File(tmp.root, "doc$n").apply { writeText(content) }
         return uri
     }
 
-    private var deletable: (Uri) -> Boolean = { true }
+    private var isDocument: (Uri) -> Boolean = { true }
     private val marks = mutableListOf<String>()
 
-    private fun scans(budgetMs: Long = PickedScans.FILE_BUDGET_MS) =
-        PickedScans(
-            engine,
-            quarantine::move,
-            { id -> marks += id },
-            { deletable(it) },
-            budgetMs,
-        )
+    private fun scans(
+        budgetMs: Long = PickedScans.FILE_BUDGET_MS,
+        through: ProviderGate = gate,
+    ) = PickedScans(
+        engine,
+        through,
+        quarantine::move,
+        quarantine::delete,
+        { id -> marks += id },
+        { isDocument(it) },
+        budgetMs,
+    )
 
     @Before
     fun resetProviders() {
@@ -156,6 +175,29 @@ class PickedScansTest {
         assertTrue("quarantine rows: ${dao.rows.value}", dao.rows.value.isEmpty())
         assertTrue("result rows: ${results.rows.value}", results.rows.value.isEmpty())
         assertTrue("restored rows: ${restored.rows}", restored.rows.isEmpty())
+    }
+
+    private fun assertNotRead(result: PickedResult) {
+        assertNull("nothing read is ever a verdict", result.scan)
+        assertEquals(FileVerdict.UNSCANNED, result.decision?.verdict)
+        assertEquals("«No se pudo leer el archivo entero»", listOf("unreadable"), result.decision?.issues)
+        assertFalse(result.canMove)
+    }
+
+    /** Waits (for real) until a provider call is blocked inside the fake provider. */
+    private fun awaitBlocked() = assertTrue("a call blocked", calls.entered.tryAcquire(10, TimeUnit.SECONDS))
+
+    /** Another capture, as the file queue's: a path moved to the quarantine, which takes its lock. */
+    private suspend fun capture(): MoveResult {
+        val f = File(tmp.root, "Download/capture.apk").apply { parentFile!!.mkdirs() }.also { it.writeText("capture") }
+        val file =
+            OpenedFile(
+                ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY),
+                FakeQuarantineFs.identityOf(f),
+                f.name,
+                null,
+            ).also { opened += it }
+        return quarantine.move(file, FileSource.Path(f), sha("capture"), QuarantineReason.KNOWN_MALWARE, emptyList())
     }
 
     // --- Tests ---
@@ -173,7 +215,10 @@ class PickedScansTest {
             assertEquals(FileVerdict.KNOWN_MALWARE, result.decision?.verdict)
             assertEquals("evil.apk", result.name)
             assertTrue("offered, never done", result.canMove)
-            assertTrue("the document is still there", uri in fs.documents)
+            assertTrue("the document is still there", uri in calls.documents)
+            assertTrue("nothing deleted", calls.deletes.isEmpty())
+            assertTrue("the private copy is gone", staging.listFiles().orEmpty().isEmpty())
+            assertEquals("its room is free again", 0L, gate.inFlightBytes)
             assertNothingStored()
         }
 
@@ -183,53 +228,55 @@ class PickedScansTest {
             val match = document(1)
             val clean = document(2)
             known += sha("content 1")
-            deletable = { false }
+            calls.deletable = { false }
             val refused = scans()
             refused.scan(listOf(match, clean))
             assertEquals(listOf(false, false), refused.results.value.map { it.canMove })
             assertTrue("not offered: not moved", refused.move(match) is MoveResult.NotMoved)
 
-            deletable = { it == match }
+            calls.deletable = { it == match }
+            isDocument = { false }
+            val notDocument = scans()
+            notDocument.scan(listOf(match))
+            assertFalse(
+                "not a DocumentsProvider's document",
+                notDocument.results.value
+                    .single()
+                    .canMove,
+            )
+
+            isDocument = { true }
             val allowed = scans()
             allowed.scan(listOf(match, clean))
             assertEquals("only a match or a risk", listOf(true, false), allowed.results.value.map { it.canMove })
 
             findings = listOf(FileFinding("office_macro", null))
-            deletable = { true }
+            calls.deletable = { true }
             allowed.scan(listOf(clean))
-            assertEquals(
-                FileVerdict.RISK,
-                allowed.results.value
-                    .single()
-                    .decision
-                    ?.verdict,
-            )
-            assertTrue(
-                "a risk may be moved by the user",
-                allowed.results.value
-                    .single()
-                    .canMove,
-            )
+            val risk = allowed.results.value.single()
+            assertEquals(FileVerdict.RISK, risk.decision?.verdict)
+            assertTrue("a risk may be moved by the user", risk.canMove)
             assertNothingStored()
         }
 
     @Test
-    fun provider_flags_are_read_from_the_document() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        FlagsProvider.flags = DocumentsContract.Document.FLAG_SUPPORTS_DELETE
-        Robolectric.setupContentProvider(FlagsProvider::class.java, "flags")
-        val uri = Uri.parse("content://flags/document/1")
-        assertTrue(PickedScans.providerDeletes(context.contentResolver, uri))
-        FlagsProvider.flags = DocumentsContract.Document.FLAG_SUPPORTS_WRITE
-        assertFalse(PickedScans.providerDeletes(context.contentResolver, uri))
-        FlagsProvider.flags = null
-        assertFalse(
-            "no FLAGS column: not a document that can be deleted",
-            PickedScans.providerDeletes(context.contentResolver, uri),
-        )
-        FlagsProvider.fail = true
-        assertFalse("a provider that throws cannot delete", PickedScans.providerDeletes(context.contentResolver, uri))
-    }
+    fun provider_flags_are_read_from_the_document() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val device = AndroidDocumentCalls(context.contentResolver)
+            FlagsProvider.flags = DocumentsContract.Document.FLAG_SUPPORTS_DELETE
+            Robolectric.setupContentProvider(FlagsProvider::class.java, "flags")
+            val uri = Uri.parse("content://flags/document/1")
+            assertTrue(device.deletes(uri, CancellationSignal()))
+            FlagsProvider.flags = DocumentsContract.Document.FLAG_SUPPORTS_WRITE
+            assertFalse(device.deletes(uri, CancellationSignal()))
+            FlagsProvider.flags = null
+            val noFlags = device.deletes(uri, CancellationSignal())
+            assertFalse("no FLAGS column: not a document that can be deleted", noFlags)
+            FlagsProvider.fail = true
+            val real = ProviderGate(device, staging)
+            assertFalse("a provider that throws cannot delete", real.deletes(uri, 5_000))
+        }
 
     @Test
     fun picked_move_uses_delete_document() =
@@ -242,7 +289,8 @@ class PickedScansTest {
             val moved = scans.move(uri)
 
             assertTrue("moved: $moved", moved is MoveResult.Moved)
-            assertFalse("the provider deleted the document", uri in fs.documents)
+            assertEquals("the provider deleted the document", listOf(uri), calls.deletes)
+            assertFalse(uri in calls.documents)
             val row =
                 dao.rows.value.values
                     .single()
@@ -252,13 +300,11 @@ class PickedScansTest {
             assertEquals(QuarantineReason.KNOWN_MALWARE, row.reason)
             assertEquals(QuarantineState.HELD, row.state)
             assertEquals("the user moved it: no «movido» alert", listOf(row.id), marks)
-            assertFalse(
-                "not offered twice",
-                scans.results.value
-                    .single()
-                    .canMove,
-            )
+            val shown = scans.results.value.single()
+            assertFalse("not offered twice", shown.canMove)
+            assertFalse("its provider deleted it", shown.sourceLeft)
             assertTrue("no result row", results.rows.value.isEmpty())
+            assertTrue("no private copy left", staging.listFiles().orEmpty().isEmpty())
         }
 
     @Test
@@ -266,16 +312,14 @@ class PickedScansTest {
         runBlocking {
             val uri = document(1)
             known += sha("content 1")
-            fs.deleteDocumentSupported = false
+            calls.deleteAnswer = false
             val scans = scans()
             scans.scan(listOf(uri))
 
             val moved = scans.move(uri)
 
-            assertEquals(
-                MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE),
-                moved,
-            )
+            assertEquals(MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE), moved)
+            assertTrue(uri in calls.documents)
             assertNothingStored()
         }
 
@@ -286,10 +330,11 @@ class PickedScansTest {
             known += sha("content 1")
             val scans = scans()
             scans.scan(listOf(uri))
-            documents.getValue(uri).writeText("something else")
+            calls.documents.getValue(uri).writeText("something else")
 
             assertEquals(MoveResult.Changed, scans.move(uri))
-            assertTrue(uri in fs.documents)
+            assertTrue(uri in calls.documents)
+            assertTrue("never asked to delete", calls.deletes.isEmpty())
             assertNothingStored()
         }
 
@@ -321,11 +366,7 @@ class PickedScansTest {
             assertEquals(MAX_SHARED, scans.scan(hostile + uris))
 
             assertEquals(uris.take(MAX_SHARED), scans.results.value.map { it.uri })
-            assertEquals(
-                "no other scheme is ever opened",
-                uris.take(MAX_SHARED).map { FileSource.Picked(it) },
-                engineOpens,
-            )
+            assertEquals("no other scheme is ever opened", uris.take(MAX_SHARED), calls.opens.toList())
             assertNothingStored()
         }
 
@@ -333,25 +374,166 @@ class PickedScansTest {
     fun hostile_provider_failures_and_stalls_are_unscanned_results() =
         runBlocking {
             val uri = document(1)
-            openFailure = SecurityException("no grant")
+            calls.openFailure = SecurityException("no grant")
             val scans = scans()
             scans.scan(listOf(uri))
-            val refused = scans.results.value.single()
-            assertNull(refused.decision)
-            assertFalse(refused.canMove)
+            assertNotRead(scans.results.value.single())
 
-            openFailure = null
-            openDelayMs = 5_000
-            val slow = scans(budgetMs = 50)
+            // A provider whose open never returns (a thread blocked for real, not a suspension).
+            calls.openFailure = null
+            calls.openHangs = true
+            val slow = scans(budgetMs = 300)
+            val started = System.nanoTime()
             assertEquals(1, slow.scan(listOf(uri)))
-            assertNull(
-                "past the budget: «No se pudo analizar»",
-                slow.results.value
+            val tookMs = (System.nanoTime() - started) / 1_000_000
+            assertNotRead(slow.results.value.single())
+            assertTrue("answered at its deadline, not when the provider is done: $tookMs ms", tookMs < 5_000)
+            assertEquals("the provider is still blocked", 1L, calls.hang.count)
+            assertTrue("on the gate's own threads", gate.busyThreads in 1..ProviderGate.MAX_THREADS)
+            assertNothingStored()
+
+            calls.hang.countDown()
+            assertTrue("the abandoned call left no copy", waitUntil { staging.listFiles().orEmpty().isEmpty() })
+            assertTrue("and no room taken", waitUntil { gate.inFlightBytes == 0L })
+        }
+
+    @Test
+    fun a_provider_that_never_deletes_never_holds_the_quarantine() =
+        runBlocking {
+            val uri = document(1)
+            known += sha("content 1")
+            val scans = scans(budgetMs = 500)
+            scans.scan(listOf(uri))
+            calls.deleteHangs = true
+
+            val move = async(Dispatchers.Default) { scans.move(uri) }
+            awaitBlocked()
+            // The provider holds its delete; the quarantine's lock is free: another capture goes through meanwhile.
+            val other = withTimeout(10_000) { capture() }
+            assertTrue("another capture is not held up: $other", other is MoveResult.Moved)
+            assertTrue("the delete is still blocked", move.isActive)
+            assertTrue("a recovery is not held up either", withTimeout(10_000) { quarantine.recover() } >= 0)
+
+            val moved = withTimeout(10_000) { move.await() }
+            assertTrue("its copy is held: $moved", moved is MoveResult.Moved)
+            val shown = scans.results.value.single()
+            assertTrue("the user is told to delete it from its app", shown.sourceLeft)
+            assertFalse(shown.canMove)
+            assertEquals(
+                "both held, the picked one never given up for a delete that did not answer",
+                2,
+                dao.rows.value.values
+                    .count { it.state == QuarantineState.HELD },
+            )
+        }
+
+    @Test
+    fun a_provider_that_stalls_the_copy_never_holds_the_quarantine() =
+        runBlocking {
+            val uri = document(1)
+            known += sha("content 1")
+            val scans = scans(budgetMs = 500)
+            scans.scan(listOf(uri))
+            calls.openHangs = true
+
+            val move = async(Dispatchers.Default) { scans.move(uri) }
+            awaitBlocked()
+            val other = withTimeout(10_000) { capture() }
+            assertTrue("another capture is not held up: $other", other is MoveResult.Moved)
+
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), withTimeout(10_000) { move.await() })
+            assertTrue("never asked to delete what was not held", calls.deletes.isEmpty())
+            assertEquals("only the capture", 1, dao.rows.value.size)
+        }
+
+    @Test
+    fun many_simultaneous_shares_are_bounded() =
+        runBlocking {
+            // Thirty shared files from ten «Compartir» screens at once, from a provider that never answers.
+            calls.openHangs = true
+            val shares = (1..10).map { n -> scans(budgetMs = 300) to (1..3).map { document(n * 10 + it) } }
+            val started = System.nanoTime()
+            val most = AtomicInteger()
+            val watch =
+                async(Dispatchers.Default) {
+                    while (true) {
+                        most.accumulateAndGet(gate.busyThreads, ::maxOf)
+                        delay(5)
+                    }
+                }
+            withTimeout(60_000) {
+                shares.map { (scans, uris) -> async(Dispatchers.Default) { scans.scan(uris) } }.awaitAll()
+            }
+            watch.cancel()
+            val tookS = (System.nanoTime() - started) / 1_000_000_000
+            for ((scans, _) in shares) scans.results.value.forEach(::assertNotRead)
+            assertEquals(30, shares.sumOf { (scans, _) -> scans.results.value.size })
+            assertTrue("never more threads than the gate's: ${most.get()}", most.get() <= ProviderGate.MAX_THREADS)
+            assertTrue("blocked calls are abandoned, not waited for: $tookS s", tookS < 30)
+            assertTrue("no copy room taken", gate.inFlightBytes == 0L)
+
+            // Once the provider answers, its threads come back and a legitimate share is analysed.
+            calls.openHangs = false
+            calls.hang.countDown()
+            assertTrue(waitUntil { gate.busyThreads == 0 })
+            val legit = scans()
+            legit.scan(listOf(document(99)))
+            assertEquals(
+                FileVerdict.NO_MATCH,
+                legit.results.value
                     .single()
-                    .scan,
+                    .decision
+                    ?.verdict,
             )
             assertNothingStored()
         }
+
+    @Test
+    fun at_most_two_picked_files_are_analysed_at_a_time() =
+        runBlocking {
+            scanDelayMs = 100
+            val shares = (1..6).map { n -> scans() to (1..2).map { document(n * 10 + it) } }
+
+            withTimeout(60_000) {
+                shares.map { (scans, uris) -> async(Dispatchers.Default) { scans.scan(uris) } }.awaitAll()
+            }
+
+            assertEquals("two at a time in the whole process, never more", 2, mostScanning.get())
+            assertEquals(12, shares.sumOf { (scans, _) -> scans.results.value.count { it.scan != null } })
+        }
+
+    @Test
+    fun a_copy_past_its_cap_or_past_the_room_left_is_not_read_whole() =
+        runBlocking {
+            val big = document(1, "x".repeat(64))
+            val capped = scans(through = ProviderGate(calls, staging, copyCap = 32))
+            capped.scan(listOf(big))
+            assertNotRead(capped.results.value.single())
+
+            val roomless = scans(through = ProviderGate(calls, staging, maxInFlightBytes = 32))
+            roomless.scan(listOf(big))
+            assertNotRead(roomless.results.value.single())
+
+            val fits = scans(through = ProviderGate(calls, staging, copyCap = 64, maxInFlightBytes = 64))
+            fits.scan(listOf(big))
+            assertEquals(
+                FileVerdict.NO_MATCH,
+                fits.results.value
+                    .single()
+                    .decision
+                    ?.verdict,
+            )
+            assertTrue("no copy left", staging.listFiles().orEmpty().isEmpty())
+        }
+
+    /** Polls [done] for up to 10 s (abandoned provider threads finish on their own time). */
+    private suspend fun waitUntil(done: () -> Boolean): Boolean {
+        repeat(1_000) {
+            if (done()) return true
+            delay(10)
+        }
+        return done()
+    }
 
     // --- The real engine over a provider that hands out a pipe ---
 
@@ -383,7 +565,7 @@ class PickedScansTest {
                 fd: Int,
                 budgetMs: Long,
             ): String {
-                val bytes = contentOf.getValue(fd)
+                val bytes = bytesOf(fd)
                 return """{"hashes":true,"sha256":"${sha(bytes)}","size":${bytes.size},"known":false,"issue":null}"""
             }
 
@@ -403,7 +585,9 @@ class PickedScansTest {
         }
 
     private val analysed = mutableListOf<ByteArray>()
-    private val contentOf = mutableMapOf<Int, ByteArray>()
+
+    /** What a descriptor holds, read through `/proc` (the engine is handed only the private copy's descriptor). */
+    private fun bytesOf(fd: Int): ByteArray = File("/proc/self/fd/$fd").readBytes()
 
     private val analyzer =
         object : Analyzer {
@@ -411,7 +595,7 @@ class PickedScansTest {
                 fd: ParcelFileDescriptor,
                 budgetMs: Long,
             ): AnalyzerOutcome {
-                analysed += contentOf.getValue(fd.fd)
+                analysed += bytesOf(fd.fd)
                 val json =
                     """{"v":1,"kind":"file","analyzer":1,"format":"other","findings":[],"entries":[],"apk":null,""" +
                         """"issues":[]}"""
@@ -429,50 +613,28 @@ class PickedScansTest {
             override fun releaseIfIdle() = Unit
         }
 
-    /** The device's opening through the real `ContentResolver`; a pipe is said to be one (the JVM has no `lseek`). */
+    /** The real engine; it opens nothing here (PickedScans hands it the private copy). */
     private fun realEngine(): NativeFileScanEngine {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val device = AndroidFileOpening(context.contentResolver)
-        val opening =
-            object : FileOpening by device {
-                override fun openUri(uri: Uri): ParcelFileDescriptor {
-                    val opened = device.openUri(uri)
-                    contentOf[opened.fd] = PipeProvider.content
-                    return opened
-                }
-
-                override fun openPath(file: File): ParcelFileDescriptor {
-                    val opened = device.openPath(file)
-                    contentOf[opened.fd] = file.readBytes()
-                    return opened
-                }
-
-                override fun identity(pfd: ParcelFileDescriptor): FileIdentity? = null
-
-                override fun seekable(pfd: ParcelFileDescriptor): Boolean = false
-
-                override fun awaitReadable(
-                    pfd: ParcelFileDescriptor,
-                    timeoutMs: Int,
-                ): Boolean = true
-
-                override fun checkError(pfd: ParcelFileDescriptor) = Unit
-            }
         return NativeFileScanEngine(
             native = native,
             trackersJson = { "{}" },
             hashesPath = { "/lists/hashes.khs" },
             analyzer = analyzer,
-            cacheDir = tmp.newFolder("cache"),
+            cacheDir = tmp.newFolder("cache-engine"),
             trackerIds = { emptySet() },
-            opening = opening,
+            opening = AndroidFileOpening(context.contentResolver),
             structureCap = 1024,
         )
     }
 
-    private fun pipeScans(): PickedScans {
+    /** The real engine behind the real gate, over the real resolver. */
+    private fun realScans(budgetMs: Long = PickedScans.FILE_BUDGET_MS): PickedScans {
         Robolectric.setupContentProvider(PipeProvider::class.java, "pipes")
-        return PickedScans(realEngine(), quarantine::move, {}, { false })
+        Robolectric.setupContentProvider(StallProvider::class.java, "stalls")
+        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+        val device = ProviderGate(AndroidDocumentCalls(resolver), staging)
+        return PickedScans(realEngine(), device, quarantine::move, quarantine::delete, {}, { false }, budgetMs)
     }
 
     @Test
@@ -480,7 +642,7 @@ class PickedScansTest {
         runBlocking {
             PipeProvider.content = "shared through a pipe".toByteArray()
             PipeProvider.declared = PipeProvider.content.size.toLong()
-            val scans = pipeScans()
+            val scans = realScans()
 
             assertEquals(1, scans.scan(listOf(Uri.parse("content://pipes/shared"))))
 
@@ -503,17 +665,30 @@ class PickedScansTest {
         runBlocking {
             PipeProvider.content = "small".toByteArray()
             PipeProvider.declared = Long.MAX_VALUE
-            val scans = pipeScans()
+            val scans = realScans()
 
             scans.scan(listOf(Uri.parse("content://pipes/huge")))
 
-            val result = scans.results.value.single()
             assertTrue("never analysed", analysed.isEmpty())
-            assertNull("a pipe short of its declared size has no hash", result.scan?.hash?.sha256)
-            assertEquals(FileVerdict.UNSCANNED, result.decision?.verdict)
-            assertFalse(result.canMove)
-            assertNotNull(result.decision)
+            assertNotRead(scans.results.value.single())
+            assertTrue("no copy left", staging.listFiles().orEmpty().isEmpty())
             assertNothingStored()
+        }
+
+    @Test
+    fun a_real_provider_that_never_opens_is_not_read_in_time() =
+        runBlocking {
+            StallProvider.hang = CountDownLatch(1)
+            StallProvider.entered.set(0)
+            val scans = realScans(budgetMs = 300)
+            val started = System.nanoTime()
+
+            scans.scan(listOf(Uri.parse("content://stalls/never")))
+
+            assertNotRead(scans.results.value.single())
+            assertTrue("in time", (System.nanoTime() - started) / 1_000_000 < 5_000)
+            assertEquals("the provider is still blocked in its openFile", 1, StallProvider.entered.get())
+            assertTrue("never analysed", analysed.isEmpty())
         }
 
     private fun sha(text: String): String = sha(text.toByteArray())
@@ -628,4 +803,113 @@ class FlagsProvider : ContentProvider() {
         var flags: Int? = null
         var fail = false
     }
+}
+
+/** A provider whose `openFile` blocks for real (a Binder call that never returns) until [hang] is released. */
+class StallProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor? = null
+
+    override fun openFile(
+        uri: Uri,
+        mode: String,
+    ): ParcelFileDescriptor {
+        entered.incrementAndGet()
+        hang.await()
+        throw FileNotFoundException("never")
+    }
+
+    override fun getType(uri: Uri): String? = null
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    companion object {
+        @Volatile
+        var hang = CountDownLatch(1)
+        val entered = AtomicInteger()
+    }
+}
+
+/** Another app's provider, in memory: each document's bytes in a file; [open] and [delete] may block for real. */
+class FakeDocumentCalls : DocumentCalls {
+    val documents: MutableMap<Uri, File> = ConcurrentHashMap()
+    val opens = CopyOnWriteArrayList<Uri>()
+    val deletes = CopyOnWriteArrayList<Uri>()
+    val hang = CountDownLatch(1)
+
+    /** Released once each time a call starts blocking on [hang]. */
+    val entered = java.util.concurrent.Semaphore(0)
+
+    @Volatile
+    var openFailure: Exception? = null
+
+    @Volatile
+    var openHangs = false
+
+    @Volatile
+    var deleteHangs = false
+
+    @Volatile
+    var deleteAnswer = true
+
+    @Volatile
+    var deletable: (Uri) -> Boolean = { true }
+
+    override fun facts(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentFacts = DocumentFacts("evil.apk", documents[uri]?.length())
+
+    override fun open(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): ParcelFileDescriptor {
+        opens += uri
+        openFailure?.let { throw it }
+        if (openHangs) {
+            entered.release()
+            hang.await()
+        }
+        val file = documents[uri] ?: throw FileNotFoundException("no document")
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    override fun deletes(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean = deletable(uri)
+
+    override fun delete(uri: Uri): Boolean {
+        deletes += uri
+        if (deleteHangs) {
+            entered.release()
+            hang.await()
+        }
+        return deleteAnswer && documents.remove(uri) != null
+    }
+
+    override fun checkError(pfd: ParcelFileDescriptor) = Unit
 }

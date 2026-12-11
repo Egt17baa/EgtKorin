@@ -111,13 +111,21 @@ class QuarantineTest {
         q: Quarantine = quarantine(),
     ): MoveResult = q.move(open(f), FileSource.Path(f), sha, reason, findings)
 
-    /** A picked document: its bytes in a file outside shared storage, its existence in [FakeQuarantineFs.documents]. */
+    /**
+     * A picked document as `PickedScans` hands it over: its private copy ([OpenedFile.temp], as `ProviderGate.stage`
+     * makes it) outside shared storage; the provider's document is never read nor deleted by the quarantine.
+     */
     private suspend fun movePicked(q: Quarantine = quarantine()): Pair<MoveResult, Uri> {
-        val bytes = File(tmp.root, "provider$round").apply { writeText(CONTENT) }
+        val bytes = File(tmp.root, "staged$round").apply { writeText(CONTENT) }
         val uri = Uri.parse("content://provider/document/$round")
-        fs.documents += uri
-        val opened = open(bytes, "evil.apk")
-        val result = q.move(opened, FileSource.Picked(uri), sha(CONTENT), QuarantineReason.KNOWN_MALWARE, emptyList())
+        val staged =
+            OpenedFile(
+                ParcelFileDescriptor.open(bytes, ParcelFileDescriptor.MODE_READ_ONLY),
+                null,
+                "evil.apk",
+                bytes,
+            ).also { opened += it }
+        val result = q.move(staged, FileSource.Picked(uri), sha(CONTENT), QuarantineReason.KNOWN_MALWARE, emptyList())
         return result to uri
     }
 
@@ -170,18 +178,15 @@ class QuarantineTest {
         }
 
     @Test
-    fun `move_picked_cut_after_each_step_recovers - never zero copies, never a pending row`() =
+    fun `move_picked_cut_after_each_step_recovers - at most one copy, never a pending row`() =
         runBlocking {
             var n = 1
             while (true) {
                 fresh()
                 cutter.cutAfter = n
-                var uri: Uri? = null
                 val done =
                     try {
-                        val (result, u) = movePicked()
-                        uri = u
-                        assertTrue(result is MoveResult.Moved)
+                        assertTrue(movePicked().first is MoveResult.Moved)
                         true
                     } catch (_: Cut) {
                         false
@@ -189,16 +194,15 @@ class QuarantineTest {
                 cutter.disarm()
                 quarantine().recover()
                 assertSettled()
-                val document = if (fs.documents.isNotEmpty()) 1 else 0
-                assertTrue("cut after step $n", document + copiesInQuarantine() >= 1)
+                // The document stays with its provider until PickedScans asks it to delete it: one copy at most here.
+                assertTrue("cut after step $n", copiesInQuarantine() <= 1)
                 if (done) {
-                    assertTrue(uri !in fs.documents)
                     assertEquals(1, copiesInQuarantine())
                     break
                 }
                 n++
             }
-            assertTrue("steps: $n", n > 5)
+            assertTrue("steps: $n", n > 4)
         }
 
     @Test
@@ -256,13 +260,20 @@ class QuarantineTest {
         }
 
     @Test
-    fun `picked_without_delete_support_is_provider_refused`() =
+    fun `a_picked_document_is_held_only_from_its_private_copy`() =
         runBlocking {
-            fs.deleteDocumentSupported = false
-            val (result, uri) = movePicked()
-            assertEquals(MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE), result)
-            assertTrue(uri in fs.documents)
+            // Another app's descriptor (no private copy) is never read under the quarantine's lock (Task 24 I1).
+            val bytes = File(tmp.root, "provider").apply { writeText(CONTENT) }
+            val foreign = open(bytes, "evil.apk")
+            val uri = Uri.parse("content://provider/document/foreign")
+            val reason = QuarantineReason.KNOWN_MALWARE
+            val result = quarantine().move(foreign, FileSource.Picked(uri), sha(CONTENT), reason, listOf())
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), result)
             assertNothingInQuarantine()
+
+            val (held, _) = movePicked()
+            assertTrue("held from its copy: $held", held is MoveResult.Moved)
+            assertEquals(1, copiesInQuarantine())
         }
 
     @Test

@@ -68,6 +68,7 @@ import io.github.egt17baa.egtkorin.files.FullScanWalker
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.PeriodicCheck
 import io.github.egt17baa.egtkorin.files.PeriodicFileCheck
+import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.Quarantine
 import io.github.egt17baa.egtkorin.files.RealtimeSupport
 import io.github.egt17baa.egtkorin.files.RecoveryScan
@@ -322,6 +323,13 @@ class AppGraph(
             trackerIds = { trackerIds },
         )
     }
+
+    /**
+     * The process's only way into another app's provider for a picked or shared document (Plan 5b Task 24, review
+     * I1/I2): its own few threads, deadlines, at most two such files at a time and a private copy in
+     * `cacheDir/picked`. One for the whole process, so that every «Compartir» screen shares its limits.
+     */
+    val providerGate: ProviderGate by lazy { ProviderGate(appContext.contentResolver, appContext.cacheDir) }
 
     /**
      * The process's only file quarantine (Plan 5b §5.6), in `noBackupFilesDir/quarantine`. A restore stays inside

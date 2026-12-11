@@ -3,6 +3,8 @@
 package io.github.egt17baa.egtkorin.ui.files
 
 import android.net.Uri
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -21,6 +23,8 @@ import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.files.DocumentCalls
+import io.github.egt17baa.egtkorin.files.DocumentFacts
 import io.github.egt17baa.egtkorin.files.FileDecision
 import io.github.egt17baa.egtkorin.files.FileHash
 import io.github.egt17baa.egtkorin.files.FileScanEngine
@@ -29,6 +33,7 @@ import io.github.egt17baa.egtkorin.files.MoveResult
 import io.github.egt17baa.egtkorin.files.OpenedFile
 import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.PickedScans
+import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.SaveAsOutcome
 import io.github.egt17baa.egtkorin.ui.RecordingLog
@@ -45,6 +50,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * The one-off result screen of «Analizar archivo» and «Compartir» as the user sees it (Robolectric, Spanish), its view
@@ -176,6 +182,15 @@ class PickedResultScreenTest {
         assertEquals(0, count("Mover a cuarentena"))
     }
 
+    @Test
+    fun a_moved_file_whose_provider_did_not_answer_says_to_delete_it_there() {
+        val left = result(1, FileVerdict.KNOWN_MALWARE).copy(sourceLeft = true)
+        show(PickedResultState(total = 1, analysed = 1, results = listOf(left), moved = setOf(left.uri)))
+        lazy("El archivo está ahora en la cuarentena.")
+        lazy("hazlo desde la app de la que lo has elegido", substring = true)
+        assertEquals(0, count("Mover a cuarentena"))
+    }
+
     // --- The view models ---
 
     private val engine =
@@ -201,9 +216,11 @@ class PickedResultScreenTest {
             val scans =
                 PickedScans(
                     engine = engine,
-                    moveFile = { _, _, _, _, _ -> MoveResult.Changed },
+                    gate = ProviderGate(NoCalls, File(System.getProperty("java.io.tmpdir"), "picked-unused")),
+                    hold = { _, _, _, _, _ -> MoveResult.Changed },
+                    discard = { false },
                     markTold = {},
-                    deletable = { false },
+                    isDocumentUri = { false },
                     dispatcher = dispatcher,
                 )
             val vm = PickedResultViewModel(scans, dispatcher, log)
@@ -320,4 +337,26 @@ class PickedResultScreenTest {
             StandardTestDispatcher(testScheduler),
             log,
         )
+}
+
+/** A provider that is never called: every URI of the test is refused before it gets that far. */
+private object NoCalls : DocumentCalls {
+    override fun facts(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentFacts = error("never called")
+
+    override fun open(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): ParcelFileDescriptor = error("never called")
+
+    override fun deletes(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean = error("never called")
+
+    override fun delete(uri: Uri): Boolean = error("never called")
+
+    override fun checkError(pfd: ParcelFileDescriptor) = Unit
 }

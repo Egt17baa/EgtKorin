@@ -101,7 +101,7 @@ class ShareActivity : ComponentActivity() {
 
     private fun graphScans(): PickedScans {
         val graph = (application as EgtKorinApplication).graph
-        return PickedScans(graph.fileScanEngine, graph.quarantine, contentResolver) { uri ->
+        return PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate) { uri ->
             DocumentsContract.isDocumentUri(this, uri)
         }
     }

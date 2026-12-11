@@ -4,8 +4,8 @@ package io.github.egt17baa.egtkorin.files
 
 import android.content.ContentResolver
 import android.net.Uri
-import android.provider.DocumentsContract
 import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
@@ -28,9 +28,10 @@ const val MAX_SHARED = 20
 
 /**
  * One picked or shared file's one-off result (spec Plan 5b §5.8): its [uri], the name its provider gave ([name], raw:
- * the screen cleans it), its [scan] and [decision] (both null when it could not be opened or read in time: «No se
- * pudo analizar»), and whether «Mover a cuarentena» is offered ([canMove]: a match or a risk with a hash, from a
- * provider that can delete the document).
+ * the screen cleans it), its [scan] (null when it could not be read whole in time) and [decision] (then «No se pudo
+ * analizar», `unreadable`), and whether «Mover a cuarentena» is offered ([canMove]: a match or a risk with a hash,
+ * from a provider that can delete the document). [sourceLeft]: moved, but its provider did not say it deleted the
+ * document (no answer in time, or a failure): the user is told to delete it from that app.
  */
 data class PickedResult(
     val uri: Uri,
@@ -38,6 +39,7 @@ data class PickedResult(
     val scan: FileScanOutcome?,
     val decision: FileDecision?,
     val canMove: Boolean,
+    val sourceLeft: Boolean = false,
 )
 
 /**
@@ -45,37 +47,49 @@ data class PickedResult(
  *
  * - **One-off:** nothing is written to `file_scan_results`, nothing counts for the shield, nothing is moved by itself,
  *   no setting changes; only [results] (in memory) holds them. A move happens only through [move], from a tap.
- * - **Every URI is hostile:** only `content://` is opened, read-only (`FileScanEngine.open`: mode `r`, a pipe copied
- *   at most 256 MiB with an inactivity deadline), at most [MAX_SHARED] per call and each file within [fileBudgetMs]
- *   (past it: «No se pudo analizar»). No URI permission is ever taken persistently; whatever a provider throws is
- *   that file's failure, never the batch's.
- * - «Mover a cuarentena» only for a document of a `DocumentsProvider` whose `FLAGS` has `FLAG_SUPPORTS_DELETE`
- *   ([deletable]); the document is opened and hashed again, and moved only if it is still the file analysed.
+ * - **Every URI is hostile:** only `content://` is opened, read-only, at most [MAX_SHARED] per call. Every call into
+ *   its provider goes through the process's [ProviderGate] (review of Task 24, I1 and I2): on the gate's own bounded
+ *   threads, within a deadline, at most `ProviderGate.MAX_ANALYSES` files at a time in the whole process; the
+ *   document is copied into a private file and only that copy is scanned, hashed again and quarantined. A file not
+ *   read whole within [fileBudgetMs] is «No se pudo analizar» (`unreadable`), never «Sin coincidencias». No URI
+ *   permission is ever taken persistently; whatever a provider throws is that file's failure, never the batch's.
+ * - «Mover a cuarentena» only for a document of a `DocumentsProvider` whose `FLAGS` has `FLAG_SUPPORTS_DELETE`; its
+ *   private copy goes into the quarantine (whose lock never waits for a provider), and only then, outside that lock,
+ *   its provider is asked to delete the document: if it says no, the copy is deleted again and the file was not moved
+ *   ([MoveFailure.PROVIDER_REFUSED_DELETE]); if it does not answer in time, the copy stays held and the user is told
+ *   to delete the document from its app ([PickedResult.sourceLeft]).
  */
+@Suppress("LongParameterList") // The quarantine's three calls and the gate, each a seam of its test.
 class PickedScans internal constructor(
     private val engine: FileScanEngine,
-    private val moveFile: suspend (OpenedFile, FileSource, String, QuarantineReason, List<FileFinding>) -> MoveResult,
+    private val gate: ProviderGate,
+    private val hold: suspend (OpenedFile, FileSource, String, QuarantineReason, List<FileFinding>) -> MoveResult,
+    /** Deletes a held copy again (`Quarantine.delete`): its provider refused to delete the document. */
+    private val discard: suspend (String) -> Boolean,
     /** Marks a moved match's quarantine row as already told (the user moved it here): no «movido» alert follows. */
     private val markTold: suspend (String) -> Unit,
-    private val deletable: (Uri) -> Boolean,
+    private val isDocumentUri: (Uri) -> Boolean,
     private val fileBudgetMs: Long = FILE_BUDGET_MS,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    /** The brief's collaborators; [isDocumentUri] is `DocumentsContract.isDocumentUri`, which needs a `Context`. */
+    /** The brief's collaborators, the process's [gate], and `DocumentsContract.isDocumentUri` (needs a `Context`). */
     constructor(
         engine: FileScanEngine,
         quarantine: Quarantine,
-        resolver: ContentResolver,
+        gate: ProviderGate,
         isDocumentUri: (Uri) -> Boolean,
     ) : this(
         engine,
+        gate,
         quarantine::move,
+        quarantine::delete,
         { id -> quarantine.markAlerted(id, FileAlertKind.MOVED.name) },
-        { uri -> isDocumentUri(uri) && providerDeletes(resolver, uri) },
+        isDocumentUri,
     )
 
     private val lock = Mutex()
     private val mutableResults = MutableStateFlow<List<PickedResult>>(emptyList())
+    private val callBudgetMs = minOf(fileBudgetMs, CALL_BUDGET_MS)
 
     /** The last [scan]'s results, in the order given, each added as soon as it is done. */
     val results: StateFlow<List<PickedResult>> = mutableResults.asStateFlow()
@@ -89,56 +103,75 @@ class PickedScans internal constructor(
             val batch = uris.filter(::isContent).distinct().take(MAX_SHARED)
             mutableResults.value = emptyList()
             for (uri in batch) {
-                val result = scanOne(uri)
+                val result = gate.oneOfFew { scanOne(uri) }
                 mutableResults.update { it + result }
             }
             batch.size
         }
 
     /**
-     * «Mover a cuarentena» of [uri], on the user's tap: only a result that offers it; opened and hashed again, it is
-     * moved only with the hash analysed ([MoveResult.Changed] if not), with its provider deleting the document. A
-     * match goes in as `KNOWN_MALWARE`, a risk as `RISK_BY_USER`.
+     * «Mover a cuarentena» of [uri], on the user's tap: only a result that offers it; copied and hashed again, it is
+     * held only with the hash analysed ([MoveResult.Changed] if not), then its provider is asked to delete the
+     * document (see the class). A match goes in as `KNOWN_MALWARE`, a risk as `RISK_BY_USER`.
      */
-    @Suppress("ReturnCount") // One early exit per reason the move is not offered.
+    @Suppress("ReturnCount") // One early exit per reason the move is not offered or not done.
     suspend fun move(uri: Uri): MoveResult =
         serial {
             val shown = results.value.firstOrNull { it.uri == uri && it.canMove } ?: return@serial NOT_OFFERED
             val decision = shown.decision ?: return@serial NOT_OFFERED
             val sha = shown.scan?.hash?.sha256 ?: return@serial NOT_OFFERED
-            if (!safely { deletable(uri) }) return@serial MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE)
+            if (!deletable(uri)) return@serial MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE)
             val match = decision.verdict == FileVerdict.KNOWN_MALWARE
             val reason = if (match) QuarantineReason.KNOWN_MALWARE else QuarantineReason.RISK_BY_USER
-            val result = moveAgain(uri, sha, reason, decision)
-            if (result is MoveResult.Moved) {
-                if (match) told(result.id)
-                mutableResults.update { list -> list.map { if (it.uri == uri) it.copy(canMove = false) else it } }
-            }
-            result
+            val held = gate.oneOfFew { holdAgain(uri, sha, reason, decision.findings) }
+            if (held !is MoveResult.Moved) return@serial held
+            if (match) told(held.id)
+            release(uri, held)
         }
 
-    /** Opens and hashes [uri] again and moves it only if it still has [sha]; whatever a provider throws: not moved. */
-    @Suppress("TooGenericExceptionCaught") // A hostile provider may throw anything: not moved, said.
-    private suspend fun moveAgain(
+    /** Copies [uri] again into a private file and holds that copy if it still has [sha]; else why not. */
+    @Suppress("TooGenericExceptionCaught", "ReturnCount") // Any provider failure: not moved, said; one exit each.
+    private suspend fun holdAgain(
         uri: Uri,
         sha: String,
         reason: QuarantineReason,
-        decision: FileDecision,
-    ): MoveResult =
-        try {
-            withTimeout(fileBudgetMs) {
-                engine.open(FileSource.Picked(uri)).use { file ->
-                    val again = engine.hash(file).sha256
-                    if (!sha.equals(again, ignoreCase = true)) {
-                        MoveResult.Changed
-                    } else {
-                        moveFile(file, FileSource.Picked(uri), sha, reason, decision.findings)
-                    }
+        findings: List<FileFinding>,
+    ): MoveResult {
+        val staged =
+            try {
+                gate.stage(uri, fileBudgetMs)
+            } catch (e: TimeoutCancellationException) {
+                safeLog("picked: the document was not read again in time", e)
+                return MoveResult.NotMoved(MoveFailure.OTHER)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLog("picked: the document was not read again", e)
+                return MoveResult.NotMoved(MoveFailure.OTHER)
+            }
+        return staged.use { copy ->
+            copy.open().use { file ->
+                // The quarantine's own work (local files only) is never cut half way by a deadline here.
+                val again = engine.hash(file).sha256
+                if (sha.equals(again, ignoreCase = true)) {
+                    holdSafely(file, uri, sha, reason, findings)
+                } else {
+                    MoveResult.Changed
                 }
             }
-        } catch (e: TimeoutCancellationException) {
-            safeLog("picked: move timed out", e)
-            MoveResult.NotMoved(MoveFailure.OTHER)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // The quarantine settles its own failures; any other is «not moved».
+    private suspend fun holdSafely(
+        file: OpenedFile,
+        uri: Uri,
+        sha: String,
+        reason: QuarantineReason,
+        findings: List<FileFinding>,
+    ): MoveResult =
+        try {
+            hold(file, FileSource.Picked(uri), sha, reason, findings)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -146,7 +179,36 @@ class PickedScans internal constructor(
             MoveResult.NotMoved(MoveFailure.OTHER)
         }
 
-    /** One call at a time, off the main thread (a provider's query and open are Binder calls). */
+    /**
+     * The copy is held: now, outside the quarantine's lock, the provider deletes the document. Refused: the copy goes
+     * again and the file was not moved. No answer in time: the copy stays and the user deletes the document.
+     */
+    @Suppress("TooGenericExceptionCaught") // A copy that cannot go again stays held, said like an unanswered delete.
+    private suspend fun release(
+        uri: Uri,
+        held: MoveResult.Moved,
+    ): MoveResult {
+        val deletion = gate.delete(uri, callBudgetMs)
+        if (deletion == Deletion.REFUSED) {
+            val gone =
+                try {
+                    discard(held.id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    safeLog("picked: the held copy was not deleted again", e)
+                    false
+                }
+            if (gone) return MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE)
+        }
+        val left = deletion != Deletion.DELETED
+        mutableResults.update { list ->
+            list.map { if (it.uri == uri) it.copy(canMove = false, sourceLeft = left) else it }
+        }
+        return held
+    }
+
+    /** One call at a time, off the main thread. */
     private suspend fun <T> serial(block: suspend () -> T): T = withContext(dispatcher) { lock.withLock { block() } }
 
     @Suppress("TooGenericExceptionCaught") // The mark only spares an alert; a failure is logged.
@@ -161,44 +223,41 @@ class PickedScans internal constructor(
     }
 
     @Suppress("TooGenericExceptionCaught") // A hostile provider may throw anything: that file was not analysed.
-    private suspend fun scanOne(uri: Uri): PickedResult {
-        val fallbackName = uri.lastPathSegment.orEmpty()
-        return try {
+    private suspend fun scanOne(uri: Uri): PickedResult =
+        try {
             withTimeout(fileBudgetMs) {
-                engine.open(FileSource.Picked(uri)).use { file ->
-                    val scan = engine.scan(file)
+                gate.stage(uri, fileBudgetMs).use { staged ->
+                    val scan = staged.open().use { engine.scan(it) }
                     val decision = FileVerdicts.decide(scan)
-                    val movable =
-                        decision.verdict in MOVABLE && scan.hash.sha256 != null && safely { deletable(uri) }
-                    PickedResult(uri, file.displayName, scan, decision, movable)
+                    val movable = decision.verdict in MOVABLE && scan.hash.sha256 != null && deletable(uri)
+                    PickedResult(uri, staged.name, scan, decision, movable)
                 }
             }
         } catch (e: TimeoutCancellationException) {
-            safeLog("picked: scan took too long", e)
-            PickedResult(uri, fallbackName, null, null, canMove = false)
+            safeLog("picked: not read whole in time", e)
+            notRead(uri)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            safeLog("picked: scan failed", e)
-            PickedResult(uri, fallbackName, null, null, canMove = false)
+            safeLog("picked: not read whole", e)
+            notRead(uri)
         }
-    }
 
-    @Suppress("TooGenericExceptionCaught") // A provider's failure means «cannot delete».
-    private fun safely(check: () -> Boolean): Boolean =
-        try {
-            check()
-        } catch (e: Exception) {
-            safeLog("picked: provider flags unreadable", e)
-            false
-        }
+    /** A document of a `DocumentsProvider` whose provider says, within its deadline, that it can delete it. */
+    private suspend fun deletable(uri: Uri): Boolean = isDocumentUri(uri) && gate.deletes(uri, callBudgetMs)
 
     internal companion object {
         /**
-         * The most one picked file may take, open to verdict: a pipe's copy may wait 120 s for data, the hash has 120 s
-         * and the analysis 60 s plus its margin; past this the file is «No se pudo analizar», never left hanging.
+         * The most one picked file may take, open to verdict: its private copy, the hash (120 s) and the analysis
+         * (60 s plus its margin); past this the file is «No se pudo analizar», never left hanging.
          */
         const val FILE_BUDGET_MS = 330_000L
+
+        /** The most a provider may take to say whether it deletes a document, or to delete it. */
+        const val CALL_BUDGET_MS = 30_000L
+
+        /** The issue of a file not read whole (its text: «No se pudo leer el archivo entero»). */
+        const val NOT_READ = "unreadable"
 
         private val MOVABLE = setOf(FileVerdict.KNOWN_MALWARE, FileVerdict.RISK)
 
@@ -210,23 +269,14 @@ class PickedScans internal constructor(
             return content && !uri.authority.isNullOrEmpty()
         }
 
-        /** Whether the document's `FLAGS` column has `FLAG_SUPPORTS_DELETE`; false if it cannot be read. */
-        @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then it does not delete.
-        fun providerDeletes(
-            resolver: ContentResolver,
-            uri: Uri,
-        ): Boolean =
-            try {
-                resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { c ->
-                    val i = c.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
-                    i >= 0 &&
-                        c.moveToFirst() &&
-                        !c.isNull(i) &&
-                        c.getInt(i) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
-                } ?: false
-            } catch (e: Exception) {
-                safeLog("picked: document flags unreadable", e)
-                false
-            }
+        /** «No se pudo analizar»: the file was not read whole (in time); never a verdict on what was not seen. */
+        fun notRead(uri: Uri): PickedResult =
+            PickedResult(
+                uri,
+                uri.lastPathSegment.orEmpty(),
+                null,
+                FileDecision(FileStatus.FAILED, FileVerdict.UNSCANNED, emptyList(), listOf(NOT_READ)),
+                canMove = false,
+            )
     }
 }

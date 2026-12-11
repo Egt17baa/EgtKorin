@@ -91,7 +91,7 @@ class Cutter {
 
 /**
  * A [QuarantineFs] over real files (a test's temporary folder), whose identity is the real `unix:dev`/`unix:ino`, and
- * whose copy is [AndroidQuarantineFs.copyFromStart]. Failures are injected per call; picked documents are [documents].
+ * whose copy is [AndroidQuarantineFs.copyFromStart]. Failures are injected per call.
  */
 class FakeQuarantineFs(
     private val cutter: Cutter = Cutter(),
@@ -101,8 +101,6 @@ class FakeQuarantineFs(
     val deleteFailures = mutableMapOf<String, FsFailure>()
     val createFailures = mutableMapOf<String, FsFailure>()
     val unmakeable = mutableSetOf<String>()
-    var deleteDocumentSupported = true
-    val documents = mutableSetOf<Uri>()
 
     /** «Guardar como» documents: each uri's bytes live in a file. */
     val documentFiles = mutableMapOf<Uri, File>()
@@ -176,12 +174,6 @@ class FakeQuarantineFs(
     override fun freeBytes(dir: File): Long {
         cutter.step("freeBytes")
         return free
-    }
-
-    override fun deleteDocument(uri: Uri): Boolean {
-        val ok = deleteDocumentSupported && documents.remove(uri)
-        cutter.step("deleteDocument")
-        return ok
     }
 
     override fun writeDocument(

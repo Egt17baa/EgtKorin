@@ -142,7 +142,7 @@ class MainActivity :
     /** «Analizar archivo» (Plan 5b §5.8): one-off results, kept only by this view model. */
     private val picked by viewModels<PickedResultViewModel> {
         PickedResultViewModel.factory {
-            PickedScans(graph.fileScanEngine, graph.quarantine, contentResolver) { uri ->
+            PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate) { uri ->
                 DocumentsContract.isDocumentUri(this, uri)
             }
         }

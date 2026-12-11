@@ -6,7 +6,6 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
-import android.provider.DocumentsContract
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -67,9 +66,6 @@ interface QuarantineFs {
     /** The bytes free for the app on [dir]'s volume. */
     fun freeBytes(dir: File): Long
 
-    /** Deletes a picked document through its provider: false if the provider refuses or cannot. */
-    fun deleteDocument(uri: Uri): Boolean
-
     /** [f]'s SHA-256 in lowercase hex; null if it does not exist or cannot be read. */
     fun hash(f: File): String?
 
@@ -96,7 +92,7 @@ class QuarantineFsException(
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
-/** The real [QuarantineFs]: `Os.*`, `FileChannel.force`, `StatFs` and `DocumentsContract`. */
+/** The real [QuarantineFs]: `Os.*`, `FileChannel.force` and `StatFs`. */
 @Suppress("TooManyFunctions") // The interface's operations and two private helpers.
 class AndroidQuarantineFs(
     private val resolver: ContentResolver,
@@ -146,15 +142,6 @@ class AndroidQuarantineFs(
     override fun mkdirs(dir: File): Boolean = dir.mkdirs() || dir.isDirectory
 
     override fun freeBytes(dir: File): Long = guarded("statfs") { StatFs(dir.path).availableBytes }
-
-    @Suppress("TooGenericExceptionCaught") // A provider may throw anything; every failure is «refused».
-    override fun deleteDocument(uri: Uri): Boolean =
-        try {
-            DocumentsContract.deleteDocument(resolver, uri)
-        } catch (e: Exception) {
-            safeLog("quarantine: provider did not delete the document", e)
-            false
-        }
 
     override fun hash(f: File): String? = sha256Of(f)
 
