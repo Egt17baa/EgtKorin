@@ -1,5 +1,8 @@
 # Android
 
+**Versiones de Android admitidas:** Android 14 (API 34) y posteriores (`minSdk` 34). Desde el 2026-12-11, por orden
+del usuario, Android 8 a 13 no se admiten, no se compila para ellos ni se prueban.
+
 ## Entorno
 
 El entorno de compilación Android es reproducible: las versiones están fijadas en
@@ -8,7 +11,7 @@ El entorno de compilación Android es reproducible: las versiones están fijadas
 
 | Componente | Versión | Fuente |
 |---|---|---|
-| plataforma | `android-37.2` r02 (compileSdk 37.2, targetSdk 37, minSdk 26) | `repository2-3.xml` de dl.google.com, canal estable |
+| plataforma | `android-37.2` r02 (compileSdk 37.2, targetSdk 37, minSdk 34) | `repository2-3.xml` de dl.google.com, canal estable |
 | build-tools | 37.0.0 | idem |
 | NDK | 30.0.16248370 (r30) | idem |
 | cargo-ndk | 4.1.2 (Apache-2.0 OR MIT) | crates.io |
@@ -1573,7 +1576,7 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   publicación): no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
   que descarga `scripts/build-tools.sh`, comprobado con `buildToolsSha256` de `android/sdk-versions.properties`.
   Escribe el keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1
-  desactivado, innecesario con minSdk 26) pasando las contraseñas por variables de entorno (`--ks-pass env:...`),
+  desactivado, innecesario con minSdk 34) pasando las contraseñas por variables de entorno (`--ks-pass env:...`),
   borra el keystore en un paso con `if: always()` y comprueba con `scripts/check_apk_cert.py` (sobre
   `apksigner verify --verbose --print-certs`) que hay un único firmante, v2 y v3 presentes, ni v1 (tampoco
   entradas `META-INF/*.SF|RSA|...`, que `apksigner` no comprueba con minSdk ≥ 24) ni v3.1, que la huella SHA-256
@@ -1666,15 +1669,15 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   está disponible.
 - **emulator**: compila el APK de depuración y el de pruebas y ejecuta todas las pruebas instrumentadas
   (`EngineSmokeTest` y las de «Pruebas en el emulador», con `scripts/e2e_dns_stub.py` en el runner) en emuladores x86_64
-  con KVM (`reactivecircus/android-emulator-runner`): API 26 (`google_apis`, la minSdk), API 37.0
+  con KVM (`reactivecircus/android-emulator-runner`): API 34 (`google_apis`, la minSdk), API 37.0
   (`google_apis`, la imagen x86_64 estable más reciente con páginas de 4 KB) y API 37.2
   (`google_apis_ps16k`, páginas de 16 KB: el cargador del sistema rechazaría una `.so` mal alineada). La
   compilación usa el SDK fijado vía `local.properties`; el emulador y la imagen se instalan en el SDK del
   runner, fuera de la caché. Cada pata declara en la matriz el `page-size` esperado (4096, 4096, 16384) y
   `smoke.sh` falla si `adb shell getconf PAGE_SIZE` no coincide, de modo que la pata de 16 KB no puede pasar
-  en verde con un invitado de 4 KB; si no puede medirlo, el error incluye la salida cruda de `getconf` y de
-  `smaps`. `am instrument` va acotado con `timeout` y tras la ejecución se imprimen las líneas `EgtKorinE2E`
-  de logcat (mediciones). Además, el job construye la APK objetivo de `AppScanEndToEndTest` con
+  en verde con un invitado de 4 KB; si no puede medirlo, el error incluye la salida cruda de `getconf`.
+  `am instrument` va acotado con `timeout` y tras la ejecución se imprimen las líneas `EgtKorinE2E` de logcat
+  (mediciones). Además, el job construye la APK objetivo de `AppScanEndToEndTest` con
   `scripts/build_e2e_target.sh` (SDK fijado, clave efímera), la instala, concede `POST_NOTIFICATIONS` en la API 33+ y
   lanza esa clase sola, primero, con su SHA-256; exige la línea `EgtKorinE2E` de cada una de sus ocho pruebas. El
   nombre del job se fija con `name:` para que la clave nueva no cambie

@@ -3,6 +3,8 @@ Anti
 
 La app Android (Kotlin/Compose sobre el motor Rust) está en [android/](android/); cómo compilarla: [docs/android.md](docs/android.md#compilar).
 
+**Requiere Android 14 o posterior.** Las versiones anteriores (Android 8 a 13) no se admiten.
+
 Claves de firma de las listas y de la APK, y cómo verificarlas: [docs/claves.md](docs/claves.md).
 
 Si una app aparece como coincidencia con malware conocido y crees que es un error, cómo pedir la corrección:
