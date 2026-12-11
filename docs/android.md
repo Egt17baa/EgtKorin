@@ -1052,6 +1052,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   acto sin analizar nada (ninguna fila ni notificación de progreso) y no se notan en la batería.
 - **Instalación durante la primera pasada** (decisiones 4, preocupación 1): instalar una app mientras corre la
   primera pasada `FULL` → la app nueva se analiza al terminar la pasada (no se pierde) y se anota cuánto esperó.
+- **Velocidad y batería del análisis completo de archivos** (Plan 5b, tarea 20, [S7]): con muchos archivos en el
+  almacenamiento compartido (y una tarjeta SD, si la hay), lanzar «Análisis completo» y dejarlo terminar → anotar
+  los archivos por segundo que registra el log (`full scan (MANUAL): … files/s`) y el consumo en Ajustes → Batería;
+  después, con el móvil cargando y sin usar, comprobar que `files-weekly` corre y se para al desenchufar o encender
+  la pantalla, y sigue después desde donde iba.
 - **`BOOT_COUNT` ilegible:** en un móvil o imagen cuyo `adb shell settings get global boot_count` no dé un número →
   tras un reinicio, la siguiente ejecución periódica sigue funcionando (relee los datos de todas las apps, más
   lenta, pero sin errores ni avisos repetidos).
@@ -1404,7 +1409,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Primer plano**: solo `FULL`, con `setForeground` (notificación 3, canal «Análisis de apps» de importancia baja,
     sin nombres de apps). El servicio es el `SystemForegroundService` de WorkManager, fusionado en el manifiesto con
     `foregroundServiceType="specialUse"` y `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` «On-device scan of installed apps
-    against a known-malware hash list». **Por qué `specialUse`**: `dataSync` tiene una cuota diaria desde Android 15
+    and stored files against a known-malware hash list» (desde el Plan 5b, Tarea 20, también lo usa el «Análisis
+    completo» de archivos). **Por qué `specialUse`**: `dataSync` tiene una cuota diaria desde Android 15
     y no describe un análisis local; `specialUse` ya está declarado (`FOREGROUND_SERVICE_SPECIAL_USE`, por el filtro)
     y no tiene requisitos previos. Si Android niega el primer plano (`ForegroundServiceStartNotAllowedException` u
     otra excepción), se registra y el análisis sigue en segundo plano; si WorkManager lo corta, la siguiente vuelta
@@ -1878,6 +1884,44 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     pasa a error (`reportStuckFilter`; nada filtra), en vez de quedarse en «apagado».
   - **Acceso retirado:** `StorageAccessMonitor.onRevoked` para los vigilantes al momento; el acceso se lee al arrancar
     cada servicio, en cada revisión y al abrir la app.
+- **Análisis completo (tarea 20, spec §5.5):** `FullScanRunner` (`graph.fullScan`, uno por proceso, sus vueltas nunca
+  se solapan) recorre con `FullScanWalker` el almacenamiento compartido principal y cada volumen montado
+  (`StorageVolume.directory`, una tarjeta SD incluida) y pasa los archivos a la cola en lotes de 256, con las reglas de
+  siempre: una coincidencia exacta se mueve a cuarentena y se avisa (restaurable), un riesgo solo se avisa con «Mover a
+  cuarentena», un archivo sin cambios no se vuelve a leer; los topes por archivo (hash ≤ 4 GiB, estructura y tiempo)
+  son los del motor.
+  - **Recorrido:** orden fijo (componente a componente, cada nombre por punto de código; las carpetas donde ordena su
+    nombre), sin seguir ningún enlace simbólico (ni a archivo ni a carpeta: no hay ciclos) y sin entrar en
+    `Android/data`, `Android/obb` (de cada volumen) ni en las carpetas propias de EgtKorin. Topes: 32 niveles,
+    200 000 archivos por pasada, 1 000 000 de entradas de cualquier tipo por vuelta (un laberinto de carpetas vacías
+    también acaba) y 100 000 entradas por carpeta (una carpeta mayor no se lee entera ni se recorre); superarlos queda
+    en el resultado (`truncated`) y en el cursor. Una carpeta que no se puede listar, o una entrada cuyos atributos no
+    se pueden leer (salvo que haya desaparecido de verdad), se salta y queda dicho (`unlisted`): esa pasada no es
+    completa. Las dos marcas viajan en cada escritura del cursor, así que una vuelta parada no las pierde. El recorrido
+    pregunta si su vuelta sigue activa antes de cada entrada y carpeta: parar el trabajo para también el listado.
+  - **Cursor** (`FullScanCursor`, DataStore `file_scan`): inicio de la pasada, última ruta hecha (se guarda tras cada
+    archivo), examinados y encontrados, `truncated`/`unlisted` (añadidos al brief: sin ellos una pasada recortada en
+    una vuelta anterior parecería completa), fin y hallazgos de la última pasada y `initialDoneMs` (la primera pasada
+    completa). Las dos clases de análisis comparten la pasada: una vuelta parada (desenchufado, pantalla encendida,
+    «Cancelar») sigue en la siguiente, sea semanal o manual, tras la última ruta hecha.
+  - **Olvido [S22]:** solo al final de una pasada completa (sin topes, sin carpetas sin listar, sin parar) se borran
+    las filas bajo sus raíces cuyo archivo ya no está, con la guarda de la tarea 18 (`Absence.established`, listando
+    de nuevo): una pasada que perdió el acceso o un volumen a mitad, o recortada, no olvida nada; tampoco una fila
+    bajo una carpeta excluida ni una escrita después de empezar el olvido.
+  - **Semanal:** `files-weekly` (`FileScanScheduler.enableWeekly`, cada 7 días, `setRequiresCharging(true)` y
+    `setRequiresDeviceIdle(true)`, política `KEEP`), en cola con `files-periodic` mientras el módulo esté encendido con
+    acceso; `disable` cancela los tres trabajos. Nunca en primer plano y sin notificación propia: solo avisa la cola
+    de lo que encuentra. «Pantalla apagada» es para Android «dispositivo inactivo», y es Android quien decide cuándo.
+  - **Manual:** `files-full` (`graph.scanFilesNow()`, `KEEP`; `graph.cancelFullFileScan()`), modo `MANUAL`, con
+    `setForeground` (`specialUse`, el `SystemForegroundService` de WorkManager, cuyo subtipo pasa a «On-device scan of
+    installed apps and stored files against a known-malware hash list»): id `0x230000`, canal `file_full_scan`
+    («Análisis completo de archivos», importancia baja), el número de archivos revisados (nunca un nombre) y
+    «Cancelar» (`WorkManager.createCancelPendingIntent`, que solo cancela el trabajo). Si Android niega el primer
+    plano, se registra y sigue sin notificación, como el 5a.
+  - **Resultado de una vuelta:** sin módulo o sin acceso no hay nada que hacer (termina); una vuelta parada por tres
+    muertes del analizador se reintenta y sigue desde el cursor. `FullScanOutcome.filesPerSecond` se registra en el
+    log; la tarea 28 lo anota en los emuladores como número, no como puerta, y la lista manual (tarea 29) tiene una
+    línea para medirlo en un móvil real.
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las

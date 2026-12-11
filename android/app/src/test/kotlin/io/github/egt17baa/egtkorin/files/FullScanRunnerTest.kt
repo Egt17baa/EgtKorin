@@ -1,0 +1,462 @@
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.egt17baa.egtkorin.files
+
+import android.os.ParcelFileDescriptor
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import io.github.egt17baa.egtkorin.apps.Published
+import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileNotFoundException
+import java.security.MessageDigest
+import java.util.Collections
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * The full file scan (spec Plan 5b §5.5; Task 20): [FullScanRunner] over real folders, the real [FileScanQueue] with
+ * a double of the engine (the real SHA-256; an analysis that finds a risk in a file named `risky*`), in-memory tables
+ * and an in-memory cursor.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class FullScanRunnerTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
+    private lateinit var root: File
+    private lateinit var results: FakeFileScanDao
+    private lateinit var engine: Engine
+    private val cursor = MemoryCursor()
+    private val settings = MutableStateFlow(Settings(filesEnabled = true))
+
+    @Volatile private var granted = true
+    private var now = NOW
+
+    @Before
+    fun setUp() {
+        root = tmp.newFolder("storage")
+        results = FakeFileScanDao(Cutter())
+        engine = Engine()
+    }
+
+    @After
+    fun closeAll() = engine.closeAll()
+
+    // --- Doubles ---
+
+    private inner class Engine : FileScanEngine {
+        val analysed: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+        /** Runs inside [analyze], by file name. */
+        val during = mutableMapOf<String, () -> Unit>()
+
+        /** Milliseconds each analysis takes on the test clock. */
+        var tookMs = 0L
+        private val pathOf = mutableMapOf<ParcelFileDescriptor, File>()
+        private val open = mutableListOf<OpenedFile>()
+
+        override suspend fun open(source: FileSource): OpenedFile {
+            val f = (source as FileSource.Path).file
+            if (!f.isFile) throw FileNotFoundException(f.path)
+            val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+            pathOf[pfd] = f
+            return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
+        }
+
+        override suspend fun hash(file: OpenedFile): FileHash {
+            val f = pathOf.getValue(file.pfd)
+            val digest = MessageDigest.getInstance("SHA-256").digest(f.readBytes())
+            val hex = digest.joinToString("") { "%02x".format(it) }
+            return FileHash(true, hex, f.length(), null, false, 0, true)
+        }
+
+        override suspend fun analyze(
+            file: OpenedFile,
+            hash: FileHash,
+        ): FileScanOutcome {
+            analysed += pathOf.getValue(file.pfd).path.removePrefix(root.path + "/")
+            now += tookMs
+            during[file.displayName]?.invoke()
+            val findings = if (file.displayName.startsWith("risky")) listOf(MACRO) else emptyList()
+            val analysis = ParsedAnalysis("other", findings, emptyList(), null, emptyList())
+            return FileScanOutcome(hash, analysis, null, emptyList(), null)
+        }
+
+        override suspend fun knownHashes(sha256s: List<String>): List<Boolean> = sha256s.map { false }
+
+        fun closeAll() = open.forEach { it.close() }
+    }
+
+    private class MemoryCursor : FullScanCursorStore {
+        @Volatile var value = FullScanCursor()
+        val writes: MutableList<FullScanCursor> = Collections.synchronizedList(mutableListOf())
+
+        override suspend fun read() = value
+
+        override suspend fun write(c: FullScanCursor) {
+            value = c
+            writes += c
+        }
+    }
+
+    private val settingsRepo =
+        object : SettingsRepository {
+            override val settings: Flow<Settings> = this@FullScanRunnerTest.settings
+
+            override suspend fun update(transform: (Settings) -> Settings) {
+                this@FullScanRunnerTest.settings.value = transform(this@FullScanRunnerTest.settings.value)
+            }
+        }
+
+    private fun queue(): FileScanQueue {
+        val cutter = Cutter()
+        val restored = FakeRestoredFileDao(cutter)
+        return FileScanQueue(
+            engine = engine,
+            results = results,
+            quarantine =
+                Quarantine(
+                    dir = File(tmp.root, "nobackup/quarantine"),
+                    dao = FakeQuarantineDao(cutter),
+                    restored = restored,
+                    fs = FakeQuarantineFs(cutter),
+                    results = results,
+                    analyzerVersion = { VERSION },
+                    hashesListAt = { LIST_AT },
+                    sharedRoots = { listOf(root) },
+                    clock = { now },
+                    ids = { "id" },
+                    restoredSuffix = { "restaurado" },
+                ),
+            restored = restored,
+            alerts = { _, _ -> Published.POSTED },
+            settings = settingsRepo,
+            access = StorageAccess { granted },
+            hashesListAt = { LIST_AT },
+            analyzerVersion = { VERSION },
+            clock = { now },
+        )
+    }
+
+    private fun runner(
+        walker: FullScanWalker = walker(),
+        listDir: (File) -> List<String>? = { it.list()?.toList() },
+        batch: Int = 2,
+    ) = FullScanRunner(walker, queue(), results, StorageAccess { granted }, cursor, { now }, listDir, batch)
+
+    private fun walker(
+        maxFiles: Int = 200_000,
+        maxDepth: Int = 32,
+        listDir: (File) -> Array<String>? = { it.list() },
+    ) = FullScanWalker(
+        { listOf(root) },
+        { FullScanRoots.excluded(listOf(root), emptyList()) },
+        maxDepth = maxDepth,
+        maxFiles = maxFiles,
+        listDir = listDir,
+    )
+
+    private fun file(rel: String): File {
+        val f = File(root, rel)
+        f.parentFile!!.mkdirs()
+        f.writeText("content of $rel")
+        return f
+    }
+
+    /** A row of a file scanned an hour ago. */
+    private fun row(path: String) =
+        FileScanResultEntity(
+            path = path,
+            size = 1,
+            mtimeMs = 1,
+            sha256 = "0".repeat(64),
+            verdict = FileVerdict.NO_MATCH,
+            status = FileStatus.COMPLETE,
+            findings = emptyList(),
+            issues = emptyList(),
+            entries = 0,
+            analyzerVersion = VERSION,
+            hashesListAtUnix = LIST_AT,
+            scannedAtMs = NOW - HOUR_MS,
+            moveFailure = null,
+            alertedKind = null,
+        )
+
+    private fun stored(vararg rows: FileScanResultEntity) {
+        results.rows.value = results.rows.value + rows.associateBy { it.path }
+    }
+
+    private fun gone(rel: String) = row("${root.path}/$rel")
+
+    // --- Tests ---
+
+    @Test
+    fun interrupted_pass_resumes_from_cursor() {
+        listOf("a.txt", "b/c.txt", "b/risky.doc", "d.txt", "e.txt").forEach(::file)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val first = runner()
+        // Stopped by WorkManager (unplugged, screen on) right after `b/risky.doc`.
+        lateinit var job: Deferred<FullScanOutcome>
+        engine.during["risky.doc"] = { job.cancel() }
+        job = scope.async(start = CoroutineStart.LAZY) { first.run(FullScanKind.WEEKLY) }
+        job.start()
+        val ended = runBlocking { runCatching { job.await() } }
+        assertTrue("$ended ${engine.analysed}", ended.exceptionOrNull() is CancellationException)
+        assertEquals(listOf("a.txt", "b/c.txt", "b/risky.doc"), engine.analysed.toList())
+        val saved = cursor.value
+        assertEquals("${root.path}/b/risky.doc", saved.lastPath)
+        assertEquals(3, saved.examined)
+        assertEquals(1, saved.found)
+        assertEquals(NOW, saved.passStartedMs)
+        assertNull(saved.lastDoneMs)
+        // Saved after each file, in the walk's order.
+        assertEquals(
+            listOf("a.txt", "b/c.txt", "b/risky.doc").map { "${root.path}/$it" },
+            cursor.writes.mapNotNull { it.lastPath }.distinct(),
+        )
+
+        // The next run, of either kind, goes on after the last file done, in the same pass.
+        engine.during.clear()
+        now += HOUR_MS
+        val outcome = runBlocking { runner().run(FullScanKind.MANUAL) }
+        assertEquals(listOf("a.txt", "b/c.txt", "b/risky.doc", "d.txt", "e.txt"), engine.analysed.toList())
+        assertEquals(5, outcome.examined)
+        assertEquals(1, outcome.found)
+        assertTrue(outcome.completed)
+        assertFalse(outcome.truncated)
+        val done = cursor.value
+        assertNull(done.passStartedMs)
+        assertNull(done.lastPath)
+        assertEquals(now, done.lastDoneMs)
+        assertEquals(1, done.lastFound)
+        scope.cancel()
+    }
+
+    @Test
+    fun stopped_run_keeps_the_pass_incomplete() {
+        // Review I1: a folder the first run could not list (or that was too deep), then a stop further on.
+        for ((name, firstWalker) in listOf(
+            "unlisted" to walker(listDir = { if (it.name == "b") null else it.list() }),
+            "too deep" to walker(maxDepth = 1),
+        )) {
+            tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+            root = tmp.newFolder("storage")
+            listOf("a.txt", "b/deeper/x.txt", "c.txt", "d.txt", "e.txt").forEach(::file)
+            results.rows.value = emptyMap()
+            stored(gone("gone.txt"))
+            cursor.value = FullScanCursor()
+            engine.analysed.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            lateinit var job: Deferred<FullScanOutcome>
+            engine.during["d.txt"] = { job.cancel() }
+            job = scope.async(start = CoroutineStart.LAZY) { runner(firstWalker, batch = 1).run(FullScanKind.WEEKLY) }
+            job.start()
+            assertTrue(name, runBlocking { runCatching { job.await() } }.exceptionOrNull() is CancellationException)
+            engine.during.clear()
+
+            // The next run resumes after `d.txt` and never sees that folder again: the pass is still not complete.
+            val outcome = runBlocking { runner(walker()).run(FullScanKind.WEEKLY) }
+            assertFalse(name, outcome.completed)
+            assertEquals(name, 0, outcome.forgotten)
+            assertNull(name, cursor.value.initialDoneMs)
+            assertTrue(name, "${root.path}/gone.txt" in results.rows.value)
+            assertTrue(name, cursor.value.truncated || cursor.value.unlisted)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun first_full_pass_records_initial_done() {
+        file("a.txt")
+        val first = runBlocking { runner().run(FullScanKind.WEEKLY) }
+        assertTrue(first.completed)
+        assertEquals(NOW, cursor.value.initialDoneMs)
+        assertEquals(NOW, cursor.value.lastDoneMs)
+
+        // A later pass starts from the top, and keeps the first one's time.
+        now += HOUR_MS
+        file("b.txt")
+        val second = runBlocking { runner().run(FullScanKind.MANUAL) }
+        assertTrue(second.completed)
+        assertEquals(2, second.examined)
+        assertEquals(NOW, cursor.value.initialDoneMs)
+        assertEquals(NOW + HOUR_MS, cursor.value.lastDoneMs)
+        // The unchanged file is not read again (spec §5.5, «Qué se salta»).
+        assertEquals(listOf("a.txt", "b.txt"), engine.analysed.toList())
+
+        // Without access nothing is read and nothing is written.
+        granted = false
+        val writes = cursor.writes.size
+        val none = runBlocking { runner().run(FullScanKind.WEEKLY) }
+        assertEquals(FullScanOutcome(0, 0, 0, false, false, 0.0), none)
+        assertEquals(writes, cursor.writes.size)
+    }
+
+    @Test
+    fun full_pass_forgets_rows_of_gone_files() {
+        file("keep.txt")
+        file("dir/kept.txt")
+        val outside = File(tmp.root, "elsewhere/x.txt").path
+        stored(
+            gone("gone.txt"),
+            gone("dir/gone.txt"),
+            gone("removed-dir/gone.txt"),
+            // Under a folder the walk never enters, or outside the roots: never forgotten.
+            gone("Android/data/com.other/gone.bin"),
+            row(outside),
+        )
+        val outcome = runBlocking { runner().run(FullScanKind.WEEKLY) }
+        assertTrue(outcome.completed)
+        assertEquals(3, outcome.forgotten)
+        assertEquals(
+            setOf("keep.txt", "dir/kept.txt", "Android/data/com.other/gone.bin").map { "${root.path}/$it" }.toSet() +
+                outside,
+            results.rows.value.keys,
+        )
+    }
+
+    @Test
+    fun pass_that_lost_access_forgets_nothing() {
+        listOf("a.txt", "b.txt", "c.txt", "d.txt").forEach(::file)
+        stored(gone("gone.txt"))
+        // The access is withdrawn half way: the run stops, the pass waits, nothing is forgotten.
+        engine.during["b.txt"] = { granted = false }
+        val outcome = runBlocking { runner().run(FullScanKind.WEEKLY) }
+        assertFalse(outcome.completed)
+        assertEquals(0, outcome.forgotten)
+        assertEquals(2, outcome.examined)
+        assertTrue("${root.path}/gone.txt" in results.rows.value)
+        assertEquals("${root.path}/b.txt", cursor.value.lastPath)
+        assertNotNull(cursor.value.passStartedMs)
+        assertNull(cursor.value.initialDoneMs)
+
+        // A volume (here, a folder) that cannot be listed half way: the pass ends, but is not complete.
+        granted = true
+        engine.during.clear()
+        file("sd/x.txt")
+        cursor.value = FullScanCursor()
+        val sdGone = walker(listDir = { if (it.name == "sd") null else it.list() })
+        val lost = runBlocking { runner(sdGone).run(FullScanKind.WEEKLY) }
+        assertFalse(lost.completed)
+        assertFalse(lost.truncated)
+        assertEquals(0, lost.forgotten)
+        assertTrue("${root.path}/gone.txt" in results.rows.value)
+        assertTrue(cursor.value.unlisted)
+        assertNull(cursor.value.initialDoneMs)
+        assertNotNull(cursor.value.lastDoneMs)
+    }
+
+    @Test
+    fun unreadable_parent_forgets_nothing() {
+        file("dir/here.txt")
+        file("other/here.txt")
+        stored(gone("dir/gone.txt"), gone("other/gone.txt"))
+        val dir = File(root, "dir")
+        // The walk lists `dir`, but it cannot be listed when the pass forgets: its row stays.
+        val unreadable = runner(listDir = { if (it == dir) null else it.list()?.toList() })
+        val outcome = runBlocking { unreadable.run(FullScanKind.WEEKLY) }
+        assertTrue(outcome.completed)
+        assertEquals(1, outcome.forgotten)
+        assertTrue("${root.path}/dir/gone.txt" in results.rows.value)
+        assertFalse("${root.path}/other/gone.txt" in results.rows.value)
+    }
+
+    @Test
+    fun truncated_pass_forgets_nothing() {
+        listOf("a.txt", "b.txt", "c.txt").forEach(::file)
+        stored(gone("gone.txt"))
+        val outcome = runBlocking { runner(walker(maxFiles = 2)).run(FullScanKind.WEEKLY) }
+        assertTrue(outcome.truncated)
+        assertFalse(outcome.completed)
+        assertEquals(0, outcome.forgotten)
+        assertEquals(2, outcome.examined)
+        assertTrue("${root.path}/gone.txt" in results.rows.value)
+        assertTrue(cursor.value.truncated)
+        assertNull(cursor.value.initialDoneMs)
+        assertEquals(NOW, cursor.value.lastDoneMs)
+
+        // The cap is per pass: a pass resumed after one file still stops at two.
+        cursor.value = FullScanCursor(passStartedMs = NOW, lastPath = "${root.path}/a.txt", examined = 1)
+        val writes = cursor.writes.size
+        val resumed = runBlocking { runner(walker(maxFiles = 2)).run(FullScanKind.WEEKLY) }
+        assertEquals(
+            listOf("${root.path}/b.txt"),
+            cursor.writes
+                .drop(writes)
+                .mapNotNull { it.lastPath }
+                .distinct(),
+        )
+        assertTrue(resumed.truncated)
+        assertEquals(2, resumed.examined)
+    }
+
+    @Test
+    fun outcome_reports_files_per_second() {
+        listOf("a.txt", "b.txt", "c.txt", "d.txt").forEach(::file)
+        engine.tookMs = 500
+        val runner = runner()
+        val outcome = runBlocking { runner.run(FullScanKind.MANUAL) }
+        // Four files in two seconds of this run.
+        assertEquals(2.0, outcome.filesPerSecond, 1e-9)
+        // The count the manual scan's notification shows.
+        assertEquals(4, runner.examined.value)
+    }
+
+    @Test
+    fun cursor_lives_in_its_data_store() {
+        val file = File(tmp.root, "datastore/file_scan.preferences_pb")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val store = DataStoreFullScanCursor(PreferenceDataStoreFactory.create(scope = scope) { file })
+        runBlocking {
+            assertEquals(FullScanCursor(), store.read())
+            val c = FullScanCursor(NOW, "${root.path}/a.txt", 3, 1, NOW - 1, 2, NOW - 2, truncated = true)
+            store.write(c.copy(unlisted = true))
+            assertTrue(store.read().unlisted)
+            store.write(c)
+            assertEquals(c, store.read())
+            store.write(c.copy(passStartedMs = null, lastPath = null))
+            assertEquals(c.copy(passStartedMs = null, lastPath = null), store.read())
+        }
+        scope.cancel()
+    }
+
+    private companion object {
+        const val NOW = 1_700_000_000_000L
+        const val LIST_AT = 1_700_000_000L
+        const val HOUR_MS = 3_600_000L
+        const val VERSION = 7
+        val MACRO = FileFinding("office_macro", "word/vbaProject.bin")
+    }
+}

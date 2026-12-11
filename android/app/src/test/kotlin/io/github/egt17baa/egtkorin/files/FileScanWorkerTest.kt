@@ -3,8 +3,12 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ServiceInfo
 import android.os.Looper
+import androidx.work.ForegroundInfo
 import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -13,9 +17,14 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.TestWorkManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -28,6 +37,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.Collections
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /** The 15-minute check, `files-periodic` [S12] (spec Plan 5b §5.4; Task 19). */
@@ -97,6 +107,109 @@ class FileScanWorkerTest {
         assertEquals(WorkInfo.State.FAILED, runWorker("WEEKLY_UNKNOWN"))
     }
 
+    @Test
+    fun weekly_work_requires_charging_and_idle() {
+        FileScanScheduler.enableWeekly(context)
+        val weekly = work.getWorkInfosForUniqueWork(FileScanScheduler.WEEKLY_WORK).get().single()
+        assertTrue(weekly.constraints.requiresCharging())
+        assertTrue(weekly.constraints.requiresDeviceIdle())
+        assertEquals(TimeUnit.DAYS.toMillis(7), weekly.periodicityInfo!!.repeatIntervalMillis)
+        // Never on battery: Robolectric's phone is neither charging nor idle, so it waits.
+        assertEquals(WorkInfo.State.ENQUEUED, weekly.state)
+        // Enabled again (each decision of the watch): the one enqueued is kept.
+        FileScanScheduler.enableWeekly(context)
+        assertEquals(
+            weekly.id,
+            work
+                .getWorkInfosForUniqueWork(FileScanScheduler.WEEKLY_WORK)
+                .get()
+                .single()
+                .id,
+        )
+        assertTrue(FileWorkerDouble.modes.isEmpty())
+        // The module off or no access: no file work of any kind.
+        FileScanScheduler.enablePeriodic(context)
+        FileScanScheduler.disable(context)
+        for (name in listOf(FileScanScheduler.PERIODIC_WORK, FileScanScheduler.WEEKLY_WORK)) {
+            assertTrue(work.getWorkInfosForUniqueWork(name).get().all { it.state == WorkInfo.State.CANCELLED })
+        }
+    }
+
+    @Test
+    fun weekly_without_findings_posts_nothing() {
+        FileWorkerDouble.steps = listOf(1, 2, 3)
+        assertEquals(WorkInfo.State.SUCCEEDED, runWorker(FileScanMode.WEEKLY.name))
+        assertEquals(listOf(FileScanMode.WEEKLY), FileWorkerDouble.modes)
+        // Never in the foreground, and nothing of its own: only what it finds is alerted, by the file queue.
+        assertTrue(FileWorkerDouble.foregrounds.isEmpty())
+        assertTrue(shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications.isEmpty())
+    }
+
+    @Test
+    fun manual_runs_foreground_with_progress_and_cancels() {
+        FileWorkerDouble.steps = listOf(5, 12)
+        FileWorkerDouble.gate = CompletableDeferred()
+        FileScanScheduler.scanNow(context)
+        awaitFull { FileWorkerDouble.foregrounds.size >= 2 && FileWorkerDouble.progressShown(12) }
+        assertEquals(listOf(FileScanMode.MANUAL), FileWorkerDouble.modes)
+        // «Análisis completo» again while it runs: the running one is kept.
+        FileScanScheduler.scanNow(context)
+        assertEquals(1, work.getWorkInfosForUniqueWork(FileScanScheduler.FULL_WORK).get().size)
+
+        for (foreground in FileWorkerDouble.foregrounds) {
+            assertEquals(FileScanWorker.NOTIFICATION_ID, foreground.notificationId)
+            assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, foreground.foregroundServiceType)
+            val n = foreground.notification
+            assertEquals(FileScanWorker.CHANNEL, n.channelId)
+            assertEquals(Notification.CATEGORY_PROGRESS, n.category)
+            assertTrue(n.flags and Notification.FLAG_ONGOING_EVENT != 0)
+            assertEquals("Examining your files", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertEquals(
+                "Cancel",
+                n.actions
+                    .single()
+                    .title
+                    .toString(),
+            )
+            assertNotNull(n.contentIntent)
+        }
+        assertEquals("0 files examined", FileWorkerDouble.foregrounds.first().text())
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = manager.getNotificationChannel(FileScanWorker.CHANNEL)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        assertEquals("Full file scan", channel.name.toString())
+
+        // «Cancelar» cancels the work through WorkManager: the run is stopped between files.
+        FileScanScheduler.cancelFull(context)
+        awaitFull { it.state == WorkInfo.State.CANCELLED && FileWorkerDouble.cancelled.isNotEmpty() }
+        assertEquals(listOf(FileScanMode.MANUAL), FileWorkerDouble.cancelled.toList())
+    }
+
+    @Test
+    fun foreground_refused_manual_continues() {
+        FileWorkerDouble.foregroundError = IllegalStateException("ForegroundServiceStartNotAllowedException")
+        FileWorkerDouble.steps = listOf(1, 2)
+        assertEquals(WorkInfo.State.SUCCEEDED, runWorker(FileScanMode.MANUAL.name))
+        assertEquals(listOf(FileScanMode.MANUAL), FileWorkerDouble.modes)
+        assertTrue(FileWorkerDouble.foregrounds.isEmpty())
+    }
+
+    private fun ForegroundInfo.text() = notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+
+    private fun FileWorkerDouble.progressShown(count: Int) = foregrounds.any { it.text() == "$count files examined" }
+
+    /** Waits until [done] holds for `files-full`'s latest request (the main looper runs `startWork`). */
+    private fun awaitFull(done: (WorkInfo) -> Boolean) {
+        repeat(POLLS) {
+            shadowOf(Looper.getMainLooper()).idle()
+            val info = work.getWorkInfosForUniqueWork(FileScanScheduler.FULL_WORK).get().lastOrNull()
+            if (info != null && done(info)) return
+            Thread.sleep(POLL_MS)
+        }
+        val infos = work.getWorkInfosForUniqueWork(FileScanScheduler.FULL_WORK).get()
+        throw AssertionError("files-full never got there: $infos")
+    }
+
     /** Runs one [FileScanWorker] with [mode] and waits until it left RUNNING. */
     private fun runWorker(mode: String): WorkInfo.State {
         work.cancelAllWork().result.get()
@@ -132,14 +245,60 @@ class FileScanWorkerTest {
 internal object FileWorkerDouble {
     val modes: MutableList<FileScanMode> = Collections.synchronizedList(mutableListOf())
     val calls = AtomicInteger()
+    val foregrounds: MutableList<ForegroundInfo> = Collections.synchronizedList(mutableListOf())
+    val cancelled: MutableList<FileScanMode> = Collections.synchronizedList(mutableListOf())
+    val progress = MutableStateFlow(0)
 
     @Volatile var finished = true
+
+    /** Thrown by every foreground call (Android refuses it). */
+    @Volatile var foregroundError: Exception? = null
+
+    /** When set, every run waits for it (so a test can cancel the work while it runs). */
+    @Volatile var gate: CompletableDeferred<Unit>? = null
+
+    /** Counts the run publishes, one every few milliseconds, before the gate. */
+    @Volatile var steps: List<Int> = emptyList()
 
     fun reset() {
         modes.clear()
         calls.set(0)
+        foregrounds.clear()
+        cancelled.clear()
+        progress.value = 0
         finished = true
+        foregroundError = null
+        gate?.complete(Unit)
+        gate = null
+        steps = emptyList()
     }
+
+    fun run(): FileScanRun =
+        FileScanRun(
+            run = { mode ->
+                modes += mode
+                calls.incrementAndGet()
+                for (step in steps) {
+                    progress.value = step
+                    delay(STEP_MS)
+                }
+                try {
+                    gate?.await()
+                } catch (e: CancellationException) {
+                    cancelled += mode
+                    throw e
+                }
+                finished
+            },
+            progress = progress,
+            foreground = { info ->
+                foregroundError?.let { throw it }
+                foregrounds += info
+            },
+            notificationIntervalMs = 0,
+        )
+
+    private const val STEP_MS = 20L
 
     class Factory : WorkerFactory() {
         override fun createWorker(
@@ -148,11 +307,7 @@ internal object FileWorkerDouble {
             workerParameters: WorkerParameters,
         ): ListenableWorker? =
             if (workerClassName == FileScanWorker::class.java.name) {
-                FileScanWorker(appContext, workerParameters) { mode ->
-                    modes += mode
-                    calls.incrementAndGet()
-                    finished
-                }
+                FileScanWorker(appContext, workerParameters) { run() }
             } else {
                 null
             }

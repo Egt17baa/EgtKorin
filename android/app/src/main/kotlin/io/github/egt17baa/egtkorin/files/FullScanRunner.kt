@@ -1,0 +1,191 @@
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.egt17baa.egtkorin.files
+
+import io.github.egt17baa.egtkorin.data.FileScanDao
+import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+
+/** Who started a full scan: the weekly work (charging and idle) or the user («Análisis completo»). */
+enum class FullScanKind { WEEKLY, MANUAL }
+
+/**
+ * What a run of the full scan did: the pass's [examined] files and [found] ones (over all its runs), the rows it
+ * [forgot], whether a cap cut its walk ([truncated]), whether the pass is [completed] (it walked everything: no cap, no
+ * folder it could not list) and how many files per second this run went through ([filesPerSecond], spec §5.5 [S7]:
+ * recorded by the emulator test as a number, never a gate).
+ */
+data class FullScanOutcome(
+    val examined: Int,
+    val found: Int,
+    val forgotten: Int,
+    val truncated: Boolean,
+    val completed: Boolean,
+    val filesPerSecond: Double,
+)
+
+/**
+ * The full file scan (spec Plan 5b §5.5): [walker]'s files, in its order, handed to [queue] in batches (the same rules
+ * as every other file EgtKorin finds by itself: a known match is moved and alerted, a risk only alerted, an unchanged
+ * file is not read again).
+ *
+ * - **One pass, many runs.** The pass's position ([FullScanCursor.lastPath]) is saved in [cursor] after each file, so a
+ *   run that is stopped (WorkManager stops the weekly one when the phone is unplugged or used; the user cancels the
+ *   manual one) goes on, in the next run of either kind, after the last file done. Runs never overlap (one lock).
+ * - Without «Acceso a todos los archivos» ([access]) nothing is read. A run stops, and the pass waits, when the access
+ *   is gone, the queue no longer takes the files (the module was switched off), or the analyzer died three times in a
+ *   row; [FullScanOutcome.completed] is then false.
+ * - A pass that walked everything (no cap of the walk and no folder it could not list, in any of its runs) is
+ *   **complete**: the first one sets [FullScanCursor.initialDoneMs]. **[S22]** Only a complete pass forgets the rows
+ *   under its roots whose file is gone, and only those whose absence is established now ([Absence], listing again with
+ *   [listDir]): a pass that lost the access or a volume half way, or was cut by a cap, forgets nothing. A row under a
+ *   folder the walk never enters, or written since the forgetting started, is never forgotten.
+ */
+@Suppress("LongParameterList") // The plan's collaborators, and the file system's listing for the tests.
+class FullScanRunner(
+    private val walker: FullScanWalker,
+    private val queue: FileScanQueue,
+    private val results: FileScanDao,
+    private val access: StorageAccess,
+    private val cursor: FullScanCursorStore,
+    private val clock: () -> Long,
+    private val listDir: (File) -> List<String>? = { it.list()?.toList() },
+    private val batch: Int = BATCH,
+) {
+    private val lock = Mutex()
+    private val examinedState = MutableStateFlow(0)
+
+    /** The files the pass in progress went through (its foreground notification's count). */
+    val examined: StateFlow<Int> = examinedState.asStateFlow()
+
+    suspend fun run(kind: FullScanKind): FullScanOutcome = lock.withLock { pass(kind) }
+
+    private suspend fun pass(kind: FullScanKind): FullScanOutcome {
+        val began = clock()
+        if (!Absence.granted(access)) return FullScanOutcome(0, 0, 0, false, false, 0.0)
+        var c = cursor.read()
+        if (c.passStartedMs == null) {
+            c = FullScanCursor(began, null, 0, 0, c.lastDoneMs, c.lastFound, c.initialDoneMs)
+            cursor.write(c)
+        }
+        examinedState.value = c.examined
+        val before = c.examined
+        val walked = walkOn(c)
+        c =
+            walked.cursor.copy(
+                truncated = walked.cursor.truncated || walker.truncated,
+                unlisted = walked.cursor.unlisted || walker.unlisted,
+            )
+        val speed = speed(c.examined - before, clock() - began)
+        val complete = !walked.stopped && !c.truncated && !c.unlisted
+        val forgotten = if (complete) forget() else 0
+        if (walked.stopped) {
+            safeLog("full scan ($kind): stopped, the pass goes on in the next run")
+        } else {
+            val now = clock()
+            c =
+                c.copy(
+                    passStartedMs = null,
+                    lastPath = null,
+                    lastDoneMs = now,
+                    lastFound = c.found,
+                    initialDoneMs = c.initialDoneMs ?: now.takeIf { complete },
+                )
+        }
+        cursor.write(c)
+        return FullScanOutcome(c.examined, c.found, forgotten, c.truncated, complete, speed)
+    }
+
+    /** Where a run's walk ended: the cursor after its last file, and whether it stopped before the walk's end. */
+    private class Walked(
+        val cursor: FullScanCursor,
+        val stopped: Boolean,
+    )
+
+    /**
+     * Hands the walk after [start]'s last path to the queue, in batches, saving the cursor after each file. Stops when
+     * the access is gone, the queue did not take a whole batch (the module is off) or the analyzer died three times.
+     */
+    private suspend fun walkOn(start: FullScanCursor): Walked {
+        var c = start
+        var takeUp = true
+        val context = currentCoroutineContext()
+        val files = walker.walk(c.lastPath, c.examined) { context.isActive }
+        for (paths in files.map { it.path }.chunked(batch)) {
+            var done = 0
+            val result =
+                if (Absence.granted(access)) {
+                    queue.scanPaths(paths, ScanCause.FULL, takeUpStored = takeUp) { path, found ->
+                        done++
+                        val count = if (found) c.found + 1 else c.found
+                        // The walk's flags go with every write: a run stopped later never loses them (they are
+                        // merged, never cleared within a pass), so a resumed run cannot call the pass complete.
+                        c =
+                            c.copy(
+                                lastPath = later(c.lastPath, path),
+                                examined = c.examined + 1,
+                                found = count,
+                                truncated = c.truncated || walker.truncated,
+                                unlisted = c.unlisted || walker.unlisted,
+                            )
+                        cursor.write(c)
+                        examinedState.value = c.examined
+                    }
+                } else {
+                    null
+                }
+            takeUp = false
+            if (result == null || result.stoppedForCrashes || done < paths.size) return Walked(c, stopped = true)
+        }
+        // A walk that ended because the run was stopped is not the end of the walk.
+        context.ensureActive()
+        return Walked(c, stopped = false)
+    }
+
+    /** The later of the two paths in the walk's order (a file put back for the analyzer may end after the next). */
+    private fun later(
+        last: String?,
+        path: String,
+    ): String = if (last == null || FullScanWalker.ORDER.compare(path, last) > 0) path else last
+
+    /** The rows under the roots whose file is gone, by an established absence [S22] (see the class). */
+    private suspend fun forget(): Int {
+        val startedAt = clock()
+        val listings = HashMap<File, List<String>?>()
+        val fresh: (File) -> List<String>? = { d -> listings.getOrPut(d) { listDir(d) } }
+        var forgotten = 0
+        for (root in walker.rootsNow()) {
+            val gone =
+                results
+                    .under(root.path)
+                    .filter { it.scannedAtMs < startedAt && !walker.excludes(it.path) }
+                    .map { it.path }
+                    .filter { Absence.established(File(it), access, fresh, root) }
+            // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
+            if (gone.isNotEmpty() && Absence.granted(access)) {
+                results.delete(gone)
+                forgotten += gone.size
+            }
+        }
+        return forgotten
+    }
+
+    private fun speed(
+        files: Int,
+        ms: Long,
+    ): Double = if (ms > 0) files * MS_PER_SECOND / ms else 0.0
+
+    private companion object {
+        /** Paths per call of the queue: its lock is let go between batches, so the watch's files are not held up. */
+        const val BATCH = 256
+        const val MS_PER_SECOND = 1_000.0
+    }
+}

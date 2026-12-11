@@ -98,7 +98,7 @@ class ManifestTest {
         val property = service.all("property").single()
         assertEquals("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE", property.getAttribute("android:name"))
         assertEquals(
-            "On-device scan of installed apps against a known-malware hash list",
+            "On-device scan of installed apps and stored files against a known-malware hash list",
             property.getAttribute("android:value"),
         )
     }
