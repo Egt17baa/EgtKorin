@@ -22,6 +22,10 @@ import java.io.File
  * [firstScanPausedMs]: when the user paused the first full scan («Pausar»); written only while [initialScanDoneMs] is
  * null, so a pause means the first scan is not done. It has no expiry: only «Reanudar», «Analizar ahora» or the module
  * switched off clear it.
+ * [analyzerVersion]: the engine's `ANALYZER_VERSION` of the last full pass that ended with its tracker step running;
+ * another version gets the apps left incomplete by a dead or timed-out analyzer analysed again (director decisions 5
+ * §2, Minor 8). [trackerStepStoppedMs]: when a pass last stopped the tracker step after three analyzer failures in a
+ * row (the Apps tab says it, Tasks 12-13).
  */
 data class ScanCursor(
     val sequence: Int? = null,
@@ -29,6 +33,8 @@ data class ScanCursor(
     val initialScanDoneMs: Long? = null,
     val lastFullReconcileMs: Long? = null,
     val firstScanPausedMs: Long? = null,
+    val analyzerVersion: Int? = null,
+    val trackerStepStoppedMs: Long? = null,
 )
 
 interface ScanCursorStore {
@@ -65,6 +71,8 @@ class DataStoreScanCursorStore(
         val INITIAL_SCAN_DONE_MS = longPreferencesKey("initial_scan_done_ms")
         val LAST_FULL_RECONCILE_MS = longPreferencesKey("last_full_reconcile_ms")
         val FIRST_SCAN_PAUSED_MS = longPreferencesKey("first_scan_paused_ms")
+        val ANALYZER_VERSION = intPreferencesKey("analyzer_version")
+        val TRACKER_STEP_STOPPED_MS = longPreferencesKey("tracker_step_stopped_ms")
 
         fun read(prefs: Preferences) =
             ScanCursor(
@@ -73,6 +81,8 @@ class DataStoreScanCursorStore(
                 initialScanDoneMs = prefs[INITIAL_SCAN_DONE_MS],
                 lastFullReconcileMs = prefs[LAST_FULL_RECONCILE_MS],
                 firstScanPausedMs = prefs[FIRST_SCAN_PAUSED_MS],
+                analyzerVersion = prefs[ANALYZER_VERSION],
+                trackerStepStoppedMs = prefs[TRACKER_STEP_STOPPED_MS],
             )
 
         fun write(
@@ -84,6 +94,8 @@ class DataStoreScanCursorStore(
             prefs.put(INITIAL_SCAN_DONE_MS, c.initialScanDoneMs)
             prefs.put(LAST_FULL_RECONCILE_MS, c.lastFullReconcileMs)
             prefs.put(FIRST_SCAN_PAUSED_MS, c.firstScanPausedMs)
+            prefs.put(ANALYZER_VERSION, c.analyzerVersion)
+            prefs.put(TRACKER_STEP_STOPPED_MS, c.trackerStepStoppedMs)
         }
 
         fun <T> MutablePreferences.put(

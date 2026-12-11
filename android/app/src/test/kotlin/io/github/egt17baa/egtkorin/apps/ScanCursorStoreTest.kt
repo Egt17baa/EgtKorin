@@ -64,6 +64,18 @@ class ScanCursorStoreTest {
     }
 
     @Test
+    fun `analyzer_version_and_tracker_stop_persist - and null clears them`() {
+        withStore { it.update { c -> c.copy(sequence = 4, analyzerVersion = 2, trackerStepStoppedMs = 6_000) } }
+
+        val stored = ScanCursor(sequence = 4, analyzerVersion = 2, trackerStepStoppedMs = 6_000)
+        assertEquals(stored, withStore { it.cursor.first() })
+
+        withStore { it.update { c -> c.copy(analyzerVersion = null, trackerStepStoppedMs = null) } }
+
+        assertEquals(ScanCursor(sequence = 4), withStore { it.cursor.first() })
+    }
+
+    @Test
     fun `scan_cursor_corrupt_file_falls_back_to_empty - and can be written again`() {
         file.writeBytes(byteArrayOf(0x7f, 0x01, 0x02, 0x03, 0x04, 0x05))
 

@@ -56,10 +56,14 @@ fun interface AppAlertSink {
  * verdict. A hash-only analysis (a system app) has no step 2 and never binds the analyzer. A HASHED row of an unchanged
  * app (the process died between the steps) only runs step 2 again. When step 2 could not use the analyzer
  * ([TrackerIssue.ANALYZER_UNAVAILABLE], also when «Pausar» released it) or the call was cancelled, nothing is written:
- * the row stays HASHED and a later pass runs step 2 again. Every public method takes the queue, first runs [sweeper]'s
- * sweep (Plan 5b §5.2: «al empezar cada pasada»), lets the analyzer go when it ends ([AppTrackerAnalyzer.release]),
- * runs on [dispatcher] (I/O), checks cancellation between apps, opens at
- * most one native session per call, writes each app in its own short statement (never one transaction for a pass)
+ * the row stays HASHED and a later pass runs step 2 again. Three apps in a row whose step 2 ends in
+ * [TrackerIssue.ANALYZER_DIED] or [TrackerIssue.ANALYZER_TIMEOUT] stop step 2 for the rest of the call: the apps after
+ * them are left HASHED (pending, never marked), and the stop is recorded in the scan cursor. An unchanged row left
+ * PARTIAL by such a failure gets step 2 again only once [analyzerVersion] differs from the one the cursor stored at
+ * the end of the last full pass (director decisions 5 §2, Minor 8). Every public method takes the queue, first runs
+ * [sweeper]'s sweep (Plan 5b §5.2: «al empezar cada pasada»), lets the analyzer go when it ends
+ * ([AppTrackerAnalyzer.release]), runs on [dispatcher] (I/O), checks cancellation between apps, opens at most one
+ * native session per call, writes each app in its own short statement (never one transaction for a pass)
  * and returns how many rows it wrote (skipped and deleted apps do not count). With the module off, or settings that
  * cannot be read, every method returns 0 and touches nothing. A Room write that fails (a full disk) ends the call:
  * the session is closed, the exception reaches the caller, and the remaining apps wait for the next call.
@@ -98,6 +102,8 @@ class AppScanner(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The process's alert sweep: run at the start of every call, and the lock each write shares with it. */
     private val sweeper: AlertSweeper? = null,
+    /** The engine's `ANALYZER_VERSION`; null when it cannot be read (no retry, nothing recorded). */
+    private val analyzerVersion: () -> Int? = { null },
 ) : AppScanQueue {
     private val queue = Mutex()
     private val progressState = MutableStateFlow(ScanProgress.IDLE)
@@ -113,8 +119,8 @@ class AppScanner(
         names: Collection<String>,
         force: Boolean,
     ): Int =
-        serial { current ->
-            Batch(current, force).use { batch ->
+        serial { start ->
+            Batch(start, force).use { batch ->
                 val list = names.distinct()
                 var written = 0
                 list.forEachIndexed { i, name ->
@@ -126,7 +132,10 @@ class AppScanner(
         }
 
     /** Every installed app; rows of apps no longer installed are deleted. [force] re-reads unchanged apps too. */
-    suspend fun scanAll(force: Boolean = false): Int = serial { Batch(it, force).use { batch -> pass(batch).written } }
+    suspend fun scanAll(force: Boolean = false): Int =
+        serial { start ->
+            Batch(start, force).use { batch -> pass(batch).written.also { recordAnalyzerVersion(batch) } }
+        }
 
     /**
      * Installed apps against Room: new or changed apps are scanned, uninstalled ones deleted, rows of an older hash
@@ -135,12 +144,13 @@ class AppScanner(
      * reports no row of its own, so the count never goes back); cancellation is still checked before every row.
      */
     override suspend fun reconcile(): Int =
-        serial { current ->
-            Batch(current, force = false).use { batch ->
+        serial { start ->
+            Batch(start, force = false).use { batch ->
                 val pass = pass(batch)
                 progressState.value = ScanProgress(running = true, done = pass.apps, total = pass.apps, current = null)
                 val written = pass.written + rescoreRows(batch, results.all(), progress = false)
                 recordReconcile()
+                recordAnalyzerVersion(batch)
                 written
             }
         }
@@ -152,8 +162,8 @@ class AppScanner(
      * Returns how many rows became KNOWN_MALWARE. No hash list: 0, nothing touched.
      */
     suspend fun rematchHashes(): Int =
-        serial { current ->
-            Batch(current, force = false).use { batch ->
+        serial { start ->
+            Batch(start, force = false).use { batch ->
                 val at = batch.hashesAt ?: return@use 0
                 val stale = results.all().filter { it.status != ScanStatus.FAILED && it.hashesListAtUnix != at }
                 var newlyKnown = 0
@@ -177,8 +187,8 @@ class AppScanner(
      * always is. A PARTIAL or HASHED row keeps its status [S20]. Returns how many rows changed.
      */
     override suspend fun rescore(names: Collection<String>?): Int =
-        serial { current ->
-            Batch(current, force = false).use { batch ->
+        serial { start ->
+            Batch(start, force = false).use { batch ->
                 val rows = names?.distinct()?.mapNotNull { results.get(it) } ?: results.all()
                 rescoreRows(batch, rows)
             }
@@ -186,22 +196,58 @@ class AppScanner(
 
     // ---- the queue ----
 
+    /** What a call starts from: the settings, and the analyzer's version now and at the end of the last full pass. */
+    private class Start(
+        val settings: Settings,
+        val analyzerVersion: Int?,
+        val retriesAnalyzerFailures: Boolean,
+    )
+
     /** Runs [block] alone on the queue with the current settings, or returns 0 when the module is off. */
-    private suspend fun serial(block: suspend (Settings) -> Int): Int =
+    private suspend fun serial(block: suspend (Start) -> Int): Int =
         withContext(dispatcher) {
             queue.withLock {
                 val current = readSettings()
                 if (current?.appScanEnabled != true) return@withLock 0
                 // Contained by the sweeper: it never throws but cancellation.
                 sweeper?.sweep(SweepReason.PASS_START)
+                val version = readAnalyzerVersion()
+                val stored = readCursor()
+                // A cursor that cannot be read retries nothing: the next pass that reads it does.
+                val retries = version != null && stored != null && stored.analyzerVersion != version
                 try {
-                    block(current)
+                    block(Start(current, version, retries))
                 } finally {
                     progressState.value = ScanProgress.IDLE
                     // Idle: the analyzer is let go (it never waits for a call); the next call binds again.
                     trackers.release()
                 }
             }
+        }
+
+    @Suppress("TooGenericExceptionCaught") // An engine that cannot say its version retries nothing.
+    private fun readAnalyzerVersion(): Int? =
+        try {
+            analyzerVersion()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("app scan: analyzer version unreadable", e)
+            null
+        } catch (e: LinkageError) {
+            safeLog("app scan: analyzer version unreadable", e)
+            null
+        }
+
+    @Suppress("TooGenericExceptionCaught") // Unreadable cursor: no retry of the tracker step this call.
+    private suspend fun readCursor(): ScanCursor? =
+        try {
+            cursor.cursor.first()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("app scan: scan cursor unreadable", e)
+            null
         }
 
     @Suppress("TooGenericExceptionCaught") // Unreadable settings: log, do nothing.
@@ -231,10 +277,17 @@ class AppScanner(
      * open is not retried within the batch).
      */
     private inner class Batch(
-        val settings: Settings,
+        val start: Start,
         val force: Boolean,
     ) : AutoCloseable {
+        val settings: Settings = start.settings
         val hashesAt: Long? = readHashesListAt()
+
+        /** Apps in a row whose step 2 ended with the analyzer dead or timed out; [trackersStopped] at three. */
+        var analyzerFailures = 0
+
+        /** Step 2 is stopped for the rest of this call: the apps left are pending (HASHED), not marked. */
+        var trackersStopped = false
         val caps: ActiveCapabilities by lazy { apps.capabilities() }
         private val rootSuspected: Boolean by lazy { root.check().also { rootState.value = it }.isNotEmpty() }
         private var session: ScanSession? = null
@@ -404,10 +457,21 @@ class AppScanner(
 
             stored.status == ScanStatus.HASHED -> Plan.TRACKERS
 
+            retriesTrackerStep(batch, stored) -> Plan.TRACKERS
+
             needsRematch(batch, stored) -> Plan.REMATCH
 
             else -> Plan.SKIP
         }
+
+    /** A row left PARTIAL by a dead or timed-out analyzer, and the analyzer's version changed since the last pass. */
+    private fun retriesTrackerStep(
+        batch: Batch,
+        stored: AppScanResultEntity,
+    ): Boolean =
+        batch.start.retriesAnalyzerFailures &&
+            stored.status == ScanStatus.PARTIAL &&
+            stored.trackerIssues.any { it in ANALYZER_FAILURES }
 
     private fun needsRematch(
         batch: Batch,
@@ -415,8 +479,9 @@ class AppScanner(
     ): Boolean = batch.hashesAt != null && stored.hashesListAtUnix != batch.hashesAt
 
     /**
-     * An unchanged HASHED row (the process died, or step 2 could not run, between the steps): only step 2 runs again,
-     * on [summary]'s paths and a fresh budget; the hash step is not repeated. A row of an older hash list is re-matched
+     * An unchanged HASHED row (the process died, or step 2 could not run, between the steps), or a PARTIAL one that a
+     * new analyzer version retries: only step 2 runs again, on [summary]'s paths and a fresh budget; the hash step is
+     * not repeated. A row of an older hash list is re-matched
      * first (it stays HASHED [S20]); one that needs its APKs for that is scanned in full (null).
      */
     private suspend fun resume(
@@ -429,8 +494,14 @@ class AppScanner(
         val written = (rematched as? Rematch.Changed)?.row
         val row = written ?: stored
         batch.scored += summary.packageName
-        val budget = budgets()
-        val tracked = trackers.open(summary.apkPaths).use { files -> trackerStep(row, files, budget) }
+        // Step 2 stopped for this call: nothing opened, the row stays as it is.
+        val tracked =
+            if (batch.trackersStopped) {
+                null
+            } else {
+                val budget = budgets()
+                trackers.open(summary.apkPaths).use { files -> trackerStep(batch, row, files, budget) }
+            }
         return Settled(tracked ?: written)
     }
 
@@ -586,26 +657,29 @@ class AppScanner(
         val hashed = batch.rows.scanned(facts, stored, scan, thrown, full)?.let { write(stored, it) } ?: return null
         if (files == null || hashed.status != ScanStatus.HASHED) return hashed
         // Step 2, with what is left of the same budget.
-        return trackerStep(hashed, files, budget) ?: hashed
+        return trackerStep(batch, hashed, files, budget) ?: hashed
     }
 
     /**
      * Step 2 on the HASHED row [hashed]: its trackers, then only the trackers, their issues and the status written
      * ([AppScanDao.setTrackers]; the verdict, the files and the alert mark as stored, and the alert sink is not told:
      * the verdict did not change). Returns the row as written, or null when nothing was written: the analyzer could
-     * not be used ([TrackerIssue.ANALYZER_UNAVAILABLE]; «Pausar» releasing it included), so the row stays HASHED for
-     * a later pass, or the call was cancelled (thrown).
+     * not be used ([TrackerIssue.ANALYZER_UNAVAILABLE]; «Pausar» releasing it included), or [batch] stopped step 2
+     * after three analyzer failures in a row, so the row stays as it is for a later pass, or the call was cancelled
+     * (thrown).
      */
     private suspend fun trackerStep(
+        batch: Batch,
         hashed: AppScanResultEntity,
         files: AppFiles,
         budget: AppBudget,
     ): AppScanResultEntity? {
-        val outcome = trackers.analyze(files, budget)
+        // Stopped for this call: no analysis, the row stays as it is.
+        val outcome = if (batch.trackersStopped) null else trackers.analyze(files, budget)
         // «Pausar» cancels the run: a cancelled step writes nothing and the row stays HASHED.
         currentCoroutineContext().ensureActive()
-        if (outcome == TrackerOutcome.Failed(TrackerIssue.ANALYZER_UNAVAILABLE)) {
-            safeLog("app scan: analyzer unavailable, tracker step left for a later pass")
+        if (outcome == null || outcome == TrackerOutcome.Failed(TrackerIssue.ANALYZER_UNAVAILABLE)) {
+            outcome?.let { safeLog("app scan: analyzer unavailable, tracker step left for a later pass") }
             return null
         }
         val (found, issues) =
@@ -617,7 +691,25 @@ class AppScanner(
         val status = Verdicts.completeness(scan, hashed.failure)
         // Only these columns: the verdict and its alert were settled by step 1 (no alert is told again).
         results.setTrackers(AppTrackerColumns(hashed.packageName, found, issues, status))
+        countAnalyzerFailure(batch, outcome)
         return hashed.copy(trackers = found, trackerIssues = issues, status = status)
+    }
+
+    /**
+     * Three apps in a row whose step 2 ended with the analyzer dead or timed out stop step 2 for the rest of [batch]
+     * (spec Plan 5b §5.12's «tres caídas seguidas», applied to apps by director decisions 5 §2): the fault is probably
+     * the analyzer's, and three timeouts already cost minutes. Any other outcome of a call resets the count.
+     */
+    private suspend fun countAnalyzerFailure(
+        batch: Batch,
+        outcome: TrackerOutcome,
+    ) {
+        val failed = outcome is TrackerOutcome.Failed && outcome.issue in ANALYZER_FAILURES
+        batch.analyzerFailures = if (failed) batch.analyzerFailures + 1 else 0
+        if (batch.analyzerFailures < ANALYZER_FAILURES_TO_STOP) return
+        batch.trackersStopped = true
+        safeLog("app scan: three analyzer failures in a row, tracker step stopped for this pass")
+        updateCursor { it.copy(trackerStepStoppedMs = clock()) }
     }
 
     /** The facts could not be read: a FAILED row, unless that would replace a valid result. */
@@ -787,10 +879,22 @@ class AppScanner(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // A cursor that cannot be written only makes the next reconcile sooner.
-    private suspend fun recordReconcile() {
+    private suspend fun recordReconcile() = updateCursor { it.copy(lastFullReconcileMs = clock()) }
+
+    /**
+     * A full pass ended: the analyzer's version it ran with, so the next pass retries its failures only if it changes.
+     * Not when step 2 was stopped: the apps it did not reach keep their retry.
+     */
+    private suspend fun recordAnalyzerVersion(batch: Batch) {
+        val version = batch.start.analyzerVersion ?: return
+        if (!batch.trackersStopped) updateCursor { it.copy(analyzerVersion = version) }
+    }
+
+    // A cursor that cannot be written only makes the next reconcile sooner, or a retry come again.
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun updateCursor(transform: (ScanCursor) -> ScanCursor) {
         try {
-            cursor.update { it.copy(lastFullReconcileMs = clock()) }
+            cursor.update(transform)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -809,6 +913,12 @@ class AppScanner(
          * PARTIAL). No code writes it any more; a row that has it is analysed again in full [S2].
          */
         const val LEGACY_TRACKERS_PENDING = "pending"
+
+        /** Step 2's issues counted towards [ANALYZER_FAILURES_TO_STOP], and retried on a new analyzer version. */
+        val ANALYZER_FAILURES = setOf(TrackerIssue.ANALYZER_DIED, TrackerIssue.ANALYZER_TIMEOUT)
+
+        /** Analyzer failures in a row that stop step 2 for the rest of a call. */
+        const val ANALYZER_FAILURES_TO_STOP = 3
 
         /** Failures that say nothing about the app: retried on every pass. */
         val TRANSIENT_FAILURES = setOf(ScanFailure.ENGINE_UNAVAILABLE, ScanFailure.NO_HASH_LIST)

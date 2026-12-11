@@ -1103,6 +1103,14 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     solo repite el paso 2. Las apps del sistema sin análisis completo no pasan por el analizador. Las filas antiguas
     PARTIAL con el aviso `pending` (Task 2) se vuelven a analizar enteras. La comparación con una lista nueva y la
     repuntuación mantienen HASHED ([S20]). La interfaz muestra HASHED como «Análisis incompleto».
+  - **Fallos del analizador en apps** (decisión del director 5 §2, Minor 8): tres apps seguidas cuyo paso 2 acaba en
+    `analyzer_died` o `analyzer_timeout` paran el paso 2 el resto de la llamada. Las tres guardan su aviso; las
+    siguientes quedan HASHED (pendientes, sin marcar) y su paso 2 se repite en la pasada siguiente. Cualquier otro
+    resultado del analizador pone la cuenta a cero; «no disponible» ni cuenta ni la pone a cero. El cursor (DataStore)
+    guarda la hora de la parada (`trackerStepStoppedMs`, para que la pantalla lo diga) y el `ANALYZER_VERSION` del
+    motor al terminar una pasada completa sin parada (`analyzerVersion`). Si en una llamada la versión es otra, las
+    filas sin cambios PARTIAL con `analyzer_died` o `analyzer_timeout` repiten solo el paso 2; no hay otro reintento
+    automático (una app que mata al analizador lo mataría en cada pasada). Veredictos y avisos no cambian.
   - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
     acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre los
     datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis completo que no

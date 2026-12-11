@@ -215,6 +215,7 @@ class AppGraph(
             clock = System::currentTimeMillis,
             selfPackage = appContext.packageName,
             sweeper = alertSweeper,
+            analyzerVersion = native::nativeAnalyzerVersion,
         )
     }
 

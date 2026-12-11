@@ -311,6 +311,9 @@ abstract class AppScannerFixture {
     /** Step 2; by default every app's trackers are found complete, with none. */
     internal val trackerStep = FakeTrackers()
 
+    /** The engine's `ANALYZER_VERSION` the scanner reads (null: unreadable, as by default). */
+    internal var analyzerVersion: Int? = null
+
     /** Replaces [trackerStep] (a test with the real `IsolatedTrackerAnalyzer`). */
     internal var trackersOverride: AppTrackerAnalyzer? = null
 
@@ -377,6 +380,7 @@ abstract class AppScannerFixture {
             selfPackage = SELF,
             dispatcher = scope?.let { UnconfinedTestDispatcher(it.testScheduler) } ?: Dispatchers.IO,
             sweeper = sweeper,
+            analyzerVersion = { analyzerVersion },
         )
 
     @Suppress("LongParameterList") // Each test names only what it changes.
