@@ -39,16 +39,28 @@ def s(name, value):
     return '            A: %s%s(0x01010003)="%s" (Raw: "%s")' % (NS, name, value, value)
 
 
-def component(tag, name, exported=None, permission=None, intent_filter=False):
+def component(tag, name, exported=None, permission=None, intent_filter=False, filters=None):
     lines = ["          E: %s (line=1)" % tag, s("name", name)]
     if permission is not None:
         lines.append(s("permission", permission))
     if exported is not None:
         lines.append("            A: %sexported(0x01010010)=%s" % (NS, exported))
+    for actions, categories, data in (filters or ()):
+        lines.append("              E: intent-filter (line=2)")
+        for tag_, values in (("action", actions), ("category", categories)):
+            for v in values:
+                lines += ["                  E: %s (line=2)" % tag_,
+                          '                    A: %sname(0x01010003)="%s" (Raw: "x")' % (NS, v)]
+        if data:
+            lines.append("                  E: data (line=2)")
+            lines += ['                    A: %s%s(0x01010003)="%s" (Raw: "x")' % (NS, k, v) for k, v in data]
     if intent_filter:
         lines += ["              E: intent-filter (line=2)", "                  E: action (line=2)",
                   '                    A: %sname(0x01010003)="android.intent.action.MAIN" (Raw: "x")' % NS]
     return lines
+
+
+LAUNCHER = (["android.intent.action.MAIN"], ["android.intent.category.LAUNCHER"], None)
 
 
 def tree(allow_backup="false", extra=()):
@@ -62,7 +74,7 @@ def tree(allow_backup="false", extra=()):
     ]
     if allow_backup is not None:
         lines.append("        A: %sallowBackup(0x01010280)=%s" % (NS, allow_backup))
-    lines += component("activity", PKG + ".MainActivity", "true", intent_filter=True)
+    lines += component("activity", PKG + ".MainActivity", "true", filters=[LAUNCHER])
     lines += component("service", PKG + ".filter.EgtKorinVpnService", "false", "android.permission.BIND_VPN_SERVICE",
                        intent_filter=True)
     lines += component("receiver", PKG + ".filter.BootReceiver", "false", intent_filter=True)
@@ -70,7 +82,7 @@ def tree(allow_backup="false", extra=()):
     lines += component("service", "androidx.work.impl.background.systemjob.SystemJobService", "true",
                        "android.permission.BIND_JOB_SERVICE")
     lines += component("receiver", "androidx.work.impl.diagnostics.DiagnosticsReceiver", "true",
-                       "android.permission.DUMP", intent_filter=True)
+                       "android.permission.DUMP", filters=[(["androidx.work.diagnostics.REQUEST_DIAGNOSTICS"], [], None)])
     lines += component("receiver", "androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver")
     for e in extra:
         lines += e
@@ -159,7 +171,9 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(len(check(tree(extra=[extra]))), 1)
 
     def test_reviewed_component_with_the_wrong_permission_fails(self):
-        extra = component("receiver", "androidx.profileinstaller.ProfileInstallReceiver", "true")
+        pi = "androidx.profileinstaller.action."
+        extra = component("receiver", "androidx.profileinstaller.ProfileInstallReceiver", "true", filters=[
+            ([pi + a], [], None) for a in ("INSTALL_PROFILE", "SKIP_FILE", "SAVE_PROFILE", "BENCHMARK_OPERATION")])
         errors = check(tree(extra=[extra]))
         self.assertEqual(len(errors), 1)
         self.assertIn("android.permission.DUMP", errors[0])
@@ -171,13 +185,41 @@ class ManifestTest(unittest.TestCase):
         errors = check(t)
         self.assertEqual(errors, ["service %s.filter.EgtKorinVpnService is exported and not in the reviewed list" % PKG])
 
+    def test_an_extra_action_on_the_launcher_fails(self):
+        t = tree().replace('"android.intent.action.MAIN" (Raw: "x")',
+                           '"android.intent.action.MAIN" (Raw: "x")\n                  E: action (line=2)\n'
+                           '                    A: %sname(0x01010003)="android.intent.action.SEND" (Raw: "x")' % NS, 1)
+        errors = check(t)
+        self.assertEqual(len(errors), 2, errors)  # the filter is now another one: extra and missing
+        self.assertTrue(any("android.intent.action.SEND" in e and "not in the reviewed" in e for e in errors))
+
+    def test_a_second_filter_with_a_data_scheme_fails(self):
+        extra = (["android.intent.action.VIEW"], ["android.intent.category.BROWSABLE"], [("scheme", "egtkorin")])
+        lines = component("activity", PKG + ".MainActivity", "true", filters=[LAUNCHER, extra])
+        full = tree().splitlines()
+        i = full.index("          E: activity (line=1)")
+        j = next(k for k in range(i + 1, len(full)) if full[k].startswith("          E: "))
+        t = "\n".join(full[:i] + lines + full[j:]) + "\n"
+        errors = check(t)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("scheme=egtkorin", errors[0])
+
+    def test_a_missing_reviewed_filter_fails(self):
+        full = tree().splitlines()
+        i = full.index("          E: activity (line=1)")
+        j = next(k for k in range(i + 1, len(full)) if full[k].startswith("          E: "))
+        t = "\n".join(full[:i] + component("activity", PKG + ".MainActivity", "true") + full[j:]) + "\n"
+        errors = check(t)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("lacks the reviewed intent filter", errors[0])
+
     def test_an_exported_provider_fails_even_if_listed(self):
         extra = component("provider", PKG + ".Files", "true")
         errors = check(tree(extra=[extra]))
         self.assertEqual(len(errors), 1)
         self.assertIn("must never be exported", errors[0])
         with self.assertRaises(ValueError):
-            cm.parse_exported("provider %s.Files -\n" % PKG)
+            cm.parse_exported("provider %s.Files - -\n" % PKG)
 
     def test_a_provider_with_an_intent_filter_and_no_exported_fails(self):
         extra = component("provider", PKG + ".Files", intent_filter=True)
@@ -197,12 +239,12 @@ class ManifestTest(unittest.TestCase):
 
     def test_the_exported_file_lists_only_the_known_doors(self):
         listed = cm.parse_exported(EXPORTED_FILE.read_text(encoding="utf-8"))
-        self.assertEqual(listed[("activity", PKG + ".MainActivity")], None)
+        self.assertEqual(listed[("activity", PKG + ".MainActivity")][0], None)
         self.assertNotIn(("service", PKG + ".filter.EgtKorinVpnService"), listed)
         self.assertFalse([k for k in listed if k[0] == "provider"])
 
     def test_bad_exported_file_lines_are_rejected(self):
-        for bad in ("activity only-two\n", "widget a -\n", "activity a -\nactivity a -\n"):
+        for bad in ("activity only-two\n", "widget a - -\n", "activity a -\n", "activity a - -\nactivity a - -\n"):
             with self.assertRaises(ValueError, msg=bad):
                 cm.parse_exported(bad)
 

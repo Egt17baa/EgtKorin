@@ -36,8 +36,30 @@ class KotlinTest(unittest.TestCase):
     def test_comments_are_ignored(self):
         self.assertEqual(kt("// no ServerSocket here\n/* TcpListener\n ServerSocket */\nval a = 1\n"), [])
 
-    def test_names_that_only_contain_the_word_pass(self):
-        self.assertEqual(kt("val MyServerSocketFactory = 1\nclass ServerSocketsDoc\n"), [])
+    def test_more_server_forms_fail(self):
+        for code in ("f.createServerSocket(0)", "SSLServerSocketFactory.getDefault()", "val s = SSLServerSocket()",
+                     "adapter.listenUsingRfcommWithServiceRecord(n, u)", "nsd.registerService(info, 1, l)",
+                     "DatagramChannel.open().bind(a)", "DatagramSocket(null).bind(a)", "DatagramSocket(port)",
+                     "DatagramSocket(p + 1)", "WebSocketServer(a)", "val e = CIOApplicationEngine()",
+                     "chan.socket().listen(5)"):
+            self.assertEqual(len(kt("fun f() { %s }\n" % code)), 1, code)
+
+    def test_a_listener_after_a_string_with_slashes_is_not_hidden(self):
+        self.assertEqual(len(kt('val u = "http://x"; val s = ServerSocket(0)\n')), 1)
+        self.assertEqual(len(rs('let u = "http://x"; let l = TcpListener::bind(a);\n')), 1)
+        self.assertEqual(len(kt('val a = "/*"\nval s = ServerSocket(0)\nval b = "*/"\n')), 1)
+
+    def test_words_inside_strings_are_not_findings(self):
+        self.assertEqual(kt('val m = "ServerSocket is forbidden"\nval c = \'"\'\n'), [])
+        self.assertEqual(kt('val m = """\nTcpListener "quoted" ServerSocket\n"""\nval x = 1\n'), [])
+
+    def test_register_receiver_needs_not_exported(self):
+        bad = "ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)\n"
+        self.assertEqual(len(kt(bad)), 1)
+        self.assertEqual(len(kt("context.registerReceiver(receiver, filter)\n")), 1)
+        good = "ContextCompat.registerReceiver(\n    context, receiver, filter(),\n    ContextCompat.RECEIVER_NOT_EXPORTED)\n"
+        self.assertEqual(kt(good), [])
+        self.assertEqual(kt("unregisterReceiver(old)\n"), [])
 
     def test_marker_needs_a_reason(self):
         self.assertEqual(kt("val s = ServerSocket(0) // no-listener-ok: loopback test double\n"), [])
@@ -53,6 +75,24 @@ class RustTest(unittest.TestCase):
         self.assertEqual(len(rs('fn f() {\n let s = UdpSocket::bind("0.0.0.0:5353")?;\n s.connect(a)?;\n}\n')), 1)
         self.assertEqual(len(rs("fn f() {\n let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 5353))?;\n s.connect(a)?;\n}\n")), 1)
 
+    def test_more_rust_forms_fail(self):
+        for code in ("libc::listen(fd, 5)", "sock.listen(128)?", "let s = UnixDatagram::bind(p)?"):
+            self.assertEqual(len(rs("fn f() {\n %s;\n}\n" % code)), 1, code)
+
+    def test_udp_bind_variable_port_needs_connect_on_that_socket(self):
+        ok = "fn f() {\n let s = UdpSocket::bind(local)?;\n s.connect(a)?;\n}\n"
+        self.assertEqual(rs(ok), [])
+        other = "fn f() {\n let s = UdpSocket::bind(local)?;\n other.connect(a)?;\n}\n"
+        self.assertEqual(len(rs(other)), 1)
+        chained = "fn f() {\n (0..3).filter_map(|_| UdpSocket::bind((a, 0)).ok());\n x.connect(b);\n}\n"
+        self.assertEqual(len(rs(chained)), 1)
+
+    def test_rust_raw_string_braces_do_not_break_cfg_test_skipping(self):
+        text = '#[cfg(test)]\nmod t {\n    const S: &str = r#"{ "#;\n    fn x() { TcpListener::bind(a); }\n}\nfn p() { TcpListener::bind(a); }\n'
+        out = rs(text)
+        self.assertEqual(len(out), 1)
+        self.assertIn(":6:", out[0])
+
     def test_udp_bind_port_zero_then_connect_passes(self):
         text = "fn connect(a: A) {\n    let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;\n    s.connect(a)?;\n}\n"
         self.assertEqual(rs(text), [])
@@ -61,7 +101,7 @@ class RustTest(unittest.TestCase):
     def test_udp_bind_without_connect_fails(self):
         out = rs("fn f() {\n    let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;\n    s.recv_from(&mut b)?;\n}\n")
         self.assertEqual(len(out), 1)
-        self.assertIn("without .connect(", out[0])
+        self.assertIn("unconnected", out[0])
 
     def test_cfg_test_module_and_fn_are_skipped(self):
         text = ("fn ok() {}\n#[cfg(test)]\nmod tests {\n    fn t() {\n        let l = TcpListener::bind(a);\n"

@@ -786,7 +786,7 @@ pub fn forwarder_ops(ops: &[u8]) {
         return;
     };
     let listeners: Vec<UdpSocket> = (0..3)
-        .filter_map(|_| UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).ok()) // no-listener-ok: loopback stand-in resolvers of the test-tuning fuzz harness, never in product builds
+        .filter_map(|_| UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).ok()) // no-listener-ok: loopback stand-in resolvers of the test-tuning fuzz harness, never in product builds (release.yml forbids the feature)
         .collect();
     let closed = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|s| s.local_addr()); // no-listener-ok: same harness, a closed loopback port
     let mut addrs: Vec<SocketAddr> = listeners

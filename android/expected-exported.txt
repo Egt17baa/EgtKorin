@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Components of the final APK (merged manifest, release and prueba) that may be exported, as
-# `kind name permission`; `-` means no permission guards it. Anything else exported, explicitly or
-# through an intent filter without android:exported, fails scripts/check_apk_manifest.py in CI.
+# `kind name permission filters`; `-` means no permission guards it. `filters` pins every intent filter:
+# `;` between filters, `+` between its tokens (action:X, category:X, data:k=v&k=v), `-` for none; an extra or
+# missing action, category or data element fails CI, so no new way in (deep link, VIEW, SEND) appears unseen.
+# Anything else exported, explicitly or through an intent filter without android:exported, fails
+# scripts/check_apk_manifest.py in CI.
 # EgtKorin has no management interface and takes no control from other apps: adding a line here is a
 # security review (docs/android.md, "Seguridad"). A provider can never be listed.
 # The launcher entry point.
-activity io.github.egt17baa.egtkorin.MainActivity -
+activity io.github.egt17baa.egtkorin.MainActivity - action:android.intent.action.MAIN+category:android.intent.category.LAUNCHER
 # WorkManager: the JobScheduler binds it (list updates). Only the system holds BIND_JOB_SERVICE.
-service androidx.work.impl.background.systemjob.SystemJobService android.permission.BIND_JOB_SERVICE
+service androidx.work.impl.background.systemjob.SystemJobService android.permission.BIND_JOB_SERVICE -
 # WorkManager diagnostics, `adb shell am broadcast` only (DUMP).
-receiver androidx.work.impl.diagnostics.DiagnosticsReceiver android.permission.DUMP
+receiver androidx.work.impl.diagnostics.DiagnosticsReceiver android.permission.DUMP action:androidx.work.diagnostics.REQUEST_DIAGNOSTICS
 # Baseline profile installation (Compose), `adb`/Play only (DUMP).
-receiver androidx.profileinstaller.ProfileInstallReceiver android.permission.DUMP
+receiver androidx.profileinstaller.ProfileInstallReceiver android.permission.DUMP action:androidx.profileinstaller.action.INSTALL_PROFILE;action:androidx.profileinstaller.action.SKIP_FILE;action:androidx.profileinstaller.action.SAVE_PROFILE;action:androidx.profileinstaller.action.BENCHMARK_OPERATION

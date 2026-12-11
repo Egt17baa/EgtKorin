@@ -10,8 +10,9 @@ Reads the APK's merged (final) manifest with the pinned build-tools aapt2 and pa
 - the <application> element has android:allowBackup=false;
 - every activity, activity-alias, service, receiver and provider is not exported, except the ones listed in
   the --exported file (android/expected-exported.txt), each with exactly the permission that guards it
-  (`-`: none, the launcher activity). A component without android:exported counts as exported if it has
-  an intent filter. A provider is never allowed to be exported, even if listed.
+  (`-`: none, the launcher activity) and exactly the intent filters (actions, categories, data) pinned
+  there: an extra or missing action, category or data element on a listed component fails too. A component
+  without android:exported counts as exported if it has an intent filter. A provider is never allowed to be exported, even if listed.
   EgtKorin has no door for other apps or the network: this file is reviewed line by line.
 Exit 0 on success, 1 on any failure (reasons on stderr). Standard library only.
 """
@@ -38,22 +39,47 @@ def expected_lines(text):
     return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
 
 
+def parse_filters(spec):
+    """`-` or `;`-separated filters, each `+`-separated tokens (action:X, category:X, data:k=v&k=v)."""
+    if spec == "-":
+        return frozenset()
+    return frozenset(frozenset(f.split("+")) for f in spec.split(";") if f)
+
+
 def parse_exported(text):
-    """The reviewed exported components: {(kind, name): permission or None}. Raises ValueError."""
+    """The reviewed exported components: {(kind, name): (permission or None, filters)}. Raises ValueError."""
     out = {}
     for line in expected_lines(text):
         parts = line.split()
-        if len(parts) != 3:
-            raise ValueError("expected-exported line needs `kind name permission|-`: %r" % line)
-        kind, name, perm = parts
+        if len(parts) != 4:
+            raise ValueError("expected-exported line needs `kind name permission|- filters|-`: %r" % line)
+        kind, name, perm, filters = parts
         if kind == "provider":
             raise ValueError("a provider is never allowed to be exported: %r" % line)
         if kind not in EXPORTED_KINDS:
             raise ValueError("unknown component kind in expected-exported: %r" % line)
         if (kind, name) in out:
             raise ValueError("duplicate expected-exported entry: %r" % line)
-        out[(kind, name)] = None if perm == "-" else perm
+        out[(kind, name)] = (None if perm == "-" else perm, parse_filters(filters))
     return out
+
+
+def element_filters(el):
+    """The intent filters of a component as a frozenset of frozensets of tokens."""
+    out = set()
+    for f in el["children"]:
+        if f["tag"] != "intent-filter":
+            continue
+        tokens = set()
+        for c in f["children"]:
+            if c["tag"] in ("action", "category"):
+                tokens.add("%s:%s" % (c["tag"], c["attrs"].get("android:name")))
+            elif c["tag"] == "data":
+                tokens.add("data:" + "&".join("%s=%s" % (k[len("android:"):], v) for k, v in sorted(c["attrs"].items())))
+            else:
+                tokens.add("other:%s" % c["tag"])
+        out.add(frozenset(tokens))
+    return frozenset(out)
 
 
 def normalised_permissions(dump, package):
@@ -159,10 +185,15 @@ def check_manifest(xmltree, exported_ok):
         if key not in exported_ok:
             errors.append("%s %s is exported and not in the reviewed list" % key)
             continue
-        want = exported_ok[key]
+        want, want_filters = exported_ok[key]
         got = el["attrs"].get("android:permission")
         if got != want:
             errors.append("%s %s is exported with permission %s, expected %s" % (key + (got, want)))
+        got_filters = element_filters(el)
+        for f in sorted(got_filters - want_filters, key=sorted):
+            errors.append("%s %s has an intent filter not in the reviewed list: %s" % (key + ("+".join(sorted(f)),)))
+        for f in sorted(want_filters - got_filters, key=sorted):
+            errors.append("%s %s lacks the reviewed intent filter: %s" % (key + ("+".join(sorted(f)),)))
     return errors
 
 
