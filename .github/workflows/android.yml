@@ -16,11 +16,11 @@ on:
         type: boolean
         default: false
       foreground_stress_runs:
-        description: "N: runs of the AppScanWorkerEndToEndTest class in one emulator session"
+        description: "N: runs of the AppScanWorkerEndToEndTest class in one emulator session (0: replace runs only)"
         type: number
         default: 50
       foreground_replace_runs:
-        description: "M: runs of full_scan_replaced_while_running_keeps_the_foreground"
+        description: "M: runs of full_scan_replaced_while_running_keeps_the_foreground (0: class runs only)"
         type: number
         default: 10
 permissions:
@@ -918,11 +918,12 @@ jobs:
           # Final review R3 M2: the FULL run through WorkManager as foreground work, alone and second, then with the
           # filter Active, and the target installed again while it is (from the APK pushed above, readable by the
           # shell user). Each FULL run reads every app again (rooted-looking images: full analysis of every app).
-          # Task 6d round 3 (review m3): the stress counts are whole numbers, with at least one class run.
+          # Task 6d round 3 (review m3): the stress counts are whole numbers, with at least one stress run. Either may
+          # be 0 (director decisions 6 §10: a replace-only stress is runs 0, replace runs 30).
           if [ "$stress" = "true" ]; then
             if ! [[ "$FOREGROUND_STRESS_RUNS" =~ ^[0-9]+$ && "$FOREGROUND_REPLACE_RUNS" =~ ^[0-9]+$ ]] \
-              || [ "$FOREGROUND_STRESS_RUNS" -lt 1 ]; then
-              echo "::error::foreground stress counts must be whole numbers, with at least one class run" \
+              || [ $((10#$FOREGROUND_STRESS_RUNS + 10#$FOREGROUND_REPLACE_RUNS)) -lt 1 ]; then
+              echo "::error::foreground stress counts must be whole numbers, with at least one stress run" \
                 "(runs '$FOREGROUND_STRESS_RUNS', replace runs '$FOREGROUND_REPLACE_RUNS')"
               exit 1
             fi
@@ -1111,8 +1112,9 @@ jobs:
           EXPECTED_PAGE_SIZE: ${{ matrix.page-size }}
           # Task 6d: the manual foreground stress (empty inputs on push and pull_request: off).
           FOREGROUND_STRESS: ${{ inputs.foreground_stress && 'true' || 'false' }}
-          FOREGROUND_STRESS_RUNS: ${{ inputs.foreground_stress_runs || 50 }}
-          FOREGROUND_REPLACE_RUNS: ${{ inputs.foreground_replace_runs || 10 }}
+          # format(): a number input of 0 is falsy, and «|| 50» would turn it into 50; its string «0» is not.
+          FOREGROUND_STRESS_RUNS: ${{ inputs.foreground_stress_runs != null && format('{0}', inputs.foreground_stress_runs) || '50' }}
+          FOREGROUND_REPLACE_RUNS: ${{ inputs.foreground_replace_runs != null && format('{0}', inputs.foreground_replace_runs) || '10' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}

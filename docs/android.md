@@ -951,7 +951,9 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
 - **Estrés de primer plano** (solo a mano: `workflow_dispatch` con `foreground_stress`, más `foreground_stress_runs`,
   50 por defecto, y `foreground_replace_runs`, 10): tras la ejecución normal de `AppScanWorkerEndToEndTest`, la clase
   corre `foreground_stress_runs` veces y su reproducción dirigida (un `FULL` reemplazado mientras corre,
-  `-e e2eForegroundReplace true`) `foreground_replace_runs` veces, cada una etiquetada (`-e e2eRunTag`); se cuentan sus
+  `-e e2eForegroundReplace true`) `foreground_replace_runs` veces, cada una etiquetada (`-e e2eRunTag`). Cualquiera de
+  los dos puede ser 0, no ambos: `foreground_stress_runs` 0 y `foreground_replace_runs` 30 es el estrés solo de
+  reemplazo (decisiones 6 §10); la ejecución normal de la clase va siempre antes. Se cuentan sus
   formas de primer plano y se guardan sus líneas de memoria. Un fallo no para el bucle. Una ejecución cuya instancia
   principal mató el sistema (sin fallo, con rastro del matador por falta de memoria que nombra el proceso principal, de
   logcat o del registro del núcleo con `su 0 dmesg`) cuenta como «killed», no roja; sin ese rastro, o en una imagen sin
