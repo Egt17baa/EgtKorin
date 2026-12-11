@@ -34,8 +34,11 @@ fn main() -> ExitCode {
         }
         Some("lists") if args.get(1).map(String::as_str) == Some("build") => {
             match build::run(&args[2..]) {
-                Ok(reports) => {
-                    for r in reports {
+                Ok(output) => {
+                    for r in output.lists {
+                        println!("{r}");
+                    }
+                    for r in output.sources {
                         println!("{r}");
                     }
                     ExitCode::SUCCESS
