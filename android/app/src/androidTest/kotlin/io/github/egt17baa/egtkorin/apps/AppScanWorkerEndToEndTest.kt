@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
-import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -232,117 +231,6 @@ class AppScanWorkerEndToEndTest {
         assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
         passed(test, "$REPLACES replaced, last SUCCEEDED, foreground timeline $shape, ${memory.summary()}, pid $pid")
     }
-
-    /**
-     * Director decisions 6 §11 and §14 (I2), run only with `-e $BACKGROUND_ARGUMENT true` (its own CI step): a `FULL`
-     * run in the foreground, the app sent to the back (HOME; no activity of it visible for [BACKGROUND_SETTLE_MS], so
-     * the grace after leaving the screen is over), the filter off, and «Analizar ahora» again, which replaces the
-     * running work. The new work must either run in the foreground (its own FG3 service sample, id 3) or take the
-     * worker's logged «refused» path; and it must end SUCCEEDED. Which of the two happened is logged
-     * (`background_replace outcome=<foreground|refused> sdk=<n>`). Neither ⇒ the test fails (Important, to the
-     * director, no re-run).
-     */
-    @Test
-    fun full_scan_replaced_in_the_background_enters_the_foreground_or_logs_refused() {
-        assumeTrue(
-            "run with `-e $BACKGROUND_ARGUMENT true` (its own CI step)",
-            InstrumentationRegistry.getArguments().getString(BACKGROUND_ARGUMENT) == "true",
-        )
-        val test = "full_scan_replaced_in_the_background_enters_the_foreground_or_logs_refused"
-        assertTrue("the filter is not off", graph.filterStatus.state.value == FilterState.Off)
-        settleBeforeFull()
-        deleteRows()
-        val earlier = infos(AppScanScheduler.FULL_WORK).map { it.id }.toSet()
-        val startAt = System.currentTimeMillis()
-        val timeline = ForegroundTimeline(context.packageName, startAt).apply { start() }
-        var last = emptyList<WorkInfo>()
-        val refusedBefore: Int
-        val firstId: UUID
-        try {
-            assertTrue("«Analizar ahora» did not start the first FULL run", runBlocking { graph.resumeAppScan() })
-            E2e.waitUntil("the first FULL run in its own foreground", STEP_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
-                "${timelineText(timeline, startAt)}\n${diagnostics()}"
-            }) {
-                look(timeline).first.any {
-                    it.id !in earlier && it.state == WorkInfo.State.RUNNING && timeline.ownForegroundSeen(it.id)
-                }
-            }
-            firstId = look(timeline).first.first { it.id !in earlier && it.state == WorkInfo.State.RUNNING }.id
-            sendToBack(timeline)
-            val running = look(timeline).first.firstOrNull { it.id == firstId }?.state
-            assertEquals(
-                "the first FULL run ended before the replace (nothing to replace)\n${timelineText(timeline, startAt)}",
-                WorkInfo.State.RUNNING,
-                running,
-            )
-            refusedBefore = refusedLines()
-            timeline.enqueued()
-            assertTrue("«Analizar ahora» did not replace the FULL run", runBlocking { graph.resumeAppScan() })
-            E2e.waitUntil("the replacing FULL work to end", FULL_TIMEOUT_MS, pollMs = POLL_MS, diagnose = {
-                "FULL work: ${describe(last)}\n${timelineText(timeline, startAt)}\n${diagnostics()}"
-            }) {
-                last = look(timeline).first.filter { it.id !in earlier && it.id != firstId }
-                ended(last)
-            }
-            timeline.ended()
-            watchTail(timeline)
-        } finally {
-            timeline.stop()
-        }
-        val mine = last.filter { it.state != WorkInfo.State.CANCELLED }
-        assertEquals("one replacing FULL work: ${describe(last)}", 1, mine.size)
-        val work = mine.single()
-        val outcome = backgroundOutcome(timeline, work, refusedBefore, startAt)
-        assertEquals("the replacing FULL work's end: ${describe(last)}", WorkInfo.State.SUCCEEDED, work.state)
-        assertEquals("the app's process at the end", listOf(pid.toString()), pidsOfApp())
-        passed(test, "outcome $outcome, filter off, app in the back, replacing work SUCCEEDED, pid $pid")
-    }
-
-    /** HOME, then [BACKGROUND_SETTLE_MS] with no activity of the app visible, looking all the while. */
-    private fun sendToBack(timeline: ForegroundTimeline) {
-        E2e.shell("input keyevent KEYCODE_HOME")
-        E2e.waitUntil("the app's activity gone to the back", STEP_TIMEOUT_MS, diagnose = ::diagnostics) {
-            scenario?.state?.isAtLeast(Lifecycle.State.STARTED) == false
-        }
-        val settleUntil = SystemClock.elapsedRealtime() + BACKGROUND_SETTLE_MS
-        while (SystemClock.elapsedRealtime() < settleUntil) {
-            look(timeline)
-            SystemClock.sleep(QUIET_POLL_MS)
-        }
-    }
-
-    /** The background replace's outcome, logged; fails when the work neither ran in the foreground nor was refused. */
-    private fun backgroundOutcome(
-        timeline: ForegroundTimeline,
-        work: WorkInfo,
-        refusedBefore: Int,
-        startAt: Long,
-    ): String {
-        val foreground = timeline.ownForegroundSeen(work.id)
-        val refused = refusedLines() > refusedBefore
-        val outcome =
-            when {
-                foreground && refused -> "foreground+refused"
-                foreground -> "foreground"
-                refused -> "refused"
-                else -> "neither"
-            }
-        E2e.log("$TEST background_replace outcome=$outcome sdk=${Build.VERSION.SDK_INT}")
-        assertTrue(
-            "the replacing FULL work in the background neither ran in the foreground (id 3) nor logged «refused» " +
-                "(director decisions 6 §11: Important, to the director)\n${timelineText(timeline, startAt)}\n" +
-                diagnostics(),
-            foreground || refused,
-        )
-        return outcome
-    }
-
-    /** The worker's «foreground refused» warnings in the log so far (counted before and after the replace). */
-    private fun refusedLines(): Int =
-        E2e
-            .shell("logcat -d -s EgtKorin:W")
-            .lineSequence()
-            .count { REFUSED in it }
 
     /**
      * Starts `FULL` [REPLACES] times, each start replacing the run before it, and waits each time until the new work is
@@ -748,15 +636,6 @@ class AppScanWorkerEndToEndTest {
         const val REPLACE_ARGUMENT = "e2eForegroundReplace"
         const val RUN_TAG_ARGUMENT = "e2eRunTag"
         const val REPLACES = 3
-
-        /** Director decisions 6 §11, §14 (I2): the background replace, in its own CI step. */
-        const val BACKGROUND_ARGUMENT = "e2eBackgroundReplace"
-
-        /** Longer than the system's grace for a foreground start after the app leaves the screen. */
-        const val BACKGROUND_SETTLE_MS = 15_000L
-
-        /** AppScanWorker's warning when Android refuses its foreground. */
-        const val REFUSED = "app scan: foreground refused"
 
         /** When each `FULL` work was first seen finished, across the tests of one run of the class (one process). */
         val finishedSeenAt = mutableMapOf<UUID, Long>()

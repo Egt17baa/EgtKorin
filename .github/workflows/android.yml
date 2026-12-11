@@ -880,17 +880,28 @@ jobs:
           step_before="$RUNNER_TEMP/step-before.log"
           # True when FileWatchService runs in the foreground (its ServiceRecord says isForeground=true; a record that
           # only waits for its restart does not). Not a pipe: with pipefail, an early stop would read as absent.
-          watch_service_up() {
+          # service_up NAME: the same for any service of the app whose record names NAME.
+          service_up() {
             local dump
             dump="$(adb shell dumpsys activity services "$pkg" 2>/dev/null || true)"
-            awk '/\* ServiceRecord\{/ { inside = ($0 ~ /FileWatchService/) } inside && /isForeground=true/ { up = 1 }
-              END { exit !up }' <<<"$dump"
+            awk -v name="$1" '/\* ServiceRecord\{/ { inside = index($0, name) > 0 }
+              inside && /isForeground=true/ { up = 1 } END { exit !up }' <<<"$dump"
+          }
+          watch_service_up() { service_up FileWatchService; }
+          # NAME's ServiceRecord line (which record: a new one after a stop has another id) and its lines that say why
+          # Android allowed its foreground start (allow*/reason*), each prefixed with the record's id.
+          service_allow_lines() {
+            local dump
+            dump="$(adb shell dumpsys activity services "$pkg" 2>/dev/null || true)"
+            awk -v name="$1" '/\* ServiceRecord\{/ { inside = index($0, name) > 0
+              id = match($0, /ServiceRecord\{[0-9a-f]+/) ? substr($0, RSTART + 14, RLENGTH - 14) : "?" }
+              inside && /[Aa]llow|[Rr]eason/ { gsub(/^[ \t]+|\r/, ""); print "record " id ": " $0 }' <<<"$dump"
           }
           # Director decisions 6 §14 (I4): the measurement-only jobs (SDK 35, 36) run the two trigger tests of
           # WatchEndToEndTest, with the fault check of their window and of the lines after it, and end.
           if [ "${MEASURE_ONLY:-false}" = "true" ]; then
             watch_test="$pkg.files.WatchEndToEndTest"
-            adb logcat -c || true
+            clear_log
             prepare_step "$step_before"
             out="$(timeout 600 adb shell am instrument -w -e class \
               "$watch_test#shell_write_seen_by_file_observer_within_30s,$watch_test#shell_write_seen_by_media_store_within_30s" \
@@ -1294,17 +1305,90 @@ jobs:
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           echo "full file pass on API $sdk: $({ grep -oE '(files_per_second|cursor_write_ms)=[0-9.]+|unlisted=[a-z]+' \
             <<<"$logged" || true; } | tr '\n' ' ')"
-          # Director decisions 6 §11, §14 (I2): a FULL app scan replaced while the app is in the back and the filter
-          # off enters the foreground (id 3) or logs the worker's «refused» line; the outcome is logged. Neither ⇒
-          # Important, to the director.
-          e2e_run "app scan replaced in the background (Plan 5b Task 28, director §11)" \
-            "$worker_test#full_scan_replaced_in_the_background_enters_the_foreground_or_logs_refused" \
-            -e e2eBackgroundReplace true -e e2eTargetApk "$target_on_device"
-          require_passed AppScanWorkerEndToEndTest \
-            full_scan_replaced_in_the_background_enters_the_foreground_or_logs_refused
-          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
-          echo "app scan replaced in the background on API $sdk: $({ grep -oE 'background_replace outcome=[a-z+]+' \
-            <<<"$logged" || true; } | tail -n 1)"
+          # Director decisions 6 §11, §14 (I2; re-review of 27+28 N1): a FULL app scan replaced while the app is in the
+          # back and the filter off enters the foreground (id 3) or logs the worker's «refused» line. Driven from here,
+          # outside any instrumentation (an instrumented process may start a foreground service from the background
+          # because the shell started it): the app process only, the test APK not running, the app really in the back.
+          # The debug build's E2eAppScanReceiver (DUMP: the shell only) starts the FULL run with the app on screen and,
+          # after HOME and 15 s (longer than the grace after leaving the screen), replaces it. The reason Android gives
+          # for allowing SystemForegroundService's foreground start is read from dumpsys activity services while the
+          # new work runs; an instrumentation or shell exemption there is red. Neither outcome ⇒ Important, to the
+          # director.
+          clear_log
+          prepare_step "$step_before"
+          adb shell am force-stop "$pkg.test"
+          adb shell am force-stop "$pkg"
+          adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
+          adb shell am broadcast -n "$pkg/.E2eAppScanReceiver" -a io.github.egt17baa.egtkorin.e2e.APP_SCAN_START \
+            > /dev/null
+          bg_up=0
+          for _ in $(seq 1 60); do
+            if service_up SystemForegroundService; then bg_up=1; break; fi
+            sleep 1
+          done
+          if [ "$bg_up" -ne 1 ]; then
+            echo "::error::the first FULL app scan did not enter the foreground with the app on screen (API $sdk)"
+            dump_failure
+            exit 1
+          fi
+          adb shell input keyevent KEYCODE_HOME
+          sleep 15
+          test_pid="$(adb shell pidof "$pkg.test" | tr -d '\r' || true)"
+          if [ -n "$test_pid" ]; then
+            echo "::error::the test APK's process runs ($test_pid) during the background replace"
+            exit 1
+          fi
+          # Not a pipe into grep -q: with pipefail, an early stop would read as not resumed.
+          bg_resumed="$(adb shell dumpsys activity activities 2>/dev/null || true)"
+          bg_resumed="$(grep -E 'mResumedActivity|topResumedActivity' <<<"$bg_resumed" || true)"
+          if grep -qF "$pkg/" <<<"$bg_resumed"; then
+            echo "::error::an activity of the app is still resumed after HOME (API $sdk)"
+            exit 1
+          fi
+          bg_mark="e2e-background-replace-$$"
+          adb shell log -t EgtKorinE2E "$bg_mark"
+          adb shell am broadcast -n "$pkg/.E2eAppScanReceiver" -a io.github.egt17baa.egtkorin.e2e.APP_SCAN_REPLACE \
+            > /dev/null
+          bg_allow=""
+          bg_done=""
+          for _ in $(seq 1 960); do
+            bg_allow="$(printf '%s\n%s\n' "$bg_allow" "$(service_allow_lines SystemForegroundService)" \
+              | grep -v '^$' | sort -u || true)"
+            bg_done="$({ adb logcat -d -s EgtKorinE2E:I | grep -oE 'background_replace done .*' || true; } | tail -n 1)"
+            [ -n "$bg_done" ] && break
+            sleep 1
+          done
+          bg_refused="$(adb logcat -d | sed -n "/$bg_mark/,\$p" | grep -cF 'app scan: foreground refused' || true)"
+          bg_fg=no
+          grep -qF 'fg_notification=true' <<<"$bg_done" && bg_fg=yes
+          bg_outcome=neither
+          if [ "$bg_fg" = "yes" ] && [ "$bg_refused" -gt 0 ]; then
+            bg_outcome=foreground+refused
+          elif [ "$bg_fg" = "yes" ]; then
+            bg_outcome=foreground
+          elif [ "$bg_refused" -gt 0 ]; then
+            bg_outcome=refused
+          fi
+          echo "app scan replaced in the background on API $sdk: outcome=$bg_outcome (${bg_done:-no done line})"
+          echo "foreground start allowed because (dumpsys activity services, SystemForegroundService):"
+          printf '%s\n' "${bg_allow:-(no allow/reason line)}"
+          echo "- app scan replaced in the background, API $sdk: outcome=$bg_outcome;" \
+            "allowed: $(tr '\n' ' ' <<<"${bg_allow:-none}")" >> "$GITHUB_STEP_SUMMARY"
+          faults_verdict "$step_before" "" push
+          bg_fail=""
+          [ -z "$bg_done" ] && bg_fail="no background_replace done line within 16 min"
+          grep -qF 'filter_off=true' <<<"$bg_done" || bg_fail="${bg_fail:+$bg_fail; }the filter was not off"
+          grep -qE 'end=SUCCEEDED( |$)' <<<"$bg_done" || bg_fail="${bg_fail:+$bg_fail; }the new work did not end SUCCEEDED"
+          [ "$bg_outcome" = "neither" ] \
+            && bg_fail="${bg_fail:+$bg_fail; }neither foreground nor refused (Important, to the director)"
+          grep -qE 'INSTR|SHELL' <<<"$bg_allow" \
+            && bg_fail="${bg_fail:+$bg_fail; }the foreground start was allowed by an instrumentation or shell exemption"
+          [ "$verdict" != "green" ] && bg_fail="${bg_fail:+$bg_fail; }a fault of the app or :analyzer (lines above)"
+          if [ -n "$bg_fail" ]; then
+            echo "::error::app scan replaced in the background (API $sdk): $bg_fail"
+            dump_failure
+            exit 1
+          fi
           # Task 28 (Task 19's device items): the module on, real time, the filter off (boot-prepare's settings), for
           # the sticky restart and then the boot.
           e2e_run "boot, prepare (Plan 5b Task 28)" "$watch_test#boot_prepare" -e e2eWatchPhase boot-prepare

@@ -1071,12 +1071,28 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   baja de donde se paró y el inicio de la pasada es el mismo, y se la ve seguir más allá de ese punto (revisión I3).
   Sin biblioteca de pruebas de WorkManager. El script exige la línea «WatchEndToEndTest passed <prueba>» de las
   catorce e imprime las medidas por API.
-- **`AppScanWorkerEndToEndTest.full_scan_replaced_in_the_background_enters_the_foreground_or_logs_refused`**
-  (decisiones del director 6 §11 y §14, I2; su propio paso, `-e e2eBackgroundReplace true`): un `FULL` en primer plano,
-  la app al fondo (HOME, 15 s para que pase el margen tras dejar la pantalla), el filtro apagado y «Analizar ahora»
-  otra vez, que reemplaza el trabajo en marcha. El nuevo trabajo entra en primer plano (su propia muestra FG3, id 3) o
-  registra la línea «foreground refused» del worker, y acaba `SUCCEEDED`; registra `background_replace
-  outcome=<foreground|refused> sdk=<n>`. Ni lo uno ni lo otro: Importante, al director, sin repetir.
+- **Reemplazo en segundo plano del escaneo de apps** (decisiones del director 6 §11 y §14, I2; revisión 27+28 N1): su
+  propio paso de la CI, **fuera de toda instrumentación**. Una prueba instrumentada corre en el proceso de la app con la
+  exención de instrumentación (la lanzó el shell), así que Android le deja arrancar un servicio en primer plano desde el
+  fondo haga lo que haga la app: no prueba nada. Por eso el paso lo lleva el script con el receptor
+  `E2eAppScanReceiver`, solo de la variante debug (`src/debug`; exportado pero protegido por
+  `android.permission.DUMP`, que tiene el shell y ninguna app normal; nunca en release ni prueba): para el APK de
+  pruebas y la app (`am force-stop`), abre la app, la acción `APP_SCAN_START` (módulo encendido, filas del escaneo
+  borradas, «Analizar ahora») y espera a `SystemForegroundService` en primer plano; HOME y 15 s (más que el margen
+  tras dejar la pantalla); comprueba que el proceso del APK de pruebas no corre y que ninguna actividad de la app está
+  reanudada; y la acción `APP_SCAN_REPLACE` («Analizar ahora» otra vez, que reemplaza el `FULL` en marcha). El receptor
+  sigue el trabajo nuevo desde el proceso de la app y registra `background_replace done first_running=<bool>
+  filter_off=<bool> new_running=<bool> fg_notification=<bool> end=<estados> sdk=<n>`. Mientras corre, el script lee
+  cada segundo de `dumpsys activity services` las líneas `allow*`/`reason*` del `ServiceRecord` de
+  `SystemForegroundService` (con su id: un registro nuevo tras una parada tiene otro), es decir, **la razón que da
+  Android para permitir el arranque en primer plano**, y las imprime con el resultado (`outcome=foreground`, `refused`
+  —la línea «foreground refused» del worker tras la marca del paso— o ambos) y en el resumen del job. Rojo si: no hay
+  línea `done` en 16 min, el filtro no estaba apagado, el trabajo nuevo no acaba `SUCCEEDED`, ni primer plano ni
+  «refused» (Importante, al director, sin repetir), **la razón es una exención de instrumentación o del shell**
+  (`INSTR`, `SHELL`), o la comprobación de fallos de su ventana no es verde. `first_running=false` (el primer `FULL`
+  ya acabó: dura unos 16–22 s en la CI) se registra y no falla: entonces el reemplazo es un arranque desde el fondo sin
+  servicio previo. Si `first_running=true` y el `ServiceRecord` sigue siendo el del arranque con la app en pantalla, la
+  razón impresa es la de ese arranque; el id del registro lo dice.
 - **Medidas por API (de la CI; pendientes hasta la primera ejecución con estas pruebas).** Se anotan aquí tras cada
   ejecución. `RealtimeSupport.MEASURED_SDKS` es una lista de permitidos (§14, I4): un SDK entra solo si **los dos**
   disparadores vieron la escritura en su imagen de la CI; cualquier otro, también los futuros, tiene «Revisión cada 15
@@ -1267,8 +1283,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   `stopSelf` no produce el cierre «did not call startForeground» (en la JVM lo cubre
   `FileWatchServiceTest.foreground_refused_reports_stopped_with_periodic_enqueued`; en el emulador no se puede forzar);
   (3) con el filtro en marcha alojando la vigilancia, pararlo con la app en segundo plano → `FileWatchService` toma el
-  relevo o el aviso «refused» queda en el registro (el caso automático más cercano es el reemplazo en segundo plano de
-  `AppScanWorkerEndToEndTest`); el reinicio sticky tras matar el proceso lo comprueba el emulador
+  relevo o el aviso «refused» queda en el registro (el caso automático más cercano es el reemplazo en segundo plano
+  del escaneo de apps, llevado fuera de la instrumentación con `E2eAppScanReceiver`); el reinicio sticky tras matar el proceso lo comprueba el emulador
   (`sticky_restart_brings_the_watch_service_back`); (4) compartir un archivo desde otra app real
   (Archivos, un navegador) → se analiza; compartir un `file://` → no se abre; (5) «Mover a cuarentena» de un documento
   compartido solo con lectura → la copia queda y se pide borrarlo en su app (`SecurityException` del proveedor); (6) un

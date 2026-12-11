@@ -318,9 +318,9 @@ class WatchEndToEndTest {
     }
 
     /**
-     * Phase `db5a-b` (CI: `appops … default`, as a fresh install): the 5a database is migrated and kept, and with the
-     * module off nothing changes: the shield is the 5a one, the EICAR file is not moved nor scanned, no permission is
-     * asked.
+     * Phase `db5a-b` (CI: `appops … deny`, as a fresh install without the access): the 5a database is migrated and
+     * kept, and with the module off nothing changes: the shield is the 5a one, the EICAR file is not moved nor
+     * scanned, no permission is asked.
      */
     @Test
     fun module_off_install_and_5a_database_change_nothing() {
