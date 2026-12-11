@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+// SPDX-License-Identifier: GPL-3.0-only
 package io.github.egt17baa.egtkorin.files
 
 import org.junit.Assert.assertEquals
@@ -114,6 +115,19 @@ class FullScanWalkerTest {
         val exact = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3, maxFiles = 5)
         assertEquals(5, exact.walk(null).count())
         assertFalse(exact.truncated)
+    }
+
+    @Test
+    fun unlisted_folder_is_said() {
+        val root = tmp.newFolder("storage")
+        file(root, "a/x.txt")
+        file(root, "b/y.txt")
+        val walker =
+            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = { if (it.name == "a") null else it.list() })
+        assertEquals(listOf("b/y.txt"), rel(root, walker.walk(null)))
+        assertTrue(walker.unlisted)
+        assertFalse(walker.truncated)
+        assertEquals(2, FullScanWalker({ listOf(root) }, { emptyList() }).walk(null).count())
     }
 
     @Test

@@ -1,0 +1,103 @@
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.egt17baa.egtkorin.files
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.flow.first
+
+/**
+ * Where the full file scan stands (spec Plan 5b §5.5), in its own DataStore (`file_scan`).
+ *
+ * - The pass in progress: [passStartedMs] (null: none), [lastPath] (the last file done, in the walk's order: the
+ *   next run goes on after it), the files it went through ([examined]) and found a known match or a risk in
+ *   ([found]), whether a run of it met a cap of the walk ([truncated]) or passed over a folder that could not be
+ *   listed ([unlisted]). Once a pass ends they stay as the last pass's, until the next one starts: a pass with either
+ *   flag did not go through everything, and says so.
+ * - The last pass that ran to the end of its walk: when ([lastDoneMs]) and what it found ([lastFound]).
+ * - [initialDoneMs]: when the first complete pass (neither flag) ended; null until then.
+ */
+data class FullScanCursor(
+    val passStartedMs: Long? = null,
+    val lastPath: String? = null,
+    val examined: Int = 0,
+    val found: Int = 0,
+    val lastDoneMs: Long? = null,
+    val lastFound: Int? = null,
+    val initialDoneMs: Long? = null,
+    val truncated: Boolean = false,
+    val unlisted: Boolean = false,
+)
+
+interface FullScanCursorStore {
+    suspend fun read(): FullScanCursor
+
+    suspend fun write(c: FullScanCursor)
+}
+
+/**
+ * [FullScanCursorStore] over a Preferences DataStore [N17] (built like the app scan's, `scanCursorDataStore`: a
+ * corrupt file reads as an empty cursor, a new pass). A missing key reads as null (or 0, false); null removes it.
+ */
+class DataStoreFullScanCursor(
+    private val store: DataStore<Preferences>,
+) : FullScanCursorStore {
+    override suspend fun read(): FullScanCursor = read(store.data.first())
+
+    override suspend fun write(c: FullScanCursor) {
+        store.edit { prefs -> write(prefs, c) }
+    }
+
+    private companion object {
+        val PASS_STARTED_MS = longPreferencesKey("pass_started_ms")
+        val LAST_PATH = stringPreferencesKey("last_path")
+        val EXAMINED = intPreferencesKey("examined")
+        val FOUND = intPreferencesKey("found")
+        val LAST_DONE_MS = longPreferencesKey("last_done_ms")
+        val LAST_FOUND = intPreferencesKey("last_found")
+        val INITIAL_DONE_MS = longPreferencesKey("initial_done_ms")
+        val TRUNCATED = booleanPreferencesKey("truncated")
+        val UNLISTED = booleanPreferencesKey("unlisted")
+
+        fun read(prefs: Preferences) =
+            FullScanCursor(
+                passStartedMs = prefs[PASS_STARTED_MS],
+                lastPath = prefs[LAST_PATH],
+                examined = prefs[EXAMINED] ?: 0,
+                found = prefs[FOUND] ?: 0,
+                lastDoneMs = prefs[LAST_DONE_MS],
+                lastFound = prefs[LAST_FOUND],
+                initialDoneMs = prefs[INITIAL_DONE_MS],
+                truncated = prefs[TRUNCATED] ?: false,
+                unlisted = prefs[UNLISTED] ?: false,
+            )
+
+        fun write(
+            prefs: MutablePreferences,
+            c: FullScanCursor,
+        ) {
+            prefs.put(PASS_STARTED_MS, c.passStartedMs)
+            prefs.put(LAST_PATH, c.lastPath)
+            prefs[EXAMINED] = c.examined
+            prefs[FOUND] = c.found
+            prefs.put(LAST_DONE_MS, c.lastDoneMs)
+            prefs.put(LAST_FOUND, c.lastFound)
+            prefs.put(INITIAL_DONE_MS, c.initialDoneMs)
+            prefs[TRUNCATED] = c.truncated
+            prefs[UNLISTED] = c.unlisted
+        }
+
+        fun <T> MutablePreferences.put(
+            key: Preferences.Key<T>,
+            value: T?,
+        ) {
+            if (value == null) remove(key) else this[key] = value
+        }
+    }
+}

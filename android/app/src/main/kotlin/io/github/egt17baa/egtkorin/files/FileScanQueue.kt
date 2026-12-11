@@ -109,14 +109,18 @@ class FileScanQueue(
 
     /**
      * Scans [paths] in order, as one pass ([cause] names it for the caller). Returns what the pass did; with the module
-     * off or without access, [PassResult] of zeros.
+     * off or without access, [PassResult] of zeros. [takeUpStored]: what the queue left for later is taken up too (see
+     * [runPass]; the full scan asks it of its first batch only). [onDone] is told each path once the pass is done with
+     * it (scanned, skipped, unchanged or not opened), and whether it was found a known match or a risk; a path put back
+     * for the analyzer is told when its second try ends. A path the pass never reached is never told.
      */
     @Suppress("UnusedParameter") // Every cause follows the same rules; the cause names the pass for its callers.
     suspend fun scanPaths(
         paths: Collection<String>,
         cause: ScanCause,
-    ): PassResult =
-        serial(NOTHING_DONE) { runPass(paths.distinct().toMutableList(), takeUpStored = true) }
+        takeUpStored: Boolean = true,
+        onDone: (suspend (path: String, found: Boolean) -> Unit)? = null,
+    ): PassResult = serial(NOTHING_DONE) { runPass(paths.distinct().toMutableList(), takeUpStored, onDone) }
 
     /**
      * One pass over [left], which it empties as it goes: whatever is still in it when the pass stops (three analyzer
@@ -129,13 +133,14 @@ class FileScanQueue(
     private suspend fun runPass(
         left: MutableList<String>,
         takeUpStored: Boolean,
+        onDone: (suspend (String, Boolean) -> Unit)? = null,
     ): PassResult =
         alerts.batch {
             unstable.value = false
             sweeper?.sweep(SweepReason.PASS_START)
             val pass = Pass(readVersion(), readListAt(), ownDirs())
             if (takeUpStored) rematch(pass)
-            if (!pass.stopped) scanList(pass, left)
+            if (!pass.stopped) scanList(pass, left, onDone)
             if (takeUpStored && !pass.stopped) retryStored(pass)
             PassResult(pass.examined, pass.written, pass.found, pass.stopped)
         }
@@ -143,6 +148,7 @@ class FileScanQueue(
     private suspend fun scanList(
         pass: Pass,
         left: MutableList<String>,
+        onDone: (suspend (String, Boolean) -> Unit)?,
     ) {
         val queue = ArrayDeque(left.toList())
         val putBack = mutableSetOf<String>()
@@ -152,12 +158,14 @@ class FileScanQueue(
             currentCoroutineContext().ensureActive()
             val path = queue.removeFirst()
             progressState.value = FileScanProgress(true, done, total, path)
+            val foundBefore = pass.found
             val outcome = scanOne(pass, path)
             if (outcome == Outcome.PUT_BACK && putBack.add(path)) {
                 queue.addLast(path)
                 total++
             } else {
                 left.remove(path)
+                onDone?.invoke(path, pass.found > foundBefore)
             }
             done++
             if (stopForDeaths(pass)) break

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+// SPDX-License-Identifier: GPL-3.0-only
 package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.safeLog
@@ -21,17 +22,27 @@ import java.nio.file.attribute.BasicFileAttributes
  * **Caps**: folders deeper than [maxDepth] levels under a root are not walked, and a pass walks at most [maxFiles]
  * files (counted over the whole pass: a resumed walk is told how many it already walked). Either is said by
  * [truncated], read once the sequence is consumed: a hostile tree never hangs a pass, and the result never claims it
- * walked everything. A folder that cannot be listed is passed over (it is not a cap).
+ * walked everything. A folder that cannot be listed is passed over, and said by [unlisted].
  */
 class FullScanWalker(
     private val roots: () -> List<File>,
     private val excluded: () -> List<File>,
     private val maxDepth: Int = 32,
     private val maxFiles: Int = 200_000,
+    /** Lists a folder; null when it cannot be listed (tests make it fail). */
+    private val listDir: (File) -> Array<String>? = { it.list() },
 ) {
     /** Whether the last walk met a cap (set while its sequence is consumed). */
     @Volatile
     var truncated: Boolean = false
+        private set
+
+    /**
+     * Whether the last walk passed over a root or a folder that could not be listed (a volume removed half way, an I/O
+     * error): it did not go through everything either, though no cap was met.
+     */
+    @Volatile
+    var unlisted: Boolean = false
         private set
 
     /** The roots of now, in the walk's order, without one that is inside another. */
@@ -56,6 +67,7 @@ class FullScanWalker(
     ): Sequence<File> =
         sequence {
             truncated = false
+            unlisted = false
             val walk = Walk(after?.let(::parts), excluded().map { parts(it.path) }, counted)
             for (root in rootsNow()) {
                 if (walk.full) break
@@ -82,7 +94,11 @@ class FullScanWalker(
         depth: Int,
         after: List<String>?,
     ) {
-        val names = list(dir) ?: return
+        val names = list(dir)
+        if (names == null) {
+            unlisted = true
+            return
+        }
         val next = after?.getOrNull(dirParts.size)
         for (name in names.sortedWith(CODE_POINTS)) {
             if (walk.full) return
@@ -149,7 +165,7 @@ class FullScanWalker(
     @Suppress("TooGenericExceptionCaught") // A folder that cannot be listed is passed over, never a failed pass.
     private fun list(dir: File): Array<String>? =
         try {
-            dir.list()
+            listDir(dir)
         } catch (e: Exception) {
             safeLog("full scan: a folder could not be listed", e)
             null
