@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `KHS1` SHA-256 hash set, streaming SHA-256 and hash-list parsing.
+//! `KHS1` SHA-256 hash set, streaming SHA-256 and hash-list parsing (plain
+//! lines and one named CSV column).
 
 use sha2::Digest;
 use std::io::Read;
@@ -170,6 +171,140 @@ pub fn parse_hash_lines(text: &str) -> (Vec<Sha256>, usize) {
         }
     }
     (hashes, skipped)
+}
+
+/// Longest CSV line [`parse_hash_csv_column`] reads, in bytes.
+pub const CSV_MAX_LINE: usize = 64 * 1024;
+/// Most fields a CSV line may have for [`parse_hash_csv_column`].
+pub const CSV_MAX_FIELDS: usize = 256;
+
+/// Why a CSV hash list cannot be read at all. A bad row is never an error:
+/// it is skipped and counted.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CsvHashError {
+    #[error(
+        "no CSV header (no line other than blank lines and comments, or a header with an unterminated quote)"
+    )]
+    NoHeader,
+    #[error("the CSV header has no column with that name")]
+    MissingColumn,
+    #[error("the CSV header names that column more than once")]
+    DuplicateColumn,
+    #[error("the CSV header is longer than 64 KiB or has more than 256 fields")]
+    HeaderTooLarge,
+}
+
+/// Why a CSV line could not be split into fields.
+enum CsvLine {
+    Fields(Vec<String>),
+    /// A quote not closed on the line, or text after a closing quote.
+    Malformed,
+    TooManyFields,
+}
+
+/// Splits one line into fields: comma separated, RFC 4180 double quotes on
+/// one line (`""` inside quotes is a quote). A quote starts a quoted field
+/// only at the start of the field (after spaces); elsewhere it is a plain
+/// character. After the closing quote only spaces may come before the comma.
+/// Every field is trimmed of surrounding whitespace.
+fn split_csv_line(line: &str) -> CsvLine {
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut chars = line.chars().peekable();
+    loop {
+        // Start of a field.
+        while chars.peek().is_some_and(|c| *c != ',' && c.is_whitespace()) {
+            chars.next();
+        }
+        if chars.peek() == Some(&'"') {
+            chars.next();
+            loop {
+                match chars.next() {
+                    None => return CsvLine::Malformed,
+                    Some('"') if chars.peek() == Some(&'"') => {
+                        chars.next();
+                        field.push('"');
+                    }
+                    Some('"') => break,
+                    Some(c) => field.push(c),
+                }
+            }
+            while chars.peek().is_some_and(|c| *c != ',' && c.is_whitespace()) {
+                chars.next();
+            }
+            if chars.peek().is_some_and(|c| *c != ',') {
+                return CsvLine::Malformed;
+            }
+        } else {
+            while let Some(c) = chars.next_if(|c| *c != ',') {
+                field.push(c);
+            }
+        }
+        if fields.len() == CSV_MAX_FIELDS {
+            return CsvLine::TooManyFields;
+        }
+        fields.push(field.trim().to_owned());
+        field.clear();
+        if chars.next().is_none() {
+            return CsvLine::Fields(fields);
+        }
+    }
+}
+
+/// Reads the hashes of one named column of a CSV file (Echap `samples.csv`).
+///
+/// The header is the first line that is not blank and does not start with
+/// `#`; the column is the header field equal to `column` (exact, after
+/// trimming spaces and quotes). Only that field of each row is read, never
+/// another column. A leading BOM, CRLF and `#` comment lines are tolerated.
+/// A row is skipped (counted) if it has an unterminated quote, more than
+/// [`CSV_MAX_LINE`] bytes, more than [`CSV_MAX_FIELDS`] fields, a field
+/// count other than the header's, or a column value that is not exactly 64
+/// hex digits (either case). Like [`parse_hash_lines`], the empty-file
+/// SHA-256 is returned: [`HashSet256::build`] is where it is dropped.
+///
+/// Returns the hashes in input order and the number of skipped rows (the
+/// header does not count).
+pub fn parse_hash_csv_column(
+    text: &str,
+    column: &str,
+) -> Result<(Vec<Sha256>, usize), CsvHashError> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim().starts_with('#'));
+    let header = lines.next().ok_or(CsvHashError::NoHeader)?;
+    if header.len() > CSV_MAX_LINE {
+        return Err(CsvHashError::HeaderTooLarge);
+    }
+    let names = match split_csv_line(header) {
+        CsvLine::Fields(f) => f,
+        CsvLine::Malformed => return Err(CsvHashError::NoHeader),
+        CsvLine::TooManyFields => return Err(CsvHashError::HeaderTooLarge),
+    };
+    let mut matching = names
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.as_str() == column);
+    let (index, _) = matching.next().ok_or(CsvHashError::MissingColumn)?;
+    if matching.next().is_some() {
+        return Err(CsvHashError::DuplicateColumn);
+    }
+    let mut hashes = Vec::new();
+    let mut skipped = 0;
+    for line in lines {
+        let hash = match (line.len() <= CSV_MAX_LINE).then(|| split_csv_line(line)) {
+            Some(CsvLine::Fields(f)) if f.len() == names.len() => {
+                f.get(index).and_then(|v| parse_hex64(v))
+            }
+            _ => None,
+        };
+        match hash {
+            Some(h) => hashes.push(h),
+            None => skipped += 1,
+        }
+    }
+    Ok((hashes, skipped))
 }
 
 fn parse_hex64(field: &str) -> Option<Sha256> {

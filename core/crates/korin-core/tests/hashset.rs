@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use korin_core::hashset::{HashSet256, HashSetError, Sha256, parse_hash_lines, sha256_reader};
+use korin_core::hashset::{
+    CSV_MAX_FIELDS, CSV_MAX_LINE, CsvHashError, HashSet256, HashSetError, Sha256,
+    parse_hash_csv_column, parse_hash_lines, sha256_reader,
+};
 use std::io::Read;
 
 /// Built at runtime so no file contains the contiguous test string.
@@ -310,5 +313,238 @@ fn sha256_backend_gives_the_fips_vectors() {
     ];
     for (input, expected) in vectors {
         assert_eq!(hex::encode(sha256_reader(&input[..]).unwrap()), expected);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// parse_hash_csv_column (Plan 5b Task 7c: Echap `samples.csv`, column SHA256)
+// ---------------------------------------------------------------------------
+
+/// A fabricated 64-hex hash (`n` repeated), never a real sample.
+fn fake(n: u8) -> String {
+    format!("{n:02x}").repeat(32)
+}
+
+fn h(s: &str) -> Sha256 {
+    hex::decode(s).unwrap().try_into().unwrap()
+}
+
+#[test]
+fn csv_takes_only_named_column() {
+    let (a, b) = (fake(0xa1), fake(0xb2));
+    let txt = format!("SHA256,Other\n{a},{b}\n{b},{a}\n");
+    let (v, skipped) = parse_hash_csv_column(&txt, "SHA256").unwrap();
+    assert_eq!(v, vec![h(&a), h(&b)]);
+    assert_eq!(skipped, 0);
+    let (v, _) = parse_hash_csv_column(&txt, "Other").unwrap();
+    assert_eq!(v, vec![h(&b), h(&a)]);
+}
+
+#[test]
+fn csv_ignores_hash_in_other_column() {
+    // 64 hex in Certificate, SHA256 empty: the row is skipped, never read from another column.
+    let txt = format!(
+        "SHA256,Package Name,Certificate,Version,App\n,com.x,{},1,X\n",
+        fake(0xc3)
+    );
+    assert_eq!(parse_hash_csv_column(&txt, "SHA256").unwrap(), (vec![], 1));
+}
+
+#[test]
+fn csv_header_without_column_is_error() {
+    let txt = format!("sha256,Other\n{},x\n", fake(1));
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256"),
+        Err(CsvHashError::MissingColumn)
+    );
+    // The name is exact after trimming spaces and quotes: neither a prefix nor a case change.
+    let txt = format!("SHA2560,x\n{},x\n", fake(1));
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256"),
+        Err(CsvHashError::MissingColumn)
+    );
+    let txt = format!(" \"SHA256\" ,x\n{},x\n", fake(1));
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256").unwrap(),
+        (vec![h(&fake(1))], 0)
+    );
+}
+
+#[test]
+fn csv_duplicate_column_is_error() {
+    let txt = format!("SHA256,x,\"SHA256\"\n{},y,z\n", fake(1));
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256"),
+        Err(CsvHashError::DuplicateColumn)
+    );
+}
+
+#[test]
+fn csv_no_header_is_error() {
+    for txt in ["", "\n\n", "# only a comment\r\n  \r\n", "\u{feff}"] {
+        assert_eq!(
+            parse_hash_csv_column(txt, "SHA256"),
+            Err(CsvHashError::NoHeader),
+            "{txt:?}"
+        );
+    }
+}
+
+#[test]
+fn csv_header_unterminated_quote_is_error() {
+    let txt = format!("\"SHA256,x\n{},y\n", fake(1));
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256"),
+        Err(CsvHashError::NoHeader)
+    );
+}
+
+#[test]
+fn csv_header_over_limits_is_error() {
+    let long = format!("SHA256,{}\n{},x\n", "a".repeat(CSV_MAX_LINE), fake(1));
+    assert_eq!(
+        parse_hash_csv_column(&long, "SHA256"),
+        Err(CsvHashError::HeaderTooLarge)
+    );
+    let many = format!("SHA256{}\n", ",c".repeat(CSV_MAX_FIELDS));
+    assert_eq!(
+        parse_hash_csv_column(&many, "SHA256"),
+        Err(CsvHashError::HeaderTooLarge)
+    );
+    // Exactly at both limits is accepted.
+    let fields = format!("SHA256{}", ",c".repeat(CSV_MAX_FIELDS - 1));
+    let row = format!("{}{}", fake(2), ",".repeat(CSV_MAX_FIELDS - 1));
+    let txt = format!("{fields}\n{row}\n");
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256").unwrap(),
+        (vec![h(&fake(2))], 0)
+    );
+    let pad = CSV_MAX_LINE - "SHA256,".len();
+    let txt = format!("SHA256,{}\n{},x\n", "p".repeat(pad), fake(3));
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256").unwrap(),
+        (vec![h(&fake(3))], 0)
+    );
+}
+
+#[test]
+fn csv_quoted_fields_and_escaped_quotes() {
+    let txt = format!(
+        "\"App \"\"name\"\"\",\"SHA256\"\n\"a, \"\"b\"\"\",\"{}\"\nplain, {} \n\"x\",\"{}\"\n",
+        fake(4),
+        fake(5).to_uppercase(),
+        fake(6)
+    );
+    let (v, skipped) = parse_hash_csv_column(&txt, "SHA256").unwrap();
+    assert_eq!(v, vec![h(&fake(4)), h(&fake(5)), h(&fake(6))]);
+    assert_eq!(skipped, 0);
+    // A quote that closes before the end of the field leaves a malformed row: skipped.
+    let txt = format!("x,SHA256\na,\"{}\"zz\n", fake(7));
+    assert_eq!(parse_hash_csv_column(&txt, "SHA256").unwrap(), (vec![], 1));
+}
+
+#[test]
+fn csv_row_field_count_mismatch_skipped() {
+    let txt = format!(
+        "SHA256,a,b\n{},1\n{},1,2,3\n{},1,2\n",
+        fake(1),
+        fake(2),
+        fake(3)
+    );
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256").unwrap(),
+        (vec![h(&fake(3))], 2)
+    );
+}
+
+#[test]
+fn csv_unterminated_quote_skipped() {
+    let txt = format!("SHA256,a\n{},\"open\n{},ok\n", fake(1), fake(2));
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256").unwrap(),
+        (vec![h(&fake(2))], 1)
+    );
+}
+
+#[test]
+fn csv_line_over_64k_skipped() {
+    let txt = format!(
+        "SHA256,a\n{},{}\n{},{}\n",
+        fake(1),
+        "z".repeat(CSV_MAX_LINE),
+        fake(2),
+        "z".repeat(CSV_MAX_LINE - 65)
+    );
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256").unwrap(),
+        (vec![h(&fake(2))], 1)
+    );
+    // A row with more than CSV_MAX_FIELDS fields is skipped.
+    let txt = format!("SHA256,a\n{}{}\n", fake(3), ",".repeat(CSV_MAX_FIELDS));
+    assert_eq!(parse_hash_csv_column(&txt, "SHA256").unwrap(), (vec![], 1));
+}
+
+#[test]
+fn csv_bom_crlf_comments_tolerated() {
+    let txt = format!(
+        "\u{feff}# generated\r\n\r\nSHA256,a\r\n# a comment row\r\n{},x\r\n  \r\n{},y\r\n",
+        fake(1),
+        fake(2)
+    );
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256").unwrap(),
+        (vec![h(&fake(1)), h(&fake(2))], 0)
+    );
+}
+
+#[test]
+fn csv_replacement_char_row_skipped() {
+    // build.rs reads sources as lossy UTF-8: an invalid byte becomes U+FFFD and the row is skipped.
+    let bad = format!("{}\u{fffd}", &fake(1)[..63]);
+    let txt = format!("SHA256,a\n{bad},x\n{},y\n", fake(2));
+    assert_eq!(
+        parse_hash_csv_column(&txt, "SHA256").unwrap(),
+        (vec![h(&fake(2))], 1)
+    );
+}
+
+#[test]
+fn csv_empty_file_hash_returned_like_hash_lines() {
+    // No special case here: HashSet256::build is the one place that drops it.
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let (v, skipped) = parse_hash_csv_column(&format!("SHA256\n{empty}\n"), "SHA256").unwrap();
+    assert_eq!(
+        (v.clone(), skipped),
+        parse_hash_lines(&format!("{empty}\n"))
+    );
+    assert_eq!(v, vec![empty_hash()]);
+}
+
+#[test]
+fn csv_echap_shaped_fixture() {
+    // Echap samples.csv shape (checked 2026-12-10): this header, CRLF on every line, a SHA-1
+    // Certificate (40 hex). Hashes and names are made up by the test.
+    let mut txt = String::from("SHA256,Package Name,Certificate,Version,App\r\n");
+    for n in 1..=3u8 {
+        txt.push_str(&format!(
+            "{},com.example.app{n},{},1.{n},Example {n}\r\n",
+            fake(0x10 + n),
+            format!("{n:02x}").repeat(20)
+        ));
+    }
+    let (v, skipped) = parse_hash_csv_column(&txt, "SHA256").unwrap();
+    assert_eq!(v, vec![h(&fake(0x11)), h(&fake(0x12)), h(&fake(0x13))]);
+    assert_eq!(skipped, 0);
+}
+
+#[test]
+fn csv_errors_have_messages() {
+    for e in [
+        CsvHashError::NoHeader,
+        CsvHashError::MissingColumn,
+        CsvHashError::DuplicateColumn,
+        CsvHashError::HeaderTooLarge,
+    ] {
+        assert!(!e.to_string().is_empty());
     }
 }
