@@ -621,16 +621,24 @@ registro del directorio nombra. Por eso, tras recorrer un nivel, sus entradas lo
 posición, deben ir seguidas sin hueco: cada una acaba (datos y, con bit 3, descriptor) justo donde
 empieza la siguiente. Además, lo que hay antes de la primera no puede empezar por `PK\x03\x04` (un ZIP
 pegado delante de otro), y tras la última no puede haber otra cabecera local (sí el bloque de firma de
-un APK u otros datos). Si no, el recorrido da `unreadable`. Solo se leen 4 bytes al principio y 4 tras
-la última entrada; no se busca nada. Un archivo con nombres repetidos ya da `duplicate_names` y no se
+un APK u otros datos). Entre medias, delante de la primera y tras la última solo se admiten las
+«entradas virtuales» de zipflinger (el escritor del Android Gradle Plugin, revisión de la Tarea 10, I4):
+cabeceras locales sin nombre, sin indicadores, método 0, CRC 0 y tamaños 0, cuyo campo extra rellena el
+hueco que deja una compilación incremental; un lector en flujo las lee como entradas vacías sin nombre.
+Una cadena de ellas debe acabar justo donde empieza la entrada siguiente (o, delante de la primera y
+tras la última, en algo que no sea otra cabecera local). Si no, el recorrido da `unreadable`. Se leen 4
+bytes al principio y tras la última entrada, y 30 por entrada virtual, hasta 65 536 por nivel (más da
+`unreadable`); no se busca nada. Un archivo con nombres repetidos ya da `duplicate_names` y no se
 comprueba (el lector de ZIP guarda un solo registro por nombre).
 
 **ZIP detrás de otros datos (revisión de la Tarea 9, o3).** Una entrada se recorre como ZIP anidado si
 empieza por `PK\x03\x04` **o si en sus últimos 66 KiB hay un registro de fin** cuyo comentario cabe
 en ella (un ZIP con datos antepuestos, como un autoextraíble, que abre `java.util.zip.ZipFile`) y que
-un lector puede abrir (revisión de la Tarea 10, m4): describe un ZIP vacío, necesita ZIP64, o hay una
-firma de registro del directorio (`PK\x01\x02`) donde dice su desplazamiento o justo antes del
-registro de fin según el tamaño del directorio. Si leer esa firma falla, se intenta igual. Un registro
+un lector puede abrir (revisión de la Tarea 10, m4): describe un ZIP vacío, necesita ZIP64, tiene un
+localizador ZIP64 (`PK\x06\x07`) justo delante (revisión de la Tarea 10, I3: el directorio está
+entonces antes del registro de fin ZIP64, quizá con desplazamientos relativos; decide el recorrido), o
+hay una firma de registro del directorio (`PK\x01\x02`) donde dice su desplazamiento o justo antes
+del registro de fin según el tamaño del directorio. Si leer esa firma falla, se intenta igual. Un registro
 de fin que no apunta a ningún directorio no lo abre ningún lector y no esconde nada: los bytes son
 datos sin más. Si un ZIP así no se puede abrir, el recorrido da su motivo (`unreadable`,
 `zip64_locator`, `directory`), nunca un completo. `korin scan` (`scan_bytes`) y `scan::file` aplican
@@ -705,7 +713,7 @@ cuyo `android:permission` es `BIND_ACCESSIBILITY_SERVICE`), `notification_listen
 (`BIND_NOTIFICATION_LISTENER_SERVICE`), `device_admin` (un `receiver` con `BIND_DEVICE_ADMIN`),
 `launcher` (alguna `activity` o `activity-alias` habilitada, hija directa de `<application>`, con
 un `intent-filter` hijo directo que tiene la acción `MAIN` y la categoría `LAUNCHER`; `null` si el
-manifiesto no se leyó entero) y `trackers`. El manifiesto se
+manifiesto no se leyó entero o su `android:enabled` no se puede resolver aquí) y `trackers`. El manifiesto se
 analiza en cuanto se recorre su entrada, sin copiarlo; uno repetido, ilegible, cortado o sin paquete da
 `manifest`, y sus datos quedan desconocidos (`launcher` `null`). Los rastreadores salen del **paso de
 rastreadores de las apps** (`scan::app`) sobre los mismos bytes: los `classes*.dex` de primer nivel,
@@ -723,9 +731,14 @@ un `intent-filter` hijo directo de esa actividad, y sus `action` y `category` hi
 se salta una actividad dentro de un `service`, `receiver`, `provider` u otra actividad, y un filtro más
 hondo. Una actividad, alias o aplicación con `android:enabled` falso no muestra icono y no cuenta:
 `android:enabled` se lee por id de recurso (0x0101000e) como lo lee `TypedArray.getBoolean` (un número
-o booleano distinto de 0, o la cadena `1`, `true` o `TRUE`, es verdadero); una referencia a un recurso
-no se puede resolver aquí y cuenta como deshabilitada (nunca un lanzador que quizá no exista). `launcher` es `Some(true)` si se encontró, `Some(false)` si se leyó todo
-el manifiesto sin encontrarlo y `None` si el análisis se cortó (`truncated`).
+o booleano distinto de 0, o la cadena `1`, `true` o `TRUE`, es verdadero; cualquier otro número,
+booleano o cadena es falso). Una referencia a un recurso (`@bool/…`), en la actividad o en
+`<application>`, u otro valor que solo el dispositivo resuelve, deja ese lanzador **desconocido**
+(revisión de la Tarea 10, I5): `launcher` es `Some(true)` si además hay un lanzador seguro, y si no
+`None`, sin motivo `manifest` (el manifiesto se leyó entero; solo ese dato queda sin saber, como en una
+app instalada). `launcher` es `Some(true)` si se encontró uno seguro, `Some(false)` si se
+leyó todo el manifiesto sin encontrar ninguno (ni seguro ni desconocido) y `None` si el análisis se
+cortó (`truncated`) o los únicos lanzadores tienen un `android:enabled` sin resolver.
 
 **Gancho de prueba** (solo con `test-hooks`, ver «Respuesta del analizador»). Un archivo que empieza
 por `egtkorin-test-hook:crash` (en mayúsculas o minúsculas; en la biblioteca la marca está en
