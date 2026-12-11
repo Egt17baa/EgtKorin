@@ -336,7 +336,7 @@ jobs:
         run: |
           set -euo pipefail
           aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
-          python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt \
+          python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt --exported android/expected-exported.txt \
             --package io.github.egt17baa.egtkorin "$RUNNER_TEMP"/signed/*.apk
       # Signing and alignment must not change the engine that "engine variant" checked in the build job.
       - name: engine unchanged by signing (signed APK)
@@ -479,7 +479,7 @@ jobs:
         run: |
           set -euo pipefail
           aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
-          python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt \
+          python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt --exported android/expected-exported.txt \
             --package io.github.egt17baa.egtkorin "$RUNNER_TEMP"/signed/*.apk
       # Signing and alignment must not change the engine that "engine variant" checked in the build job.
       - name: engine unchanged by signing (signed APK)
