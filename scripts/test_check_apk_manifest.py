@@ -244,6 +244,32 @@ class ManifestTest(unittest.TestCase):
         self.assertNotIn(("service", PKG + ".filter.EgtKorinVpnService"), listed)
         self.assertFalse([k for k in listed if k[0] == "provider"])
 
+    def share_activity(self, filters):
+        return component("activity", PKG + ".ui.files.ShareActivity", "true", filters=filters)
+
+    SHARE = [(["android.intent.action.SEND"], ["android.intent.category.DEFAULT"], [("mimeType", "*/*")]),
+             (["android.intent.action.SEND_MULTIPLE"], ["android.intent.category.DEFAULT"], [("mimeType", "*/*")])]
+
+    def test_the_share_activity_with_its_reviewed_filters_passes(self):
+        # Plan 5b Task 24: «Compartir con EgtKorin», reviewed: SEND and SEND_MULTIPLE of any type, no permission.
+        listed = cm.parse_exported(EXPORTED_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(listed[("activity", PKG + ".ui.files.ShareActivity")][0], None)
+        self.assertEqual(check(tree(extra=[self.share_activity(self.SHARE)])), [])
+
+    def test_the_share_activity_takes_no_other_way_in(self):
+        for extra in (
+            (["android.intent.action.VIEW"], ["android.intent.category.DEFAULT"], [("mimeType", "*/*")]),
+            (["android.intent.action.SEND"], ["android.intent.category.DEFAULT"], [("scheme", "file")]),
+            (["android.intent.action.SEND", "android.intent.action.VIEW"], ["android.intent.category.DEFAULT"],
+             [("mimeType", "*/*")]),
+        ):
+            errors = check(tree(extra=[self.share_activity(self.SHARE + [extra])]))
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("not in the reviewed list", errors[0])
+        errors = check(tree(extra=[self.share_activity(self.SHARE[:1])]))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("lacks the reviewed intent filter", errors[0])
+
     def test_bad_exported_file_lines_are_rejected(self):
         for bad in ("activity only-two\n", "widget a - -\n", "activity a -\n", "activity a - -\nactivity a - -\n"):
             with self.assertRaises(ValueError, msg=bad):

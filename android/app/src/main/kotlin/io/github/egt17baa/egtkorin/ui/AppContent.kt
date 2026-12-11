@@ -76,7 +76,8 @@ fun AppContent(
             FollowFileRequests(fileRequests, navigate)
             when (screen.route) {
                 Route.Home -> {
-                    HomeRoute(models.home(), protection, navigate, openNotificationSettings, launch)
+                    val pick = rememberPickFiles(models.picked, navigate)
+                    HomeRoute(models.home(), protection, navigate, openNotificationSettings, launch, pick)
                 }
 
                 Route.Log -> {
@@ -119,6 +120,10 @@ fun AppContent(
                 Route.Quarantine -> {
                     QuarantineRoute(models.quarantine(), screen.arg, back)
                 }
+
+                Route.PickedResult -> {
+                    PickedResultRoute(models.picked(), back)
+                }
             }
         }
     }
@@ -143,6 +148,7 @@ private fun FollowDetailRequests(
     }
 }
 
+@Suppress("LongParameterList") // The tab's controls: the activity's inputs and the picker of «Analizar archivo».
 @Composable
 private fun HomeRoute(
     vm: HomeViewModel,
@@ -150,6 +156,7 @@ private fun HomeRoute(
     navigate: (Screen) -> Unit,
     openNotificationSettings: () -> Unit,
     launch: (Intent) -> Unit,
+    analyzeFile: () -> Unit,
 ) {
     val packageName = LocalContext.current.packageName
     val state by vm.state.collectAsStateWithLifecycle()
@@ -173,6 +180,7 @@ private fun HomeRoute(
                     onCancelFullScan = vm::cancelFullFileScan,
                     onDismissOffer = vm::dismissFilesOffer,
                     onDismissMessage = vm::dismissFilesMessage,
+                    onAnalyzeFile = analyzeFile,
                 ),
         )
     val hints =

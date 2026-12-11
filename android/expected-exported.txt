@@ -10,6 +10,10 @@
 # security review (docs/android.md, "Seguridad"). A provider can never be listed.
 # The launcher entry point.
 activity io.github.egt17baa.egtkorin.MainActivity - action:android.intent.action.MAIN+category:android.intent.category.LAUNCHER
+# «Compartir con EgtKorin» (Plan 5b §5.8, Task 24; reviewed): SEND and SEND_MULTIPLE of any type only. It reads only
+# the content:// streams it was granted (at most 20, read-only, its own providers refused), shows their one-off
+# result itself, never forwards the intent, and changes no setting, list, result or protection state.
+activity io.github.egt17baa.egtkorin.ui.files.ShareActivity - action:android.intent.action.SEND+category:android.intent.category.DEFAULT+data:mimeType=*/*;action:android.intent.action.SEND_MULTIPLE+category:android.intent.category.DEFAULT+data:mimeType=*/*
 # WorkManager: the JobScheduler binds it (list updates). Only the system holds BIND_JOB_SERVICE.
 service androidx.work.impl.background.systemjob.SystemJobService android.permission.BIND_JOB_SERVICE -
 # WorkManager diagnostics, `adb shell am broadcast` only (DUMP).

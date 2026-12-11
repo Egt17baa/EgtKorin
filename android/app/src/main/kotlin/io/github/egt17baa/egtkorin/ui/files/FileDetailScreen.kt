@@ -103,7 +103,7 @@ private fun detailLines(row: FileScanResultEntity): List<String> {
 }
 
 @Composable
-private fun findingLine(
+internal fun findingLine(
     code: String,
     inside: String?,
 ): String {
@@ -112,10 +112,10 @@ private fun findingLine(
 }
 
 @Composable
-private fun issueLine(code: String): String = FileTexts.issueText(code)?.let { stringResource(it) } ?: code
+internal fun issueLine(code: String): String = FileTexts.issueText(code)?.let { stringResource(it) } ?: code
 
 @Composable
-private fun Section(
+internal fun Section(
     title: String,
     lines: List<String>,
 ) {

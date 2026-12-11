@@ -109,7 +109,12 @@ class FilesScreensTest {
             AuroraTheme {
                 QuarantineScreen(
                     state,
-                    QuarantineActions(onRestore = { calls += "restore:$it" }, onDelete = { calls += "delete:$it" }),
+                    QuarantineActions(
+                        onRestore = { calls += "restore:$it" },
+                        onDelete = { calls += "delete:$it" },
+                        onSaveAs = { held, name -> calls += "saveAs:$held:$name" },
+                        onDismissLeftBehind = { calls += "dismissLeftBehind" },
+                    ),
                 )
             }
         }
@@ -119,6 +124,19 @@ class FilesScreensTest {
     }
 
     private fun dialogButton(label: String) = rule.onNode(hasText(label) and hasAnyAncestor(isDialog())).performClick()
+
+    private fun analyzeFileWorks(files: FilesModuleState) {
+        val actions = FilesTabActions(onAnalyzeFile = { calls += "analyze" })
+        rule.setContent { AuroraTheme { Scrolling { FilesModuleCard(FilesTabState(files), actions) } } }
+        text("Analizar archivo").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals("the system picker only: no permission asked", listOf("analyze"), calls)
+    }
+
+    @Test
+    fun analyze_file_is_on_the_tab_without_access() = analyzeFileWorks(FILES_PROTECTING.copy(access = false))
+
+    @Test
+    fun analyze_file_is_on_the_tab_with_the_module_off() = analyzeFileWorks(FilesModuleState(enabled = false))
 
     @Test
     fun no_access_says_only_analyze_file_works() {
@@ -336,16 +354,46 @@ class FilesScreensTest {
     }
 
     @Test
-    fun picked_file_is_not_restored_here_and_busy_hides_the_buttons() {
+    fun picked_match_is_restored_through_save_as_after_its_confirmation() {
+        val picked = item(QuarantineReason.KNOWN_MALWARE, QuarantineOrigin.PICKED).copy(saveName = "factura.pdf.apk")
+        showQuarantine(QuarantineScreenState(loaded = true, items = listOf(picked)))
+        lazy("Archivo elegido o compartido, sin carpeta.")
+
+        lazy("Restaurar").assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue("a tap only asks", calls.isEmpty())
+        inDialog("Al restaurarlo eliges dónde guardarlo")
+        dialogButton("Restaurar")
+        assertEquals("«Guardar como» with the provider's whole name", listOf("saveAs:$id:factura.pdf.apk"), calls)
+        lazy("Borrar")
+    }
+
+    @Test
+    fun picked_risk_restore_says_the_user_chooses_where() {
         showQuarantine(
             QuarantineScreenState(
                 loaded = true,
-                items = listOf(item(QuarantineReason.KNOWN_MALWARE, QuarantineOrigin.PICKED)),
+                items = listOf(item(QuarantineReason.RISK_BY_USER, QuarantineOrigin.PICKED)),
             ),
         )
-        lazy("Archivo elegido o compartido, sin carpeta.")
-        assertEquals("«Guardar como» is Task 24", 0, count("Restaurar", false))
-        lazy("Borrar")
+        lazy("Restaurar").performClick()
+        inDialog("Al restaurarlo tendrás que elegir dónde guardarlo.")
+        dialogButton("Restaurar")
+        assertEquals(listOf("saveAs:$id:factura.pdf"), calls)
+    }
+
+    @Test
+    fun busy_hides_the_buttons_and_a_document_left_behind_is_said() {
+        showQuarantine(
+            QuarantineScreenState(
+                loaded = true,
+                busy = true,
+                items = listOf(item(QuarantineReason.KNOWN_MALWARE, QuarantineOrigin.PICKED)),
+                leftBehind = listOf("factura.pdf"),
+            ),
+        )
+        lazy("no se pudo borrar el archivo incompleto que dejó: factura.pdf", substring = true)
+        assertEquals(0, count("Restaurar", false))
+        assertEquals(0, count("Borrar", false))
     }
 
     @Test

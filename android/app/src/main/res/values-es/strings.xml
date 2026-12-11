@@ -447,6 +447,7 @@
     <string name="quarantine_kept_hash_mismatch">No restaurado: la copia guardada ya no coincide. El archivo sigue en la cuarentena.</string>
     <string name="quarantine_kept_not_held">No restaurado: este archivo ya no está en la cuarentena.</string>
     <string name="quarantine_kept_other">No restaurado. El archivo sigue en la cuarentena. Inténtalo de nuevo.</string>
+    <string name="quarantine_save_as_left_behind">Una restauración no terminó y no se pudo borrar el archivo incompleto que dejó: %1$s. No es tu archivo restaurado: bórralo de la carpeta donde lo guardaste.</string>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">No se ha encontrado en este móvil la pantalla de ajustes que hace falta. No se ha abierto nada.</string>
     <string name="system_screen_refused">Android no ha dejado abrir la pantalla de ajustes. No se ha abierto nada.</string>

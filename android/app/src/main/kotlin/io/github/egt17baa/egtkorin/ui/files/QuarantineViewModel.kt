@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -11,8 +12,10 @@ import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.files.SaveAsOutcome
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
+import io.github.egt17baa.egtkorin.text.DisplayText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -35,6 +38,13 @@ class QuarantineSources(
     val restore: suspend (String) -> RestoreResult,
     /** `Quarantine.delete`: called only after the user confirmed on this screen [N15]. */
     val delete: suspend (String) -> Boolean,
+    /**
+     * `SaveAsRestore.restore`: a picked file into the document the user just created with «Guardar como», after
+     * confirming on this screen [N15].
+     */
+    val saveAs: suspend (String, Uri) -> SaveAsOutcome = { _, _ -> SaveAsOutcome(null, null, emptyList()) },
+    /** `SaveAsRestore.settle`: what a dead process left of a «Guardar como»; the documents that could not go. */
+    val settle: suspend () -> List<String> = { emptyList() },
 )
 
 /** One held file as the quarantine shows it ([name] and [folder] clean, legal opinion C1). */
@@ -46,6 +56,11 @@ data class QuarantineItem(
     val origin: QuarantineOrigin,
     val addedMs: Long,
     val reason: QuarantineReason,
+    /**
+     * The name «Guardar como» suggests: the provider's, without control or direction characters but whole (its
+     * extension included), unlike [name].
+     */
+    val saveName: String = name,
 )
 
 /** What the last restore or delete did, shown until dismissed. */
@@ -75,6 +90,11 @@ data class QuarantineScreenState(
     val busy: Boolean = false,
     val message: QuarantineMessage? = null,
     val unreadable: Boolean = false,
+    /**
+     * Documents of a «Guardar como» that are not a restored file (a kept restore, or one cut by a dead process) and
+     * could not be deleted: their names, said until dismissed (Task 15 M-a).
+     */
+    val leftBehind: List<String> = emptyList(),
 )
 
 class QuarantineActions(
@@ -82,6 +102,9 @@ class QuarantineActions(
     val onDelete: (String) -> Unit = {},
     val onDismiss: () -> Unit = {},
     val onBack: () -> Unit = {},
+    /** «Restaurar» of a picked file, confirmed: opens «Guardar como» with the id and the suggested name. */
+    val onSaveAs: (id: String, name: String) -> Unit = { _, _ -> },
+    val onDismissLeftBehind: () -> Unit = {},
 )
 
 /**
@@ -89,6 +112,7 @@ class QuarantineActions(
  * the screen calls from a confirmed tap ([N15]); an alert's request only highlights its row ([show]). Every read and
  * call runs on [dispatcher]; a failed read is logged and retried.
  */
+@Suppress("TooManyFunctions") // One function per control of the screen, plus the «Guardar como» settling.
 class QuarantineViewModel(
     private val sources: QuarantineSources,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -103,6 +127,7 @@ class QuarantineViewModel(
     private var asked: String? = null
 
     init {
+        scope.launch { settle() }
         scope.launch {
             sources.rows
                 .retryWithBackoff { e ->
@@ -135,11 +160,60 @@ class QuarantineViewModel(
             }
         }
 
-    /** «Borrar», confirmed on this screen. */
+    /**
+     * «Restaurar» of a picked file, confirmed on this screen, into [document], the one the user created with «Guardar
+     * como». A restore that threw is «kept» (the file stays in the quarantine); a document that is not the restored
+     * file and could not be deleted is said ([QuarantineScreenState.leftBehind]).
+     */
+    fun saveAs(
+        id: String,
+        document: Uri,
+    ) = call("restore") {
+        val outcome = sources.saveAs(id, document)
+        addLeftBehind(outcome.leftBehind)
+        val shown =
+            state.value.items
+                .firstOrNull { it.id == id }
+                ?.name
+        when (val result = outcome.result) {
+            is RestoreResult.Restored -> {
+                QuarantineMessage.Restored(outcome.savedName?.let(FileTexts::shownName) ?: shown.orEmpty())
+            }
+
+            is RestoreResult.Kept -> {
+                QuarantineMessage.Kept(result.why)
+            }
+
+            RestoreResult.NeedsSaveAs, null -> {
+                QuarantineMessage.Kept(RestoreResult.Kept.OTHER)
+            }
+        }
+    }
+
+    /** «Borrar», confirmed on this screen; what a dead process left of a «Guardar como» is settled first. */
     fun delete(id: String) =
         call("delete") {
+            settle()
             if (sources.delete(id)) QuarantineMessage.Deleted else QuarantineMessage.DeleteFailed
         }
+
+    fun dismissLeftBehind() = mutableState.update { it.copy(leftBehind = emptyList()) }
+
+    @Suppress("TooGenericExceptionCaught") // Settling again later is all a failure here asks for.
+    private suspend fun settle() {
+        try {
+            addLeftBehind(sources.settle())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("quarantine: save as not settled", e)
+        }
+    }
+
+    private fun addLeftBehind(names: List<String>) {
+        if (names.isEmpty()) return
+        mutableState.update { it.copy(leftBehind = it.leftBehind + names.map(FileTexts::shownName)) }
+    }
 
     fun dismissMessage() = mutableState.update { it.copy(message = null) }
 
@@ -178,10 +252,15 @@ class QuarantineViewModel(
                 id = row.id,
                 name = FileTexts.shownName(row.originalName),
                 folder = FileTexts.folderName(row.originalDir),
+                saveName = DisplayText.clean(row.originalName, FALLBACK_SAVE_NAME, MAX_SAVE_NAME),
                 origin = row.origin,
                 addedMs = row.addedMs,
                 reason = row.reason,
             )
+
+        /** A file name's limit on common file systems; «Guardar como» shortens it further if it must. */
+        private const val MAX_SAVE_NAME = 255
+        private const val FALLBACK_SAVE_NAME = "file"
 
         fun factory(sources: () -> QuarantineSources): ViewModelProvider.Factory =
             viewModelFactory { initializer { QuarantineViewModel(sources()) } }

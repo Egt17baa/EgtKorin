@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import android.net.Uri
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.files.FileDecision
+import io.github.egt17baa.egtkorin.files.FileHash
+import io.github.egt17baa.egtkorin.files.FileScanEngine
+import io.github.egt17baa.egtkorin.files.FileScanOutcome
+import io.github.egt17baa.egtkorin.files.MoveResult
+import io.github.egt17baa.egtkorin.files.OpenedFile
+import io.github.egt17baa.egtkorin.files.PickedResult
+import io.github.egt17baa.egtkorin.files.PickedScans
+import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.files.SaveAsOutcome
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The one-off result screen of «Analizar archivo» and «Compartir» as the user sees it (Robolectric, Spanish), its view
+ * model, and the quarantine's «Guardar como» in its view model (Plan 5b Task 24, spec §5.8).
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "es")
+class PickedResultScreenTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val calls = mutableListOf<String>()
+    private val sha = "0123456789abcdef".repeat(4)
+    private val id = "123e4567-e89b-12d3-a456-426614174000"
+    private val log = RecordingLog()
+
+    private fun hash(sha256: String? = sha) = FileHash(true, sha256, 1_024, null, sha256 != null, 0, nameRuleRan = true)
+
+    @Suppress("LongParameterList") // Named defaults: each test sets only what it is about.
+    private fun result(
+        n: Int,
+        verdict: FileVerdict?,
+        canMove: Boolean = false,
+        status: FileStatus = FileStatus.COMPLETE,
+        findings: List<FileFinding> = emptyList(),
+        issues: List<String> = emptyList(),
+        name: String = "archivo$n.apk",
+    ): PickedResult {
+        val decision = verdict?.let { FileDecision(status, it, findings, issues) }
+        val scan = verdict?.let { FileScanOutcome(hash(), null, null, emptyList(), null) }
+        return PickedResult(Uri.parse("content://docs/$n"), name, scan, decision, canMove)
+    }
+
+    private fun show(state: PickedResultState) =
+        rule.setContent {
+            AuroraTheme {
+                PickedResultScreen(
+                    state,
+                    PickedResultActions(onMove = { calls += "move:$it" }, onBack = { calls += "back" }),
+                )
+            }
+        }
+
+    private fun lazy(
+        value: String,
+        substring: Boolean = false,
+    ): SemanticsNodeInteraction {
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(value, substring = substring))
+        return rule.onNodeWithText(value, substring = substring)
+    }
+
+    private fun count(value: String) = rule.onAllNodesWithText(value, substring = true).fetchSemanticsNodes().size
+
+    @Test
+    fun says_one_off_how_many_and_each_verdict_without_reassuring() {
+        show(
+            PickedResultState(
+                total = 25,
+                analysed = 20,
+                results =
+                    listOf(
+                        result(1, FileVerdict.KNOWN_MALWARE, canMove = true),
+                        result(2, FileVerdict.NO_MATCH),
+                        result(
+                            3,
+                            FileVerdict.NO_MATCH,
+                            status = FileStatus.PARTIAL,
+                            issues = listOf("hash_only_format"),
+                        ),
+                        result(4, null, name = "roto‮kpa.pdf"),
+                    ),
+            ),
+        )
+
+        lazy("Este resultado es de una sola vez", substring = true)
+        lazy("20 de 25 archivos analizados")
+        lazy("Coincide con malware conocido")
+        lazy("Sin coincidencias")
+        lazy("Análisis parcial")
+        lazy("Este formato solo se compara por su hash", substring = true)
+        lazy("No se pudo analizar")
+        lazy("EgtKorin solo reconoce archivos", substring = true)
+        assertEquals("a hostile name is cleaned", 0, count("‮"))
+        for (word in listOf("seguro", "limpio", "virus", "malicioso")) assertEquals(word, 0, count(word))
+    }
+
+    @Test
+    fun move_offered_only_when_provider_supports_delete() {
+        show(
+            PickedResultState(
+                total = 2,
+                analysed = 2,
+                results =
+                    listOf(
+                        result(1, FileVerdict.KNOWN_MALWARE, canMove = false),
+                        result(
+                            2,
+                            FileVerdict.RISK,
+                            canMove = true,
+                            findings = listOf(FileFinding("office_macro", null)),
+                        ),
+                    ),
+            ),
+        )
+
+        lazy("EgtKorin no puede borrar este archivo", substring = true)
+        lazy("Contiene macros de Office", substring = true)
+        lazy("Al restaurarlo tendrás que elegir dónde guardarlo.")
+        assertEquals("one button: the risk's", 1, count("Mover a cuarentena"))
+        lazy("Mover a cuarentena").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("move:content://docs/2"), calls)
+        assertEquals("all came: no count", 0, count("archivos analizados"))
+    }
+
+    @Test
+    fun a_moved_file_says_so_and_a_failed_move_says_why() {
+        show(
+            PickedResultState(
+                total = 1,
+                analysed = 1,
+                results = listOf(result(1, FileVerdict.KNOWN_MALWARE)),
+                moved = setOf(Uri.parse("content://docs/1")),
+                outcome = FileMoveOutcome.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE),
+            ),
+        )
+        lazy("El archivo está ahora en la cuarentena.")
+        lazy("no permite borrarlo", substring = true)
+        assertEquals(0, count("Mover a cuarentena"))
+    }
+
+    // --- The view models ---
+
+    private val engine =
+        object : FileScanEngine {
+            override suspend fun open(source: io.github.egt17baa.egtkorin.files.FileSource): OpenedFile {
+                error("not used")
+            }
+
+            override suspend fun hash(file: OpenedFile): FileHash = error("not used")
+
+            override suspend fun analyze(
+                file: OpenedFile,
+                hash: FileHash,
+            ): FileScanOutcome = error("not used")
+
+            override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? = null
+        }
+
+    @Test
+    fun picked_model_counts_what_came_and_refuses_what_accept_refuses() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val scans =
+                PickedScans(
+                    engine = engine,
+                    moveFile = { _, _, _, _, _ -> MoveResult.Changed },
+                    markTold = {},
+                    deletable = { false },
+                    dispatcher = dispatcher,
+                )
+            val vm = PickedResultViewModel(scans, dispatcher, log)
+            val uris = (1..3).map { Uri.parse("content://docs/$it") }
+
+            vm.scan(uris, total = 5) { false }
+            assertTrue(vm.state.value.scanning)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(0, vm.state.value.analysed)
+            assertEquals(5, vm.state.value.total)
+            assertTrue(
+                vm.state.value.results
+                    .isEmpty(),
+            )
+            vm.move(uris.first())
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                "nothing shown: nothing to move",
+                FileMoveOutcome.NotMoved(MoveFailure.OTHER),
+                vm.state.value.outcome,
+            )
+            vm.close()
+        }
+
+    private fun picked(rowId: String = id) =
+        QuarantineEntity(
+            id = rowId,
+            storedName = "$rowId.q",
+            originalName = "factura‮fdp.apk muy largo para la lista de la pantalla de cuarentena.apk",
+            originalDir = null,
+            origin = QuarantineOrigin.PICKED,
+            addedMs = 1,
+            reason = QuarantineReason.KNOWN_MALWARE,
+            findings = emptyList(),
+            sha256 = sha,
+            size = 10,
+            state = QuarantineState.HELD,
+            restoreTarget = null,
+            restoreDev = null,
+            restoreIno = null,
+            alertedKind = null,
+        )
+
+    @Test
+    fun picked_restore_uses_create_document() =
+        runTest {
+            val document = Uri.parse("content://downloads/document/7")
+            var outcome = SaveAsOutcome(RestoreResult.Restored(""), "factura.apk", emptyList())
+            val vm = pickedModel { outcome }
+            testScheduler.advanceUntilIdle()
+            assertEquals("a dead process's document is said at once", listOf("settle"), calls)
+            assertEquals(listOf("medio.apk"), vm.state.value.leftBehind)
+            val item =
+                vm.state.value.items
+                    .single()
+            assertTrue("the whole name for «Guardar como»", item.saveName.endsWith("cuarentena.apk"))
+            assertTrue("no direction characters", '‮' !in item.saveName)
+
+            vm.saveAs(id, document)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("settle", "saveAs:$id:$document"), calls)
+            assertEquals(QuarantineMessage.Restored("factura.apk"), vm.state.value.message)
+
+            outcome =
+                SaveAsOutcome(
+                    RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH),
+                    "factura.apk",
+                    listOf("factura.apk"),
+                )
+            vm.saveAs(id, document)
+            testScheduler.advanceUntilIdle()
+            assertEquals(QuarantineMessage.Kept(RestoreResult.Kept.HASH_MISMATCH), vm.state.value.message)
+            assertEquals(listOf("medio.apk", "factura.apk"), vm.state.value.leftBehind)
+            vm.dismissLeftBehind()
+            assertTrue(
+                vm.state.value.leftBehind
+                    .isEmpty(),
+            )
+
+            outcome = SaveAsOutcome(null, null, emptyList())
+            vm.saveAs(id, document)
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                "a restore that threw: kept",
+                QuarantineMessage.Kept(RestoreResult.Kept.OTHER),
+                vm.state.value.message,
+            )
+
+            vm.delete(id)
+            testScheduler.advanceUntilIdle()
+            assertEquals("settled before a delete", listOf("settle", "delete:$id"), calls.takeLast(2))
+            vm.close()
+        }
+
+    private fun TestScope.pickedModel(outcome: () -> SaveAsOutcome): QuarantineViewModel =
+        QuarantineViewModel(
+            QuarantineSources(
+                rows = MutableStateFlow(listOf(picked())),
+                restore = { error("a picked file has no folder") },
+                delete = {
+                    calls += "delete:$it"
+                    true
+                },
+                saveAs = { held, into ->
+                    calls += "saveAs:$held:$into"
+                    outcome()
+                },
+                settle = {
+                    calls += "settle"
+                    listOf("medio.apk")
+                },
+            ),
+            StandardTestDispatcher(testScheduler),
+            log,
+        )
+}

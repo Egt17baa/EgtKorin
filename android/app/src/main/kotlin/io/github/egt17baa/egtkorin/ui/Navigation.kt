@@ -15,6 +15,7 @@ import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.files.FileDetailViewModel
 import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
+import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
 import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.log.LogViewModel
@@ -27,7 +28,8 @@ import java.util.Base64
 /**
  * The app's screens. [Apps] is the app list (the Apps tab is a tab of [Home]); [AppDetail] needs a package. [Files] is
  * the file results (the Files tab is a tab of [Home]); [FileDetail] needs a path ([FileDetailArg]); [Quarantine] may
- * name the held file an alert asked for ([QuarantineArg]).
+ * name the held file an alert asked for ([QuarantineArg]). [PickedResult] is the one-off result of «Analizar archivo»
+ * (spec Plan 5b §5.8): held by its view model only, so after a process death it opens empty.
  */
 enum class Route {
     Home,
@@ -41,6 +43,7 @@ enum class Route {
     Files,
     FileDetail,
     Quarantine,
+    PickedResult,
 }
 
 /**
@@ -190,4 +193,5 @@ class ScreenModels(
     val files: () -> FilesViewModel = { error("no files screen") },
     val fileDetail: () -> FileDetailViewModel = { error("no file details screen") },
     val quarantine: () -> QuarantineViewModel = { error("no quarantine screen") },
+    val picked: () -> PickedResultViewModel = { error("no picked result screen") },
 )

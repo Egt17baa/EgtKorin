@@ -46,6 +46,7 @@ import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
+import io.github.egt17baa.egtkorin.files.AndroidSaveAsDocuments
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
 import io.github.egt17baa.egtkorin.files.DataStoreFullScanCursor
 import io.github.egt17baa.egtkorin.files.FileAlertLedger
@@ -70,6 +71,7 @@ import io.github.egt17baa.egtkorin.files.PeriodicFileCheck
 import io.github.egt17baa.egtkorin.files.Quarantine
 import io.github.egt17baa.egtkorin.files.RealtimeSupport
 import io.github.egt17baa.egtkorin.files.RecoveryScan
+import io.github.egt17baa.egtkorin.files.SaveAsRestore
 import io.github.egt17baa.egtkorin.files.StorageAccess
 import io.github.egt17baa.egtkorin.files.StorageAccessMonitor
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
@@ -342,6 +344,20 @@ class AppGraph(
     }
 
     private val quarantineDir: File get() = File(appContext.noBackupFilesDir, QUARANTINE_DIR)
+
+    /**
+     * The «Guardar como» restore of a picked file (Plan 5b Task 24, Task 15 M-a), the only one of the process: its
+     * journal is `noBackupFilesDir/saveas`, so a document a dead process left half written is never taken for a
+     * restored file.
+     */
+    val saveAsRestore: SaveAsRestore by lazy {
+        SaveAsRestore(
+            journal = File(appContext.noBackupFilesDir, SAVE_AS_DIR),
+            row = quarantine::row,
+            restoreTo = quarantine::restoreTo,
+            documents = AndroidSaveAsDocuments(appContext.contentResolver),
+        )
+    }
 
     /**
      * The process's only file scan queue (Plan 5b Task 16): the watchers (Task 18), the periodic check (Task 19) and
@@ -787,6 +803,7 @@ class AppGraph(
         const val FULL_SCAN_CURSOR_FILE = "file_scan"
         const val LISTS_DIR = "lists"
         const val QUARANTINE_DIR = "quarantine"
+        const val SAVE_AS_DIR = "saveas"
 
         /** How long a notification action's broadcast waits for its move (`goAsync` allows about 10 s). */
         const val RECEIVER_WAIT_MS = 8_000L

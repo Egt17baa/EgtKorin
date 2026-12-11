@@ -13,6 +13,7 @@ import android.system.OsConstants
 import io.github.egt17baa.egtkorin.safeLog
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -161,9 +162,7 @@ class AndroidQuarantineFs(
         uri: Uri,
         from: File,
     ) = guarded("save") {
-        val pfd =
-            resolver.openFileDescriptor(uri, "wt")
-                ?: throw QuarantineFsException(FsFailure.OTHER, "document not opened")
+        val pfd = openForSave(uri) ?: throw QuarantineFsException(FsFailure.OTHER, "document not opened")
         // Closing the descriptor commits the document; a failure there throws and the copy stays held.
         pfd.use { p ->
             // Not closed: it does not own the descriptor on Android, and `use` above closes it.
@@ -177,6 +176,31 @@ class AndroidQuarantineFs(
                 safeLog("quarantine: document not synced", e)
             }
         }
+    }
+
+    /**
+     * Opens the «Guardar como» document for writing: `"wt"` (truncate), or `"w"` where the provider does not support
+     * `"wt"` (Task 15 M-c; it refuses with `IllegalArgumentException`, `UnsupportedOperationException` or
+     * `FileNotFoundException`). The document was just created empty, and [hashDocument] reads it back whole, so a
+     * provider that does not truncate on `"w"` cannot leave a document taken for the file.
+     */
+    private fun openForSave(uri: Uri): ParcelFileDescriptor? =
+        try {
+            resolver.openFileDescriptor(uri, "wt")
+        } catch (e: IllegalArgumentException) {
+            writeOnly(uri, e)
+        } catch (e: UnsupportedOperationException) {
+            writeOnly(uri, e)
+        } catch (e: FileNotFoundException) {
+            writeOnly(uri, e)
+        }
+
+    private fun writeOnly(
+        uri: Uri,
+        refused: Exception,
+    ): ParcelFileDescriptor? {
+        safeLog("quarantine: mode wt refused, trying w", refused)
+        return resolver.openFileDescriptor(uri, "w")
     }
 
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything; every failure is «unreadable».

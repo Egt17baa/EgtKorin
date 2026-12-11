@@ -6,6 +6,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +19,7 @@ import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.files.FileIntents
 import io.github.egt17baa.egtkorin.files.FileRequestHandler
+import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.ui.AppContent
@@ -35,6 +37,7 @@ import io.github.egt17baa.egtkorin.ui.files.FileDetailSources
 import io.github.egt17baa.egtkorin.ui.files.FileDetailViewModel
 import io.github.egt17baa.egtkorin.ui.files.FilesAccess
 import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
+import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
 import io.github.egt17baa.egtkorin.ui.files.QuarantineSources
 import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
@@ -126,7 +129,22 @@ class MainActivity :
     }
     private val quarantine by viewModels<QuarantineViewModel> {
         QuarantineViewModel.factory {
-            QuarantineSources(graph.db.quarantine().observeAll(), graph.quarantine::restore, graph.quarantine::delete)
+            QuarantineSources(
+                rows = graph.db.quarantine().observeAll(),
+                restore = graph.quarantine::restore,
+                delete = graph.quarantine::delete,
+                saveAs = graph.saveAsRestore::restore,
+                settle = graph.saveAsRestore::settle,
+            )
+        }
+    }
+
+    /** «Analizar archivo» (Plan 5b §5.8): one-off results, kept only by this view model. */
+    private val picked by viewModels<PickedResultViewModel> {
+        PickedResultViewModel.factory {
+            PickedScans(graph.fileScanEngine, graph.quarantine, contentResolver) { uri ->
+                DocumentsContract.isDocumentUri(this, uri)
+            }
         }
     }
     private val switchMemory by viewModels<SwitchMemory>()
@@ -192,6 +210,7 @@ class MainActivity :
                 files = { files },
                 fileDetail = { fileDetail },
                 quarantine = { quarantine },
+                picked = { picked },
             )
         setContent {
             AppContent(

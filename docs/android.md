@@ -658,9 +658,14 @@ con una superposición real (lista manual).
 ### Seguridad: sin puerta de gestión
 
 EgtKorin no tiene interfaz de gestión ni abre ningún puerto en escucha, y no guarda claves privadas en el teléfono.
-Desde fuera solo se puede abrir una de sus pantallas: la actividad de inicio (exportada) acepta, además del arranque
+Desde fuera solo se pueden abrir dos de sus pantallas: la actividad de inicio (exportada) acepta, además del arranque
 normal, una petición validada de «detalles» o «desinstalar» una app, que siempre acaba en una confirmación del usuario
-en el sistema; los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
+en el sistema; y «Compartir con EgtKorin» (`ui.files.ShareActivity`, Plan 5b tarea 24) acepta solo `SEND` y
+`SEND_MULTIPLE` de cualquier tipo: lee como entrada hostil solo los `content://` de `EXTRA_STREAM` que se le
+concedieron (nunca `file://` ni otro esquema, ni los proveedores de la propia app), como mucho 20 (el resto solo se
+cuenta), de solo lectura y con los plazos del motor, enseña ella misma el resultado de una sola vez, no reenvía el
+intent ni abre nada, no toma permisos persistentes y no cambia ajustes, listas, resultados ni el estado de la
+protección. Los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
 permisos que solo tienen el sistema y `adb`. Nada que desactive la protección, cambie listas o excepciones, o mueva,
 restaure o borre archivos ocurre sin que el usuario actúe en las pantallas de EgtKorin. Dos guardas de CI lo imponen:
 `scripts/check_apk_manifest.py` falla si la APK exporta un componente (explícitamente o por un `intent-filter`) que no
@@ -1757,6 +1762,16 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     queda se reintenta una vez y, si vuelve a fallar, lo termina el arranque siguiente; el resultado es `Restored`.
     Quien llama a `restoreTo` borra el documento creado **solo** ante un `Kept` o `NeedsSaveAs` devuelto, nunca ante
     una excepción.
+  - **«Guardar como»** (tarea 24; `files/SaveAsRestore`, `AppGraph.saveAsRestore`): el «Restaurar» confirmado de un
+    archivo elegido abre `ACTION_CREATE_DOCUMENT` con el nombre del proveedor (sin caracteres de control ni de
+    dirección, entero). Antes de escribir, el documento se apunta en un diario (`noBackupFilesDir/saveas/<id>`: URI
+    y nombre, sincronizado y renombrado). La primera llamada del proceso (y la pantalla de la cuarentena al abrirse y
+    antes de cada borrado) lo repasa: fila aún `HELD` ⇒ la restauración no se confirmó y el documento, a medias o
+    no, se borra; fila `DELETING` o ya sin fila ⇒ es el archivo restaurado y se deja (Tarea 15 M-a). Un documento
+    que no es el restaurado y no se puede borrar se le dice al usuario por su nombre
+    (`quarantine_save_as_left_behind`). El documento se abre con `"wt"` y, si el proveedor no lo admite
+    (`IllegalArgumentException`, `UnsupportedOperationException` o `FileNotFoundException`), con `"w"` (M-c): es
+    nuevo y vacío, y se vuelve a leer entero antes de dar nada por restaurado.
   - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila.
   - **Al arrancar** (`EgtKorinApplication.onCreate` ⇒ `AppGraph.recoverQuarantine()`, en segundo plano, solo en el
     proceso de la app y solo si existe la carpeta): `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original
@@ -1767,6 +1782,15 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     toca el archivo). Todo `.part` sin fila `MOVING` se
     borra; una `.q` sin fila no se borra nunca. Lo que no se puede leer ahora espera al arranque siguiente. Un corte
     entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie borra (aceptado, [S8]).
+- **«Analizar archivo» y «Compartir con EgtKorin»** (tarea 24; spec Plan 5b §5.8; `files/PickedScans`,
+  `ui/files/ShareActivity`, `PickedResultScreen`): el selector del sistema (`ACTION_OPEN_DOCUMENT`, `*/*`, varios) y
+  la actividad de compartir, sin ningún permiso de almacenamiento. Resultados de una sola vez, solo en memoria: no
+  se guardan en `file_scan_results`, no cuentan para el escudo y nada se mueve solo. Como mucho 20 por vez; cada
+  archivo tiene 330 s de abrir a veredicto (copia de tubería, hash y análisis); pasado eso, o ante cualquier fallo
+  del proveedor, «No se pudo analizar». «Mover a cuarentena» solo para una coincidencia o un riesgo con hash cuyo
+  documento es de un `DocumentsProvider` con `FLAG_SUPPORTS_DELETE` en `FLAGS`; se abre y se hashea otra vez y solo
+  se mueve si sigue siendo el analizado (coincidencia ⇒ `KNOWN_MALWARE`, marcada como ya avisada porque la movió el
+  usuario; riesgo ⇒ `RISK_BY_USER`). Si no, la pantalla dice que se borre desde la app de origen.
 - **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
   documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y cuando
   el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un

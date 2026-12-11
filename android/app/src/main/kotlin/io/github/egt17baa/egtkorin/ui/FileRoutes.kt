@@ -2,19 +2,29 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui
 
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.files.FileScreenRequest
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.ui.files.FileDetailActions
 import io.github.egt17baa.egtkorin.ui.files.FileDetailScreen
 import io.github.egt17baa.egtkorin.ui.files.FileDetailViewModel
 import io.github.egt17baa.egtkorin.ui.files.FilesListActions
 import io.github.egt17baa.egtkorin.ui.files.FilesScreen
 import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
+import io.github.egt17baa.egtkorin.ui.files.PickedResultActions
+import io.github.egt17baa.egtkorin.ui.files.PickedResultScreen
+import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
 import io.github.egt17baa.egtkorin.ui.files.QuarantineActions
 import io.github.egt17baa.egtkorin.ui.files.QuarantineScreen
 import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
@@ -93,7 +103,11 @@ internal fun FileDetailRoute(
     )
 }
 
-/** [id]: the held file an alert asked for, highlighted only; no dialog opens by itself [N15]. */
+/**
+ * [id]: the held file an alert asked for, highlighted only; no dialog opens by itself [N15]. A picked file's confirmed
+ * «Restaurar» opens «Guardar como» ([SAVE_AS]) with its provider's name; the document the user creates goes to
+ * `QuarantineViewModel.saveAs`, and a cancelled one restores nothing.
+ */
 @Composable
 internal fun QuarantineRoute(
     vm: QuarantineViewModel,
@@ -102,5 +116,71 @@ internal fun QuarantineRoute(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(vm, id) { vm.show(id) }
-    QuarantineScreen(state, QuarantineActions(vm::restore, vm::delete, vm::dismissMessage, back))
+    var saving by rememberSaveable { mutableStateOf<String?>(null) }
+    val saveAs =
+        rememberLauncherForActivityResult(SAVE_AS) { document ->
+            val held = saving
+            saving = null
+            if (held != null && document != null) vm.saveAs(held, document)
+        }
+    val actions =
+        QuarantineActions(
+            onRestore = vm::restore,
+            onDelete = vm::delete,
+            onDismiss = vm::dismissMessage,
+            onBack = back,
+            onSaveAs = { held, name ->
+                saving = held
+                if (!launched { saveAs.launch(name) }) saving = null
+            },
+            onDismissLeftBehind = vm::dismissLeftBehind,
+        )
+    QuarantineScreen(state, actions)
 }
+
+/**
+ * «Analizar archivo» (spec Plan 5b §5.8): the system picker ([PICK], any type, several, no permission at all); the
+ * documents chosen are scanned once by [picked] and their result opens. Nothing chosen: nothing happens.
+ */
+@Composable
+internal fun rememberPickFiles(
+    picked: () -> PickedResultViewModel,
+    navigate: (Screen) -> Unit,
+): () -> Unit {
+    val current by rememberUpdatedState(navigate)
+    val launcher =
+        rememberLauncherForActivityResult(PICK) { uris ->
+            if (uris.isNotEmpty()) {
+                picked().scan(uris)
+                current(Screen(Route.PickedResult))
+            }
+        }
+    return { launched { launcher.launch(PICK_TYPES) } }
+}
+
+@Composable
+internal fun PickedResultRoute(
+    vm: PickedResultViewModel,
+    back: () -> Unit,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    PickedResultScreen(state, PickedResultActions(vm::move, vm::dismissMessage, back))
+}
+
+/** «Guardar como» of a picked file (spec Plan 5b §5.6): `ACTION_CREATE_DOCUMENT`, so it never overwrites a file. */
+val SAVE_AS = ActivityResultContracts.CreateDocument("application/octet-stream")
+
+/** «Analizar archivo»: `ACTION_OPEN_DOCUMENT` with [PICK_TYPES], several documents, read once. */
+val PICK = ActivityResultContracts.OpenMultipleDocuments()
+
+val PICK_TYPES = arrayOf("*/*")
+
+/** Runs a launch; false (logged) when no app can answer it. */
+private inline fun launched(launch: () -> Unit): Boolean =
+    try {
+        launch()
+        true
+    } catch (e: ActivityNotFoundException) {
+        safeLog("files: no app for the system picker", e)
+        false
+    }

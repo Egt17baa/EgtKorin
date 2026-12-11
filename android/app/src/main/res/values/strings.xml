@@ -446,6 +446,7 @@
     <string name="quarantine_kept_hash_mismatch">Not restored: the stored copy no longer matches. The file stays in the quarantine.</string>
     <string name="quarantine_kept_not_held">Not restored: this file is no longer in the quarantine.</string>
     <string name="quarantine_kept_other">Not restored. The file stays in the quarantine. Try again.</string>
+    <string name="quarantine_save_as_left_behind">A restore did not finish, and the incomplete file it left could not be deleted: %1$s. It is not your restored file: delete it from the folder where you saved it.</string>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">The settings screen that is needed was not found on this phone. Nothing was opened.</string>
     <string name="system_screen_refused">Android did not allow the settings screen to open. Nothing was opened.</string>

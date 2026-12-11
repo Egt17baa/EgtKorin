@@ -42,6 +42,9 @@ fun QuarantineScreen(
     SubScreen(stringResource(R.string.files_action_quarantine_open), actions.onBack) {
         item { NoticeCard(stringResource(R.string.quarantine_honest_limit)) }
         state.message?.let { message -> item { MessageCard(messageText(message), actions.onDismiss) } }
+        if (state.leftBehind.isNotEmpty()) {
+            item { MessageCard(leftBehindText(state.leftBehind), actions.onDismissLeftBehind) }
+        }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.quarantine_unreadable)) }
         if (state.loaded && !state.unreadable && state.items.isEmpty()) {
             item { NoticeCard(stringResource(R.string.quarantine_empty)) }
@@ -85,24 +88,28 @@ private fun QuarantineRow(
 }
 
 /**
- * «Restaurar» (a picked file is restored with «Guardar como», Task 24: not offered here) and «Borrar». While a call
- * is in flight no button is shown, so no second confirmation can be asked.
+ * «Restaurar» (to its folder; a picked file, which has none, through «Guardar como»: the confirmation says the user
+ * chooses where) and «Borrar». While a call is in flight no button is shown, so no second confirmation can be asked.
  */
 @Composable
 private fun Buttons(
     item: QuarantineItem,
     actions: QuarantineActions,
 ) {
-    if (item.origin == QuarantineOrigin.PATH) {
-        val restore = stringResource(R.string.quarantine_action_restore)
-        ConfirmedButton(
-            label = restore,
-            title = stringResource(R.string.quarantine_confirm_restore_title),
-            text = stringResource(restoreConfirmation(item)),
-            confirmLabel = restore,
-            onConfirm = { actions.onRestore(item.id) },
-        )
-    }
+    val restore = stringResource(R.string.quarantine_action_restore)
+    ConfirmedButton(
+        label = restore,
+        title = stringResource(R.string.quarantine_confirm_restore_title),
+        text = stringResource(restoreConfirmation(item)),
+        confirmLabel = restore,
+        onConfirm = {
+            if (item.origin == QuarantineOrigin.PICKED) {
+                actions.onSaveAs(item.id, item.saveName)
+            } else {
+                actions.onRestore(item.id)
+            }
+        },
+    )
     val delete = stringResource(R.string.quarantine_action_delete)
     ConfirmedButton(
         label = delete,
@@ -113,13 +120,23 @@ private fun Buttons(
     )
 }
 
-/** Legal opinion C4: a match from a path, a match picked or shared, or a risk. */
-fun restoreConfirmation(item: QuarantineItem): Int =
-    when {
-        item.reason != QuarantineReason.KNOWN_MALWARE -> R.string.quarantine_confirm_restore
-        item.origin == QuarantineOrigin.PICKED -> R.string.quarantine_confirm_restore_match_picked
-        else -> R.string.quarantine_confirm_restore_match
+/** Legal opinion C4: a match from a path, a match picked or shared, a risk picked or shared, or a risk. */
+fun restoreConfirmation(item: QuarantineItem): Int {
+    val picked = item.origin == QuarantineOrigin.PICKED
+    return when {
+        item.reason == QuarantineReason.KNOWN_MALWARE && picked -> R.string.quarantine_confirm_restore_match_picked
+        item.reason == QuarantineReason.KNOWN_MALWARE -> R.string.quarantine_confirm_restore_match
+        picked -> R.string.files_picked_restore_may_not_return
+        else -> R.string.quarantine_confirm_restore
     }
+}
+
+/** Task 15 M-a: a document that is not a restored file and is still there; the user deletes it. */
+@Composable
+private fun leftBehindText(names: List<String>): String {
+    val joined = names.joinToString(", ")
+    return stringResource(R.string.quarantine_save_as_left_behind, joined)
+}
 
 @Composable
 private fun messageText(message: QuarantineMessage): String =

@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import android.text.format.Formatter
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.files.PickedResult
+import io.github.egt17baa.egtkorin.ui.GlassCard
+import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.MessageCard
+import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
+import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.buttonLabelColor
+import io.github.egt17baa.egtkorin.ui.rejectObscuredTouches
+import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
+import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+
+/**
+ * The one-off result of «Analizar archivo» or «Compartir con EgtKorin» (spec Plan 5b §5.8): that it is one-off
+ * (`files_picked_not_stored`), how many of the files that came were analysed when not all were (`files_picked_count`),
+ * and each file with its verdict, the reasons and what could not be seen. A match or a risk offers «Mover a
+ * cuarentena» only when its provider can delete the document, and says that restoring it means choosing where to save
+ * it; otherwise it says to delete it from the app it came from. The honest limit is on the same screen.
+ */
+@Composable
+fun PickedResultScreen(
+    state: PickedResultState,
+    actions: PickedResultActions = PickedResultActions(),
+) {
+    SubScreen(stringResource(R.string.files_action_analyze), actions.onBack) {
+        item { NoticeCard(stringResource(R.string.files_picked_not_stored)) }
+        if (state.scanning) item { Scanning() }
+        if (!state.scanning && state.total > state.analysed) {
+            item { NoticeCard(stringResource(R.string.files_picked_count, state.analysed, state.total)) }
+        }
+        state.outcome?.let { outcome -> item { MessageCard(pickedOutcomeText(outcome), actions.onDismiss) } }
+        items(state.results, key = { it.uri.toString() }) { result ->
+            val moved = result.uri in state.moved
+            PickedCard(result, moving = state.moving != null, moved = moved, onMove = { actions.onMove(result.uri) })
+        }
+        item { NoticeCard(stringResource(R.string.files_honest_limit)) }
+    }
+}
+
+@Composable
+private fun Scanning() {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    GlassCard {
+        Text(
+            stringResource(R.string.files_full_progress_title),
+            color = text,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+@Composable
+private fun PickedCard(
+    result: PickedResult,
+    moving: Boolean,
+    moved: Boolean,
+    onMove: () -> Unit,
+) {
+    val decision = result.decision
+    val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
+    val status = decision?.status ?: FileStatus.FAILED
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Verdict(result, verdict, status)
+        Details(result, moved, moving, onMove)
+    }
+}
+
+@Composable
+private fun Verdict(
+    result: PickedResult,
+    verdict: FileVerdict,
+    status: FileStatus,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    val body = MaterialTheme.typography.bodyMedium
+    GlassCard(level = GlassLevel.Medium) {
+        Text(FileTexts.shownName(result.name), color = text, style = MaterialTheme.typography.titleLarge)
+        val title = stringResource(FileTexts.verdictTitle(verdict, status))
+        Text(title, color = text, style = MaterialTheme.typography.titleMedium)
+        FileTexts.verdictNote(verdict, status)?.let { Text(stringResource(it), color = text, style = body) }
+        result.scan?.hash?.let { hash ->
+            hash.sha256?.let {
+                val size = Formatter.formatFileSize(LocalContext.current, hash.size)
+                Text(stringResource(R.string.files_detail_size, size), color = text, style = body)
+                Text(stringResource(R.string.files_detail_sha256, it), color = text, style = body)
+            } ?: Text(stringResource(R.string.files_detail_sha256_none), color = text, style = body)
+        }
+    }
+}
+
+/** The reasons, what could not be seen, and what the user can do about a match or a risk. */
+@Composable
+private fun Details(
+    result: PickedResult,
+    moved: Boolean,
+    moving: Boolean,
+    onMove: () -> Unit,
+) {
+    val decision = result.decision
+    val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
+    if (decision != null && decision.findings.isNotEmpty()) {
+        Section(stringResource(R.string.files_detail_reasons), decision.findings.map { findingLine(it.code, it.path) })
+    }
+    if (decision != null && decision.issues.isNotEmpty()) {
+        val hashOnly = FileTexts.hashOnly(decision.issues)
+        val note = listOfNotNull(stringResource(R.string.files_hash_only_format).takeIf { hashOnly })
+        val others = decision.issues.filterNot { hashOnly && FileTexts.isHashOnly(it) }.map { issueLine(it) }
+        Section(stringResource(R.string.files_detail_not_seen), note + others)
+    }
+    if (verdict == FileVerdict.KNOWN_MALWARE || verdict == FileVerdict.RISK) {
+        if (moved) {
+            NoticeCard(stringResource(R.string.files_detail_moved))
+        } else if (result.canMove) {
+            MoveButton(enabled = !moving, onMove = onMove)
+            NoticeCard(stringResource(R.string.files_picked_restore_may_not_return))
+        } else {
+            NoticeCard(stringResource(R.string.files_picked_delete_from_source))
+        }
+    }
+}
+
+/** «Mover a cuarentena»: a touch under another app's window does nothing and says why (CRY-020). */
+@Composable
+private fun MoveButton(
+    enabled: Boolean,
+    onMove: () -> Unit,
+) {
+    var blocked by remember { mutableStateOf(false) }
+    val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    GlassCard {
+        OutlinedButton(
+            onClick = {
+                blocked = false
+                onMove()
+            },
+            enabled = enabled,
+            modifier = Modifier.rejectObscuredTouches { blocked = true }.fillMaxWidth().heightIn(min = MIN_TOUCH),
+        ) {
+            Text(
+                stringResource(R.string.files_alert_quarantine),
+                color = buttonLabelColor(color, enabled),
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        if (blocked) ObscuredTouchNote(color)
+    }
+}
+
+@Composable
+private fun pickedOutcomeText(outcome: FileMoveOutcome): String =
+    when (outcome) {
+        is FileMoveOutcome.Moved -> {
+            stringResource(R.string.files_detail_moved)
+        }
+
+        is FileMoveOutcome.NotMoved -> {
+            stringResource(outcome.why?.let(FileTexts::moveFailureText) ?: R.string.files_move_failed_other)
+        }
+    }
