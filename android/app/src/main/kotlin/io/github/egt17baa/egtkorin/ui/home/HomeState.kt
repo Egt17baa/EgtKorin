@@ -9,6 +9,8 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
+import io.github.egt17baa.egtkorin.ui.files.FilesGap
+import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
 
 sealed interface EngineStatus {
     data class Ready(
@@ -20,12 +22,14 @@ sealed interface EngineStatus {
 
 /**
  * The home screen's module cards, each with the filter category its switch controls. The antivirus card is the app
- * scanner (no category: its switch writes `Settings.appScanEnabled` only); malware sites are their own card.
+ * scanner (no category: its switch writes `Settings.appScanEnabled` only); malware sites are their own card. The files
+ * card is the file antimalware (no category: its switch writes `Settings.filesEnabled` only, Plan 5b §5.10).
  */
 enum class ModuleKind(
     val category: FilterCategory?,
 ) {
     Antivirus(null),
+    Files(null),
     MalwareSites(FilterCategory.MALWARE),
     Antiphishing(FilterCategory.PHISHING),
     Ads(FilterCategory.ADS),
@@ -78,21 +82,26 @@ sealed interface Shield {
     data object Protected : Shield
 
     /**
-     * The app scanner is on and [count] installed apps match the known-malware list: shown whatever the filter does,
-     * below only [Checking] and [Unknown].
+     * Something on the phone matches the known-malware list: [apps] installed apps (counted only with the app scanner
+     * on) and [files] files with a path still in place (counted only with the file module on; what is in the
+     * quarantine is not). Shown whatever the filter does, below only [Checking] and [Unknown].
      */
     data class Threat(
-        val count: Int,
-    ) : Shield
+        val apps: Int,
+        val files: Int = 0,
+    ) : Shield {
+        val count: Int get() = apps + files
+    }
 
     /**
      * Filtering, but phishing or malware is switched off ([disabled]) or has no list yet ([notReady]), or the app
-     * scanner does not back the claim yet ([apps]).
+     * scanner does not back the claim yet ([apps]), or the file module, switched on, does not yet ([filesGap]).
      */
     data class Partial(
         val disabled: Set<FilterCategory>,
         val notReady: Set<FilterCategory>,
         val apps: AppsGap? = null,
+        val filesGap: FilesGap? = null,
     ) : Shield
 
     /** Strict private DNS: Android sends DNS elsewhere and the filter sees nothing. */
@@ -137,9 +146,20 @@ data class HomeState(
     val appScanBusy: Boolean = false,
     /** The last scan control call failed (shown until dismissed). */
     val appScanFailed: ScanAction? = null,
+    /**
+     * The file antimalware (Plan 5b). Off, it counts for nothing: the shield is exactly the Plan 5a one (spec §5.10,
+     * [B4]).
+     */
+    val files: FilesModuleState = FilesModuleState(),
+    /** A call of the file module's controls is in flight: its switch and buttons are disabled. */
+    val filesBusy: Boolean = false,
+    /** The last call of the file module's controls failed (shown until dismissed). */
+    val filesFailed: FilesAction? = null,
+    /** The user switched the file module on in this session: the screen offers the first full scan at once. */
+    val filesJustEnabled: Boolean = false,
 ) {
     /** Part of the state is unknown: the module cards then claim nothing (fail-safe). */
-    val failed: Boolean get() = settingsFailed || filterFailed || apps.unreadable
+    val failed: Boolean get() = settingsFailed || filterFailed || apps.unreadable || files.stateUnknown
 
     /**
      * Only the settings could not be read (spec 5b §6 M11): the filter state is known, so the shield shows it, with
@@ -149,8 +169,14 @@ data class HomeState(
      */
     val settingsUnreadable: Boolean get() = settingsFailed && !stateUnknown
 
-    /** What the shield claims cannot be known: [Shield.Unknown]. */
-    private val stateUnknown: Boolean get() = filterFailed || apps.unreadable
+    /** What the shield claims cannot be known: [Shield.Unknown]. The file module only while it is on. */
+    private val stateUnknown: Boolean get() = filterFailed || apps.unreadable || files.stateUnknown
+
+    /** Apps that match, counted only with the app scanner on. */
+    private val appThreats: Int get() = if (apps.enabled) apps.knownMalware else 0
+
+    /** Files that match and are still in place, counted only with the file module on. */
+    private val fileThreats: Int get() = if (files.enabled) files.threats else 0
 
     val listsStale: Boolean get() = ListsAge.isStale(listsInstalledAtUnix, nowMs)
 
@@ -162,8 +188,8 @@ data class HomeState(
                 stateUnknown -> Shield.Unknown
 
                 // The red shield needs the module on: with it off the queue deletes nothing, and the row of an app
-                // uninstalled since would keep it red for ever.
-                apps.enabled && apps.knownMalware > 0 -> Shield.Threat(apps.knownMalware)
+                // uninstalled since would keep it red for ever. The same holds for a file's row.
+                appThreats + fileThreats > 0 -> Shield.Threat(appThreats, fileThreats)
 
                 filter is FilterState.Error -> Shield.Error(filter.reason == ENGINE_UNAVAILABLE_REASON)
 
@@ -186,10 +212,19 @@ data class HomeState(
     private fun activeShield(missing: Set<FilterCategory>): Shield {
         val dangerous = missing intersect DANGEROUS
         val gap = appsGap()
+        val filesGap = files.gap
         return when {
-            privateDnsBypass -> Shield.PrivateDns
-            dangerous.isEmpty() && gap == null -> Shield.Protected
-            else -> Shield.Partial(dangerous - settings.categories, dangerous intersect settings.categories, gap)
+            privateDnsBypass -> {
+                Shield.PrivateDns
+            }
+
+            dangerous.isEmpty() && gap == null && filesGap == null -> {
+                Shield.Protected
+            }
+
+            else -> {
+                Shield.Partial(dangerous - settings.categories, dangerous intersect settings.categories, gap, filesGap)
+            }
         }
     }
 
@@ -205,6 +240,7 @@ data class HomeState(
     val modules: List<ModuleCard>
         get() =
             ModuleKind.entries.map { kind ->
+                if (kind == ModuleKind.Files) return@map filesCard()
                 val category = kind.category ?: return@map antivirusCard()
                 val enabled = category in settings.categories
                 val active = filter as? FilterState.Active
@@ -224,4 +260,15 @@ data class HomeState(
             apps.enabled,
             if (!failed && apps.enabled) ModuleStatus.Active else ModuleStatus.NotActive,
         )
+
+    /** The files card follows its own setting (Task 19 concern 1: never the watch mode). */
+    private fun filesCard(): ModuleCard =
+        ModuleCard(
+            ModuleKind.Files,
+            files.enabled,
+            if (!failed && files.enabled) ModuleStatus.Active else ModuleStatus.NotActive,
+        )
 }
+
+/** Which control of the file module failed. */
+enum class FilesAction { SWITCH, REALTIME, FULL_SCAN, CANCEL }

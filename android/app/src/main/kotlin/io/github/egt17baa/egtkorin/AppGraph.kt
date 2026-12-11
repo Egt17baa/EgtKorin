@@ -89,6 +89,7 @@ import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import io.github.egt17baa.egtkorin.ui.files.FilesSources
 import io.github.egt17baa.egtkorin.ui.settings.LegalDocumentKind
 import io.github.egt17baa.egtkorin.ui.settings.Notice
 import kotlinx.coroutines.CancellationException
@@ -476,6 +477,28 @@ class AppGraph(
     fun cancelFullFileScan() {
         FileScanScheduler.cancelFull(appContext)
     }
+
+    /**
+     * The file module's state for the screens (Plan 5b Task 22): the settings, «Acceso a todos los archivos» (read
+     * again by the screen through [StorageAccessMonitor.check]), the full scan's cursor and work, the stored rows, the
+     * quarantine, the watch and the queue. Nothing here is read on the main thread.
+     */
+    fun filesSources(): FilesSources =
+        FilesSources(
+            settings = settings.settings,
+            access = storageAccess.state,
+            checkAccess = { storageAccess.check() },
+            cursor = fullScanCursor.cursor,
+            rows = db.fileScans().observeAll(),
+            quarantine = quarantine.usage,
+            watch = fileWatch.mode,
+            stoppedReason = fileWatch.stoppedReason,
+            coverage = fileWatch.coverage,
+            progress = fileQueue.progress,
+            fullRunning = FileScanScheduler.fullRunning(appContext),
+            analyzerUnstable = fileQueue.analyzerUnstable,
+            canPost = fileAlerts::canPost,
+        )
 
     /** The folders the watch covers now (spec §5.4): `Download` and what [WatchedFolders] fixes, if readable. */
     private fun watchRoots(): List<WatchedRoot> =

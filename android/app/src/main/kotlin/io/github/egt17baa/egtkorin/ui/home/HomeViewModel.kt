@@ -17,6 +17,8 @@ import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanControls
 import io.github.egt17baa.egtkorin.ui.apps.appsModule
+import io.github.egt17baa.egtkorin.ui.files.FilesAccess
+import io.github.egt17baa.egtkorin.ui.files.filesModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Where the home screen's data comes from. [clock] is in milliseconds. */
+@Suppress("LongParameterList") // One source per part of the home screen, by name.
 class HomeSources(
     val filter: FilterControls,
     val settings: Flow<Settings>,
@@ -46,6 +49,8 @@ class HomeSources(
     val clock: () -> Long,
     /** The app scanner: its state ([appsModule]) and its controls. */
     val appScan: AppScanAccess,
+    /** The file antimalware: its state ([filesModule]) and its controls (off and empty by default). */
+    val files: FilesAccess = FilesAccess(),
 )
 
 /**
@@ -96,6 +101,11 @@ class HomeViewModel(
             appsModule(sources.appScan.sources, refreshes, log)
                 .collect { a -> mutableState.update { it.copy(apps = a) } }
         }
+        // The file module: never throws (filesModule contains its failures); the access is read again on every refresh.
+        scope.launch {
+            filesModule(sources.files.sources, refreshes, log)
+                .collect { f -> mutableState.update { it.copy(files = f) } }
+        }
         scope.launch { controls.busy.collect { b -> mutableState.update { it.copy(appScanBusy = b) } } }
         scope.launch { controls.failed.collect { f -> mutableState.update { it.copy(appScanFailed = f) } } }
     }
@@ -127,10 +137,63 @@ class HomeViewModel(
         askNotifications: () -> Unit,
     ) {
         val category = kind.category
-        if (category != null) {
-            setCategory(category, on)
-        } else {
-            controls.setEnabled(on) { if (on) askNotifications() }
+        when {
+            category != null -> setCategory(category, on)
+            kind == ModuleKind.Files -> setFilesEnabled(on, askNotifications)
+            else -> controls.setEnabled(on) { if (on) askNotifications() }
+        }
+    }
+
+    /**
+     * The file module's switch: `Settings.filesEnabled` only. Switched on, the screen offers the first full scan at
+     * once (spec Plan 5b §5.10) and [askNotifications] runs once the write succeeded.
+     */
+    private fun setFilesEnabled(
+        on: Boolean,
+        askNotifications: () -> Unit,
+    ) = filesCall(FilesAction.SWITCH) {
+        sources.files.setEnabled(on)
+        mutableState.update { it.copy(filesJustEnabled = on) }
+        if (on) askNotifications()
+    }
+
+    /** «Vigilancia en tiempo real»: `Settings.realtimeWatch` only (the watch coordinator follows it). */
+    fun setRealtimeWatch(on: Boolean) = filesCall(FilesAction.REALTIME) { sources.files.setRealtime(on) }
+
+    /** «Análisis completo»: `files-full` now; the offer made when the module was switched on is answered. */
+    fun scanFilesNow() =
+        filesCall(FilesAction.FULL_SCAN) {
+            sources.files.scanNow()
+            mutableState.update { it.copy(filesJustEnabled = false) }
+        }
+
+    /** «Cancelar» of the running «Análisis completo»: the pass goes on from its cursor later. */
+    fun cancelFullFileScan() = filesCall(FilesAction.CANCEL) { sources.files.cancelFull() }
+
+    /** Closes the offer of the first full scan without starting it (the weekly scan will do it). */
+    fun dismissFilesOffer() = mutableState.update { it.copy(filesJustEnabled = false) }
+
+    fun dismissFilesMessage() = mutableState.update { it.copy(filesFailed = null) }
+
+    /** One file control call at a time; a failure (not a cancellation) is logged and shown until dismissed. */
+    @Suppress("TooGenericExceptionCaught") // Settings, WorkManager: whatever fails is shown, never a crash.
+    private fun filesCall(
+        action: FilesAction,
+        block: suspend () -> Unit,
+    ) {
+        if (state.value.filesBusy) return
+        mutableState.update { it.copy(filesBusy = true, filesFailed = null) }
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("files control failed: $action", e)
+                mutableState.update { it.copy(filesFailed = action) }
+            } finally {
+                mutableState.update { it.copy(filesBusy = false) }
+            }
         }
     }
 

@@ -2,6 +2,10 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.home
 
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.files.QuarantineUsage
+import io.github.egt17baa.egtkorin.files.WatchCoordinator
+import io.github.egt17baa.egtkorin.files.WatchMode
 import io.github.egt17baa.egtkorin.filter.ENGINE_UNAVAILABLE_REASON
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.settings.FilterCategory
@@ -13,6 +17,10 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.DAY_MS
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
 import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
+import io.github.egt17baa.egtkorin.ui.files.FILES_PROTECTING
+import io.github.egt17baa.egtkorin.ui.files.FilesGap
+import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
+import io.github.egt17baa.egtkorin.ui.files.filesCardText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -27,13 +35,21 @@ class HomeStateTest {
         bypass: Boolean = false,
         categories: Set<FilterCategory> = all,
         apps: AppsModuleState = PROTECTING,
+        files: FilesModuleState = FilesModuleState(),
     ) = HomeState(
         engine = EngineStatus.Ready("1"),
         checking = false,
         filter = filter,
         privateDnsBypass = bypass,
-        settings = Settings(filterEnabled = true, categories = categories, appScanEnabled = apps.enabled),
+        settings =
+            Settings(
+                filterEnabled = true,
+                categories = categories,
+                appScanEnabled = apps.enabled,
+                filesEnabled = files.enabled,
+            ),
         apps = apps,
+        files = files,
     )
 
     private val filtering = FilterState.Active(emptySet())
@@ -231,5 +247,145 @@ class HomeStateTest {
         val on = state(FilterState.Off).modules.first { it.kind == ModuleKind.Antivirus }
         assertTrue(on.enabled)
         assertEquals(ModuleStatus.Active, on.status)
+    }
+
+    /** Every shield the Plan 5a home state can show (the table of the tests above). */
+    private fun plan5aStates(): List<HomeState> {
+        val found = PROTECTING.copy(knownMalware = 2)
+        return listOf(
+            state(filtering),
+            state(FilterState.Active(setOf(ADS, TRACKERS)), categories = setOf(PHISHING, MALWARE)),
+            state(FilterState.Active(setOf(MALWARE))),
+            state(FilterState.Active(setOf(PHISHING)), categories = all - PHISHING),
+            state(FilterState.Off),
+            state(FilterState.Starting),
+            state(FilterState.Retrying),
+            state(FilterState.Paused(42)),
+            state(FilterState.Paused(Settings.PAUSED_UNTIL_REENABLED)),
+            state(FilterState.Fallback),
+            state(FilterState.Error("x")),
+            state(FilterState.Error(ENGINE_UNAVAILABLE_REASON)),
+            state(filtering).copy(checking = true),
+            state(filtering).copy(engine = EngineStatus.Unavailable),
+            state(filtering, bypass = true),
+            state(filtering).copy(filterFailed = true),
+            state(filtering).copy(settingsFailed = true),
+            state(filtering, apps = AppsModuleState()),
+            state(filtering, apps = PROTECTING.copy(initialDone = false)),
+            state(filtering, apps = PROTECTING.copy(initialDone = false, paused = true)),
+            state(filtering, apps = PROTECTING.copy(unreadable = true)),
+            state(filtering, apps = found),
+            state(FilterState.Off, apps = found),
+        )
+    }
+
+    // Spec Plan 5b §5.10 [B4]: off, the module counts for nothing, whatever its rows, access or reads say.
+    @Test
+    fun files_off_shield_equals_plan_5a_for_every_state() {
+        val offButFull =
+            listOf(
+                FilesModuleState(),
+                FilesModuleState(threats = 3, risks = 2, unreadable = true),
+                FilesModuleState(accessUnknown = true, initialFullDone = false),
+                FILES_PROTECTING.copy(enabled = false, threats = 1, access = false),
+            )
+        for (base in plan5aStates()) {
+            for (off in offButFull) {
+                val withFiles = base.copy(files = off)
+                assertEquals("$base / $off", base.shield, withFiles.shield)
+                assertEquals(base.failed, withFiles.failed)
+                assertEquals(base.settingsUnreadable, withFiles.settingsUnreadable)
+                val others = { h: HomeState -> h.modules.filter { it.kind != ModuleKind.Files } }
+                assertEquals(others(base), others(withFiles))
+            }
+        }
+    }
+
+    @Test
+    fun files_on_without_access_is_partial() {
+        val s = state(filtering, files = FILES_PROTECTING.copy(access = false))
+        assertEquals(Shield.Partial(emptySet(), emptySet(), null, FilesGap.NO_ACCESS), s.shield)
+    }
+
+    @Test
+    fun first_full_pending_is_partial() {
+        val s = state(filtering, files = FILES_PROTECTING.copy(initialFullDone = false))
+        assertEquals(Shield.Partial(emptySet(), emptySet(), null, FilesGap.FIRST_FULL_SCAN_PENDING), s.shield)
+        // Task 20: a pass that did not go through everything is still pending, however often it ran.
+        val truncated = FILES_PROTECTING.copy(initialFullDone = false, lastFullDoneMs = 9, fullTruncated = true)
+        assertEquals(
+            Shield.Partial(emptySet(), emptySet(), null, FilesGap.FIRST_FULL_SCAN_PENDING),
+            state(filtering, files = truncated).shield,
+        )
+        val noAccess = FILES_PROTECTING.copy(access = false)
+        val both = state(FilterState.Active(setOf(MALWARE)), apps = AppsModuleState(), files = noAccess)
+        assertEquals(Shield.Partial(emptySet(), setOf(MALWARE), AppsGap.OFF, FilesGap.NO_ACCESS), both.shield)
+    }
+
+    @Test
+    fun periodic_counts_as_protection() {
+        assertEquals(Shield.Protected, state(filtering, files = FILES_PROTECTING).shield)
+        val periodic = FILES_PROTECTING.copy(watch = WatchMode.PERIODIC)
+        assertEquals(Shield.Protected, state(filtering, files = periodic).shield)
+    }
+
+    @Test
+    fun stopped_watch_still_protects_and_card_says_stopped() {
+        val stopped =
+            FILES_PROTECTING.copy(watch = WatchMode.STOPPED, watchStoppedReason = WatchCoordinator.START_REFUSED)
+        val s = state(filtering, files = stopped)
+
+        assertEquals(Shield.Protected, s.shield)
+        val card = s.modules.single { it.kind == ModuleKind.Files }
+        assertTrue(card.enabled)
+        assertEquals(ModuleStatus.Active, card.status)
+        assertEquals(R.string.files_watch_stopped_periodic_on, filesCardText(s.files))
+    }
+
+    @Test
+    fun restored_or_not_moved_match_is_threat() {
+        val found = FILES_PROTECTING.copy(threats = 2)
+        val whateverTheFilterDoes =
+            listOf(
+                state(filtering, files = found),
+                state(FilterState.Off, files = found),
+                state(filtering, bypass = true, files = found),
+                state(filtering, files = found.copy(initialFullDone = false, access = false)),
+            )
+        whateverTheFilterDoes.forEach { assertEquals(it.toString(), Shield.Threat(0, 2), it.shield) }
+        val both = state(filtering, apps = PROTECTING.copy(knownMalware = 2), files = found)
+        assertEquals(Shield.Threat(2, 2), both.shield)
+        assertEquals(4, Shield.Threat(2, 2).count)
+        // Off, its rows count for nothing.
+        assertEquals(Shield.Protected, state(filtering, files = found.copy(enabled = false)).shield)
+    }
+
+    @Test
+    fun quarantined_is_not_threat() {
+        val held = FILES_PROTECTING.copy(threats = 0, quarantine = QuarantineUsage(3, 1000))
+        assertEquals(Shield.Protected, state(filtering, files = held).shield)
+    }
+
+    // Item 6: unknown access, or an unreadable state, with the module on is never «Estás protegido».
+    @Test
+    fun unknown_files_state_is_unknown_never_protected() {
+        for (files in listOf(FILES_PROTECTING.copy(accessUnknown = true), FILES_PROTECTING.copy(unreadable = true))) {
+            val s = state(filtering, files = files)
+            assertEquals(Shield.Unknown, s.shield)
+            assertTrue(s.failed)
+            assertEquals(ModuleStatus.NotActive, s.modules.single { it.kind == ModuleKind.Files }.status)
+        }
+    }
+
+    // Task 19 concern 1: the card follows the setting, not the watch mode (which reads PERIODIC when off).
+    @Test
+    fun files_card_follows_the_setting_not_the_watch() {
+        val off = state(filtering, files = FilesModuleState(watch = WatchMode.PERIODIC))
+        val card = off.modules.single { it.kind == ModuleKind.Files }
+        assertFalse(card.enabled)
+        assertEquals(ModuleStatus.NotActive, card.status)
+        assertEquals(null, ModuleKind.Files.category)
+        val noAccess = state(filtering, files = FILES_PROTECTING.copy(access = false))
+        assertTrue(noAccess.modules.single { it.kind == ModuleKind.Files }.enabled)
     }
 }

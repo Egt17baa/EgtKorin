@@ -374,6 +374,16 @@
     <string name="files_card_first_full_pending">The first full scan is still pending</string>
     <string name="files_gap_no_access">Without the “All files access” permission there is no file watching or full file scan</string>
     <string name="files_gap_first_full_pending">The first full file scan has not finished</string>
+    <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
+    <string name="files_watch_stopped_periodic_on_no_cause">Real-time watching stopped; the check every 15 minutes is still running</string>
+    <string name="files_access_unknown">EgtKorin could not read whether it has the “All files access” permission; it will try again.</string>
+    <string name="files_state_unreadable">The state of the file module could not be read; it will try again.</string>
+    <string name="files_full_incomplete_too_many">The full scan could not go through everything: there are too many files or folders, or they are nested too deep.</string>
+    <string name="files_full_incomplete_unlisted">The full scan could not go through everything: a folder could not be read.</string>
+    <string name="files_full_first_not_counted">So the first full scan does not count as finished yet.</string>
+    <string name="files_shield_threat">Attention: some files match the known-malware list</string>
+    <string name="files_shield_threat_detail">Files that match the known-malware list and are still on your phone: %1$d. Open them to see the details.</string>
+    <string name="shield_threat_apps_and_files">Attention: some apps and files match the known-malware list</string>
     <!-- Análisis completo manual: canal y notificación de progreso. -->
     <string name="files_full_channel_name">Full file scan</string>
     <string name="files_full_progress_title">Examining your files</string>

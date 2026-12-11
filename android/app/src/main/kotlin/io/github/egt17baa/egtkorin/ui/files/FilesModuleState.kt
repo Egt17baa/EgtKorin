@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.files.FileScanProgress
+import io.github.egt17baa.egtkorin.files.FullScanCursor
+import io.github.egt17baa.egtkorin.files.QuarantineUsage
+import io.github.egt17baa.egtkorin.files.WatchCoordinator
+import io.github.egt17baa.egtkorin.files.WatchCoverage
+import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.retryWithBackoff
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Why the file module, switched on, does not back «Estás protegido» yet (spec Plan 5b §5.10, «Huecos»). */
+enum class FilesGap { NO_ACCESS, FIRST_FULL_SCAN_PENDING }
+
+/**
+ * The file antimalware as the UI sees it (spec Plan 5b §5.8, §5.10). The default is the fail-safe one: off, without
+ * access, nothing claimed.
+ *
+ * [watch] alone never says whether the module is on or has access (it reads PERIODIC then, Task 19): the card and the
+ * tab decide «off» and «no access» from [enabled] and [access] first (Task 19 concern 1).
+ */
+data class FilesModuleState(
+    val enabled: Boolean = false,
+    /** «Acceso a todos los archivos» read as granted; false when missing and when unknown ([accessUnknown]). */
+    val access: Boolean = false,
+    val watch: WatchMode = WatchMode.STOPPED,
+    /** Why the watch is [WatchMode.STOPPED] (`WatchCoordinator.stoppedReason`). */
+    val watchStoppedReason: String? = null,
+    /** The folders watched in real time now. */
+    val folders: List<String> = emptyList(),
+    /** The first full pass that went through everything ended (`FullScanCursor.initialDoneMs`). */
+    val initialFullDone: Boolean = false,
+    /** «Análisis completo» (`files-full`) is RUNNING. */
+    val fullRunning: Boolean = false,
+    val progress: FileScanProgress = FileScanProgress.IDLE,
+    /** Rows of files with a path that match the known-malware list and are still in place (moved files have none). */
+    val threats: Int = 0,
+    val risks: Int = 0,
+    /** Rows that could not be analysed (`UNSCANNED`). */
+    val unscanned: Int = 0,
+    val quarantine: QuarantineUsage = QuarantineUsage.EMPTY,
+    /** Three analyzer deaths in a row stopped the last pass (`FileScanQueue.analyzerUnstable`). */
+    val analyzerUnstable: Boolean = false,
+    /** A file alert would be shown now (`FileAlerts.canPost`). */
+    val notificationsAllowed: Boolean = true,
+    /** The settings, the full scan cursor, the rows or the quarantine could not be read: nothing is claimed. */
+    val unreadable: Boolean = false,
+    /** The permission could not be read (`StorageAccessMonitor.state` is null): never shown as granted or missing. */
+    val accessUnknown: Boolean = false,
+    /** Rows with no match whose analysis is incomplete (listed as «Análisis parcial», never «Sin coincidencias»). */
+    val partial: Int = 0,
+    /** Rows with no match and a complete analysis: only counted, never listed. */
+    val noMatch: Int = 0,
+    /** Folders under the watched ones left to the 15-minute check (over the 64 folders a watch may hold). */
+    val overflowFolders: Int = 0,
+    /** A full pass started and has not reached the end of its walk: it goes on when its conditions hold. */
+    val fullPassPending: Boolean = false,
+    /** Files the pass in progress (or, once it ended, the last pass) went through. */
+    val fullExamined: Int = 0,
+    /** When the last pass reached the end of its walk (complete or not: see [fullTruncated], [fullUnlisted]). */
+    val lastFullDoneMs: Long? = null,
+    /** What that pass found (a known match or a risk). */
+    val lastFullFound: Int? = null,
+    /** The pass met a cap of the walk (too many files or folders, too deep): it did not go through everything. */
+    val fullTruncated: Boolean = false,
+    /** The pass passed over a folder it could not read: it did not go through everything. */
+    val fullUnlisted: Boolean = false,
+) {
+    /**
+     * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
+     * pass that went through everything done, and its state readable. The 15-minute check is protection too, so a
+     * [WatchMode.STOPPED] real-time watch does not lower it.
+     */
+    val protects: Boolean get() = enabled && access && !accessUnknown && initialFullDone && !unreadable
+
+    /** Only with the module on: off is not a gap (the user's decision, 2026-12-10). */
+    val gap: FilesGap?
+        get() =
+            when {
+                !enabled || protects -> null
+                !access -> FilesGap.NO_ACCESS
+                !initialFullDone -> FilesGap.FIRST_FULL_SCAN_PENDING
+                else -> null
+            }
+
+    /** What the module claims cannot be known: only while it is on (off, the shield is the Plan 5a one). */
+    val stateUnknown: Boolean get() = enabled && (unreadable || accessUnknown)
+
+    /** The last pass did not go through everything, and said so. */
+    val fullIncomplete: Boolean get() = fullTruncated || fullUnlisted
+}
+
+/**
+ * The module card's line (`files_card_*`): an unreadable state first (nothing claimed), then the settings and the
+ * access, then the first full scan, then the watch (Task 19 concern 1, Task 22 [S14]). Never «Tiempo real» without
+ * [WatchMode.REALTIME].
+ */
+fun filesCardText(files: FilesModuleState): Int =
+    when {
+        files.unreadable -> R.string.files_state_unreadable
+        !files.enabled -> R.string.files_card_off
+        files.accessUnknown -> R.string.files_access_unknown
+        !files.access -> R.string.files_card_no_access
+        !files.initialFullDone -> R.string.files_card_first_full_pending
+        files.watch == WatchMode.REALTIME -> R.string.files_card_realtime
+        files.watch == WatchMode.PERIODIC -> R.string.files_card_periodic
+        else -> watchStoppedText(files.watchStoppedReason)
+    }
+
+/**
+ * A stopped real-time watch names what still works [S14]. «Por Android» only when Android refused the service's
+ * start (legal opinion 2026-12-11, §5: the cause is said only when it is that one); any other stop says no cause.
+ */
+fun watchStoppedText(reason: String?): Int =
+    if (reason == WatchCoordinator.START_REFUSED) {
+        R.string.files_watch_stopped_periodic_on
+    } else {
+        R.string.files_watch_stopped_periodic_on_no_cause
+    }
+
+/** [S23]: the file module's gaps say `files_gap_*`. */
+fun filesGapText(gap: FilesGap): Int =
+    when (gap) {
+        FilesGap.NO_ACCESS -> R.string.files_gap_no_access
+        FilesGap.FIRST_FULL_SCAN_PENDING -> R.string.files_gap_first_full_pending
+    }
+
+/**
+ * Why the last full pass did not go through everything (Task 20: `truncated`, `unlisted`), in plain words, and, while
+ * the first full scan is not done, that it does not count as done. Empty when it went through everything.
+ */
+fun fullIncompleteTexts(files: FilesModuleState): List<Int> =
+    if (!files.fullIncomplete) {
+        emptyList()
+    } else {
+        listOfNotNull(
+            R.string.files_full_incomplete_too_many.takeIf { files.fullTruncated },
+            R.string.files_full_incomplete_unlisted.takeIf { files.fullUnlisted },
+            R.string.files_full_first_not_counted.takeIf { !files.initialFullDone },
+        )
+    }
+
+/**
+ * The file module for the home screen: its state's [sources] and its controls. Each control writes one thing: the
+ * switch `Settings.filesEnabled`, the realtime switch `Settings.realtimeWatch` (the watch coordinator follows both),
+ * «Análisis completo» `files-full` and «Cancelar» its cancellation.
+ */
+class FilesAccess(
+    val sources: FilesSources = FilesSources(),
+    val setEnabled: suspend (Boolean) -> Unit = {},
+    val setRealtime: suspend (Boolean) -> Unit = {},
+    val scanNow: () -> Unit = {},
+    val cancelFull: () -> Unit = {},
+)
+
+/** Where [filesModule] reads from (the app graph's; tests pass their own). */
+@Suppress("LongParameterList") // One source per fact the module shows, by name.
+class FilesSources(
+    val settings: Flow<Settings> = flowOf(Settings()),
+    /** `StorageAccessMonitor.state`: null is unknown. */
+    val access: Flow<Boolean?> = flowOf(null),
+    /** `StorageAccessMonitor.check`: a Binder call, read at start and on every refresh, never on the main thread. */
+    val checkAccess: () -> Unit = {},
+    /** The full scan cursor: may throw an `IOException`. */
+    val cursor: Flow<FullScanCursor> = flowOf(FullScanCursor()),
+    val rows: Flow<List<FileScanResultEntity>> = flowOf(emptyList()),
+    val quarantine: Flow<QuarantineUsage> = flowOf(QuarantineUsage.EMPTY),
+    val watch: Flow<WatchMode> = flowOf(WatchMode.PERIODIC),
+    val stoppedReason: Flow<String?> = flowOf(null),
+    val coverage: Flow<WatchCoverage> = flowOf(WatchCoverage(emptyList(), emptyList())),
+    val progress: Flow<FileScanProgress> = flowOf(FileScanProgress.IDLE),
+    val fullRunning: Flow<Boolean> = flowOf(false),
+    val analyzerUnstable: Flow<Boolean> = flowOf(false),
+    /** `FileAlerts.canPost`: a Binder call, never on the main thread. */
+    val canPost: () -> Boolean = { true },
+)
+
+/**
+ * The file module's state, and the only UI reader of the full scan cursor. Never throws. A failure of the settings,
+ * the cursor, the rows or the quarantine (not a cancellation) is logged, marks the state [FilesModuleState.unreadable]
+ * and is retried with the 1 s → 60 s backoff; the next good read clears it. The access, the watch, the progress and
+ * the work state are followed apart (a failure reads as the fail-safe value: unknown access, no work running). The
+ * permission and [FilesSources.canPost] are read at start and on every [refresh], in the collector's context.
+ */
+fun filesModule(
+    sources: FilesSources,
+    refresh: Flow<Unit>,
+    log: (String, Throwable?) -> Unit,
+): Flow<FilesModuleState> =
+    channelFlow {
+        val state = MutableStateFlow(FilesModuleState())
+        launch {
+            combine(sources.settings, sources.cursor, sources.rows, sources.quarantine, ::stored)
+                .retryWithBackoff { e ->
+                    log("files module: state unreadable", e)
+                    state.update { it.copy(unreadable = true) }
+                }.collect { read -> state.update(read) }
+        }
+        launch {
+            sources.access
+                .catch { e ->
+                    log("files module: access unreadable", e)
+                    emit(null)
+                }.collect { granted ->
+                    state.update { it.copy(access = granted == true, accessUnknown = granted == null) }
+                }
+        }
+        launch {
+            combine(sources.watch, sources.stoppedReason, sources.coverage) { mode, reason, coverage ->
+                { s: FilesModuleState ->
+                    s.copy(
+                        watch = mode,
+                        watchStoppedReason = reason,
+                        folders = coverage.watched.map { it.path },
+                        overflowFolders = coverage.overflow.size,
+                    )
+                }
+            }.catch { e -> log("files module: watch state unreadable", e) }
+                .collect { read -> state.update(read) }
+        }
+        launch {
+            sources.progress
+                .catch { emit(FileScanProgress.IDLE) }
+                .collect { p -> state.update { it.copy(progress = p) } }
+        }
+        launch {
+            sources.fullRunning
+                .retryWithBackoff { e ->
+                    log("files module: full scan work state unreadable", e)
+                    state.update { it.copy(fullRunning = false) }
+                }.collect { running -> state.update { it.copy(fullRunning = running) } }
+        }
+        launch {
+            sources.analyzerUnstable
+                .catch { emit(false) }
+                .collect { u -> state.update { it.copy(analyzerUnstable = u) } }
+        }
+        launch {
+            refresh.onStart { emit(Unit) }.collect {
+                contained(log, "access") { sources.checkAccess() }
+                val allowed = contained(log, "notification state") { sources.canPost() } ?: false
+                state.update { it.copy(notificationsAllowed = allowed) }
+            }
+        }
+        state.collect { send(it) }
+    }
+
+/** What one good read of the four stored sources sets on the state. */
+private fun stored(
+    settings: Settings,
+    cursor: FullScanCursor,
+    rows: List<FileScanResultEntity>,
+    quarantine: QuarantineUsage,
+): (FilesModuleState) -> FilesModuleState {
+    val noMatch = rows.filter { it.verdict == FileVerdict.NO_MATCH }
+    return {
+        it.copy(
+            enabled = settings.filesEnabled,
+            initialFullDone = cursor.initialDoneMs != null,
+            fullPassPending = cursor.passStartedMs != null,
+            fullExamined = cursor.examined,
+            lastFullDoneMs = cursor.lastDoneMs,
+            lastFullFound = cursor.lastFound,
+            fullTruncated = cursor.truncated,
+            fullUnlisted = cursor.unlisted,
+            threats = rows.count { r -> r.verdict == FileVerdict.KNOWN_MALWARE },
+            risks = rows.count { r -> r.verdict == FileVerdict.RISK },
+            unscanned = rows.count { r -> r.verdict == FileVerdict.UNSCANNED },
+            partial = noMatch.count { r -> r.status != FileStatus.COMPLETE },
+            noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },
+            quarantine = quarantine,
+            unreadable = false,
+        )
+    }
+}
+
+/** A Binder read that fails is logged and reads as null (unknown), never a crash. */
+@Suppress("TooGenericExceptionCaught") // A binder call: whatever it throws is logged.
+private inline fun <T> contained(
+    log: (String, Throwable?) -> Unit,
+    what: String,
+    block: () -> T,
+): T? =
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log("files module: $what unreadable", e)
+        null
+    }

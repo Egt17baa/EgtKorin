@@ -162,7 +162,14 @@ private fun HomeContent(
     ShieldCard(state, actions = actions, notice = notice)
     ListsAgeCard(state)
     AppScanPanel(state.apps, state.appScanBusy, state.appScanFailed, actions.scan, level = GlassLevel.Subtle)
-    ModuleGrid(state.modules, apps = state.apps, appScanBusy = state.appScanBusy, onToggle = actions.onModule)
+    ModuleGrid(
+        state.modules,
+        apps = state.apps,
+        appScanBusy = state.appScanBusy,
+        files = state.files,
+        filesBusy = state.filesBusy,
+        onToggle = actions.onModule,
+    )
 }
 
 @Composable

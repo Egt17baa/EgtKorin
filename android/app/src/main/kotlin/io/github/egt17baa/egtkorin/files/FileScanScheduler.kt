@@ -8,8 +8,12 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
 
 /**
@@ -69,6 +73,14 @@ object FileScanScheduler {
     fun cancelFull(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(FULL_WORK)
     }
+
+    /** Whether «Análisis completo» (`files-full`) is RUNNING now, for the Files tab («Cancelar» only then). */
+    fun fullRunning(context: Context): Flow<Boolean> =
+        WorkManager
+            .getInstance(context)
+            .getWorkInfosForUniqueWorkFlow(FULL_WORK)
+            .map { infos -> infos.any { it.state == WorkInfo.State.RUNNING } }
+            .distinctUntilChanged()
 
     /** The module is off or has no access: no file scan work. A run in progress is cancelled (between files). */
     fun disable(context: Context) {

@@ -160,6 +160,9 @@ class FileStringsTest {
                 "files_card_first_full_pending",
                 "files_verdict_known_match",
                 "files_known_match_sentence",
+                // The shield's red state (Task 22): only rows of a hash match count.
+                "files_shield_threat",
+                "files_shield_threat_detail",
                 "files_verdict_risk",
                 "files_verdict_no_match",
                 "files_verdict_partial",
@@ -245,6 +248,9 @@ class FileStringsTest {
             setOf(
                 "files_verdict_known_match",
                 "files_known_match_sentence",
+                // The shield's red state (Task 22): only rows of a hash match count.
+                "files_shield_threat",
+                "files_shield_threat_detail",
                 "files_alert_moved_title",
                 "files_alert_not_moved_title",
                 "files_honest_limit",

@@ -10,6 +10,10 @@ import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.categoryText
+import io.github.egt17baa.egtkorin.ui.files.FilesGap
+import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
+import io.github.egt17baa.egtkorin.ui.files.filesGapText
+import io.github.egt17baa.egtkorin.ui.files.fullIncompleteTexts
 
 /** The shield's title. */
 internal fun shieldTitle(shield: Shield): Int =
@@ -20,7 +24,7 @@ internal fun shieldTitle(shield: Shield): Int =
         Shield.Off -> R.string.shield_off
         Shield.Starting -> R.string.shield_starting
         Shield.Protected -> R.string.shield_protected
-        is Shield.Threat -> R.string.apps_shield_threat
+        is Shield.Threat -> threatTitle(shield)
         is Shield.Partial -> R.string.shield_partial
         Shield.PrivateDns -> R.string.shield_private_dns
         is Shield.Paused -> R.string.shield_paused
@@ -35,11 +39,14 @@ internal fun shieldDetails(state: HomeState): List<String> {
     val main =
         when (val shield = state.shield) {
             is Shield.Partial -> {
-                partialDetails(shield)
+                partialDetails(shield, state.files)
             }
 
             is Shield.Threat -> {
-                listOf(stringResource(R.string.apps_shield_threat_detail, shield.count))
+                listOfNotNull(
+                    shield.apps.takeIf { it > 0 }?.let { stringResource(R.string.apps_shield_threat_detail, it) },
+                    shield.files.takeIf { it > 0 }?.let { stringResource(R.string.files_shield_threat_detail, it) },
+                )
             }
 
             is Shield.Paused -> {
@@ -74,13 +81,40 @@ private fun simpleDetail(shield: Shield): Int =
         else -> R.string.shield_detail_retry // Fallback; the other shields have their own details
     }
 
+/** What matches: apps, files or both (each counted only with its module on). */
+private fun threatTitle(shield: Shield.Threat): Int =
+    when {
+        shield.files == 0 -> R.string.apps_shield_threat
+        shield.apps == 0 -> R.string.files_shield_threat
+        else -> R.string.shield_threat_apps_and_files
+    }
+
 @Composable
-private fun partialDetails(shield: Shield.Partial): List<String> =
+private fun partialDetails(
+    shield: Shield.Partial,
+    files: FilesModuleState,
+): List<String> =
     listOfNotNull(
         shield.disabled.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.shield_detail_disabled, names(it)) },
         shield.notReady.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.shield_detail_not_ready, names(it)) },
         shield.apps?.let { stringResource(appsGapText(it)) },
-    )
+        shield.filesGap?.let { stringResource(filesGapText(it)) },
+    ) + filesIncompleteDetails(shield.filesGap, files)
+
+/**
+ * Task 20: a pass that did not go through everything never sets the first full scan as done; the shield says why, so
+ * that it never looks stuck without a reason.
+ */
+@Composable
+private fun filesIncompleteDetails(
+    gap: FilesGap?,
+    files: FilesModuleState,
+): List<String> =
+    if (gap == FilesGap.FIRST_FULL_SCAN_PENDING && files.fullIncomplete) {
+        fullIncompleteTexts(files).map { stringResource(it) }
+    } else {
+        emptyList()
+    }
 
 private fun appsGapText(gap: AppsGap): Int =
     when (gap) {

@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.files.FileScanProgress
+import io.github.egt17baa.egtkorin.files.FullScanCursor
+import io.github.egt17baa.egtkorin.files.QuarantineUsage
+import io.github.egt17baa.egtkorin.files.WatchCoordinator
+import io.github.egt17baa.egtkorin.files.WatchCoverage
+import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+
+/** A file row; only what a test names differs from a complete «Sin coincidencias». */
+internal fun fileRow(
+    path: String,
+    verdict: FileVerdict = FileVerdict.NO_MATCH,
+    status: FileStatus = FileStatus.COMPLETE,
+    moveFailure: MoveFailure? = null,
+    sha256: String? = "ab".repeat(32),
+) = FileScanResultEntity(
+    path = path,
+    size = 1234,
+    mtimeMs = 1,
+    sha256 = sha256,
+    verdict = verdict,
+    status = status,
+    findings = emptyList(),
+    issues = emptyList(),
+    entries = 0,
+    analyzerVersion = 1,
+    hashesListAtUnix = 1_700_000_000,
+    scannedAtMs = 1_800_000_000_000,
+    moveFailure = moveFailure,
+    alertedKind = null,
+)
+
+/** A module that backs «Estás protegido»: on, with access, its first full scan done, watched in real time. */
+internal val FILES_PROTECTING =
+    FilesModuleState(enabled = true, access = true, watch = WatchMode.REALTIME, initialFullDone = true)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class FilesModuleStateTest {
+    private val settings = MutableStateFlow(Settings(filesEnabled = true))
+    private val access = MutableStateFlow<Boolean?>(true)
+    private val cursor = MutableStateFlow(FullScanCursor(initialDoneMs = 1))
+    private val rows = MutableStateFlow<List<FileScanResultEntity>>(emptyList())
+    private val quarantine = MutableStateFlow(QuarantineUsage.EMPTY)
+    private val watch = MutableStateFlow(WatchMode.REALTIME)
+    private val reason = MutableStateFlow<String?>(null)
+    private val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val log = RecordingLog()
+    private var checks = 0
+    private var canPost = true
+
+    private fun sources(cursorFlow: Flow<FullScanCursor> = cursor) =
+        FilesSources(
+            settings = settings,
+            access = access,
+            checkAccess = { checks++ },
+            cursor = cursorFlow,
+            rows = rows,
+            quarantine = quarantine,
+            watch = watch,
+            stoppedReason = reason,
+            coverage = MutableStateFlow(WatchCoverage(listOf(File("/storage/emulated/0/Download")), emptyList())),
+            progress = MutableStateFlow(FileScanProgress.IDLE),
+            fullRunning = MutableStateFlow(false),
+            analyzerUnstable = MutableStateFlow(false),
+            canPost = { canPost },
+        )
+
+    private fun TestScope.follow(s: FilesSources = sources()): MutableList<FilesModuleState> {
+        val seen = mutableListOf<FilesModuleState>()
+        backgroundScope.launch { filesModule(s, refresh, log).collect { seen += it } }
+        runCurrent()
+        return seen
+    }
+
+    @Test
+    fun protects_only_when_on_with_access_and_first_full_scan_done() {
+        assertTrue(FILES_PROTECTING.protects)
+        assertFalse(FILES_PROTECTING.copy(enabled = false).protects)
+        assertFalse(FILES_PROTECTING.copy(access = false).protects)
+        assertFalse(FILES_PROTECTING.copy(initialFullDone = false).protects)
+        assertFalse(FILES_PROTECTING.copy(unreadable = true).protects)
+        assertFalse(FILES_PROTECTING.copy(accessUnknown = true).protects)
+        assertFalse("the default is the fail-safe state", FilesModuleState().protects)
+    }
+
+    @Test
+    fun gap_only_with_the_module_on() {
+        assertNull(FilesModuleState().gap)
+        assertNull(FilesModuleState(enabled = false, initialFullDone = false).gap)
+        assertEquals(FilesGap.NO_ACCESS, FILES_PROTECTING.copy(access = false).gap)
+        assertEquals(FilesGap.FIRST_FULL_SCAN_PENDING, FILES_PROTECTING.copy(initialFullDone = false).gap)
+        assertNull(FILES_PROTECTING.gap)
+    }
+
+    @Test
+    fun periodic_counts_as_protection() {
+        assertTrue(FILES_PROTECTING.copy(watch = WatchMode.PERIODIC).protects)
+        assertEquals(R.string.files_card_periodic, filesCardText(FILES_PROTECTING.copy(watch = WatchMode.PERIODIC)))
+    }
+
+    @Test
+    fun files_card_off_says_desactivado() {
+        assertEquals(R.string.files_card_off, filesCardText(FilesModuleState()))
+        // Task 19 concern 1: the card follows the setting, never the watch mode.
+        val offButWatching = FILES_PROTECTING.copy(enabled = false, watch = WatchMode.REALTIME)
+        assertEquals(R.string.files_card_off, filesCardText(offButWatching))
+    }
+
+    @Test
+    fun files_card_shows_realtime_or_periodic() {
+        assertEquals(R.string.files_card_realtime, filesCardText(FILES_PROTECTING))
+        assertEquals(R.string.files_card_periodic, filesCardText(FILES_PROTECTING.copy(watch = WatchMode.PERIODIC)))
+        assertEquals(R.string.files_card_no_access, filesCardText(FILES_PROTECTING.copy(access = false)))
+        assertEquals(
+            R.string.files_card_first_full_pending,
+            filesCardText(FILES_PROTECTING.copy(initialFullDone = false)),
+        )
+    }
+
+    // Task 12 m6: «por Android» only when Android refused the start; any other stop names no cause.
+    @Test
+    fun stopped_watch_names_its_cause_only_when_android_refused() {
+        val refused =
+            FILES_PROTECTING.copy(watch = WatchMode.STOPPED, watchStoppedReason = WatchCoordinator.START_REFUSED)
+        assertEquals(R.string.files_watch_stopped_periodic_on, filesCardText(refused))
+        for (other in listOf(null, "something else")) {
+            val stopped = FILES_PROTECTING.copy(watch = WatchMode.STOPPED, watchStoppedReason = other)
+            assertEquals(R.string.files_watch_stopped_periodic_on_no_cause, filesCardText(stopped))
+        }
+    }
+
+    // Item 6: an access that cannot be read is never shown as granted (nor as missing).
+    @Test
+    fun unknown_access_is_never_protected() =
+        runTest {
+            access.value = null
+            val seen = follow()
+
+            val s = seen.last()
+            assertTrue(s.accessUnknown)
+            assertFalse(s.access)
+            assertFalse(s.protects)
+            assertTrue(s.stateUnknown)
+            assertEquals(R.string.files_access_unknown, filesCardText(s))
+            assertEquals("the access is read at start", 1, checks)
+
+            access.value = true
+            refresh.tryEmit(Unit)
+            runCurrent()
+            assertTrue(seen.last().protects)
+            assertEquals(2, checks)
+        }
+
+    @Test
+    fun restored_or_not_moved_match_is_threat() =
+        runTest {
+            val seen = follow()
+            rows.value =
+                listOf(
+                    // Not moved: the SD card refused.
+                    fileRow("/sdcard/a.apk", FileVerdict.KNOWN_MALWARE, moveFailure = MoveFailure.SD_READ_ONLY),
+                    // Restored by the user: back in place, its row is a match again.
+                    fileRow("/sdcard/Download/b.apk", FileVerdict.KNOWN_MALWARE),
+                    fileRow("/sdcard/c.pdf", FileVerdict.RISK),
+                    fileRow("/sdcard/d.zip", FileVerdict.UNSCANNED, FileStatus.FAILED),
+                    fileRow("/sdcard/e.rar", FileVerdict.NO_MATCH, FileStatus.PARTIAL),
+                    fileRow("/sdcard/f.txt"),
+                    fileRow("/sdcard/g.txt"),
+                )
+            runCurrent()
+
+            val s = seen.last()
+            assertEquals(2, s.threats)
+            assertEquals(1, s.risks)
+            assertEquals(1, s.unscanned)
+            assertEquals(1, s.partial)
+            assertEquals(2, s.noMatch)
+        }
+
+    @Test
+    fun quarantined_is_not_threat() =
+        runTest {
+            val seen = follow()
+            // A moved file has no row left (FileScanQueue.afterMove): only the quarantine counts it.
+            quarantine.value = QuarantineUsage(1, 4096)
+            runCurrent()
+
+            assertEquals(0, seen.last().threats)
+            assertEquals(QuarantineUsage(1, 4096), seen.last().quarantine)
+            assertTrue(seen.last().protects)
+        }
+
+    // Task 20: a pass cut by a cap or that passed over an unreadable folder never sets the first full scan as done,
+    // and says why.
+    @Test
+    fun incomplete_pass_never_counts_as_first_full_scan_and_says_why() =
+        runTest {
+            cursor.value = FullScanCursor(lastDoneMs = 5, lastFound = 0, truncated = true)
+            val seen = follow()
+
+            val truncated = seen.last()
+            assertFalse(truncated.initialFullDone)
+            assertEquals(FilesGap.FIRST_FULL_SCAN_PENDING, truncated.gap)
+            assertEquals(R.string.files_card_first_full_pending, filesCardText(truncated))
+            assertEquals(
+                listOf(R.string.files_full_incomplete_too_many, R.string.files_full_first_not_counted),
+                fullIncompleteTexts(truncated),
+            )
+
+            cursor.value = FullScanCursor(lastDoneMs = 5, lastFound = 0, unlisted = true)
+            runCurrent()
+            assertEquals(
+                listOf(R.string.files_full_incomplete_unlisted, R.string.files_full_first_not_counted),
+                fullIncompleteTexts(seen.last()),
+            )
+
+            // Once a first complete pass is done, a later incomplete one still says why, but not «not counted».
+            cursor.value = FullScanCursor(initialDoneMs = 1, lastDoneMs = 9, truncated = true)
+            runCurrent()
+            assertEquals(listOf(R.string.files_full_incomplete_too_many), fullIncompleteTexts(seen.last()))
+            assertTrue(fullIncompleteTexts(FILES_PROTECTING).isEmpty())
+        }
+
+    @Test
+    fun cursor_failure_is_contained_and_never_protected() =
+        runTest {
+            var reads = 0
+            val flaky: Flow<FullScanCursor> =
+                flow {
+                    reads++
+                    if (reads == 1) throw IOException("datastore")
+                    emit(FullScanCursor(initialDoneMs = 1))
+                }
+            val seen = follow(sources(cursorFlow = flaky))
+
+            assertTrue(seen.last().unreadable)
+            assertFalse(seen.last().protects)
+            assertEquals(R.string.files_state_unreadable, filesCardText(seen.last()))
+            assertTrue(log.entries.any { it.second is IOException })
+
+            advanceTimeBy(1_001)
+            runCurrent()
+            assertFalse(seen.last().unreadable)
+            assertTrue(seen.last().protects)
+        }
+
+    @Test
+    fun watch_and_notifications_follow_their_sources() =
+        runTest {
+            canPost = false
+            val seen = follow()
+            assertFalse(seen.last().notificationsAllowed)
+            assertEquals(listOf("/storage/emulated/0/Download"), seen.last().folders)
+
+            watch.value = WatchMode.STOPPED
+            reason.value = WatchCoordinator.START_REFUSED
+            canPost = true
+            refresh.tryEmit(Unit)
+            runCurrent()
+            assertEquals(WatchMode.STOPPED, seen.last().watch)
+            assertEquals(WatchCoordinator.START_REFUSED, seen.last().watchStoppedReason)
+            assertTrue(seen.last().notificationsAllowed)
+            assertTrue("a stopped watch still protects [S14]", seen.last().protects)
+        }
+}

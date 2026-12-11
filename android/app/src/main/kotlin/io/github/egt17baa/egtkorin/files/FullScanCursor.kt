@@ -10,7 +10,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 
 /**
  * Where the full file scan stands (spec Plan 5b §5.5), in its own DataStore (`file_scan`).
@@ -38,6 +42,9 @@ data class FullScanCursor(
 interface FullScanCursorStore {
     suspend fun read(): FullScanCursor
 
+    /** The cursor as it changes, for the screens (Task 22); a store without one is read once. May throw. */
+    val cursor: Flow<FullScanCursor> get() = flow { emit(read()) }
+
     suspend fun write(c: FullScanCursor)
 }
 
@@ -49,6 +56,8 @@ class DataStoreFullScanCursor(
     private val store: DataStore<Preferences>,
 ) : FullScanCursorStore {
     override suspend fun read(): FullScanCursor = read(store.data.first())
+
+    override val cursor: Flow<FullScanCursor> = store.data.map { read(it) }.distinctUntilChanged()
 
     override suspend fun write(c: FullScanCursor) {
         store.edit { prefs -> write(prefs, c) }

@@ -31,6 +31,7 @@ import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppsSources
+import io.github.egt17baa.egtkorin.ui.files.FilesAccess
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
@@ -74,6 +75,7 @@ class MainActivity :
                         pause = graph::pauseAppScan,
                         resume = graph::resumeAppScan,
                     ),
+                files = filesAccess(graph),
             )
         }
     }
@@ -245,6 +247,19 @@ class MainActivity :
         systemScreens.open(AppIntents.notificationSettings(packageName))
     }
 }
+
+/**
+ * The file module (Plan 5b Task 22): its state and its controls. The switches write their setting and nothing else
+ * (the watch coordinator follows them); «Análisis completo» and «Cancelar» go to `files-full`.
+ */
+private fun filesAccess(graph: AppGraph) =
+    FilesAccess(
+        sources = graph.filesSources(),
+        setEnabled = { on -> graph.settings.update { it.copy(filesEnabled = on) } },
+        setRealtime = { on -> graph.settings.update { it.copy(realtimeWatch = on) } },
+        scanNow = graph::scanFilesNow,
+        cancelFull = graph::cancelFullFileScan,
+    )
 
 /** The details' sources (decisions C6): the database, the scanner and the alerts, never read on the main thread. */
 private fun appDetailSources(graph: AppGraph) =

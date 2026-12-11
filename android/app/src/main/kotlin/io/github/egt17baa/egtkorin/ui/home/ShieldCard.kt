@@ -64,7 +64,8 @@ fun ShieldCard(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ShieldSummary(state)
-        if (state.shield is Shield.Threat) {
+        val threat = state.shield as? Shield.Threat
+        if (threat != null && threat.apps > 0) {
             // The protection switch and the pause controls below still follow the filter (decisions D3).
             OutlinedButton(
                 onClick = { actions.onOpen(Route.Apps) },
