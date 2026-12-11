@@ -628,7 +628,7 @@ hueco que deja una compilación incremental; un lector en flujo las lee como ent
 Una cadena de ellas debe acabar justo donde empieza la entrada siguiente (o, delante de la primera y
 tras la última, en algo que no sea otra cabecera local). Si no, el recorrido da `unreadable`. Se leen 4
 bytes al principio y tras la última entrada, y 30 por entrada virtual, hasta 65 536 por nivel (más da
-`unreadable`); no se busca nada. Un archivo con nombres repetidos ya da `duplicate_names` y no se
+`unreadable`), mirando el plazo cada 256 (si vence, `time_limit`); no se busca nada. Un archivo con nombres repetidos ya da `duplicate_names` y no se
 comprueba (el lector de ZIP guarda un solo registro por nombre).
 
 **ZIP detrás de otros datos (revisión de la Tarea 9, o3).** Una entrada se recorre como ZIP anidado si
@@ -725,7 +725,14 @@ anidado no es de la app.
 por el id de recurso de `android:permission` (0x01010006), como Android, o, si el atributo no tiene id,
 por su nombre `permission` (más de lo que lee Android, nunca menos). Para el lanzador, el `name` de
 `action` y `category` se lee como lo lee Android en un `intent-filter`: por espacio de nombres
-`android` y nombre, no por id de recurso. Solo cuenta lo que Android lee (revisión de la Tarea 10, I2
+`android` y nombre, no por id de recurso. Un filtro con hijos `<data>` directos cuenta como Android
+lo compara con la intención del lanzador, que no tiene tipo ni datos (`IntentFilter.matchData`;
+revisión de la Tarea 10, I6): no la acepta si algún `<data>` tiene `mimeType`, ni si tiene esquemas
+(`scheme`) y ninguno está vacío, ni si hay un esquema vacío y también un `host`; un `<data>` solo con
+`host` o rutas, sin esquema ni tipo, sí la acepta. Esos atributos se leen por id de recurso
+(0x01010026, 0x01010027, 0x01010028) o, sin id, por espacio de nombres y nombre; un valor que no es
+una cadena (una referencia) o un `<data>` ilegible deja ese lanzador desconocido, como un
+`android:enabled` sin resolver. Solo cuenta lo que Android lee (revisión de la Tarea 10, I2
 y m3): una `activity` o `activity-alias` hija directa del `<application>` hijo del `<manifest>` raíz,
 un `intent-filter` hijo directo de esa actividad, y sus `action` y `category` hijos directos; Android
 se salta una actividad dentro de un `service`, `receiver`, `provider` u otra actividad, y un filtro más
