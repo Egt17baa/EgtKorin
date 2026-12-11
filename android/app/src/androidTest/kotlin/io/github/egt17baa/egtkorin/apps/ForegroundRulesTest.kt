@@ -199,7 +199,8 @@ class ForegroundRulesTest {
 
     /**
      * The first look (stamped at 20, before its query) returns a notification posted at 87; the service is NOTFG until
-     * then. The window opens at the post: the NOTFG samples before it do not count.
+     * then. The window opens at the service's first FG3 sample (100, decisions 6 §8): the NOTFG samples before it do
+     * not count.
      */
     @Test
     fun not_foreground_before_the_post_is_green() {
@@ -236,6 +237,29 @@ class ForegroundRulesTest {
             violations(
                 service = { at -> if (at < 2_025) "ABSENT" else FG },
                 notification = { at -> flagged(2_030).takeIf { at >= 2_030 } },
+            )
+        assertRules(v, "R6")
+        assertTrue(v.single().contains("service foreground"))
+    }
+
+    /**
+     * Review of d46dd36, M2: a FG3 sample that started before the work's first RUNNING look (5..20, look at 10: the
+     * service still in the foreground for an earlier work) does not anchor the work. Its own FG3 comes at 2600,
+     * 2590 ms after RUNNING: R6 (and the ABSENT samples before it are outside the window). Logged mutation: anchor on
+     * any FG3 sample overlapping the first look ⇒ this test red by R1 instead of R6.
+     */
+    @Test
+    fun foreground_left_from_an_earlier_work_does_not_anchor_the_window() {
+        val v =
+            measured(
+                firstLookMs = 10,
+                posts = listOf(10L to null, 2_620L to flagged(2_610)),
+                lastRunningMs = 4_000,
+                succeededMs = 4_050,
+                endSeenMs = 4_060,
+                notForeground = listOf(5L to FG, 31L to "ABSENT", 1_000L to "ABSENT", 2_000L to "ABSENT"),
+                foreground = 2_600L..4_000L,
+                absentFromMs = 4_030,
             )
         assertRules(v, "R6")
         assertTrue(v.single().contains("service foreground"))
@@ -360,7 +384,7 @@ class ForegroundRulesTest {
     @Suppress("LongParameterList")
     private fun measured(
         firstLookMs: Long,
-        posts: List<Pair<Long, NotifSeen>>,
+        posts: List<Pair<Long, NotifSeen?>>,
         lastRunningMs: Long,
         succeededMs: Long,
         endSeenMs: Long,

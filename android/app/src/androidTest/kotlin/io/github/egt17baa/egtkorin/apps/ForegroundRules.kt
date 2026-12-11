@@ -16,15 +16,17 @@ internal data class RecordedTimeline(
     val endMs: Long get() = endSeenAtMs ?: (polls.lastOrNull()?.atMs ?: 0L)
 
     /**
-     * The window of each work (director decisions 6 §5, §8): it opens at the later of the stamp of the first look that
-     * saw the work RUNNING and the start of the first service sample, overlapping or after that look, that says
-     * foreground with id 3 (FG3); with no such sample it opens at that look, so the samples of a service that never
-     * entered the foreground count against R1. It closes at the last look (stamped before its query) at which the work
-     * is RUNNING. A work has a window only if a look saw its own id-3 notification (posted since the work was first
-     * seen). The service's own state anchors it, not the notification's post time: Android 12+ may defer a foreground
-     * service's notification by about 10 s, and R6 bounds both delays. Sorted by start. All times are the device's
-     * wall clock (`System.currentTimeMillis()`, and `StatusBarNotification.postTime`, which system_server takes from
-     * the same clock).
+     * The window of each work (director decisions 6 §5, §8). It opens at the later of two times: the stamp of the
+     * first look that saw the work RUNNING, and the start of the work's own first FG3 sample (the first service sample
+     * that starts at or after that look and says foreground with id 3). With no such sample it opens at that look, so
+     * the samples of a service that never entered the foreground count against R1. It closes at the last look
+     * (stamped before its query) at which the work is RUNNING. A work has a window only if a look saw its own id-3
+     * notification (posted since the work was first seen).
+     *
+     * The service's own state anchors the window, not the notification's post time: Android 12+ may defer a
+     * foreground service's notification by about 10 s, and R6 bounds both delays. Sorted by start. All times are the
+     * device's wall clock (`System.currentTimeMillis()`, and `StatusBarNotification.postTime`, which system_server
+     * takes from the same clock).
      */
     fun windows(): List<WorkWindow> =
         polls
@@ -38,10 +40,13 @@ internal data class RecordedTimeline(
                 val firstPost = own.minOf { checkNotNull(it.notification).postTimeMs }
                 val firstRunning = running.first().atMs
                 val lastRunning = running.last().atMs
+                // The work's own FG3: the earliest sample that starts inside the work (from its first RUNNING look),
+                // whatever the order of [samples]. A sample still FG3 from a previous work, started before this one
+                // ran, never anchors it, so R6's service bound is never vacuous (review of d46dd36, M2).
                 val foreground =
                     samples
-                        .firstOrNull { it.category == FG3 && it.endMs >= firstRunning && it.startMs <= lastRunning }
-                        ?.startMs
+                        .filter { it.category == SCAN_FOREGROUND && it.startMs in firstRunning..lastRunning }
+                        .minOfOrNull { it.startMs }
                 WorkWindow(
                     workId = id,
                     fromMs = maxOf(firstRunning, foreground ?: firstRunning),
@@ -52,16 +57,13 @@ internal data class RecordedTimeline(
                     firstForegroundMs = foreground,
                 )
             }.sortedBy { it.fromMs }
-
-    private companion object {
-        val FG3 = "FG${AppScanWorker.NOTIFICATION_ID}"
-    }
 }
 
 /**
  * A work's window. [fromMs]..[toMs] bounds the service samples (R1). The looks that count for R2-R4 are those from
  * the first look that saw the work's own notification ([looksFromMs]) to [toMs], as before decisions 6 §5.
- * [firstForegroundMs]: the start of the first FG3 sample of the work (null: none), which R6 bounds.
+ * [firstForegroundMs]: the start of the work's first FG3 sample (null: none, as [RecordedTimeline.windows] gives it
+ * for a service never foreground), which R6 bounds.
  */
 internal data class WorkWindow(
     val workId: String,
@@ -70,7 +72,7 @@ internal data class WorkWindow(
     val looksFromMs: Long = fromMs,
     val firstRunningMs: Long = fromMs,
     val firstPostMs: Long = fromMs,
-    val firstForegroundMs: Long? = fromMs,
+    val firstForegroundMs: Long? = null,
 ) {
     fun holds(atMs: Long): Boolean = atMs in looksFromMs..toMs
 
@@ -119,7 +121,7 @@ internal object ForegroundRules {
         windows: List<WorkWindow>,
     ): List<String> {
         val fitted = timeline.samples.filter { s -> windows.any { it.fits(s) } }
-        val bad = fitted.filter { it.category != FOREGROUND }
+        val bad = fitted.filter { it.category != SCAN_FOREGROUND }
         return when {
             fitted.isEmpty() -> {
                 listOf("R1: no service sample inside a work's window")
@@ -131,7 +133,7 @@ internal object ForegroundRules {
 
             else -> {
                 listOf(
-                    "R1: ${bad.size} of ${fitted.size} samples inside a window not $FOREGROUND: " +
+                    "R1: ${bad.size} of ${fitted.size} samples inside a window not $SCAN_FOREGROUND: " +
                         bad.take(LISTED).joinToString { "${it.category} at ${it.startMs}..${it.endMs}" },
                 )
             }
@@ -163,10 +165,10 @@ internal object ForegroundRules {
                 val during = timeline.samples.filter { it.startMs in from..until }
                 if (during.isEmpty()) {
                     add("R3: work ${window.workId}: no service sample while the plain notification was shown")
-                } else if (during.any { it.category != FOREGROUND }) {
+                } else if (during.any { it.category != SCAN_FOREGROUND }) {
                     add(
                         "R3: work ${window.workId}: plain notification while the service was not foreground: " +
-                            during.filter { it.category != FOREGROUND }.take(LISTED).joinToString {
+                            during.filter { it.category != SCAN_FOREGROUND }.take(LISTED).joinToString {
                                 "${it.category} at ${it.startMs}..${it.endMs}"
                             },
                     )
@@ -212,6 +214,4 @@ internal object ForegroundRules {
             }
         }
     }
-
-    private val FOREGROUND = "FG${AppScanWorker.NOTIFICATION_ID}"
 }
