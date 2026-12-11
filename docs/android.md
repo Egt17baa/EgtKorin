@@ -1250,8 +1250,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     `AlertPolicy.action` desde lo guardado (ver «Avisos decididos desde lo guardado y barrido»).
   - **Retirada**. Si la fila anterior era `KNOWN_MALWARE` o `HIGH` y la actual ya no merece aviso (baja de nivel,
     pasa a confiable, falla el análisis) se cancela. `retire` (app desinstalada, antes de borrar su fila) cancela
-    también: un botón de acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la primera se canceló entre
-    medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa. Un aviso cancelado pocos
+    también: un botón de acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la
+    primera se canceló entre medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa. Un aviso cancelado pocos
     instantes después de publicarse puede verse un momento antes de irse: el aviso puede aparecer y luego irse. Medido
     en los emuladores de la CI (ejecuciones 48535933146 y 48538894307, la limpieza de `AppScanEndToEndTest`): visto
     por última vez a lo sumo 97 ms después de la cancelación, el mayor valor medido (37.2; en la primera ejecución:
@@ -1338,9 +1338,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     `AppAlerts.canPost()` sea falso (permiso denegado o canal «Avisos de apps» apagado).
   - **«Ya no confío»** solo borra la fila de confianza: no publica ningún aviso (el usuario está viendo la ficha con
     su riesgo). La app vuelve a contar como riesgo alto y sus avisos futuros dejan de silenciarse. Desde el Plan 5b
-    (tarea 5): si su marca ya se había retirado (el barrido retira la de una app de confianza), el siguiente barrido
-    (al empezar la siguiente pasada, p. ej. al volver a la app) publica su aviso de riesgo alto, porque lo merece y no
-    consta como publicado.
+    (tarea 5) tampoco lo publica un barrido posterior: `AppGraph.untrustApp` borra la fila de confianza y guarda como
+    ya mostrado lo que la app merece sin confianza (`alertedKind`), las dos cosas a solas con los barridos.
   - **Confianza, desinstalar, administradora, accesibilidad**: «Confío en esta app» solo con riesgo alto, medio o
     bajo y certificado conocido: guarda `TrustedAppEntity(paquete, signingDigest, ahora)` y después cancela su aviso.
     Sin certificado no se ofrece, y una línea dice por qué. Con malware conocido no hay ningún botón de confianza y
@@ -1502,8 +1501,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     Cuándo: al arrancar el proceso de la app (`EgtKorinApplication.onCreate` ⇒ `AppGraph.sweepAlerts(APP_START)`, en
     segundo plano y nunca en el proceso aislado), al empezar cada llamada de la cola (`AppScanner`, antes de abrir el
     lote, solo con el módulo activo), al conceder `POST_NOTIFICATIONS` y en `onResume` si `canPost()` pasó de falso a
-    verdadero (`AppGraph.checkAlertPermission`, leído fuera del hilo principal). Los barridos de `AppGraph` solo corren
-    con el antivirus de apps activo (lo que no lee filas mientras está apagado).
+    verdadero o en la primera lectura del proceso que lo encuentra permitido (`AppGraph.checkAlertPermission`, leído
+    fuera del hilo principal). Los barridos de `AppGraph` solo corren con el antivirus de apps activo (lo que no lee
+    filas mientras está apagado; al activarlo, su pasada barre). La tarea 17 revisa esta condición por origen.
   - **Tras actualizar desde el esquema 2** [B2]: `MIGRATION_2_3` da por publicado lo que el esquema 2 merecía, así que
     el primer barrido no publica nada; la marca `HIGH_RISK` de una app de confianza se retira en silencio. Coste
     (director, B2): lo encontrado con el esquema 2 sin permiso de notificaciones no se publica al concederlo; ninguna

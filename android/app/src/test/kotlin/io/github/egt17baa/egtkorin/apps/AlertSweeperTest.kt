@@ -14,6 +14,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -303,20 +304,66 @@ class AlertSweeperTest : AppScannerFixture() {
         }
 
     @Test
-    fun untrusting_a_trusted_high_app_after_the_upgrade_posts_its_alert() =
+    fun untrusting_a_trusted_high_app_after_the_upgrade_posts_nothing() =
         runTest {
             val sweep = upgraded()
             sweep.sweep(SweepReason.APP_START)
+            assertEquals(null, storedMarks()["t.app"])
 
-            // «Ya no confío»: only the trust row goes; the next sweep finds a high risk with nothing published.
-            database!!.trustedApps().untrust("t.app")
-            assertEquals(1, sweep.sweep(SweepReason.PASS_START))
-
-            assertEquals("High risk: t.app", title(alertOf("t.app")))
-            assertEquals(AppAlerts.GROUP_HIGH, alertOf("t.app")!!.group)
+            // «Ya no confío» (Plan 5a D9): the trust row goes, its high risk is stored as shown, nothing is posted.
+            untrustWithoutAlert("t.app", database!!.trustedApps(), database!!.appScans(), sweep)
+            assertNull(database!!.trustedApps().get("t.app"))
             assertEquals("HIGH_RISK", storedMarks()["t.app"])
-            assertEquals(listOf("notify t.app ${AppAlerts.ID_BASE}"), calls.filter { it.startsWith("notify") })
+            assertEquals(0, sweep.sweep(SweepReason.PASS_START))
+
+            assertNull(alertOf("t.app"))
+            assertEquals(emptyList<String>(), calls.filter { it.startsWith("notify") })
         }
+
+    @Test
+    fun untrust_posts_nothing_with_or_without_an_earlier_sweep_and_a_new_signer_still_alerts() =
+        runTest {
+            val s = scanner(this)
+            for (swept in listOf(false, true)) {
+                val name = if (swept) "swept" else "unswept"
+                highApp(name)
+                s.scanPackages(listOf(name))
+                // «Confío en esta app»: the trust row, then its alert cancelled (AppDetailViewModel.trust).
+                trusted.rows[name] = TrustedAppEntity(name, "sig-1", 1)
+                appAlerts.cancel(name)
+                // A sweep in between clears the trusted app's mark; without one it is still HIGH_RISK.
+                if (swept) sweeper!!.sweep(SweepReason.PASS_START)
+                assertEquals(name, if (swept) null else "HIGH_RISK", mark(name))
+                calls.clear()
+
+                untrustWithoutAlert(name, trusted, results, sweeper!!)
+
+                assertNull(name, trusted.rows[name])
+                assertEquals(name, "HIGH_RISK", mark(name))
+                assertEquals(name, 0, sweeper!!.sweep(SweepReason.PASS_START))
+                s.scanPackages(listOf(name), force = true)
+                assertNull(name, alertOf(name))
+                assertEquals(name, emptyList<String>(), calls.filter { it.startsWith("notify") })
+            }
+
+            // The stored mark silences nothing new: a repackaged app (another signer) alerts again.
+            apps.install(appFacts("swept", version = 2, signing = "sig-2", accessibility = true))
+            s.scanPackages(listOf("swept"))
+            assertEquals("High risk: Label swept", title(alertOf("swept")))
+            assertEquals("HIGH_RISK", mark("swept"))
+        }
+
+    @Test
+    fun first_permission_read_that_finds_it_allowed_sweeps() {
+        // The process's first read: allowed ⇒ sweep (stored meanwhile by a background process); not allowed ⇒ none.
+        assertTrue(sweepsOnPermissionRead(before = null, now = true))
+        assertFalse(sweepsOnPermissionRead(before = null, now = false))
+        // Later reads: only a change from not allowed to allowed.
+        assertTrue(sweepsOnPermissionRead(before = false, now = true))
+        assertFalse(sweepsOnPermissionRead(before = true, now = true))
+        assertFalse(sweepsOnPermissionRead(before = true, now = false))
+        assertFalse(sweepsOnPermissionRead(before = false, now = false))
+    }
 
     private fun high(name: String): AppScanResultEntity = row(name, verdict = AppVerdict.HIGH, reasons = listOf("SMS"))
 

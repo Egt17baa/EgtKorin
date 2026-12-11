@@ -28,6 +28,8 @@ import io.github.egt17baa.egtkorin.apps.androidRootSignals
 import io.github.egt17baa.egtkorin.apps.collectPackageEvents
 import io.github.egt17baa.egtkorin.apps.followAppScanSetting
 import io.github.egt17baa.egtkorin.apps.scanCursorDataStore
+import io.github.egt17baa.egtkorin.apps.sweepsOnPermissionRead
+import io.github.egt17baa.egtkorin.apps.untrustWithoutAlert
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
@@ -72,6 +74,7 @@ import io.github.egt17baa.egtkorin.apps.resumeAppScan as clearPauseAndStart
  * [EgtKorinApplication]: DataStore allows a single active store per file and process.
  * The database and the settings store are created on first use, off the startup path.
  */
+@Suppress("TooManyFunctions") // The graph is the process's one entry point: each public function is one wired action.
 class AppGraph(
     context: Context,
 ) {
@@ -176,6 +179,9 @@ class AppGraph(
             canPost = appAlerts::canPost,
         )
     }
+
+    /** «Ya no confío» (`AppDetailSources.untrustApp`): the trust row goes and no alert is posted (Plan 5a D9). */
+    suspend fun untrustApp(name: String) = untrustWithoutAlert(name, db.trustedApps(), db.appScans(), alertSweeper)
 
     /** What [AppAlerts.canPost] said the last time [checkAlertPermission] read it (null: not read yet). */
     private val alertsAllowed = AtomicReference<Boolean?>(null)
@@ -298,13 +304,15 @@ class AppGraph(
 
     /**
      * Reads [AppAlerts.canPost] in the background and sweeps when it went from false to true since the last read
-     * (`MainActivity.onResume`: the user may come back from the notification settings). The first read only records.
+     * (`MainActivity.onResume`: the user may come back from the notification settings), and on the process's first
+     * read that finds it allowed (it may have been allowed while a background process had stored alerts it could not
+     * post) ([sweepsOnPermissionRead]). A sweep with nothing pending does nothing.
      */
     fun checkAlertPermission() {
         background.launch {
             val now = appAlerts.canPost()
             val before = alertsAllowed.getAndSet(now)
-            if (now && before == false) sweepIfEnabled(SweepReason.PERMISSION_GRANTED)
+            if (sweepsOnPermissionRead(before, now)) sweepIfEnabled(SweepReason.PERMISSION_GRANTED)
         }
     }
 

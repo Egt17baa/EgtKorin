@@ -49,7 +49,7 @@ class AppDetailSources(
     val trackers: () -> Map<String, TrackerInfo>,
     /** `db.trustedApps().trust`. */
     val trustApp: suspend (TrustedAppEntity) -> Unit,
-    /** `db.trustedApps().untrust`. */
+    /** `AppGraph.untrustApp`: the trust row goes, the alert is stored as shown (no alert is posted). */
     val untrustApp: suspend (String) -> Unit,
     /** `appAlerts.cancel`. */
     val cancelAlert: (String) -> Unit,
@@ -202,7 +202,10 @@ class AppDetailViewModel(
         }
     }
 
-    /** «Ya no confío»: the trust row only; no alert is posted (decisions D9). */
+    /**
+     * «Ya no confío»: the trust row goes and no alert is posted, now or by a later sweep (decisions D9; Plan 5b:
+     * `AppGraph.untrustApp` stores the app's alert as already shown).
+     */
     fun untrust() {
         val s = mutableState.value
         val name = s.packageName ?: return

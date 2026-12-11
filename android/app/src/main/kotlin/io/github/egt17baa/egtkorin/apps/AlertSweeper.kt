@@ -8,6 +8,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/**
+ * Whether a read of «notifications allowed» ([now]) after [before] (null: the process's first read) sweeps: when they
+ * became allowed, and on a first read that finds them allowed (what was stored meanwhile is posted at once, not a pass
+ * later).
+ */
+internal fun sweepsOnPermissionRead(
+    before: Boolean?,
+    now: Boolean,
+): Boolean = now && before != true
+
 /** Why a sweep runs (spec Plan 5b §5.2 point 4). */
 enum class SweepReason { APP_START, PASS_START, PERMISSION_GRANTED }
 

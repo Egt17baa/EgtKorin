@@ -9,6 +9,7 @@ import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
@@ -436,6 +437,43 @@ class AppScannerAlertTest : AppScannerFixture() {
 
             // Posted once, by the sweep: the write carried the mark the sweep had just stored.
             assertEquals(listOf("a" to Published.POSTED, "a" to Published.POSTED, "a" to Published.NOTHING), answers)
+            assertEquals("KNOWN_MALWARE", results.rows.getValue("a").alertedKind)
+        }
+
+    @Test
+    fun a_sweep_waits_for_a_write_on_the_same_sweeper() =
+        runTest {
+            val policy = policyAnswer()
+            val answers = mutableListOf<Published>()
+            answer = { row, trusted -> policy(row, trusted).also { answers += it } }
+            // The scanner's own sweeper: one lock for its writes and every sweep.
+            val sweep = AlertSweeper(listOf(AppAlertLedger(results, trusted, recordingSink)), noNotifications) { true }
+            sweeper = sweep
+            apps.install(appFacts("a"))
+            engine.malware += hashOf(base)
+            val gate = CompletableDeferred<Unit>()
+            results.afterUpsert = { gate.await() }
+            val s = scanner(this)
+
+            // The write holds the row stored and unmarked; a sweep started now must wait for its publish and mark.
+            val write = launch { s.scanPackages(listOf("a")) }
+            val swept =
+                try {
+                    runCurrent()
+                    assertNull(results.rows.getValue("a").alertedKind)
+                    async { sweep.sweep(SweepReason.PERMISSION_GRANTED) }.also {
+                        runCurrent()
+                        assertTrue("the sweep waits for the write", it.isActive)
+                        assertTrue(answers.isEmpty())
+                    }
+                } finally {
+                    // The write waits in NonCancellable: open the gate even when an assertion fails, or the test hangs.
+                    gate.complete(Unit)
+                }
+            write.join()
+
+            assertEquals(0, swept.await())
+            assertEquals(listOf(Published.POSTED), answers)
             assertEquals("KNOWN_MALWARE", results.rows.getValue("a").alertedKind)
         }
 }
