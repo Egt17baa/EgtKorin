@@ -8,6 +8,12 @@ allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "0B
 confidence-threshold = 0.9
 exceptions = [
     { crate = "libfuzzer-sys", allow = ["NCSA"] },
+    # The project's own crates are GPL-3.0-only (owner decision 2026-12-11; dictamen
+    # docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md, section 5.2), by name only: never
+    # in the global allow list, so a third-party GPL crate still fails.
+    { crate = "korin-core-fuzz", allow = ["GPL-3.0-only"] },
+    { crate = "korin-core", allow = ["GPL-3.0-only"] },
+    { crate = "korin-jni", allow = ["GPL-3.0-only"] },
 ]
 
 [advisories]
