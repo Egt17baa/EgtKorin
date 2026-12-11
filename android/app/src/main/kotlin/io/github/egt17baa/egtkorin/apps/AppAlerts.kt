@@ -11,7 +11,6 @@ import android.os.Build
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
-import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.withContext
@@ -34,16 +33,18 @@ internal interface AlertPort {
 }
 
 /**
- * The app alerts (spec Plan 5a §2.3 and §7 «Notificaciones», Task 12): channel «Avisos de apps» ([CHANNEL],
- * high importance), one notification per app (tag = package, id [ID_BASE]), posted only when [AlertPolicy.decide]
- * says what the app merits changed, and cancelled when it no longer merits one or the app is gone.
+ * The app alerts (spec Plan 5a §2.3 and §7 «Notificaciones», Task 12; Plan 5b §5.2): channel «Avisos de apps»
+ * ([CHANNEL], high importance), one notification per app (tag = package, id [ID_BASE]). [publish] does what
+ * [AlertPolicy.action] decides from the stored row: post what it merits and is not stored as published, cancel what is
+ * stored and no longer merited, nothing otherwise; the caller stores the mark from what it returns.
  *
  * - Match with known malware: never grouped, never muted, actions «Desinstalar» and «Ver detalles».
  * - High risk: group [GROUP_HIGH]; inside one [batch] (one background run) only the first one sounds; from two
  *   active ones a silent count-only summary ([SUMMARY_ID]) is shown. Action «Ver detalles».
  * - Lock screen (CRY-009): private, with a public version that says only «EgtKorin» and [R.string.apps_alert_public].
- * - Without POST_NOTIFICATIONS (Android 13+) Android drops the notification; it is not posted later. Every call is
- *   contained: a failure is logged and the scan goes on.
+ * - Without POST_NOTIFICATIONS (Android 13+), or with the channel turned off ([canPost] false), nothing is posted and
+ *   [Published.NOT_PERMITTED] is returned: no mark is stored, so [AlertSweeper] posts it once it is allowed. Every
+ *   call is contained: a failure is logged ([Published.NOTHING]) and the scan goes on.
  */
 @Suppress("TooManyFunctions") // Small builders, one per notification part.
 class AppAlerts internal constructor(
@@ -88,7 +89,7 @@ class AppAlerts internal constructor(
      * sounds, the others are shown silent. A run is the coroutine that called [batch] and what it calls: a write made
      * by another coroutine meanwhile (a package event, from `AppGraph.background`) is outside the run and sounds.
      * Nested calls are one run. The run ends when the outermost [block] returns, throws or is cancelled. The run's
-     * flag is carried on the thread, as a thread-context element of its coroutine, because the sink ([onResult]) is
+     * flag is carried on the thread, as a thread-context element of its coroutine, because the sink ([publish]) is
      * not suspending: it is called inline by the scanner, under `withContext` and its `Mutex`, on that coroutine.
      */
     suspend fun <T> batch(block: suspend () -> T): T {
@@ -98,37 +99,64 @@ class AppAlerts internal constructor(
 
     /** Cancels [packageName]'s alert (and the summary when fewer than two high-risk alerts are left). */
     fun cancel(packageName: String) {
-        contained("cancel") {
-            port.cancel(packageName, ID_BASE)
-            updateSummary(packageName, nowHigh = false)
-        }
+        contained("cancel") { cancelNow(packageName) }
     }
 
-    override fun onResult(
-        previous: AppScanResultEntity?,
-        current: AppScanResultEntity,
+    override fun publish(
+        row: AppScanResultEntity,
         trusted: Boolean,
-    ) {
-        contained("post") {
-            val kind = AlertPolicy.decide(previous, current, trusted)
-            if (kind != null) {
-                post(current, kind)
-            } else if (previous?.verdict.alerts() && AlertPolicy.standing(current, trusted) == null) {
-                cancel(current.packageName)
-            }
-            // Otherwise nothing changed: no notification call at all (a re-match of 300 rows is 300 pure calls).
+    ): Published = publish(row, trusted, quiet = false)
+
+    /**
+     * As [publish]; [quiet] (a sweep's risk alerts) shows a high-risk alert silently in its group, whatever the run.
+     * A row whose action is none makes no notification call at all (a re-match of 300 rows is 300 pure calls).
+     */
+    override fun publish(
+        row: AppScanResultEntity,
+        trusted: Boolean,
+        quiet: Boolean,
+    ): Published {
+        var done = Published.NOTHING
+        contained("publish") {
+            done =
+                when (val action = AlertPolicy.action(row, trusted)) {
+                    AlertAction.None -> {
+                        Published.NOTHING
+                    }
+
+                    AlertAction.Retire -> {
+                        cancelNow(row.packageName)
+                        Published.RETIRED
+                    }
+
+                    is AlertAction.Post -> {
+                        if (canPost()) {
+                            post(row, AlertKind.valueOf(action.kind), quiet)
+                            Published.POSTED
+                        } else {
+                            Published.NOT_PERMITTED
+                        }
+                    }
+                }
         }
+        return done
     }
 
-    override fun onRemoved(packageName: String) = cancel(packageName)
+    /** Before [packageName]'s row is deleted: cancels its alert. */
+    override fun retire(packageName: String) = cancel(packageName)
+
+    /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
+    private fun cancelNow(packageName: String) {
+        port.cancel(packageName, ID_BASE)
+        contained("summary") { updateSummary(packageName, nowHigh = false) }
+    }
 
     private fun StatusBarNotification.isHighRisk(): Boolean = notification.group == GROUP_HIGH
-
-    private fun AppVerdict?.alerts(): Boolean = this == AppVerdict.KNOWN_MALWARE || this == AppVerdict.HIGH
 
     private fun post(
         row: AppScanResultEntity,
         kind: AlertKind,
+        quiet: Boolean,
     ) {
         if (!channelReady.get()) contained("channel") { createChannel() }
         val name = row.packageName
@@ -148,16 +176,17 @@ class AppAlerts internal constructor(
                     .setContentTitle(ctx.getString(R.string.apps_alert_high_title, label))
                     .body(highBody(row))
                     .setGroup(GROUP_HIGH)
-                // Inside a run only the first one sounds; the others are shown at once, silent.
+                // Inside a run only the first one sounds; the others are shown at once, silent. A sweep's: all silent.
                 val sounded = runSounded.get()
-                if (sounded != null && !sounded.compareAndSet(false, true)) {
+                if (quiet || (sounded != null && !sounded.compareAndSet(false, true))) {
                     builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
                 }
             }
         }
         builder.addAction(action(R.string.apps_alert_details, details))
         port.notify(name, ID_BASE, builder.build())
-        updateSummary(name, nowHigh = kind == AlertKind.HIGH_RISK)
+        // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
+        contained("summary") { updateSummary(name, nowHigh = kind == AlertKind.HIGH_RISK) }
     }
 
     /**

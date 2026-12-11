@@ -1110,10 +1110,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     = apps de la pasada) y la repuntuación final no publica progreso por fila, así que la cuenta nunca retrocede; la
     cancelación se sigue comprobando antes de cada fila. `rescore(names)` llamado por sí solo informa fila a fila, como
     siempre.
-  - **Avisos**: tras cada escritura, `AppAlertSink.onResult(anterior, actual, confianza)`; hay confianza solo con fila
-    de confianza y la misma firma conocida. Tras cada borrado (`delete`, en trozos de 900), `onRemoved(nombre)` por
-    cada nombre. Un sumidero que lanza se registra y la cola sigue. El sumidero es `AppGraph.appAlerts` (ver
-    «Avisos de apps (tarea 12)»).
+  - **Avisos**: tras cada escritura, `AppAlertSink.publish(fila, confianza)` y, según lo que devuelve, la marca
+    `alertedKind` (Plan 5b, tarea 5: ver «Avisos decididos desde lo guardado y barrido» en «Antimalware de archivos
+    (Plan 5b)»); hay confianza solo con fila de confianza y la misma firma conocida. Antes de cada borrado (`delete`,
+    en trozos de 900), `retire(nombre)` por cada nombre, y después el borrado. Un sumidero que lanza se registra y la
+    cola sigue. El sumidero es `AppGraph.appAlerts` (ver «Avisos de apps (tarea 12)»).
   - **Eventos de paquete**: `AppGraph.packageEvents` (búfer de 64, se descarta el más viejo; `emitPackageEvent` usa
     `tryEmit` y nunca suspende). `collectPackageEvents` convierte cada evento en `scanPackages(listOf(nombre))` (una
     app desinstalada se borra porque ya no tiene hechos) y contiene sus excepciones. Un evento perdido lo recupera la
@@ -1244,10 +1245,12 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     no era `HIGH`, o las dos firmas son conocidas y distintas (una app reempaquetada avisa otra vez). Cualquier otra
     escritura (veredicto igual, bajada retenida, una nueva coincidencia de hashes que solo mueve `hashesListAtUnix`)
     no avisa ni toca el `NotificationManager`: 300 filas sin cambios son 300 llamadas puras. Un aviso descartado por
-    el usuario no se vuelve a publicar mientras la fila siga igual.
+    el usuario no se vuelve a publicar mientras la fila siga igual. Desde el Plan 5b (tarea 5) `decide` solo dice si
+    una escritura borra la marca guardada (`AlertPolicy.carriedMark`); qué se publica o se retira lo decide
+    `AlertPolicy.action` desde lo guardado (ver «Avisos decididos desde lo guardado y barrido»).
   - **Retirada**. Si la fila anterior era `KNOWN_MALWARE` o `HIGH` y la actual ya no merece aviso (baja de nivel,
-    pasa a confiable, falla el análisis) se cancela. `onRemoved` (app desinstalada) cancela también: un botón de
-    acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la primera se canceló entre
+    pasa a confiable, falla el análisis) se cancela. `retire` (app desinstalada, antes de borrar su fila) cancela
+    también: un botón de acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la primera se canceló entre
     medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa. Un aviso cancelado pocos
     instantes después de publicarse puede verse un momento antes de irse: el aviso puede aparecer y luego irse. Medido
     en los emuladores de la CI (ejecuciones 48535933146 y 48538894307, la limpieza de `AppScanEndToEndTest`): visto
@@ -1301,10 +1304,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     igual. Nada se desinstala sin el diálogo del sistema.
   - **Permiso de notificaciones** (Android 13+). Esta tarea no lo pide (no tiene pantalla). Lo pide la tarea 13 al
     activar el antivirus de apps (tarjeta Antivirus o ajustes del módulo), después de escribir el ajuste; nunca al abrir
-    la app ni otra vez tras una negativa en el mismo proceso. Concederlo después **no** publica los avisos pendientes:
-    el escudo y la pestaña Apps ya los muestran. Sin él Android descarta el aviso en silencio y un `SecurityException`
-    se contiene. `AppAlerts.canPost()` dice si un aviso se vería ahora. Coste aceptado: un aviso que no se pudo mostrar
-    no se publica después.
+    la app ni otra vez tras una negativa en el mismo proceso. `AppAlerts.canPost()` dice si un aviso se vería ahora; un
+    `SecurityException` se contiene. **El punto 11 del informe de cierre del Plan 5a ya no vale** (decisión 7 del
+    usuario, Plan 5b): sin permiso no se publica nada ni se escribe la marca, y lo encontrado mientras tanto **se
+    publica al concederlo** (barrido de avisos; ver «Avisos decididos desde lo guardado y barrido»).
 - **Interfaz (tarea 13)** (`ui/apps/*`, `ui/home/*`). Reglas:
   - **Estado y botones** (`appsModule`, `AppScanControls`): la fase sale del ajuste, del cursor y de si el trabajo
     `FULL` está en marcha (`AppScanScheduler.fullRunning`: `RUNNING`, no `ENQUEUED`). Desactivado ⇒ «Analizar ahora»
@@ -1334,7 +1337,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     módulo. La pestaña Apps muestra un aviso con un botón a los ajustes de notificaciones mientras
     `AppAlerts.canPost()` sea falso (permiso denegado o canal «Avisos de apps» apagado).
   - **«Ya no confío»** solo borra la fila de confianza: no publica ningún aviso (el usuario está viendo la ficha con
-    su riesgo). La app vuelve a contar como riesgo alto y sus avisos futuros dejan de silenciarse.
+    su riesgo). La app vuelve a contar como riesgo alto y sus avisos futuros dejan de silenciarse. Desde el Plan 5b
+    (tarea 5): si su marca ya se había retirado (el barrido retira la de una app de confianza), el siguiente barrido
+    (al empezar la siguiente pasada, p. ej. al volver a la app) publica su aviso de riesgo alto, porque lo merece y no
+    consta como publicado.
   - **Confianza, desinstalar, administradora, accesibilidad**: «Confío en esta app» solo con riesgo alto, medio o
     bajo y certificado conocido: guarda `TrustedAppEntity(paquete, signingDigest, ahora)` y después cancela su aviso.
     Sin certificado no se ofrece, y una línea dice por qué. Con malware conocido no hay ningún botón de confianza y
@@ -1476,6 +1482,36 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   el analizador ante una entrada `egtkorin-test-hook-crash` y lo cuelga ante `egtkorin-test-hook-hang` (las pruebas en
   el emulador de la tarea 7). La CI comprueba que esa marca está en la `.so` de depuración y en ninguna de release ni de
   prueba, y `core.yml` compila esos ganchos (`cargo check --features test-hooks`) en cada push.
+- **Avisos decididos desde lo guardado y barrido** (tarea 5; spec Plan 5b §5.2 puntos 3–6 y §5.12; `AlertPolicy`,
+  `AppAlerts`, `AlertLedger`, `AppAlertLedger`, `AlertSweeper`). Cada fila de app guarda en `alertedKind` el tipo de
+  aviso publicado (`KNOWN_MALWARE`, `HIGH_RISK` o nulo). `AlertPolicy.action(fila, confianza)` compara lo que la fila
+  merece (`standing`) con esa marca: lo merece y no consta ⇒ publicar; consta y ya no lo merece ⇒ retirar (cancelar y
+  dejar la marca nula); si no, nada (un aviso descartado no vuelve: descartarlo no borra la marca).
+  - **Orden de escritura** (`AppScanner.write`): (1) la fila, con la marca que da `AlertPolicy.carriedMark` (un aviso
+    nuevo merecido según `decide` —primera coincidencia, hash conocido nuevo, firma cambiada— la borra; nada más la
+    toca; se parte de la marca guardada en ese momento, no de la leída al empezar); (2) `AppAlertSink.publish`, que
+    devuelve `Published`; (3) `setAlerted` con el tipo publicado (`POSTED`) o nulo (`RETIRED`). Sin permiso
+    (`NOT_PERMITTED`) o si la notificación falla (`NOTHING`) no se escribe la marca. Si el proceso muere entre (1) y
+    (3), el barrido publica el aviso. Borrar: primero `retire` (se cancela el aviso), después la fila.
+  - **Barrido** (`AlertSweeper.sweep(motivo)`, uno por proceso en `AppGraph.alertSweeper`, con un libro por origen:
+    hoy el de apps; archivos y cuarentena en la tarea 17): retira lo que ya no toca y, solo si `canPost()`, publica lo
+    pendiente (riesgo alto: agrupado y en silencio, con el resumen desde dos; malware conocido: uno a uno y con
+    sonido) y escribe la marca; después cancela toda notificación propia (`AlertLedger.owns`: etiqueta = paquete e id
+    `0x200000`) cuya clave no tiene fila, y nunca toca las demás (filtro, resumen, otras etiquetas). Cada paso se
+    contiene y se registra. Los barridos y las escrituras de la cola van de uno en uno (`AlertSweeper.exclusive`).
+    Cuándo: al arrancar el proceso de la app (`EgtKorinApplication.onCreate` ⇒ `AppGraph.sweepAlerts(APP_START)`, en
+    segundo plano y nunca en el proceso aislado), al empezar cada llamada de la cola (`AppScanner`, antes de abrir el
+    lote, solo con el módulo activo), al conceder `POST_NOTIFICATIONS` y en `onResume` si `canPost()` pasó de falso a
+    verdadero (`AppGraph.checkAlertPermission`, leído fuera del hilo principal). Los barridos de `AppGraph` solo corren
+    con el antivirus de apps activo (lo que no lee filas mientras está apagado).
+  - **Tras actualizar desde el esquema 2** [B2]: `MIGRATION_2_3` da por publicado lo que el esquema 2 merecía, así que
+    el primer barrido no publica nada; la marca `HIGH_RISK` de una app de confianza se retira en silencio. Coste
+    (director, B2): lo encontrado con el esquema 2 sin permiso de notificaciones no se publica al concederlo; ninguna
+    versión publicada tiene el esquema 2.
+- **Una fila con un veredicto que no se leyó** (spec §5.6, §5.12; revisión T4-M3): un veredicto guardado desconocido
+  se lee como `UNSCANNED` y toda escritura válida empareja `UNSCANNED` con `FAILED`; una fila `UNSCANNED` con otro
+  estado (`verdictUnread`) se vuelve a analizar desde sus APK en la siguiente pasada: nunca se salta, ni se vuelve a
+  emparejar desde sus hashes, ni se repuntúa. Los archivos siguen la misma regla en la tarea 16.
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las

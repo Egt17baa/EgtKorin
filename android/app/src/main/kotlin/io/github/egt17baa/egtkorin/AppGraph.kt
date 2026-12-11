@@ -10,7 +10,9 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
 import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
+import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.AndroidInstalledApps
+import io.github.egt17baa.egtkorin.apps.AppAlertLedger
 import io.github.egt17baa.egtkorin.apps.AppAlerts
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
@@ -20,6 +22,7 @@ import io.github.egt17baa.egtkorin.apps.InstalledApps
 import io.github.egt17baa.egtkorin.apps.NativeScanEngine
 import io.github.egt17baa.egtkorin.apps.PackageEvent
 import io.github.egt17baa.egtkorin.apps.ScanCursorStore
+import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.apps.TrackerSignatures
 import io.github.egt17baa.egtkorin.apps.androidRootSignals
 import io.github.egt17baa.egtkorin.apps.collectPackageEvents
@@ -55,10 +58,12 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import io.github.egt17baa.egtkorin.apps.pauseAppScan as persistPauseAndCancel
 import io.github.egt17baa.egtkorin.apps.resumeAppScan as clearPauseAndStart
 
@@ -154,10 +159,26 @@ class AppGraph(
     val installedApps: InstalledApps by lazy { AndroidInstalledApps(appContext) }
 
     /**
-     * The app alerts (Plan 5a task 12): told by [appScanner] after every write and delete; each background run of the
-     * scan is one [AppAlerts.batch].
+     * The app alerts (Plan 5a task 12): told by [appScanner] after every write and before every delete, and by
+     * [alertSweeper]; each background run of the scan is one [AppAlerts.batch].
      */
     val appAlerts: AppAlerts by lazy { AppAlerts(appContext) }
+
+    /**
+     * The process's only alert sweep (Plan 5b §5.2): over the app alerts' stored marks (Task 17 adds the files and the
+     * quarantine). It runs at start-up ([sweepAlerts] from `EgtKorinApplication`), at the start of every call of
+     * [appScanner], and when notifications become allowed ([MainActivity]).
+     */
+    val alertSweeper: AlertSweeper by lazy {
+        AlertSweeper(
+            ledgers = listOf(AppAlertLedger(db.appScans(), db.trustedApps(), appAlerts)),
+            port = AppAlerts.managerPort(appContext),
+            canPost = appAlerts::canPost,
+        )
+    }
+
+    /** What [AppAlerts.canPost] said the last time [checkAlertPermission] read it (null: not read yet). */
+    private val alertsAllowed = AtomicReference<Boolean?>(null)
 
     /** The app whose details an alert asked for (`MainActivity` sets it; the Apps tab, Task 13, navigates). */
     val appDetailRequests = AppDetailRequests()
@@ -176,6 +197,7 @@ class AppGraph(
             alerts = appAlerts,
             clock = System::currentTimeMillis,
             selfPackage = appContext.packageName,
+            sweeper = alertSweeper,
         )
     }
 
@@ -265,6 +287,37 @@ class AppGraph(
 
     /** Whether the `FULL` run is RUNNING (the Apps tab: «Pausar» only then). */
     val appScanFullRunning: Flow<Boolean> get() = AppScanScheduler.fullRunning(appContext)
+
+    /**
+     * A sweep of the alerts in the background, only while the app antivirus is on (its pass sweeps too, and only then;
+     * the sweep reads no row while it is off). Contained: a failure is logged.
+     */
+    fun sweepAlerts(reason: SweepReason) {
+        background.launch { sweepIfEnabled(reason) }
+    }
+
+    /**
+     * Reads [AppAlerts.canPost] in the background and sweeps when it went from false to true since the last read
+     * (`MainActivity.onResume`: the user may come back from the notification settings). The first read only records.
+     */
+    fun checkAlertPermission() {
+        background.launch {
+            val now = appAlerts.canPost()
+            val before = alertsAllowed.getAndSet(now)
+            if (now && before == false) sweepIfEnabled(SweepReason.PERMISSION_GRANTED)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Contained: settings that cannot be read mean no sweep now.
+    private suspend fun sweepIfEnabled(reason: SweepReason) {
+        try {
+            if (settings.settings.first().appScanEnabled) alertSweeper.sweep(reason)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("alert sweep ($reason) not run", e)
+        }
+    }
 
     /** The «Avisos de apps» channel; a failure is logged (the first alert tries again). */
     @Suppress("TooGenericExceptionCaught") // Contained: a channel that cannot be created must not stop the startup.

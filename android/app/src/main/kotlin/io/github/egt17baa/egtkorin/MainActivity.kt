@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import io.github.egt17baa.egtkorin.apps.AlertRequestHandler
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
+import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.ui.AppContent
@@ -115,10 +116,12 @@ class MainActivity :
             protection.onVpnResult(it.resultCode == RESULT_OK)
         }
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-            protection.onNotificationsResult(it)
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            protection.onNotificationsResult(granted)
             // The Apps tab's hint follows the answer (it reads AppAlerts.canPost again).
             home.refresh()
+            // What was found meanwhile is posted now (Plan 5b §5.2 point 6, the user's decision 7).
+            if (granted) graph.sweepAlerts(SweepReason.PERMISSION_GRANTED)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -165,6 +168,8 @@ class MainActivity :
         // The user may come back from the system settings (notifications) or after an update in the background.
         protection.refresh()
         home.refresh()
+        // Back from the notification settings with alerts now allowed: post what is pending (in the background).
+        graph.checkAlertPermission()
         // Spec Plan 5a §11 bis: a reconcile at every app open (with the module off the queue does nothing).
         try {
             AppScanScheduler.reconcileSoon(graph.appContext)

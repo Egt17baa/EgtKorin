@@ -25,23 +25,32 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Told after every row the scanner writes. [trusted]: the user trusts this package and [current] is signed by the
- * same certificate (an unknown signer is never trusted). Called on the scanner's thread; it must not block for long.
+ * Publishes the alert of every row the scanner writes, as [AlertPolicy.action] decides from the stored row (its
+ * `alertedKind` mark), and says what it did; the scanner then stores the mark ([Published]). [trusted]: the user trusts
+ * this package and [row] is signed by the same certificate (an unknown signer is never trusted). Called on the
+ * scanner's thread; it must not block for long.
  */
 fun interface AppAlertSink {
-    fun onResult(
-        previous: AppScanResultEntity?,
-        current: AppScanResultEntity,
+    fun publish(
+        row: AppScanResultEntity,
         trusted: Boolean,
-    )
+    ): Published
 
-    /** Told after [packageName]'s row was deleted (the app is gone). Called on the scanner's thread. */
-    fun onRemoved(packageName: String) {}
+    /** The same, from [AlertSweeper]: [quiet] shows a high-risk alert silently in its group. */
+    fun publish(
+        row: AppScanResultEntity,
+        trusted: Boolean,
+        quiet: Boolean,
+    ): Published = publish(row, trusted)
+
+    /** Told before [packageName]'s row is deleted (the app is gone): its alert is retired first. */
+    fun retire(packageName: String) {}
 }
 
 /**
  * The app scan queue (spec Plan 5a §7): one serial, cancellable queue. Per app: facts, native scan, score, Room,
- * alert. Every public method takes the queue, runs on [dispatcher] (I/O), checks cancellation between apps, opens at
+ * alert. Every public method takes the queue, first runs [sweeper]'s sweep (Plan 5b §5.2: «al empezar cada pasada»),
+ * runs on [dispatcher] (I/O), checks cancellation between apps, opens at
  * most one native session per call, writes each app in its own short statement (never one transaction for a pass)
  * and returns how many rows it wrote (skipped and deleted apps do not count). With the module off, or settings that
  * cannot be read, every method returns 0 and touches nothing. A Room write that fails (a full disk) ends the call:
@@ -75,6 +84,8 @@ class AppScanner(
     private val clock: () -> Long,
     private val selfPackage: String,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** The process's alert sweep: run at the start of every call, and the lock each write shares with it. */
+    private val sweeper: AlertSweeper? = null,
 ) : AppScanQueue {
     private val queue = Mutex()
     private val progressState = MutableStateFlow(ScanProgress.IDLE)
@@ -168,6 +179,8 @@ class AppScanner(
             queue.withLock {
                 val current = readSettings()
                 if (current?.appScanEnabled != true) return@withLock 0
+                // Contained by the sweeper: it never throws but cancellation.
+                sweeper?.sweep(SweepReason.PASS_START)
                 try {
                     block(current)
                 } finally {
@@ -360,6 +373,7 @@ class AppScanner(
     ): Plan =
         when {
             !sameApp(summary, stored) || stored.fullAnalysis != batch.requiresFull(summary.system) -> Plan.SCAN
+            verdictUnread(stored) -> Plan.SCAN
             stored.status == ScanStatus.FAILED -> if (retries(batch, stored)) Plan.SCAN else Plan.SKIP
             batch.force || stored.files.isEmpty() || stored.files.any { it.undecodable() } -> Plan.SCAN
             batch.hashesAt != null && stored.hashesListAtUnix != batch.hashesAt -> Plan.REMATCH
@@ -412,6 +426,7 @@ class AppScanner(
         batch: Batch,
         stored: AppScanResultEntity,
     ): Rematch {
+        if (verdictUnread(stored)) return Rematch.NeedsScan
         val hashes = storedHashes(stored) ?: return Rematch.NeedsScan
         val found =
             try {
@@ -568,36 +583,59 @@ class AppScanner(
     // ---- Room and the alert sink ----
 
     /**
-     * Writes [row] (one statement) and tells the alert sink; a failing sink is logged and the queue goes on. The trust
-     * is read first; once the write starts, "write and tell" runs to the end even if the call is cancelled, so a stored
-     * row never misses its alert (the alert policy only posts on a change, so a lost one would never come back).
+     * Writes [row] and its alert, in this order (spec Plan 5b §5.2 point 3): (1) the row, with the mark
+     * [AlertPolicy.carriedMark] gives (a new alert merited clears it; nothing else touches it); (2) the sink publishes
+     * what the stored row asks for; (3) the mark of what was published (null when retired). Without permission (3) is
+     * not written, so the sweep posts it later; if the process dies between (1) and (3), the sweep posts it at the next
+     * start. A failing sink is logged and the queue goes on. The trust is read first; once the write starts it runs to
+     * the end even if the call is cancelled, alone with the sweeps, and the mark it carries is the stored one of now.
      */
     private suspend fun write(
         previous: AppScanResultEntity?,
         row: AppScanResultEntity,
     ): AppScanResultEntity {
         val isTrusted = isTrusted(row)
-        withContext(NonCancellable) {
-            results.upsert(row)
-            tellAlerts("app scan: alert failed") { alerts.onResult(previous, row, isTrusted) }
+        return withContext(NonCancellable) {
+            alone {
+                // The stored mark of now: a sweep may have written it since [previous] was read.
+                val before = previous?.copy(alertedKind = results.get(previous.packageName)?.alertedKind)
+                val marked = row.copy(alertedKind = AlertPolicy.carriedMark(before, row, isTrusted))
+                results.upsert(marked)
+                val action = AlertPolicy.action(marked, isTrusted)
+                val published =
+                    tellAlerts("app scan: alert failed", Published.NOTHING) { alerts.publish(marked, isTrusted) }
+                when {
+                    published == Published.POSTED && action is AlertAction.Post -> {
+                        results.setAlerted(marked.packageName, action.kind)
+                    }
+
+                    published == Published.RETIRED -> {
+                        results.setAlerted(marked.packageName, null)
+                    }
+                }
+                marked
+            }
         }
-        return row
     }
+
+    /** Runs [block] alone with the alert sweeps (none: as it is). */
+    private suspend fun <T> alone(block: suspend () -> T): T = sweeper?.exclusive(block) ?: block()
 
     /** The only call into the alert sink: cancellation passes, any other failure is logged and the queue goes on. */
     @Suppress("TooGenericExceptionCaught") // The alert sink must never stop the queue.
-    private inline fun tellAlerts(
+    private inline fun <T> tellAlerts(
         what: String,
-        tell: () -> Unit,
-    ) {
+        fallback: T,
+        tell: () -> T,
+    ): T =
         try {
             tell()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             safeLog(what, e)
+            fallback
         }
-    }
 
     /** Trusted only with a trust row and the same known signer; a trust row that cannot be read is no trust. */
     @Suppress("TooGenericExceptionCaught") // A trust row that cannot be read is no trust; cancellation is rethrown.
@@ -622,15 +660,18 @@ class AppScanner(
     }
 
     /**
-     * Deletes in statements of at most 900 names (SQLite's 999 bound variables before 3.32, API 26–29), then tells the
-     * alert sink about each name of the statement; a failing sink is logged and the queue goes on. Like [write], each
-     * "delete and tell" runs to the end once started, even if the call is cancelled.
+     * Deletes in statements of at most 900 names (SQLite's 999 bound variables before 3.32, API 26–29). Each name's
+     * alert is retired first, then the rows are deleted (spec Plan 5b §5.2 point 5: a process that dies in between
+     * leaves a row without an alert, never an alert without a row); a failing sink is logged and the queue goes on.
+     * Like [write], each "retire and delete" runs to the end once started, even if the call is cancelled.
      */
     private suspend fun delete(names: List<String>) {
         names.chunked(MAX_DELETE_NAMES).forEach { chunk ->
             withContext(NonCancellable) {
-                results.delete(chunk)
-                chunk.forEach { name -> tellAlerts("app scan: alert removal failed") { alerts.onRemoved(name) } }
+                alone {
+                    chunk.forEach { name -> tellAlerts("app scan: alert removal failed", Unit) { alerts.retire(name) } }
+                    results.delete(chunk)
+                }
             }
         }
     }

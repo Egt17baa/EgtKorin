@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.apps
 
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -54,6 +55,16 @@ object Verdicts {
             RiskLevel.MEDIUM -> AppVerdict.MEDIUM
             RiskLevel.LOW -> AppVerdict.LOW
         }
+}
+
+/**
+ * A row whose verdict was not read while its status says it was analysed (spec Plan 5b §5.6, §5.12): an unknown stored
+ * verdict reads as UNSCANNED (Plan 5b Task 4), and every valid write pairs UNSCANNED with FAILED only. Such a row is
+ * analysed again from its APKs: never skipped, re-matched or re-scored.
+ */
+internal fun verdictUnread(row: AppScanResultEntity): Boolean {
+    val unscanned = row.verdict == AppVerdict.UNSCANNED
+    return unscanned && row.status != ScanStatus.FAILED
 }
 
 /**

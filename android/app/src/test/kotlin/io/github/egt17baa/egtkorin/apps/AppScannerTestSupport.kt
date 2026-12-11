@@ -166,6 +166,12 @@ internal class FakeResults : AppScanDao {
     val upserts = mutableListOf<AppScanResultEntity>()
     var failNextGet = false
 
+    /** Each package's row as it was before its last upsert (null: none): what the scanner replaced. */
+    val replaced = mutableMapOf<String, AppScanResultEntity?>()
+
+    /** Every write in order: "upsert <name>", "delete <names>", "mark <name> <kind>". */
+    val writes = mutableListOf<String>()
+
     /** Runs after a row is stored, inside `upsert`: like Room, a cancellation here finds the row already written. */
     var afterUpsert: suspend () -> Unit = {}
 
@@ -188,12 +194,15 @@ internal class FakeResults : AppScanDao {
 
     override suspend fun upsert(r: AppScanResultEntity) {
         upserts += r
+        writes += "upsert ${r.packageName}"
+        replaced[r.packageName] = rows[r.packageName]
         rows[r.packageName] = r
         afterUpsert()
     }
 
     override suspend fun delete(packageNames: List<String>) {
         deletes += packageNames
+        writes += "delete ${packageNames.joinToString(",")}"
         packageNames.forEach { rows.remove(it) }
         afterDelete()
     }
@@ -202,6 +211,7 @@ internal class FakeResults : AppScanDao {
         packageName: String,
         kind: String?,
     ) {
+        writes += "mark $packageName $kind"
         rows[packageName]?.let { rows[packageName] = it.copy(alertedKind = kind) }
     }
 }
@@ -286,6 +296,43 @@ abstract class AppScannerFixture {
     internal var alertError: RuntimeException? = null
     internal var now = 50 * DAY_MS
 
+    /** What the recording sink answers; by default nothing was done, so no mark is written. */
+    internal var answer: (AppScanResultEntity, Boolean) -> Published = { _, _ -> Published.NOTHING }
+
+    /** Replaces the recording sink (a test with the real `AppAlerts`). */
+    internal var sink: AppAlertSink? = null
+
+    /** The scanner's alert sweep (none by default). */
+    internal var sweeper: AlertSweeper? = null
+
+    /** The recording sink: each publish is an [Alert] (its previous row is the one the upsert replaced). */
+    internal val recordingSink =
+        object : AppAlertSink {
+            override fun publish(
+                row: AppScanResultEntity,
+                trusted: Boolean,
+            ): Published {
+                alertError?.let { throw it }
+                alerts += Alert(results.replaced[row.packageName], row, trusted)
+                return answer(row, trusted)
+            }
+
+            override fun retire(packageName: String) {
+                alertError?.let { throw it }
+                removed += packageName
+            }
+        }
+
+    /** A sink answer that does what the policy says, as `AppAlerts` does with notifications [allowed]. */
+    internal fun policyAnswer(allowed: () -> Boolean = { true }): (AppScanResultEntity, Boolean) -> Published =
+        { row, trusted ->
+            when (AlertPolicy.action(row, trusted)) {
+                AlertAction.None -> Published.NOTHING
+                AlertAction.Retire -> Published.RETIRED
+                is AlertAction.Post -> if (allowed()) Published.POSTED else Published.NOT_PERMITTED
+            }
+        }
+
     internal fun scanner(scope: TestScope? = null) =
         AppScanner(
             apps = apps,
@@ -299,25 +346,11 @@ abstract class AppScannerFixture {
                 events += "hashesAt"
                 hashesAt
             },
-            alerts =
-                object : AppAlertSink {
-                    override fun onResult(
-                        previous: AppScanResultEntity?,
-                        current: AppScanResultEntity,
-                        trusted: Boolean,
-                    ) {
-                        alertError?.let { throw it }
-                        alerts += Alert(previous, current, trusted)
-                    }
-
-                    override fun onRemoved(packageName: String) {
-                        alertError?.let { throw it }
-                        removed += packageName
-                    }
-                },
+            alerts = sink ?: recordingSink,
             clock = { now },
             selfPackage = SELF,
             dispatcher = scope?.let { UnconfinedTestDispatcher(it.testScheduler) } ?: Dispatchers.IO,
+            sweeper = sweeper,
         )
 
     @Suppress("LongParameterList") // Each test names only what it changes.

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.apps
 
+import android.app.Notification
+import android.service.notification.StatusBarNotification
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -191,5 +195,247 @@ class AppScannerAlertTest : AppScannerFixture() {
             // Cancellation is still checked before the next app: the changed "kept" was not scanned.
             assertTrue(engine.scans.isEmpty())
             assertTrue(results.upserts.isEmpty())
+        }
+
+    // ---- the stored mark (Plan 5b Task 5, spec §5.2 points 3, 5, 6) ----
+
+    private val base = "/data/app/a/base.apk"
+
+    @Test
+    fun mark_written_only_after_post() =
+        runTest {
+            apps.install(appFacts("a"))
+            engine.malware += hashOf(base)
+            val policy = policyAnswer()
+            var storedAtPublish: AppScanResultEntity? = null
+            answer = { row, trusted ->
+                storedAtPublish = results.rows[row.packageName]
+                policy(row, trusted)
+            }
+
+            scanner(this).scanPackages(listOf("a"))
+
+            // (1) the row, unmarked; (2) the publish found it stored; (3) the mark of what was posted.
+            assertEquals(AppVerdict.KNOWN_MALWARE, storedAtPublish?.verdict)
+            assertNull(storedAtPublish?.alertedKind)
+            assertEquals(listOf("upsert a", "mark a KNOWN_MALWARE"), results.writes)
+            assertEquals("KNOWN_MALWARE", results.rows.getValue("a").alertedKind)
+
+            // A sink that did nothing, or failed, writes no mark.
+            results.writes.clear()
+            apps.install(appFacts("b"))
+            engine.malware += hashOf("/data/app/b/base.apk")
+            alertError = IllegalStateException("notification refused")
+            scanner(this).scanPackages(listOf("b"))
+            assertEquals(listOf("upsert b"), results.writes)
+            assertNull(results.rows.getValue("b").alertedKind)
+        }
+
+    @Test
+    fun no_permission_leaves_mark_null() =
+        runTest {
+            apps.install(appFacts("a"))
+            engine.malware += hashOf(base)
+            var allowed = false
+            val policy = policyAnswer { allowed }
+            val answers = mutableListOf<Published>()
+            answer = { row, trusted -> policy(row, trusted).also { answers += it } }
+            val s = scanner(this)
+
+            s.scanPackages(listOf("a"))
+            assertEquals(listOf(Published.NOT_PERMITTED), answers)
+            assertEquals(listOf("upsert a"), results.writes)
+            assertNull(results.rows.getValue("a").alertedKind)
+
+            // The same verdict written again once allowed is posted then: it was never marked.
+            allowed = true
+            s.scanPackages(listOf("a"), force = true)
+            assertEquals(listOf(Published.NOT_PERMITTED, Published.POSTED), answers)
+            assertEquals("KNOWN_MALWARE", results.rows.getValue("a").alertedKind)
+        }
+
+    @Test
+    fun removed_app_alert_cancelled_before_row_delete() =
+        runTest {
+            sink =
+                object : AppAlertSink {
+                    override fun publish(
+                        row: AppScanResultEntity,
+                        trusted: Boolean,
+                    ) = Published.NOTHING
+
+                    override fun retire(packageName: String) {
+                        results.writes += "retire $packageName"
+                    }
+                }
+            // An uninstall found by a pass.
+            apps.install(appFacts("kept"))
+            store(row("kept"))
+            store(row("gone", verdict = AppVerdict.KNOWN_MALWARE).copy(alertedKind = "KNOWN_MALWARE"))
+            val s = scanner(this)
+            s.reconcile()
+            assertEquals(listOf("retire gone", "delete gone"), results.writes)
+
+            // An app found gone by a single scan.
+            results.writes.clear()
+            store(row("later", verdict = AppVerdict.HIGH).copy(alertedKind = "HIGH_RISK"))
+            s.scanPackages(listOf("later"))
+            assertEquals(listOf("retire later", "delete later"), results.writes)
+        }
+
+    @Test
+    fun new_known_hash_resets_mark_and_alerts_again() =
+        runTest {
+            val split = "/data/app/a/split.apk"
+            store(
+                row(
+                    "a",
+                    verdict = AppVerdict.KNOWN_MALWARE,
+                    files = listOf(ScannedFile("base.apk", hashOf(base), true, null)),
+                ).copy(alertedKind = "KNOWN_MALWARE"),
+            )
+            engine.malware += listOf(hashOf(base), hashOf(split))
+            answer = policyAnswer()
+            val s = scanner(this)
+
+            // The same known set again: the mark is carried, nothing is posted.
+            apps.install(appFacts("a"))
+            s.scanPackages(listOf("a"), force = true)
+            assertEquals("KNOWN_MALWARE", alerts.last().current.alertedKind)
+            assertEquals(listOf("upsert a"), results.writes)
+
+            // A new known hash (an update adds a known split): the mark is cleared, posted and written again.
+            results.writes.clear()
+            apps.install(appFacts("a", version = 2, paths = listOf(base, split)))
+            s.scanPackages(listOf("a"))
+            assertNull(alerts.last().current.alertedKind)
+            assertEquals(listOf("upsert a", "mark a KNOWN_MALWARE"), results.writes)
+        }
+
+    @Test
+    fun signer_change_resets_mark() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            answer = policyAnswer()
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
+            assertEquals(listOf("upsert a", "mark a HIGH_RISK"), results.writes)
+
+            // An update with the same signer: still high, the mark is carried, nothing is posted.
+            results.writes.clear()
+            apps.install(appFacts("a", version = 2, accessibility = true))
+            s.scanPackages(listOf("a"))
+            assertEquals("HIGH_RISK", alerts.last().current.alertedKind)
+            assertEquals(listOf("upsert a"), results.writes)
+
+            // Another signer (a repackaged app): the mark is cleared and the alert posted again.
+            results.writes.clear()
+            apps.install(appFacts("a", version = 3, signing = "sig-2", accessibility = true))
+            s.scanPackages(listOf("a"))
+            assertNull(alerts.last().current.alertedKind)
+            assertEquals(listOf("upsert a", "mark a HIGH_RISK"), results.writes)
+        }
+
+    @Test
+    fun retired_alert_clears_mark() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            answer = policyAnswer()
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals("HIGH_RISK", results.rows.getValue("a").alertedKind)
+
+            // An update that is no longer high risk: the stored mark is carried, retired, then cleared.
+            results.writes.clear()
+            apps.install(appFacts("a", version = 2, accessibility = false))
+            s.scanPackages(listOf("a"))
+            assertEquals("HIGH_RISK", alerts.last().current.alertedKind)
+            assertEquals(listOf("upsert a", "mark a null"), results.writes)
+            assertNull(results.rows.getValue("a").alertedKind)
+        }
+
+    /** An [AlertPort] with no active notification (the sweep's orphan step finds nothing). */
+    private val noNotifications =
+        object : AlertPort {
+            override fun notify(
+                tag: String?,
+                id: Int,
+                notification: Notification,
+            ) = error("the sweep posts through the sink")
+
+            override fun cancel(
+                tag: String?,
+                id: Int,
+            ) = error("the sweep retires through the sink")
+
+            override fun active(): List<StatusBarNotification> = emptyList()
+        }
+
+    @Test
+    fun sweep_runs_at_pass_start() =
+        runTest {
+            val policy = policyAnswer()
+            answer = { row, trusted ->
+                events += "publish ${row.packageName}"
+                policy(row, trusted)
+            }
+            sweeper = AlertSweeper(listOf(AppAlertLedger(results, trusted, recordingSink)), noNotifications) { true }
+            apps.install(appFacts("k"))
+            val s = scanner(this)
+            val calls: List<suspend () -> Unit> =
+                listOf(
+                    { s.scanPackages(listOf("other")) },
+                    { s.scanAll() },
+                    { s.reconcile() },
+                    { s.rematchHashes() },
+                    { s.rescore(null) },
+                )
+            for ((i, call) in calls.withIndex()) {
+                // A match stored by a process that died before posting it.
+                store(row("k", verdict = AppVerdict.KNOWN_MALWARE))
+                events.clear()
+
+                call()
+
+                assertEquals("call $i", "KNOWN_MALWARE", results.rows.getValue("k").alertedKind)
+                assertEquals("call $i: swept first", "publish k", events.first())
+            }
+
+            // With the module off a call touches nothing, the sweep included.
+            store(row("k", verdict = AppVerdict.KNOWN_MALWARE))
+            settings.state.value = settings.state.value.copy(appScanEnabled = false)
+            s.scanAll()
+            assertNull(results.rows.getValue("k").alertedKind)
+        }
+
+    @Test
+    fun a_sweep_between_read_and_write_is_not_posted_twice() =
+        runTest {
+            val policy = policyAnswer()
+            val answers = mutableListOf<Pair<String, Published>>()
+            answer = { row, trusted -> policy(row, trusted).also { answers += row.packageName to it } }
+            // Another coroutine's sweep (start-up, a granted permission): not the scanner's own.
+            val sweep = AlertSweeper(listOf(AppAlertLedger(results, trusted, recordingSink)), noNotifications) { true }
+            apps.install(appFacts("a"))
+            engine.malware += hashOf(base)
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(listOf("a" to Published.POSTED), answers)
+
+            // Unmarked again (not permitted then); a sweep runs after the scanner read the row, before its write.
+            results.setAlerted("a", null)
+            var swept = false
+            trusted.beforeGet = {
+                if (!swept) {
+                    swept = true
+                    sweep.sweep(SweepReason.PERMISSION_GRANTED)
+                }
+            }
+            s.scanPackages(listOf("a"), force = true)
+
+            // Posted once, by the sweep: the write carried the mark the sweep had just stored.
+            assertEquals(listOf("a" to Published.POSTED, "a" to Published.POSTED, "a" to Published.NOTHING), answers)
+            assertEquals("KNOWN_MALWARE", results.rows.getValue("a").alertedKind)
         }
 }

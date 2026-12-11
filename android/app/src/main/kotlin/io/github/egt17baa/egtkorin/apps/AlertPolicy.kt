@@ -8,9 +8,11 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 enum class AlertKind { KNOWN_MALWARE, HIGH_RISK }
 
 /**
- * When an app alerts (spec Plan 5a §2.3, Task 12 ruling 2). An alert is posted only when what the row merits changes,
- * never on a write that changes nothing (an unchanged verdict, a held downgrade, a re-match that only moves
- * `hashesListAtUnix`), so a dismissed alert stays dismissed. Pure: no Android, no I/O.
+ * When an app alerts (spec Plan 5a §2.3, Task 12 ruling 2; Plan 5b §5.2). What to do is decided from what is stored
+ * ([action]): what the row merits ([standing]) against the kind stored as published (`alertedKind`). A write keeps the
+ * stored mark unless [decide] finds a new alert merited ([carriedMark]), so a write that changes nothing (an unchanged
+ * verdict, a held downgrade, a re-match that only moves `hashesListAtUnix`) posts nothing and a dismissed alert stays
+ * dismissed. Pure: no Android, no I/O.
  */
 object AlertPolicy {
     private const val MAX_LABEL = 40
@@ -53,6 +55,33 @@ object AlertPolicy {
                 }
             }
         return kind.takeIf { changed }
+    }
+
+    /**
+     * The mark a write stores with [current] (spec Plan 5b §5.2 point 3): null when [decide] finds a new alert merited
+     * (a first match, a new known hash, a changed signer), so it is posted; otherwise [previous]'s mark, untouched.
+     */
+    fun carriedMark(
+        previous: AppScanResultEntity?,
+        current: AppScanResultEntity,
+        trusted: Boolean,
+    ): String? = if (decide(previous, current, trusted) != null) null else previous?.alertedKind
+
+    /**
+     * What to do with [row]'s alert now: post what it merits when that is not the stored mark (the stored kind may be
+     * another one, or one this version does not know), retire a stored mark it no longer merits, or nothing.
+     */
+    fun action(
+        row: AppScanResultEntity,
+        trusted: Boolean,
+    ): AlertAction {
+        val merits = standing(row, trusted)?.name
+        val marked = row.alertedKind
+        return when {
+            merits != null && merits != marked -> AlertAction.Post(merits)
+            merits == null && marked != null -> AlertAction.Retire
+            else -> AlertAction.None
+        }
     }
 
     /**

@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin
 
 import android.app.Application
 import io.github.egt17baa.egtkorin.analyzer.isAnalyzerProcess
+import io.github.egt17baa.egtkorin.apps.SweepReason
 
 /**
  * Holds the process's single [AppGraph]. The same class also starts the isolated `:analyzer` process
@@ -20,7 +21,8 @@ class EgtKorinApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         if (inAnalyzer) return
-        // The app's own process: nothing starts here yet.
+        // The app's own process: the alerts a dying process stored but did not post (Plan 5b §5.2), in the background.
+        graph.sweepAlerts(SweepReason.APP_START)
     }
 
     internal companion object {

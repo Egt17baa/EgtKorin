@@ -118,9 +118,22 @@ class AppAlertsTest {
 
     private fun high(name: String) = row(name, AppVerdict.HIGH)
 
-    private fun postMalware(name: String) = alerts.onResult(null, malware(name), false)
+    private fun postMalware(name: String) = alerts.publish(malware(name), false)
 
-    private fun postHigh(name: String) = alerts.onResult(null, high(name), false)
+    private fun postHigh(name: String) = alerts.publish(high(name), false)
+
+    /**
+     * As the scanner writes [current] over [previous] (whose alert, if it merited one, was posted and marked): the mark
+     * [AlertPolicy.carriedMark] gives, then the publish.
+     */
+    private fun write(
+        previous: AppScanResultEntity?,
+        current: AppScanResultEntity,
+        trusted: Boolean,
+    ): Published {
+        val before = previous?.let { it.copy(alertedKind = AlertPolicy.standing(it, false)?.name) }
+        return alerts.publish(current.copy(alertedKind = AlertPolicy.carriedMark(before, current, trusted)), trusted)
+    }
 
     private fun alertOf(name: String): Notification? = shadowOf(manager).getNotification(name, AppAlerts.ID_BASE)
 
@@ -177,7 +190,7 @@ class AppAlertsTest {
         manager.deleteNotificationChannel(AppAlerts.CHANNEL)
         val fresh = AppAlerts(context, port)
 
-        fresh.onResult(null, malware("com.a"), false)
+        fresh.publish(malware("com.a"), false)
 
         assertNotNull(manager.getNotificationChannel(AppAlerts.CHANNEL))
         assertNotNull(alertOf("com.a"))
@@ -191,9 +204,9 @@ class AppAlertsTest {
             alerts.batch {
                 postMalware("com.a")
                 postHigh("com.b")
-                alerts.onResult(high("com.b"), row("com.b", AppVerdict.LOW), false)
+                write(high("com.b"), row("com.b", AppVerdict.LOW), false)
                 alerts.cancel("com.a")
-                alerts.onRemoved("com.b")
+                alerts.retire("com.b")
             }
 
             assertTrue(calls.isNotEmpty())
@@ -217,10 +230,10 @@ class AppAlertsTest {
                 row("com.e", AppVerdict.MEDIUM) to row("com.e", AppVerdict.UNSCANNED),
             )
         for ((previous, current) in rewrites) {
-            alerts.onResult(previous, current, false)
+            write(previous, current, false)
         }
         // A trusted app that was never high: nothing either.
-        alerts.onResult(row("com.f", AppVerdict.MEDIUM), high("com.f"), true)
+        write(row("com.f", AppVerdict.MEDIUM), high("com.f"), true)
 
         assertEquals(emptyList<String>(), calls)
     }
@@ -228,15 +241,15 @@ class AppAlertsTest {
     @Test
     fun alert_is_cancelled_when_the_verdict_leaves() {
         postHigh("com.a")
-        alerts.onResult(high("com.a"), row("com.a", AppVerdict.MEDIUM), false)
+        write(high("com.a"), row("com.a", AppVerdict.MEDIUM), false)
         assertNull(alertOf("com.a"))
 
         postHigh("com.b")
-        alerts.onResult(high("com.b"), high("com.b"), true)
+        write(high("com.b"), high("com.b"), true)
         assertNull(alertOf("com.b"))
 
         postMalware("com.c")
-        alerts.onResult(malware("com.c"), row("com.c", AppVerdict.UNSCANNED), false)
+        write(malware("com.c"), row("com.c", AppVerdict.UNSCANNED), false)
         assertNull(alertOf("com.c"))
     }
 
@@ -245,8 +258,8 @@ class AppAlertsTest {
         postMalware("com.a")
         postHigh("com.b")
 
-        alerts.onRemoved("com.a")
-        alerts.onRemoved("com.b")
+        alerts.retire("com.a")
+        alerts.retire("com.b")
 
         assertNull(alertOf("com.a"))
         assertNull(alertOf("com.b"))
@@ -258,7 +271,7 @@ class AppAlertsTest {
         manager.cancel("com.a", AppAlerts.ID_BASE) // the user swipes it away
         calls.clear()
 
-        alerts.onResult(high("com.a"), high("com.a").copy(scannedAtMs = 5), false)
+        write(high("com.a"), high("com.a").copy(scannedAtMs = 5), false)
 
         assertNull(alertOf("com.a"))
         assertEquals(emptyList<String>(), calls)
@@ -435,7 +448,7 @@ class AppAlertsTest {
 
         alerts.cancel("com.a")
         assertEquals("2 apps with high risk", summary()!!.texts())
-        alerts.onRemoved("com.b")
+        alerts.retire("com.b")
         assertNull(summary())
     }
 
@@ -507,7 +520,7 @@ class AppAlertsTest {
     @Test
     fun malware_body_shows_the_package_name_as_given_not_through_the_label_cleaner() {
         // A label that the cleaner changes must not change the package line.
-        alerts.onResult(null, row("com.my_app.x", AppVerdict.KNOWN_MALWARE, label = "Evil‮\nBank"), false)
+        alerts.publish(row("com.my_app.x", AppVerdict.KNOWN_MALWARE, label = "Evil‮\nBank"), false)
 
         val n = alertOf("com.my_app.x")!!
         assertEquals("Known-malware match: Evil Bank", titleOf("com.my_app.x"))
@@ -543,8 +556,8 @@ class AppAlertsTest {
     @Test
     fun high_body_is_the_first_two_reasons_and_never_says_malware() {
         val reasons = listOf("SMS", "GONE", "OVERLAY", "CONTACTS")
-        alerts.onResult(null, row("com.a", AppVerdict.HIGH, reasons = reasons), false)
-        alerts.onResult(null, row("com.b", AppVerdict.HIGH, reasons = emptyList()), false)
+        alerts.publish(row("com.a", AppVerdict.HIGH, reasons = reasons), false)
+        alerts.publish(row("com.b", AppVerdict.HIGH, reasons = emptyList()), false)
 
         val a = alertOf("com.a")!!
         assertEquals("High risk: Label com.a", a.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
@@ -567,9 +580,9 @@ class AppAlertsTest {
 
     @Test
     fun label_is_one_clean_line() {
-        alerts.onResult(null, row("com.a", AppVerdict.HIGH, label = "Evil‮\nBank⁦"), false)
-        alerts.onResult(null, row("com.b", AppVerdict.KNOWN_MALWARE, label = " ‏ "), false)
-        alerts.onResult(null, row("com.c", AppVerdict.HIGH, label = "z".repeat(80)), false)
+        alerts.publish(row("com.a", AppVerdict.HIGH, label = "Evil‮\nBank⁦"), false)
+        alerts.publish(row("com.b", AppVerdict.KNOWN_MALWARE, label = " ‏ "), false)
+        alerts.publish(row("com.c", AppVerdict.HIGH, label = "z".repeat(80)), false)
 
         assertEquals("High risk: Evil Bank", titleOf("com.a"))
         assertEquals("Known-malware match: com.b", titleOf("com.b"))

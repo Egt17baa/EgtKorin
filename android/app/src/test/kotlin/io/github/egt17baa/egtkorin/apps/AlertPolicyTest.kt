@@ -229,4 +229,60 @@ class AlertPolicyTest {
         )
         assertEquals(emptyList<RiskReason>(), AlertPolicy.highReasons(listOf("GONE")))
     }
+
+    // ---- decided from what is stored (Plan 5b Task 5, spec §5.2 points 3–4) ----
+
+    private fun AppScanResultEntity.marked(kind: String?) = copy(alertedKind = kind)
+
+    @Test
+    fun action_posts_what_is_merited_and_not_marked() {
+        assertEquals(AlertAction.Post("KNOWN_MALWARE"), AlertPolicy.action(malware, false))
+        assertEquals(AlertAction.Post("KNOWN_MALWARE"), AlertPolicy.action(malware, true))
+        assertEquals(AlertAction.Post("HIGH_RISK"), AlertPolicy.action(high, false))
+        // Marked with another kind (or one this version does not know): what is merited now is posted.
+        assertEquals(AlertAction.Post("KNOWN_MALWARE"), AlertPolicy.action(malware.marked("HIGH_RISK"), false))
+        assertEquals(AlertAction.Post("HIGH_RISK"), AlertPolicy.action(high.marked("KNOWN_MALWARE"), false))
+        assertEquals(AlertAction.Post("HIGH_RISK"), AlertPolicy.action(high.marked("FUTURE_KIND"), false))
+    }
+
+    @Test
+    fun action_is_none_when_the_mark_is_what_is_merited() {
+        // A dismissed alert keeps its mark: it does not come back.
+        assertEquals(AlertAction.None, AlertPolicy.action(malware.marked("KNOWN_MALWARE"), false))
+        assertEquals(AlertAction.None, AlertPolicy.action(high.marked("HIGH_RISK"), false))
+        for (verdict in AppVerdict.entries - AppVerdict.KNOWN_MALWARE - AppVerdict.HIGH) {
+            assertEquals("$verdict", AlertAction.None, AlertPolicy.action(row(verdict), false))
+        }
+        assertEquals(AlertAction.None, AlertPolicy.action(high, true))
+    }
+
+    @Test
+    fun action_retires_a_mark_no_longer_merited() {
+        for (verdict in AppVerdict.entries - AppVerdict.KNOWN_MALWARE - AppVerdict.HIGH) {
+            assertEquals("$verdict", AlertAction.Retire, AlertPolicy.action(row(verdict).marked("HIGH_RISK"), false))
+            val malwareMark = row(verdict).marked("KNOWN_MALWARE")
+            assertEquals("$verdict", AlertAction.Retire, AlertPolicy.action(malwareMark, false))
+        }
+        // A trusted high-risk app with a mark (Plan 5b [B2] back-fills one) is retired.
+        assertEquals(AlertAction.Retire, AlertPolicy.action(high.marked("HIGH_RISK"), true))
+    }
+
+    @Test
+    fun carried_mark_is_cleared_only_by_a_new_alert() {
+        val markedMalware = malware.marked("KNOWN_MALWARE")
+        val markedHigh = high.marked("HIGH_RISK")
+        // First match, first high: nothing to carry.
+        assertNull(AlertPolicy.carriedMark(null, malware, false))
+        assertNull(AlertPolicy.carriedMark(row(AppVerdict.LOW).marked("HIGH_RISK"), malware, false))
+        // A new known hash, a changed signer: cleared, so the alert is posted again.
+        val two = malware.copy(files = listOf(file("a", known = true), file("b", known = true)))
+        assertNull(AlertPolicy.carriedMark(markedMalware, two, false))
+        assertNull(AlertPolicy.carriedMark(markedHigh, high.copy(signingDigest = "sig-2"), false))
+        // Anything else carries the stored mark untouched (also a mark a sweep is about to retire).
+        assertEquals("KNOWN_MALWARE", AlertPolicy.carriedMark(markedMalware, malware.copy(scannedAtMs = 9), false))
+        assertEquals("HIGH_RISK", AlertPolicy.carriedMark(markedHigh, high.copy(hashesListAtUnix = 200), false))
+        assertEquals("HIGH_RISK", AlertPolicy.carriedMark(markedHigh, row(AppVerdict.MEDIUM), false))
+        assertEquals("HIGH_RISK", AlertPolicy.carriedMark(markedHigh, high, true))
+        assertNull(AlertPolicy.carriedMark(high, high, false))
+    }
 }

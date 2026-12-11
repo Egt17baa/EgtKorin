@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.apps
+
+import android.service.notification.StatusBarNotification
+
+/**
+ * What to do with a stored row's alert (spec Plan 5b §5.2 point 4): what the row merits now against what is stored as
+ * published (its `alertedKind` mark).
+ */
+sealed interface AlertAction {
+    /** The row merits [kind] and that is not what is stored as published: post it. */
+    data class Post(
+        val kind: String,
+    ) : AlertAction
+
+    /** The row merits no alert and one is stored as published: retire it and clear the mark. */
+    data object Retire : AlertAction
+
+    /** What the row merits is what is stored: nothing to do (a dismissed alert stays dismissed). */
+    data object None : AlertAction
+}
+
+/** What a sink did with one alert. Only [POSTED] and [RETIRED] change the stored mark. */
+enum class Published {
+    /** Shown now: the mark becomes the posted kind. */
+    POSTED,
+
+    /** Cancelled: the mark becomes null. */
+    RETIRED,
+
+    /** Merited, but notifications are not allowed now: the mark is not written, so it is posted once they are. */
+    NOT_PERMITTED,
+
+    /** Nothing to do, or the notification call failed (logged): the mark is not written. */
+    NOTHING,
+}
+
+/** One row whose [action] is not [AlertAction.None]. [quietGroup]: a grouped alert a sweep shows silently (risk). */
+data class LedgerEntry(
+    val key: String,
+    val action: AlertAction,
+    val quietGroup: Boolean,
+)
+
+/**
+ * The stored alert marks of one source (apps here; files and quarantine in Plan 5b Task 17), as [AlertSweeper] reads
+ * and writes them. A key names one row and one notification of that source.
+ */
+interface AlertLedger {
+    /** Every row whose action is not [AlertAction.None]. */
+    suspend fun pending(): List<LedgerEntry>
+
+    /**
+     * Carries out [entry] if its row still asks for exactly that action ([Published.NOTHING] otherwise). [quiet]
+     * shows a grouped alert silently. A [AlertAction.Retire] entry whose row is gone still cancels the notification.
+     */
+    suspend fun publish(
+        entry: LedgerEntry,
+        quiet: Boolean,
+    ): Published
+
+    /** Stores [kind] (null: nothing published) as the mark of [key]'s row; a key without a row is ignored. */
+    suspend fun mark(
+        key: String,
+        kind: String?,
+    )
+
+    /** The keys that have a row. */
+    suspend fun liveKeys(): Set<String>
+
+    /** The key of [n] if it is one of this source's alerts, else null (never a summary, never another source's). */
+    fun owns(n: StatusBarNotification): String?
+}

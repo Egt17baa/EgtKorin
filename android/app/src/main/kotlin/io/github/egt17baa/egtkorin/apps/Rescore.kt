@@ -29,9 +29,10 @@ internal sealed interface Rescored {
     ) : Rescored
 }
 
-/** Unchanged, fully analysed rows that a re-score may touch: not FAILED, not KNOWN_MALWARE. */
+/** Unchanged, fully analysed rows that a re-score may touch: not FAILED, not KNOWN_MALWARE, verdict read. */
 internal fun rescorable(row: AppScanResultEntity): Boolean =
     row.status != ScanStatus.FAILED &&
+        !verdictUnread(row) &&
         row.verdict != AppVerdict.KNOWN_MALWARE &&
         row.fullAnalysis &&
         row.files.isNotEmpty()

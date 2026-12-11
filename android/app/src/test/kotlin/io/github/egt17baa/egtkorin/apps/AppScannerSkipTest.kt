@@ -171,4 +171,47 @@ class AppScannerSkipTest : AppScannerFixture() {
                     .files.size,
             )
         }
+
+    // ---- a verdict that was not read (Plan 5b Task 5, review T4-M3; spec §5.6, §5.12) ----
+
+    @Test
+    fun unknown_verdict_with_known_status_is_rescanned() =
+        runTest {
+            // An unknown stored verdict reads as UNSCANNED (Task 4); its status was read as COMPLETE or PARTIAL.
+            apps.install(appFacts("a"))
+            apps.install(appFacts("b"))
+            store(row("a", verdict = AppVerdict.UNSCANNED, status = ScanStatus.COMPLETE))
+            store(row("b", verdict = AppVerdict.UNSCANNED, status = ScanStatus.PARTIAL))
+            val s = scanner(this)
+
+            assertEquals(2, s.scanAll())
+
+            assertEquals(listOf(listOf("/data/app/a/base.apk"), listOf("/data/app/b/base.apk")), engine.scans)
+            for (name in listOf("a", "b")) {
+                assertEquals(name, AppVerdict.LOW, results.rows.getValue(name).verdict)
+                assertEquals(name, SCANNED_FULL, results.rows.getValue(name).status)
+            }
+            // Analysed again, they are skipped as usual.
+            assertEquals(0, s.scanAll())
+            assertEquals(2, engine.scans.size)
+        }
+
+    @Test
+    fun unknown_verdict_is_rescanned_not_rematched_or_rescored() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true))
+            val unread = row("a", verdict = AppVerdict.UNSCANNED, status = ScanStatus.COMPLETE, hashesListAt = 50)
+            store(unread)
+            val s = scanner(this)
+
+            // A re-score never turns it into a verdict from the facts alone.
+            assertEquals(0, s.rescore(null))
+            assertEquals(unread, results.rows.getValue("a"))
+
+            // A newer hash list: it is analysed from its APKs, not re-matched from its stored hashes.
+            assertEquals(0, s.rematchHashes())
+            assertTrue(engine.matched.isEmpty())
+            assertEquals(listOf(listOf("/data/app/a/base.apk")), engine.scans)
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
+        }
 }
