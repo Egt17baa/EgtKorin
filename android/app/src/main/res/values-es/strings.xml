@@ -397,6 +397,8 @@
     <string name="files_picked_not_stored">Este resultado es de una sola vez: EgtKorin no guarda la ruta del archivo, no lo sigue y no cuenta para el estado de la protección.</string>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">No se ha encontrado en este móvil la pantalla de ajustes que hace falta. No se ha abierto nada.</string>
+    <string name="system_screen_refused">Android no ha dejado abrir la pantalla de ajustes. No se ha abierto nada.</string>
+    <string name="obscured_touch_rejected">Otra app está mostrando algo encima de EgtKorin, así que este botón no responde. Cierra esa ventana o burbuja e inténtalo de nuevo.</string>
     <string name="settings_update_status_until_close">Este estado se borra cuando Android cierra EgtKorin, por ejemplo al reiniciar el móvil.</string>
     <!-- Antivirus de apps (Plan 5b, tareas 12 y 13): etiqueta con alfabetos mezclados, capacidades que no se pudieron leer y análisis de rastreadores parado. -->
     <string name="apps_label_mixed_scripts">Este nombre mezcla letras de distintos alfabetos dentro de una palabra. Puede hacerse para que se parezca a otro nombre, aunque hay nombres legítimos que también lo hacen. Mira el paquete.</string>

@@ -62,7 +62,9 @@ fun AppContent(
     val launch = systemScreens.open
     AuroraTheme {
         val missing by systemScreens.missing.collectAsStateWithLifecycle()
+        val refused by systemScreens.refused.collectAsStateWithLifecycle()
         if (missing) SystemScreenNotFound(systemScreens.dismiss)
+        if (refused) SystemScreenRefused(systemScreens.dismiss)
         AppNavigation { screen, navigate, back ->
             FollowDetailRequests(detailRequests, navigate)
             when (screen.route) {

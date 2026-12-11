@@ -8,10 +8,12 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.safeLog
@@ -35,20 +37,26 @@ object SystemIntents {
     private const val ANDROID = "android"
 
     /**
-     * [intent] with the explicit component of a system app's activity, or null. One candidate: that one. Several:
-     * Android's own default if it is one of them and not the chooser, otherwise the first by package and class name.
-     * A `PackageManager` (Binder) call: never on the main thread.
+     * [intent] with the explicit component of a system app's activity, or null. Only activities that take an implicit
+     * start (`MATCH_DEFAULT_ONLY`: their filter has `CATEGORY_DEFAULT`) and that other apps may start (exported) are
+     * candidates, so the chosen one can really be opened. One candidate: that one. Several: Android's own default if
+     * it is one of them and not the chooser, otherwise the first by package and class name. A `PackageManager`
+     * (Binder) call: never on the main thread.
      */
     fun resolve(
         pm: PackageManager,
         intent: Intent,
     ): Intent? {
-        val flags = PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_SYSTEM_ONLY.toLong())
+        val flags =
+            PackageManager.ResolveInfoFlags.of(
+                (PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY).toLong(),
+            )
         val candidates =
             pm
                 .queryIntentActivities(intent, flags)
                 .mapNotNull { it.activityInfo }
                 .filter(::isSystem) // MATCH_SYSTEM_ONLY already does this; checked again, the flag is the defence
+                .filter { it.exported } // one EgtKorin may not start would only fail at startActivity
                 .sortedWith(compareBy({ it.packageName }, { it.name }))
         val chosen =
             when (candidates.size) {
@@ -84,7 +92,8 @@ object SystemIntents {
 /**
  * Opens system screens for the UI: [resolve] (normally [SystemIntents.resolve]) runs on [io], [start] on [scope]'s
  * thread (the main thread in the activity). A screen with no system app sets [notFound], and the UI says
- * `system_screen_not_found`; a start Android refuses is logged and the screen stays.
+ * `system_screen_not_found`; a start Android refuses is logged and sets [refused], and the UI says
+ * `system_screen_refused` (Task 21: the user is told, not only the log).
  */
 class SystemScreens(
     private val resolve: (Intent) -> Intent?,
@@ -94,11 +103,15 @@ class SystemScreens(
     private val log: (String, Throwable?) -> Unit = ::safeLog,
 ) {
     private val missing = MutableStateFlow(false)
+    private val refusedState = MutableStateFlow(false)
 
     val notFound: StateFlow<Boolean> = missing.asStateFlow()
 
-    /** [open], [notFound] and its dismissal, for `AppContent`. */
-    val ui: SystemScreenUi = SystemScreenUi(::open, notFound, ::dismiss)
+    /** Android refused to start the resolved screen; nothing was opened. */
+    val refused: StateFlow<Boolean> = refusedState.asStateFlow()
+
+    /** [open], [notFound], [refused] and their dismissal, for `AppContent`. */
+    val ui: SystemScreenUi = SystemScreenUi(::open, notFound, ::dismiss, refused)
 
     fun open(intent: Intent) {
         scope.launch {
@@ -108,18 +121,22 @@ class SystemScreens(
                 return@launch
             }
             missing.value = false
+            refusedState.value = false
             try {
                 start(explicit)
             } catch (e: ActivityNotFoundException) {
                 log("system screen vanished: ${intent.action}", e)
+                refusedState.value = true
             } catch (e: SecurityException) {
                 log("system screen refused: ${intent.action}", e)
+                refusedState.value = true
             }
         }
     }
 
     fun dismiss() {
         missing.value = false
+        refusedState.value = false
     }
 
     @Suppress("TooGenericExceptionCaught") // A failing PackageManager is «not found», never a crash.
@@ -134,19 +151,37 @@ class SystemScreens(
         }
 }
 
-/** What the UI needs of [SystemScreens]: [open] a system screen; whether one was [missing]; [dismiss] that. */
+/**
+ * What the UI needs of [SystemScreens]: [open] a system screen; whether one was [missing] or its start [refused];
+ * [dismiss] that.
+ */
 class SystemScreenUi(
     val open: (Intent) -> Unit,
     val missing: StateFlow<Boolean> = MutableStateFlow(false),
     val dismiss: () -> Unit = {},
+    val refused: StateFlow<Boolean> = MutableStateFlow(false),
 )
 
 /** `system_screen_not_found`, shown over any screen until dismissed. */
 @Composable
-fun SystemScreenNotFound(onDismiss: () -> Unit) {
+fun SystemScreenNotFound(onDismiss: () -> Unit) = SystemScreenMessage(R.string.system_screen_not_found, onDismiss)
+
+/** `system_screen_refused`: Android would not open the screen; shown over any screen until dismissed. */
+@Composable
+fun SystemScreenRefused(onDismiss: () -> Unit) = SystemScreenMessage(R.string.system_screen_refused, onDismiss)
+
+@Composable
+private fun SystemScreenMessage(
+    text: Int,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_dismiss)) } },
-        text = { Text(stringResource(R.string.system_screen_not_found)) },
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+                Text(stringResource(R.string.action_dismiss))
+            }
+        },
+        text = { Text(stringResource(text)) },
     )
 }

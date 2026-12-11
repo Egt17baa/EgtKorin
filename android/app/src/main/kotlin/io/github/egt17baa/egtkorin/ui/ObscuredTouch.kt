@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.ui
 
 import android.view.MotionEvent
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
@@ -13,12 +14,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
@@ -35,14 +41,18 @@ private const val OBSCURED = MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.
  * Consumes, before the element under it sees them, every pointer event of a touch marked [isObscured], so a click
  * never starts or ends under an overlay. An event without its `MotionEvent` (one Compose made up) is consumed too:
  * fail closed. Accessibility and keyboard activation do not go through pointer input and still work.
+ * [onRejected] runs when a finger goes down under another window (a real `MotionEvent` with the flags), so that the
+ * screen can say why the button does nothing (Task 21: even a harmless overlay, such as a chat bubble, blocks it).
  */
-fun Modifier.rejectObscuredTouches(): Modifier =
-    pointerInput(Unit) {
+fun Modifier.rejectObscuredTouches(onRejected: () -> Unit = {}): Modifier =
+    pointerInput(onRejected) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                val flags = event.motionEvent?.flags
+                val motion = event.motionEvent
+                val flags = motion?.flags
                 if (flags == null || isObscured(flags)) event.changes.forEach { it.consume() }
+                if (flags != null && isObscured(flags) && motion.actionMasked == MotionEvent.ACTION_DOWN) onRejected()
             }
         }
     }
@@ -61,34 +71,66 @@ fun ConfirmedButton(
     onConfirm: () -> Unit,
 ) {
     var asking by rememberSaveable { mutableStateOf(false) }
+    // A touch refused under an overlay: said under the button (or in the dialog) until a clear touch goes through.
+    var blocked by remember { mutableStateOf(false) }
+    val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     OutlinedButton(
-        onClick = { asking = true },
-        modifier = Modifier.rejectObscuredTouches().fillMaxWidth().heightIn(min = MIN_TOUCH),
+        onClick = {
+            blocked = false
+            asking = true
+        },
+        modifier = Modifier.rejectObscuredTouches { blocked = true }.fillMaxWidth().heightIn(min = MIN_TOUCH),
     ) {
-        val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
         Text(label, color = color, style = MaterialTheme.typography.labelLarge)
     }
+    if (blocked && !asking) ObscuredTouchNote(color)
     if (asking) {
         AlertDialog(
-            onDismissRequest = { asking = false },
+            onDismissRequest = {
+                asking = false
+                blocked = false
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         asking = false
+                        blocked = false
                         onConfirm()
                     },
-                    modifier = Modifier.rejectObscuredTouches().heightIn(min = MIN_TOUCH),
+                    modifier = Modifier.rejectObscuredTouches { blocked = true }.heightIn(min = MIN_TOUCH),
                 ) { Text(confirmLabel) }
             },
             dismissButton = {
-                TextButton(onClick = { asking = false }, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+                TextButton(
+                    onClick = {
+                        asking = false
+                        blocked = false
+                    },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                ) {
                     Text(stringResource(R.string.action_dismiss))
                 }
             },
             title = title?.let { { Text(it) } },
-            text = { Text(text) },
+            text = {
+                Column {
+                    Text(text)
+                    if (blocked) ObscuredTouchNote(Color.Unspecified)
+                }
+            },
         )
     }
+}
+
+/** Why a protected button did nothing: another app's window lies over EgtKorin (announced as it appears). */
+@Composable
+private fun ObscuredTouchNote(color: Color) {
+    Text(
+        stringResource(R.string.obscured_touch_rejected),
+        color = color,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 /**

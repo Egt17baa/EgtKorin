@@ -396,6 +396,8 @@
     <string name="files_picked_not_stored">This result is one-off: EgtKorin does not keep the file\'s path or track it, and it does not count towards the protection status.</string>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">The settings screen that is needed was not found on this phone. Nothing was opened.</string>
+    <string name="system_screen_refused">Android did not allow the settings screen to open. Nothing was opened.</string>
+    <string name="obscured_touch_rejected">Another app is showing something over EgtKorin, so this button does not respond. Close that window or bubble and try again.</string>
     <string name="settings_update_status_until_close">This status is cleared when Android closes EgtKorin, for example when the phone restarts.</string>
     <!-- Antivirus de apps (Plan 5b, tareas 12 y 13): etiqueta con alfabetos mezclados, capacidades que no se pudieron leer y análisis de rastreadores parado. -->
     <string name="apps_label_mixed_scripts">This name mixes letters from different alphabets within a word. It can be done to make it look like another name, although there are legitimate names that do it too. Check the package.</string>

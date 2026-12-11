@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
@@ -43,6 +44,7 @@ class SystemIntentsTest {
         cls: String,
         system: Boolean,
         filter: IntentFilter,
+        exported: Boolean = true,
     ): ComponentName {
         val app =
             ApplicationInfo().apply {
@@ -58,7 +60,7 @@ class SystemIntentsTest {
         val component = ComponentName(pkg, cls)
         shadowOf(pm).addActivityIfNotPresent(component).apply {
             applicationInfo = app
-            exported = true
+            this.exported = exported
         }
         shadowOf(pm).addIntentFilterForActivity(component, filter)
         return component
@@ -148,6 +150,43 @@ class SystemIntentsTest {
             assertFalse(refused.notFound.value)
             assertEquals(2, log.entries.size)
         }
+
+    // Task 21: a start Android refuses is shown to the user, not only logged; dismissing clears it.
+    @Test
+    fun refused_start_is_shown_until_dismissed() =
+        runTest {
+            val io = StandardTestDispatcher(testScheduler)
+            val log = RecordingLog()
+            for (failure in listOf(SecurityException("refused"), ActivityNotFoundException("gone"))) {
+                val screens = SystemScreens({ it }, { throw failure }, TestScope(io), io, log)
+                assertEquals(screens.refused, screens.ui.refused)
+                screens.open(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                advanceUntilIdle()
+                assertTrue(screens.refused.value)
+                assertFalse(screens.notFound.value)
+                screens.dismiss()
+                assertFalse(screens.refused.value)
+            }
+            val fine = SystemScreens({ it }, {}, TestScope(io), io, log)
+            fine.open(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            advanceUntilIdle()
+            assertFalse(fine.refused.value)
+        }
+
+    // Task 21: only activities that can really be started: exported, and taking an implicit start (CATEGORY_DEFAULT).
+    @Test
+    fun resolve_keeps_only_exported_default_activities() {
+        val action = Settings.ACTION_SECURITY_SETTINGS
+        install("com.android.hidden", "com.android.hidden.Private", true, filter(action), exported = false)
+        assertNull(SystemIntents.resolve(pm, Intent(action)))
+
+        val noDefault = IntentFilter(action)
+        install("com.android.nodefault", "com.android.nodefault.Screen", true, noDefault)
+        assertNull(SystemIntents.resolve(pm, Intent(action)))
+
+        val settings = install("com.android.settings", "com.android.settings.Security", true, filter(action))
+        assertEquals(settings, SystemIntents.resolve(pm, Intent(action))?.component)
+    }
 
     @Test
     fun uninstall_and_settings_intents_are_explicit_system_components() {

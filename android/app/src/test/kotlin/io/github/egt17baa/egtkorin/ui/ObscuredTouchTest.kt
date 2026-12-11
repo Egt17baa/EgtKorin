@@ -187,4 +187,37 @@ class ObscuredTouchTest {
         // Legal opinion C3: the explainer is shown before the permission screen is opened.
         checkProtected(grant, grant, string(R.string.files_access_explainer)) { granted }
     }
+
+    // Task 21: a harmless overlay (a chat bubble) blocks the protected buttons too; the screen says why.
+    @Test
+    fun blocked_touch_says_why() {
+        var restored = 0
+        val restore = string(R.string.quarantine_action_restore)
+        val note = string(R.string.obscured_touch_rejected)
+        val confirmText = string(R.string.quarantine_confirm_restore)
+        rule.setContent {
+            AuroraTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ConfirmedButton(restore, null, confirmText, restore) { restored++ }
+                }
+            }
+        }
+        assertTrue(rule.onAllNodes(hasText(note)).fetchSemanticsNodes().isEmpty())
+
+        onScreen(restore).tap(MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)
+        onScreen(note).assertExists()
+        assertFalse(dialogShown(confirmText))
+
+        onScreen(restore).tap(0)
+        assertTrue(dialogShown(confirmText))
+        val notes = rule.onAllNodes(hasText(note)).fetchSemanticsNodes()
+        assertTrue("the note goes once a clear touch went through", notes.isEmpty())
+
+        inDialog(restore).tap(MotionEvent.FLAG_WINDOW_IS_OBSCURED)
+        assertTrue("said in the dialog too", dialogShown(note))
+        assertEquals(0, restored)
+
+        inDialog(restore).tap(0)
+        assertEquals(1, restored)
+    }
 }
