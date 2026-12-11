@@ -133,3 +133,10 @@ path = "fuzz_targets/forwarder_ops.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hash_csv"
+path = "fuzz_targets/hash_csv.rs"
+test = false
+doc = false
+bench = false
