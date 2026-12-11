@@ -87,9 +87,15 @@ fn check(a: &FileAnalysis) {
     }
     if let Some(apk) = &a.apk {
         // A manifest that was not read gives no facts; a manifest read whole
-        // may still leave the launcher unknown (an unresolved `enabled`).
-        if a.issues.iter().any(|i| i == "manifest") {
+        // may still leave the launcher unknown (an unresolved `enabled`), but
+        // never silently: an unknown launcher always comes with an issue.
+        let has = |c: &str| a.issues.iter().any(|i| i == c);
+        if has("manifest") {
             assert_eq!(apk.launcher, None);
+            assert!(!has("launcher_unknown"));
+        }
+        if apk.launcher.is_none() {
+            assert!(has("manifest") || has("launcher_unknown"));
         }
     }
 }

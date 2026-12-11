@@ -64,6 +64,7 @@ pub const ISSUE_CODES: &[&str] = &[
     "dex_invalid",
     "dex_too_large",
     "manifest",
+    "launcher_unknown",
     "unreadable",
     "time_limit",
     "findings_cap",

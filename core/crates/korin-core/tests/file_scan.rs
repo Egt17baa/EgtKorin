@@ -1588,3 +1588,111 @@ fn virtual_entry_chain_checks_the_deadline() {
     }
     assert!(timed_out);
 }
+
+/// Review I9 (b): a launcher the engine cannot decide is not a complete
+/// "not hidden": the analysis carries `launcher_unknown`.
+#[test]
+fn unknown_launcher_is_an_issue() {
+    const MAIN: &str = "android.intent.action.MAIN";
+    const LAUNCHER: &str = "android.intent.category.LAUNCHER";
+    let filter = |extra: Vec<axml_writer::El>| {
+        let mut c = vec![
+            el("action", vec![name(MAIN)], vec![]),
+            el("category", vec![name(LAUNCHER)], vec![]),
+        ];
+        c.extend(extra);
+        el("intent-filter", vec![], c)
+    };
+    let flag = || (A::Android("featureFlag", 0x0101_068c), "x.y");
+    let unknown: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "enabled reference",
+            app_manifest(
+                false,
+                vec![el(
+                    "activity",
+                    vec![name("x.A"), axml_writer::enabled_ref()],
+                    vec![filter(vec![])],
+                )],
+            ),
+        ),
+        (
+            "mimeGroup",
+            app_manifest(
+                false,
+                vec![el(
+                    "activity",
+                    vec![name("x.A")],
+                    vec![filter(vec![el(
+                        "data",
+                        vec![(A::Android("mimeGroup", 0x0101_0615), "g")],
+                        vec![],
+                    )])],
+                )],
+            ),
+        ),
+        (
+            "flagged activity",
+            app_manifest(
+                false,
+                vec![el(
+                    "activity",
+                    vec![name("x.A"), flag()],
+                    vec![filter(vec![])],
+                )],
+            ),
+        ),
+        (
+            "application under uses-sdk",
+            axml_writer::build_tree(
+                false,
+                &el(
+                    "manifest",
+                    vec![(A::Plain("package"), "com.example.app")],
+                    vec![el(
+                        "uses-sdk",
+                        vec![],
+                        vec![el(
+                            "application",
+                            vec![],
+                            vec![el("activity", vec![name("x.A")], vec![filter(vec![])])],
+                        )],
+                    )],
+                ),
+            ),
+        ),
+    ];
+    for (label, m) in unknown {
+        let a = analyze(&apk(&m, &[]));
+        assert_eq!(a.issues, vec!["launcher_unknown".to_string()], "{label}");
+        let f = a.apk.expect(label);
+        assert_eq!(f.launcher, None, "{label}");
+        assert_eq!(f.package.as_deref(), Some("com.example.app"), "{label}");
+    }
+    // A flag of no consequence leaves a hidden app hidden, and complete.
+    let m = app_manifest(
+        false,
+        vec![
+            el("meta-data", vec![name("k"), flag()], vec![]),
+            el("activity", vec![name("x.A")], vec![]),
+        ],
+    );
+    let a = analyze(&apk(&m, &[]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(a.apk.unwrap().launcher, Some(false));
+    // An unknown launcher beside a sure one is no issue.
+    let m = app_manifest(
+        false,
+        vec![
+            el(
+                "activity",
+                vec![name("x.A"), axml_writer::enabled_ref()],
+                vec![filter(vec![])],
+            ),
+            el("activity-alias", vec![name("x.B")], vec![filter(vec![])]),
+        ],
+    );
+    let a = analyze(&apk(&m, &[]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(a.apk.unwrap().launcher, Some(true));
+}

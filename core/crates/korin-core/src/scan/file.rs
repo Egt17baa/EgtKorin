@@ -195,6 +195,11 @@ pub enum FileIssue {
     /// The manifest of a top-level APK is repeated, unreadable, truncated
     /// or names no package: its facts are unknown.
     Manifest,
+    /// The manifest was read whole, but whether the app shows a launcher
+    /// icon depends on what only the device resolves (a resource
+    /// reference, a MIME group, a feature flag): `launcher` is unknown,
+    /// not "not hidden" (review I9).
+    LauncherUnknown,
     /// A read error, a file shorter than its size, a ZIP (or an entry)
     /// that cannot be read, or local headers that disagree with the
     /// directory.
@@ -206,7 +211,7 @@ pub enum FileIssue {
 
 impl FileIssue {
     /// Every issue, in the order of `docs/formats.md`.
-    pub const ALL: [FileIssue; 18] = [
+    pub const ALL: [FileIssue; 19] = [
         FileIssue::StructureTooLarge,
         FileIssue::HashOnlyFormat,
         FileIssue::Depth,
@@ -222,6 +227,7 @@ impl FileIssue {
         FileIssue::DexInvalid,
         FileIssue::DexTooLarge,
         FileIssue::Manifest,
+        FileIssue::LauncherUnknown,
         FileIssue::Unreadable,
         FileIssue::TimeLimit,
         FileIssue::FindingsCap,
@@ -245,6 +251,7 @@ impl FileIssue {
             FileIssue::DexInvalid => "dex_invalid",
             FileIssue::DexTooLarge => "dex_too_large",
             FileIssue::Manifest => "manifest",
+            FileIssue::LauncherUnknown => "launcher_unknown",
             FileIssue::Unreadable => "unreadable",
             FileIssue::TimeLimit => "time_limit",
             FileIssue::FindingsCap => "findings_cap",
@@ -673,6 +680,8 @@ impl Analysis {
         };
         if unread {
             facts.launcher = None;
+        } else if facts.launcher.is_none() {
+            self.issue(FileIssue::LauncherUnknown);
         }
         if !self.issues.contains(&FileIssue::TimeLimit) {
             // The tracker step of an installed app, on the same bytes: the
