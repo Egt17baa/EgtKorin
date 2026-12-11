@@ -588,7 +588,7 @@ comprueba el plazo: está acotado antes por los dos topes del directorio.
 | `Zip64Locator` | `zip64_locator` | Un localizador ZIP64 que no apunta a su registro, en cualquier nivel. |
 | `Unreadable` | `unreadable` | No es un ZIP que el lector acepte, o una entrada no se puede leer: cifrada, método no admitido, cabecera o nombre ilegibles, tamaños declarados fuera del archivo, error de lectura. |
 | `TimeLimit` | `time_limit` | Venció el plazo; el recorrido para. |
-| `UnicodePath` | `unicode_path` | Un campo «Unicode Path» nombra la entrada de otro modo que su cabecera (Rust M1). |
+| `UnicodePath` | `unicode_path` | Los lectores no coinciden en el nombre de una entrada: un campo «Unicode Path» la nombra de otro modo que su cabecera (Rust M1), o la cabecera local de otro modo que el directorio central. |
 | `Duplicates` | `duplicates` | Un ZIP repite un nombre de entrada (en el primer nivel, además, `top_level_duplicates`). |
 | `NameTooLong` | `name_too_long` | Un nombre o una ruta demasiado largos para registrarlos (van a `unrecorded`). |
 
@@ -596,8 +596,12 @@ comprueba el plazo: está acotado antes por los dos topes del directorio.
 central de cada nivel y se comparan los nombres. Si difieren, la entrada se recorre igual, el visitante
 recibe los dos nombres y el recorrido da `unicode_path`. Los nombres se comparan **antes** de decidir
 si la entrada es una carpeta: el lector de ZIP lo decide por el nombre que muestra, que puede ser el del
-campo, así que una entrada solo se salta como carpeta si **todos** sus nombres acaban en `/` (o `\`);
-si no, se lee y se hashea como el archivo que ve Android. En `scan_bytes` (y `korin scan`), las reglas de
+campo, así que una entrada solo se salta como carpeta si **todos** sus nombres acaban en `/` (Android
+solo toma `/` por carpeta; un nombre acabado en `\` es un archivo) **y** no tiene datos (tamaño
+comprimido y descomprimido 0); si no, se lee y se hashea como el archivo que ve otro lector. Además, si
+el nombre de la cabecera local difiere del del registro del directorio central (un lector en flujo,
+como `ZipInputStream`, usa el local), el recorrido da `unicode_path`; las reglas de nombre no se aplican
+a ese nombre local. En `scan_bytes` (y `korin scan`), las reglas de
 nombre (doble extensión, `.apk`, `classes*.dex` de primer nivel, `vbaProject.bin`) se aplican a
 **todos** los nombres; el hallazgo lleva la ruta del nombre que da el lector.
 
