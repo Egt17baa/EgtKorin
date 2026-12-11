@@ -168,14 +168,15 @@ class IsolatedTrackerAnalyzer internal constructor(
         val found = sortedSetOf<String>()
         val issues = linkedSetOf<String>()
         for (chunk in fds.chunked(MAX_FDS_PER_CALL)) {
-            val ms = budget.remainingMs()
-            if (ms <= 0) {
+            // [S4]: nothing left ⇒ no call. The analyzer reads what is left again once bound (one clock per app).
+            if (budget.remainingMs() <= 0) {
                 issues += TrackerIssue.TIME_LIMIT
                 break
             }
             val asked = budget.remainingDex()
+            val outcome = analyzer.analyzeAppFilesWithin(chunk, budget::remainingMs, asked)
             val reply =
-                when (val parsed = replyOf(analyzer.analyzeAppFiles(chunk, ms, asked), asked, known)) {
+                when (val parsed = replyOf(outcome, asked, known)) {
                     is Parsed.Valid -> parsed.reply
                     is Parsed.Refused -> return TrackerOutcome.Failed(parsed.issue)
                 }

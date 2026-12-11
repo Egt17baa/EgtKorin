@@ -1081,9 +1081,13 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     fila. Más de 256 ⇒ FAILED / `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda decide
     cuántos splits tiene; marcarla ilegible sería una forma de saltarse el hash). **Presupuesto por app** (Plan 5b,
     `AppBudget`): 90 s y 512 MiB de DEX para toda la app, compartidos por todas las llamadas de los dos pasos. El
-    tiempo lo mide la app con su propio reloj (el motor no lo devuelve): cada llamada recibe lo que queda, y con 0 no
-    se llama al motor ni al analizador; los archivos no alcanzados salen con `time_limit`. El DEX leído
-    (`dex_bytes`) se descuenta de lo que queda, sin bajar de 0 (el byte de sondeo puede pasarse en uno).
+    tiempo lo mide la app con su propio reloj (el motor no lo devuelve), que empieza una vez por app: una app que
+    cambió mientras se leía y se analiza otra vez sigue con lo que le queda, no con otros 90 s. Cada llamada recibe
+    lo que queda, y con 0 no se llama al motor ni al analizador; los archivos no alcanzados salen con `time_limit`.
+    Para el analizador, lo que queda se mide después de conectar y comprobar la versión (ese tiempo se descuenta;
+    sin nada ⇒ `analyzer_timeout` sin llamada), y conectar o comprobar la versión nunca espera más de lo que queda
+    más el margen. Cota: una app termina como mucho 90 s más el margen decidido de 15 s ([B1]) después de empezar.
+    El DEX leído (`dex_bytes`) se descuenta de lo que queda, sin bajar de 0 (el byte de sondeo puede pasarse en uno).
   - **Dos pasos** (Plan 5b): el paso 1 solo hashea, en el proceso de la app, y guarda la fila como HASHED con su
     veredicto por hash, y avisa, antes de buscar rastreadores; así un malware conocido queda guardado y avisado
     aunque el analizador muera o se cuelgue. El paso 2 busca rastreadores en el proceso aislado `:analyzer`

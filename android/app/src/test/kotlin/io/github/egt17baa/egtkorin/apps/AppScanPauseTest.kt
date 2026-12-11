@@ -32,6 +32,19 @@ class AppScanPauseTest {
         }
 
     @Test
+    fun pause_releases_the_analyzer_even_when_the_cancel_throws() =
+        runTest {
+            val paused =
+                pauseAppScan(cursor, { now }, release = { calls += "release" }) {
+                    calls += "cancel"
+                    error("WorkManager not initialised")
+                }
+
+            assertFalse(paused)
+            assertEquals(listOf("write", "cancel", "release"), calls)
+        }
+
+    @Test
     fun pause_after_the_first_scan_persists_nothing() =
         runTest {
             cursor.state.value = ScanCursor(sequence = 3, initialScanDoneMs = 1)

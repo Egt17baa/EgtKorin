@@ -73,6 +73,35 @@ class AppScanDaoTest {
         }
 
     @Test
+    fun `set_trackers_writes_only_its_columns - verdict, files and alert mark stay as stored`() =
+        runBlocking {
+            val dao = db.appScans()
+            val stored =
+                result("a.app").copy(
+                    status = ScanStatus.HASHED,
+                    failure = ScanFailure.TIME_LIMIT,
+                    verdict = AppVerdict.KNOWN_MALWARE,
+                    files = listOf(ScannedFile("base.apk", "cd".repeat(32), known = true, issue = null)),
+                    reasons = listOf("ACCESSIBILITY"),
+                    signingDigest = "ef".repeat(32),
+                    alertedKind = "KNOWN_MALWARE",
+                )
+            dao.upsert(stored)
+            dao.upsert(result("b.app"))
+
+            dao.setTrackers(AppTrackerColumns("a.app", listOf("ads"), listOf("analyzer_died"), ScanStatus.PARTIAL))
+
+            val expected =
+                stored.copy(
+                    trackers = listOf("ads"),
+                    trackerIssues = listOf("analyzer_died"),
+                    status = ScanStatus.PARTIAL,
+                )
+            assertEquals("every other column as stored", expected, dao.get("a.app"))
+            assertEquals("another row untouched", result("b.app"), dao.get("b.app"))
+        }
+
+    @Test
     fun `delete_removes_only_named - the other packages stay`() =
         runBlocking {
             val dao = db.appScans()

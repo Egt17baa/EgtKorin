@@ -382,6 +382,9 @@ class AppScanEndToEndTest {
         E2e.log("$TEST tracker step: ${row.status}, trackers ${row.trackers}, issues ${row.trackerIssues}")
         assertTrue("step 2 wrote the status: ${row.status}", row.status in STEP_TWO_STATUSES)
         assertFalse("no pending tracker issue", "pending" in row.trackerIssues)
+        // The identity check and the reply validation hold on a device (decisions-5 §2, Minor 1).
+        val refused = listOf(TrackerIssue.UNREADABLE, TrackerIssue.INVALID_REPLY).filter { it in row.trackerIssues }
+        assertTrue("no unreadable file nor invalid reply on a device: $refused", refused.isEmpty())
     }
 
     private fun scanner(alerts: AppAlerts = AppAlerts(context)) =

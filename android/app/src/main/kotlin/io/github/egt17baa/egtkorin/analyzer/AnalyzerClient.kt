@@ -51,6 +51,9 @@ interface AnalyzerBinder {
  * - Binds on demand, and checks `protocolVersion()` once per binding: another version is [AnalyzerOutcome.Unavailable].
  * - Waits at most `budgetMs + marginMs` for an answer; then it unbinds (which ends the isolated process) and returns
  *   [AnalyzerOutcome.TimedOut]. The process's watchdog only fires 15 s later [B1].
+ * - [analyzeAppFilesWithin]: the budget is what is left once bound and version-checked, and binding and the version
+ *   check each wait at most what is left plus the margin, so a call never ends more than `marginMs` after the app's
+ *   budget (90 s + 15 s). Nothing left after binding ⇒ [AnalyzerOutcome.TimedOut] without a call.
  * - A `DeadObjectException`, or the binder dying during the call, is [AnalyzerOutcome.Died].
  * - A refused binding, one that does not connect within [connectTimeoutMs], or an exception from the service is
  *   [AnalyzerOutcome.Unavailable]. After [UNAVAILABLE_STREAK] of those in a row it does not bind again for
@@ -63,6 +66,7 @@ interface AnalyzerBinder {
  *   here, before binding, as [AnalyzerOutcome.Unavailable]: a caller bug never binds and never counts towards the
  *   pause. [isReadOnly] is a seam for tests; on the device it is [isReadOnlyDescriptor] (fails closed).
  */
+@Suppress("TooManyFunctions") // One override per call of [Analyzer], and the steps of one call each named.
 class AnalyzerClient(
     private val binder: AnalyzerBinder,
     private val marginMs: Long = ANALYZER_MARGIN_MS,
@@ -95,7 +99,7 @@ class AnalyzerClient(
         // Off the caller's thread: before API 30 the read-only check reads /proc.
         val valid = withContext(Dispatchers.IO) { argumentsValid(listOf(fd), budgetMs, 0, isReadOnly) }
         if (!valid) return AnalyzerOutcome.Unavailable
-        return call(budgetMs) { it.analyzeFile(fd, budgetMs) }
+        return call({ budgetMs }) { service, ms -> service.analyzeFile(fd, ms) }
     }
 
     override suspend fun analyzeAppFiles(
@@ -106,7 +110,19 @@ class AnalyzerClient(
         val valid = withContext(Dispatchers.IO) { argumentsValid(fds, budgetMs, dexBudgetBytes, isReadOnly) }
         if (!valid) return AnalyzerOutcome.Unavailable
         val array = fds.toTypedArray()
-        return call(budgetMs) { it.analyzeAppFiles(array, budgetMs, dexBudgetBytes) }
+        return call({ budgetMs }) { service, ms -> service.analyzeAppFiles(array, ms, dexBudgetBytes) }
+    }
+
+    override suspend fun analyzeAppFilesWithin(
+        fds: List<ParcelFileDescriptor>,
+        remainingMs: () -> Long,
+        dexBudgetBytes: Long,
+    ): AnalyzerOutcome {
+        val first = remainingMs()
+        val valid = first > 0 && withContext(Dispatchers.IO) { argumentsValid(fds, first, dexBudgetBytes, isReadOnly) }
+        if (!valid) return if (first <= 0) AnalyzerOutcome.TimedOut else AnalyzerOutcome.Unavailable
+        val array = fds.toTypedArray()
+        return call(remainingMs) { service, ms -> service.analyzeAppFiles(array, ms, dexBudgetBytes) }
     }
 
     override fun release() {
@@ -132,9 +148,10 @@ class AnalyzerClient(
         }
     }
 
+    /** One call; [remainingMs] is its budget, read once bound (see [callLocked]); [op] gets that budget. */
     private suspend fun call(
-        budgetMs: Long,
-        op: (IFileAnalyzer) -> ByteArray,
+        remainingMs: () -> Long,
+        op: (IFileAnalyzer, Long) -> ByteArray,
     ): AnalyzerOutcome =
         try {
             mutex.withLock {
@@ -142,7 +159,8 @@ class AnalyzerClient(
                 stopCurrent = stop
                 if (releaseRequested) stop.complete(Unit) // A release that came before this call could be stopped.
                 try {
-                    val outcome = if (stop.isCompleted) AnalyzerOutcome.Unavailable else callLocked(budgetMs, stop, op)
+                    val outcome =
+                        if (stop.isCompleted) AnalyzerOutcome.Unavailable else callLocked(remainingMs, stop, op)
                     if (outcome is AnalyzerOutcome.Reply) {
                         unavailableStreak = 0
                     } else {
@@ -163,28 +181,39 @@ class AnalyzerClient(
 
     @Suppress("ReturnCount") // One early exit per outcome reads clearer than nesting.
     private suspend fun callLocked(
-        budgetMs: Long,
+        remainingMs: () -> Long,
         stop: CompletableDeferred<Unit>,
-        op: (IFileAnalyzer) -> ByteArray,
+        op: (IFileAnalyzer, Long) -> ByteArray,
     ): AnalyzerOutcome {
         if (nowMs() < pausedUntil) return AnalyzerOutcome.Unavailable
         // A binding whose process died while idle is not this call's death: bind again.
         if (connection?.lost?.isCompleted == true) disconnect()
-        val conn = connection ?: connect(stop) ?: return AnalyzerOutcome.Unavailable
+        // Binding and the version check wait [connectTimeoutMs], never past what is left plus the margin.
+        val setupTimeout = { minOf(connectTimeoutMs, remainingMs().coerceAtLeast(0) + marginMs) }
+        val conn = connection ?: connect(stop, setupTimeout()) ?: return AnalyzerOutcome.Unavailable
         val service = IFileAnalyzer.Stub.asInterface(conn.binder)
         if (!conn.versionChecked) {
-            val version = invoke(conn, stop, connectTimeoutMs) { service.protocolVersion() }
+            val version = invoke(conn, stop, setupTimeout()) { service.protocolVersion() }
             if (version.outcome != null || version.value != ANALYZER_PROTOCOL) return AnalyzerOutcome.Unavailable
             conn.versionChecked = true
         }
-        val result = invoke(conn, stop, budgetMs + marginMs) { op(service) }
+        // The budget is what is left now: binding and the version check were paid out of it.
+        val budgetMs = remainingMs()
+        if (budgetMs <= 0) return AnalyzerOutcome.TimedOut
+        val result = invoke(conn, stop, budgetMs + marginMs) { op(service, budgetMs) }
         result.outcome?.let { return it }
         return result.value?.let { AnalyzerOutcome.Reply(it) } ?: AnalyzerOutcome.Unavailable
     }
 
-    /** Binds and waits for the service; null (and nothing left bound) if it is refused, lost, late or [stop]ped. */
+    /**
+     * Binds and waits at most [timeoutMs] for the service; null (and nothing left bound) if it is refused, lost, late
+     * or [stop]ped.
+     */
     @Suppress("ReturnCount") // A refused and a failed binding each end it at once.
-    private suspend fun connect(stop: CompletableDeferred<Unit>): Connection? {
+    private suspend fun connect(
+        stop: CompletableDeferred<Unit>,
+        timeoutMs: Long,
+    ): Connection? {
         val connected = CompletableDeferred<IBinder>()
         val lost = CompletableDeferred<Unit>()
         val bound =
@@ -198,7 +227,7 @@ class AnalyzerClient(
         }
         val service =
             try {
-                withTimeoutOrNull(connectTimeoutMs) {
+                withTimeoutOrNull(timeoutMs) {
                     select<IBinder?> {
                         connected.onAwait { it }
                         lost.onAwait { null }

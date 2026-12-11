@@ -48,6 +48,20 @@ interface Analyzer {
     ): AnalyzerOutcome
 
     /**
+     * As [analyzeAppFiles], for an app's budget that is running (spec Plan 5b §5.11, one clock per app): [remainingMs]
+     * is read once the analyzer is bound and its version checked, so the time that took is not given to the call.
+     * Nothing left ⇒ [AnalyzerOutcome.TimedOut] without a call. This default reads it once, before the call.
+     */
+    suspend fun analyzeAppFilesWithin(
+        fds: List<ParcelFileDescriptor>,
+        remainingMs: () -> Long,
+        dexBudgetBytes: Long,
+    ): AnalyzerOutcome {
+        val ms = remainingMs()
+        return if (ms <= 0) AnalyzerOutcome.TimedOut else analyzeAppFiles(fds, ms, dexBudgetBytes)
+    }
+
+    /**
      * Unbinds the analyzer now, which ends its process: the queue calls it when it goes idle, and «Pausar» calls it
      * (spec §5.11, §6: «Pausar» no espera a una llamada). It never waits for a call: a call in progress returns at once
      * as [AnalyzerOutcome.Unavailable], which means "not analysed, because of the release" (the caller that released

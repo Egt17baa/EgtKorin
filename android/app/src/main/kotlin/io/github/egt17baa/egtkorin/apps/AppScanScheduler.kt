@@ -159,12 +159,14 @@ suspend fun followAppScanSetting(
  * ([ScanCursor.firstScanPausedMs]), **then** the `FULL` work is cancelled ([cancelFull]). After the first scan nothing
  * is written: a pause that blocked the daily reconcile for ever would be a safety loss. False = the pause was not
  * written or the work not cancelled (logged); the work is cancelled all the same. Once started, the pair runs to the
- * end even if the caller is cancelled (a screen closed meanwhile): a stored pause never leaves the run going.
+ * end even if the caller is cancelled (a screen closed meanwhile): a stored pause never leaves the run going. Last,
+ * [release] lets the isolated analyzer go at once (spec Plan 5b §5.11), whatever [cancelFull] did.
  */
 @Suppress("TooGenericExceptionCaught") // A pause that fails is reported to the caller, never a crash.
 suspend fun pauseAppScan(
     cursor: ScanCursorStore,
     clock: () -> Long,
+    release: () -> Unit = {},
     cancelFull: () -> Unit,
 ): Boolean =
     withContext(NonCancellable) {
@@ -181,6 +183,12 @@ suspend fun pauseAppScan(
             cancelFull()
         } catch (e: Exception) {
             safeLog("app scan: FULL work not cancelled", e)
+            done = false
+        }
+        try {
+            release()
+        } catch (e: Exception) {
+            safeLog("app scan: analyzer not released", e)
             done = false
         }
         done

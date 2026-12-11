@@ -177,6 +177,51 @@ class AnalyzerClientTest {
         }
 
     @Test
+    fun `slow_bind_is_deducted_from_the_app_budget - the call gets what is left once bound`() =
+        runBlocking {
+            var elapsed = 0L
+            val binder = FakeBinder { FakeService(onVersion = { elapsed += 30_000 }) }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+
+            val outcome = client.analyzeAppFilesWithin(listOf(pfd()), { 90_000 - elapsed }, 0)
+
+            val service = binder.services.single()
+            assertTrue(outcome is AnalyzerOutcome.Reply)
+            assertEquals(listOf(60_000L), service.appBudgets)
+            val endsBy = elapsed + service.appBudgets.single() + ANALYZER_MARGIN_MS
+            assertTrue("the call's wait ends by 90 s + 15 s: $endsBy", endsBy <= 105_000L)
+        }
+
+    @Test
+    fun `nothing_left_once_bound_times_out_without_a_call`() =
+        runBlocking {
+            var elapsed = 0L
+            val binder = FakeBinder { FakeService(onVersion = { elapsed += 90_000 }) }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+
+            assertSame(AnalyzerOutcome.TimedOut, client.analyzeAppFilesWithin(listOf(pfd()), { 90_000 - elapsed }, 0))
+            val service = binder.services.single()
+            assertEquals(0, service.appCalls.get())
+            assertSame(AnalyzerOutcome.TimedOut, client.analyzeAppFilesWithin(listOf(pfd()), { 0L }, 0))
+            assertEquals("nothing left before binding: no binding", 1, binder.binds.get())
+        }
+
+    @Test
+    fun `binding_waits_no_longer_than_what_is_left_plus_the_margin - the app's 90 s + 15 s bound`() =
+        runBlocking {
+            val binder = FakeBinder(connect = false) { FakeService() }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY, marginMs = 100, connectTimeoutMs = 60_000)
+            val start = System.nanoTime()
+
+            val outcome = client.analyzeAppFilesWithin(listOf(pfd()), { 200L }, 0)
+            val tookMs = (System.nanoTime() - start) / 1_000_000
+
+            assertSame(AnalyzerOutcome.Unavailable, outcome)
+            assertTrue("gave up after what is left + margin, not the connect timeout: $tookMs ms", tookMs < 5_000L)
+            assertEquals(1, binder.unbinds.get())
+        }
+
+    @Test
     fun `dead_object_is_died_and_next_call_rebinds`() =
         runBlocking {
             val calls = AtomicInteger()
@@ -560,6 +605,7 @@ private class FakeService(
     val appCalls = AtomicInteger()
     val fileCalls = AtomicInteger()
     val fdCounts: MutableList<Int> = Collections.synchronizedList(mutableListOf())
+    val appBudgets: MutableList<Long> = Collections.synchronizedList(mutableListOf())
     lateinit var binder: IBinder
 
     override fun protocolVersion(): Int {
@@ -583,6 +629,7 @@ private class FakeService(
     ): ByteArray? {
         appCalls.incrementAndGet()
         fdCounts += fds?.size ?: 0
+        appBudgets += budgetMs
         return answer()
     }
 

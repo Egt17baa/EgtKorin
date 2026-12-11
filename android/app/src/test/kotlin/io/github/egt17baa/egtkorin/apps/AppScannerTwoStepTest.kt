@@ -89,6 +89,23 @@ class AppScannerTwoStepTest : AppScannerFixture() {
         }
 
     @Test
+    fun file_changed_between_the_steps_keeps_the_known_verdict_and_its_mark() =
+        runTest {
+            knownApp()
+            answer = policyAnswer()
+            trackerStep.outcome = { TrackerOutcome.Failed(TrackerIssue.UNREADABLE) }
+
+            scanner(this).scanPackages(listOf("a"))
+
+            val r = results.rows.getValue("a")
+            assertEquals(ScanStatus.PARTIAL to AppVerdict.KNOWN_MALWARE, r.status to r.verdict)
+            assertEquals(listOf(TrackerIssue.UNREADABLE), r.trackerIssues)
+            assertNull("a TOCTOU mismatch is no failure of the hash step", r.failure)
+            assertEquals("KNOWN_MALWARE", r.alertedKind)
+            assertEquals(1, alerts.size)
+        }
+
+    @Test
     fun analyzer_timeout_is_partial_with_issue() =
         runTest {
             apps.install(appFacts("a", accessibility = true))
@@ -206,6 +223,24 @@ class AppScannerTwoStepTest : AppScannerFixture() {
         }
 
     @Test
+    fun app_changed_while_read_carries_what_is_left_not_a_second_budget() =
+        runTest {
+            apps.install(appFacts("a"))
+            engine.callErrors[0] = KorinException("read failed")
+            engine.onScan = {
+                elapsedMs += 30_000
+                // Replaced during the first read: the facts read again differ, so it is scanned once more.
+                if (engine.scans.size == 1) apps.install(appFacts("a", version = 2))
+            }
+
+            scanner(this).scanPackages(listOf("a"))
+
+            assertEquals("one clock for the app: the retry gets what is left", listOf(90_000L, 60_000L), engine.budgets)
+            assertEquals(listOf(30_000L), trackerStep.remainingAtAnalyze)
+            assertEquals(2L, results.rows.getValue("a").versionCode)
+        }
+
+    @Test
     fun exhausted_budget_records_time_limit_without_native_call() =
         runTest {
             val paths = List(128) { "/data/app/big/split_$it.apk" }
@@ -278,6 +313,7 @@ class AppScannerTwoStepTest : AppScannerFixture() {
                     TrackerOutcome.Failed(TrackerIssue.ANALYZER_TIMEOUT),
                     TrackerOutcome.Failed(TrackerIssue.ANALYZER_UNAVAILABLE),
                     TrackerOutcome.Failed(TrackerIssue.INVALID_REPLY),
+                    TrackerOutcome.Failed(TrackerIssue.UNREADABLE),
                 )
             val s = scanner(this)
             outcomes.forEachIndexed { i, outcome ->

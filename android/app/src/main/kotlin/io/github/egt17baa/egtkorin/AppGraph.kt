@@ -289,9 +289,8 @@ class AppGraph(
      * keeps its HASHED row, and a later pass runs that step again. False = not persisted (shown).
      */
     suspend fun pauseAppScan(): Boolean =
-        persistPauseAndCancel(scanCursor, System::currentTimeMillis) {
+        persistPauseAndCancel(scanCursor, System::currentTimeMillis, release = analyzer::release) {
             AppScanScheduler.cancelFull(appContext)
-            analyzer.release()
         }
 
     /**

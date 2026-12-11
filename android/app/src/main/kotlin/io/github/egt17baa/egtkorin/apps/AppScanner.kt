@@ -424,24 +424,10 @@ class AppScanner(
         summary: AppSummary,
         stored: AppScanResultEntity,
     ): Settled? {
-        var row = stored
-        var written: AppScanResultEntity? = null
-        if (needsRematch(batch, stored)) {
-            when (val r = rematch(batch, stored)) {
-                Rematch.NeedsScan -> {
-                    return null
-                }
-
-                Rematch.Kept -> {
-                    Unit
-                }
-
-                is Rematch.Changed -> {
-                    row = r.row
-                    written = r.row
-                }
-            }
-        }
+        val rematched = if (needsRematch(batch, stored)) rematch(batch, stored) else Rematch.Kept
+        if (rematched == Rematch.NeedsScan) return null
+        val written = (rematched as? Rematch.Changed)?.row
+        val row = written ?: stored
         batch.scored += summary.packageName
         val budget = budgets()
         val tracked = trackers.open(summary.apkPaths).use { files -> trackerStep(row, files, budget) }
@@ -545,7 +531,8 @@ class AppScanner(
      * Scans [facts]' APKs in two steps and writes the row after each (see the class). When the engine throws or a file
      * cannot be read, the facts are read again once: the app is gone ⇒ its row is deleted; it changed ⇒ it is scanned
      * once more with the new facts. For a full analysis the APKs are opened before step 1 and held until step 2 ends,
-     * so step 2 reads the files step 1 hashed ([IsolatedTrackerAnalyzer]); they are closed on every outcome.
+     * so step 2 reads the files step 1 hashed ([IsolatedTrackerAnalyzer]); they are closed on every outcome. The app's
+     * [budget] starts with its first try: a scan once more of a changed app carries what is left, not a new budget.
      */
     @Suppress("ReturnCount") // One early exit per outcome reads clearer than nesting.
     private suspend fun scanApp(
@@ -553,6 +540,7 @@ class AppScanner(
         facts: AppFacts,
         stored: AppScanResultEntity?,
         retried: Boolean,
+        budget: AppBudget = budgets(),
     ): AppScanResultEntity? {
         val summary = facts.summary
         val name = summary.packageName
@@ -561,7 +549,6 @@ class AppScanner(
             return failed(batch, name, summary, facts, stored, ScanFailure.PACKAGE_UNREADABLE)
         }
         val full = batch.requiresFull(summary.system)
-        val budget = budgets()
         // A hash-only analysis opens nothing and never binds the analyzer.
         val files = if (full) trackers.open(paths) else null
         try {
@@ -591,7 +578,7 @@ class AppScanner(
             val again = readFacts(batch, name)
             if (again is FactsRead.Gone) return drop(name, stored)
             if (again is FactsRead.Found && again.facts.summary != summary) {
-                return scanApp(batch, again.facts, stored, retried = true)
+                return scanApp(batch, again.facts, stored, retried = true, budget = budget)
             }
         }
         batch.scored += name

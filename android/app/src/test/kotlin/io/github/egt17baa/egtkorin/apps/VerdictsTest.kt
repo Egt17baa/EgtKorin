@@ -5,6 +5,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VerdictsTest {
@@ -139,7 +140,7 @@ class VerdictsTest {
         cases.forEach { s ->
             val (status, verdict) = Verdicts.decide(s, low, null, true)
             assertEquals(Verdicts.completeness(s, null), status)
-            assertEquals(true, verdict != AppVerdict.UNSCANNED)
+            assertTrue(verdict != AppVerdict.UNSCANNED)
         }
     }
 }

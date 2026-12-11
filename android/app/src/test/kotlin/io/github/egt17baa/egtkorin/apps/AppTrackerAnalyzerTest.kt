@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -328,7 +329,9 @@ class AppTrackerAnalyzerTest : AppScannerFixture() {
             analyze(step(FakeAnalyzer { outcome }), apks(2))
         }
         // An analyzer that throws (a bug) still leaves nothing open: the caller closes in `use`.
-        runCatching { analyze(step(FakeAnalyzer { throw IllegalStateException("bug") }), apks(2)) }
+        assertThrows(IllegalStateException::class.java) {
+            analyze(step(FakeAnalyzer { throw IllegalStateException("bug") }), apks(2))
+        }
 
         assertEquals(2 * (outcomes.size + 1), descriptors.size)
         assertTrue(descriptors.all { it.isClosed() })
