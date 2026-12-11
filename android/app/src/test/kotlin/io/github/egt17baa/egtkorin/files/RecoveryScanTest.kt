@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/**
+ * Task 18: the recovery scan queues what is new or changed under the watched folders and forgets only the rows of
+ * files whose absence is established [S22] (spec Plan 5b §5.4, «Si el sistema mata el servicio»).
+ */
+class RecoveryScanTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var download: File
+    private val results = FakeFileScanDao(Cutter())
+    private val offered = mutableListOf<String>()
+    private var accepts = true
+    private var grants = ArrayDeque<Boolean>()
+    private var granted = true
+    private val unreadable = mutableSetOf<File>()
+    private var listAt: Long? = LIST_AT
+
+    @Before
+    fun setUp() {
+        download = tmp.newFolder("storage", "Download")
+    }
+
+    private val access = StorageAccess { grants.removeFirstOrNull() ?: granted }
+
+    private fun recovery(roots: List<WatchedRoot> = listOf(WatchedRoot(download, 2))) =
+        RecoveryScan(
+            roots = { roots },
+            results = results,
+            queue = { path -> accepts.also { if (it) offered += path } },
+            access = access,
+            stamp = { f -> if (f.isFile) FileStamp(f.length(), f.lastModified()) else null },
+            listDir = { d -> if (d in unreadable) null else d.list()?.toList() },
+            hashesListAt = { listAt },
+        )
+
+    private fun file(
+        rel: String,
+        content: String = "content of $rel",
+    ): File = File(download, rel).apply { parentFile!!.mkdirs() }.also { it.writeText(content) }
+
+    private fun stored(
+        f: File,
+        size: Long = f.length(),
+        mtime: Long = f.lastModified(),
+        entries: Int = 0,
+        listAt: Long? = LIST_AT,
+    ) = runBlocking {
+        results.upsert(
+            FileScanResultEntity(
+                path = f.path,
+                size = size,
+                mtimeMs = mtime,
+                sha256 = "a".repeat(64),
+                verdict = FileVerdict.NO_MATCH,
+                status = FileStatus.COMPLETE,
+                findings = emptyList(),
+                issues = emptyList(),
+                entries = entries,
+                analyzerVersion = 7,
+                hashesListAtUnix = listAt,
+                scannedAtMs = 1,
+                moveFailure = null,
+                alertedKind = null,
+            ),
+        )
+    }
+
+    private fun run() = runBlocking { recovery().run() }
+
+    private fun row(f: File) = results.rows.value[f.path]
+
+    @Test
+    fun recovery_queues_new_changed_and_old_dated_files() {
+        val fresh = file("new.pdf")
+        val same = file("same.pdf").also { stored(it) }
+        val grown = file("grown.pdf").also { stored(it, size = 1) }
+        // Extracted from an archive: an old date, but not the one stored.
+        val oldDated = file("sub/old.zip").also { stored(it) }
+        oldDated.setLastModified(1_000_000L)
+        val deep = file("a/b/deep.apk")
+        val tooDeep = file("a/b/c/far.apk")
+
+        val result = run()
+
+        assertEquals(
+            listOf(fresh, grown, oldDated, deep).map { it.path }.sorted(),
+            offered.sorted(),
+        )
+        assertEquals(4, result.queued)
+        assertTrue(same.path !in offered && tooDeep.path !in offered)
+    }
+
+    @Test
+    fun container_compared_with_an_older_list_is_queued() {
+        // Task 16's note: a container not compared with the list of now is scanned again only when offered.
+        val sealed = file("ok.zip").also { stored(it, entries = 2) }
+        val stale = file("stale.zip").also { stored(it, entries = 2, listAt = LIST_AT - 1) }
+
+        run()
+
+        assertEquals(listOf(stale.path), offered)
+        assertTrue(sealed.path !in offered)
+    }
+
+    @Test
+    fun recovery_deletes_rows_of_files_gone_or_renamed() {
+        // Review point 2: a file deleted, one renamed, one moved away, and a folder deleted with its file.
+        val gone = file("gone.pdf").also { stored(it) }
+        val renamed = file("old-name.pdf").also { stored(it) }
+        val folder = file("dir/inside.pdf").also { stored(it) }
+        val kept = file("kept.pdf").also { stored(it) }
+        gone.delete()
+        val newName = File(download, "new-name.pdf")
+        renamed.renameTo(newName)
+        folder.delete()
+        folder.parentFile!!.delete()
+
+        val result = run()
+
+        assertNull(row(gone))
+        assertNull(row(renamed))
+        assertNull(row(folder))
+        assertNotNull(row(kept))
+        assertEquals(3, result.forgotten)
+        assertEquals(listOf(newName.path), offered)
+    }
+
+    @Test
+    fun recovery_that_lost_access_forgets_nothing() {
+        val gone = file("gone.pdf").also { stored(it) }
+        gone.delete()
+        // Granted when the scan starts, withdrawn half way (a listing of a folder without access reads as empty).
+        grants = ArrayDeque(listOf(true))
+        granted = false
+
+        val result = run()
+
+        assertNotNull(row(gone))
+        assertEquals(0, result.forgotten)
+
+        // And with no access at all nothing is read, queued or forgotten.
+        file("new.pdf")
+        val none = run()
+        assertEquals(RecoveryResult(0, 0), none)
+        assertNotNull(row(gone))
+    }
+
+    @Test
+    fun recovery_unreadable_parent_forgets_nothing() {
+        // [S22]: a folder that cannot be listed (permission denied, an I/O error) says nothing about its files.
+        val inside = file("locked/a.pdf").also { stored(it) }
+        unreadable += inside.parentFile!!
+        // A root that is not mounted or cannot be listed: nothing under it is forgotten either.
+        val sd = File(tmp.root, "sdcard/Download")
+        val onSd = File(sd, "b.pdf")
+        stored(onSd, size = 1, mtime = 1)
+
+        val result = runBlocking { recovery(listOf(WatchedRoot(download, 2), WatchedRoot(sd, 0))).run() }
+
+        assertNotNull(row(inside))
+        assertNotNull(results.rows.value[onSd.path])
+        assertEquals(0, result.forgotten)
+    }
+
+    @Test
+    fun restored_file_not_rescanned() {
+        // The restore writes the row with the restored file's stamp [S10]: nothing to queue.
+        val back = file("evil (restaurado).apk").also { stored(it) }
+
+        run()
+
+        assertTrue(back.path !in offered)
+    }
+
+    @Test
+    fun absence_needs_access_a_listed_parent_and_no_such_name() {
+        val f = File(download, "x.pdf")
+        val listed: (File) -> List<String>? = { d -> d.list()?.toList() }
+
+        assertTrue(Absence.established(f, StorageAccess { true }, listed))
+        assertEquals(false, Absence.established(f, StorageAccess { false }, listed))
+        assertEquals(false, Absence.established(f, StorageAccess { true }) { null })
+        // Present in another case (shared storage ignores case): not absent.
+        assertEquals(false, Absence.established(f, StorageAccess { true }) { listOf("X.PDF") })
+        assertEquals(false, Absence.established(f, StorageAccess { error("app op unreadable") }, listed))
+    }
+
+    @Test
+    fun a_full_queue_counts_only_what_it_took() {
+        file("a.pdf")
+        accepts = false
+
+        assertEquals(0, run().queued)
+    }
+
+    private companion object {
+        const val LIST_AT = 1_700_000_000L
+    }
+}

@@ -212,6 +212,18 @@ class Quarantine(
     /** The row of [id], or null: for the alert of a file the queue just moved (Task 16). */
     suspend fun row(id: String): QuarantineEntity? = withContext(dispatcher) { dao.get(id) }
 
+    /**
+     * The targets of restores not finished yet (`RESTORING`, `DELETING`): files the user is getting back. The queue
+     * never scans them (Task 15 M-e: if the restore could not record the file as restored, a watcher's event must not
+     * move it back to quarantine before the next start finishes the restore). A read only, on the caller's context
+     * (the queue's; Room's suspending queries leave the caller's thread), without [lock].
+     */
+    suspend fun restoreTargets(): Set<String> =
+        dao
+            .inState(listOf(QuarantineState.RESTORING, QuarantineState.DELETING))
+            .mapNotNull { it.restoreTarget }
+            .toSet()
+
     /** Records [kind] (null: nothing) as posted for [id]'s row; no other column changes (spec §5.2 point 3). */
     suspend fun markAlerted(
         id: String,

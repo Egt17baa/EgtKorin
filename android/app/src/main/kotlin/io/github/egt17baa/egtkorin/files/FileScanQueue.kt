@@ -87,7 +87,7 @@ class FileScanQueue(
     private val privateDirs: () -> List<File> = { emptyList() },
     /** The process's alert sweep: run at the start of every pass, and the lock each write shares with it. */
     private val sweeper: AlertSweeper? = null,
-) {
+) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
     private val unstable = MutableStateFlow(false)
@@ -168,7 +168,7 @@ class FileScanQueue(
      * recovery scan instead.
      */
     @Suppress("ReturnCount") // Already waiting, or too many waiting: each its own answer.
-    fun offer(path: String): Boolean {
+    override fun offer(path: String): Boolean {
         val start =
             synchronized(pendingLock) {
                 if (path in pending) return true
@@ -377,7 +377,7 @@ class FileScanQueue(
         pass: Pass,
         path: String,
     ): Outcome {
-        if (skipped(path, pass.ownDirs)) return Outcome.SKIPPED
+        if (skipped(path, pass.ownDirs) || restoring(path)) return Outcome.SKIPPED
         pass.examined++
         val previous = results.get(path)
         val file = openOrNull(path) ?: return Outcome.UNOPENED
@@ -396,7 +396,7 @@ class FileScanQueue(
         path: String,
         previous: FileScanResultEntity?,
     ) {
-        if (skipped(path, pass.ownDirs)) return
+        if (skipped(path, pass.ownDirs) || restoring(path)) return
         val file = openOrNull(path) ?: return
         file.use { scanOpened(pass, path, it, previous, retryChanged = true) }
     }
@@ -698,6 +698,9 @@ class FileScanQueue(
         path: String,
         ownDirs: List<Path>,
     ): Boolean = FileScanRules.temporary(File(path).name) || FileScanRules.own(path, ownDirs)
+
+    /** A file the user is getting back from quarantine (Task 15 M-e): never scanned, so never moved back. */
+    private suspend fun restoring(path: String): Boolean = path in quarantine.restoreTargets()
 
     internal companion object {
         /** `offer` refuses past this many waiting paths: the watcher asks for a recovery scan. */

@@ -1765,6 +1765,43 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     de la cuarentena. Nunca da por pendiente una ruta restaurada con ese hash (`restored_files`, [S10]; la misma ruta
     con otro contenido sí avisa) ni un movimiento pendiente (coincidencia sin `moveFailure`, [S9]). Las marcas que la
     restauración escribe (`NOT_MOVED`, `RISK`, tarea 15) son nombres de `FileAlertKind` (prueba).
+- **Vigilancia** (tarea 18; spec Plan 5b §5.4, §5.6; `files/WatchedFolders`, `FileWatcher`, `DownloadsObserver`,
+  `Debouncer`, `RecoveryScan`). Las piezas existen y están probadas; arrancarlas en el servicio es de la tarea 19.
+  - **Qué se vigila:** `Download` del almacenamiento principal, dos niveles de subcarpetas. De la mensajería, solo las
+    rutas con fuente primaria; hoy **ninguna** aparte de `Download`. Fuentes leídas el 2026-12-11:
+    - Telegram (DrKLO/Telegram, commit `4a0740d`, `MediaController.saveFile`): desde Android 11 guarda lo que
+      descarga en su carpeta de `Android/data` (ilegible para otras apps); «Guardar en descargas» lo copia a
+      `Download/Telegram`, que `Download` ya cubre. Su carpeta pública de `Android/media` solo tiene imágenes y vídeo.
+    - Signal (signalapp/Signal-Android, commit `ad9eb06`, `SaveAttachmentUtil`): «Guardar» deja los documentos en
+      `Download/Signal`, ya cubierto.
+    - WhatsApp: sin código ni documentación pública de sus carpetas. **Lista manual** (no se vigilan; las cubre la
+      pasada semanal; `WatchedFolders.UNVERIFIED`): `Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents`,
+      `WhatsApp/Media/WhatsApp Documents`, `Telegram/Telegram Documents` y
+      `Android/media/org.telegram.messenger/Telegram/Telegram Documents`.
+  - **`FileWatcher`:** un `FileObserver` por carpeta (`CLOSE_WRITE`, `MOVED_TO`, `CREATE`; `CREATE` y `MOVED_TO` de
+    una carpeta la añaden dentro de la profundidad, y los archivos de una carpeta movida dentro se pasan a la cola).
+    Como mucho 64 carpetas: el resto, y las que el sistema no deja vigilar, van a `WatchCoverage.overflow` (revisión
+    cada 15 min). Recibe además el `StorageAccess` (desvío del plan): sin acceso concedido, o ilegible, no vigila nada;
+    la tarea 19 lo arranca y lo para con `StorageAccessMonitor.check()` (acceso retirado: se para sin aviso). Las
+    retrollamadas fallidas se registran y no paran nada.
+  - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` (con descendientes); un
+    cambio pide una revisión de recuperación (nunca se fía de la ruta del aviso).
+  - **Antirrebote:** un archivo se entrega cuando lleva 3 s sin eventos y dos lecturas de `FileStamp` (`stat`:
+    tamaño y `st_mtim` en ms; solo archivos regulares) separadas 3 s coinciden; cada evento reinicia su espera. Un
+    archivo que desaparece o no se puede leer se descarta (lo recogen la revisión de recuperación o la de 15 min).
+  - **`RecoveryScan`:** recorre las carpetas vigiladas con su profundidad y ofrece a la cola (`FileOffers`, que
+    `FileScanQueue` implementa) cada archivo sin fila o con otro tamaño o fecha (también una fecha antigua), y cada
+    contenedor comparado con otra lista `hashes` que la de ahora (cubre la nota de la tarea 16 cuando se le pasa
+    `hashesListAt`, que conecta la tarea 19). Cuenta solo lo que la cola aceptó. Lo restaurado no se reanaliza: su
+    fila lleva el `FileStamp` del archivo restaurado [S10].
+  - **Olvidar solo con ausencia establecida [S22]** (`Absence.established`): acceso concedido antes y después de
+    listar, ruta bajo una raíz que se lista y una carpeta padre listada que no tiene el nombre (sin distinguir
+    mayúsculas). Una carpeta que no se lista pregunta a la de arriba (hasta la raíz) si sigue ahí: una carpeta borrada
+    se lleva sus archivos; una ilegible no dice nada. El acceso se vuelve a leer justo antes de borrar. Una raíz sin
+    montar, una carpeta ilegible o un acceso perdido a mitad no olvidan nada.
+  - **Restauración a medias (tarea 15, M-e):** si `restored.put` falla dos veces, la ruta restaurada falta de
+    `restored_files` hasta el siguiente arranque; mientras una fila `RESTORING` o `DELETING` la nombre
+    (`Quarantine.restoreTargets`), la cola no la analiza, así que nunca la vuelve a mover a cuarentena.
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las

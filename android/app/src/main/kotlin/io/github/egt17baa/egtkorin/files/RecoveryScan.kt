@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import io.github.egt17baa.egtkorin.data.FileScanDao
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
+import java.io.File
+
+/** What a recovery pass did: paths the queue took, and rows of files whose absence was established. */
+data class RecoveryResult(
+    val queued: Int,
+    val forgotten: Int,
+)
+
+/** Where the watch hands a path: true when it was taken (see [FileScanQueue.offer]). */
+fun interface FileOffers {
+    fun offer(path: String): Boolean
+}
+
+/**
+ * The recovery scan (spec Plan 5b §5.4, «Si el sistema mata el servicio»): after a start, a restart of the service, a
+ * change seen by the MediaStore observer or a full queue, it lists the watched folders ([roots], to their depth) and
+ * offers [queue] every regular file with no row, or whose size or modification time is not the stored one (an archive
+ * extracted with an old date included: any difference counts, never «newer than»), or a container whose entries were
+ * compared with another `hashes` list than the one of now ([hashesListAt]; Task 16's note: without this, a container
+ * is matched again only when someone offers its path). A restored file's row carries its stamp [S10]: not offered.
+ *
+ * Then it forgets the rows under a root of the files no longer there, and only when their absence is established
+ * [S22] ([Absence]): with the access granted before and after, and a listed parent without the name. A root or a
+ * folder that cannot be listed (not mounted, permission denied, an I/O error) says nothing about its files. Without
+ * access nothing is read, offered or forgotten.
+ */
+@Suppress("LongParameterList") // The file system's reads are parameters so that tests can make them fail.
+class RecoveryScan(
+    private val roots: () -> List<WatchedRoot>,
+    private val results: FileScanDao,
+    private val queue: FileOffers,
+    private val access: StorageAccess,
+    private val stamp: (File) -> FileStamp? = FileStamps::read,
+    private val listDir: (File) -> List<String>? = { it.list()?.toList() },
+    private val hashesListAt: () -> Long? = { null },
+) {
+    suspend fun run(): RecoveryResult {
+        if (!Absence.granted(access)) return RecoveryResult(0, 0)
+        val listAt = contained("list date") { hashesListAt() }
+        var queued = 0
+        var forgotten = 0
+        for (root in roots()) {
+            val listings = HashMap<File, List<String>?>()
+            val listed: (File) -> List<String>? = { d -> listings.getOrPut(d) { contained("list") { listDir(d) } } }
+            if (listed(root.dir) == null) continue
+            val seen = HashSet<String>()
+            for (file in files(root, listed)) {
+                seen += file.path
+                if (needsScan(file, listAt) && queue.offer(file.path)) queued++
+            }
+            forgotten += forget(root, seen, listed)
+        }
+        return RecoveryResult(queued, forgotten)
+    }
+
+    /** The regular files under [root] down to its depth: names a listing gives that are not folders and stat. */
+    private fun files(
+        root: WatchedRoot,
+        listed: (File) -> List<String>?,
+    ): List<File> {
+        val found = ArrayList<File>()
+        var level = listOf(root.dir)
+        for (depth in 0..root.maxDepth) {
+            val next = ArrayList<File>()
+            for (dir in level) {
+                val (dirs, regular) = children(dir, listed)
+                found += regular
+                if (depth < root.maxDepth) next += dirs
+            }
+            level = next
+        }
+        return found
+    }
+
+    /** [dir]'s folders and other entries (a stat that fails counts as «not a folder»: its stamp decides). */
+    private fun children(
+        dir: File,
+        listed: (File) -> List<String>?,
+    ): Pair<List<File>, List<File>> =
+        listed(dir)
+            .orEmpty()
+            .sorted()
+            .map { File(dir, it) }
+            .partition { contained("stat") { it.isDirectory } == true }
+
+    private suspend fun needsScan(
+        file: File,
+        listAt: Long?,
+    ): Boolean {
+        val now = contained("stamp") { stamp(file) } ?: return false
+        val row = results.get(file.path)
+        return row == null || now.size != row.size || now.mtimeMs != row.mtimeMs || stale(row, listAt)
+    }
+
+    private fun stale(
+        row: FileScanResultEntity,
+        listAt: Long?,
+    ): Boolean = row.entries != 0 && row.sha256 != null && listAt != null && row.hashesListAtUnix != listAt
+
+    private suspend fun forget(
+        root: WatchedRoot,
+        seen: Set<String>,
+        listed: (File) -> List<String>?,
+    ): Int {
+        val gone =
+            results
+                .under(root.dir.path)
+                .map { it.path }
+                .filter { it !in seen && Absence.established(File(it), access, listed, root.dir) }
+        // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
+        if (gone.isEmpty() || !Absence.granted(access)) return 0
+        results.delete(gone)
+        return gone.size
+    }
+
+    @Suppress("TooGenericExceptionCaught") // A failed read is an unknown: the file is not offered, nothing forgotten.
+    private inline fun <T> contained(
+        what: String,
+        block: () -> T,
+    ): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("file recovery: $what failed", e)
+            null
+        }
+}
+
+/**
+ * Established absence [S22]: a file is gone only when the access is granted, before and after the listing, and a
+ * listed parent does not hold its name (compared ignoring case: shared storage and SD cards ignore it). A parent that
+ * cannot be listed is not an answer; with a [root], the folders above it, up to [root], are asked whether it is still
+ * there (a deleted folder takes its files with it). Anything that cannot be read is «not established».
+ */
+object Absence {
+    fun established(
+        path: File,
+        access: StorageAccess,
+        listParent: (File) -> List<String>?,
+    ): Boolean = established(path, access, listParent, null)
+
+    @Suppress("ReturnCount") // No access, outside the root, or no listed parent: each is «not established».
+    fun established(
+        path: File,
+        access: StorageAccess,
+        listParent: (File) -> List<String>?,
+        root: File?,
+    ): Boolean {
+        if (!granted(access)) return false
+        if (root != null && !path.path.startsWith(root.path.trimEnd('/') + "/")) return false
+        var child = path
+        while (true) {
+            val parent = child.parentFile ?: return false
+            val names = list(listParent, parent)
+            if (names != null) return names.none { it.equals(child.name, ignoreCase = true) } && granted(access)
+            if (root == null || parent == root) return false
+            child = parent
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // An unreadable app op is never «granted».
+    internal fun granted(access: StorageAccess): Boolean =
+        try {
+            access.granted()
+        } catch (e: Exception) {
+            safeLog("file recovery: access unreadable", e)
+            false
+        }
+
+    @Suppress("TooGenericExceptionCaught") // A listing that fails is not a listing.
+    private fun list(
+        listParent: (File) -> List<String>?,
+        dir: File,
+    ): List<String>? =
+        try {
+            listParent(dir)
+        } catch (e: Exception) {
+            safeLog("file recovery: listing failed", e)
+            null
+        }
+}

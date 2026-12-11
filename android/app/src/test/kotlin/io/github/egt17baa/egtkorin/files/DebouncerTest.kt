@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** Task 18: a file is handed on once it has had no event for 3 s and two reads 3 s apart agree (spec §5.4). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class DebouncerTest {
+    private val download = File("/storage/emulated/0/Download")
+
+    @Test
+    fun in_place_writer_with_pauses_analyzed_once_after_stable() {
+        // Review point 1: a writer that writes in place, with pauses, is analysed once, when it is stable.
+        val scope = TestScope()
+        val offered = mutableListOf<Pair<Long, File>>()
+        val f = File(download, "big.zip")
+        var size = 0L
+        var mtime = 1L
+        val debouncer =
+            Debouncer(
+                scope,
+                stamp = { FileStamp(size, mtime) },
+                emit = { offered += scope.testScheduler.currentTime to it },
+            )
+
+        // t = 0: a first close; t = 2 s: another one (the wait starts again).
+        debouncer.touch(f)
+        scope.advanceTimeBy(2_000)
+        size = 10
+        debouncer.touch(f)
+        // First read at t = 5 s. At t = 6.5 s, with no event (FUSE may not report another app's writes), the file grows
+        // between the two reads (the second at t = 8 s): not stable yet.
+        scope.advanceTimeBy(4_500)
+        size = 20
+        mtime = 2
+        scope.advanceTimeBy(4_000)
+        assertTrue("emitted while it was still changing: $offered", offered.isEmpty())
+        // Stable from here: two reads 3 s apart agree, and it is emitted once.
+        scope.advanceUntilIdle()
+
+        assertEquals(1, offered.size)
+        assertEquals(f, offered.single().second)
+        assertTrue(offered.single().first >= 11_000)
+    }
+
+    @Test
+    fun debouncer_drops_a_file_that_went_away() {
+        val scope = TestScope()
+        val offered = mutableListOf<File>()
+        val debouncer = Debouncer(scope, stamp = { null }, emit = { offered += it })
+
+        debouncer.touch(File(download, "gone.part"))
+        scope.advanceUntilIdle()
+
+        assertTrue(offered.isEmpty())
+    }
+
+    @Test
+    fun each_file_waits_on_its_own() {
+        val scope = TestScope()
+        val offered = mutableListOf<File>()
+        val debouncer = Debouncer(scope, stamp = { FileStamp(1, 1) }, emit = { offered += it })
+
+        debouncer.touch(File(download, "a"))
+        scope.advanceTimeBy(1_000)
+        debouncer.touch(File(download, "b"))
+        scope.advanceUntilIdle()
+
+        assertEquals(listOf(File(download, "a"), File(download, "b")), offered)
+    }
+}

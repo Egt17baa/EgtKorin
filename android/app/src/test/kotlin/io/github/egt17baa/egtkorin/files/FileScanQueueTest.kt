@@ -323,6 +323,40 @@ class FileScanQueueTest {
     }
 
     @Test
+    fun restore_target_of_an_unfinished_restore_is_never_moved_again() {
+        // Task 15 M-e: if `restored.put` fails twice, the restored file's path is missing from `restored_files` until
+        // the next start, and its row stays DELETING with that target: the queue must not move it back.
+        val target = knownMalware("Download/back.apk")
+        runBlocking {
+            qdao.upsert(
+                QuarantineEntity(
+                    id = "id-restoring",
+                    storedName = "id-restoring.q",
+                    originalName = "back.apk",
+                    originalDir = target.parent,
+                    origin = io.github.egt17baa.egtkorin.data.QuarantineOrigin.PATH,
+                    addedMs = 1,
+                    reason = QuarantineReason.KNOWN_MALWARE,
+                    findings = emptyList(),
+                    sha256 = sha(target),
+                    size = target.length(),
+                    state = QuarantineState.DELETING,
+                    restoreTarget = target.path,
+                    restoreDev = null,
+                    restoreIno = null,
+                    alertedKind = null,
+                ),
+            )
+        }
+
+        scan(target)
+
+        assertTrue("a file the user just restored was moved again", target.exists())
+        assertTrue(engine.opens.none { it == target.path })
+        assertEquals(1, quarantined().size)
+    }
+
+    @Test
     fun pass_is_one_alert_batch() {
         // Task 17: of one pass's risk alerts only the first sounds, so the whole pass runs inside the sink's batch.
         engine.script["a.pdf"] = mutableListOf(Answer.Risky)
