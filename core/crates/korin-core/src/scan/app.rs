@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use sha2::Digest;
 
 use super::archive::{
-    Limits, Zip64Search, declared_directory_bound, entry_names, unicode_path_records,
+    Deadline, Limits, declared_directory_bound, entry_names, unicode_path_records,
 };
 use super::dex::dex_type_names;
 use super::positional::PositionalFile;
@@ -211,7 +211,9 @@ impl Clock {
             checks_left: std::cell::Cell::new(None),
         }
     }
+}
 
+impl Deadline for Clock {
     fn expired(&self) -> bool {
         #[cfg(test)]
         if let Some(n) = self.checks_left.get() {
@@ -267,6 +269,23 @@ pub fn app_trackers<R: Read + Seek>(
     )
 }
 
+/// The tracker step on one archive (a top-level APK of `scan::file`), with
+/// the caller's deadline and `limits.max_total_dex_bytes` of DEX.
+pub(crate) fn file_trackers<R: Read + Seek>(
+    file: &mut R,
+    trackers: &TrackerDb,
+    limits: &AppLimits,
+    deadline: &dyn Deadline,
+) -> AppTrackers {
+    trackers_with_clock(
+        [Ok(file)],
+        trackers,
+        limits,
+        limits.max_total_dex_bytes,
+        deadline,
+    )
+}
+
 fn file_result(
     hashed: Result<(Sha256, u64), ScanIssue>,
     hashes: Option<&HashSet256>,
@@ -315,43 +334,56 @@ fn open_regular(path: &Path) -> Result<std::fs::File, ScanIssue> {
     std::fs::File::open(path).map_err(|_| ScanIssue::Unreadable)
 }
 
-/// SHA-256 and length of a file, read in chunks at its own cursor. Reads
-/// go to the real end of the file, not to the length it had when opened:
-/// a file over `max_file_bytes` is [`ScanIssue::TooLarge`] (by that length
-/// or by the bytes read, if it grows), and one whose bytes are not exactly
-/// that length (it shrank or grew while read) is [`ScanIssue::Unreadable`].
-/// So a hash always describes the bytes `0..file.len()` that the tracker
-/// step reads through the same handle.
+/// SHA-256 and length of a file, read in chunks at its own cursor, up to
+/// the length it had when opened and no further (T1-M2: a file that keeps
+/// growing cannot keep the hash reading, and burn the time of the files
+/// after it). A file over `max_file_bytes` is [`ScanIssue::TooLarge`] (by
+/// that length, or by the bytes found past it, if it grew); one whose bytes
+/// are not exactly that length (it shrank, or one probe read past it finds
+/// more) is [`ScanIssue::Unreadable`]. So a hash always describes the bytes
+/// `0..file.len()` that the tracker step reads through the same handle.
 fn hash_positional(
     file: &mut PositionalFile,
     limits: &AppLimits,
     clock: &Clock,
 ) -> Result<(Sha256, u64), ScanIssue> {
-    if file.len() > limits.max_file_bytes {
+    let len = file.len();
+    if len > limits.max_file_bytes {
         return Err(ScanIssue::TooLarge);
     }
     let mut hasher = sha2::Sha256::new();
     let mut buf = vec![0u8; HASH_CHUNK];
     let mut total = 0u64;
-    loop {
+    while total < len {
         if clock.expired() {
             return Err(ScanIssue::TimeLimit);
         }
-        let n = match file.read_at(&mut buf, total) {
-            Ok(0) => break,
+        let want = usize::try_from(len - total).map_or(HASH_CHUNK, |l| l.min(HASH_CHUNK));
+        let n = match file.read_at(&mut buf[..want], total) {
+            // Shorter than when it was opened.
+            Ok(0) => return Err(ScanIssue::Unreadable),
             Ok(n) => n,
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(_) => return Err(ScanIssue::Unreadable),
         };
-        total = total.saturating_add(n as u64);
-        if total > limits.max_file_bytes {
-            return Err(ScanIssue::TooLarge);
-        }
+        total += n as u64;
         hasher.update(&buf[..n]);
     }
-    if total != file.len() {
-        // Changed while read: the hash would describe neither version.
-        return Err(ScanIssue::Unreadable);
+    // One probe read past the opening length: a file that grew is not the
+    // file whose length the tracker step reads.
+    loop {
+        if clock.expired() {
+            return Err(ScanIssue::TimeLimit);
+        }
+        match file.read_at(&mut buf, len) {
+            Ok(0) => break,
+            Ok(n) if len.saturating_add(n as u64) > limits.max_file_bytes => {
+                return Err(ScanIssue::TooLarge);
+            }
+            Ok(_) => return Err(ScanIssue::Unreadable),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err(ScanIssue::Unreadable),
+        }
     }
     Ok((hasher.finalize().into(), total))
 }
@@ -363,7 +395,7 @@ fn trackers_with_clock<'r, R: Read + Seek + 'r>(
     trackers: &TrackerDb,
     limits: &AppLimits,
     dex_bytes: u64,
-    clock: &Clock,
+    clock: &dyn Deadline,
 ) -> AppTrackers {
     let mut dex = DexPhase {
         trackers,
@@ -394,7 +426,7 @@ fn trackers_with_clock<'r, R: Read + Seek + 'r>(
 struct DexPhase<'a> {
     trackers: &'a TrackerDb,
     limits: &'a AppLimits,
-    clock: &'a Clock,
+    clock: &'a dyn Deadline,
     /// Uncompressed DEX bytes this call may read.
     dex_bytes: u64,
     /// Uncompressed DEX bytes read so far, probe bytes included.
@@ -431,7 +463,7 @@ impl DexPhase<'_> {
         // Bound the central directory (records and bytes) before the ZIP
         // reader parses it, which holds all of it in memory, and refuse the
         // archives its unbounded ZIP64 search would be needed for.
-        let bound = declared_directory_bound(&mut reader, Zip64Search::Refuse)
+        let bound = declared_directory_bound(&mut reader)
             .map_err(|_| ScanIssue::Unreadable)?
             .ok_or(ScanIssue::NotZip)?;
         if bound.entries > u64::from(self.limits.max_entries)
@@ -461,8 +493,14 @@ impl DexPhase<'_> {
         let records = (0..archive.len())
             .filter_map(|i| archive.entry(i).ok().map(|e| e.central_header_start()))
             .collect();
-        let headers =
-            unicode_path_records(&mut reader, records).map_err(|_| ScanIssue::Unreadable)?;
+        // T1-M4: the pass checks the deadline before each record.
+        let headers = unicode_path_records(&mut reader, records, self.clock).map_err(|e| {
+            if e.kind() == ErrorKind::TimedOut {
+                ScanIssue::TimeLimit
+            } else {
+                ScanIssue::Unreadable
+            }
+        })?;
         // Sum of the compressed sizes claimed by the DEX entries read.
         let mut claimed_total = 0u64;
         for i in 0..archive.len() {
@@ -715,6 +753,64 @@ mod tests {
             .set_len(size / 2)
             .unwrap();
         assert_eq!(step2(&mut file), (vec![], vec![ScanIssue::Unreadable]));
+    }
+
+    /// T1-M2: a file that grows after it was opened is read up to its
+    /// opening length (and one probe chunk), never to its moving end: it
+    /// cannot burn the time budget of the files after it. With a deadline
+    /// of a few checks, a file grown by 100 chunks is refused as changed
+    /// (`unreadable`), not timed out reading what was appended.
+    #[test]
+    fn growing_file_is_read_to_its_opening_length() {
+        let dir =
+            Tmp(std::env::temp_dir().join(format!("korin-app-unit-grow-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let path = dir.0.join("a.apk");
+        let limits = AppLimits::default();
+        std::fs::write(&path, vec![1u8; 2 * HASH_CHUNK]).unwrap();
+        let mut file = open_positional(&path).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&vec![2u8; 100 * HASH_CHUNK])
+            .unwrap();
+        let clock = Clock::new(limits.max_duration);
+        // Two chunks and the probe: three reads, each after one check.
+        clock.checks_left.set(Some(4));
+        assert_eq!(
+            hash_positional(&mut file, &limits, &clock),
+            Err(ScanIssue::Unreadable)
+        );
+        // It keeps growing while it is hashed: a writer appends until the
+        // hash returns; the hash still ends after its opening length.
+        std::fs::write(&path, vec![1u8; 2 * HASH_CHUNK]).unwrap();
+        let mut file = open_positional(&path).unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = {
+            let (path, stop) = (path.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut f = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .unwrap();
+                let mut appended = 0;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) && appended < 4096 {
+                    f.write_all(&[3u8; HASH_CHUNK]).unwrap();
+                    appended += 1;
+                }
+            })
+        };
+        // Let the writer start.
+        while std::fs::metadata(&path).unwrap().len() == file.len() {
+            std::thread::yield_now();
+        }
+        let clock = Clock::new(limits.max_duration);
+        clock.checks_left.set(Some(4));
+        let r = hash_positional(&mut file, &limits, &clock);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer.join().unwrap();
+        assert_eq!(r, Err(ScanIssue::Unreadable));
     }
 
     /// A file whose length changes between its open and the end of its

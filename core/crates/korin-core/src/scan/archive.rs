@@ -6,8 +6,10 @@
 //! compressed size must lie inside the buffer (and their sum must fit in it)
 //! before it is allowed to widen the ratio cap.
 
-use std::collections::{HashMap, HashSet};
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::collections::{BTreeSet, HashMap};
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
+
+use zip::read::HasZipMetadata;
 
 use crate::hashset::{Sha256, sha256_reader};
 
@@ -83,6 +85,145 @@ impl Default for Limits {
     }
 }
 
+/// The limits of the top-level archive of a walk ([N4]): its entries are
+/// capped by `max_entry` (nested entries by [`Limits::max_entry_size`] and
+/// a fixed 32 MiB), and its central directory is bounded before the ZIP
+/// reader parses it. The directory bounds also apply, at most, to nested
+/// archives (whose own bounds are 32 MiB and 256 KiB).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopLevel {
+    /// Largest uncompressed top-level entry.
+    pub max_entry: u64,
+    /// Most bytes the ZIP reader may read to build the central directory
+    /// (see `AppLimits::max_directory_bytes`): [`WalkIssue::Directory`].
+    pub max_directory_bytes: u64,
+    /// Most bytes the ZIP reader may search for the start of the central
+    /// directory, summed over the end records it may try (see
+    /// `AppLimits::max_searched_directory_bytes`): [`WalkIssue::Directory`].
+    pub max_searched_directory_bytes: u64,
+}
+
+impl Default for TopLevel {
+    /// 128 MiB per entry (the cap `korin scan` has always had), a 32 MiB
+    /// directory and a 256 KiB search.
+    fn default() -> Self {
+        Self {
+            max_entry: 128 * 1024 * 1024,
+            max_directory_bytes: NESTED_DIRECTORY_BYTES,
+            max_searched_directory_bytes: NESTED_SEARCHED_BYTES,
+        }
+    }
+}
+
+/// Directory bound of a nested archive (and default of the top level).
+const NESTED_DIRECTORY_BYTES: u64 = 32 * 1024 * 1024;
+/// Search bound of a nested archive (and default of the top level).
+const NESTED_SEARCHED_BYTES: u64 = 256 * 1024;
+/// Uncompressed bytes read between two deadline checks inside an entry.
+const READ_BLOCK: u64 = 64 * 1024;
+
+/// A deadline the walk checks between entries and between 64 KiB blocks of
+/// each entry. `scan::app`'s clock implements it.
+pub trait Deadline {
+    fn expired(&self) -> bool;
+}
+
+/// No deadline (`walk_zip`, `korin scan`).
+struct NoDeadline;
+
+impl Deadline for NoDeadline {
+    fn expired(&self) -> bool {
+        false
+    }
+}
+
+/// Tests only: a deadline that expires at its `n`-th check (0: the first).
+#[cfg(test)]
+pub(crate) struct Countdown(pub(crate) std::cell::Cell<u64>);
+
+#[cfg(test)]
+impl Deadline for Countdown {
+    fn expired(&self) -> bool {
+        let n = self.0.get();
+        if n == 0 {
+            return true;
+        }
+        self.0.set(n - 1);
+        false
+    }
+}
+
+/// Why a walk is incomplete ([S15]): every cause has its variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WalkIssue {
+    /// A nested archive deeper than [`Limits::max_depth`].
+    Depth,
+    /// More entries than [`Limits::max_entries`], or a nested directory
+    /// declaring more than the entries left.
+    Entries,
+    /// [`Limits::max_total_uncompressed`] was reached; the walk stopped.
+    Total,
+    /// An entry larger than its cap ([`TopLevel::max_entry`] at the top,
+    /// [`Limits::max_entry_size`] and 32 MiB nested).
+    EntrySize,
+    /// An entry expanding beyond [`Limits::max_ratio`] times its size.
+    Ratio,
+    /// A central directory over its byte or search bound.
+    Directory,
+    /// A ZIP64 locator that does not point at its end record (any level).
+    Zip64Locator,
+    /// Not a ZIP the reader accepts, or an entry that cannot be read:
+    /// encrypted, an unsupported method, a bad header or name, claimed
+    /// sizes outside the archive, a read error.
+    Unreadable,
+    /// The deadline passed; the walk stopped.
+    TimeLimit,
+    /// Readers disagree on an entry's name: a Unicode Path extra field
+    /// names it differently from its header (Rust M1), or its local header
+    /// differently from its directory record.
+    UnicodePath,
+    /// An archive repeats an entry name (see [`Walk::top_level_duplicates`]).
+    Duplicates,
+    /// An entry name or path too long to record (see [`Walk::unrecorded`]).
+    NameTooLong,
+}
+
+impl WalkIssue {
+    /// Every issue, in declaration order.
+    pub const ALL: [WalkIssue; 12] = [
+        WalkIssue::Depth,
+        WalkIssue::Entries,
+        WalkIssue::Total,
+        WalkIssue::EntrySize,
+        WalkIssue::Ratio,
+        WalkIssue::Directory,
+        WalkIssue::Zip64Locator,
+        WalkIssue::Unreadable,
+        WalkIssue::TimeLimit,
+        WalkIssue::UnicodePath,
+        WalkIssue::Duplicates,
+        WalkIssue::NameTooLong,
+    ];
+
+    /// Stable code.
+    pub fn code(self) -> &'static str {
+        match self {
+            WalkIssue::Depth => "depth",
+            WalkIssue::Entries => "entries",
+            WalkIssue::Total => "total",
+            WalkIssue::EntrySize => "entry_size",
+            WalkIssue::Ratio => "ratio",
+            WalkIssue::Directory => "directory",
+            WalkIssue::Zip64Locator => "zip64_locator",
+            WalkIssue::Unreadable => "unreadable",
+            WalkIssue::TimeLimit => "time_limit",
+            WalkIssue::UnicodePath => "unicode_path",
+            WalkIssue::Duplicates => "duplicates",
+            WalkIssue::NameTooLong => "name_too_long",
+        }
+    }
+}
+
 /// A fully read file entry.
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -97,8 +238,11 @@ pub struct Entry {
 #[derive(Debug, Clone, Default)]
 pub struct Walk {
     pub entries: Vec<Entry>,
-    /// True when any limit was hit or any entry/branch could not be read.
+    /// True when any limit was hit or any entry/branch could not be read;
+    /// always `!issues.is_empty()`.
     pub incomplete: bool,
+    /// Why the walk is incomplete.
+    pub issues: BTreeSet<WalkIssue>,
     /// True when the top-level archive repeats an entry name. The ZIP reader
     /// keeps only one of them, and Android may pick another, so callers must
     /// not trust name-based lookups (for example the manifest).
@@ -109,28 +253,102 @@ pub struct Walk {
     pub unrecorded: Vec<Entry>,
 }
 
-struct State<'a> {
+impl Walk {
+    fn flag(&mut self, issue: WalkIssue) {
+        self.issues.insert(issue);
+        self.incomplete = true;
+    }
+}
+
+/// The visitor of a walk: each recorded entry, its contents and its names.
+type Visit<'v> = dyn FnMut(&Entry, &[u8], &EntryNames) + 'v;
+
+struct State<'a, 'v> {
     limits: &'a Limits,
+    top: &'a TopLevel,
+    deadline: &'a dyn Deadline,
+    visit: &'a mut Visit<'v>,
     walk: Walk,
     total_read: u64,
     stop: bool,
 }
 
+impl State<'_, '_> {
+    /// Checks the deadline; once expired, the walk stops.
+    fn expired(&mut self) -> bool {
+        if self.deadline.expired() {
+            self.walk.flag(WalkIssue::TimeLimit);
+            self.stop = true;
+        }
+        self.stop
+    }
+}
+
 /// Walk `bytes` as a ZIP named `name`, calling `visit` for every recorded
-/// entry with its full contents. Never panics on malformed input.
+/// entry with its full contents. Never panics on malformed input. The same
+/// walk as [`walk_zip_reader`], without a deadline, with the directory
+/// bounds of [`TopLevel::default`] at every level and the top-level entry
+/// cap of `limits.max_entry_size` (128 MiB by default).
 pub fn walk_zip(
     bytes: &[u8],
     name: &str,
     limits: &Limits,
     visit: &mut dyn FnMut(&Entry, &[u8]),
 ) -> Walk {
+    walk_bytes_named(bytes, name, limits, &mut |e, data, _| visit(e, data))
+}
+
+/// [`walk_zip`] with the entry names given to the visitor.
+pub(crate) fn walk_bytes_named(
+    bytes: &[u8],
+    name: &str,
+    limits: &Limits,
+    visit: &mut Visit<'_>,
+) -> Walk {
+    // The default directory bounds; the top-level entry cap follows
+    // `limits` (128 MiB with `Limits::default()`, as `TopLevel::default()`).
+    let top = TopLevel {
+        max_entry: limits.max_entry_size,
+        ..TopLevel::default()
+    };
     let mut st = State {
         limits,
+        top: &top,
+        deadline: &NoDeadline,
+        visit,
         walk: Walk::default(),
         total_read: 0,
         stop: false,
     };
-    walk_level(bytes, name, 1, &mut st, visit);
+    walk_level(&mut Cursor::new(bytes), name, 1, &mut st);
+    st.walk
+}
+
+/// Walk the ZIP in `r` (named `name`) without loading it: the top level is
+/// read through `r` (buffered), nested archives in memory. Before the ZIP
+/// reader parses any level, its central directory is bounded
+/// ([`WalkIssue::Directory`], [`WalkIssue::Zip64Locator`]). `deadline` is
+/// checked before each level, each entry and each 64 KiB read of an entry;
+/// once expired the walk stops ([`WalkIssue::TimeLimit`]). `visit` gets
+/// every recorded entry with its contents and its names. Never panics.
+pub fn walk_zip_reader<R: Read + Seek>(
+    r: &mut R,
+    name: &str,
+    limits: &Limits,
+    top: &TopLevel,
+    deadline: &dyn Deadline,
+    visit: &mut dyn FnMut(&Entry, &[u8], &EntryNames),
+) -> Walk {
+    let mut st = State {
+        limits,
+        top,
+        deadline,
+        visit,
+        walk: Walk::default(),
+        total_read: 0,
+        stop: false,
+    };
+    walk_level(&mut BufReader::new(r), name, 1, &mut st);
     st.walk
 }
 
@@ -170,7 +388,7 @@ fn le_u64(b: &[u8], at: usize) -> Option<u64> {
 }
 
 // Work counter for tests: buffer positions and end-record candidates
-// examined by `nested_entry_bound`, so a test can assert that it stays linear
+// examined by `declared_directory_bound`, so a test can assert that it stays linear
 // without timing it. Compiled out of non-test builds (`probe` is then empty).
 #[cfg(test)]
 thread_local! {
@@ -231,24 +449,6 @@ fn eocd64_parse(rec: &[u8], at: u64, locator: u64) -> Option<Eocd64> {
     (single_disk && room <= at).then_some(r)
 }
 
-/// What [`declared_entry_bound`] does when zip 9.9 would have to search the
-/// whole archive for a ZIP64 end record (a locator that does not point at
-/// its record).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Zip64Search {
-    /// Make the same search, bounded, and count what it finds. For archives
-    /// already in memory, whose size is bounded by the caller.
-    Scan,
-    /// Give up at once: the crate's own search keeps every signature it
-    /// finds and seeks twice per signature, so on hostile input it is
-    /// unbounded in time and memory (about 40 MB and 0.4 s per MiB of
-    /// signatures, measured). A well-formed archive never needs it.
-    Refuse,
-}
-
-/// Chunk size of the full pass over the source.
-const SCAN_CHUNK: usize = 64 * 1024;
-
 /// Positioned reads over a `Read + Seek` source of known length.
 struct Src<'a, R: ?Sized> {
     r: &'a mut R,
@@ -269,56 +469,6 @@ impl<R: Read + Seek + ?Sized> Src<'_, R> {
         let mut b = [0u8; N];
         self.fill(at, &mut b)?;
         Ok(Some(b))
-    }
-}
-
-/// For every locator position in `locators`, the largest entry count of any
-/// acceptable ZIP64 end record ending there. One pass over the source in
-/// chunks that overlap by a record's fixed part, so every record is parsed
-/// from the chunk that holds its signature; O(1) lookups and at most one map
-/// entry per locator. Each position is examined once.
-fn eocd64_counts_by_locator<R: Read + Seek + ?Sized>(
-    src: &mut Src<'_, R>,
-    locators: &HashSet<u64>,
-) -> io::Result<HashMap<u64, u64>> {
-    let mut counts = HashMap::new();
-    let mut buf = vec![0u8; SCAN_CHUNK + EOCD64_FIXED_LEN - 1];
-    let mut pos = 0u64;
-    while pos < src.len {
-        let n = usize::try_from((src.len - pos).min(buf.len() as u64)).unwrap_or(buf.len());
-        let chunk = &mut buf[..n];
-        src.fill(pos, chunk)?;
-        let step = n.min(SCAN_CHUNK);
-        for i in 0..step {
-            probe();
-            if chunk.get(i..i + 4) != Some(EOCD64_MAGIC) {
-                continue;
-            }
-            let at = pos + i as u64;
-            let Some(end) = le_u64(chunk, i + 4)
-                .and_then(|size| size.checked_add(EOCD64_OVERHEAD))
-                .and_then(|len| len.checked_add(at))
-                .filter(|end| locators.contains(end))
-            else {
-                continue;
-            };
-            if let Some(r) = eocd64_parse(&chunk[i..], at, end) {
-                let c = counts.entry(end).or_insert(0);
-                *c = r.total.max(*c);
-            }
-        }
-        pos += step as u64;
-    }
-    Ok(counts)
-}
-
-/// Upper bound on the central-directory records zip 9.9 parses for `bytes`
-/// (a nested archive in memory). `u64::MAX` if the bound cannot be computed,
-/// which cannot happen for an in-memory source.
-fn nested_entry_bound(bytes: &[u8]) -> u64 {
-    match declared_entry_bound(&mut Cursor::new(bytes), Zip64Search::Scan) {
-        Ok(Some(n)) => n,
-        _ => u64::MAX,
     }
 }
 
@@ -375,15 +525,6 @@ impl DirectoryBound {
 }
 
 /// Upper bound on the central-directory records zip 9.9 parses for the
-/// archive in `r`: [`declared_directory_bound`] without the bytes.
-pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
-    r: &mut R,
-    search: Zip64Search,
-) -> io::Result<Option<u64>> {
-    Ok(declared_directory_bound(r, search)?.map(|b| b.entries))
-}
-
-/// Upper bound on the central-directory records zip 9.9 parses for the
 /// archive in `r`, and on the bytes it reads to parse them, computed before
 /// the crate parses anything, so a caller can refuse an archive whose
 /// directory alone would exceed its entry or memory budget.
@@ -397,10 +538,12 @@ pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
 /// the bytes that could hold its records (at least 46 each). Reads the end
 /// window (about 66 KiB) and a few fixed-size records. A ZIP64 locator whose
 /// record is not where it points would make the crate search the whole
-/// source: with [`Zip64Search::Refuse`] this returns `Ok(None)` at once;
-/// with [`Zip64Search::Scan`] it makes one streaming pass in 64 KiB chunks
-/// with bounded memory. Returns zero entries when there is no candidate
-/// (the crate then fails on its own).
+/// source, keeping every signature it finds and seeking twice per signature:
+/// unbounded in time and memory on hostile input (about 40 MB and 0.4 s per
+/// MiB of signatures, measured), and never needed by a well-formed archive.
+/// This returns `Ok(None)` at once for such an archive, at every level.
+/// Returns zero entries when there is no candidate (the crate then fails on
+/// its own).
 ///
 /// The bytes: the crate reads the declared number of records one after the
 /// other from where the directory starts, up to the end of the source if
@@ -410,12 +553,9 @@ pub(crate) fn declared_entry_bound<R: Read + Seek + ?Sized>(
 /// leads to a record (the crate's first choice); otherwise the crate
 /// searches the bytes from the declared offset for the first record, and
 /// each of them counts [`SEARCH_COST`]. A ZIP64 record's extensible data,
-/// which the crate also reads, lies after its directory's start. With
-/// [`Zip64Search::Scan`], a record found by the search counts the whole
-/// source as searched.
+/// which the crate also reads, lies after its directory's start.
 pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
     r: &mut R,
-    search: Zip64Search,
 ) -> io::Result<Option<DirectoryBound>> {
     let len = r.seek(SeekFrom::End(0))?;
     let mut src = Src { r, len };
@@ -443,7 +583,6 @@ pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
         let magic = tail.get(rel(loc)..rel(loc).checked_add(4)?);
         (maybe_zip64 && magic == Some(EOCD64_LOCATOR_MAGIC)).then_some(loc)
     };
-    let mut by_locator: Option<HashMap<u64, u64>> = None;
     let mut max = DirectoryBound {
         entries: 0,
         bytes: 0,
@@ -484,21 +623,9 @@ pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
                 }
                 continue;
             }
-            // Otherwise any acceptable record ending at the locator.
-            if search == Zip64Search::Refuse {
-                return Ok(None);
-            }
-            let counts = match &by_locator {
-                Some(c) => c,
-                None => {
-                    let locators = candidates.iter().filter_map(|&a| locator_of(a)).collect();
-                    &*by_locator.insert(eocd64_counts_by_locator(&mut src, &locators)?)
-                }
-            };
-            if let Some(&c) = counts.get(&loc) {
-                max.widen(c, len, 0, true);
-            }
-            continue;
+            // Otherwise zip searches the whole source for a record ending
+            // at the locator: refused.
+            return Ok(None);
         }
         let field = |off| le_u16(&tail, rel(at) + off).unwrap_or(u64::MAX);
         let (disk, cd_disk, on_disk, total) = (field(4), field(6), field(8), field(10));
@@ -558,22 +685,27 @@ pub(crate) struct HeaderNames {
 
 /// Every name an entry may go by (Rust M1).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EntryNames {
-    /// The name the ZIP reader gives.
-    pub(crate) shown: String,
+pub struct EntryNames {
+    /// The name the ZIP reader gives (the one in [`Entry::path`]).
+    pub shown: String,
     /// The header name, which Android uses (lossy UTF-8).
-    pub(crate) raw: String,
+    pub raw: String,
     /// The names of the Unicode Path fields (lossy UTF-8), which other
     /// readers may use.
-    pub(crate) unicode: Vec<String>,
+    pub unicode: Vec<String>,
     /// A Unicode Path field names the entry differently from its header:
     /// readers disagree on what the entry is called.
-    pub(crate) differ: bool,
+    pub differ: bool,
 }
 
 impl EntryNames {
+    /// Whether `rule` holds for every name.
+    pub fn all(&self, rule: impl Fn(&str) -> bool) -> bool {
+        rule(&self.shown) && rule(&self.raw) && self.unicode.iter().all(|u| rule(u))
+    }
+
     /// Whether `rule` holds for any of the names.
-    pub(crate) fn any(&self, rule: impl Fn(&str) -> bool) -> bool {
+    pub fn any(&self, rule: impl Fn(&str) -> bool) -> bool {
         rule(&self.shown) || rule(&self.raw) || self.unicode.iter().any(|u| rule(u))
     }
 }
@@ -608,16 +740,21 @@ pub(crate) fn entry_names(shown: &str, header: Option<&HeaderNames>) -> EntryNam
 /// field. The offsets are visited in ascending order with forward relative
 /// seeks, so a buffered `r` reads a contiguous directory once. A position
 /// that does not hold a record is [`io::ErrorKind::InvalidData`] (the file
-/// changed since the ZIP reader read it).
+/// changed since the ZIP reader read it). `deadline` is checked before each
+/// record; once expired the pass ends with [`io::ErrorKind::TimedOut`].
 pub(crate) fn unicode_path_records<R: Read + Seek + ?Sized>(
     r: &mut R,
     mut offsets: Vec<u64>,
+    deadline: &dyn Deadline,
 ) -> io::Result<HashMap<u64, HeaderNames>> {
     offsets.sort_unstable();
     offsets.dedup();
     let mut found = HashMap::new();
     let mut at = r.stream_position()?;
     for off in offsets {
+        if deadline.expired() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         match off.checked_sub(at).and_then(|d| i64::try_from(d).ok()) {
             Some(delta) => r.seek_relative(delta)?,
             None => {
@@ -669,86 +806,589 @@ fn unicode_path_fields(mut extra: &[u8]) -> Vec<Vec<u8>> {
     names
 }
 
-fn walk_level(
-    bytes: &[u8],
-    prefix: &str,
-    depth: u32,
-    st: &mut State<'_>,
-    visit: &mut dyn FnMut(&Entry, &[u8]),
-) {
+/// Reads `entry` up to `cap` plus one probe byte (to tell an entry over its
+/// cap from one that fits exactly), in blocks of [`READ_BLOCK`] with a
+/// deadline check before each. Returns the bytes read, and whether the read
+/// failed (`Some(issue)`); the bytes count against the total budget either
+/// way.
+fn read_entry(
+    entry: &mut impl Read,
+    cap: u64,
+    hint: usize,
+    st: &mut State<'_, '_>,
+) -> (Vec<u8>, Option<WalkIssue>) {
+    let limit = cap.saturating_add(1);
+    let mut data = Vec::with_capacity(hint.saturating_add(1));
+    loop {
+        if st.expired() {
+            return (data, Some(WalkIssue::TimeLimit));
+        }
+        let want = (limit - data.len() as u64).min(READ_BLOCK);
+        match entry.take(want).read_to_end(&mut data) {
+            Ok(n) if (n as u64) < want => return (data, None),
+            Ok(_) if data.len() as u64 >= limit => return (data, None),
+            Ok(_) => {}
+            Err(_) => return (data, Some(WalkIssue::Unreadable)),
+        }
+    }
+}
+
+/// Bounds the central directory of the archive in `r` before the ZIP
+/// reader parses it; the issue that refuses it, if any.
+fn directory_issue<R: Read + Seek>(r: &mut R, depth: u32, st: &State<'_, '_>) -> Option<WalkIssue> {
+    let bound = match declared_directory_bound(r) {
+        Ok(Some(b)) => b,
+        Ok(None) => return Some(WalkIssue::Zip64Locator),
+        Err(_) => return Some(WalkIssue::Unreadable),
+    };
+    let (max_bytes, max_searched) = if depth >= 2 {
+        (
+            st.top.max_directory_bytes.min(NESTED_DIRECTORY_BYTES),
+            st.top
+                .max_searched_directory_bytes
+                .min(NESTED_SEARCHED_BYTES),
+        )
+    } else {
+        (
+            st.top.max_directory_bytes,
+            st.top.max_searched_directory_bytes,
+        )
+    };
+    if bound.bytes > max_bytes || bound.searched > max_searched {
+        return Some(WalkIssue::Directory);
+    }
     // Parsing the central directory costs about 210 B of heap per record
     // before any entry is read. A nested archive is inflated data, so its
     // directory can be ~50x smaller in the input than in memory (N1: a
     // deflated 1 M-record directory is a 6.7 MB APK): refuse nested archives
     // whose directory may exceed what the walk can still record. A fake end
     // record can at worst skip that nested archive (which is itself recorded
-    // and hashed). The top level gets no pre-check: it is the caller's own
-    // buffer, zip bounds its directory by the real bytes (>= 46 per record),
-    // and its first `max_entries` entries are always walked.
+    // and hashed). The top level is bounded by its directory bytes, and its
+    // first `max_entries` entries are always walked.
     if depth >= 2 {
         let recorded = st.walk.entries.len() + st.walk.unrecorded.len();
         let budget = u64::from(st.limits.max_entries).saturating_sub(recorded as u64);
-        if nested_entry_bound(bytes) > budget {
-            st.walk.incomplete = true;
-            return;
+        if bound.entries > budget {
+            return Some(WalkIssue::Entries);
         }
     }
-    let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
-        st.walk.incomplete = true;
+    None
+}
+
+/// Positions `r` at `at`, relative to where it is, so that a buffered
+/// reader keeps its buffer when `at` is in it (Task 9 re-review r2-m1: an
+/// absolute seek drops it, and a header read then refills 8 KiB).
+fn seek_near<R: Read + Seek + ?Sized>(r: &mut R, at: u64) -> io::Result<()> {
+    let here = r.stream_position()?;
+    match i64::try_from(i128::from(at) - i128::from(here)) {
+        Ok(delta) => r.seek_relative(delta),
+        Err(_) => r.seek(SeekFrom::Start(at)).map(drop),
+    }
+}
+
+/// Local header signature, fixed part and Zip64 field id.
+const LFH_LEN: u64 = 30;
+const ZIP64_EXTRA_ID: u64 = 0x0001;
+/// General purpose flag: CRC and sizes follow the data (data descriptor).
+const FLAG_DATA_DESCRIPTOR: u16 = 0x0008;
+const DESCRIPTOR_MAGIC: &[u8] = b"PK\x07\x08";
+
+/// What the local header of an entry says.
+#[derive(Debug)]
+pub(crate) struct LocalHeader {
+    flags: u16,
+    method: u16,
+    crc: u32,
+    /// `None`: a 32-bit field says 0xFFFFFFFF and no Zip64 field gives it.
+    compressed: Option<u64>,
+    uncompressed: Option<u64>,
+    pub(crate) name: Vec<u8>,
+    /// Where the entry's data starts, by this header.
+    data_start: u64,
+}
+
+/// Reads the local header at `at` (its fixed part, name and, only when a
+/// size needs it, its extra field).
+pub(crate) fn local_header<R: Read + Seek + ?Sized>(r: &mut R, at: u64) -> io::Result<LocalHeader> {
+    seek_near(r, at)?;
+    let mut fixed = [0u8; LFH_LEN as usize];
+    r.read_exact(&mut fixed)?;
+    if &fixed[..4] != ZIP_MAGIC {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let u16_at = |o: usize| u16::from_le_bytes([fixed[o], fixed[o + 1]]);
+    let u32_at =
+        |o: usize| u32::from_le_bytes([fixed[o], fixed[o + 1], fixed[o + 2], fixed[o + 3]]);
+    let (name_len, extra_len) = (u16_at(26), u16_at(28));
+    let mut name = vec![0u8; usize::from(name_len)];
+    r.read_exact(&mut name)?;
+    let (c32, u32_) = (u32_at(18), u32_at(22));
+    let mut compressed = Some(u64::from(c32));
+    let mut uncompressed = Some(u64::from(u32_));
+    if c32 == u32::MAX || u32_ == u32::MAX {
+        let mut extra = vec![0u8; usize::from(extra_len)];
+        r.read_exact(&mut extra)?;
+        // APPNOTE 4.5.3: the 64-bit sizes of the fields that are 0xFFFFFFFF,
+        // uncompressed first.
+        let zip64 = extra_fields(&extra).find(|(id, _)| *id == ZIP64_EXTRA_ID);
+        let mut at = 0;
+        let mut next = |data: &[u8]| {
+            let v = le_u64(data, at);
+            at += 8;
+            v
+        };
+        let data = zip64.map_or(&[][..], |(_, d)| d);
+        if u32_ == u32::MAX {
+            uncompressed = next(data);
+        }
+        if c32 == u32::MAX {
+            compressed = next(data);
+        }
+    }
+    let data_start = at
+        .checked_add(LFH_LEN + u64::from(name_len) + u64::from(extra_len))
+        .ok_or(io::ErrorKind::InvalidData)?;
+    Ok(LocalHeader {
+        flags: u16_at(6),
+        method: u16_at(8),
+        crc: u32_at(14),
+        compressed,
+        uncompressed,
+        name,
+        data_start,
+    })
+}
+
+/// The `(id, data)` of each field of extra-field bytes, up to the first
+/// whose declared size overruns them.
+fn extra_fields(mut extra: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
+    std::iter::from_fn(move || {
+        let (id, size) = (le_u16(extra, 0)?, le_u16(extra, 2)?);
+        let data = extra.get(4..4 + size as usize)?;
+        extra = &extra[4 + size as usize..];
+        Some((id, data))
+    })
+}
+
+/// Where a local entry can end: right after its data, or, with bit 3,
+/// after a data descriptor that matched in one of its four forms (with or
+/// without signature, 4- or 8-byte sizes). Stored inline (review n1: no
+/// heap list per directory record): the data's end and a mask of the
+/// forms, bit 0 for no descriptor.
+#[derive(Clone, Copy, Default)]
+struct LocalEnds {
+    data_end: u64,
+    forms: u8,
+}
+
+impl LocalEnds {
+    /// What each bit of `forms` adds to `data_end`.
+    const LENGTHS: [u64; 5] = [0, 12, 16, 20, 24];
+
+    fn is_empty(self) -> bool {
+        self.forms == 0
+    }
+
+    fn iter(self) -> impl Iterator<Item = u64> {
+        Self::LENGTHS
+            .into_iter()
+            .enumerate()
+            .filter(move |(bit, _)| self.forms & (1 << bit) != 0)
+            .filter_map(move |(_, len)| self.data_end.checked_add(len))
+    }
+}
+
+/// Where the local entry ends when its header agrees with its directory
+/// record on what a streaming reader (`ZipInputStream`) goes by: the data
+/// descriptor flag, the method, and the CRC and sizes (in the header, or
+/// in the data descriptor after the data, which is read to check it).
+/// Empty when they disagree. Task 9 re-review o1: a reader that follows
+/// the local headers must not get other data than the walk reads.
+fn local_agrees<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    local: &LocalHeader,
+    entry: &impl HasZipMetadata,
+) -> io::Result<LocalEnds> {
+    let meta = entry.get_metadata();
+    let descriptor = local.flags & FLAG_DATA_DESCRIPTOR != 0;
+    if descriptor != meta.is_using_data_descriptor() {
+        return Ok(LocalEnds::default());
+    }
+    let method_agrees = match meta.compression_method {
+        zip::CompressionMethod::Stored => local.method == 0,
+        zip::CompressionMethod::Deflated => local.method == 8,
+        // Any other method is unreadable to the walk anyway.
+        _ => true,
+    };
+    if !method_agrees {
+        return Ok(LocalEnds::default());
+    }
+    let (crc, csize, usize_) = (meta.crc32, meta.compressed_size, meta.uncompressed_size);
+    let Some(at) = local.data_start.checked_add(csize) else {
+        return Ok(LocalEnds::default());
+    };
+    let mut ends = LocalEnds {
+        data_end: at,
+        forms: 0,
+    };
+    if !descriptor {
+        let agrees = local.crc == crc
+            && local.compressed == Some(csize)
+            && local.uncompressed == Some(usize_);
+        ends.forms = u8::from(agrees);
+        return Ok(ends);
+    }
+    // With a descriptor the header's fields are zero (or the true values).
+    let zero_or = |v: Option<u64>, want: u64| v.is_some_and(|v| v == 0 || v == want);
+    if !(local.crc == 0 || local.crc == crc)
+        || !zero_or(local.compressed, csize)
+        || !zero_or(local.uncompressed, usize_)
+    {
+        return Ok(ends);
+    }
+    seek_near(r, at)?;
+    let mut d = Vec::with_capacity(24);
+    r.take(24).read_to_end(&mut d)?;
+    // APPNOTE 4.3.9: an optional signature, the CRC, then both sizes in 4
+    // bytes each (8 in a Zip64 entry). Every reading that matches agrees,
+    // and the entry may end after any of them.
+    // Bits of `LocalEnds::forms`: 12 and 20 bytes without the signature,
+    // 16 and 24 with it.
+    let bodies = [(0u8, Some(&d[..])), (1, d.strip_prefix(DESCRIPTOR_MAGIC))];
+    for (signed, body) in bodies {
+        let Some(b) = body else { continue };
+        if le_u32(b, 0) != Some(u64::from(crc)) {
+            continue;
+        }
+        if le_u32(b, 4) == Some(csize) && le_u32(b, 8) == Some(usize_) {
+            ends.forms |= 1 << (1 + signed);
+        }
+        if le_u64(b, 4) == Some(csize) && le_u64(b, 12) == Some(usize_) {
+            ends.forms |= 1 << (3 + signed);
+        }
+    }
+    Ok(ends)
+}
+
+/// Most zipflinger virtual entries one level may skip (review I4); past
+/// it the layout is not judged, and the walk is incomplete.
+const MAX_VIRTUAL_ENTRIES: u32 = 1 << 16;
+
+/// Past the zipflinger "virtual entries" from `at` (review I4): local
+/// headers with no name, no flags, method 0, CRC 0 and sizes 0, whose
+/// extra field fills a hole the Android Gradle Plugin's writer left. A
+/// streaming reader reads each as an empty entry with no name: they hide
+/// nothing. Stops at `limit`, past it, or at anything else; each one
+/// costs one of `budget` (an error when spent), and every 256th checks the
+/// deadline (review p1; a `TimedOut` error when expired).
+fn skip_virtual_entries<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    mut at: u64,
+    limit: Option<u64>,
+    budget: &mut u32,
+    deadline: &dyn Deadline,
+) -> io::Result<u64> {
+    loop {
+        if limit.is_some_and(|l| at >= l) {
+            return Ok(at);
+        }
+        seek_near(r, at)?;
+        let mut h = Vec::with_capacity(LFH_LEN as usize);
+        (&mut *r).take(LFH_LEN).read_to_end(&mut h)?;
+        let zero =
+            |from: usize, to: usize| h.get(from..to).is_some_and(|b| b.iter().all(|&x| x == 0));
+        let is_virtual =
+            h.len() == LFH_LEN as usize && h.starts_with(ZIP_MAGIC) && zero(6, 10) && zero(14, 28);
+        if !is_virtual {
+            return Ok(at);
+        }
+        *budget = budget.checked_sub(1).ok_or(io::ErrorKind::QuotaExceeded)?;
+        if budget.is_multiple_of(256) && deadline.expired() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let extra = u64::from(u16::from_le_bytes([h[28], h[29]]));
+        at = at
+            .checked_add(LFH_LEN + extra)
+            .ok_or(io::ErrorKind::InvalidData)?;
+    }
+}
+
+/// Review I1: whether the local entries the directory names are all a
+/// streaming reader (`ZipInputStream`, which reads local headers from the
+/// start) can find. `spans` holds each entry's local header offset and
+/// where it can end. The entries must follow each other, with nothing in
+/// between but zipflinger virtual entries (review I4) that end exactly at
+/// the next; data before the first must not start with a local header (a
+/// ZIP in front of this one) once past virtual entries, and none must
+/// follow the last past virtual entries (a signing block or other data
+/// may). Reads 30 bytes per virtual entry, a bounded number; no search.
+fn local_layout_is_contiguous<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    mut spans: Vec<(u64, LocalEnds)>,
+    deadline: &dyn Deadline,
+) -> io::Result<bool> {
+    spans.sort_unstable_by_key(|(start, _)| *start);
+    let mut budget = MAX_VIRTUAL_ENTRIES;
+    let is_local_header = |r: &mut R, at: u64| -> io::Result<bool> {
+        seek_near(r, at)?;
+        let mut sig = Vec::with_capacity(4);
+        (&mut *r).take(4).read_to_end(&mut sig)?;
+        Ok(sig == ZIP_MAGIC)
+    };
+    let first = spans.first().map(|(start, _)| *start);
+    if first != Some(0) {
+        let past = skip_virtual_entries(r, 0, first, &mut budget, deadline)?;
+        if Some(past) != first && is_local_header(r, past)? {
+            return Ok(false);
+        }
+    }
+    for pair in spans.windows(2) {
+        let next = pair[1].0;
+        let mut reaches = false;
+        for end in pair[0].1.iter() {
+            if skip_virtual_entries(r, end, Some(next), &mut budget, deadline)? == next {
+                reaches = true;
+                break;
+            }
+        }
+        if !reaches {
+            return Ok(false);
+        }
+    }
+    if let Some((_, ends)) = spans.last() {
+        for end in ends.iter() {
+            let past = skip_virtual_entries(r, end, None, &mut budget, deadline)?;
+            if is_local_header(r, past)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Whether the last [`EOCD_WINDOW`] bytes of a `len`-byte source, `tail`
+/// (which starts at `tail_start`), hold an end-of-central-directory record
+/// that a ZIP reader may open (`java.util.zip.ZipFile`, libziparchive, the
+/// ZIP reader here), even behind other data (Task 9 re-review o3): its
+/// comment fits in the source, and it describes an empty ZIP, needs Zip64
+/// (tried, never judged here), has a Zip64 locator just before it (review
+/// I3: its directory is then before the Zip64 record, at offsets that may
+/// be relative; the walk decides), or has a directory record signature
+/// where it says the directory is or just before itself by the directory's
+/// size (review m4: a record no reader opens hides nothing). `has_sig_at`
+/// says whether a signature is at an offset; a read error there must
+/// answer `true` (try it: never a skipped ZIP).
+fn end_record_opens(
+    tail: &[u8],
+    tail_start: u64,
+    len: u64,
+    has_sig_at: &mut dyn FnMut(u64, &[u8]) -> bool,
+) -> bool {
+    let from = len
+        .saturating_sub(EOCD_WINDOW as u64)
+        .saturating_sub(tail_start);
+    let Ok(from) = usize::try_from(from) else {
+        return false;
+    };
+    let Some(t) = tail.get(from..) else {
+        return false;
+    };
+    t.windows(4).enumerate().any(|(i, w)| {
+        let at = tail_start + (from + i) as u64;
+        let fits = le_u16(t, i + 20).is_some_and(|comment| {
+            at.checked_add(EOCD_LEN as u64 + comment)
+                .is_some_and(|end| end <= len)
+        });
+        if w != EOCD_MAGIC || !fits {
+            return false;
+        }
+        let (Some(entries), Some(size), Some(offset)) =
+            (le_u16(t, i + 10), le_u32(t, i + 12), le_u32(t, i + 16))
+        else {
+            return false;
+        };
+        if entries == 0 && size == 0 {
+            return true;
+        }
+        if entries == 0xFFFF || size == 0xFFFF_FFFF || offset == 0xFFFF_FFFF {
+            return true;
+        }
+        let locator = at.checked_sub(EOCD64_LOCATOR_LEN as u64);
+        locator.is_some_and(|l| has_sig_at(l, EOCD64_LOCATOR_MAGIC))
+            || has_sig_at(offset, CDFH_MAGIC)
+            || at
+                .checked_sub(size)
+                .is_some_and(|d| has_sig_at(d, CDFH_MAGIC))
+    })
+}
+
+/// Whether `bytes` are a ZIP the walk opens: a local header first, or an
+/// end record at the end (a ZIP behind prepended data, such as a
+/// self-extracting archive, Task 9 re-review o3; see [`end_record_opens`]).
+pub(crate) fn looks_like_zip(bytes: &[u8]) -> bool {
+    let mut has_sig_at = |at: u64, sig: &[u8]| {
+        usize::try_from(at)
+            .ok()
+            .and_then(|at| bytes.get(at..at.checked_add(4)?))
+            == Some(sig)
+    };
+    bytes.starts_with(ZIP_MAGIC) || end_record_opens(bytes, 0, bytes.len() as u64, &mut has_sig_at)
+}
+
+/// Whether the `len` bytes of `r` end with an end record that a ZIP reader
+/// may open (see [`end_record_opens`]); reads the last [`EOCD_WINDOW`]
+/// bytes and 4 bytes where a record says its directory is.
+pub(crate) fn reader_has_end_record<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    len: u64,
+) -> io::Result<bool> {
+    let start = len.saturating_sub(EOCD_WINDOW as u64);
+    let mut tail =
+        vec![0u8; usize::try_from(len - start).map_err(|_| io::ErrorKind::InvalidInput)?];
+    r.seek(SeekFrom::Start(start))?;
+    r.read_exact(&mut tail)?;
+    let mut has_sig_at = |at: u64, want: &[u8]| {
+        if let Some(sig) = at
+            .checked_sub(start)
+            .and_then(|o| usize::try_from(o).ok())
+            .and_then(|o| tail.get(o..o.checked_add(4)?))
+        {
+            return sig == want;
+        }
+        if at.checked_add(4).is_none_or(|end| end > len) {
+            return false;
+        }
+        let mut sig = [0u8; 4];
+        // A read error: try it as a ZIP (the walk then says it failed).
+        r.seek(SeekFrom::Start(at))
+            .and_then(|_| r.read_exact(&mut sig))
+            .map_or(true, |()| sig == want)
+    };
+    Ok(end_record_opens(&tail, start, len, &mut has_sig_at))
+}
+
+/// Walks one archive level read through `r`; nested archives are walked
+/// from memory.
+fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut State<'_, '_>) {
+    if st.expired() {
+        return;
+    }
+    if let Some(issue) = directory_issue(r, depth, st) {
+        st.walk.flag(issue);
+        return;
+    }
+    let Ok(buffer_len) = r.seek(SeekFrom::End(0)) else {
+        st.walk.flag(WalkIssue::Unreadable);
+        return;
+    };
+    // The parsed directory, without the archive's hold on the reader:
+    // entries are read through `r`, which the record pass needs too.
+    let Ok(archive) = zip::ZipArchive::new(&mut *r).map(|a| a.metadata()) else {
+        st.walk.flag(WalkIssue::Unreadable);
         return;
     };
     if archive.has_duplicate_names() {
-        st.walk.incomplete = true;
+        st.walk.flag(WalkIssue::Duplicates);
         if depth == 1 {
             st.walk.top_level_duplicates = true;
         }
     }
-    let buffer_len = bytes.len() as u64;
-    // Sum of the compressed sizes claimed so far in this archive.
-    let mut claimed_total = 0u64;
-    for i in 0..archive.len() {
-        if st.stop {
+    // Rust M1: the header name of every record with a Unicode Path field,
+    // which the ZIP reader replaces with the field's.
+    let records = (0..archive.len())
+        .filter_map(|i| archive.entry(i).ok().map(|e| e.central_header_start()))
+        .collect();
+    let headers = match unicode_path_records(r, records, st.deadline) {
+        Ok(h) => h,
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+            st.walk.flag(WalkIssue::TimeLimit);
+            st.stop = true;
             return;
         }
-        let mut file = match archive.by_index(i) {
-            Ok(f) => f,
-            Err(_) => {
-                // Encrypted, unsupported method, bad header...
-                st.walk.incomplete = true;
-                continue;
-            }
+        Err(_) => {
+            st.walk.flag(WalkIssue::Unreadable);
+            return;
+        }
+    };
+    // Sum of the compressed sizes claimed so far in this archive.
+    let mut claimed_total = 0u64;
+    // Each entry's local header offset and where it can end (review I1).
+    // Sized once by the parsed directory, 24 bytes a record (review n1).
+    let mut spans: Vec<(u64, LocalEnds)> = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        if st.expired() {
+            return;
+        }
+        let Ok(entry) = archive.entry(i) else {
+            st.walk.flag(WalkIssue::Unreadable);
+            continue;
         };
-        if file.is_dir() {
+        // The names come first: zip 9.9 decides "directory" from the name
+        // it shows, which a Unicode Path field may replace (review I1).
+        let Ok(shown) = entry.name() else {
+            st.walk.flag(WalkIssue::Unreadable);
+            continue;
+        };
+        let names = entry_names(&shown, headers.get(&entry.central_header_start()));
+        if names.differ {
+            st.walk.flag(WalkIssue::UnicodePath);
+        }
+        // Re-review I2 (and part of o1): the local header may name the
+        // entry differently from its directory record; a streaming reader
+        // (`ZipInputStream`) goes by the local name.
+        let central_raw = headers
+            .get(&entry.central_header_start())
+            .map_or(entry.name_raw(), |h| h.header.as_slice());
+        let Ok(local) = local_header(r, entry.header_start()) else {
+            st.walk.flag(WalkIssue::Unreadable);
+            continue;
+        };
+        if local.name != central_raw {
+            st.walk.flag(WalkIssue::UnicodePath);
+        }
+        // o1: the local header's flags, method, CRC and sizes (or its data
+        // descriptor) must agree with the directory record, or a reader
+        // that follows the local headers may get other data.
+        match local_agrees(r, &local, &entry) {
+            Ok(ends) if !ends.is_empty() => spans.push((entry.header_start(), ends)),
+            _ => st.walk.flag(WalkIssue::Unreadable),
+        }
+        // Skipped as a directory only when every name ends in `/` (Android
+        // treats only `/` as a directory; zip also takes `\`) and it holds
+        // no data; otherwise it is read as the file another reader sees.
+        if names.all(|n| n.ends_with('/')) && entry.compressed_size() == 0 && entry.size() == 0 {
             continue;
         }
         let recorded = st.walk.entries.len() + st.walk.unrecorded.len();
         if recorded as u64 >= u64::from(st.limits.max_entries) {
-            st.walk.incomplete = true;
+            st.walk.flag(WalkIssue::Entries);
             st.stop = true;
             return;
         }
+        let Ok(mut file) = entry.with_reader(&mut *r, zip::read::ZipReadOptions::new()) else {
+            // Encrypted, unsupported method, bad local header...
+            st.walk.flag(WalkIssue::Unreadable);
+            continue;
+        };
         // The claimed compressed size widens the ratio cap, so it must
-        // describe bytes that exist: inside the buffer, and not shared with
-        // other entries (their sum cannot exceed the buffer).
+        // describe bytes that exist: inside the archive, and not shared with
+        // other entries (their sum cannot exceed the archive).
         let claimed = file.compressed_size();
         let in_bounds = file
             .data_start()
             .and_then(|start| start.checked_add(claimed))
             .is_some_and(|end| end <= buffer_len);
         if !in_bounds {
-            st.walk.incomplete = true;
+            st.walk.flag(WalkIssue::Unreadable);
             continue;
         }
         claimed_total = claimed_total.saturating_add(claimed);
         if claimed_total > buffer_len {
             // Overlapping entries: nothing in this archive can be trusted.
-            st.walk.incomplete = true;
+            st.walk.flag(WalkIssue::Unreadable);
             return;
         }
-        let Ok(entry_name) = file.name() else {
-            st.walk.incomplete = true;
-            continue;
-        };
+        let entry_name = &names.shown;
         let too_long = entry_name.len() > MAX_NAME
             || prefix
                 .len()
@@ -756,7 +1396,7 @@ fn walk_level(
                 .saturating_add(entry_name.len())
                 > MAX_PATH;
         let path = if too_long {
-            display_path(prefix, &entry_name)
+            display_path(prefix, entry_name)
         } else {
             format!("{prefix}!/{entry_name}")
         };
@@ -764,72 +1404,87 @@ fn walk_level(
             .limits
             .max_total_uncompressed
             .saturating_sub(st.total_read);
+        // [N4] The top level has its own cap; nested entries have
+        // `max_entry_size`, never more than 32 MiB.
         let size_cap = if depth >= 2 {
             st.limits.max_entry_size.min(NESTED_ENTRY_CAP)
         } else {
-            st.limits.max_entry_size
+            st.top.max_entry
         };
-        let cap = size_cap
-            .min(
-                file.compressed_size()
-                    .max(1)
-                    .saturating_mul(st.limits.max_ratio)
-                    .max(RATIO_FLOOR),
-            )
-            .min(remaining);
+        let ratio_cap = claimed
+            .max(1)
+            .saturating_mul(st.limits.max_ratio)
+            .max(RATIO_FLOOR);
+        let cap = size_cap.min(ratio_cap).min(remaining);
         // The declared size is only a capacity hint, bounded by `cap`.
         let hint = usize::try_from(file.size().min(cap)).unwrap_or(0);
-        let mut data = Vec::with_capacity(hint.saturating_add(1));
-        // One byte past `cap` tells "over the cap" from "exactly the cap". It
-        // is counted below; see `Limits::max_total_uncompressed` for why the
-        // total stays within the budget plus that single byte.
-        let read = (&mut file)
-            .take(cap.saturating_add(1))
-            .read_to_end(&mut data);
+        // The probe byte past `cap` is counted below; see
+        // `Limits::max_total_uncompressed` for why the total stays within
+        // the budget plus that single byte.
+        let (data, failed) = read_entry(&mut file, cap, hint, st);
         st.total_read = st.total_read.saturating_add(data.len() as u64);
-        if read.is_err() {
-            st.walk.incomplete = true;
+        if let Some(issue) = failed {
+            st.walk.flag(issue);
+            if st.stop {
+                return;
+            }
             continue;
         }
         if data.len() as u64 > cap {
-            st.walk.incomplete = true;
             if cap == remaining {
                 // The total budget was the binding limit: stop the whole walk.
+                st.walk.flag(WalkIssue::Total);
                 st.stop = true;
                 return;
             }
+            st.walk.flag(if ratio_cap < size_cap {
+                WalkIssue::Ratio
+            } else {
+                WalkIssue::EntrySize
+            });
             continue;
         }
         drop(file);
 
         let Ok(sha256) = sha256_reader(&data[..]) else {
-            st.walk.incomplete = true;
+            st.walk.flag(WalkIssue::Unreadable);
             continue;
         };
-        if too_long {
-            st.walk.incomplete = true;
-            st.walk.unrecorded.push(Entry {
-                path,
-                size: data.len() as u64,
-                sha256,
-            });
-            continue;
-        }
         let entry = Entry {
             path,
             size: data.len() as u64,
             sha256,
         };
-        visit(&entry, &data);
-        let nested = data.starts_with(ZIP_MAGIC);
+        if too_long {
+            st.walk.flag(WalkIssue::NameTooLong);
+            st.walk.unrecorded.push(entry);
+            continue;
+        }
+        (st.visit)(&entry, &data, &names);
+        let nested = looks_like_zip(&data);
         let path = entry.path.clone();
         st.walk.entries.push(entry);
         if nested {
             if depth < st.limits.max_depth {
-                walk_level(&data, &path, depth + 1, st, visit);
+                walk_level(&mut Cursor::new(&data[..]), &path, depth + 1, st);
             } else {
-                st.walk.incomplete = true;
+                st.walk.flag(WalkIssue::Depth);
             }
+        }
+    }
+    // Review I1: a local entry no record names is read by a streaming
+    // reader and never by this walk. An entry whose local header could not
+    // be checked, or a name the directory holds twice (the ZIP reader keeps
+    // one record, so the other's local entry is a gap), has already made
+    // the walk incomplete.
+    if spans.len() == archive.len() && !archive.has_duplicate_names() {
+        match local_layout_is_contiguous(r, spans, st.deadline) {
+            Ok(true) => {}
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                st.walk.flag(WalkIssue::TimeLimit);
+                st.stop = true;
+            }
+            Ok(false) | Err(_) => st.walk.flag(WalkIssue::Unreadable),
         }
     }
 }
@@ -858,13 +1513,20 @@ mod tests {
             max_ratio: u64::MAX,
             ..Limits::default()
         };
+        let top = TopLevel {
+            max_entry: limits.max_entry_size,
+            ..TopLevel::default()
+        };
         let mut st = State {
             limits: &limits,
+            top: &top,
+            deadline: &NoDeadline,
+            visit: &mut |_, _, _| {},
             walk: Walk::default(),
             total_read: 0,
             stop: false,
         };
-        walk_level(zip, "t.zip", 1, &mut st, &mut |_, _| {});
+        walk_level(&mut Cursor::new(zip), "t.zip", 1, &mut st);
         (st.total_read, st.walk)
     }
 
@@ -913,20 +1575,20 @@ mod tests {
         assert!(eocd64_parse(&r, 0, 51).is_none());
     }
 
-    /// Wave D m3 (was a wall-clock assertion; I1 regression): a nested
+    /// Wave D m3 and fix round 1, now at every level (Plan 5b Task 9): a
     /// buffer dense with ZIP64 signatures and an end window of thousands of
-    /// (EOCD, locator) pairs used to cost O(buffer x locators). The work
-    /// counter must stay linear in the buffer.
+    /// (EOCD, locator) pairs whose locators point at no record is refused
+    /// as soon as the crate's search would be needed, without any pass over
+    /// the buffer (the counted search it replaced was linear; the crate's
+    /// own is unbounded).
     #[test]
-    fn dense_zip64_signatures_bound_is_linear() {
+    fn displaced_zip64_locator_is_refused_without_a_pass() {
         let mut inner = ZIP_MAGIC.to_vec();
         while inner.len() < 1024 * 1024 {
             inner.extend_from_slice(EOCD64_MAGIC);
         }
-        // (locator, EOCD) pairs filling the end window. Each EOCD claims
-        // ZIP64 (16-bit count 0xFFFF); its locator points at offset 0, which
-        // is not a ZIP64 end record, so every candidate falls through to the
-        // search for any record ending at its locator.
+        // Each EOCD claims ZIP64 (16-bit count 0xFFFF); its locator points
+        // at offset 0, which is not a ZIP64 end record.
         let pairs = 66_000 / 42;
         for _ in 0..pairs {
             inner.extend_from_slice(EOCD64_LOCATOR_MAGIC);
@@ -938,38 +1600,34 @@ mod tests {
             inner.extend_from_slice(&[0; 10]); // size, offset, comment length
         }
         reset_probes();
-        assert_eq!(nested_entry_bound(&inner), 0);
-        let probes = probes();
-        let len = inner.len() as u64;
-        // One pass over the buffer, one over the end window, one step per
-        // candidate: well under 2 x len. The quadratic version did one pass
-        // per locator (about `pairs` x len).
-        assert!(probes >= len, "the buffer pass is counted: {probes}");
-        assert!(probes <= 2 * len, "{probes} probes for {len} bytes");
-    }
-
-    /// Fix round 1: with `Zip64Search::Refuse` the same archive is refused
-    /// as soon as the search would be needed, without any pass over it.
-    #[test]
-    fn refused_zip64_search_skips_the_pass() {
-        let mut inner = ZIP_MAGIC.to_vec();
-        while inner.len() < 1024 * 1024 {
-            inner.extend_from_slice(EOCD64_MAGIC);
-        }
-        inner.extend_from_slice(EOCD64_LOCATOR_MAGIC);
-        inner.extend_from_slice(&0u32.to_le_bytes());
-        inner.extend_from_slice(&0u64.to_le_bytes());
-        inner.extend_from_slice(&1u32.to_le_bytes());
-        inner.extend_from_slice(EOCD_MAGIC);
-        inner.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0xFF, 0xFF]);
-        inner.extend_from_slice(&[0; 10]);
-        reset_probes();
-        let r = declared_entry_bound(&mut Cursor::new(&inner), Zip64Search::Refuse).unwrap();
+        let r = declared_directory_bound(&mut Cursor::new(&inner)).unwrap();
         assert_eq!(r, None);
         let probes = probes();
         assert!(probes < 100 * 1024, "{probes} probes: no full pass");
-        let r = declared_entry_bound(&mut Cursor::new(&inner), Zip64Search::Scan).unwrap();
-        assert_eq!(r, Some(0));
+    }
+
+    /// T1-M4: the Unicode Path pass over the central directory checks the
+    /// deadline before each record and stops with `TimedOut`.
+    #[test]
+    fn unicode_path_pass_checks_the_deadline() {
+        let names: Vec<String> = (0..50).map(|i| format!("f{i}")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+        let z = stored_zip(&files);
+        let a = zip::ZipArchive::new(Cursor::new(&z)).unwrap();
+        let records: Vec<u64> = (0..a.len())
+            .map(|i| a.by_index_data(i).unwrap().central_header_start())
+            .collect();
+        let mut r = Cursor::new(&z);
+        let none = unicode_path_records(&mut r, records.clone(), &NoDeadline).unwrap();
+        assert!(none.is_empty());
+        for n in [0, 1, 25, 49] {
+            let deadline = Countdown(std::cell::Cell::new(n));
+            let err =
+                unicode_path_records(&mut Cursor::new(&z), records.clone(), &deadline).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::TimedOut, "after {n} checks");
+        }
+        let deadline = Countdown(std::cell::Cell::new(50));
+        assert!(unicode_path_records(&mut Cursor::new(&z), records, &deadline).is_ok());
     }
 
     /// Rust M1: Unicode Path fields are found among others, one too short

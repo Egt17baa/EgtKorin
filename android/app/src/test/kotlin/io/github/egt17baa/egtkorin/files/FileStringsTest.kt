@@ -187,6 +187,7 @@ class FileStringsTest {
                 "files_honest_limit",
                 "quarantine_honest_limit",
                 "quarantine_confirm_restore_match",
+                "quarantine_confirm_restore_match_picked",
                 "quarantine_confirm_delete",
                 "files_access_explainer",
                 "watch_notification_text",
@@ -265,6 +266,7 @@ class FileStringsTest {
                 "files_no_match_note",
                 "files_module_title",
                 "quarantine_confirm_restore_match",
+                "quarantine_confirm_restore_match_picked",
             )
     }
 }

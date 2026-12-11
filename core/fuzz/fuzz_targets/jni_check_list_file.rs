@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #![no_main]
 //! `korin_jni::api::check_list_file` and `check_list_size` (the JNI-free
-//! layer behind `nativeCheckListFile`).
+//! layer behind `nativeCheckListFile`): every error is one of the documented
+//! messages, with its documented kind.
 use korin_core::hashset::sha256_reader;
-use korin_jni::api::{MAX_LIST_BYTES, check_list_file, check_list_size};
+use korin_jni::api::{ErrorKind, MAX_LIST_BYTES, check_list_file, check_list_size};
 use libfuzzer_sys::fuzz_target;
 
 // Input layout: sha_mode: u8 | size: 8 bytes LE | file bytes.
@@ -51,12 +52,15 @@ fuzz_target!(|data: &[u8]| {
         }
         (_, Err(e)) => assert!(
             [
-                "sha256 must be 64 lowercase hex characters",
-                "list file larger than 64 MiB",
-                "file size does not match manifest",
-                "file hash does not match manifest",
+                (
+                    "sha256 must be 64 lowercase hex characters",
+                    ErrorKind::Argument
+                ),
+                ("list file larger than 64 MiB", ErrorKind::Limit),
+                ("file size does not match manifest", ErrorKind::Content),
+                ("file hash does not match manifest", ErrorKind::Content),
             ]
-            .contains(&e.as_str()),
+            .contains(&(e.message.as_str(), e.kind)),
             "{e:?}"
         ),
         (_, Ok(())) => assert!(size == len && sha == real),

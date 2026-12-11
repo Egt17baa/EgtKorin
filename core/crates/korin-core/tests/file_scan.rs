@@ -1,0 +1,1698 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `scan::file`: bounded analysis of one file from a reader (spec 5b §5.3,
+//! §5.11). Every file here is fabricated by the test; nothing is real
+//! malware.
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+
+use korin_core::hashset::{HashSet256, Sha256, sha256_reader};
+use korin_core::scan::reply::{FINDING_CODES, ISSUE_CODES};
+use korin_core::scan::{
+    Deadline, FileAnalysis, FileFinding, FileFormat, FileIssue, FileLimits, FindingCode, Limits,
+    ScanContext, TopLevel, TrackerDb, Verdict, analyze_file, scan_bytes, walk_zip, walk_zip_reader,
+};
+use zip::write::{FullFileOptions, SimpleFileOptions};
+use zip::{CompressionMethod, ZipWriter};
+
+#[path = "support/axml_writer.rs"]
+mod axml_writer;
+#[path = "support/dex.rs"]
+mod dex;
+use axml_writer::{A, app_manifest, el, name, permission};
+
+const MIB: usize = 1024 * 1024;
+const FAKE: &str = "Lio/github/egt17baa/fake/Sdk;";
+
+// ---------------------------------------------------------------- helpers
+
+/// The test's own clock [S18]: never expires, or expires at its `n`-th
+/// check (0: the first); counts every check.
+struct Counter {
+    left: Cell<Option<u64>>,
+    checks: Cell<u64>,
+}
+
+impl Counter {
+    fn never() -> Counter {
+        Counter {
+            left: Cell::new(None),
+            checks: Cell::new(0),
+        }
+    }
+
+    fn after(n: u64) -> Counter {
+        Counter {
+            left: Cell::new(Some(n)),
+            checks: Cell::new(0),
+        }
+    }
+}
+
+impl Deadline for Counter {
+    fn expired(&self) -> bool {
+        self.checks.set(self.checks.get() + 1);
+        match self.left.get() {
+            Some(0) => true,
+            Some(n) => {
+                self.left.set(Some(n - 1));
+                false
+            }
+            None => false,
+        }
+    }
+}
+
+fn trackers() -> TrackerDb {
+    TrackerDb::from_json(
+        r#"{"format":1,"license":"Apache-2.0","trackers":[
+            {"id":"fake","name":"Fake","category":"ads","prefixes":["Lio/github/egt17baa/fake/"]}]}"#,
+    )
+    .unwrap()
+}
+
+fn analyze_with(bytes: &[u8], limits: &FileLimits, deadline: &dyn Deadline) -> FileAnalysis {
+    analyze_file(
+        &mut Cursor::new(bytes),
+        bytes.len() as u64,
+        &trackers(),
+        limits,
+        deadline,
+    )
+}
+
+fn analyze(bytes: &[u8]) -> FileAnalysis {
+    analyze_with(bytes, &FileLimits::default(), &Counter::never())
+}
+
+fn sha(b: &[u8]) -> Sha256 {
+    sha256_reader(b).unwrap()
+}
+
+fn zip_with(files: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default()
+        .compression_method(method)
+        .large_file(files.iter().any(|(_, d)| d.len() >= 0xFFFF_FFFF));
+    for (name, data) in files {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+fn stored(files: &[(&str, &[u8])]) -> Vec<u8> {
+    zip_with(files, CompressionMethod::Stored)
+}
+
+fn deflated(files: &[(&str, &[u8])]) -> Vec<u8> {
+    zip_with(files, CompressionMethod::Deflated)
+}
+
+fn has(a: &FileAnalysis, code: &str) -> bool {
+    a.issues.iter().any(|i| i == code)
+}
+
+fn finding(code: FindingCode, path: &str) -> FileFinding {
+    FileFinding {
+        code,
+        path: path.to_string(),
+    }
+}
+
+fn paths(a: &FileAnalysis) -> Vec<&str> {
+    a.entries.iter().map(|(p, _)| p.as_str()).collect()
+}
+
+/// Bytes that do not compress.
+fn noise(n: usize) -> Vec<u8> {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect()
+}
+
+/// CRC-32 (IEEE) of `b`, as the Unicode Path extra field stores it.
+fn crc32(b: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in b {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// Entries `(header name, Unicode Path name or none, data)`.
+fn zip_with_unicode_paths(entries: &[(&str, Option<&str>, &[u8])]) -> Vec<u8> {
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, upath, data) in entries {
+        let mut opts = FullFileOptions::default().compression_method(CompressionMethod::Stored);
+        if let Some(u) = upath {
+            let mut field = vec![1u8];
+            field.extend_from_slice(&crc32(name.as_bytes()).to_le_bytes());
+            field.extend_from_slice(u.as_bytes());
+            opts.add_extra_field(0x7075, field, false).unwrap();
+        }
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+/// Offsets of every record with signature `sig` whose name is `name`.
+fn records(z: &[u8], sig: &[u8; 4], name: &[u8]) -> Vec<usize> {
+    let name_at = if sig == b"PK\x03\x04" { 30 } else { 46 };
+    (0..z.len().saturating_sub(4))
+        .filter(|&i| {
+            &z[i..i + 4] == sig && z.get(i + name_at..i + name_at + name.len()) == Some(name)
+        })
+        .collect()
+}
+
+/// Replaces the name `from` with `to` (same length) in the local header
+/// and/or the directory record.
+fn rename(z: &mut [u8], from: &[u8], to: &[u8], local: bool, central: bool) {
+    assert_eq!(from.len(), to.len());
+    let mut at: Vec<usize> = Vec::new();
+    if local {
+        at.extend(records(z, b"PK\x03\x04", from).iter().map(|i| i + 30));
+    }
+    if central {
+        at.extend(records(z, b"PK\x01\x02", from).iter().map(|i| i + 46));
+    }
+    assert_eq!(at.len(), usize::from(local) + usize::from(central));
+    for i in at {
+        z[i..i + from.len()].copy_from_slice(to);
+    }
+}
+
+fn put32(z: &mut [u8], at: usize, v: u32) {
+    z[at..at + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+fn known(payloads: &[&[u8]]) -> HashSet256 {
+    HashSet256::build(payloads.iter().map(|p| sha(p)).collect::<Vec<_>>())
+}
+
+fn scan_ctx<'a>(hashes: &'a HashSet256, trackers: &'a TrackerDb) -> ScanContext<'a> {
+    ScanContext {
+        hashes,
+        trackers,
+        limits: Limits::default(),
+    }
+}
+
+fn apk(manifest: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut files: Vec<(&str, &[u8])> = vec![("AndroidManifest.xml", manifest)];
+    files.extend_from_slice(extra);
+    deflated(&files)
+}
+
+fn small_manifest() -> Vec<u8> {
+    app_manifest(true, vec![])
+}
+
+// ------------------------------------------------- §5.11, one per row
+
+#[test]
+fn defaults_are_the_planned_limits() {
+    let l = FileLimits::default();
+    assert_eq!(l.max_structure_bytes, 256 * MIB as u64);
+    assert_eq!(l.walk.max_depth, 3);
+    assert_eq!(l.walk.max_entries, 10_000);
+    assert_eq!(l.walk.max_total_uncompressed, 512 * MIB as u64);
+    assert_eq!(l.walk.max_entry_size, 32 * MIB as u64);
+    assert_eq!(l.walk.max_ratio, 100);
+    assert_eq!(
+        l.top,
+        TopLevel {
+            max_entry: 64 * MIB as u64,
+            max_directory_bytes: 32 * MIB as u64,
+            max_searched_directory_bytes: 256 * 1024,
+        }
+    );
+    assert_eq!(l.max_dex_bytes, 64 * MIB as u64);
+    assert_eq!(l.max_total_dex_bytes, 512 * MIB as u64);
+    assert_eq!(l.max_duration, std::time::Duration::from_secs(60));
+}
+
+/// A reader that fails the test if it is touched.
+struct Untouchable;
+
+impl Read for Untouchable {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        panic!("read");
+    }
+}
+
+impl Seek for Untouchable {
+    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+        panic!("seek");
+    }
+}
+
+#[test]
+fn structure_over_cap_reads_nothing() {
+    let limits = FileLimits::default();
+    let a = analyze_file(
+        &mut Untouchable,
+        limits.max_structure_bytes + 1,
+        &trackers(),
+        &limits,
+        &Counter::never(),
+    );
+    assert_eq!(a.issues, vec!["structure_too_large".to_string()]);
+    assert_eq!(a.format, FileFormat::Other);
+    assert!(a.findings.is_empty() && a.entries.is_empty() && a.apk.is_none());
+    // At the cap the file is read.
+    let z = stored(&[("a.txt", b"a")]);
+    let small = FileLimits {
+        max_structure_bytes: z.len() as u64,
+        ..FileLimits::default()
+    };
+    let a = analyze_with(&z, &small, &Counter::never());
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(a.entries.len(), 1);
+    let small = FileLimits {
+        max_structure_bytes: z.len() as u64 - 1,
+        ..FileLimits::default()
+    };
+    let a = analyze_with(&z, &small, &Counter::never());
+    assert_eq!(a.issues, vec!["structure_too_large".to_string()]);
+}
+
+#[test]
+fn depth_over_3_partial() {
+    let l3 = deflated(&[("leaf.txt", b"leaf")]);
+    let l2 = deflated(&[("l3.zip", &l3)]);
+    let l1 = deflated(&[("l2.zip", &l2)]);
+    let a = analyze(&l1);
+    assert!(a.issues.is_empty(), "three levels fit: {:?}", a.issues);
+    assert_eq!(
+        paths(&a),
+        ["l2.zip", "l2.zip!/l3.zip", "l2.zip!/l3.zip!/leaf.txt"]
+    );
+    let top = deflated(&[("l1.zip", &l1)]);
+    let a = analyze(&top);
+    assert_eq!(a.issues, vec!["depth".to_string()]);
+    assert_eq!(a.entries.len(), 3);
+}
+
+#[test]
+fn entries_over_10000_partial() {
+    let names: Vec<String> = (0..10_001).map(|i| format!("{i}")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+    let a = analyze(&stored(&files));
+    assert_eq!(a.issues, vec!["entries".to_string()]);
+    assert_eq!(a.entries.len(), 10_000);
+    let a = analyze(&stored(&files[..10_000]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+}
+
+#[test]
+fn total_over_512mib_stops() {
+    // The mechanism with a 4 MiB budget (the default, 512 MiB, is checked in
+    // `defaults_are_the_planned_limits`): the walk stops at the budget.
+    let limits = FileLimits {
+        walk: Limits {
+            max_total_uncompressed: 4 * MIB as u64,
+            ..FileLimits::default().walk
+        },
+        ..FileLimits::default()
+    };
+    let mib = noise(MIB);
+    let files: Vec<(String, &[u8])> = (0..6).map(|i| (format!("{i}.bin"), &mib[..])).collect();
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (n.as_str(), *d)).collect();
+    let a = analyze_with(&stored(&files), &limits, &Counter::never());
+    assert_eq!(a.issues, vec!["total".to_string()]);
+    assert_eq!(paths(&a), ["0.bin", "1.bin", "2.bin", "3.bin"]);
+    let a = analyze_with(&stored(&files[..4]), &limits, &Counter::never());
+    assert!(a.issues.is_empty(), "exactly the budget: {:?}", a.issues);
+}
+
+#[test]
+fn top_entry_over_64mib_partial() {
+    let big = vec![0u8; 64 * MIB + 1];
+    let a = analyze(&stored(&[("big.bin", &big), ("small.txt", b"s")]));
+    assert_eq!(a.issues, vec!["entry_size".to_string()]);
+    assert_eq!(paths(&a), ["small.txt"]);
+    let fits = &big[..64 * MIB];
+    let a = analyze(&stored(&[("big.bin", fits)]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(a.entries, vec![("big.bin".to_string(), sha(fits))]);
+}
+
+#[test]
+fn nested_entry_over_32mib_partial() {
+    let big = vec![7u8; 32 * MIB + 1];
+    let inner = stored(&[("big.bin", &big), ("small.txt", b"s")]);
+    let a = analyze(&stored(&[("in.zip", &inner)]));
+    assert_eq!(a.issues, vec!["entry_size".to_string()]);
+    assert_eq!(paths(&a), ["in.zip", "in.zip!/small.txt"]);
+    let inner = stored(&[("big.bin", &big[..32 * MIB])]);
+    let a = analyze(&stored(&[("in.zip", &inner)]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(paths(&a), ["in.zip", "in.zip!/big.bin"]);
+}
+
+#[test]
+fn ratio_over_100_partial() {
+    let zeros = vec![0u8; 8 * MIB];
+    let a = analyze(&deflated(&[("zeros.bin", &zeros), ("n.bin", &noise(1000))]));
+    assert_eq!(a.issues, vec!["ratio".to_string()]);
+    assert_eq!(paths(&a), ["n.bin"]);
+}
+
+#[test]
+fn directory_over_32mib_partial() {
+    // 560 records with 60 000-byte names: about 33.6 MB of directory.
+    let names: Vec<String> = (0..560)
+        .map(|i| format!("{i:05}{}", "n".repeat(59_995)))
+        .collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+    let z = stored(&files);
+    let a = analyze(&z);
+    assert_eq!(a.issues, vec!["directory".to_string()]);
+    assert!(a.entries.is_empty());
+    assert_eq!(a.format, FileFormat::Zip);
+}
+
+#[test]
+fn dex_over_64mib_partial() {
+    let mut big = dex::build_dex(&[FAKE]);
+    big.resize(64 * MIB + 1, 0);
+    let manifest = small_manifest();
+    let z = stored(&[("AndroidManifest.xml", &manifest), ("classes.dex", &big)]);
+    let a = analyze(&z);
+    assert_eq!(a.format, FileFormat::Apk);
+    assert!(has(&a, "dex_too_large"), "{:?}", a.issues);
+    assert!(!paths(&a).contains(&"classes.dex"));
+    let f = a.apk.expect("apk facts");
+    assert!(f.trackers.is_empty());
+    // A smaller DEX cap binds on its own.
+    let small = dex::build_dex(&[FAKE]);
+    let limits = FileLimits {
+        max_dex_bytes: (small.len() - 1) as u64,
+        ..FileLimits::default()
+    };
+    let z = stored(&[("AndroidManifest.xml", &manifest), ("classes.dex", &small)]);
+    let a = analyze_with(&z, &limits, &Counter::never());
+    assert_eq!(a.issues, vec!["dex_too_large".to_string()]);
+    assert!(
+        paths(&a).contains(&"classes.dex"),
+        "the entry is still hashed"
+    );
+}
+
+#[test]
+fn deadline_is_time_limit() {
+    let z = stored(&[
+        ("a.txt", &noise(200_000)),
+        ("b.txt", b"b"),
+        ("in.zip", &stored(&[("c.txt", b"c")])),
+    ]);
+    let full = analyze(&z);
+    assert!(full.issues.is_empty());
+    let checks = {
+        let c = Counter::never();
+        analyze_with(&z, &FileLimits::default(), &c);
+        c.checks.get()
+    };
+    assert!(checks > 5, "the walk checks the clock: {checks}");
+    for n in 0..checks + 2 {
+        let a = analyze_with(&z, &FileLimits::default(), &Counter::after(n));
+        if n >= checks {
+            assert_eq!(a, full, "after {n}");
+            continue;
+        }
+        assert_eq!(a.issues, vec!["time_limit".to_string()], "after {n}");
+        assert!(full.entries.starts_with(&a.entries), "after {n}");
+    }
+    // A PDF read in blocks also checks it.
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.extend(vec![b' '; 4 * MIB]);
+    pdf.extend_from_slice(b"/JavaScript");
+    let a = analyze_with(&pdf, &FileLimits::default(), &Counter::after(3));
+    assert_eq!(a.issues, vec!["time_limit".to_string()]);
+    assert!(a.findings.is_empty());
+    // The first check refuses everything.
+    let a = analyze_with(&z, &FileLimits::default(), &Counter::after(0));
+    assert_eq!(a.issues, vec!["time_limit".to_string()]);
+    assert!(a.entries.is_empty());
+}
+
+// ------------------------------------------------------------- rules
+
+#[test]
+fn docx_with_vba_project_is_office_macro() {
+    let z = deflated(&[
+        ("[Content_Types].xml", b"<Types/>"),
+        ("word/document.xml", b"<w:document/>"),
+        ("word/vbaProject.bin", b"vba"),
+    ]);
+    let a = analyze(&z);
+    assert_eq!(a.format, FileFormat::OfficeOpenXml);
+    assert_eq!(
+        a.findings,
+        vec![finding(FindingCode::OfficeMacro, "word/vbaProject.bin")]
+    );
+    assert!(a.issues.is_empty());
+    let a = analyze(&deflated(&[
+        ("[Content_Types].xml", b"<Types/>"),
+        ("word/document.xml", b"<w:document/>"),
+    ]));
+    assert_eq!(a.format, FileFormat::OfficeOpenXml);
+    assert!(a.findings.is_empty());
+}
+
+#[test]
+fn apk_inside_zip_is_embedded_apk() {
+    let inner = apk(&small_manifest(), &[]);
+    let z = deflated(&[
+        ("x/app.apk", b"not even a zip"),
+        ("y.bin", &inner),
+        ("z.txt", b"z"),
+    ]);
+    let a = analyze(&z);
+    assert_eq!(a.format, FileFormat::Zip);
+    assert!(a.apk.is_none());
+    assert_eq!(
+        a.findings,
+        vec![
+            finding(FindingCode::EmbeddedApk, "x/app.apk"),
+            finding(FindingCode::EmbeddedApk, "y.bin"),
+        ]
+    );
+    // A top-level APK is not "embedded" in itself, and its nested APKs are
+    // not reported either.
+    let a = analyze(&apk(&small_manifest(), &[("assets/x.apk", &inner)]));
+    assert_eq!(a.format, FileFormat::Apk);
+    assert!(a.findings.is_empty(), "{:?}", a.findings);
+}
+
+fn elf() -> Vec<u8> {
+    let mut b = b"\x7fELF\x02\x01\x01".to_vec();
+    b.resize(64, 0);
+    b
+}
+
+fn pe() -> Vec<u8> {
+    let mut b = vec![0u8; 0x80];
+    b[..2].copy_from_slice(b"MZ");
+    b[0x3C..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+    b[0x40..0x44].copy_from_slice(b"PE\0\0");
+    b
+}
+
+#[test]
+fn elf_in_zip_is_embedded_executable() {
+    let a = analyze(&deflated(&[
+        ("bin/tool", &elf()),
+        ("w.exe", &pe()),
+        ("mz.txt", b"MZ but not a PE"),
+    ]));
+    assert_eq!(
+        a.findings,
+        vec![
+            finding(FindingCode::EmbeddedExecutable, "bin/tool"),
+            finding(FindingCode::EmbeddedExecutable, "w.exe"),
+        ]
+    );
+    // In a top-level APK: native libraries and PE files are expected.
+    let a = analyze(&apk(
+        &small_manifest(),
+        &[
+            ("lib/arm64-v8a/libx.so", &elf()),
+            ("assets/mono.dll", &pe()),
+            ("assets/run", &elf()),
+        ],
+    ));
+    assert_eq!(
+        a.findings,
+        vec![finding(FindingCode::EmbeddedExecutable, "assets/run")]
+    );
+    // A top-level ELF is just its format.
+    let a = analyze(&elf());
+    assert_eq!(a.format, FileFormat::Elf);
+    assert!(a.findings.is_empty() && a.issues.is_empty());
+    let a = analyze(&pe());
+    assert_eq!(a.format, FileFormat::Pe);
+}
+
+#[test]
+fn pdf_javascript_across_block_boundary_found() {
+    const BLOCK: usize = 64 * 1024;
+    for needle in [&b"/JavaScript"[..], b"/JS ", b"/JS(", b"/JS/"] {
+        for at in BLOCK - needle.len() - 1..BLOCK + 2 {
+            for block in [1usize, 2] {
+                let at = at + (block - 1) * BLOCK;
+                let mut pdf = b"%PDF-1.4\n".to_vec();
+                pdf.resize(at, b'x');
+                pdf.extend_from_slice(needle);
+                pdf.extend_from_slice(b"\n%%EOF");
+                let a = analyze(&pdf);
+                assert_eq!(a.format, FileFormat::Pdf);
+                assert_eq!(
+                    a.findings,
+                    vec![finding(FindingCode::PdfJavaScript, "")],
+                    "{:?} at {at}",
+                    String::from_utf8_lossy(needle)
+                );
+                assert!(a.issues.is_empty());
+            }
+        }
+    }
+    // `/JS` at the very end of the file counts; `/JSON` does not.
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    pdf.resize(BLOCK - 2, b'x');
+    pdf.extend_from_slice(b"/JS");
+    assert_eq!(analyze(&pdf).findings.len(), 1);
+    for split in [BLOCK - 3, BLOCK - 2, BLOCK - 1, BLOCK] {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        pdf.resize(split, b'x');
+        pdf.extend_from_slice(b"/JSON /JSX /Js");
+        assert!(analyze(&pdf).findings.is_empty(), "split {split}");
+    }
+    // Not a PDF: no rule.
+    assert!(analyze(b"hello /JavaScript").findings.is_empty());
+}
+
+/// The raw deflate stream of `data` (through the ZIP writer).
+fn deflate(data: &[u8]) -> Vec<u8> {
+    let z = deflated(&[("d", data)]);
+    let csize = u32::from_le_bytes(z[18..22].try_into().unwrap()) as usize;
+    let name_len = u16::from_le_bytes(z[26..28].try_into().unwrap()) as usize;
+    let extra_len = u16::from_le_bytes(z[28..30].try_into().unwrap()) as usize;
+    let start = 30 + name_len + extra_len;
+    z[start..start + csize].to_vec()
+}
+
+#[test]
+fn pdf_javascript_in_compressed_stream_not_found() {
+    // The stated limit (spec 5b §2): the rule reads the bytes as they are.
+    let body = deflate(b"<< /S /JavaScript /JS (app.alert(1)) >>");
+    assert!(!body.windows(3).any(|w| w == b"/JS"));
+    let mut pdf = b"%PDF-1.7\n1 0 obj << /Filter /FlateDecode >> stream\n".to_vec();
+    pdf.extend_from_slice(&body);
+    pdf.extend_from_slice(b"\nendstream endobj\n%%EOF");
+    let a = analyze(&pdf);
+    assert_eq!(a.format, FileFormat::Pdf);
+    assert!(a.findings.is_empty());
+    assert!(a.issues.is_empty(), "a stated limit, not an issue");
+}
+
+#[test]
+fn rar_7z_gzip_tar_ole2_are_hash_only_format() {
+    let mut tar = vec![0u8; 1024];
+    tar[..5].copy_from_slice(b"a.txt");
+    tar[257..262].copy_from_slice(b"ustar");
+    let cases: [(&str, Vec<u8>, FileFormat); 6] = [
+        ("rar4", b"Rar!\x1a\x07\x00rest".to_vec(), FileFormat::Rar),
+        (
+            "rar5",
+            b"Rar!\x1a\x07\x01\x00rest".to_vec(),
+            FileFormat::Rar,
+        ),
+        (
+            "7z",
+            b"7z\xbc\xaf\x27\x1crest".to_vec(),
+            FileFormat::SevenZip,
+        ),
+        ("gzip", b"\x1f\x8b\x08\x00rest".to_vec(), FileFormat::Gzip),
+        ("tar", tar, FileFormat::Tar),
+        (
+            "ole2",
+            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest".to_vec(),
+            FileFormat::Ole2,
+        ),
+    ];
+    for (case, bytes, format) in cases {
+        let a = analyze(&bytes);
+        assert_eq!(a.format, format, "{case}");
+        assert_eq!(a.issues, vec!["hash_only_format".to_string()], "{case}");
+        assert!(a.entries.is_empty() && a.findings.is_empty(), "{case}");
+    }
+    // Plain text is `Other`, complete.
+    let a = analyze(b"just text");
+    assert_eq!(a.format, FileFormat::Other);
+    assert!(a.issues.is_empty());
+    let a = analyze(b"");
+    assert_eq!(a.format, FileFormat::Other);
+    assert!(a.issues.is_empty());
+}
+
+#[test]
+fn top_level_apk_gives_manifest_facts_and_trackers() {
+    let manifest = axml_writer::build_tree(
+        false,
+        &el(
+            "manifest",
+            vec![(A::Plain("package"), "com.example.app")],
+            vec![
+                el(
+                    "uses-permission",
+                    vec![name("android.permission.READ_SMS")],
+                    vec![],
+                ),
+                el(
+                    "application",
+                    vec![],
+                    vec![
+                        el(
+                            "service",
+                            vec![
+                                name("x.A"),
+                                permission("android.permission.BIND_ACCESSIBILITY_SERVICE"),
+                            ],
+                            vec![],
+                        ),
+                        el(
+                            "receiver",
+                            vec![
+                                name("x.R"),
+                                permission("android.permission.BIND_DEVICE_ADMIN"),
+                            ],
+                            vec![],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    );
+    let z = apk(
+        &manifest,
+        &[
+            ("classes.dex", &dex::build_dex(&[FAKE, "Lcom/x/A;"])),
+            ("classes2.dex", &dex::build_dex(&["Lcom/x/B;"])),
+            (
+                "assets/in.zip",
+                &deflated(&[(
+                    "classes.dex",
+                    &dex::build_dex(&["Lio/github/egt17baa/fake/X;"]),
+                )]),
+            ),
+        ],
+    );
+    let a = analyze(&z);
+    assert_eq!(a.format, FileFormat::Apk);
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    let f = a.apk.expect("facts");
+    assert_eq!(f.package.as_deref(), Some("com.example.app"));
+    assert_eq!(f.permissions, vec!["android.permission.READ_SMS"]);
+    assert!(f.accessibility_service && f.device_admin);
+    assert!(!f.notification_listener);
+    assert_eq!(f.launcher, Some(false));
+    assert_eq!(f.trackers, vec!["fake"]);
+    // A DEX only in a nested archive is not the app's.
+    let z = apk(
+        &small_manifest(),
+        &[(
+            "assets/in.zip",
+            &deflated(&[("classes.dex", &dex::build_dex(&[FAKE]))]),
+        )],
+    );
+    assert!(analyze(&z).apk.unwrap().trackers.is_empty());
+    // An unreadable manifest: facts unknown, `manifest`.
+    let a = analyze(&apk(b"not axml", &[]));
+    assert_eq!(a.issues, vec!["manifest".to_string()]);
+    let facts = a.apk.unwrap();
+    assert_eq!(facts.package, None);
+    assert_eq!(facts.launcher, None);
+    // A duplicated manifest is ambiguous.
+    let mut z = apk(
+        &small_manifest(),
+        &[("AndroidManifest.xmX", &small_manifest())],
+    );
+    rename(
+        &mut z,
+        b"AndroidManifest.xmX",
+        b"AndroidManifest.xml",
+        true,
+        true,
+    );
+    let a = analyze(&z);
+    assert_eq!(a.format, FileFormat::Apk);
+    assert!(
+        has(&a, "manifest") && has(&a, "duplicate_names"),
+        "{:?}",
+        a.issues
+    );
+    // An invalid DEX.
+    let a = analyze(&apk(
+        &small_manifest(),
+        &[("classes.dex", b"dex\n035\0junk")],
+    ));
+    assert_eq!(a.issues, vec!["dex_invalid".to_string()]);
+}
+
+// ------------------------------------------------------ reader changes
+
+#[test]
+fn reader_truncated_midway_is_unreadable_partial() {
+    let payloads: Vec<Vec<u8>> = (0..4).map(|i| noise(10_000 + i)).collect();
+    let names = ["a", "b", "c", "d"];
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(&payloads)
+        .map(|(n, p)| (*n, &p[..]))
+        .collect();
+    let z = stored(&files);
+    let real: BTreeMap<String, Sha256> = names
+        .iter()
+        .zip(&payloads)
+        .map(|(n, p)| (n.to_string(), sha(p)))
+        .collect();
+    for cut in [0, 10, z.len() / 2, z.len() - 30, z.len() - 1] {
+        let a = analyze_file(
+            &mut Cursor::new(&z[..cut]),
+            z.len() as u64,
+            &trackers(),
+            &FileLimits::default(),
+            &Counter::never(),
+        );
+        assert!(has(&a, "unreadable"), "cut {cut}: {:?}", a.issues);
+        for (p, h) in &a.entries {
+            assert_eq!(real.get(p), Some(h), "cut {cut}: no invented hash");
+        }
+    }
+    // A PDF cut short.
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    pdf.resize(300_000, b'x');
+    let a = analyze_file(
+        &mut Cursor::new(&pdf[..100_000]),
+        pdf.len() as u64,
+        &trackers(),
+        &FileLimits::default(),
+        &Counter::never(),
+    );
+    assert_eq!(a.issues, vec!["unreadable".to_string()]);
+}
+
+#[test]
+fn reader_growing_midway_bounded_by_initial_size() {
+    // After the archive, the reader holds another complete ZIP (with its own
+    // end record) and a PDF tail: none of it is past `size`'s view.
+    let z = stored(&[("a.txt", b"a"), ("b.txt", b"b")]);
+    let mut grown = z.clone();
+    grown.extend(stored(&[("appended.apk", b"x")]));
+    let a = analyze_file(
+        &mut Cursor::new(&grown),
+        z.len() as u64,
+        &trackers(),
+        &FileLimits::default(),
+        &Counter::never(),
+    );
+    assert_eq!(a, analyze(&z));
+    assert!(a.issues.is_empty());
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    pdf.resize(200_000, b'x');
+    let size = pdf.len() as u64;
+    pdf.extend_from_slice(b"/JavaScript");
+    let a = analyze_file(
+        &mut Cursor::new(&pdf),
+        size,
+        &trackers(),
+        &FileLimits::default(),
+        &Counter::never(),
+    );
+    assert!(a.findings.is_empty() && a.issues.is_empty());
+}
+
+#[test]
+fn entries_never_hold_an_invented_hash() {
+    let payload = noise(5000);
+    let mut z = stored(&[
+        ("ok.txt", &payload[..]),
+        ("enc.txt", b"secret"),
+        ("odd.txt", b"odd"),
+        ("ok2.txt", b"ok2"),
+    ]);
+    // Mark `enc.txt` encrypted and give `odd.txt` an unknown method, in both
+    // headers.
+    for (at, field) in [
+        (records(&z, b"PK\x03\x04", b"enc.txt")[0], 6),
+        (records(&z, b"PK\x01\x02", b"enc.txt")[0], 8),
+    ] {
+        z[at + field] |= 1;
+    }
+    for (at, field) in [
+        (records(&z, b"PK\x03\x04", b"odd.txt")[0], 8),
+        (records(&z, b"PK\x01\x02", b"odd.txt")[0], 10),
+    ] {
+        z[at + field] = 77;
+    }
+    let a = analyze(&z);
+    assert_eq!(a.issues, vec!["unreadable".to_string()]);
+    assert_eq!(
+        a.entries,
+        vec![
+            ("ok.txt".to_string(), sha(&payload)),
+            ("ok2.txt".to_string(), sha(b"ok2")),
+        ]
+    );
+    for (_, h) in &a.entries {
+        assert_ne!(*h, [0u8; 32]);
+    }
+}
+
+#[test]
+fn unicode_name_rules_apply_to_both_names() {
+    let z = zip_with_unicode_paths(&[
+        ("factura.pdf.apk", Some("factura.pdf"), b"x"),
+        ("a\u{202E}b.txt", Some("ab.txt"), b"y"),
+        ("vbaProject.bin", Some("v.bin"), b"z"),
+    ]);
+    let a = analyze(&z);
+    assert!(has(&a, "unicode_path"), "{:?}", a.issues);
+    let got: BTreeSet<(FindingCode, String)> = a
+        .findings
+        .iter()
+        .map(|f| (f.code, f.path.clone()))
+        .collect();
+    for want in [
+        (FindingCode::DoubleExtension, "factura.pdf"),
+        (FindingCode::EmbeddedApk, "factura.pdf"),
+        (FindingCode::MisleadingName, "ab.txt"),
+        (FindingCode::OfficeMacro, "v.bin"),
+    ] {
+        assert!(
+            got.contains(&(want.0, want.1.to_string())),
+            "{want:?} in {got:?}"
+        );
+    }
+}
+
+#[test]
+fn own_file_finding_has_empty_path() {
+    let a = analyze(b"%PDF-1.4\n/OpenAction << /S /JavaScript >>");
+    assert_eq!(a.findings, vec![finding(FindingCode::PdfJavaScript, "")]);
+    // Inside a ZIP, the same PDF carries its internal path.
+    let a = analyze(&deflated(&[(
+        "d/x.pdf",
+        b"%PDF-1.4\n/OpenAction << /S /JavaScript >>",
+    )]));
+    assert_eq!(
+        a.findings,
+        vec![finding(FindingCode::PdfJavaScript, "d/x.pdf")]
+    );
+}
+
+#[test]
+fn rlo_entry_name_is_misleading() {
+    let inner = stored(&[("x\u{2066}.txt", b"i")]);
+    let a = analyze(&stored(&[
+        ("factura\u{202E}fdp.apk", b"o"),
+        ("in.zip", &inner),
+        ("plain.txt", b"p"),
+    ]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(
+        a.findings,
+        vec![
+            finding(FindingCode::EmbeddedApk, "factura\u{202E}fdp.apk"),
+            finding(FindingCode::MisleadingName, "factura\u{202E}fdp.apk"),
+            finding(FindingCode::MisleadingName, "in.zip!/x\u{2066}.txt"),
+        ]
+    );
+}
+
+#[test]
+fn duplicate_and_long_names_have_codes() {
+    let mut z = stored(&[("a.txt", b"one"), ("a.txX", b"two")]);
+    rename(&mut z, b"a.txX", b"a.txt", true, true);
+    let a = analyze(&z);
+    assert_eq!(a.issues, vec!["duplicate_names".to_string()]);
+    let long = "n".repeat(2000);
+    let payload = b"long-named payload";
+    let a = analyze(&stored(&[(long.as_str(), &payload[..]), ("b", b"b")]));
+    assert_eq!(a.issues, vec!["name_too_long".to_string()]);
+    // Still hashed, under a shortened path.
+    assert!(
+        a.entries
+            .iter()
+            .any(|(p, h)| *h == sha(payload) && p.ends_with('…'))
+    );
+}
+
+// ------------------------------------------- Task 9 review carries (o1, o3)
+
+/// o3: a ZIP behind prepended data is found by its end record and walked,
+/// at the top level and nested, by `analyze_file`, `walk_zip` and
+/// `scan_bytes`.
+#[test]
+fn prepended_zip_is_walked() {
+    let payload = b"known bad payload (fabricated)".to_vec();
+    let z = stored(&[("p.bin", &payload)]);
+    let mut prefixed = noise(100);
+    prefixed.extend_from_slice(&z);
+    let a = analyze(&prefixed);
+    assert_eq!(a.format, FileFormat::Zip);
+    assert!(a.entries.contains(&("p.bin".to_string(), sha(&payload))));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    // Behind an ELF or PE header too (a self-extracting archive).
+    let mut sfx = pe();
+    sfx.extend_from_slice(&z);
+    let a = analyze(&sfx);
+    assert_eq!(a.format, FileFormat::Pe);
+    assert!(a.entries.contains(&("p.bin".to_string(), sha(&payload))));
+    // Nested.
+    let outer = stored(&[("sfx.exe", &sfx)]);
+    let a = analyze(&outer);
+    assert!(
+        a.entries
+            .contains(&("sfx.exe!/p.bin".to_string(), sha(&payload))),
+        "{:?}",
+        a.entries
+    );
+    let w = walk_zip(&outer, "o.zip", &Limits::default(), &mut |_, _| {});
+    assert!(w.entries.iter().any(|e| e.sha256 == sha(&payload)));
+    // scan_bytes: the payload's known hash is found.
+    let hashes = known(&[&payload]);
+    let t = trackers();
+    for file in [&prefixed, &sfx, &outer] {
+        let r = scan_bytes("f.bin", file, &scan_ctx(&hashes, &t));
+        assert_eq!(r.verdict, Verdict::Malware, "{:?}", r.findings);
+    }
+}
+
+/// o3: bytes that end like a ZIP whose end record points at a directory
+/// record are tried, and when they are not a ZIP the analysis is
+/// incomplete, never a complete result.
+#[test]
+fn fake_end_record_is_unreadable_never_complete() {
+    let mut fake = b"pla".to_vec();
+    // A directory signature where the record says, and nothing valid after.
+    fake.extend_from_slice(b"PK\x01\x02 plain data");
+    fake.extend_from_slice(b"PK\x05\x06");
+    fake.extend_from_slice(&[0, 0, 0, 0, 1, 0, 1, 0, 46, 0, 0, 0, 3, 0, 0, 0, 0, 0]);
+    let a = analyze(&fake);
+    assert!(has(&a, "unreadable"), "{:?}", a.issues);
+    let hashes = known(&[]);
+    let t = trackers();
+    let r = scan_bytes("f.bin", &fake, &scan_ctx(&hashes, &t));
+    assert!(r.incomplete);
+    let nested = stored(&[("f.bin", &fake)]);
+    let a = analyze(&nested);
+    assert!(has(&a, "unreadable"), "{:?}", a.issues);
+}
+
+/// o1 case O: the directory says `d/` with sizes 0; the local header says
+/// `d/` with a size and data. Not a complete walk that skipped data.
+#[test]
+fn local_sizes_disagreeing_with_directory_is_incomplete() {
+    let payload = b"payload behind a directory record".to_vec();
+    let mut z = stored(&[("d/", &payload)]);
+    let c = records(&z, b"PK\x01\x02", b"d/")[0];
+    put32(&mut z, c + 20, 0);
+    put32(&mut z, c + 24, 0);
+    let a = analyze(&z);
+    assert!(has(&a, "unreadable"), "case O: {:?}", a.issues);
+    let w = walk_zip(&z, "t.zip", &Limits::default(), &mut |_, _| {});
+    assert!(w.incomplete);
+    // A local CRC or size that differs from the directory's.
+    for field in [14, 18, 22] {
+        let mut z = stored(&[("a.txt", &payload)]);
+        let l = records(&z, b"PK\x03\x04", b"a.txt")[0];
+        z[l + field] ^= 1;
+        let a = analyze(&z);
+        assert!(has(&a, "unreadable"), "field {field}: {:?}", a.issues);
+    }
+    // A local method that differs from the directory's.
+    let mut z = deflated(&[("a.txt", &payload)]);
+    let l = records(&z, b"PK\x03\x04", b"a.txt")[0];
+    z[l + 8] = 0;
+    assert!(has(&analyze(&z), "unreadable"));
+    // An empty directory is still skipped, and the walk complete.
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    w.add_directory("d/", SimpleFileOptions::default()).unwrap();
+    w.start_file("f.txt", SimpleFileOptions::default()).unwrap();
+    w.write_all(b"f").unwrap();
+    let a = analyze(&w.finish().unwrap().into_inner());
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(paths(&a), ["f.txt"]);
+}
+
+/// o1: entries with data descriptors (a streaming writer's) agree with the
+/// directory; a descriptor that does not is an incomplete walk.
+#[test]
+fn data_descriptors_are_checked_against_the_directory() {
+    let build = |method| {
+        let mut w = ZipWriter::new_stream(Vec::new());
+        let opts = SimpleFileOptions::default().compression_method(method);
+        w.start_file("a.txt", opts).unwrap();
+        w.write_all(&noise(3000)).unwrap();
+        w.start_file("b.txt", opts).unwrap();
+        w.write_all(b"bbbb").unwrap();
+        w.finish().unwrap().into_inner()
+    };
+    for method in [CompressionMethod::Deflated, CompressionMethod::Stored] {
+        let z = build(method);
+        let l = records(&z, b"PK\x03\x04", b"a.txt")[0];
+        assert_ne!(z[l + 6] & 8, 0, "the writer uses data descriptors");
+        let a = analyze(&z);
+        assert!(a.issues.is_empty(), "{method:?}: {:?}", a.issues);
+        assert_eq!(a.entries.len(), 2);
+        // Corrupt the descriptor's CRC (the first one after `a.txt`'s data).
+        let mut bad = z.clone();
+        let d = (l..bad.len() - 4)
+            .find(|&i| &bad[i..i + 4] == b"PK\x07\x08")
+            .expect("descriptor signature");
+        bad[d + 4] ^= 0xFF;
+        let a = analyze(&bad);
+        assert!(has(&a, "unreadable"), "{method:?}: {:?}", a.issues);
+    }
+}
+
+/// r2-m1: the local header of each entry is read near the reader's
+/// position, so an archive of empty directories is read about once, not
+/// one 8 KiB buffer per entry.
+#[test]
+fn local_header_reads_do_not_amplify() {
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..3000 {
+        w.add_directory(format!("d{i:04}/"), SimpleFileOptions::default())
+            .unwrap();
+    }
+    let z = w.finish().unwrap().into_inner();
+    struct Counting<'a> {
+        inner: Cursor<&'a [u8]>,
+        read: u64,
+    }
+    impl Read for Counting<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.inner.read(buf)?;
+            self.read += n as u64;
+            Ok(n)
+        }
+    }
+    impl Seek for Counting<'_> {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(to)
+        }
+    }
+    let mut r = Counting {
+        inner: Cursor::new(&z),
+        read: 0,
+    };
+    let w = walk_zip_reader(
+        &mut r,
+        "t.zip",
+        &Limits::default(),
+        &TopLevel::default(),
+        &Counter::never(),
+        &mut |_, _, _| {},
+    );
+    assert!(!w.incomplete, "{:?}", w.issues);
+    assert!(
+        r.read < 4 * z.len() as u64,
+        "read {} bytes of a {}-byte archive",
+        r.read,
+        z.len()
+    );
+}
+
+// ------------------------------------------------------------- codes
+
+/// The rows of the table under `heading` in `docs/formats.md`: (code,
+/// origin).
+fn table(heading: &str) -> Vec<(String, String)> {
+    let doc = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/formats.md"
+    ))
+    .unwrap();
+    let start = doc.find(heading).unwrap_or_else(|| panic!("{heading}"));
+    doc[start..]
+        .lines()
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .skip(2)
+        .map(|l| {
+            let cells: Vec<&str> = l.split('|').map(str::trim).collect();
+            (cells[1].trim_matches('`').to_string(), cells[2].to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn issue_codes_match_formats_table() {
+    let rows = table("#### Códigos de `issues`");
+    let analyzer: Vec<&str> = rows
+        .iter()
+        .filter(|(_, origin)| !origin.contains("cola"))
+        .filter(|(_, origin)| !origin.contains("nativeHashFd"))
+        .map(|(c, _)| c.as_str())
+        .collect();
+    assert_eq!(analyzer, ISSUE_CODES);
+    let all: BTreeSet<&str> = rows.iter().map(|(c, _)| c.as_str()).collect();
+    assert_eq!(all.len(), rows.len(), "no code twice");
+    for i in FileIssue::ALL {
+        assert!(ISSUE_CODES.contains(&i.code()), "{i:?}");
+    }
+    for c in [
+        "result_limit",
+        "too_large",
+        "analyzer_died",
+        "analyzer_timeout",
+        "analyzer_unavailable",
+        "invalid_reply",
+        "no_hash_list",
+        "engine_unavailable",
+    ] {
+        assert!(all.contains(c), "{c}");
+    }
+    let findings: Vec<String> = table("#### Códigos de hallazgos")
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect();
+    assert_eq!(findings, FINDING_CODES);
+    let codes: Vec<&str> = FindingCode::ALL.iter().map(|c| c.code()).collect();
+    assert_eq!(codes, FINDING_CODES);
+}
+
+/// A local header with no data descriptor, as a streaming reader sees it.
+fn raw_local(name: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut z = b"PK\x03\x04".to_vec();
+    z.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    z.extend_from_slice(&crc32(data).to_le_bytes());
+    z.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    z.extend_from_slice(&0u16.to_le_bytes());
+    z.extend_from_slice(name);
+    z.extend_from_slice(data);
+    z
+}
+
+/// The directory record of a [`raw_local`] entry at `offset`.
+fn raw_central(name: &[u8], data: &[u8], offset: usize) -> Vec<u8> {
+    let mut z = b"PK\x01\x02".to_vec();
+    z.extend_from_slice(&[20, 3, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    z.extend_from_slice(&crc32(data).to_le_bytes());
+    z.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    z.extend_from_slice(&[0; 12]);
+    z.extend_from_slice(&(offset as u32).to_le_bytes());
+    z.extend_from_slice(name);
+    z
+}
+
+/// Appends a directory of `records` and its end record to `z`.
+fn raw_directory(z: &mut Vec<u8>, records: &[Vec<u8>]) {
+    let start = z.len();
+    let dir: Vec<u8> = records.concat();
+    z.extend_from_slice(&dir);
+    z.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+    let n = (records.len() as u16).to_le_bytes();
+    z.extend_from_slice(&n);
+    z.extend_from_slice(&n);
+    z.extend_from_slice(&(dir.len() as u32).to_le_bytes());
+    z.extend_from_slice(&(start as u32).to_le_bytes());
+    z.extend_from_slice(&[0, 0]);
+}
+
+/// Review I1: a local entry that no directory record names is extracted by
+/// a streaming reader (`ZipInputStream`) and never read by the walk, so
+/// the walk is incomplete: before the first entry (S1), in a gap between
+/// two (S2), after the last (S3), or a whole ZIP in front of another (S4).
+#[test]
+fn local_entries_outside_the_directory_are_incomplete() {
+    let evil = b"known bad payload (fabricated)".to_vec();
+    let ok: &[u8] = b"hello";
+    let mut cases: Vec<(&str, Vec<u8>)> = Vec::new();
+    // S1
+    let mut z = raw_local(b"evil.apk", &evil);
+    let a_at = z.len();
+    z.extend(raw_local(b"a.txt", ok));
+    raw_directory(&mut z, &[raw_central(b"a.txt", ok, a_at)]);
+    cases.push(("S1 before the first", z));
+    // S2
+    let mut z = raw_local(b"a.txt", ok);
+    z.extend(raw_local(b"evil.apk", &evil));
+    let b_at = z.len();
+    z.extend(raw_local(b"b.txt", ok));
+    let dir = [
+        raw_central(b"a.txt", ok, 0),
+        raw_central(b"b.txt", ok, b_at),
+    ];
+    raw_directory(&mut z, &dir);
+    cases.push(("S2 in a gap", z));
+    // S3
+    let mut z = raw_local(b"a.txt", ok);
+    z.extend(raw_local(b"evil.apk", &evil));
+    raw_directory(&mut z, &[raw_central(b"a.txt", ok, 0)]);
+    cases.push(("S3 after the last", z));
+    // S4
+    let mut z = stored(&[("evil.apk", &evil)]);
+    z.extend(stored(&[("a.txt", ok)]));
+    cases.push(("S4 a ZIP in front of another", z));
+    // A directory with no record at all, behind a local entry.
+    let mut z = raw_local(b"evil.apk", &evil);
+    raw_directory(&mut z, &[]);
+    cases.push(("empty directory behind a local entry", z));
+    let hashes = known(&[&evil]);
+    let t = trackers();
+    for (label, z) in &cases {
+        let a = analyze(z);
+        assert!(has(&a, "unreadable"), "{label}: {:?}", a.issues);
+        let w = walk_zip(z, "t.zip", &Limits::default(), &mut |_, _| {});
+        assert!(w.incomplete, "{label}");
+        let r = scan_bytes("f.zip", z, &scan_ctx(&hashes, &t));
+        assert!(r.incomplete || r.verdict == Verdict::Malware, "{label}");
+        // Nested, too.
+        let a = analyze(&stored(&[("in.zip", z)]));
+        assert!(has(&a, "unreadable"), "nested {label}: {:?}", a.issues);
+    }
+}
+
+/// Review I1: what is not a hidden entry stays complete: data before the
+/// first entry that is not a local header (a self-extracting stub), an
+/// APK signing block between the last entry and the directory, and
+/// entries written out of directory order.
+#[test]
+fn contiguous_layouts_stay_complete() {
+    let ok: &[u8] = b"hello";
+    let mut sfx = pe();
+    sfx.extend(stored(&[("a.txt", ok)]));
+    let a = analyze(&sfx);
+    assert!(a.issues.is_empty(), "sfx: {:?}", a.issues);
+    // A signing-block-like gap before the directory.
+    let mut z = raw_local(b"a.txt", ok);
+    let mut block = 24u64.to_le_bytes().to_vec();
+    block.extend_from_slice(&[0x55; 8]);
+    block.extend_from_slice(b"APK Sig Block 42");
+    z.extend(&block);
+    raw_directory(&mut z, &[raw_central(b"a.txt", ok, 0)]);
+    let a = analyze(&z);
+    assert!(a.issues.is_empty(), "signing block: {:?}", a.issues);
+    assert_eq!(paths(&a), ["a.txt"]);
+    // Directory order differs from the local order.
+    let mut z = raw_local(b"a.txt", ok);
+    let b_at = z.len();
+    z.extend(raw_local(b"b.txt", ok));
+    raw_directory(
+        &mut z,
+        &[
+            raw_central(b"b.txt", ok, b_at),
+            raw_central(b"a.txt", ok, 0),
+        ],
+    );
+    let a = analyze(&z);
+    assert!(a.issues.is_empty(), "order: {:?}", a.issues);
+    assert_eq!(a.entries.len(), 2);
+    // An empty ZIP.
+    let mut z = Vec::new();
+    raw_directory(&mut z, &[]);
+    let a = analyze(&z);
+    assert!(a.issues.is_empty(), "empty: {:?}", a.issues);
+}
+
+/// Review m4: an end record whose directory is neither where it says nor
+/// just before it (by its size) is opened by no ZIP reader, so it hides
+/// nothing: the bytes are plain data and the analysis complete. An empty
+/// ZIP's record and a Zip64 one are still tried.
+#[test]
+fn end_record_pointing_nowhere_is_plain_data() {
+    let record = |entries: u16, size: u32, offset: u32| {
+        let mut r = b"PK\x05\x06\0\0\0\0".to_vec();
+        r.extend_from_slice(&entries.to_le_bytes());
+        r.extend_from_slice(&entries.to_le_bytes());
+        r.extend_from_slice(&size.to_le_bytes());
+        r.extend_from_slice(&offset.to_le_bytes());
+        r.extend_from_slice(&[0, 0]);
+        r
+    };
+    let mut data = noise(5000);
+    data.retain(|&b| b != b'P');
+    let mut plain = data.clone();
+    plain.extend(record(1, 46, 3));
+    let a = analyze(&plain);
+    assert_eq!(a.format, FileFormat::Other);
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    let nested = stored(&[("f.bin", &plain)]);
+    let a = analyze(&nested);
+    assert!(a.issues.is_empty(), "nested: {:?}", a.issues);
+    assert_eq!(paths(&a), ["f.bin"]);
+    let hashes = known(&[]);
+    let t = trackers();
+    assert!(!scan_bytes("f.bin", &plain, &scan_ctx(&hashes, &t)).incomplete);
+    // The directory just before the record, by its size, counts: the
+    // record's offset is relative to a ZIP behind other data.
+    let mut behind = data.clone();
+    behind.extend_from_slice(b"PK\x01\x02");
+    behind.extend_from_slice(&[0; 42]);
+    behind.extend(record(1, 46, 0));
+    assert!(has(&analyze(&behind), "unreadable"), "behind");
+    // An empty ZIP's record, and a record that needs Zip64, are tried.
+    let mut empty = data.clone();
+    empty.extend(record(0, 0, 0));
+    assert_eq!(analyze(&empty).format, FileFormat::Zip);
+    let mut zip64 = data.clone();
+    zip64.extend_from_slice(b"PK\x06\x07");
+    zip64.extend_from_slice(&[0; 16]);
+    zip64.extend(record(0xFFFF, u32::MAX, u32::MAX));
+    let a = analyze(&zip64);
+    assert!(!a.issues.is_empty(), "zip64: {:?}", a.issues);
+}
+
+/// Review m2: without the `test-hooks` feature a file that starts with the
+/// hook marker, in either case, is plain data.
+#[cfg(not(feature = "test-hooks"))]
+#[test]
+fn file_test_hook_absent_without_feature() {
+    for marker in ["egtkorin-test-hook:", "EGTKORIN-TEST-HOOK:"] {
+        for action in ["crash", "hang", "probe"] {
+            let file = format!("{marker}{action}");
+            let a = analyze(file.as_bytes());
+            assert_eq!(a.format, FileFormat::Other, "{file}");
+            assert!(a.issues.is_empty() && a.findings.is_empty(), "{file}");
+            assert_eq!(a.entries, Vec::new());
+        }
+    }
+}
+
+/// Review m2: with the feature, the probe hook (marker in either case)
+/// answers exactly the three `probe_*` codes; other files are analysed.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn file_test_hook_probe_answers_three_codes() {
+    for marker in ["egtkorin-test-hook:", "EGTKORIN-TEST-HOOK:"] {
+        let a = analyze(format!("{marker}probe").as_bytes());
+        let probes: Vec<&str> = a
+            .issues
+            .iter()
+            .map(String::as_str)
+            .filter(|c| c.starts_with("probe_"))
+            .collect();
+        assert_eq!(probes.len(), 3, "{marker}: {:?}", a.issues);
+        for (code, what) in probes.iter().zip(["files", "quarantine", "net"]) {
+            let rest = code.strip_prefix(&format!("probe_{what}_")[..]);
+            assert!(matches!(rest, Some("open" | "denied")), "{marker}: {code}");
+        }
+    }
+    let a = analyze(b"egtkorin-test-hook:nothing");
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+}
+
+/// Review I3: a ZIP with a Zip64 end record and locator (plain 32-bit
+/// fields in its end record) behind prepended data. Its directory is
+/// before the Zip64 record, and its offsets are relative, so only the
+/// locator 20 bytes before the end record shows it is a ZIP; Java's
+/// `ZipFile` opens it. It is walked, never a complete `Other`.
+#[test]
+fn zip64_end_record_behind_prepended_data_is_walked() {
+    let payload = b"known bad payload (fabricated)".to_vec();
+    let mut z = vec![b'A'; 100];
+    let base = z.len();
+    z.extend(raw_local(b"p.apk", &payload));
+    let dir_at = z.len();
+    let dir = raw_central(b"p.apk", &payload, 0);
+    z.extend_from_slice(&dir);
+    let rec_at = z.len();
+    // Zip64 end record: size of the rest, versions, disks, counts, the
+    // directory's size and (relative) offset.
+    z.extend_from_slice(b"PK\x06\x06");
+    z.extend_from_slice(&44u64.to_le_bytes());
+    z.extend_from_slice(&[45, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    z.extend_from_slice(&1u64.to_le_bytes());
+    z.extend_from_slice(&1u64.to_le_bytes());
+    z.extend_from_slice(&(dir.len() as u64).to_le_bytes());
+    z.extend_from_slice(&((dir_at - base) as u64).to_le_bytes());
+    // Locator: the record's absolute offset.
+    z.extend_from_slice(b"PK\x06\x07\0\0\0\0");
+    z.extend_from_slice(&(rec_at as u64).to_le_bytes());
+    z.extend_from_slice(&1u32.to_le_bytes());
+    // End record with plain 32-bit fields.
+    z.extend_from_slice(b"PK\x05\x06\0\0\0\0\x01\0\x01\0");
+    z.extend_from_slice(&(dir.len() as u32).to_le_bytes());
+    z.extend_from_slice(&((dir_at - base) as u32).to_le_bytes());
+    z.extend_from_slice(&[0, 0]);
+    let walked_or_incomplete = |a: &FileAnalysis| {
+        a.entries.iter().any(|(_, h)| *h == sha(&payload)) || !a.issues.is_empty()
+    };
+    let a = analyze(&z);
+    assert!(walked_or_incomplete(&a), "{:?} {:?}", a.format, a.issues);
+    let a = analyze(&stored(&[("in.bin", &z)]));
+    assert!(walked_or_incomplete(&a), "nested: {:?}", a.issues);
+    let hashes = known(&[&payload]);
+    let t = trackers();
+    let r = scan_bytes("f.bin", &z, &scan_ctx(&hashes, &t));
+    assert!(r.incomplete || r.verdict == Verdict::Malware);
+}
+
+/// A zipflinger "virtual entry" (Android Gradle Plugin): a local header
+/// with no name, no data, CRC 0 and sizes 0, whose extra field covers a
+/// hole of `hole` bytes in total.
+fn virtual_entry(hole: usize) -> Vec<u8> {
+    let extra = hole - 30;
+    let mut z = b"PK\x03\x04".to_vec();
+    z.extend_from_slice(&[0; 22]);
+    z.extend_from_slice(&0u16.to_le_bytes());
+    z.extend_from_slice(&(extra as u16).to_le_bytes());
+    z.extend(std::iter::repeat_n(0u8, extra));
+    z
+}
+
+/// Review I4: holes the AGP writer fills with virtual entries hide nothing
+/// (`ZipInputStream` reads them as empty, nameless entries): before the
+/// first entry, between two, and after the last, chains of them keep the
+/// analysis complete. Any other header in a hole is incomplete.
+#[test]
+fn zipflinger_virtual_entries_stay_complete() {
+    let ok: &[u8] = b"hello";
+    let layout = |before: Vec<u8>, between: Vec<u8>, after: Vec<u8>| {
+        let mut z = before;
+        let a_at = z.len();
+        z.extend(raw_local(b"a.txt", ok));
+        z.extend(between);
+        let b_at = z.len();
+        z.extend(raw_local(b"b.txt", ok));
+        z.extend(after);
+        let dir = [
+            raw_central(b"a.txt", ok, a_at),
+            raw_central(b"b.txt", ok, b_at),
+        ];
+        raw_directory(&mut z, &dir);
+        z
+    };
+    let chain = [
+        virtual_entry(23_069),
+        virtual_entry(4_226),
+        virtual_entry(30),
+    ]
+    .concat();
+    let complete = [
+        layout(Vec::new(), virtual_entry(23_069), Vec::new()),
+        layout(Vec::new(), chain.clone(), Vec::new()),
+        layout(virtual_entry(100), Vec::new(), Vec::new()),
+        layout(Vec::new(), Vec::new(), virtual_entry(4_226)),
+    ];
+    for (n, z) in complete.iter().enumerate() {
+        let a = analyze(z);
+        assert!(a.issues.is_empty(), "case {n}: {:?}", a.issues);
+        assert_eq!(paths(&a), ["a.txt", "b.txt"], "case {n}");
+    }
+    // A chain that stops short of the next entry, or runs past it.
+    let mut short = virtual_entry(200);
+    short.push(0);
+    let mut over = virtual_entry(200);
+    over.truncate(150);
+    // A header in a hole with a name, or with data.
+    let mut named = raw_local(b"x", b"");
+    named.extend(virtual_entry(60));
+    let mut with_data = virtual_entry(60);
+    with_data[18..22].copy_from_slice(&3u32.to_le_bytes());
+    with_data[22..26].copy_from_slice(&3u32.to_le_bytes());
+    let mut flagged = virtual_entry(60);
+    flagged[6] = 8;
+    let hidden = [raw_local(b"evil.apk", b"payload"), virtual_entry(60)].concat();
+    for (label, hole) in [
+        ("short", short),
+        ("over", over),
+        ("named", named),
+        ("with data", with_data),
+        ("flagged", flagged),
+        (
+            "hidden entry after virtual",
+            [virtual_entry(60), raw_local(b"evil.apk", b"x")].concat(),
+        ),
+        ("hidden entry before virtual", hidden),
+    ] {
+        let a = analyze(&layout(Vec::new(), hole.clone(), Vec::new()));
+        assert!(has(&a, "unreadable"), "gap {label}: {:?}", a.issues);
+    }
+    // After the last entry: a virtual chain then a hidden entry.
+    let after = [virtual_entry(60), raw_local(b"evil.apk", b"x")].concat();
+    let a = analyze(&layout(Vec::new(), Vec::new(), after));
+    assert!(has(&a, "unreadable"), "after: {:?}", a.issues);
+    // Before the first: a virtual chain then a hidden entry.
+    let before = [virtual_entry(60), raw_local(b"evil.apk", b"x")].concat();
+    let a = analyze(&layout(before, Vec::new(), Vec::new()));
+    assert!(has(&a, "unreadable"), "before: {:?}", a.issues);
+}
+
+/// Review p1: a long chain of virtual entries is walked with the deadline
+/// checked; one that expires inside it gives `time_limit`.
+#[test]
+fn virtual_entry_chain_checks_the_deadline() {
+    let ok: &[u8] = b"hello";
+    let build = |links: usize| {
+        let mut z = raw_local(b"a.txt", ok);
+        for _ in 0..links {
+            z.extend(virtual_entry(30));
+        }
+        let b_at = z.len();
+        z.extend(raw_local(b"b.txt", ok));
+        raw_directory(
+            &mut z,
+            &[
+                raw_central(b"a.txt", ok, 0),
+                raw_central(b"b.txt", ok, b_at),
+            ],
+        );
+        z
+    };
+    let checks = |z: &[u8]| {
+        let c = Counter::never();
+        let a = analyze_with(z, &FileLimits::default(), &c);
+        assert!(a.issues.is_empty(), "{:?}", a.issues);
+        c.checks.get()
+    };
+    let (plain, chain) = (build(0), build(3000));
+    let (without, with) = (checks(&plain), checks(&chain));
+    assert!(
+        with > without,
+        "{with} checks with the chain, {without} without"
+    );
+    let mut timed_out = false;
+    for n in 0..with {
+        let a = analyze_with(&chain, &FileLimits::default(), &Counter::after(n));
+        if a.issues.is_empty() {
+            assert_eq!(a.entries.len(), 2, "n {n}");
+        } else {
+            assert_eq!(a.issues, vec!["time_limit".to_string()], "n {n}");
+            timed_out = true;
+        }
+    }
+    assert!(timed_out);
+}
+
+/// Review I9 (b): a launcher the engine cannot decide is not a complete
+/// "not hidden": the analysis carries `launcher_unknown`.
+#[test]
+fn unknown_launcher_is_an_issue() {
+    const MAIN: &str = "android.intent.action.MAIN";
+    const LAUNCHER: &str = "android.intent.category.LAUNCHER";
+    let filter = |extra: Vec<axml_writer::El>| {
+        let mut c = vec![
+            el("action", vec![name(MAIN)], vec![]),
+            el("category", vec![name(LAUNCHER)], vec![]),
+        ];
+        c.extend(extra);
+        el("intent-filter", vec![], c)
+    };
+    let flag = || (A::Android("featureFlag", 0x0101_068c), "x.y");
+    let unknown: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "enabled reference",
+            app_manifest(
+                false,
+                vec![el(
+                    "activity",
+                    vec![name("x.A"), axml_writer::enabled_ref()],
+                    vec![filter(vec![])],
+                )],
+            ),
+        ),
+        (
+            "mimeGroup",
+            app_manifest(
+                false,
+                vec![el(
+                    "activity",
+                    vec![name("x.A")],
+                    vec![filter(vec![el(
+                        "data",
+                        vec![(A::Android("mimeGroup", 0x0101_0615), "g")],
+                        vec![],
+                    )])],
+                )],
+            ),
+        ),
+        (
+            "flagged activity",
+            app_manifest(
+                false,
+                vec![el(
+                    "activity",
+                    vec![name("x.A"), flag()],
+                    vec![filter(vec![])],
+                )],
+            ),
+        ),
+        (
+            "application under uses-sdk",
+            axml_writer::build_tree(
+                false,
+                &el(
+                    "manifest",
+                    vec![(A::Plain("package"), "com.example.app")],
+                    vec![el(
+                        "uses-sdk",
+                        vec![],
+                        vec![el(
+                            "application",
+                            vec![],
+                            vec![el("activity", vec![name("x.A")], vec![filter(vec![])])],
+                        )],
+                    )],
+                ),
+            ),
+        ),
+    ];
+    for (label, m) in unknown {
+        let a = analyze(&apk(&m, &[]));
+        assert_eq!(a.issues, vec!["launcher_unknown".to_string()], "{label}");
+        let f = a.apk.expect(label);
+        assert_eq!(f.launcher, None, "{label}");
+        assert_eq!(f.package.as_deref(), Some("com.example.app"), "{label}");
+    }
+    // A flag of no consequence leaves a hidden app hidden, and complete.
+    let m = app_manifest(
+        false,
+        vec![
+            el("meta-data", vec![name("k"), flag()], vec![]),
+            el("activity", vec![name("x.A")], vec![]),
+        ],
+    );
+    let a = analyze(&apk(&m, &[]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(a.apk.unwrap().launcher, Some(false));
+    // An unknown launcher beside a sure one is no issue.
+    let m = app_manifest(
+        false,
+        vec![
+            el(
+                "activity",
+                vec![name("x.A"), axml_writer::enabled_ref()],
+                vec![filter(vec![])],
+            ),
+            el("activity-alias", vec![name("x.B")], vec![filter(vec![])]),
+        ],
+    );
+    let a = analyze(&apk(&m, &[]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(a.apk.unwrap().launcher, Some(true));
+}

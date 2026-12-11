@@ -287,7 +287,7 @@
     <string name="files_issue_ratio">One of the files inside would unpack to a disproportionate size (more than 100 times); it was not examined</string>
     <string name="files_issue_directory">The index of the compressed file is too large or could not be read; not everything was examined</string>
     <string name="files_issue_zip64_locator">The structure of the compressed file is of a kind that EgtKorin cannot read with certainty; not everything was examined</string>
-    <string name="files_issue_unicode_path">One of the names inside is written in two different ways; that entry was not examined</string>
+    <string name="files_issue_unicode_path">One of the names inside reads in two different ways; EgtKorin cannot tell which one Android would use</string>
     <string name="files_issue_duplicate_names">It has two entries with the same name; EgtKorin cannot tell which one would be used</string>
     <string name="files_issue_name_too_long">A name inside is too long; that entry was not examined</string>
     <string name="files_issue_dex_invalid">A code file (DEX) inside could not be read</string>
@@ -326,7 +326,7 @@
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
     <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. It cannot see inside the private folders of other apps, and some formats (RAR, 7z, tar, gzip and old Office documents) are only compared by their hash.</string>
     <string name="files_pdf_limit">In a PDF, EgtKorin only looks for JavaScript outside the compressed parts of the file.</string>
-    <string name="files_access_explainer">To watch your downloads and examine your files, Android asks for the “All files access” permission. EgtKorin uses it only to read the files and, if one matches the known-malware list, to move it to its quarantine by itself; you can restore it. It never deletes a file of yours without your confirmation. Everything happens on your phone: no file, name or result leaves it. You can withdraw the permission at any time in Android\'s settings. Without it you can only use “Analyse file” with the files you choose.</string>
+    <string name="files_access_explainer">To watch your downloads and examine your files, Android asks for the “All files access” permission. EgtKorin uses it only to read the files; to move to its quarantine, by itself, one that matches the known-malware list; to move a risky file there when you ask it to; and to put back in its folder what you restore. You can restore anything that is moved. It never deletes a file of yours without your confirmation. Everything happens on your phone: no file, name or result leaves it. You can withdraw the permission at any time in Android\'s settings. Without it you can only use “Analyse file” and “Share with EgtKorin” with the files you choose.</string>
     <string name="files_tab">Files</string>
     <string name="files_module_title">File antimalware</string>
     <string name="files_action_analyze">Analyse file</string>
@@ -337,6 +337,7 @@
     <string name="quarantine_honest_limit">The quarantine keeps files only on this phone, in EgtKorin\'s private storage, set apart from your folders. If you uninstall EgtKorin or clear its data, Android deletes them for good. Setting a file aside does not repair it or analyse it again.</string>
     <string name="quarantine_confirm_restore_title">Restore this file?</string>
     <string name="quarantine_confirm_restore_match">This file matches the known-malware list. If you restore it, it goes back to its folder and EgtKorin will not move it again by itself; it will keep showing as a match and the protection status will take it into account while it stays on your phone. Opening or installing it may harm your phone or your data. Restore it only if you know what it is. A file that already exists with that name is not overwritten.</string>
+    <string name="quarantine_confirm_restore_match_picked">This file matches the known-malware list. When you restore it, you choose where to save it; EgtKorin will not keep tracking it or count it for the protection status. Opening or installing it may harm your phone or your data. Restore it only if you know what it is.</string>
     <string name="quarantine_confirm_restore">It goes back to its folder. A file that already exists with that name is not overwritten.</string>
     <string name="quarantine_confirm_delete_title">Delete this file?</string>
     <string name="quarantine_confirm_delete">It will be deleted from the quarantine for good and cannot be recovered. EgtKorin only deletes files that are already in its quarantine, and only if you confirm.</string>
@@ -366,7 +367,7 @@
     <!-- «Analizar archivo» y «Compartir con EgtKorin»: resultados de una sola vez. -->
     <string name="files_picked_count">%1$d of %2$d files analysed</string>
     <string name="files_picked_delete_from_source">EgtKorin cannot delete this file. If you want to delete it, do it from the app you chose or received it from.</string>
-    <string name="files_picked_restore_may_not_return">Without the “All files access” permission, restoring it may not put it back in its folder and you will have to choose where to save it.</string>
+    <string name="files_picked_restore_may_not_return">When you restore it, you will have to choose where to save it.</string>
     <string name="files_picked_not_stored">This result is one-off: EgtKorin does not keep the file\'s path or track it, and it does not count towards the protection status.</string>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">The settings screen that is needed was not found on this phone. Nothing was opened.</string>

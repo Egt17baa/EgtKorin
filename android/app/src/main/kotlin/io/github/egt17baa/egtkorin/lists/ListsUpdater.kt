@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.lists
 
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.safeLog
@@ -421,12 +422,17 @@ private inline fun <T> local(block: () -> T): T =
         abort(UpdateFailure.STORAGE)
     }
 
-/** An engine refusal of a list (size, hash or content) is a bad file. */
+/**
+ * The load step of a list ([checkListAt] and `nativeValidateListFile`), spec 5b §6 [S19]: the engine's kind decides.
+ * A list it cannot read ([KorinErrorKind.IO]) or cannot hold in memory right now ([KorinErrorKind.MEMORY]) is a
+ * storage failure, worth another attempt soon; any other refusal (size, hash, content, a limit) is a bad file.
+ */
 private inline fun engine(block: () -> Unit) {
     try {
         block()
-    } catch (_: KorinException) {
-        abort(UpdateFailure.BAD_FILE)
+    } catch (e: KorinException) {
+        val storage = e.kind == KorinErrorKind.IO || e.kind == KorinErrorKind.MEMORY
+        abort(if (storage) UpdateFailure.STORAGE else UpdateFailure.BAD_FILE)
     }
 }
 

@@ -902,7 +902,14 @@ fn fake_end_chain_in_stored_resource_does_not_blind_top_level() {
     let apk = zip_with(&files, CompressionMethod::Stored);
     let w = walk_zip(&apk, "t.apk", &Limits::default(), &mut |_, _| {});
     assert_eq!(w.entries.len(), 3);
-    assert!(!w.incomplete);
+    // Plan 5b Task 10 (Task 9 re-review o3): the pad ends with an end record,
+    // so it is tried as a ZIP behind other data; its displaced ZIP64 locator
+    // refuses it, which makes the walk incomplete. The top level is still
+    // walked in full.
+    assert_eq!(
+        w.issues.iter().copied().collect::<Vec<_>>(),
+        vec![korin_core::scan::WalkIssue::Zip64Locator]
+    );
 
     let bad = sha256_reader(&d[..]).unwrap();
     let hashes = HashSet256::build(vec![bad]);
@@ -917,7 +924,7 @@ fn fake_end_chain_in_stored_resource_does_not_blind_top_level() {
     };
     let r = scan_bytes("t.apk", &apk, &ctx);
     assert_eq!(r.verdict, Verdict::Malware);
-    assert!(!r.incomplete);
+    assert!(r.incomplete, "the pad is refused as a ZIP (o3)");
     let info = r.apk.expect("apk report");
     assert_eq!(info.package.as_deref(), Some("com.example.app"));
     assert_eq!(info.trackers, vec!["x".to_string()]);
@@ -936,7 +943,12 @@ fn fake_end_chain_before_real_record_does_not_skip_nested() {
         CompressionMethod::Stored,
     );
     let w = walk_zip(&nested(inner), "t.zip", &Limits::default(), &mut |_, _| {});
-    assert!(!w.incomplete);
+    // The pad itself ends with an end record: tried as a ZIP and refused
+    // (o3, Plan 5b Task 10); the nested archive is walked all the same.
+    assert_eq!(
+        w.issues.iter().copied().collect::<Vec<_>>(),
+        vec![korin_core::scan::WalkIssue::Zip64Locator]
+    );
     assert_eq!(w.entries.len(), 3);
     assert!(w.entries.iter().any(|e| e.path == "t.zip!/in.zip!/a.txt"));
 }
@@ -966,10 +978,17 @@ fn fake_end_record_after_real_one_skips_only_that_nested_archive() {
     let comment_len_at = inner.len() - 2;
     inner[comment_len_at..].copy_from_slice(&(fake.len() as u16).to_le_bytes());
     inner.extend_from_slice(&fake);
-    // zip still opens it (through the real record); the top level has no pre-check.
+    // zip would open it through the real record, but only after searching
+    // about 1 MiB for the directory the fake record declares: since Plan 5b
+    // Task 9 the top level of `korin scan` is bounded too (256 KiB of
+    // search), so it is refused before parsing, and the walk says why.
     let w = walk_zip(&inner, "in.zip", &Limits::default(), &mut |_, _| {});
-    assert_eq!(w.entries.len(), 2);
-    assert!(!w.incomplete);
+    assert!(w.entries.is_empty());
+    assert!(w.incomplete);
+    assert_eq!(
+        w.issues.iter().copied().collect::<Vec<_>>(),
+        [korin_core::scan::WalkIssue::Directory]
+    );
 
     let files = vec![
         ("in.zip".to_string(), inner),
@@ -983,10 +1002,13 @@ fn fake_end_record_after_real_one_skips_only_that_nested_archive() {
 }
 
 /// A self-inconsistent fake ZIP64 chain in the comment (2^40 records cannot
-/// fit before it) is rejected by zip, which falls back to the real record;
-/// the bound does the same and the nested archive is walked.
+/// fit before it) is rejected by zip, which falls back to the real record,
+/// but only after searching the whole archive for a ZIP64 record (its
+/// locator points at none). Since Plan 5b Task 9 that unbounded search is
+/// refused at every level: the nested archive is not walked, and the walk
+/// says why; the nested entry itself is still recorded and hashed.
 #[test]
-fn inconsistent_fake_chain_after_real_record_is_ignored() {
+fn inconsistent_fake_chain_after_real_record_is_refused() {
     let mut inner = zip_with(
         &[("a.txt".to_string(), b"a".to_vec())],
         CompressionMethod::Stored,
@@ -996,8 +1018,13 @@ fn inconsistent_fake_chain_after_real_record_is_ignored() {
     inner[comment_len_at..].copy_from_slice(&(chain.len() as u16).to_le_bytes());
     inner.extend_from_slice(&chain);
     let w = walk_zip(&nested(inner), "t.zip", &Limits::default(), &mut |_, _| {});
-    assert!(!w.incomplete);
-    assert!(w.entries.iter().any(|e| e.path == "t.zip!/in.zip!/a.txt"));
+    assert!(w.incomplete);
+    assert_eq!(
+        w.issues.into_iter().collect::<Vec<_>>(),
+        [korin_core::scan::WalkIssue::Zip64Locator]
+    );
+    let paths: Vec<&str> = w.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["t.zip!/in.zip"]);
 }
 
 /// M3: a stray classic end record (comment bytes) declaring many entries

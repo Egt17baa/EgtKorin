@@ -29,8 +29,9 @@ use std::os::fd::AsFd;
 use korin_core::scan::reply::MAX_REPLY_BYTES;
 use korin_core::scan::{ReplyKind, parse_reply};
 use korin_jni::api::{
-    MAX_LIST_BYTES, MAX_MANIFEST_BYTES, analyze_app_fds, check_list_reader, check_list_size,
-    hash_app, parse_analysis, scan_close, scan_open, verify_manifest,
+    ErrorKind, MAX_LIST_BYTES, MAX_MANIFEST_BYTES, analyze_app_fds, check_list_reader,
+    check_list_size, hash_app, parse_analysis, scan_close, scan_open, validate_list_file,
+    verify_manifest,
 };
 
 /// The whole budget of one app.
@@ -411,8 +412,10 @@ fn unreservable_dex_buffer_is_dex_too_large() {
 
 /// Task 17 A2 (Rust M3): a hash list whose parsed copy cannot be reserved
 /// (after its bytes were read, which is the first large request) is an
-/// error, not a process abort. No `HashSetError` variant is an I/O error,
-/// so it is reported as an invalid list, with the message of `TooLarge`.
+/// error, not a process abort: `HashSetError::OutOfMemory`, kind `Memory`
+/// (spec 5b §6; before, the text of `TooLarge`). So is a list whose bytes
+/// cannot be read into memory (the first large request), with the text of
+/// a read error.
 #[test]
 fn unreservable_hash_list_is_an_error() {
     let _m = measuring();
@@ -432,9 +435,17 @@ fn unreservable_hash_list_is_an_error() {
     let id = scan_open(&apk::trackers_json(), Some(&p)).expect("open");
     scan_close(id).expect("close");
     let r = failing_large(LARGE, 1, || scan_open(&apk::trackers_json(), Some(&p)));
+    let read = failing_large(LARGE, 0, || scan_open(&apk::trackers_json(), Some(&p)));
+    let validated = failing_large(LARGE, 1, || validate_list_file("hashes", &p));
     let _ = std::fs::remove_dir_all(&dir);
+    let err = r.expect_err("no memory for the list");
     assert_eq!(
-        r.expect_err("no memory for the list"),
-        format!("invalid list {path:?}: set has more than u32::MAX hashes")
+        err,
+        format!("invalid list {path:?}: not enough memory for the hash list")
     );
+    assert_eq!(err.kind, ErrorKind::Memory);
+    assert_eq!(validated.expect_err("no memory").kind, ErrorKind::Memory);
+    let err = read.expect_err("no memory for the bytes");
+    assert!(err.message.starts_with("cannot read list"), "{err}");
+    assert_eq!(err.kind, ErrorKind::Memory);
 }

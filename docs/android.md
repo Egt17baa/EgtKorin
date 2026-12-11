@@ -1521,10 +1521,18 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   |---|---|---|---|
   | `org.fdroid.fdroid` | `43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab` | <https://f-droid.org/en/docs/Release_Channels_and_Signing_Keys/>, «F-Droid client app for Android», «APK signing certificate fingerprint» (el certificado PEM publicado en la misma página da ese SHA-256) | 2026-12-09 |
 
-  `org.fdroid.basic` no se fija: esa página no lo nombra. Para Neo Store, Droid-ify, Amazon y las tiendas de
-  fabricante **no se buscó ninguna huella en el Plan 5a**: no sabemos si la publican. Solo se comprobaron las tiendas
-  que figuran arriba con su URL y su fecha; buscar el resto con fuente primaria está en
-  `docs/superpowers/plans/2026-12-09-pendientes-plan-5a.md`.
+  | `com.looker.droidify` | `ed8859c55af311162658b94af982b9f091dcd27628d4de3486d1217ebf3c9935` | <https://raw.githubusercontent.com/Droid-ify/client/main/README.md> (repositorio del propio proyecto), apartado «Signature»: `ED:88:59:…:99:35`, escrito en minúsculas y sin dos puntos (32 bytes; el README no dice «SHA-256», lo deducimos de la longitud). El propio README avisa: «Signature for versions from F-Droid might be different», así que la versión de F-Droid, firmada por F-Droid, sigue como «desconocida» | 2026-12-11 |
+
+  Tiendas **sin fijar**, con la fecha de la comprobación (2026-12-11) y por qué:
+  - `org.fdroid.basic`: la página de claves de F-Droid no lo nombra, y su ficha en f-droid.org no da huella.
+  - `com.machiav3lli.fdroid` (Neo Store): ni su ficha en f-droid.org ni el README del repositorio dan huella; no se
+    encontró fuente primaria.
+  - `com.amazon.venezia` (Amazon Appstore): sin fuente primaria encontrada (la documentación de Amazon consultada no
+    publica huella).
+  - `com.sec.android.app.samsungapps` (Samsung), `com.huawei.appmarket` (Huawei) y `com.xiaomi.mipicks` /
+    `com.xiaomi.market` (Xiaomi): sin fuente primaria encontrada (developer.huawei.com y dev.mi.com no publican la
+    huella); son apps del sistema en sus móviles, donde no hace falta pin. Siguen como hasta ahora.
+  Una huella solo se añade con fuente primaria (nunca de blogs, foros ni espejos de APK).
 - **Lo que cierra la regla de origen y lo que no** (CRY-016):
   - Cerrado: un dropper que lleva el nombre de una tienda (para las tiendas que son apps del sistema y para F-Droid fijado); el `EXTRA_INSTALLER_PACKAGE_NAME` copiado a través del instalador del sistema y
     `pm install -i` (el iniciador registrado no es la tienda).

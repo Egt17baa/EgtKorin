@@ -1,0 +1,860 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bounded analysis of one file from a reader (spec 5b §5.3, §5.11): what
+//! the isolated analyzer (`:analyzer`) runs on a descriptor the app opened.
+//!
+//! The file is never loaded whole: its first bytes tell its format; a PDF
+//! is searched for JavaScript in blocks; a ZIP (also an APK or an Office
+//! Open XML document, and a ZIP behind other data, found by its end record)
+//! is walked with [`walk_zip_reader`] and the rules of `scan::rules` are
+//! applied to every entry under **all** its names. The formats without a
+//! reader of their own (RAR, 7z, gzip, tar, OLE2) are only hashed, by the
+//! app. A top-level APK also gives the facts of its manifest and the
+//! trackers of its DEX files (the tracker step of `scan::app`).
+//!
+//! It never computes the hash of the whole file, never invents a hash (an
+//! entry that was not read is not in [`FileAnalysis::entries`], and the
+//! reason is in [`FileAnalysis::issues`]) and never panics. Every limit
+//! hit, every read error and the deadline leave a stable issue code: an
+//! analysis without issues is complete.
+
+use std::collections::HashSet;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::time::{Duration, Instant};
+
+use super::app::{AppLimits, ScanIssue, file_trackers};
+use super::archive::{
+    Deadline, Limits, TopLevel, WalkIssue, reader_has_end_record, walk_zip_reader,
+};
+use super::axml::{ManifestInfo, parse_axml};
+use super::names::has_direction_controls;
+use super::rules::{
+    ExecKind, MAX_FINDINGS, ends_with_ci, exec_kind, has_double_extension, is_delim, is_native_lib,
+    is_pe, pdf_has_javascript,
+};
+use super::trackers::TrackerDb;
+use crate::hashset::Sha256;
+
+const MIB: u64 = 1024 * 1024;
+/// Bytes read first to tell the format.
+const HEAD_LEN: u64 = 4096;
+/// Bytes of a PDF read between two deadline checks.
+const PDF_BLOCK: u64 = 64 * 1024;
+/// The longest PDF keyword searched: the bytes carried from one block to
+/// the next, so a keyword split by a block boundary is found.
+const PDF_KEEP: usize = b"/JavaScript".len();
+const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
+const EMPTY_ZIP_MAGIC: &[u8] = b"PK\x05\x06";
+
+/// Limits of the analysis of one file (spec 5b §5.11).
+#[derive(Debug, Clone)]
+pub struct FileLimits {
+    /// Largest file whose structure is analysed (256 MiB); a larger one is
+    /// not read at all: `structure_too_large`.
+    pub max_structure_bytes: u64,
+    /// The ZIP walk: depth 3, 10 000 entries, 512 MiB uncompressed in
+    /// total, 32 MiB per nested entry, ratio 100.
+    pub walk: Limits,
+    /// The top level of the ZIP walk: 64 MiB per entry, a 32 MiB directory
+    /// found with at most 256 KiB of search.
+    pub top: TopLevel,
+    /// Largest DEX of a top-level APK (64 MiB).
+    pub max_dex_bytes: u64,
+    /// DEX bytes read per file (512 MiB).
+    pub max_total_dex_bytes: u64,
+    /// Longest analysis (60 s), on top of the caller's deadline.
+    pub max_duration: Duration,
+}
+
+impl Default for FileLimits {
+    fn default() -> Self {
+        Self {
+            max_structure_bytes: 256 * MIB,
+            walk: Limits {
+                max_depth: 3,
+                max_entries: 10_000,
+                max_total_uncompressed: 512 * MIB,
+                max_entry_size: 32 * MIB,
+                max_ratio: 100,
+            },
+            top: TopLevel {
+                max_entry: 64 * MIB,
+                max_directory_bytes: 32 * MIB,
+                max_searched_directory_bytes: 256 * 1024,
+            },
+            max_dex_bytes: 64 * MIB,
+            max_total_dex_bytes: 512 * MIB,
+            max_duration: Duration::from_secs(60),
+        }
+    }
+}
+
+/// The format of a file, by its first bytes (a ZIP also by its end
+/// record).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FileFormat {
+    Zip,
+    /// A ZIP with a top-level `AndroidManifest.xml`.
+    Apk,
+    /// A ZIP with a top-level `[Content_Types].xml`.
+    OfficeOpenXml,
+    Pdf,
+    Elf,
+    Pe,
+    Rar,
+    SevenZip,
+    Gzip,
+    Tar,
+    /// OLE2 compound file (`.doc`, `.xls`, `.ppt`).
+    Ole2,
+    Other,
+}
+
+impl FileFormat {
+    /// Stable code: the name in lowercase.
+    pub fn code(self) -> &'static str {
+        match self {
+            FileFormat::Zip => "zip",
+            FileFormat::Apk => "apk",
+            FileFormat::OfficeOpenXml => "officeopenxml",
+            FileFormat::Pdf => "pdf",
+            FileFormat::Elf => "elf",
+            FileFormat::Pe => "pe",
+            FileFormat::Rar => "rar",
+            FileFormat::SevenZip => "sevenzip",
+            FileFormat::Gzip => "gzip",
+            FileFormat::Tar => "tar",
+            FileFormat::Ole2 => "ole2",
+            FileFormat::Other => "other",
+        }
+    }
+}
+
+/// What a rule found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FindingCode {
+    /// `vbaProject.bin`: an Office document with macros.
+    OfficeMacro,
+    /// An APK (by name, or a nested ZIP with a manifest) inside a file
+    /// that is not itself an APK.
+    EmbeddedApk,
+    /// An ELF, or a PE with a valid header, inside a container (in a
+    /// top-level APK, not PE files nor `lib/<abi>/*.so`).
+    EmbeddedExecutable,
+    /// A PDF with `/JavaScript` or `/JS` in its bytes as they are.
+    PdfJavaScript,
+    /// An entry name with a misleading double extension.
+    DoubleExtension,
+    /// An entry name with a direction control (U+202A–U+202E,
+    /// U+2066–U+2069).
+    MisleadingName,
+}
+
+impl FindingCode {
+    /// Every code, in declaration order.
+    pub const ALL: [FindingCode; 6] = [
+        FindingCode::OfficeMacro,
+        FindingCode::EmbeddedApk,
+        FindingCode::EmbeddedExecutable,
+        FindingCode::PdfJavaScript,
+        FindingCode::DoubleExtension,
+        FindingCode::MisleadingName,
+    ];
+
+    /// Stable code (`docs/formats.md`, «Respuesta del analizador»).
+    pub fn code(self) -> &'static str {
+        match self {
+            FindingCode::OfficeMacro => "office_macro",
+            FindingCode::EmbeddedApk => "embedded_apk",
+            FindingCode::EmbeddedExecutable => "embedded_executable",
+            FindingCode::PdfJavaScript => "pdf_javascript",
+            FindingCode::DoubleExtension => "double_extension",
+            FindingCode::MisleadingName => "misleading_name",
+        }
+    }
+}
+
+/// Why an analysis is incomplete ([S15]: every cause has its code).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FileIssue {
+    /// Larger than [`FileLimits::max_structure_bytes`]: nothing was read.
+    StructureTooLarge,
+    /// RAR, 7z, gzip, tar or OLE2: only its hash counts.
+    HashOnlyFormat,
+    Depth,
+    Entries,
+    Total,
+    EntrySize,
+    Ratio,
+    Directory,
+    Zip64Locator,
+    UnicodePath,
+    DuplicateNames,
+    NameTooLong,
+    DexInvalid,
+    DexTooLarge,
+    /// The manifest of a top-level APK is repeated, unreadable, truncated
+    /// or names no package: its facts are unknown.
+    Manifest,
+    /// The manifest was read whole, but whether the app shows a launcher
+    /// icon depends on what only the device resolves (a resource
+    /// reference, a MIME group, a feature flag): `launcher` is unknown,
+    /// not "not hidden" (review I9).
+    LauncherUnknown,
+    /// A read error, a file shorter than its size, a ZIP (or an entry)
+    /// that cannot be read, or local headers that disagree with the
+    /// directory.
+    Unreadable,
+    TimeLimit,
+    /// More than 1000 findings: the rest were dropped.
+    FindingsCap,
+}
+
+impl FileIssue {
+    /// Every issue, in the order of `docs/formats.md`.
+    pub const ALL: [FileIssue; 19] = [
+        FileIssue::StructureTooLarge,
+        FileIssue::HashOnlyFormat,
+        FileIssue::Depth,
+        FileIssue::Entries,
+        FileIssue::Total,
+        FileIssue::EntrySize,
+        FileIssue::Ratio,
+        FileIssue::Directory,
+        FileIssue::Zip64Locator,
+        FileIssue::UnicodePath,
+        FileIssue::DuplicateNames,
+        FileIssue::NameTooLong,
+        FileIssue::DexInvalid,
+        FileIssue::DexTooLarge,
+        FileIssue::Manifest,
+        FileIssue::LauncherUnknown,
+        FileIssue::Unreadable,
+        FileIssue::TimeLimit,
+        FileIssue::FindingsCap,
+    ];
+
+    /// Stable code.
+    pub fn code(self) -> &'static str {
+        match self {
+            FileIssue::StructureTooLarge => "structure_too_large",
+            FileIssue::HashOnlyFormat => "hash_only_format",
+            FileIssue::Depth => "depth",
+            FileIssue::Entries => "entries",
+            FileIssue::Total => "total",
+            FileIssue::EntrySize => "entry_size",
+            FileIssue::Ratio => "ratio",
+            FileIssue::Directory => "directory",
+            FileIssue::Zip64Locator => "zip64_locator",
+            FileIssue::UnicodePath => "unicode_path",
+            FileIssue::DuplicateNames => "duplicate_names",
+            FileIssue::NameTooLong => "name_too_long",
+            FileIssue::DexInvalid => "dex_invalid",
+            FileIssue::DexTooLarge => "dex_too_large",
+            FileIssue::Manifest => "manifest",
+            FileIssue::LauncherUnknown => "launcher_unknown",
+            FileIssue::Unreadable => "unreadable",
+            FileIssue::TimeLimit => "time_limit",
+            FileIssue::FindingsCap => "findings_cap",
+        }
+    }
+
+    fn of_walk(issue: WalkIssue) -> FileIssue {
+        match issue {
+            WalkIssue::Depth => FileIssue::Depth,
+            WalkIssue::Entries => FileIssue::Entries,
+            WalkIssue::Total => FileIssue::Total,
+            WalkIssue::EntrySize => FileIssue::EntrySize,
+            WalkIssue::Ratio => FileIssue::Ratio,
+            WalkIssue::Directory => FileIssue::Directory,
+            WalkIssue::Zip64Locator => FileIssue::Zip64Locator,
+            WalkIssue::Unreadable => FileIssue::Unreadable,
+            WalkIssue::TimeLimit => FileIssue::TimeLimit,
+            WalkIssue::UnicodePath => FileIssue::UnicodePath,
+            WalkIssue::Duplicates => FileIssue::DuplicateNames,
+            WalkIssue::NameTooLong => FileIssue::NameTooLong,
+        }
+    }
+}
+
+/// A finding and where: the internal path (`a.zip!/b/c`), or `""` for the
+/// file itself [N5].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FileFinding {
+    pub code: FindingCode,
+    pub path: String,
+}
+
+/// The facts of a top-level APK.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApkFacts {
+    pub package: Option<String>,
+    pub permissions: Vec<String>,
+    pub accessibility_service: bool,
+    pub notification_listener: bool,
+    pub device_admin: bool,
+    /// `None`: the manifest was not read whole.
+    pub launcher: Option<bool>,
+    /// Tracker ids found in its top-level DEX files, sorted.
+    pub trackers: Vec<String>,
+}
+
+/// The result of [`analyze_file`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileAnalysis {
+    pub format: FileFormat,
+    /// In entry order; within an entry, in [`FindingCode`] order.
+    pub findings: Vec<FileFinding>,
+    /// Every entry read whole, with its internal path and the SHA-256 of
+    /// its bytes. An entry that was not read is not here.
+    pub entries: Vec<(String, Sha256)>,
+    /// The facts of a top-level APK.
+    pub apk: Option<ApkFacts>,
+    /// [`FileIssue`] codes, in first-seen order, without repeats: empty
+    /// means the analysis is complete.
+    pub issues: Vec<String>,
+}
+
+/// Analyses the first `size` bytes of `r` (what follows is never read; a
+/// source shorter than `size` is `unreadable`) within `limits` and
+/// `deadline` (and [`FileLimits::max_duration`]). See the module docs.
+pub fn analyze_file<R: Read + Seek>(
+    r: &mut R,
+    size: u64,
+    trackers: &TrackerDb,
+    limits: &FileLimits,
+    deadline: &dyn Deadline,
+) -> FileAnalysis {
+    let mut a = Analysis {
+        format: FileFormat::Other,
+        findings: Vec::new(),
+        entries: Vec::new(),
+        apk: None,
+        issues: Vec::new(),
+        #[cfg(feature = "test-hooks")]
+        probe: Vec::new(),
+    };
+    if size > limits.max_structure_bytes {
+        a.issue(FileIssue::StructureTooLarge);
+        return a.finish();
+    }
+    let clock = Clocked {
+        outer: deadline,
+        until: Instant::now().checked_add(limits.max_duration),
+    };
+    let mut src = Window {
+        inner: r,
+        len: size,
+        pos: 0,
+        synced: false,
+    };
+    a.run(&mut src, trackers, limits, &clock);
+    a.finish()
+}
+
+/// The caller's deadline and [`FileLimits::max_duration`].
+struct Clocked<'a> {
+    outer: &'a dyn Deadline,
+    until: Option<Instant>,
+}
+
+impl Deadline for Clocked<'_> {
+    fn expired(&self) -> bool {
+        // The caller's deadline is always asked, so a counting one counts
+        // every check.
+        self.outer.expired() || self.until.is_some_and(|u| Instant::now() >= u)
+    }
+}
+
+/// The first `len` bytes of `inner`: reads end there (a file that grows is
+/// read as it was), `SeekFrom::End` is relative to it, and a source that
+/// ends before it is an error (`UnexpectedEof`), never a short file.
+struct Window<'r, R: ?Sized> {
+    inner: &'r mut R,
+    len: u64,
+    pos: u64,
+    /// `inner` is at `pos`.
+    synced: bool,
+}
+
+impl<R: Read + Seek + ?Sized> Read for Window<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.len || buf.is_empty() {
+            return Ok(0);
+        }
+        if !self.synced {
+            self.inner.seek(SeekFrom::Start(self.pos))?;
+            self.synced = true;
+        }
+        let want = usize::try_from(self.len - self.pos).map_or(buf.len(), |l| l.min(buf.len()));
+        match self.inner.read(&mut buf[..want]) {
+            Ok(0) => {
+                self.synced = false;
+                Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "source shorter than its size",
+                ))
+            }
+            Ok(n) => {
+                self.pos += n as u64;
+                Ok(n)
+            }
+            Err(e) => {
+                self.synced = false;
+                Err(e)
+            }
+        }
+    }
+}
+
+impl<R: Read + Seek + ?Sized> Seek for Window<'_, R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let new = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::End(d) => self.len.checked_add_signed(d),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+        }
+        .ok_or(io::ErrorKind::InvalidInput)?;
+        if new != self.pos {
+            self.synced = false;
+            self.pos = new;
+        }
+        Ok(new)
+    }
+
+    fn stream_position(&mut self) -> io::Result<u64> {
+        Ok(self.pos)
+    }
+}
+
+/// [`FileAnalysis`] being built, with its issues as values.
+struct Analysis {
+    format: FileFormat,
+    findings: Vec<FileFinding>,
+    entries: Vec<(String, Sha256)>,
+    apk: Option<ApkFacts>,
+    issues: Vec<FileIssue>,
+    /// The `probe_*` codes of the test hook (feature `test-hooks`).
+    #[cfg(feature = "test-hooks")]
+    probe: Vec<String>,
+}
+
+/// What the walk's visitor records of one entry.
+#[derive(Default)]
+struct Seen {
+    double_extension: bool,
+    misleading: bool,
+    office_macro: bool,
+    apk_named: bool,
+    exec: Option<ExecKind>,
+    pdf_javascript: bool,
+}
+
+impl Analysis {
+    fn issue(&mut self, i: FileIssue) {
+        if !self.issues.contains(&i) {
+            self.issues.push(i);
+        }
+    }
+
+    fn finish(self) -> FileAnalysis {
+        #[allow(unused_mut)]
+        let mut issues: Vec<String> = self.issues.iter().map(|i| i.code().to_string()).collect();
+        #[cfg(feature = "test-hooks")]
+        issues.extend(self.probe);
+        FileAnalysis {
+            format: self.format,
+            findings: self.findings,
+            entries: self.entries,
+            apk: self.apk,
+            issues,
+        }
+    }
+
+    fn finding(&mut self, code: FindingCode, path: &str) {
+        if self.findings.len() >= MAX_FINDINGS {
+            self.issue(FileIssue::FindingsCap);
+            return;
+        }
+        self.findings.push(FileFinding {
+            code,
+            path: path.to_string(),
+        });
+    }
+
+    fn run<R: Read + Seek + ?Sized>(
+        &mut self,
+        src: &mut Window<'_, R>,
+        trackers: &TrackerDb,
+        limits: &FileLimits,
+        clock: &Clocked<'_>,
+    ) {
+        if clock.expired() {
+            self.issue(FileIssue::TimeLimit);
+            return;
+        }
+        let mut head = Vec::new();
+        if (&mut *src).take(HEAD_LEN).read_to_end(&mut head).is_err() {
+            self.issue(FileIssue::Unreadable);
+            return;
+        }
+        #[cfg(feature = "test-hooks")]
+        if let Some(codes) = test_hook(&head) {
+            // Probe codes are not `FileIssue`s: they exist only here.
+            self.probe = codes;
+            return;
+        }
+        self.format = sniff(&head);
+        if matches!(
+            self.format,
+            FileFormat::Rar
+                | FileFormat::SevenZip
+                | FileFormat::Gzip
+                | FileFormat::Tar
+                | FileFormat::Ole2
+        ) {
+            self.issue(FileIssue::HashOnlyFormat);
+        }
+        if self.format == FileFormat::Pdf {
+            match pdf_stream_has_javascript(src, clock) {
+                Ok(true) => self.finding(FindingCode::PdfJavaScript, ""),
+                Ok(false) => {}
+                Err(issue) => {
+                    self.issue(issue);
+                    if issue == FileIssue::TimeLimit {
+                        return;
+                    }
+                }
+            }
+        }
+        // Task 9 re-review o3: a ZIP is also found by its end record, behind
+        // any other data, and walked.
+        let zip = head.starts_with(ZIP_MAGIC)
+            || head.starts_with(EMPTY_ZIP_MAGIC)
+            || match reader_has_end_record(src, src.len) {
+                Ok(found) => found,
+                Err(_) => {
+                    self.issue(FileIssue::Unreadable);
+                    false
+                }
+            };
+        if zip {
+            self.walk(src, trackers, limits, clock);
+        }
+    }
+
+    fn walk<R: Read + Seek + ?Sized>(
+        &mut self,
+        src: &mut Window<'_, R>,
+        trackers: &TrackerDb,
+        limits: &FileLimits,
+        clock: &Clocked<'_>,
+    ) {
+        let mut seen: Vec<Seen> = Vec::new();
+        let mut manifest_seen = 0usize;
+        let mut manifest: Option<ManifestInfo> = None;
+        let mut office = false;
+        // Paths of the nested archives that hold a manifest.
+        let mut apk_parents: HashSet<String> = HashSet::new();
+        let mut walk = walk_zip_reader(
+            src,
+            "",
+            &limits.walk,
+            &limits.top,
+            clock,
+            &mut |e, content, names| {
+                // Paths are `prefix!/shown`; the top level's prefix is "".
+                let top = e.path.strip_prefix("!/") == Some(names.shown.as_str());
+                let is_manifest = names.any(|n| n == "AndroidManifest.xml");
+                if top && is_manifest {
+                    manifest_seen += 1;
+                    // Parsed at once: a duplicate is never parsed, and no
+                    // copy of the content is kept.
+                    if manifest_seen == 1 {
+                        manifest = parse_axml(content);
+                    }
+                }
+                if !top && is_manifest {
+                    let parent = e.path.len() - names.shown.len() - 2;
+                    apk_parents.insert(e.path[..parent].to_string());
+                }
+                office |= top && names.any(|n| n == "[Content_Types].xml");
+                // Rust M1: the name rules apply to every name of the entry.
+                seen.push(Seen {
+                    double_extension: names.any(has_double_extension),
+                    misleading: names.any(has_direction_controls),
+                    office_macro: names.any(|n| ends_with_ci(n, "vbaproject.bin")),
+                    apk_named: names.any(|n| ends_with_ci(n, ".apk")),
+                    exec: exec_kind(content),
+                    pdf_javascript: pdf_has_javascript(content),
+                });
+            },
+        );
+        for &issue in &walk.issues {
+            self.issue(FileIssue::of_walk(issue));
+        }
+        let is_apk = manifest_seen > 0;
+        if matches!(self.format, FileFormat::Zip | FileFormat::Other) {
+            self.format = if is_apk {
+                FileFormat::Apk
+            } else if office {
+                FileFormat::OfficeOpenXml
+            } else {
+                FileFormat::Zip
+            };
+        }
+        for (e, s) in walk.entries.iter().zip(&seen) {
+            let path = internal(&e.path);
+            let embedded_apk = !is_apk && (s.apk_named || apk_parents.contains(&e.path));
+            // Inside an APK only an ELF outside `lib/<abi>/` matters: native
+            // libraries are expected there, and PE files (.NET assemblies)
+            // cannot run on Android.
+            let embedded_exec = s
+                .exec
+                .is_some_and(|k| !(is_apk && (k == ExecKind::Pe || is_native_lib(&e.path, ""))));
+            for (hit, code) in [
+                (s.office_macro, FindingCode::OfficeMacro),
+                (embedded_apk, FindingCode::EmbeddedApk),
+                (embedded_exec, FindingCode::EmbeddedExecutable),
+                (s.pdf_javascript, FindingCode::PdfJavaScript),
+                (s.double_extension, FindingCode::DoubleExtension),
+                (s.misleading, FindingCode::MisleadingName),
+            ] {
+                if hit {
+                    self.finding(code, path);
+                }
+            }
+        }
+        // Entries with too long a name are hashed too (not visited). The
+        // paths are moved, not copied (review m1: up to 10 000 of 4 KiB).
+        let recorded = std::mem::take(&mut walk.entries);
+        let unrecorded = std::mem::take(&mut walk.unrecorded);
+        self.entries = recorded
+            .into_iter()
+            .chain(unrecorded)
+            .map(|e| {
+                let mut path = e.path;
+                if path.starts_with("!/") {
+                    path.drain(..2);
+                }
+                (path, e.sha256)
+            })
+            .collect();
+        if is_apk {
+            self.apk_facts(src, trackers, limits, clock, manifest_seen, manifest, &walk);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apk_facts<R: Read + Seek + ?Sized>(
+        &mut self,
+        src: &mut Window<'_, R>,
+        trackers: &TrackerDb,
+        limits: &FileLimits,
+        clock: &Clocked<'_>,
+        manifest_seen: usize,
+        manifest: Option<ManifestInfo>,
+        walk: &super::archive::Walk,
+    ) {
+        // A repeated manifest name is ambiguous: Android may install
+        // another copy than the one read. One that cannot be read whole,
+        // or names no package, leaves the facts unknown.
+        let ambiguous = manifest_seen > 1 || walk.top_level_duplicates;
+        let info = if ambiguous { None } else { manifest };
+        let unread = info
+            .as_ref()
+            .is_none_or(|i| i.truncated || i.package.as_deref().is_none_or(str::is_empty));
+        if unread {
+            self.issue(FileIssue::Manifest);
+        }
+        let mut facts = match info {
+            Some(i) => ApkFacts {
+                package: i.package,
+                permissions: i.permissions,
+                accessibility_service: i.accessibility_service,
+                notification_listener: i.notification_listener,
+                device_admin: i.device_admin,
+                launcher: i.launcher,
+                trackers: Vec::new(),
+            },
+            None => ApkFacts::default(),
+        };
+        if unread {
+            facts.launcher = None;
+        } else if facts.launcher.is_none() {
+            self.issue(FileIssue::LauncherUnknown);
+        }
+        if !self.issues.contains(&FileIssue::TimeLimit) {
+            // The tracker step of an installed app, on the same bytes: the
+            // top-level `classes*.dex`, one at a time, within the DEX caps.
+            let app_limits = AppLimits {
+                max_file_bytes: u64::MAX,
+                max_dex_bytes: limits.max_dex_bytes,
+                max_total_dex_bytes: limits.max_total_dex_bytes,
+                // The walk bounds the entries; the step reads every DEX.
+                max_entries: u32::MAX,
+                max_directory_bytes: limits.top.max_directory_bytes,
+                max_searched_directory_bytes: limits.top.max_searched_directory_bytes,
+                max_ratio: limits.walk.max_ratio,
+                max_duration: limits.max_duration,
+            };
+            let t = file_trackers(src, trackers, &app_limits, clock);
+            for issue in t.issues {
+                let mapped = match issue {
+                    ScanIssue::Unreadable | ScanIssue::NotZip => FileIssue::Unreadable,
+                    ScanIssue::TooLarge => FileIssue::EntrySize,
+                    ScanIssue::ZipLimit => FileIssue::Directory,
+                    // The walk saw the same names: its own issue says which.
+                    ScanIssue::Ambiguous
+                        if walk.issues.contains(&WalkIssue::Duplicates)
+                            || walk.issues.contains(&WalkIssue::UnicodePath) =>
+                    {
+                        continue;
+                    }
+                    ScanIssue::Ambiguous => FileIssue::UnicodePath,
+                    ScanIssue::DexInvalid => FileIssue::DexInvalid,
+                    ScanIssue::DexTooLarge => FileIssue::DexTooLarge,
+                    ScanIssue::Ratio => FileIssue::Ratio,
+                    ScanIssue::TimeLimit => FileIssue::TimeLimit,
+                };
+                self.issue(mapped);
+            }
+            facts.trackers = t.trackers;
+        }
+        self.apk = Some(facts);
+    }
+}
+
+/// The internal path of a walk path (`!/a.zip!/b` is `a.zip!/b`).
+fn internal(path: &str) -> &str {
+    path.strip_prefix("!/").unwrap_or(path)
+}
+
+/// The format told by the first bytes of a file.
+fn sniff(head: &[u8]) -> FileFormat {
+    if head.starts_with(ZIP_MAGIC) || head.starts_with(EMPTY_ZIP_MAGIC) {
+        FileFormat::Zip
+    } else if head.starts_with(b"%PDF-") {
+        FileFormat::Pdf
+    } else if head.starts_with(b"\x7fELF") {
+        FileFormat::Elf
+    } else if is_pe(head) {
+        FileFormat::Pe
+    } else if head.starts_with(b"Rar!\x1a\x07") {
+        FileFormat::Rar
+    } else if head.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        FileFormat::SevenZip
+    } else if head.starts_with(b"\x1f\x8b") {
+        FileFormat::Gzip
+    } else if head.get(257..262) == Some(b"ustar") {
+        FileFormat::Tar
+    } else if head.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
+        FileFormat::Ole2
+    } else {
+        FileFormat::Other
+    }
+}
+
+/// The JavaScript rule of `scan::rules` (`/JavaScript`, or `/JS` followed
+/// by a delimiter or the end), on a PDF read from its start in blocks of
+/// [`PDF_BLOCK`], with the deadline checked before each. The last
+/// [`PDF_KEEP`] bytes of each block are searched again with the next, so a
+/// keyword split by a block boundary is found. A compressed stream is not
+/// decompressed (spec 5b §2).
+fn pdf_stream_has_javascript<R: Read + Seek + ?Sized>(
+    src: &mut Window<'_, R>,
+    deadline: &dyn Deadline,
+) -> Result<bool, FileIssue> {
+    src.seek(SeekFrom::Start(0))
+        .map_err(|_| FileIssue::Unreadable)?;
+    let mut buf: Vec<u8> = Vec::with_capacity(PDF_BLOCK as usize + PDF_KEEP);
+    loop {
+        if deadline.expired() {
+            return Err(FileIssue::TimeLimit);
+        }
+        let n = (&mut *src)
+            .take(PDF_BLOCK)
+            .read_to_end(&mut buf)
+            .map_err(|_| FileIssue::Unreadable)?;
+        let end = n < PDF_BLOCK as usize;
+        // Positions before `decided` have every byte their match needs.
+        let decided = if end {
+            buf.len()
+        } else {
+            buf.len().saturating_sub(PDF_KEEP)
+        };
+        let hit = (0..decided).any(|i| {
+            buf[i] == b'/'
+                && (buf[i..].starts_with(b"/JavaScript")
+                    || (buf[i..].starts_with(b"/JS")
+                        && buf.get(i + 3).is_none_or(|&b| is_delim(b))))
+        });
+        if hit {
+            return Ok(true);
+        }
+        if end {
+            return Ok(false);
+        }
+        buf.drain(..decided);
+    }
+}
+
+/// Debug APK only (feature `test-hooks`, which only the debug build's
+/// `libkorin_jni.so` enables; release and prueba are checked not to have
+/// it): lets the emulator tests make the isolated analyzer die, hang, or
+/// report what it can reach, on a fabricated file. A file that starts with
+/// `egtkorin-test-hook:crash` aborts the process; `…:hang` sleeps forever
+/// without looking at the deadline; `…:probe` returns the `probe_*` codes
+/// (see [`probe`]) instead of an analysis. The marker is matched in any
+/// ASCII case (the plan writes `EGTKORIN-TEST-HOOK:`) but kept in lower
+/// case, as android.yml looks for `egtkorin-test-hook` to prove that the
+/// debug library has the hooks and release and prueba do not (review m2);
+/// it goes through `black_box` so that it stays as bytes in the optimised
+/// library.
+#[cfg(feature = "test-hooks")]
+fn test_hook(head: &[u8]) -> Option<Vec<String>> {
+    use std::hint::black_box;
+    let marker = black_box("egtkorin-test-hook:").as_bytes();
+    let rest = head
+        .get(..marker.len())
+        .filter(|h| h.eq_ignore_ascii_case(marker))
+        .map(|_| &head[marker.len()..])?;
+    if rest.starts_with(black_box(b"crash")) {
+        std::process::abort();
+    }
+    if rest.starts_with(black_box(b"hang")) {
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }
+    rest.starts_with(black_box(b"probe")).then(probe)
+}
+
+/// The app's private directory, its quarantine and the network, as the
+/// isolated analyzer must never reach them: `probe_files_<denied|open>`,
+/// `probe_quarantine_<denied|open>` and `probe_net_<denied|open>`. A
+/// quarantine that does not exist yet is probed through its parent. The
+/// network is `open` unless creating the socket is refused (a refused or
+/// unanswered connection still reached the network stack).
+#[cfg(feature = "test-hooks")]
+fn probe() -> Vec<String> {
+    use std::net::{SocketAddr, TcpStream};
+    const FILES: &str = "/data/user/0/io.github.egt17baa.egtkorin/files";
+    const NO_BACKUP: &str = "/data/user/0/io.github.egt17baa.egtkorin/no_backup";
+    let word = |open: bool| if open { "open" } else { "denied" };
+    let files = std::fs::read_dir(FILES).is_ok();
+    let quarantine = match std::fs::read_dir(format!("{NO_BACKUP}/quarantine")) {
+        Ok(_) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => std::fs::read_dir(NO_BACKUP).is_ok(),
+        Err(_) => false,
+    };
+    let addr = SocketAddr::from(([10, 0, 2, 2], 53));
+    let net = match TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
+        Ok(_) => true,
+        Err(e) => e.kind() != io::ErrorKind::PermissionDenied,
+    };
+    vec![
+        format!("probe_files_{}", word(files)),
+        format!("probe_quarantine_{}", word(quarantine)),
+        format!("probe_net_{}", word(net)),
+    ]
+}

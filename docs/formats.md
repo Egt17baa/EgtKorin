@@ -90,9 +90,10 @@ Lo genera `korin hashes compile --out <f.khs> <entradas>...`.
 Después, `count` digests SHA-256 de 32 bytes, en orden lexicográfico estrictamente ascendente.
 Longitud exacta `12 + 32 * count`. Se rechaza además un conjunto que contenga el SHA-256 del fichero
 vacío (`e3b0c442…b855`), que coincidiría con cualquier fichero vacío. Al escribir, más de `u32::MAX`
-hashes da el error `TooLarge`; al leer, también lo da no poder reservar memoria para la copia de los
-hashes (el proceso no aborta), que a través de JNI sale como `invalid list …: set has more than
-u32::MAX hashes` (el mensaje de `TooLarge` no cambia).
+hashes da el error `TooLarge` (`set has more than u32::MAX hashes`). Al leer, no poder reservar
+memoria para la copia de los hashes da `OutOfMemory` (`not enough memory for the hash list`; el
+proceso no aborta), que a través de JNI sale como `invalid list …: not enough memory for the hash
+list`, con el código `memory` (ver «Errores»).
 
 Entrada: un hash hexadecimal de 64 caracteres por línea, o líneas CSV en las que algún campo
 (opcionalmente entre comillas dobles) es un hash; gana el primero. `#` comenta la línea.
@@ -442,10 +443,13 @@ Con el presupuesto agotado, la llamada no lee nada: `time_limit` (sin tiempo) o 
 bytes de DEX, tras el byte de sondeo).
 
 1. **Hash.** Cada archivo se abre una vez y se lee en trozos de 64 KiB con lecturas posicionales; el
-   plazo se comprueba antes de cada trozo. Un archivo que no es un fichero regular o no se puede
-   abrir o leer da `unreadable`; uno de más de `max_file_bytes` (por su longitud al abrirlo o por los
-   bytes leídos, si crece) da `too_large`; el plazo da `time_limit`. Un archivo cuyos bytes no son
-   exactamente la longitud que tenía al abrirlo (encogió o creció mientras se leía) da `unreadable`.
+   plazo se comprueba antes de cada trozo. **Se lee hasta la longitud que tenía al abrirlo y no más**
+   (más una sola lectura de sondeo de un trozo justo después): un archivo que no deja de crecer no
+   alarga la lectura ni se come el plazo de los archivos que van detrás (T1-M2). Un archivo que no es
+   un fichero regular o no se puede abrir o leer da `unreadable`; uno de más de `max_file_bytes` (por
+   su longitud al abrirlo o por los bytes que el sondeo encuentra detrás, si crece) da `too_large`;
+   el plazo da `time_limit`. Un archivo cuyos bytes no son exactamente la longitud que tenía al
+   abrirlo (encogió, o el sondeo encuentra más) da `unreadable`.
    Todos dejan el archivo **sin hash**: un hash siempre describe los bytes `0..longitud` que el paso 2
    lee con el mismo descriptor.
 2. **Rastreadores.** Para cada archivo:
@@ -463,7 +467,8 @@ bytes de DEX, tras el byte de sondeo).
    - **campo extra «Unicode Path» (0x7075; Rust M1).** El lector de ZIP (zip 9.9.0) sustituye el
      nombre de la cabecera por el de ese campo cuando el CRC del campo coincide con el nombre de la
      cabecera, y Android lo ignora y usa el de la cabecera. Por eso se leen además los registros del
-     directorio central (una pasada más, acotada por el mismo tope de bytes) y, para cada entrada con
+     directorio central (una pasada más, acotada por el mismo tope de bytes, que comprueba el plazo
+     antes de cada registro, T1-M4) y, para cada entrada con
      ese campo, se compara el nombre de la cabecera con el de cada campo, coincida o no su CRC. Si
      difieren, la regla de `classes*.dex` se aplica a **todos** los nombres (un DEX con cualquiera de
      ellos se analiza) y el archivo da `ambiguous`, aunque la entrada no sea un DEX con ninguno: los
@@ -480,8 +485,10 @@ bytes de DEX, tras el byte de sondeo).
      contiguo), ese DEX da `dex_too_large` y se sigue con los demás: el proceso no aborta;
    - un DEX que no se puede leer o que no es un DEX válido da `dex_invalid`, y se sigue con los
      demás;
-   - el plazo, que se comprueba antes de cada archivo y de cada entrada, da `time_limit` y termina el
-     paso;
+   - el plazo, que se comprueba antes de cada archivo, de cada registro de la pasada «Unicode Path» y
+     de cada entrada, da `time_limit` y termina el paso. Lo único que no lo comprueba es el análisis
+     del directorio central dentro del lector de ZIP, que está acotado por `max_directory_bytes` y
+     `max_searched_directory_bytes` antes de empezar;
    - un split sin DEX no es ningún problema.
 
 Ninguna entrada hace entrar en pánico al análisis. Los códigos de `ScanIssue::code` son estables:
@@ -535,7 +542,7 @@ que el lector puede probar, de los bytes que buscaría** (de `cd_offset` al regi
 dos registros comparten cuenta dos veces, lo que solo sobreestima. Un directorio pegado a su registro
 de fin no es una búsqueda (el lector lo encuentra con una sola lectura) y no cuenta: todo APK firmado
 con el esquema v2 o posterior lo tiene así. Con el tope por defecto, el peor archivo que se deja
-abrir tarda unos 0,1 s (medido en x86_64). **Coste conocido:** un archivo que necesita una búsqueda
+abrir tarda entre 152 y 197 ms medidos en x86_64. **Coste conocido:** un archivo que necesita una búsqueda
 larga (datos antepuestos, desplazamientos erróneos) sale `zip_limit`, es decir, análisis incompleto,
 con su hash comprobado igualmente; Android no instalaría la mayoría de esos archivos.
 
@@ -544,9 +551,8 @@ de ZIP (zip 9.9.0) recorre el archivo entero buscando uno: guarda la posición d
 `PK\x06\x06` que encuentra y hace dos `seek` por cada una, sin plazo y sin tope de memoria (medido:
 unos 40 MB y 0,4 s por MiB de firmas). Un APK bien formado nunca lo necesita, porque Android lee el
 registro donde dice el localizador. Por eso la comprobación previa **rechaza ese archivo con
-`not_zip` antes de que el lector lo abra**, sin recorrerlo. (El recorrido de ZIP anidados de
-`korin scan`, en memoria y acotado por el tamaño de la entrada, sí hace esa búsqueda, acotada, para
-contar las entradas.)
+`not_zip` antes de que el lector lo abra**, sin recorrerlo. El recorrido de ZIP hace lo mismo en
+todos los niveles, también en los anidados (`zip64_locator`; ver «Recorrido de ZIP»).
 
 **Lecturas posicionales (`PositionalFile`).** `PositionalFile::new(file)` acepta un `File` solo si
 `fstat` dice que es un fichero regular (si no, `InvalidInput`, que el análisis da como `unreadable`) y
@@ -565,6 +571,247 @@ dentro de una llamada, lo que se añade después de abrirlos no se lee, y si un 
 archivo da `unreadable`. Los dos pasos abren el archivo por separado (la app lo vuelve a abrir para
 el analizador), así que un archivo cambiado entre los dos puede tener rastreadores de otra versión
 que su hash; el veredicto por hash no depende de ellos.
+
+## Recorrido de ZIP (`scan::archive`)
+
+`korin_core::scan::walk_zip_reader(r, nombre, limits, top, deadline, visit)` recorre un ZIP desde un
+lector (`Read + Seek`; el nivel superior se lee con búfer a través de él, **sin cargarlo entero**) y
+los ZIP anidados en memoria. `walk_zip(bytes, nombre, limits, visit)` es el mismo recorrido sobre un
+archivo en memoria, para `korin scan` (ver abajo lo que cambia). Ninguna entrada hace entrar en
+pánico al recorrido. Devuelve un `Walk`:
+
+- `entries`: las entradas leídas enteras, con su ruta `exterior!/interior!/nombre`, su tamaño real y
+  su SHA-256; `unrecorded`: las de nombre o ruta demasiado largos (hasheadas, no visitadas);
+- `issues`: **por qué el recorrido quedó incompleto**, sin repetir; `incomplete` es siempre
+  `!issues.is_empty()`: toda causa tiene su motivo y ningún límite deja un «completo» en silencio.
+
+`visit` recibe cada entrada registrada, su contenido y sus nombres (`EntryNames`: `shown`, el que da el
+lector de ZIP y el de la ruta; `raw`, el de la cabecera, que usa Android; `unicode`, los de los campos
+«Unicode Path»; `differ`, si alguno difiere del de la cabecera).
+
+**Límites.** `Limits` (profundidad, entradas, total descomprimido, tamaño de entrada anidada, ratio) y
+`TopLevel` (spec del Plan 5b, N4): `max_entry` es el tope de una entrada de **primer nivel**;
+`Limits::max_entry_size` es el de las anidadas, nunca más de 32 MiB. `max_directory_bytes` y
+`max_searched_directory_bytes` acotan el directorio central **antes de que el lector de ZIP lo
+analice**, con la misma cuenta que el análisis de apps (ver «Tope del directorio central» y «Tope de
+la búsqueda del directorio»), en **todos los niveles**: en los anidados, como mucho 32 MiB y 256 KiB.
+`TopLevel::default()` es 128 MiB por entrada, 32 MiB de directorio y 256 KiB de búsqueda.
+
+**Plazo.** `deadline` (el trait `Deadline`; el reloj de `scan::app` lo implementa) se comprueba antes
+de cada nivel, antes de cada registro de la pasada «Unicode Path», antes de cada entrada y antes de
+cada bloque de 64 KiB que se descomprime de una entrada. Al vencer, el recorrido **para** y da
+`time_limit`; lo ya recorrido se conserva. El análisis del directorio dentro del lector de ZIP no
+comprueba el plazo: está acotado antes por los dos topes del directorio.
+
+**Motivos** (`WalkIssue`, con su `code()` estable):
+
+| Motivo | Código | Causa |
+|--------|--------|-------|
+| `Depth` | `depth` | Un ZIP anidado más hondo que `max_depth`. |
+| `Entries` | `entries` | Más entradas que `max_entries` (el recorrido para), o un ZIP anidado cuyo directorio declara más de las que quedan (no se abre). |
+| `Total` | `total` | Se agotó `max_total_uncompressed`; el recorrido para. |
+| `EntrySize` | `entry_size` | Una entrada mayor que su tope (`TopLevel::max_entry` arriba, `max_entry_size` y 32 MiB anidada). |
+| `Ratio` | `ratio` | Una entrada que pasa `max_ratio` veces su tamaño comprimido (mínimo 1 MiB). |
+| `Directory` | `directory` | Un directorio central por encima de su tope de bytes o de búsqueda. |
+| `Zip64Locator` | `zip64_locator` | Un localizador ZIP64 que no apunta a su registro, en cualquier nivel. |
+| `Unreadable` | `unreadable` | No es un ZIP que el lector acepte, o una entrada no se puede leer: cifrada, método no admitido, cabecera o nombre ilegibles, tamaños declarados fuera del archivo, error de lectura; o la cabecera local de una entrada no coincide con su registro del directorio central, o hay entradas locales que el directorio no nombra (ver abajo). |
+| `TimeLimit` | `time_limit` | Venció el plazo; el recorrido para. |
+| `UnicodePath` | `unicode_path` | Los lectores no coinciden en el nombre de una entrada: un campo «Unicode Path» la nombra de otro modo que su cabecera (Rust M1), o la cabecera local de otro modo que el directorio central. |
+| `Duplicates` | `duplicates` | Un ZIP repite un nombre de entrada (en el primer nivel, además, `top_level_duplicates`). |
+| `NameTooLong` | `name_too_long` | Un nombre o una ruta demasiado largos para registrarlos (van a `unrecorded`). |
+
+**«Unicode Path» en el recorrido.** Como en el análisis de apps, se leen los registros del directorio
+central de cada nivel y se comparan los nombres. Si difieren, la entrada se recorre igual, el visitante
+recibe los dos nombres y el recorrido da `unicode_path`. Los nombres se comparan **antes** de decidir
+si la entrada es una carpeta: el lector de ZIP lo decide por el nombre que muestra, que puede ser el del
+campo, así que una entrada solo se salta como carpeta si **todos** sus nombres acaban en `/` (Android
+solo toma `/` por carpeta; un nombre acabado en `\` es un archivo) **y** no tiene datos (tamaño
+comprimido y descomprimido 0); si no, se lee y se hashea como el archivo que ve otro lector. Además, si
+el nombre de la cabecera local difiere del del registro del directorio central (un lector en flujo,
+como `ZipInputStream`, usa el local), el recorrido da `unicode_path`; las reglas de nombre no se aplican
+a ese nombre local.
+
+**Cabecera local y directorio central (revisión de la Tarea 9, o1).** Un lector en flujo sigue las
+cabeceras locales; el recorrido lee los datos donde dice el directorio central. Para que los dos no
+lean cosas distintas, de cada entrada (también de las carpetas) se comprueba que la cabecera local
+coincide con su registro del directorio en el indicador de descriptor de datos (bit 3), el método
+(guardado o deflate), el CRC y los dos tamaños (los de 64 bits del campo ZIP64 si la cabecera dice
+0xFFFFFFFF). Con descriptor de datos, la cabecera puede llevar ceros, y se lee el descriptor que sigue
+a los datos (con o sin firma `PK\x07\x08`, tamaños de 4 u 8 bytes) y debe coincidir con el
+directorio. Si algo no coincide, el recorrido da `unreadable` y la entrada se lee igual. Así, una
+«carpeta» `d/` con tamaños 0 en el directorio y datos en su cabecera local ya no deja un recorrido
+completo. Cada cabecera se lee con un desplazamiento relativo a la posición actual (r2-m1): un lector
+con búfer reutiliza su búfer en cabeceras seguidas, en vez de rellenar 8 KiB por entrada.
+
+**Entradas locales que el directorio no nombra (revisión de la Tarea 10, I1).** Un lector en flujo
+extrae, en orden, todas las entradas locales que encuentra desde el principio, también las que ningún
+registro del directorio nombra. Por eso, tras recorrer un nivel, sus entradas locales, ordenadas por
+posición, deben ir seguidas sin hueco: cada una acaba (datos y, con bit 3, descriptor) justo donde
+empieza la siguiente. Además, lo que hay antes de la primera no puede empezar por `PK\x03\x04` (un ZIP
+pegado delante de otro), y tras la última no puede haber otra cabecera local (sí el bloque de firma de
+un APK u otros datos). Entre medias, delante de la primera y tras la última solo se admiten las
+«entradas virtuales» de zipflinger (el escritor del Android Gradle Plugin, revisión de la Tarea 10, I4):
+cabeceras locales sin nombre, sin indicadores, método 0, CRC 0 y tamaños 0, cuyo campo extra rellena el
+hueco que deja una compilación incremental; un lector en flujo las lee como entradas vacías sin nombre.
+Una cadena de ellas debe acabar justo donde empieza la entrada siguiente (o, delante de la primera y
+tras la última, en algo que no sea otra cabecera local). Si no, el recorrido da `unreadable`. Se leen 4
+bytes al principio y tras la última entrada, y 30 por entrada virtual, hasta 65 536 por nivel (más da
+`unreadable`), mirando el plazo cada 256 (si vence, `time_limit`); no se busca nada. Un archivo con nombres repetidos ya da `duplicate_names` y no se
+comprueba (el lector de ZIP guarda un solo registro por nombre).
+
+**ZIP detrás de otros datos (revisión de la Tarea 9, o3).** Una entrada se recorre como ZIP anidado si
+empieza por `PK\x03\x04` **o si en sus últimos 66 KiB hay un registro de fin** cuyo comentario cabe
+en ella (un ZIP con datos antepuestos, como un autoextraíble, que abre `java.util.zip.ZipFile`) y que
+un lector puede abrir (revisión de la Tarea 10, m4): describe un ZIP vacío, necesita ZIP64, tiene un
+localizador ZIP64 (`PK\x06\x07`) justo delante (revisión de la Tarea 10, I3: el directorio está
+entonces antes del registro de fin ZIP64, quizá con desplazamientos relativos; decide el recorrido), o
+hay una firma de registro del directorio (`PK\x01\x02`) donde dice su desplazamiento o justo antes
+del registro de fin según el tamaño del directorio. Si leer esa firma falla, se intenta igual. Un registro
+de fin que no apunta a ningún directorio no lo abre ningún lector y no esconde nada: los bytes son
+datos sin más. Si un ZIP así no se puede abrir, el recorrido da su motivo (`unreadable`,
+`zip64_locator`, `directory`), nunca un completo. `korin scan` (`scan_bytes`) y `scan::file` aplican
+lo mismo al archivo de primer nivel. Coste conocido: un recurso que por casualidad acaba como un
+registro de fin que apunta a una firma de directorio deja el análisis incompleto. En `scan_bytes` (y `korin scan`), las reglas de
+nombre (doble extensión, `.apk`, `classes*.dex` de primer nivel, `vbaProject.bin`) se aplican a
+**todos** los nombres; el hallazgo lleva la ruta del nombre que da el lector.
+
+**`walk_zip` y `korin scan`.** `walk_zip` no tiene plazo, su tope de entrada de primer nivel es
+`Limits::max_entry_size` (128 MiB por defecto, como siempre en `korin scan`) y los topes del
+directorio son los de `TopLevel::default()` (32 MiB y 256 KiB) **también en el nivel superior**: ningún
+archivo puede llevar al lector de ZIP a su búsqueda lenta, tampoco desde `korin scan`. Un archivo que
+antes se abría tras una búsqueda larga (datos antepuestos, desplazamientos erróneos) sale ahora
+incompleto, con `directory`. El localizador ZIP64 desplazado se rechaza en todos los niveles.
+
+## Análisis de archivos (`scan::file`)
+
+`korin_core::scan::analyze_file(r, size, trackers, limits, deadline)` analiza un archivo **desde un
+lector** (`Read + Seek`; en la app, el descriptor de solo lectura que recibe el proceso aislado
+`:analyzer`), sin cargarlo entero en memoria (spec del Plan 5b, §5.3). Lee solo los primeros `size`
+bytes: lo que se añada después no se ve, y un lector que se acaba antes de `size` da `unreadable`
+(nunca se toma por un archivo más corto). **No calcula el hash del archivo entero** (eso lo hace la app)
+y **nunca inventa un hash**: una entrada que no se leyó entera no aparece en `entries`, y su motivo
+está en `issues`. Ninguna entrada lo hace entrar en pánico. Devuelve un `FileAnalysis`:
+
+- `format`: `zip`, `apk` (ZIP con `AndroidManifest.xml` de primer nivel), `officeopenxml` (ZIP con
+  `[Content_Types].xml` de primer nivel), `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`
+  (`ustar` en el byte 257), `ole2` (`D0CF11E0A1B11AE1`) u `other`, por sus primeros bytes;
+- `findings`: `{code, path}` con los códigos de «Códigos de hallazgos»; `path` es la ruta interna
+  (`a.zip!/b/c`, sin el nombre del archivo) y `""` es el propio archivo [N5]. En el orden de las
+  entradas y, dentro de una entrada, en el de la tabla; como mucho 1000 (`findings_cap`);
+- `entries`: `(ruta interna, SHA-256)` de cada entrada leída entera, también las de nombre demasiado
+  largo (con la ruta recortada que termina en `…`);
+- `apk`: los datos de un APK de primer nivel (ver abajo);
+- `issues`: los códigos de «Códigos de `issues`», en el orden en que aparecen y sin repetir. **Vacía
+  significa análisis completo.**
+
+**Límites (`FileLimits`, spec §5.11).** `max_structure_bytes` 256 MiB: un archivo mayor da
+`structure_too_large` **sin leer nada**. `walk`: profundidad 3, 10 000 entradas, 512 MiB
+descomprimidos, 32 MiB por entrada anidada, ratio 100. `top`: 64 MiB por entrada de primer nivel,
+32 MiB de directorio central y 256 KiB de búsqueda. `max_dex_bytes` 64 MiB y `max_total_dex_bytes`
+512 MiB. `max_duration` 60 s, que se suma al `deadline` de quien llama (el primero que venza).
+
+**Plazo.** `deadline` (el trait `Deadline`; en las pruebas y el fuzz, un contador) se comprueba al
+empezar, en cada bloque de 64 KiB de un PDF y donde lo comprueba el recorrido de ZIP y el paso de
+rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya visto.
+
+**Qué se hace con cada formato.**
+
+- **PDF** (empieza por `%PDF-`): la regla de JavaScript de `korin scan` (`/JavaScript`, o `/JS`
+  seguido de un delimitador o del final) **en flujo**: se lee en bloques de 64 KiB y los últimos 11
+  bytes de cada bloque se vuelven a mirar con el siguiente, así que una palabra partida por el borde de
+  un bloque se encuentra. Un `/JS` dentro de un flujo comprimido no se ve (spec §2: un límite que se
+  dice, no un motivo de incompleto).
+- **Solo por hash** (RAR, 7z, gzip, tar, OLE2): `hash_only_format`.
+- **ZIP, APK, Office Open XML**: un ZIP se reconoce por su cabecera local al principio **o por su
+  registro de fin** en los últimos 66 KiB (un ZIP detrás de otros datos, como un autoextraíble, que
+  `java.util.zip.ZipFile` abre; revisión de la Tarea 9, o3), sea cual sea el formato de sus primeros
+  bytes. Se recorre con `walk_zip_reader` (ver «Recorrido de ZIP») con `walk` y `top`; un archivo que
+  acaba como un ZIP pero no se abre da `unreadable` (o `zip64_locator`, `directory`). Las reglas se
+  aplican a cada entrada, **con todos sus nombres** (el de la cabecera, el que da el lector y los de
+  «Unicode Path»): doble extensión y caracteres de dirección (`double_extension`,
+  `misleading_name` [N20]), `vbaProject.bin` (`office_macro`), `.apk` o ZIP anidado con
+  `AndroidManifest.xml` cuando el archivo no es un APK (`embedded_apk`), ELF o PE
+  (`embedded_executable`; en un APK de primer nivel ni PE ni `lib/<abi>/*.so`) y JavaScript en un PDF
+  (`pdf_javascript`, sobre la entrada en memoria). Los motivos del recorrido pasan a `issues` con su
+  código (`duplicates` del recorrido es aquí `duplicate_names`).
+- **ELF, PE y lo demás**: sin estructura que recorrer (salvo un ZIP detrás); ningún motivo.
+
+**APK de primer nivel.** `apk` lleva `package`, `permissions`, `accessibility_service` (un `service`
+cuyo `android:permission` es `BIND_ACCESSIBILITY_SERVICE`), `notification_listener`
+(`BIND_NOTIFICATION_LISTENER_SERVICE`), `device_admin` (un `receiver` con `BIND_DEVICE_ADMIN`),
+`launcher` (alguna `activity` o `activity-alias` habilitada que Android adjunta a la `<application>`,
+con un `intent-filter` que Android le adjunta y que tiene la acción `MAIN` y la categoría `LAUNCHER`;
+`null` si el manifiesto no se leyó entero, o, con el motivo `launcher_unknown`, si algo que solo el
+dispositivo resuelve decide si lo hay; `null` nunca significa «no oculta») y `trackers`. El manifiesto se
+analiza en cuanto se recorre su entrada, sin copiarlo; uno repetido, ilegible, cortado o sin paquete da
+`manifest`, y sus datos quedan desconocidos (`launcher` `null`). Los rastreadores salen del **paso de
+rastreadores de las apps** (`scan::app`) sobre los mismos bytes: los `classes*.dex` de primer nivel,
+uno a uno, con `max_dex_bytes`, `max_total_dex_bytes`, la ratio y el plazo; sus motivos pasan a
+`dex_invalid`, `dex_too_large`, `ratio`, `time_limit`, `directory` o `unreadable`. Un DEX solo
+anidado no es de la app.
+
+**`AndroidManifest.xml` ampliado (`ManifestInfo`).** Los permisos de `service` y `receiver` se leen
+por el id de recurso de `android:permission` (0x01010006), como Android, o, si el atributo no tiene id,
+por su nombre `permission` (más de lo que lee Android, nunca menos). Para el lanzador, el `name` de
+`action` y `category` se lee como lo lee Android en un `intent-filter`
+(`getAttributeValue(ANDROID, "name")`; revisión de la Tarea 10, I8): el **primer** atributo con espacio
+de nombres `android` y nombre `name`, no por id de recurso, y su cadena cruda (`rawValue`), no el dato
+tipado; sin cadena cruda el nombre es nulo y no cuenta. Un filtro con hijos `<data>` directos cuenta como Android
+lo compara con la intención del lanzador, que no tiene tipo ni datos (`IntentFilter.matchData`;
+revisión de la Tarea 10, I6): no la acepta si algún `<data>` tiene `mimeType`, ni si tiene esquemas
+(`scheme`) y ninguno está vacío, ni si hay un esquema vacío y también un `host`; un `<data>` solo con
+`host` o rutas, sin esquema ni tipo, sí la acepta. Esos atributos se leen por id de recurso
+(0x01010026, 0x01010027, 0x01010028) o, sin id, por espacio de nombres y nombre; un valor que no es
+una cadena (una referencia) o un `<data>` ilegible deja ese lanzador desconocido, como un
+`android:enabled` sin resolver; un `<data android:mimeGroup>` también, porque sus tipos se añaden
+en tiempo de ejecución (revisión de la Tarea 10, ronda 4, q2).
+
+Solo cuenta lo que Android lee, y el recorrido copia la forma de sus bucles de análisis
+(`ParsingPackageUtils.parseBaseApkTags`, `parseBaseApplication`, `ParsedActivityUtils` y
+`ParsedIntentInfoUtils.parseIntentInfo`; revisión de la Tarea 10, I2, m3 y ronda 4, I7 y q1). Cada
+bucle mira las etiquetas de inicio de su subárbol: una etiqueta que el bucle conoce y procesa sin
+leer sus hijos (`meta-data`, `property`, `action`, `category`, `data`…) deja que el mismo bucle vea
+sus hijos; una etiqueta desconocida, o una que consume sus hijos con su propio bucle (`service`,
+`receiver`, `provider`, `uses-permission`, `queries`…), oculta su subárbol. Así, en el `<manifest>`
+raíz la `<application>` es la primera que su bucle encuentra (también bajo `uses-feature` u otra
+etiqueta que no lee hijos; las siguientes se ignoran); en ella cuentan las `activity` y
+`activity-alias` también bajo `meta-data`, `property`, `uses-library` y similares; en la actividad,
+los `intent-filter` también bajo `meta-data`, `property` o (no en un alias) `layout`; y en el
+filtro, `action`, `category` y `data` a cualquier profundidad salvo bajo una etiqueta desconocida
+(un `<data scheme>` dentro de una `category` o de otro `<data>` cuenta). Lo que el dispositivo decide
+deja el lanzador desconocido (`None` sin motivo `manifest`): `android:featureFlag` (con la bandera
+apagada Android salta ese elemento sin saltar sus hijos) en un elemento del camino del lanzador
+(`application`, `activity`, `activity-alias`, `intent-filter`, `action`, `category`, `data`) o en uno
+cuyo subárbol se salta y que contiene alguno de ellos (revisión de la Tarea 10, I9; en otro, como un
+`meta-data` o un `uses-feature`, no cambia nada), una
+`<application>` bajo una etiqueta cuyo bucle depende del dispositivo (`permission`, `uses-sdk`,
+`instrumentation`…) y una actividad bajo `uses-static-library` (Android la consume según el
+`targetSdk`). Una actividad, alias o aplicación con `android:enabled` falso no muestra icono y no
+cuenta: `android:enabled` se lee por id de recurso (0x0101000e) como lo lee `TypedArray.getBoolean`
+(un número o booleano distinto de 0, o la cadena `1`, `true` o `TRUE`, es verdadero; cualquier otro
+número, booleano o cadena es falso). Una referencia a un recurso (`@bool/…`), en la actividad o en
+`<application>`, u otro valor que solo el dispositivo resuelve, deja ese lanzador **desconocido**
+(revisión de la Tarea 10, I5): `launcher` es `Some(true)` si además hay un lanzador seguro, y si no
+`None`, sin motivo `manifest` (el manifiesto se leyó entero; solo ese dato queda sin saber, como en una
+app instalada). `launcher` es `Some(true)` si se encontró uno seguro, `Some(false)` si se
+leyó todo el manifiesto sin encontrar ninguno (ni seguro ni desconocido) y `None` si el análisis se
+cortó (`truncated`) o algo de lo anterior dejó el lanzador desconocido. En el análisis de un archivo
+(`scan::file`), un `None` con el manifiesto leído entero añade el motivo `launcher_unknown`: el
+resultado es parcial, nunca un resultado completo que calla un lanzador desconocido (revisión de la
+Tarea 10, I9).
+
+**Gancho de prueba** (solo con `test-hooks`, ver «Respuesta del analizador»). Un archivo que empieza
+por `egtkorin-test-hook:crash` (en mayúsculas o minúsculas; en la biblioteca la marca está en
+minúsculas, como la busca android.yml) aborta el proceso; `…:hang` se queda dormido para siempre; `…:probe`
+intenta abrir `/data/user/0/io.github.egt17baa.egtkorin/files`, la cuarentena (`no_backup/quarantine`,
+o `no_backup` si aún no existe) y una conexión TCP a `10.0.2.2:53`, y devuelve en `issues`
+`probe_files_<denied|open>`, `probe_quarantine_<denied|open>` y `probe_net_<denied|open>` (la red
+solo es `denied` si el sistema se niega a crear el socket).
+
+**La regla del nombre del propio archivo** (`scan::names::name_findings`) la aplica la app con el
+nombre que conoce (el analizador no recibe nombres): doble extensión o algún carácter de control de
+dirección (U+202A–U+202E, U+2066–U+2069), mirando solo los primeros 255 bytes del nombre (cortados en
+un límite de carácter).
 
 ## Salida de `korin scan`
 
@@ -604,8 +851,9 @@ total). Si se descarta un hallazgo nuevo por un tope, el informe queda `incomple
   "permissions": [<string>...], "trackers": [<id>...]}` (ver trackers.json; `[]` sin `--trackers`).
 - `report.incomplete`: `true` si parte del fichero no se analizó (fichero mayor que
   `--max-full-scan`, 256 MiB por defecto, del que solo se calcula el hash; un límite del recorrido de
-  ZIP; un DEX que no se pudo leer; un manifiesto ambiguo, ilegible o sin paquete; el tope de
-  hallazgos). Un informe `Clean` con `incomplete: true` **no** significa limpio.
+  ZIP, también el de un archivo que acaba como un ZIP y no se abre; un DEX que no se pudo leer; un
+  manifiesto ambiguo, ilegible o sin paquete; el tope de hallazgos). Un ZIP con datos antepuestos se
+  recorre igual que uno que empieza por `PK\x03\x04`. Un informe `Clean` con `incomplete: true` **no** significa limpio.
 
 Una ruta que no se puede leer no produce línea en stdout: se escribe
 `error: cannot scan <ruta>: <causa>` en stderr y se sigue con las demás.
@@ -955,6 +1203,59 @@ Comprobar que `dex_bytes` no pasa de lo que se pidió y que cada `id` está en l
 cosa de la app, que sabe qué pidió (Plan 5b, Tarea 6). Validar la respuesta más grande (256 KiB)
 usa menos de 4 MiB de memoria (`tests/alloc_caps.rs`).
 
+#### Códigos de `issues`
+
+Una sola tabla para todos los motivos de un análisis de archivo incompleto (Plan 5b, S16): los del
+analizador (`scan::file`, ver «Análisis de archivos»), el que añade el codificador de la respuesta,
+el del hash en el proceso de la app y los de la cola de la app. `korin_core::scan::reply::ISSUE_CODES`
+es la copia en Rust de las filas cuyo origen es el analizador (`scan::file` y la respuesta), en este
+orden: son los únicos que una respuesta puede traer. Una prueba (`tests/file_scan.rs`,
+`issue_codes_match_formats_table`) compara las dos. Los `probe_*` del gancho de prueba no están aquí:
+solo existen con `test-hooks`.
+
+| Código | Origen | Significado |
+|--------|--------|-------------|
+| `structure_too_large` | `scan::file` | El archivo pasa de 256 MiB: no se lee nada; solo cuentan su hash y la regla del nombre. |
+| `hash_only_format` | `scan::file` | RAR, 7z, gzip, tar u OLE2 (`.doc`, `.xls`, `.ppt`): sin lector propio, solo cuenta su hash. |
+| `depth` | `scan::file` | Un comprimido anidado a más de 3 niveles. |
+| `entries` | `scan::file` | Más de 10 000 entradas; el recorrido para. |
+| `total` | `scan::file` | Más de 512 MiB descomprimidos en total; el recorrido para. |
+| `entry_size` | `scan::file` | Una entrada de más de 64 MiB (primer nivel) o de 32 MiB (anidada). |
+| `ratio` | `scan::file` | Una entrada que se expande más de 100 veces (un DEX también). |
+| `directory` | `scan::file` | Un directorio central de más de 32 MiB, o que necesita más de 256 KiB de búsqueda. |
+| `zip64_locator` | `scan::file` | Un localizador ZIP64 que no apunta a su registro. |
+| `unicode_path` | `scan::file` | Los lectores no coinciden en el nombre de una entrada («Unicode Path» o cabecera local). |
+| `duplicate_names` | `scan::file` | Un comprimido repite un nombre de entrada. |
+| `name_too_long` | `scan::file` | Un nombre o ruta de entrada demasiado largos: se hashea, no se recorre. |
+| `dex_invalid` | `scan::file` | Un DEX de primer nivel de un APK que no se puede leer o no es un DEX válido. |
+| `dex_too_large` | `scan::file` | Un DEX de más de 64 MiB, o más de 512 MiB de DEX en el archivo. |
+| `manifest` | `scan::file` | El manifiesto de un APK está repetido, es ilegible o está cortado, o no nombra paquete: sus datos son desconocidos. |
+| `launcher_unknown` | `scan::file` | El manifiesto de un APK se leyó entero, pero si la app muestra icono en el lanzador depende de algo que solo el dispositivo resuelve (una referencia, un `mimeGroup`, un `android:featureFlag`…): `launcher` es `null`, que no es «no oculta». |
+| `unreadable` | `scan::file` | Error de lectura, archivo más corto que su tamaño, comprimido o entrada ilegibles, o cabeceras locales que no coinciden con el directorio central. |
+| `time_limit` | `scan::file` | Venció el plazo (60 s o el que dio la app); el análisis para. |
+| `findings_cap` | `scan::file` | Más de 1000 hallazgos: los demás se descartan. |
+| `result_limit` | respuesta del analizador (Tarea 11) | La respuesta no cabía en 256 KiB: se quitaron entradas del final. |
+| `too_large` | `nativeHashFd` (Tarea 11) | El archivo pasa de 4 GiB: sin hash. |
+| `analyzer_died` | cola de la app (Tarea 16) | El proceso aislado murió analizando el archivo. |
+| `analyzer_timeout` | cola de la app (Tarea 16) | El proceso aislado no contestó a tiempo y se desenlazó. |
+| `analyzer_unavailable` | cola de la app (Tarea 16) | No se pudo enlazar el proceso aislado. |
+| `invalid_reply` | cola de la app (Tarea 16) | La respuesta del analizador no validó. |
+| `no_hash_list` | cola de la app (Tarea 16) | No hay lista `hashes` instalada: solo reglas. |
+| `engine_unavailable` | cola de la app (Tarea 16) | El motor nativo no está disponible. |
+
+#### Códigos de hallazgos
+
+`FINDING_CODES` (Rust) y `FindingCode::code` son la copia de esta tabla, en este orden.
+
+| Código | Origen | Significado |
+|--------|--------|-------------|
+| `office_macro` | `scan::file` | Un `vbaProject.bin` (documento Office con macros). |
+| `embedded_apk` | `scan::file` | Un APK (por su nombre, o un ZIP anidado con manifiesto) dentro de un archivo que no es un APK. |
+| `embedded_executable` | `scan::file` | Un ELF, o un PE con cabecera válida, dentro de un contenedor (en un APK, ni PE ni `lib/<abi>/*.so`). |
+| `pdf_javascript` | `scan::file` | Un PDF con `/JavaScript` o `/JS` en sus bytes tal cual. |
+| `double_extension` | `scan::file` | Un nombre de entrada con doble extensión engañosa. |
+| `misleading_name` | `scan::file` | Un nombre de entrada con caracteres de control de dirección. |
+
 **Ganchos de prueba** (función de cargo `test-hooks`; solo la `.so` de la APK de depuración, como
 `heap-stats`; `release.yml` comprueba que el motor de release no la tiene y `core.yml` que nada más
 la activa, tampoco `core/fuzz`). En el paso de rastreadores, una entrada de nivel superior llamada
@@ -967,11 +1268,31 @@ entradas son entradas como cualquier otra.
 
 Cualquier fallo (firma o JSON inválidos, límites, argumento `null` (mensaje `null argument:
 <nombre>`, p. ej. `null argument: sig`; un elemento `null` de `publicKeysHex`, `paths` o `hashes` da `null argument: <nombre>`), error de JNI) y
-cualquier pánico de Rust lanzan `io.github.egt17baa.egtkorin.core.KorinException(message)`, con
-constructor `(String)`. Lo hace la política de errores propia de `korin-jni`
-(`ThrowKorinAndDefault`): si no puede lanzar `KorinException`, lanza `RuntimeException` con el
-mismo mensaje, y si tampoco queda ninguna excepción pendiente llama a `FatalError`; un método nativo
-nunca devuelve su valor por defecto (`null`/`0`) sin excepción. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
+cualquier pánico de Rust lanzan `io.github.egt17baa.egtkorin.core.KorinException(code, message)`,
+con constructor `(String, String)` (`(Ljava/lang/String;Ljava/lang/String;)V`): `code` es el
+**código** estable del fallo y `message` el texto de siempre. Kotlin decide por el código
+(`KorinException.kind`, `KorinErrorKind`), **nunca** por el texto ni por un prefijo; un código que
+Kotlin no conoce se lee como `INTERNAL`, y el constructor `(String)` de Kotlin (solo mensaje) también
+da `INTERNAL`. `CsvHashError` (`korin lists build`) no cruza JNI y no tiene código. Lo hace la política
+de errores propia de `korin-jni` (`ThrowKorinAndDefault`): si no puede lanzar `KorinException`, lanza
+`RuntimeException` con el mismo mensaje, y si tampoco queda ninguna excepción pendiente llama a
+`FatalError`; un método nativo nunca devuelve su valor por defecto (`null`/`0`) sin excepción.
+
+| Código | `KorinErrorKind` | Cuándo | Mensajes |
+|---|---|---|---|
+| `io` | `IO` | Un fichero no se puede abrir o leer (almacenamiento: vale reintentar) | `cannot read list …` (salvo memoria agotada, abajo), `read error: …` |
+| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador |
+| `limit` | `LIMIT` | Por encima de un límite | `manifest larger than 1 MiB`, `list file larger than 64 MiB`, `list … is larger than 67108864 bytes`, `configJson`/`upstreamJson`/`trackersJson larger than 1 MiB`, `need 1 to 8 public keys`, `need 1 to 64 paths`, `need 1 to 64 fds`, `budget out of range`, `dex budget out of range`, `too many hashes`, `too many scan contexts`, `invalid trackers: too many trackers: …`, `reply too large`, `filter ids exhausted`, `scan ids exhausted` |
+| `memory` | `MEMORY` | Una reserva de memoria falló (el proceso no aborta) | `cannot read list …: out of memory`, `invalid list …: not enough memory for the hash list`, `invalid list …: not enough memory for the list` |
+| `argument` | `ARGUMENT` | Un argumento de la app que no vale | `null argument: …`, `wrong element type: …`, `list path must be absolute` (también dentro de `invalid filter config: …`), `list path too long`, `path must be absolute`, `path too long`, `sha256 must be 64 lowercase hex characters`, `hash must be 32 bytes`, `public key must be 64 lowercase hex characters`, `bad public key`, `negative size`, `unknown list kind`, `unknown reply kind`, `invalid fd`, `invalid tun fd`, `max must not be negative`, `unknown filter handle`, `filter is stopped`, `filter is a pass-through`, `unknown scan handle`, `scan has no hash list` |
+| `internal` | `INTERNAL` | Un pánico, un fallo de JNI o lo que no debería pasar | `internal error (panic in native code)`, `JNI error: …`, `filter setup failed: …`, `the filter is not running`, `system random number generator failed` dentro de `invalid list …` |
+
+Quién decide por el código: `PointerRecovery` (`checkListAt`: `IO` es almacenamiento, el resto un
+fichero que no casa) y el paso de carga de `ListsUpdater` (`checkListAt` y `nativeValidateListFile`,
+dentro de `engine()`: `IO` y `MEMORY` son `STORAGE`, transitorio; el resto `BAD_FILE`). La
+verificación de la firma y del JSON del manifiesto (`BAD_SIGNATURE` frente a `BAD_FILE`) sigue
+decidiendo por el texto fijo `invalid manifest JSON` y no cambia. En el análisis de apps
+(`failureOf`), cualquier `KorinException`, también `MEMORY`, es `ENGINE_ERROR`. Nunca se propaga un pánico a la JVM: cada punto de entrada lo captura
 (`catch_unwind`) y el perfil `release` mantiene `panic = "unwind"`; `korin-jni` se niega a
 compilar (`compile_error!`) si cualquier configuración lo cambia a `abort`. El mensaje de un pánico es
 `internal error (panic in native code)`; el resto de mensajes son los de `korin-core` (p. ej.

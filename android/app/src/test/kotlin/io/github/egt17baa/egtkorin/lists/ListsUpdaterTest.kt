@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.lists
 
+import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import kotlinx.coroutines.CancellationException
@@ -24,6 +25,7 @@ import java.time.Instant
 /** Stands in for the process being killed: an Error that the updater does not catch. */
 private class SimulatedKill : Error("killed")
 
+@Suppress("LargeClass") // One test per failure of an update run, with the doubles they share.
 class ListsUpdaterTest {
     @get:Rule
     val tmp = TemporaryFolder()
@@ -453,6 +455,109 @@ class ListsUpdaterTest {
         val u = ListsUpdater(store, server.downloader(), badJson, { now })
         assertEquals(UpdateResult.Failed(UpdateFailure.BAD_FILE), runBlocking { u.runOnce() })
         assertActiveIs(release1)
+    }
+
+    // Spec 5b §6 [S19]: in the load step (`checkListAt` and `nativeValidateListFile`, through `engine()`) the
+    // engine's kind decides, not its text: IO and MEMORY are a storage failure (worth another attempt soon),
+    // anything else a bad file.
+
+    private val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two"), malware1), signer)
+
+    /** [engine], except that loading the [listKind] list throws [failure]. */
+    private fun failingLoad(
+        listKind: String,
+        failure: KorinException,
+    ) = object : KorinNativeApi by engine {
+        override fun nativeValidateListFile(
+            kind: String,
+            path: String,
+        ) {
+            if (kind == listKind) throw failure
+            engine.nativeValidateListFile(kind, path)
+        }
+    }
+
+    /** [engine], except that checking a staged list throws [failure]. */
+    private fun failingStageCheck(failure: KorinException) =
+        object : KorinNativeApi by engine {
+            override fun nativeCheckListFileAt(
+                sha256Hex: String,
+                size: Long,
+                path: String,
+            ) {
+                if (File(path).parentFile?.name?.startsWith("stage-") == true) throw failure
+                engine.nativeCheckListFileAt(sha256Hex, size, path)
+            }
+        }
+
+    private fun runWith(native: KorinNativeApi): UpdateResult =
+        runBlocking { ListsUpdater(store, server.downloader(), native, { now }).runOnce() }
+
+    @Test
+    fun load_step_unreadable_list_is_storage_not_bad_file() {
+        installFirst()
+        publish(release2)
+        val text = "cannot read list \"/data/x/ads.kfl\": Permission denied (os error 13)"
+
+        val result = runWith(failingLoad("ads", KorinException(text, KorinErrorKind.IO)))
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), result)
+        assertTrue("worth another attempt soon", (result as UpdateResult.Failed).reason.transient)
+        assertActiveIs(release1)
+        assertTrue(stagesLeft().isEmpty())
+        // By the kind, not the text: the same message as content is a bad file.
+        assertEquals(
+            UpdateResult.Failed(UpdateFailure.BAD_FILE),
+            runWith(failingLoad("ads", KorinException(text, KorinErrorKind.CONTENT))),
+        )
+        assertActiveIs(release1)
+    }
+
+    @Test
+    fun load_step_out_of_memory_is_storage() {
+        installFirst()
+        publish(release2)
+        val loading = KorinException("invalid list \"/x\": not enough memory for the list", KorinErrorKind.MEMORY)
+        val checking = KorinException("cannot read list \"/x\": out of memory", KorinErrorKind.MEMORY)
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runWith(failingLoad("malware", loading)))
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runWith(failingStageCheck(checking)))
+        assertActiveIs(release1)
+        assertTrue(stagesLeft().isEmpty())
+        // Every other kind is a bad file.
+        for (kind in KorinErrorKind.entries - KorinErrorKind.IO - KorinErrorKind.MEMORY) {
+            val failure = KorinException("refused", kind)
+            assertEquals("$kind", UpdateResult.Failed(UpdateFailure.BAD_FILE), runWith(failingLoad("ads", failure)))
+            assertEquals("$kind", UpdateResult.Failed(UpdateFailure.BAD_FILE), runWith(failingStageCheck(failure)))
+        }
+        assertActiveIs(release1)
+    }
+
+    /** [S19]: the signature and JSON step of the manifest (`BAD_SIGNATURE` or `BAD_FILE`) does not look at the kind. */
+    @Test
+    fun manifest_signature_step_unchanged() {
+        installFirst()
+        publish(release2)
+        for (kind in KorinErrorKind.entries) {
+            fun verifying(message: String) =
+                object : KorinNativeApi by engine {
+                    override fun nativeVerifyManifest(
+                        publicKeysHex: Array<String>,
+                        sig: ByteArray,
+                        manifest: ByteArray,
+                    ): String = throw KorinException(message, kind)
+                }
+            val badSignature = UpdateResult.Failed(UpdateFailure.BAD_SIGNATURE)
+            assertEquals("$kind", badSignature, runWith(verifying("bad signature")))
+            val badFile = UpdateResult.Failed(UpdateFailure.BAD_FILE)
+            assertEquals("$kind", badFile, runWith(verifying("invalid manifest JSON")))
+        }
+        val tampered = TestRelease("2026-12-06T00:00:00Z", release2.lists, signer)
+        tampered.sig = tampered.sig.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
+        publish(tampered)
+        assertEquals(UpdateResult.Failed(UpdateFailure.BAD_SIGNATURE), runWith(engine))
+        assertActiveIs(release1)
+        assertTrue(changes.isEmpty())
     }
 
     @Test

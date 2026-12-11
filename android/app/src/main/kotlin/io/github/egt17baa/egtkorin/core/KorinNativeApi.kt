@@ -3,8 +3,9 @@ package io.github.egt17baa.egtkorin.core
 
 /**
  * What the app needs from the native engine, so production code can use [KorinNative] and tests a
- * double. Methods throw [KorinException] on every failure. Contract and limits: docs/formats.md,
- * "Interfaz JNI".
+ * double. Methods throw [KorinException] on every failure, with its [KorinException.kind]: decide by
+ * the kind, never by the message. Contract, limits and kinds: docs/formats.md, "Interfaz JNI" and
+ * "Errores".
  */
 @Suppress("TooManyFunctions") // One function per native entry point.
 interface KorinNativeApi {
@@ -34,11 +35,10 @@ interface KorinNativeApi {
      * engine from the absolute [path] in 64 KiB chunks, never loaded into the Java heap. At most
      * 64 MiB; the path must name a regular file. Reads the file: call it off the main thread.
      *
-     * Two message prefixes mean the file could not be read, not that it is wrong, and
-     * `lists.checkListAt` depends on them to report a storage failure instead of a bad file:
-     * `cannot read list …` (it cannot be opened, or is not a regular file) and `read error: …` (a
-     * read failed after the open). Every other message (size or hash mismatch, bad arguments)
-     * means the file does not match.
+     * Kind [KorinErrorKind.IO] means the file could not be read, not that it is wrong (`cannot
+     * read list …`: it cannot be opened, or is not a regular file; `read error: …`: a read failed
+     * after the open), and `lists.checkListAt` reports it as a storage failure instead of a bad
+     * file. Every other kind (size or hash mismatch, bad arguments) means the file does not match.
      */
     fun nativeCheckListFileAt(
         sha256Hex: String,

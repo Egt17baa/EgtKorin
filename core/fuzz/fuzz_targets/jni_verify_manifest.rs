@@ -3,7 +3,7 @@
 //! `korin_jni::api::verify_manifest` (the JNI-free layer behind
 //! `nativeVerifyManifest`): length gates, key hex, signature, JSON, summary.
 use korin_core::manifest::{generate_keypair, sign_manifest};
-use korin_jni::api::verify_manifest;
+use korin_jni::api::{ApiError, ErrorKind, verify_manifest};
 use libfuzzer_sys::fuzz_target;
 use std::sync::OnceLock;
 
@@ -18,7 +18,7 @@ const ERRORS: &[&str] = &[
     "invalid manifest:",
 ];
 
-fn check(r: Result<korin_jni::api::ManifestInfo, String>) {
+fn check(r: Result<korin_jni::api::ManifestInfo, ApiError>) {
     match r {
         Ok(info) => {
             // The JSON handed to Kotlin is clean and re-parses.
@@ -26,7 +26,14 @@ fn check(r: Result<korin_jni::api::ManifestInfo, String>) {
             assert!(out.bytes().all(|b| b >= 0x20));
             let _: serde_json::Value = serde_json::from_str(&out).expect("re-parse");
         }
-        Err(e) => assert!(ERRORS.iter().any(|p| e.starts_with(p)), "{e:?}"),
+        Err(e) => {
+            assert!(ERRORS.iter().any(|p| e.message.starts_with(p)), "{e:?}");
+            // Nothing is read from disk or reserved beyond the 1 MiB gate.
+            assert!(
+                [ErrorKind::Content, ErrorKind::Limit, ErrorKind::Argument].contains(&e.kind),
+                "{e:?}"
+            );
+        }
     }
 }
 

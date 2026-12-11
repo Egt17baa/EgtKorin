@@ -107,8 +107,8 @@ class NativeScanEngine(
 
 /**
  * The failure a scan engine exception stands for: its own for [ScanEngineException], `ENGINE_UNAVAILABLE` for a
- * library or class that is not linked (any [LinkageError]), `ENGINE_ERROR` for anything else ([KorinException],
- * [IOException], …).
+ * library or class that is not linked (any [LinkageError]), `ENGINE_ERROR` for anything else ([KorinException] of
+ * any kind, [io.github.egt17baa.egtkorin.core.KorinErrorKind.MEMORY] included (spec 5b §6), [IOException], …).
  */
 fun failureOf(error: Throwable): ScanFailure =
     when (error) {
