@@ -713,7 +713,8 @@ cuyo `android:permission` es `BIND_ACCESSIBILITY_SERVICE`), `notification_listen
 (`BIND_NOTIFICATION_LISTENER_SERVICE`), `device_admin` (un `receiver` con `BIND_DEVICE_ADMIN`),
 `launcher` (alguna `activity` o `activity-alias` habilitada que Android adjunta a la `<application>`,
 con un `intent-filter` que Android le adjunta y que tiene la acción `MAIN` y la categoría `LAUNCHER`;
-`null` si el manifiesto no se leyó entero o algo que solo el dispositivo resuelve decide si lo hay) y `trackers`. El manifiesto se
+`null` si el manifiesto no se leyó entero, o, con el motivo `launcher_unknown`, si algo que solo el
+dispositivo resuelve decide si lo hay; `null` nunca significa «no oculta») y `trackers`. El manifiesto se
 analiza en cuanto se recorre su entrada, sin copiarlo; uno repetido, ilegible, cortado o sin paquete da
 `manifest`, y sus datos quedan desconocidos (`launcher` `null`). Los rastreadores salen del **paso de
 rastreadores de las apps** (`scan::app`) sobre los mismos bytes: los `classes*.dex` de primer nivel,
@@ -724,8 +725,10 @@ anidado no es de la app.
 **`AndroidManifest.xml` ampliado (`ManifestInfo`).** Los permisos de `service` y `receiver` se leen
 por el id de recurso de `android:permission` (0x01010006), como Android, o, si el atributo no tiene id,
 por su nombre `permission` (más de lo que lee Android, nunca menos). Para el lanzador, el `name` de
-`action` y `category` se lee como lo lee Android en un `intent-filter`: por espacio de nombres
-`android` y nombre, no por id de recurso. Un filtro con hijos `<data>` directos cuenta como Android
+`action` y `category` se lee como lo lee Android en un `intent-filter`
+(`getAttributeValue(ANDROID, "name")`; revisión de la Tarea 10, I8): el **primer** atributo con espacio
+de nombres `android` y nombre `name`, no por id de recurso, y su cadena cruda (`rawValue`), no el dato
+tipado; sin cadena cruda el nombre es nulo y no cuenta. Un filtro con hijos `<data>` directos cuenta como Android
 lo compara con la intención del lanzador, que no tiene tipo ni datos (`IntentFilter.matchData`;
 revisión de la Tarea 10, I6): no la acepta si algún `<data>` tiene `mimeType`, ni si tiene esquemas
 (`scheme`) y ninguno está vacío, ni si hay un esquema vacío y también un `host`; un `<data>` solo con
@@ -748,8 +751,11 @@ etiqueta que no lee hijos; las siguientes se ignoran); en ella cuentan las `acti
 los `intent-filter` también bajo `meta-data`, `property` o (no en un alias) `layout`; y en el
 filtro, `action`, `category` y `data` a cualquier profundidad salvo bajo una etiqueta desconocida
 (un `<data scheme>` dentro de una `category` o de otro `<data>` cuenta). Lo que el dispositivo decide
-deja el lanzador desconocido (`None` sin motivo `manifest`): `android:featureFlag` en cualquier
-elemento bajo la raíz (con la bandera apagada Android salta ese elemento sin saltar sus hijos), una
+deja el lanzador desconocido (`None` sin motivo `manifest`): `android:featureFlag` (con la bandera
+apagada Android salta ese elemento sin saltar sus hijos) en un elemento del camino del lanzador
+(`application`, `activity`, `activity-alias`, `intent-filter`, `action`, `category`, `data`) o en uno
+cuyo subárbol se salta y que contiene alguno de ellos (revisión de la Tarea 10, I9; en otro, como un
+`meta-data` o un `uses-feature`, no cambia nada), una
 `<application>` bajo una etiqueta cuyo bucle depende del dispositivo (`permission`, `uses-sdk`,
 `instrumentation`…) y una actividad bajo `uses-static-library` (Android la consume según el
 `targetSdk`). Una actividad, alias o aplicación con `android:enabled` falso no muestra icono y no
@@ -761,7 +767,10 @@ número, booleano o cadena es falso). Una referencia a un recurso (`@bool/…`),
 `None`, sin motivo `manifest` (el manifiesto se leyó entero; solo ese dato queda sin saber, como en una
 app instalada). `launcher` es `Some(true)` si se encontró uno seguro, `Some(false)` si se
 leyó todo el manifiesto sin encontrar ninguno (ni seguro ni desconocido) y `None` si el análisis se
-cortó (`truncated`) o algo de lo anterior dejó el lanzador desconocido.
+cortó (`truncated`) o algo de lo anterior dejó el lanzador desconocido. En el análisis de un archivo
+(`scan::file`), un `None` con el manifiesto leído entero añade el motivo `launcher_unknown`: el
+resultado es parcial, nunca un resultado completo que calla un lanzador desconocido (revisión de la
+Tarea 10, I9).
 
 **Gancho de prueba** (solo con `test-hooks`, ver «Respuesta del analizador»). Un archivo que empieza
 por `egtkorin-test-hook:crash` (en mayúsculas o minúsculas; en la biblioteca la marca está en
@@ -1193,6 +1202,7 @@ solo existen con `test-hooks`.
 | `dex_invalid` | `scan::file` | Un DEX de primer nivel de un APK que no se puede leer o no es un DEX válido. |
 | `dex_too_large` | `scan::file` | Un DEX de más de 64 MiB, o más de 512 MiB de DEX en el archivo. |
 | `manifest` | `scan::file` | El manifiesto de un APK está repetido, es ilegible o está cortado, o no nombra paquete: sus datos son desconocidos. |
+| `launcher_unknown` | `scan::file` | El manifiesto de un APK se leyó entero, pero si la app muestra icono en el lanzador depende de algo que solo el dispositivo resuelve (una referencia, un `mimeGroup`, un `android:featureFlag`…): `launcher` es `null`, que no es «no oculta». |
 | `unreadable` | `scan::file` | Error de lectura, archivo más corto que su tamaño, comprimido o entrada ilegibles, o cabeceras locales que no coinciden con el directorio central. |
 | `time_limit` | `scan::file` | Venció el plazo (60 s o el que dio la app); el análisis para. |
 | `findings_cap` | `scan::file` | Más de 1000 hallazgos: los demás se descartan. |
