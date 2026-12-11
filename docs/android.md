@@ -844,7 +844,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   reintento o un trabajo cancelado fallan), que mientras estaba `RUNNING` hubo una notificación activa con id 3 en el
   canal `app_scan` y marcada como de servicio en primer plano (`FLAG_FOREGROUND_SERVICE`), que hubo una conciliación
   posterior al comienzo, la primera pasada consta como hecha y se escribieron filas, y que el proceso de la app
-  (`pidof`) es el mismo del comienzo. Lo mismo con el filtro DNS «Activo» (como en `FilterEndToEndTest`:
+  (`pidof`) es el mismo del comienzo. Las notificaciones de los servicios en primer plano de la app (la del
+  análisis, id 3, y la de estado del filtro, id 1) piden mostrarse en el acto (`FOREGROUND_SERVICE_IMMEDIATE`):
+  desde Android 12 el sistema las retrasa unos 10 s si no, y la prueba exige que el servicio esté en primer plano
+  ≤ 2 s después de verse el trabajo `RUNNING` y la notificación ≤ 2 s después de eso (decisiones del director 6
+  §8). Lo mismo con el filtro DNS «Activo» (como en `FilterEndToEndTest`:
   `appops … ACTIVATE_VPN allow` y `graph.filter.start()`), y además que el filtro no salió de «Activo» en ningún
   momento de la pasada. Y con el filtro «Activo», tras dejar terminar lo que el módulo encoló al encenderse (y la
   primera vuelta del periódico): desinstalar el objetivo de `AppScanEndToEndTest` (su fila desaparece) e

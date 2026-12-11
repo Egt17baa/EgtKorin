@@ -16,13 +16,15 @@ internal data class RecordedTimeline(
     val endMs: Long get() = endSeenAtMs ?: (polls.lastOrNull()?.atMs ?: 0L)
 
     /**
-     * The window of each work (director decisions 6 §5): it opens at the later of the stamp of the first look that saw
-     * the work RUNNING and the post time of its first id-3 notification (posted since the work was first seen), and
-     * closes at the last look (stamped before its query) at which it is RUNNING. A look is stamped before its query,
-     * and the first one can return a notification posted 60-90 ms after its stamp (API 26), so the stamp alone would
-     * open the window before the work entered the foreground; R6 bounds how late that notification may come. Sorted
-     * by start. All times are the device's wall clock (`System.currentTimeMillis()`, and
-     * `StatusBarNotification.postTime`, which system_server takes from the same clock).
+     * The window of each work (director decisions 6 §5, §8): it opens at the later of the stamp of the first look that
+     * saw the work RUNNING and the start of the first service sample, overlapping or after that look, that says
+     * foreground with id 3 (FG3); with no such sample it opens at that look, so the samples of a service that never
+     * entered the foreground count against R1. It closes at the last look (stamped before its query) at which the work
+     * is RUNNING. A work has a window only if a look saw its own id-3 notification (posted since the work was first
+     * seen). The service's own state anchors it, not the notification's post time: Android 12+ may defer a foreground
+     * service's notification by about 10 s, and R6 bounds both delays. Sorted by start. All times are the device's
+     * wall clock (`System.currentTimeMillis()`, and `StatusBarNotification.postTime`, which system_server takes from
+     * the same clock).
      */
     fun windows(): List<WorkWindow> =
         polls
@@ -35,20 +37,31 @@ internal data class RecordedTimeline(
                 val firstLook = own.firstOrNull() ?: return@mapNotNull null
                 val firstPost = own.minOf { checkNotNull(it.notification).postTimeMs }
                 val firstRunning = running.first().atMs
+                val lastRunning = running.last().atMs
+                val foreground =
+                    samples
+                        .firstOrNull { it.category == FG3 && it.endMs >= firstRunning && it.startMs <= lastRunning }
+                        ?.startMs
                 WorkWindow(
                     workId = id,
-                    fromMs = maxOf(firstRunning, firstPost),
-                    toMs = running.last().atMs,
+                    fromMs = maxOf(firstRunning, foreground ?: firstRunning),
+                    toMs = lastRunning,
                     looksFromMs = firstLook.atMs,
                     firstRunningMs = firstRunning,
                     firstPostMs = firstPost,
+                    firstForegroundMs = foreground,
                 )
             }.sortedBy { it.fromMs }
+
+    private companion object {
+        val FG3 = "FG${AppScanWorker.NOTIFICATION_ID}"
+    }
 }
 
 /**
  * A work's window. [fromMs]..[toMs] bounds the service samples (R1). The looks that count for R2-R4 are those from
  * the first look that saw the work's own notification ([looksFromMs]) to [toMs], as before decisions 6 §5.
+ * [firstForegroundMs]: the start of the first FG3 sample of the work (null: none), which R6 bounds.
  */
 internal data class WorkWindow(
     val workId: String,
@@ -57,6 +70,7 @@ internal data class WorkWindow(
     val looksFromMs: Long = fromMs,
     val firstRunningMs: Long = fromMs,
     val firstPostMs: Long = fromMs,
+    val firstForegroundMs: Long? = fromMs,
 ) {
     fun holds(atMs: Long): Boolean = atMs in looksFromMs..toMs
 
@@ -75,8 +89,10 @@ internal data class WorkWindow(
  *    platform posts the plain update before the system's own foreground post, director decisions 6 §3.1).
  * 4. After the first flagged one, no plain id-3 notification until the work ends.
  * 5. No id-3 notification at the last look, which is at least [TAIL_MS] after the end.
- * 6. (Decisions 6 §5) A work's first id-3 notification is posted at most [PROMPT_MS] after the first look that saw it
- *    RUNNING: the window opens at that post, so a late foreground cannot hide before it.
+ * 6. (Decisions 6 §8, replacing §5's single bound) Two bounds: the service is foreground with id 3 (its first FG3
+ *    sample starts) at most [PROMPT_MS] after the first look that saw the work RUNNING, and the work's first id-3
+ *    notification is posted at most [PROMPT_MS] after that. The window opens at the service's FG3, so a late
+ *    foreground cannot hide before it, and a notification Android defers (about 10 s) is red here.
  */
 internal object ForegroundRules {
     const val PLAIN_MAX_MS = 2_000L
@@ -160,12 +176,18 @@ internal object ForegroundRules {
     }
 
     private fun promptRule(window: WorkWindow): List<String> {
-        val lateMs = window.firstPostMs - window.firstRunningMs
-        return if (lateMs > PROMPT_MS) {
-            val late = "first id-3 notification posted ${lateMs}ms after RUNNING (> $PROMPT_MS ms)"
-            listOf("R6: work ${window.workId}: $late")
-        } else {
-            emptyList()
+        val foreground = window.firstForegroundMs ?: return emptyList() // Never FG3: R1 reports it.
+        return buildList {
+            val serviceLateMs = foreground - window.firstRunningMs
+            if (serviceLateMs > PROMPT_MS) {
+                val late = "service foreground (FG3) ${serviceLateMs}ms after RUNNING (> $PROMPT_MS ms)"
+                add("R6: work ${window.workId}: $late")
+            }
+            val postLateMs = window.firstPostMs - maxOf(foreground, window.firstRunningMs)
+            if (postLateMs > PROMPT_MS) {
+                val late = "first id-3 notification posted ${postLateMs}ms after the service's foreground"
+                add("R6: work ${window.workId}: $late (> $PROMPT_MS ms)")
+            }
         }
     }
 

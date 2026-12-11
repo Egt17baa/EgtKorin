@@ -397,6 +397,11 @@ class AppScanWorkerTest {
             assertEquals(AppScanWorker.NOTIFICATION_ID, update.notificationId)
             assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, update.foregroundServiceType)
         }
+        // Director decisions 6 §8: the entry into the foreground and every update are shown at once, not after
+        // Android 12+'s deferral of about 10 s.
+        for (foreground in Doubles.foregrounds) {
+            assertEquals(Notification.FOREGROUND_SERVICE_IMMEDIATE, fgsBehavior(foreground.notification))
+        }
         val last = updates.last().notification
         assertEquals(Notification.CATEGORY_PROGRESS, last.category)
         assertTrue(last.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
@@ -766,6 +771,13 @@ class AppScanWorkerTest {
             state.value = transform(state.value)
         }
     }
+
+    /** The behaviour `Notification.Builder.setForegroundServiceBehavior` stored (no public getter). */
+    private fun fgsBehavior(n: Notification): Int =
+        Notification::class.java.getDeclaredField("mFgsDeferBehavior").run {
+            isAccessible = true
+            getInt(n)
+        }
 
     private companion object {
         const val WAIT_MS = 10_000L

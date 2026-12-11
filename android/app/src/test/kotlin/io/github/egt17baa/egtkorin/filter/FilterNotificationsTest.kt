@@ -89,6 +89,31 @@ class FilterNotificationsTest {
         assertEquals(2, posted().size)
     }
 
+    /**
+     * Director decisions 6 §8: the status notification is the VPN service's foreground notification
+     * (`startForeground`), so it asks to be shown at once in every state, not after Android 12+'s deferral of about
+     * 10 s (states without actions, such as Starting, are not exempt from it on their own).
+     */
+    @Test
+    fun status_notification_is_shown_at_once_in_every_state() {
+        val states =
+            listOf(
+                FilterState.Off,
+                FilterState.Starting,
+                FilterState.Active(emptySet()),
+                FilterState.Paused(Long.MAX_VALUE),
+                FilterState.Retrying,
+                FilterState.Fallback,
+                FilterState.Error("e"),
+            )
+        for (state in states) {
+            for (bypass in listOf(false, true)) {
+                val n = notifications.status(state, bypass)
+                assertEquals("$state bypass=$bypass", Notification.FOREGROUND_SERVICE_IMMEDIATE, fgsBehavior(n))
+            }
+        }
+    }
+
     @Test
     fun status_tap_reuses_the_open_activity() {
         val tap = shadowOf(notifications.status(FilterState.Active(emptySet()), bypass = false).contentIntent)
@@ -102,4 +127,11 @@ class FilterNotificationsTest {
         assertEquals(0, tap.requestCode)
         assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, tap.flags)
     }
+
+    /** The behaviour `Notification.Builder.setForegroundServiceBehavior` stored (no public getter). */
+    private fun fgsBehavior(n: Notification): Int =
+        Notification::class.java.getDeclaredField("mFgsDeferBehavior").run {
+            isAccessible = true
+            getInt(n)
+        }
 }

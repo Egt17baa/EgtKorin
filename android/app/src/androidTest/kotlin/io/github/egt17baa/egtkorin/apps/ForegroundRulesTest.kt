@@ -122,8 +122,8 @@ class ForegroundRulesTest {
 
     /**
      * Review 2 m-b: R3's «only while the service is already foreground». A plain notification for one look (no
-     * duration fault) while the service is still not foreground, then FG3 and the flagged one: R3 (and R1 for the
-     * NOTFG sample inside the window).
+     * duration fault) while the service is still not foreground, then FG3 and the flagged one: R3. (Before decisions
+     * 6 §8 the window opened at the post, and R1 also counted the NOTFG sample; it now opens at the first FG3 sample.)
      */
     @Test
     fun plain_while_the_service_is_not_foreground_is_red() {
@@ -144,7 +144,7 @@ class ForegroundRulesTest {
                     }
                 },
             )
-        assertRules(v, "R1", "R3")
+        assertRules(v, "R3")
     }
 
     @Test
@@ -195,7 +195,7 @@ class ForegroundRulesTest {
         assertEquals(emptyList<String>(), v)
     }
 
-    // ---- the window's start and R6 (director decisions 6 §5) ----
+    // ---- the window's start and R6 (director decisions 6 §5, re-anchored on the service by §8) ----
 
     /**
      * The first look (stamped at 20, before its query) returns a notification posted at 87; the service is NOTFG until
@@ -211,26 +211,72 @@ class ForegroundRulesTest {
         assertEquals(emptyList<String>(), v)
     }
 
-    /** The same NOTFG samples, after a notification posted at 20: R1. */
+    /**
+     * Decisions 6 §8: the window opens at the service's first FG3 sample (100), not at the notification's post (20).
+     * The NOTFG samples before it do not count, wherever the post falls (red by R1 under §5, which opened the window
+     * at the post). Logged mutation: the window's start set back to the post ⇒ this test red (R1).
+     */
     @Test
-    fun not_foreground_after_the_post_is_red() {
+    fun not_foreground_before_the_service_after_the_post_is_green() {
         val v =
             violations(
                 service = { at -> if (at < 87) "NOTFG" else FG },
                 notification = { flagged(20) },
             )
-        assertRules(v, "R1")
+        assertEquals(emptyList<String>(), v)
     }
 
-    /** R6: the first notification 2.5 s after the first RUNNING look (at 20). */
+    /**
+     * R6, first bound (§8): the service is foreground (first FG3 sample at 2025) 2005 ms after the first RUNNING look
+     * (at 20); the notification follows 5 ms later. Logged mutation: the service bound removed ⇒ this test green.
+     */
     @Test
-    fun first_notification_late_is_red() {
+    fun service_foreground_late_is_red() {
         val v =
             violations(
-                service = { at -> if (at < 2_520) "ABSENT" else FG },
-                notification = { at -> flagged(2_520).takeIf { at >= 2_520 } },
+                service = { at -> if (at < 2_025) "ABSENT" else FG },
+                notification = { at -> flagged(2_030).takeIf { at >= 2_030 } },
             )
         assertRules(v, "R6")
+        assertTrue(v.single().contains("service foreground"))
+    }
+
+    /** R6, first bound pinned from below: FG3 from the sample at 2000, 1980 ms after RUNNING, is green. */
+    @Test
+    fun service_foreground_within_two_seconds_is_green() {
+        val v =
+            violations(
+                service = { at -> if (at < 2_000) "ABSENT" else FG },
+                notification = { at -> flagged(2_010).takeIf { at >= 2_010 } },
+            )
+        assertEquals(emptyList<String>(), v)
+    }
+
+    /**
+     * R6, second bound (§8): the service is foreground from the sample at 50, and Android defers its notification by
+     * about 10 s (the closing stress on 26000d9, 37.0 and 37.2: ≈10.1 s). Red by R6 alone. Logged mutation: the
+     * notification bound removed ⇒ this test green.
+     */
+    @Test
+    fun notification_ten_seconds_after_the_foreground_is_red() {
+        val v =
+            violations(
+                runMs = 13_000,
+                service = { at -> if (at < 50) "ABSENT" else FG },
+                notification = { at -> flagged(10_100).takeIf { at >= 10_100 } },
+            )
+        assertRules(v, "R6")
+        assertTrue(v.single().contains("after the service's foreground"))
+    }
+
+    /** R6, second bound pinned from both sides: posted 2000 ms after FG3 (sample at 50) is green, 2001 ms is red. */
+    @Test
+    fun notification_two_seconds_after_the_foreground_is_the_limit() {
+        val service = { at: Long -> if (at < 50) "ABSENT" else FG }
+        val green = violations(service = service, notification = { at -> flagged(2_050).takeIf { at >= 2_050 } })
+        assertEquals(emptyList<String>(), green)
+        val red = violations(service = service, notification = { at -> flagged(2_051).takeIf { at >= 2_051 } })
+        assertRules(red, "R6")
     }
 
     @Test

@@ -187,6 +187,9 @@ class AppScanWorker internal constructor(
                     .setContentIntent(open)
                     .setOngoing(true)
                     .setShowWhen(false)
+                    // Shown at once: Android 12+ otherwise defers a foreground service's notification by about 10 s
+                    // (director decisions 6 §8), and a scan that ends sooner would never show it at all.
+                    .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                     .build()
             return ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         }
