@@ -278,4 +278,33 @@ class AppsModuleStateTest {
         /** When the doubles of the retry tests fail: after the stored sources were read. */
         const val FAIL_AFTER = 10L
     }
+
+    @Test
+    fun apps_tab_shows_tracker_step_stopped() =
+        runTest {
+            val seen = follow()
+            assertFalse(seen.last().trackerStepStopped)
+
+            // Any time at all, older than every other one in the cursor: no comparison is made.
+            fake.cursor.value =
+                ScanCursor(initialScanDoneMs = 9_000, lastFullReconcileMs = 9_000, trackerStepStoppedMs = 1)
+            runCurrent()
+            assertTrue(seen.last().trackerStepStopped)
+
+            fake.cursor.value = ScanCursor(trackerStepStoppedMs = 0)
+            runCurrent()
+            assertTrue("zero is a time too", seen.last().trackerStepStopped)
+        }
+
+    @Test
+    fun apps_tab_tracker_step_stopped_gone_after_a_healthy_pass() =
+        runTest {
+            fake.cursor.value = ScanCursor(initialScanDoneMs = 1, trackerStepStoppedMs = 5)
+            val seen = follow()
+            assertTrue(seen.last().trackerStepStopped)
+
+            fake.cursor.value = ScanCursor(initialScanDoneMs = 1, analyzerVersion = 2, trackerStepStoppedMs = null)
+            runCurrent()
+            assertFalse(seen.last().trackerStepStopped)
+        }
 }

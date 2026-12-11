@@ -293,6 +293,18 @@ class HomeScreenTest {
     }
 
     @Test
+    fun `apps_tab_shows_tracker_step_stopped - the notice`() {
+        showApps(PROTECTING.copy(trackerStepStopped = true))
+        rule.onNodeWithText(TRACKER_STEP_STOPPED).performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `apps_tab_tracker_step_stopped_gone_after_a_healthy_pass - no notice`() {
+        showApps(PROTECTING)
+        rule.onNodeWithText(TRACKER_STEP_STOPPED).assertDoesNotExist()
+    }
+
+    @Test
     fun threat_shield_keeps_the_protection_switch() {
         val opened = mutableListOf<Route>()
         var toggled: Boolean? = null
@@ -477,3 +489,6 @@ class HomeScreenEnglishTest {
         rule.onNodeWithText("You are protected").assertDoesNotExist()
     }
 }
+
+private const val TRACKER_STEP_STOPPED =
+    "El análisis de rastreadores se ha parado. Se volverá a intentar en la siguiente pasada."

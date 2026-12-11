@@ -41,6 +41,11 @@ data class AppsModuleState(
     val high: Int = 0,
     val failed: Int = 0,
     val root: Set<RootSignal> = emptySet(),
+    /**
+     * The scan cursor's `trackerStepStoppedMs` is set: the tracker step was stopped and no healthy full pass has ended
+     * since. Read as it is, never compared with another time (decisions D5-M8, D6).
+     */
+    val trackerStepStopped: Boolean = false,
     /** An alert would be shown now (`AppAlerts.canPost`: the permission and the «Avisos de apps» channel). */
     val notificationsAllowed: Boolean = true,
     /** The cursor, the rows or the trust list could not be read (logged, retried): nothing is claimed. */
@@ -141,6 +146,7 @@ private fun stored(
             enabled = settings.appScanEnabled,
             initialDone = cursor.initialScanDoneMs != null,
             paused = cursor.firstScanPausedMs != null,
+            trackerStepStopped = cursor.trackerStepStoppedMs != null,
             scanned = rows.size - failed,
             knownMalware = standing.count { s -> s == AlertKind.KNOWN_MALWARE },
             high = standing.count { s -> s == AlertKind.HIGH_RISK },
