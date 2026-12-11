@@ -42,6 +42,45 @@ pub const MAX_REPLY_DEX_BYTES: u64 = 512 * 1024 * 1024 + 1;
 /// quote the reply).
 const MAX_DETAIL_CHARS: usize = 200;
 
+/// Every issue code an analyzer reply about a file may carry, in the order
+/// of the table «Códigos de `issues`» in `docs/formats.md` (the rows whose
+/// origin is the analyzer; a Rust test compares the two): the codes of
+/// `scan::file` ([`FileIssue`](super::FileIssue)) and `result_limit`, which
+/// the reply's encoder adds when it drops entries (Plan 5b Task 11). The
+/// `probe_*` codes of the debug-only test hook are not here [S16].
+pub const ISSUE_CODES: &[&str] = &[
+    "structure_too_large",
+    "hash_only_format",
+    "depth",
+    "entries",
+    "total",
+    "entry_size",
+    "ratio",
+    "directory",
+    "zip64_locator",
+    "unicode_path",
+    "duplicate_names",
+    "name_too_long",
+    "dex_invalid",
+    "dex_too_large",
+    "manifest",
+    "unreadable",
+    "time_limit",
+    "findings_cap",
+    "result_limit",
+];
+
+/// Every finding code of a file reply ([`FindingCode`](super::FindingCode)),
+/// in the order of the table «Códigos de hallazgos» in `docs/formats.md`.
+pub const FINDING_CODES: &[&str] = &[
+    "office_macro",
+    "embedded_apk",
+    "embedded_executable",
+    "pdf_javascript",
+    "double_extension",
+    "misleading_name",
+];
+
 /// What a reply answers: the tracker step of an app, or the analysis of one
 /// file (Plan 5b Task 11; refused until then).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

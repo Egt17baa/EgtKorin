@@ -4,7 +4,7 @@ use proptest::prelude::*;
 
 #[path = "support/axml_writer.rs"]
 mod axml_writer;
-use axml_writer::{Spec, build, build_manifest};
+use axml_writer::{A, El, Spec, app_manifest, build, build_manifest, el, name, permission};
 
 fn expected() -> ManifestInfo {
     ManifestInfo {
@@ -14,6 +14,10 @@ fn expected() -> ManifestInfo {
             "android.permission.READ_SMS".to_string(),
         ],
         truncated: false,
+        accessibility_service: false,
+        notification_listener: false,
+        device_admin: false,
+        launcher: Some(false),
     }
 }
 
@@ -196,7 +200,13 @@ fn pool_offset_out_of_range_does_not_panic() {
             let o = 8 + 28 + i * 4;
             b[o..o + 4].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
         }
-        assert_eq!(parse_axml(&b), Some(ManifestInfo::default()));
+        assert_eq!(
+            parse_axml(&b),
+            Some(ManifestInfo {
+                launcher: Some(false),
+                ..ManifestInfo::default()
+            })
+        );
     }
 }
 
@@ -211,6 +221,215 @@ fn hostile_attribute_geometry_does_not_panic() {
         let mut b = base.clone();
         b[ext + 12..ext + 14].copy_from_slice(&0xFFFFu16.to_le_bytes());
         let _ = parse_axml(&b);
+    }
+}
+
+const ACCESSIBILITY: &str = "android.permission.BIND_ACCESSIBILITY_SERVICE";
+const LISTENER: &str = "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE";
+const DEVICE_ADMIN: &str = "android.permission.BIND_DEVICE_ADMIN";
+const MAIN: &str = "android.intent.action.MAIN";
+const LAUNCHER: &str = "android.intent.category.LAUNCHER";
+
+fn component(kind: &'static str, perm: &'static str) -> El {
+    el(kind, vec![name("x.C"), permission(perm)], vec![])
+}
+
+fn filter(action: &'static str, category: &'static str) -> El {
+    el(
+        "intent-filter",
+        vec![],
+        vec![
+            el("action", vec![name(action)], vec![]),
+            el("category", vec![name(category)], vec![]),
+        ],
+    )
+}
+
+fn activity(kind: &'static str, filters: Vec<El>) -> El {
+    el(kind, vec![name("x.Main")], filters)
+}
+
+fn parsed(children: Vec<El>) -> Vec<ManifestInfo> {
+    [false, true]
+        .into_iter()
+        .map(|utf8| parse_axml(&app_manifest(utf8, children.clone())).expect("valid"))
+        .collect()
+}
+
+#[test]
+fn service_with_bind_accessibility_detected() {
+    for i in parsed(vec![
+        component("service", "android.permission.BIND_JOB_SERVICE"),
+        component("service", ACCESSIBILITY),
+    ]) {
+        assert!(i.accessibility_service);
+        assert!(!i.notification_listener && !i.device_admin);
+        assert_eq!(i.package.as_deref(), Some("com.example.app"));
+        assert!(!i.truncated);
+    }
+    // Only a service counts, and only with that permission.
+    for i in parsed(vec![
+        component("receiver", ACCESSIBILITY),
+        component("activity", ACCESSIBILITY),
+        component("service", "android.permission.BIND_ACCESSIBILITY_SERVICE_X"),
+    ]) {
+        assert!(!i.accessibility_service);
+    }
+    // The permission named by a resource id alone (blank attribute name) is
+    // what Android reads; a `permission` attribute outside the android
+    // namespace with another resource id is not.
+    let blank = el(
+        "service",
+        vec![(A::Android("", 0x0101_0006), ACCESSIBILITY)],
+        vec![],
+    );
+    let other_id = el(
+        "service",
+        vec![(A::Android("permission", 0x7f01_0001), ACCESSIBILITY)],
+        vec![],
+    );
+    for utf8 in [false, true] {
+        let i = parse_axml(&app_manifest(utf8, vec![blank.clone()])).unwrap();
+        assert!(i.accessibility_service);
+        let i = parse_axml(&app_manifest(utf8, vec![other_id.clone()])).unwrap();
+        assert!(!i.accessibility_service);
+    }
+}
+
+#[test]
+fn notification_listener_detected() {
+    for i in parsed(vec![component("service", LISTENER)]) {
+        assert!(i.notification_listener);
+        assert!(!i.accessibility_service && !i.device_admin);
+    }
+    for i in parsed(vec![component("receiver", LISTENER)]) {
+        assert!(!i.notification_listener);
+    }
+}
+
+#[test]
+fn device_admin_receiver_detected() {
+    for i in parsed(vec![component("receiver", DEVICE_ADMIN)]) {
+        assert!(i.device_admin);
+        assert!(!i.accessibility_service && !i.notification_listener);
+    }
+    for i in parsed(vec![component("service", DEVICE_ADMIN)]) {
+        assert!(!i.device_admin);
+    }
+}
+
+#[test]
+fn launcher_activity_detected() {
+    for i in parsed(vec![
+        component("service", LISTENER),
+        activity("activity", vec![filter(MAIN, LAUNCHER)]),
+    ]) {
+        assert_eq!(i.launcher, Some(true));
+        assert!(i.notification_listener);
+    }
+    // The two may come in any order, with other entries in the filter.
+    let mixed = el(
+        "intent-filter",
+        vec![],
+        vec![
+            el("category", vec![name(LAUNCHER)], vec![]),
+            el("data", vec![name("x")], vec![]),
+            el("action", vec![name("android.intent.action.VIEW")], vec![]),
+            el("action", vec![name(MAIN)], vec![]),
+        ],
+    );
+    for i in parsed(vec![activity("activity", vec![filter(MAIN, "x"), mixed])]) {
+        assert_eq!(i.launcher, Some(true));
+    }
+}
+
+#[test]
+fn launcher_alias_detected() {
+    for i in parsed(vec![
+        activity("activity", vec![]),
+        activity("activity-alias", vec![filter(MAIN, LAUNCHER)]),
+    ]) {
+        assert_eq!(i.launcher, Some(true));
+    }
+}
+
+#[test]
+fn no_launcher_is_false() {
+    let cases = [
+        vec![],
+        vec![activity("activity", vec![])],
+        // MAIN and LAUNCHER in different filters.
+        vec![activity(
+            "activity",
+            vec![
+                filter(MAIN, "android.intent.category.DEFAULT"),
+                filter("android.intent.action.VIEW", LAUNCHER),
+            ],
+        )],
+        // A filter outside any activity.
+        vec![el(
+            "service",
+            vec![name("x.S")],
+            vec![filter(MAIN, LAUNCHER)],
+        )],
+        vec![el(
+            "receiver",
+            vec![name("x.R")],
+            vec![filter(MAIN, LAUNCHER)],
+        )],
+        // `name` outside the android namespace: Android does not read it.
+        vec![activity(
+            "activity",
+            vec![el(
+                "intent-filter",
+                vec![],
+                vec![
+                    el("action", vec![(A::Plain("name"), MAIN)], vec![]),
+                    el("category", vec![(A::Plain("name"), LAUNCHER)], vec![]),
+                ],
+            )],
+        )],
+    ];
+    for (n, children) in cases.into_iter().enumerate() {
+        for i in parsed(children) {
+            assert_eq!(i.launcher, Some(false), "case {n}");
+            assert!(!i.truncated, "case {n}");
+        }
+    }
+}
+
+#[test]
+fn truncated_launcher_is_none() {
+    for utf8 in [false, true] {
+        let b = app_manifest(
+            utf8,
+            vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+        );
+        assert_eq!(parse_axml(&b).unwrap().launcher, Some(true));
+        // Corrupt the size of the third start element (the activity): the
+        // walk stops before it.
+        let mut starts = Vec::new();
+        let mut pos = 8;
+        while pos + 8 <= b.len() {
+            if u16::from_le_bytes([b[pos], b[pos + 1]]) == 0x0102 {
+                starts.push(pos);
+            }
+            pos += le32(&b, pos + 4);
+        }
+        let mut m = b.clone();
+        m[starts[2] + 4..starts[2] + 8].copy_from_slice(&2u32.to_le_bytes());
+        let i = parse_axml(&m).expect("partial");
+        assert!(i.truncated);
+        assert_eq!(i.package.as_deref(), Some("com.example.app"));
+        assert_eq!(i.launcher, None);
+        // Truncated inside the filter, before its category: still unknown.
+        let mut m = b.clone();
+        let last = *starts.last().unwrap();
+        let end = m.len();
+        m[last + 4..last + 8].copy_from_slice(&((end - last) as u32 + 8).to_le_bytes());
+        let i = parse_axml(&m).expect("partial");
+        assert!(i.truncated);
+        assert_eq!(i.launcher, None, "the category was never read");
     }
 }
 

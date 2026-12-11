@@ -8,15 +8,14 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::archive::{Entry, EntryNames, Limits, walk_bytes_named};
+use super::archive::{Entry, EntryNames, Limits, looks_like_zip, walk_bytes_named};
 use super::axml::parse_axml;
 use super::dex::dex_type_names;
 use super::trackers::TrackerDb;
 use crate::hashset::{HashSet256, Sha256, sha256_reader};
 
-const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 /// Maximum findings kept; reaching it marks the report incomplete.
-const MAX_FINDINGS: usize = 1000;
+pub(crate) const MAX_FINDINGS: usize = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Finding {
@@ -90,7 +89,7 @@ fn basename(path: &str) -> &str {
     after_bang.rsplit('/').next().unwrap_or(after_bang)
 }
 
-fn has_double_extension(path: &str) -> bool {
+pub(crate) fn has_double_extension(path: &str) -> bool {
     let base = basename(path).to_ascii_lowercase();
     let Some((rest, last)) = base.rsplit_once('.') else {
         return false;
@@ -101,7 +100,7 @@ fn has_double_extension(path: &str) -> bool {
     DOC_EXTS.contains(&second) && EXEC_EXTS.contains(&last)
 }
 
-fn is_delim(b: u8) -> bool {
+pub(crate) fn is_delim(b: u8) -> bool {
     b.is_ascii_whitespace() || matches!(b, b'/' | b'(' | b'<' | b'[' | b'>' | b']' | b')' | 0)
 }
 
@@ -123,7 +122,7 @@ fn find_all<'a>(hay: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> 
     })
 }
 
-fn pdf_has_javascript(bytes: &[u8]) -> bool {
+pub(crate) fn pdf_has_javascript(bytes: &[u8]) -> bool {
     if !bytes.starts_with(b"%PDF-") {
         return false;
     }
@@ -135,7 +134,7 @@ fn pdf_has_javascript(bytes: &[u8]) -> bool {
 
 /// Executable formats recognised by their headers.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ExecKind {
+pub(crate) enum ExecKind {
     Elf,
     /// Windows PE (also .NET assemblies), which Android never executes.
     Pe,
@@ -143,7 +142,7 @@ enum ExecKind {
 
 /// A PE file: the `MZ` DOS header whose `e_lfanew` (offset 0x3C) points, in
 /// bounds, at the `PE\0\0` signature. `MZ` alone also starts text and data.
-fn is_pe(b: &[u8]) -> bool {
+pub(crate) fn is_pe(b: &[u8]) -> bool {
     if !b.starts_with(b"MZ") {
         return false;
     }
@@ -161,7 +160,7 @@ fn is_pe(b: &[u8]) -> bool {
         .is_some_and(|sig| sig == b"PE\0\0")
 }
 
-fn exec_kind(b: &[u8]) -> Option<ExecKind> {
+pub(crate) fn exec_kind(b: &[u8]) -> Option<ExecKind> {
     if b.starts_with(b"\x7fELF") {
         Some(ExecKind::Elf)
     } else if is_pe(b) {
@@ -171,13 +170,13 @@ fn exec_kind(b: &[u8]) -> Option<ExecKind> {
     }
 }
 
-fn ends_with_ci(s: &str, suffix: &str) -> bool {
+pub(crate) fn ends_with_ci(s: &str, suffix: &str) -> bool {
     s.len() >= suffix.len()
         && s.as_bytes()[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
 }
 
 /// `lib/<abi>/<name>.so` directly under the top-level archive.
-fn is_native_lib(path: &str, name: &str) -> bool {
+pub(crate) fn is_native_lib(path: &str, name: &str) -> bool {
     let Some(rest) = path.strip_prefix(name).and_then(|r| r.strip_prefix("!/")) else {
         return false;
     };
@@ -324,7 +323,10 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
 
     let mut incomplete = false;
     let mut apk = None;
-    if bytes.starts_with(ZIP_MAGIC) {
+    // A ZIP behind prepended data (found by its end record) is walked too
+    // (Task 9 re-review o3); one that does not open leaves the report
+    // incomplete.
+    if looks_like_zip(bytes) {
         let manifest_path = format!("{name}!/AndroidManifest.xml");
         let mut manifest: Option<Vec<u8>> = None;
         let mut manifest_seen = 0usize;

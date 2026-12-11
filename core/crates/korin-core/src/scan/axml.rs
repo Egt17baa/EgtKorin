@@ -9,11 +9,19 @@ use std::collections::{BTreeSet, HashSet};
 const RES_XML: u16 = 0x0003;
 const RES_STRING_POOL: u16 = 0x0001;
 const RES_XML_START_ELEMENT: u16 = 0x0102;
+const RES_XML_END_ELEMENT: u16 = 0x0103;
 const RES_XML_RESOURCE_MAP: u16 = 0x0180;
 const UTF8_FLAG: u32 = 0x100;
 const TYPE_STRING: u8 = 0x03;
 const NO_VALUE: u32 = 0xFFFF_FFFF;
 const ANDROID_NAME_RES_ID: u32 = 0x0101_0003;
+const ANDROID_PERMISSION_RES_ID: u32 = 0x0101_0006;
+const ANDROID_NS: &[u8] = b"http://schemas.android.com/apk/res/android";
+const BIND_ACCESSIBILITY: &[u8] = b"android.permission.BIND_ACCESSIBILITY_SERVICE";
+const BIND_LISTENER: &[u8] = b"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE";
+const BIND_DEVICE_ADMIN: &[u8] = b"android.permission.BIND_DEVICE_ADMIN";
+const ACTION_MAIN: &[u8] = b"android.intent.action.MAIN";
+const CATEGORY_LAUNCHER: &[u8] = b"android.intent.category.LAUNCHER";
 const ATTR_MIN_SIZE: usize = 20;
 /// Longest string (code units for UTF-16, bytes for UTF-8) that is decoded.
 const MAX_STR: usize = 4096;
@@ -35,6 +43,16 @@ pub struct ManifestInfo {
     /// permissions were declared, or a malformed chunk ended the walk. What was found is kept,
     /// but the list may be incomplete.
     pub truncated: bool,
+    /// A `service` whose `android:permission` is `BIND_ACCESSIBILITY_SERVICE`.
+    pub accessibility_service: bool,
+    /// A `service` whose `android:permission` is `BIND_NOTIFICATION_LISTENER_SERVICE`.
+    pub notification_listener: bool,
+    /// A `receiver` whose `android:permission` is `BIND_DEVICE_ADMIN`.
+    pub device_admin: bool,
+    /// Some `activity` or `activity-alias` has an `intent-filter` with both the action
+    /// `MAIN` and the category `LAUNCHER`: `Some(true)`. `Some(false)` when the whole
+    /// manifest was read without finding one; `None` when it was not ([`Self::truncated`]).
+    pub launcher: Option<bool>,
 }
 
 fn u16_at(b: &[u8], off: usize) -> Option<u16> {
@@ -164,17 +182,57 @@ impl<'a> StringPool<'a> {
 enum Kind {
     Manifest,
     Permission,
+    Service,
+    Receiver,
+    /// `activity` or `activity-alias`.
+    Activity,
+    IntentFilter,
+    Action,
+    Category,
 }
 
 fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
-    if pool.eq_ascii(idx, b"manifest") {
-        Some(Kind::Manifest)
-    } else if pool.eq_ascii(idx, b"uses-permission")
-        || pool.eq_ascii(idx, b"uses-permission-sdk-23")
-    {
-        Some(Kind::Permission)
-    } else {
-        None
+    const NAMES: [(&[u8], Kind); 10] = [
+        (b"manifest", Kind::Manifest),
+        (b"uses-permission", Kind::Permission),
+        (b"uses-permission-sdk-23", Kind::Permission),
+        (b"service", Kind::Service),
+        (b"receiver", Kind::Receiver),
+        (b"activity", Kind::Activity),
+        (b"activity-alias", Kind::Activity),
+        (b"intent-filter", Kind::IntentFilter),
+        (b"action", Kind::Action),
+        (b"category", Kind::Category),
+    ];
+    NAMES
+        .iter()
+        .find(|(name, _)| pool.eq_ascii(idx, name))
+        .map(|&(_, kind)| kind)
+}
+
+/// Where the walk is among the components of the manifest, for the launcher
+/// rule: element depth, and the depth of the open activity and of its open
+/// intent filter.
+#[derive(Default)]
+struct Components {
+    depth: usize,
+    activity: Option<usize>,
+    filter: Option<usize>,
+    main: bool,
+    category_launcher: bool,
+    launcher: bool,
+}
+
+impl Components {
+    fn end(&mut self) {
+        if self.filter == Some(self.depth) {
+            self.launcher |= self.main && self.category_launcher;
+            self.filter = None;
+        }
+        if self.activity == Some(self.depth) {
+            self.activity = None;
+        }
+        self.depth = self.depth.saturating_sub(1);
     }
 }
 
@@ -196,6 +254,124 @@ impl Decoded {
     }
 }
 
+/// One attribute of a start element: namespace, name and the string index
+/// of its value (the typed value when it is a string, else the raw value;
+/// `None` when it has neither).
+struct Attr {
+    ns: u32,
+    name: u32,
+    value: Option<u32>,
+}
+
+/// The attributes of the start element `chunk` (extension at `ext`), up to
+/// the first that does not fit in the chunk.
+fn attributes(chunk: &[u8], ext: usize) -> Option<impl Iterator<Item = Attr> + '_> {
+    let attr_start = usize::from(u16_at(chunk, ext.checked_add(8)?)?);
+    let attr_size = usize::from(u16_at(chunk, ext.checked_add(10)?)?);
+    let attr_count = usize::from(u16_at(chunk, ext.checked_add(12)?)?);
+    if attr_size < ATTR_MIN_SIZE {
+        return None;
+    }
+    let base = ext.checked_add(attr_start)?;
+    Some((0..attr_count).map_while(move |i| {
+        let a = i.checked_mul(attr_size).and_then(|o| base.checked_add(o))?;
+        if a.checked_add(ATTR_MIN_SIZE)? > chunk.len() {
+            return None;
+        }
+        let raw = u32_at(chunk, a + 8)?;
+        let data_type = *chunk.get(a + 15)?;
+        let data = u32_at(chunk, a + 16)?;
+        // When dataType is 0x03 and the data index is invalid there is no
+        // rawValue fallback: the attribute has no value.
+        let value = if data_type == TYPE_STRING {
+            Some(data)
+        } else {
+            (raw != NO_VALUE).then_some(raw)
+        };
+        Some(Attr {
+            ns: u32_at(chunk, a)?,
+            name: u32_at(chunk, a + 4)?,
+            value,
+        })
+    }))
+}
+
+/// `android:permission`, the attribute Android reads by its resource id; an
+/// attribute without one counts when it is named `permission` (more than
+/// Android reads, never less).
+fn is_permission_attr(pool: &StringPool<'_>, res_map: Option<&[u8]>, a: &Attr) -> bool {
+    match res_id(res_map, a.name) {
+        Some(id) if id != 0 => id == ANDROID_PERMISSION_RES_ID,
+        _ => pool.eq_ascii(a.name, b"permission"),
+    }
+}
+
+/// `android:name` as Android reads it on an `action` or `category`: by
+/// namespace and name, not by resource id.
+fn is_android_name_attr(pool: &StringPool<'_>, a: &Attr) -> bool {
+    pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"name")
+}
+
+/// The facts of a `service`, `receiver`, activity, `intent-filter`,
+/// `action` or `category` start element (at `comp.depth`, already counted).
+fn handle_component(
+    kind: Kind,
+    chunk: &[u8],
+    ext: usize,
+    pool: &StringPool<'_>,
+    res_map: Option<&[u8]>,
+    info: &mut ManifestInfo,
+    comp: &mut Components,
+) -> Option<()> {
+    match kind {
+        Kind::Service | Kind::Receiver => {
+            for a in attributes(chunk, ext)? {
+                let Some(v) = a.value else { continue };
+                if !is_permission_attr(pool, res_map, &a) {
+                    continue;
+                }
+                if kind == Kind::Service {
+                    info.accessibility_service |= pool.eq_ascii(v, BIND_ACCESSIBILITY);
+                    info.notification_listener |= pool.eq_ascii(v, BIND_LISTENER);
+                } else {
+                    info.device_admin |= pool.eq_ascii(v, BIND_DEVICE_ADMIN);
+                }
+            }
+        }
+        Kind::Activity => {
+            if comp.activity.is_none() {
+                comp.activity = Some(comp.depth);
+            }
+        }
+        Kind::IntentFilter => {
+            if comp.activity.is_some() && comp.filter.is_none() {
+                comp.filter = Some(comp.depth);
+                comp.main = false;
+                comp.category_launcher = false;
+            }
+        }
+        Kind::Action | Kind::Category => {
+            if comp.filter.and_then(|f| f.checked_add(1)) != Some(comp.depth) {
+                return Some(());
+            }
+            for a in attributes(chunk, ext)? {
+                let Some(v) = a.value else { continue };
+                if !is_android_name_attr(pool, &a) {
+                    continue;
+                }
+                if kind == Kind::Action {
+                    comp.main |= pool.eq_ascii(v, ACTION_MAIN);
+                } else {
+                    comp.category_launcher |= pool.eq_ascii(v, CATEGORY_LAUNCHER);
+                }
+            }
+        }
+        Kind::Manifest | Kind::Permission => {}
+    }
+    Some(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_start(
     chunk: &[u8],
     header_size: usize,
@@ -204,42 +380,25 @@ fn handle_start(
     info: &mut ManifestInfo,
     perms: &mut BTreeSet<String>,
     dec: &mut Decoded,
+    comp: &mut Components,
 ) -> Option<()> {
     let ext = header_size;
     let kind = element_kind(pool, u32_at(chunk, ext.checked_add(4)?)?)?;
-    let attr_start = usize::from(u16_at(chunk, ext.checked_add(8)?)?);
-    let attr_size = usize::from(u16_at(chunk, ext.checked_add(10)?)?);
-    let attr_count = usize::from(u16_at(chunk, ext.checked_add(12)?)?);
-    if attr_size < ATTR_MIN_SIZE {
-        return None;
+    if !matches!(kind, Kind::Manifest | Kind::Permission) {
+        return handle_component(kind, chunk, ext, pool, res_map, info, comp);
     }
-    let base = ext.checked_add(attr_start)?;
-    for i in 0..attr_count {
-        let a = match i.checked_mul(attr_size).and_then(|o| base.checked_add(o)) {
-            Some(a) if a.checked_add(ATTR_MIN_SIZE)? <= chunk.len() => a,
-            _ => break,
-        };
-        let name_idx = u32_at(chunk, a + 4)?;
-        let raw = u32_at(chunk, a + 8)?;
-        let data_type = *chunk.get(a + 15)?;
-        let data = u32_at(chunk, a + 16)?;
+    for a in attributes(chunk, ext)? {
         let wanted = match kind {
-            Kind::Manifest => pool.eq_ascii(name_idx, b"package"),
-            Kind::Permission => {
-                pool.eq_ascii(name_idx, b"name")
-                    || res_id(res_map, name_idx) == Some(ANDROID_NAME_RES_ID)
+            Kind::Manifest => pool.eq_ascii(a.name, b"package"),
+            _ => {
+                pool.eq_ascii(a.name, b"name")
+                    || res_id(res_map, a.name) == Some(ANDROID_NAME_RES_ID)
             }
         };
         if !wanted {
             continue;
         }
-        // When dataType is 0x03 and the data index is invalid there is no
-        // rawValue fallback: the attribute is skipped.
-        let value_idx = if data_type == TYPE_STRING {
-            data
-        } else if raw != NO_VALUE {
-            raw
-        } else {
+        let Some(value_idx) = a.value else {
             continue;
         };
         if dec.exhausted() {
@@ -261,8 +420,8 @@ fn handle_start(
                     info.package = Some(value);
                 }
             }
-            Kind::Permission if value.is_empty() => {}
-            Kind::Permission => {
+            _ if value.is_empty() => {}
+            _ => {
                 if perms.len() < MAX_PERMISSIONS || perms.contains(&value) {
                     perms.insert(value);
                 } else {
@@ -292,6 +451,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     let mut pool: Option<StringPool<'_>> = None;
     let mut res_map: Option<&[u8]> = None;
     let mut dec = Decoded::default();
+    let mut comp = Components::default();
     let mut pos = file_header;
     let mut clean = true;
 
@@ -329,10 +489,14 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             }
             RES_XML_RESOURCE_MAP => res_map = chunk.get(hs..),
             RES_XML_START_ELEMENT if hs >= 16 => {
+                comp.depth = comp.depth.saturating_add(1);
                 if let Some(p) = pool.as_ref() {
-                    let _ = handle_start(chunk, hs, p, res_map, &mut info, &mut perms, &mut dec);
+                    let _ = handle_start(
+                        chunk, hs, p, res_map, &mut info, &mut perms, &mut dec, &mut comp,
+                    );
                 }
             }
+            RES_XML_END_ELEMENT if hs >= 16 => comp.end(),
             _ => {}
         }
         pos = end;
@@ -344,6 +508,11 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     }
     // A malformed chunk stopped the walk: whatever followed it was never seen.
     info.truncated |= !clean;
+    info.launcher = if comp.launcher {
+        Some(true)
+    } else {
+        (!info.truncated).then_some(false)
+    };
     Some(info)
 }
 

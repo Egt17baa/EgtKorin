@@ -269,6 +269,23 @@ pub fn app_trackers<R: Read + Seek>(
     )
 }
 
+/// The tracker step on one archive (a top-level APK of `scan::file`), with
+/// the caller's deadline and `limits.max_total_dex_bytes` of DEX.
+pub(crate) fn file_trackers<R: Read + Seek>(
+    file: &mut R,
+    trackers: &TrackerDb,
+    limits: &AppLimits,
+    deadline: &dyn Deadline,
+) -> AppTrackers {
+    trackers_with_clock(
+        [Ok(file)],
+        trackers,
+        limits,
+        limits.max_total_dex_bytes,
+        deadline,
+    )
+}
+
 fn file_result(
     hashed: Result<(Sha256, u64), ScanIssue>,
     hashes: Option<&HashSet256>,
@@ -378,7 +395,7 @@ fn trackers_with_clock<'r, R: Read + Seek + 'r>(
     trackers: &TrackerDb,
     limits: &AppLimits,
     dex_bytes: u64,
-    clock: &Clock,
+    clock: &dyn Deadline,
 ) -> AppTrackers {
     let mut dex = DexPhase {
         trackers,
@@ -409,7 +426,7 @@ fn trackers_with_clock<'r, R: Read + Seek + 'r>(
 struct DexPhase<'a> {
     trackers: &'a TrackerDb,
     limits: &'a AppLimits,
-    clock: &'a Clock,
+    clock: &'a dyn Deadline,
     /// Uncompressed DEX bytes this call may read.
     dex_bytes: u64,
     /// Uncompressed DEX bytes read so far, probe bytes included.

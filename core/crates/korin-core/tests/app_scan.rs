@@ -1343,3 +1343,59 @@ fn non_regular_file_is_unreadable() {
     let err = PositionalFile::new(std::fs::File::open(&sub).unwrap()).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
 }
+
+/// Replaces the name `from` with `to` (same length) in the local header
+/// and/or the directory record of an archive.
+fn rename(z: &mut [u8], from: &[u8], to: &[u8], local: bool, central: bool) {
+    assert_eq!(from.len(), to.len());
+    let mut patched = 0;
+    for i in 0..z.len().saturating_sub(4) {
+        let name_at = match &z[i..i + 4] {
+            b"PK\x03\x04" if local => i + 30,
+            b"PK\x01\x02" if central => i + 46,
+            _ => continue,
+        };
+        if z.get(name_at..name_at + from.len()) == Some(from) {
+            z[name_at..name_at + from.len()].copy_from_slice(to);
+            patched += 1;
+        }
+    }
+    assert_eq!(patched, usize::from(local) + usize::from(central));
+}
+
+/// Task 9 re-review o2: the cases that hid data from the ZIP walk (D: a name
+/// ending in `\`; G: a directory record and a local header that name the
+/// entry differently), in the tracker step. The step reads the DEX Android
+/// runs: ART opens `classes*.dex` by its exact directory name through
+/// libziparchive, which also refuses an entry whose local name differs from
+/// its directory name. So a `classes.dex\` entry, and a DEX that only its
+/// local header names, are never run, and are not the app's DEX. A DEX the
+/// directory names is read whatever its local header says (more than
+/// Android would run, never less).
+#[test]
+fn directory_like_and_local_names_follow_what_android_runs() {
+    let d = dir();
+    let dex = build_dex(&[FAKE]);
+    let read = |name: &str, z: &[u8]| {
+        let p = write(&d, name, z);
+        readers_scan(&[&p], &AppLimits::default(), &budget())
+    };
+    // D: `classes.dex\`.
+    let mut z = zip_with(&[("classes.dexX", &dex)], CompressionMethod::Stored);
+    rename(&mut z, b"classes.dexX", b"classes.dex\\", true, true);
+    let t = read("D.apk", &z);
+    assert!(t.trackers.is_empty());
+    assert!(t.issues.is_empty(), "{:?}", t.issues);
+    // G: directory `aaaaaaaaaa/`, local `classes.dex`, data present.
+    let mut g = zip_with(&[("classes.dex", &dex)], CompressionMethod::Stored);
+    rename(&mut g, b"classes.dex", b"aaaaaaaaaa/", false, true);
+    let t = read("G.apk", &g);
+    assert!(t.trackers.is_empty());
+    assert!(t.issues.is_empty(), "{:?}", t.issues);
+    // The other way round: the directory names the DEX, the local header a
+    // directory. It is read.
+    let mut g2 = zip_with(&[("classes.dex", &dex)], CompressionMethod::Stored);
+    rename(&mut g2, b"classes.dex", b"aaaaaaaaaa/", true, false);
+    let t = read("G2.apk", &g2);
+    assert_eq!(t.trackers, vec!["fake".to_string()]);
+}

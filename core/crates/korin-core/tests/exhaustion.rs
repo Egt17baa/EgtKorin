@@ -902,7 +902,14 @@ fn fake_end_chain_in_stored_resource_does_not_blind_top_level() {
     let apk = zip_with(&files, CompressionMethod::Stored);
     let w = walk_zip(&apk, "t.apk", &Limits::default(), &mut |_, _| {});
     assert_eq!(w.entries.len(), 3);
-    assert!(!w.incomplete);
+    // Plan 5b Task 10 (Task 9 re-review o3): the pad ends with an end record,
+    // so it is tried as a ZIP behind other data; its displaced ZIP64 locator
+    // refuses it, which makes the walk incomplete. The top level is still
+    // walked in full.
+    assert_eq!(
+        w.issues.iter().copied().collect::<Vec<_>>(),
+        vec![korin_core::scan::WalkIssue::Zip64Locator]
+    );
 
     let bad = sha256_reader(&d[..]).unwrap();
     let hashes = HashSet256::build(vec![bad]);
@@ -917,7 +924,7 @@ fn fake_end_chain_in_stored_resource_does_not_blind_top_level() {
     };
     let r = scan_bytes("t.apk", &apk, &ctx);
     assert_eq!(r.verdict, Verdict::Malware);
-    assert!(!r.incomplete);
+    assert!(r.incomplete, "the pad is refused as a ZIP (o3)");
     let info = r.apk.expect("apk report");
     assert_eq!(info.package.as_deref(), Some("com.example.app"));
     assert_eq!(info.trackers, vec!["x".to_string()]);
@@ -936,7 +943,12 @@ fn fake_end_chain_before_real_record_does_not_skip_nested() {
         CompressionMethod::Stored,
     );
     let w = walk_zip(&nested(inner), "t.zip", &Limits::default(), &mut |_, _| {});
-    assert!(!w.incomplete);
+    // The pad itself ends with an end record: tried as a ZIP and refused
+    // (o3, Plan 5b Task 10); the nested archive is walked all the same.
+    assert_eq!(
+        w.issues.iter().copied().collect::<Vec<_>>(),
+        vec![korin_core::scan::WalkIssue::Zip64Locator]
+    );
     assert_eq!(w.entries.len(), 3);
     assert!(w.entries.iter().any(|e| e.path == "t.zip!/in.zip!/a.txt"));
 }

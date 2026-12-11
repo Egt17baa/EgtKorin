@@ -9,6 +9,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 
+use zip::read::HasZipMetadata;
+
 use crate::hashset::{Sha256, sha256_reader};
 
 /// Minimum ratio-based cap: tiny entries that compress extremely well (a few
@@ -873,17 +875,199 @@ fn directory_issue<R: Read + Seek>(r: &mut R, depth: u32, st: &State<'_, '_>) ->
     None
 }
 
-/// The name bytes of the local header at `at`.
-fn local_name<R: Read + Seek>(r: &mut R, at: u64) -> io::Result<Vec<u8>> {
-    r.seek(SeekFrom::Start(at))?;
-    let mut fixed = [0u8; 30];
+/// Positions `r` at `at`, relative to where it is, so that a buffered
+/// reader keeps its buffer when `at` is in it (Task 9 re-review r2-m1: an
+/// absolute seek drops it, and a header read then refills 8 KiB).
+fn seek_near<R: Read + Seek + ?Sized>(r: &mut R, at: u64) -> io::Result<()> {
+    let here = r.stream_position()?;
+    match i64::try_from(i128::from(at) - i128::from(here)) {
+        Ok(delta) => r.seek_relative(delta),
+        Err(_) => r.seek(SeekFrom::Start(at)).map(drop),
+    }
+}
+
+/// Local header signature, fixed part and Zip64 field id.
+const LFH_LEN: u64 = 30;
+const ZIP64_EXTRA_ID: u64 = 0x0001;
+/// General purpose flag: CRC and sizes follow the data (data descriptor).
+const FLAG_DATA_DESCRIPTOR: u16 = 0x0008;
+const DESCRIPTOR_MAGIC: &[u8] = b"PK\x07\x08";
+
+/// What the local header of an entry says.
+#[derive(Debug)]
+pub(crate) struct LocalHeader {
+    flags: u16,
+    method: u16,
+    crc: u32,
+    /// `None`: a 32-bit field says 0xFFFFFFFF and no Zip64 field gives it.
+    compressed: Option<u64>,
+    uncompressed: Option<u64>,
+    pub(crate) name: Vec<u8>,
+    /// Where the entry's data starts, by this header.
+    data_start: u64,
+}
+
+/// Reads the local header at `at` (its fixed part, name and, only when a
+/// size needs it, its extra field).
+pub(crate) fn local_header<R: Read + Seek + ?Sized>(r: &mut R, at: u64) -> io::Result<LocalHeader> {
+    seek_near(r, at)?;
+    let mut fixed = [0u8; LFH_LEN as usize];
     r.read_exact(&mut fixed)?;
     if &fixed[..4] != ZIP_MAGIC {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let mut name = vec![0u8; usize::from(u16::from_le_bytes([fixed[26], fixed[27]]))];
+    let u16_at = |o: usize| u16::from_le_bytes([fixed[o], fixed[o + 1]]);
+    let u32_at =
+        |o: usize| u32::from_le_bytes([fixed[o], fixed[o + 1], fixed[o + 2], fixed[o + 3]]);
+    let (name_len, extra_len) = (u16_at(26), u16_at(28));
+    let mut name = vec![0u8; usize::from(name_len)];
     r.read_exact(&mut name)?;
-    Ok(name)
+    let (c32, u32_) = (u32_at(18), u32_at(22));
+    let mut compressed = Some(u64::from(c32));
+    let mut uncompressed = Some(u64::from(u32_));
+    if c32 == u32::MAX || u32_ == u32::MAX {
+        let mut extra = vec![0u8; usize::from(extra_len)];
+        r.read_exact(&mut extra)?;
+        // APPNOTE 4.5.3: the 64-bit sizes of the fields that are 0xFFFFFFFF,
+        // uncompressed first.
+        let zip64 = extra_fields(&extra).find(|(id, _)| *id == ZIP64_EXTRA_ID);
+        let mut at = 0;
+        let mut next = |data: &[u8]| {
+            let v = le_u64(data, at);
+            at += 8;
+            v
+        };
+        let data = zip64.map_or(&[][..], |(_, d)| d);
+        if u32_ == u32::MAX {
+            uncompressed = next(data);
+        }
+        if c32 == u32::MAX {
+            compressed = next(data);
+        }
+    }
+    let data_start = at
+        .checked_add(LFH_LEN + u64::from(name_len) + u64::from(extra_len))
+        .ok_or(io::ErrorKind::InvalidData)?;
+    Ok(LocalHeader {
+        flags: u16_at(6),
+        method: u16_at(8),
+        crc: u32_at(14),
+        compressed,
+        uncompressed,
+        name,
+        data_start,
+    })
+}
+
+/// The `(id, data)` of each field of extra-field bytes, up to the first
+/// whose declared size overruns them.
+fn extra_fields(mut extra: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
+    std::iter::from_fn(move || {
+        let (id, size) = (le_u16(extra, 0)?, le_u16(extra, 2)?);
+        let data = extra.get(4..4 + size as usize)?;
+        extra = &extra[4 + size as usize..];
+        Some((id, data))
+    })
+}
+
+/// Whether the local header of an entry agrees with its directory record
+/// on what a streaming reader (`ZipInputStream`) goes by: the data
+/// descriptor flag, the method, and the CRC and sizes (in the header, or
+/// in the data descriptor after the data, which is read to check it).
+/// Task 9 re-review o1: a reader that follows the local headers must not
+/// get other data than the walk reads.
+fn local_agrees<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    local: &LocalHeader,
+    entry: &impl HasZipMetadata,
+) -> io::Result<bool> {
+    let meta = entry.get_metadata();
+    let descriptor = local.flags & FLAG_DATA_DESCRIPTOR != 0;
+    if descriptor != meta.is_using_data_descriptor() {
+        return Ok(false);
+    }
+    let method_agrees = match meta.compression_method {
+        zip::CompressionMethod::Stored => local.method == 0,
+        zip::CompressionMethod::Deflated => local.method == 8,
+        // Any other method is unreadable to the walk anyway.
+        _ => true,
+    };
+    if !method_agrees {
+        return Ok(false);
+    }
+    let (crc, csize, usize_) = (meta.crc32, meta.compressed_size, meta.uncompressed_size);
+    if !descriptor {
+        return Ok(local.crc == crc
+            && local.compressed == Some(csize)
+            && local.uncompressed == Some(usize_));
+    }
+    // With a descriptor the header's fields are zero (or the true values).
+    let zero_or = |v: Option<u64>, want: u64| v.is_some_and(|v| v == 0 || v == want);
+    if !(local.crc == 0 || local.crc == crc)
+        || !zero_or(local.compressed, csize)
+        || !zero_or(local.uncompressed, usize_)
+    {
+        return Ok(false);
+    }
+    let Some(at) = local.data_start.checked_add(csize) else {
+        return Ok(false);
+    };
+    seek_near(r, at)?;
+    let mut d = Vec::with_capacity(24);
+    r.take(24).read_to_end(&mut d)?;
+    // APPNOTE 4.3.9: an optional signature, the CRC, then both sizes in 4
+    // bytes each (8 in a Zip64 entry). Any reading that matches agrees.
+    let bodies = [Some(&d[..]), d.strip_prefix(DESCRIPTOR_MAGIC)];
+    Ok(bodies.into_iter().flatten().any(|b| {
+        le_u32(b, 0) == Some(u64::from(crc))
+            && ((le_u32(b, 4) == Some(csize) && le_u32(b, 8) == Some(usize_))
+                || (le_u64(b, 4) == Some(csize) && le_u64(b, 12) == Some(usize_)))
+    }))
+}
+
+/// Whether the last [`EOCD_WINDOW`] bytes of a `len`-byte source, `tail`
+/// (which starts at `tail_start`), hold an end-of-central-directory record
+/// whose comment fits in the source: a ZIP that an end-record reader
+/// (`java.util.zip.ZipFile`, the ZIP reader here) opens, even behind other
+/// data (Task 9 re-review o3).
+pub(crate) fn tail_has_end_record(tail: &[u8], tail_start: u64, len: u64) -> bool {
+    let from = len
+        .saturating_sub(EOCD_WINDOW as u64)
+        .saturating_sub(tail_start);
+    let Ok(from) = usize::try_from(from) else {
+        return false;
+    };
+    tail.get(from..).is_some_and(|t| {
+        t.windows(4).enumerate().any(|(i, w)| {
+            w == EOCD_MAGIC
+                && le_u16(t, i + 20).is_some_and(|comment| {
+                    (tail_start + (from + i) as u64)
+                        .checked_add(EOCD_LEN as u64 + comment)
+                        .is_some_and(|end| end <= len)
+                })
+        })
+    })
+}
+
+/// Whether `bytes` are a ZIP the walk opens: a local header first, or an
+/// end record at the end (a ZIP behind prepended data, such as a
+/// self-extracting archive, Task 9 re-review o3).
+pub(crate) fn looks_like_zip(bytes: &[u8]) -> bool {
+    bytes.starts_with(ZIP_MAGIC) || tail_has_end_record(bytes, 0, bytes.len() as u64)
+}
+
+/// Whether the `len` bytes of `r` end with an end record (see
+/// [`tail_has_end_record`]); reads only the last [`EOCD_WINDOW`] bytes.
+pub(crate) fn reader_has_end_record<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    len: u64,
+) -> io::Result<bool> {
+    let start = len.saturating_sub(EOCD_WINDOW as u64);
+    let mut tail =
+        vec![0u8; usize::try_from(len - start).map_err(|_| io::ErrorKind::InvalidInput)?];
+    r.seek(SeekFrom::Start(start))?;
+    r.read_exact(&mut tail)?;
+    Ok(tail_has_end_record(&tail, start, len))
 }
 
 /// Walks one archive level read through `r`; nested archives are walked
@@ -955,13 +1139,18 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
         let central_raw = headers
             .get(&entry.central_header_start())
             .map_or(entry.name_raw(), |h| h.header.as_slice());
-        match local_name(r, entry.header_start()) {
-            Ok(local) if local != central_raw => st.walk.flag(WalkIssue::UnicodePath),
-            Ok(_) => {}
-            Err(_) => {
-                st.walk.flag(WalkIssue::Unreadable);
-                continue;
-            }
+        let Ok(local) = local_header(r, entry.header_start()) else {
+            st.walk.flag(WalkIssue::Unreadable);
+            continue;
+        };
+        if local.name != central_raw {
+            st.walk.flag(WalkIssue::UnicodePath);
+        }
+        // o1: the local header's flags, method, CRC and sizes (or its data
+        // descriptor) must agree with the directory record, or a reader
+        // that follows the local headers may get other data.
+        if !local_agrees(r, &local, &entry).unwrap_or(false) {
+            st.walk.flag(WalkIssue::Unreadable);
         }
         // Skipped as a directory only when every name ends in `/` (Android
         // treats only `/` as a directory; zip also takes `\`) and it holds
@@ -1071,7 +1260,7 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
             continue;
         }
         (st.visit)(&entry, &data, &names);
-        let nested = data.starts_with(ZIP_MAGIC);
+        let nested = looks_like_zip(&data);
         let path = entry.path.clone();
         st.walk.entries.push(entry);
         if nested {
