@@ -25,12 +25,12 @@ enum class SweepReason { APP_START, PASS_START, PERMISSION_GRANTED }
  * The alert sweep (spec Plan 5b §5.2 points 4–6, §5.12): a verdict reaches the user even if the process died between
  * storing it and alerting, and what was found without the notification permission is posted once it is allowed.
  *
- * For each ledger: every pending retirement is carried out (cancel, then the mark becomes null); then, only if
- * [canPost], every pending alert is posted and its mark written (risk alerts grouped and silent, with the group's
- * summary; known malware one by one, with sound). Without permission nothing is posted and no mark is written. Last,
- * every active notification a ledger [AlertLedger.owns] whose key has no row is cancelled (an app removed while the
- * process was dying); notifications no ledger owns are never touched. A dismissed alert does not come back: dismissing
- * it does not clear its mark.
+ * For each ledger that is [AlertLedger.enabled] (its module on): every pending retirement is carried out (cancel, then
+ * the mark becomes null); then, only if [canPost], every pending alert is posted and its mark written (risk alerts
+ * grouped and silent, with the group's summary; known malware one by one, with sound). Without permission nothing is
+ * posted and no mark is written. Last, every active notification a ledger [AlertLedger.owns] whose key has no row is
+ * cancelled (an app removed while the process was dying); notifications no ledger owns are never touched. A dismissed
+ * alert does not come back: dismissing it does not clear its mark.
  *
  * Every step is contained: a failure is logged and the sweep goes on; only cancellation passes, and a publish and its
  * mark run to the end once started. Sweeps, and the writes that share [exclusive] (the app scanner's write, publish and
@@ -47,15 +47,17 @@ class AlertSweeper internal constructor(
     suspend fun sweep(reason: SweepReason): Int =
         exclusive {
             val permitted = contained(reason, "notification state", false) { canPost() }
+            // A ledger whose module is off, or whose state cannot be read, is left as it is.
+            val open = ledgers.filter { contained(reason, "ledger state", false) { it.enabled() } }
             var posted = 0
-            for (ledger in ledgers) {
+            for (ledger in open) {
                 val entries = contained(reason, "pending rows", emptyList()) { ledger.pending() }
                 // Retirements first, so a group's summary is counted from what stays.
                 for (entry in entries.sortedBy { it.action is AlertAction.Post }) {
                     if (contained(reason, "one alert", false) { carryOut(ledger, entry, permitted) }) posted++
                 }
             }
-            contained(reason, "orphan alerts", Unit) { cancelOrphans() }
+            contained(reason, "orphan alerts", Unit) { cancelOrphans(open) }
             posted
         }
 
@@ -90,9 +92,9 @@ class AlertSweeper internal constructor(
             }
         }
 
-    private suspend fun cancelOrphans() {
+    private suspend fun cancelOrphans(open: List<AlertLedger>) {
         val active = port.active()
-        for (ledger in ledgers) {
+        for (ledger in open) {
             val owned = active.mapNotNull { ledger.owns(it) }.toSet()
             if (owned.isEmpty()) continue
             val live = ledger.liveKeys()

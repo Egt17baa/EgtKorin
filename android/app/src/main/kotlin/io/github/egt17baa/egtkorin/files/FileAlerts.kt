@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.graphics.drawable.Icon
+import android.service.notification.StatusBarNotification
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.AlertPort
+import io.github.egt17baa.egtkorin.apps.AppAlerts
+import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.apps.Published
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.text.DisplayText
+import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * The file alerts (spec Plan 5b §5.7, Task 17): channel «Avisos de archivos» ([CHANNEL], high importance), one
+ * notification per file row (tag [pathTag]) or quarantine row (tag [quarantineTag]), id [ID]. It is the queue's
+ * [FileAlertSink]: [publish] posts what [FileAlertKind.of] says the row merits, or cancels it; the caller decides when
+ * (from the stored mark) and writes the mark from what it returns.
+ *
+ * - [FileAlertKind.MOVED] (a quarantine row): never grouped, with sound; «Restaurar», «Borrar», «Ver detalles», which
+ *   only open the app [N15].
+ * - [FileAlertKind.NOT_MOVED]: never grouped, with sound; it says why (`files_not_moved_*`, or
+ *   `files_move_failed_other` for a cause EgtKorin does not know); «Ver detalles».
+ * - [FileAlertKind.RISK]: group [GROUP_RISK]; inside one [batch] only the first sounds; from two a silent count-only
+ *   summary ([SUMMARY_ID]); «Mover a cuarentena» (to [FileActionReceiver]) and «Ver detalles».
+ * - The name is someone else's text: [DisplayText.clean], 40 characters, with its folder (its last segment, cleaned) as
+ *   the sub text; never the whole path. Lock screen (CRY-009): private, public version «EgtKorin» and
+ *   `files_alert_public`. Every action asks to unlock the phone.
+ * - Notifications not allowed, or this channel off ([canPost]): nothing is posted, [Published.NOT_PERMITTED]. Every
+ *   call is contained: a failure is logged ([Published.NOTHING]) and the queue goes on.
+ */
+@Suppress("TooManyFunctions") // Small builders, one per notification part.
+class FileAlerts internal constructor(
+    context: Context,
+    private val port: AlertPort,
+) : FileAlertSink {
+    constructor(context: Context) : this(context, AppAlerts.managerPort(context))
+
+    private val ctx = context.applicationContext
+
+    /** «A risk alert already sounded in this pass», carried by the pass's coroutine (see `AppAlerts.batch`). */
+    private val passSounded = ThreadLocal<AtomicBoolean?>()
+    private val channelReady = AtomicBoolean(false)
+
+    /** Creates (or renames) the channel; Android keeps the user's own changes to it. */
+    fun createChannel() {
+        val name = ctx.getString(R.string.files_alert_channel)
+        val channel = NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_HIGH)
+        channel.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        ctx.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        channelReady.set(true)
+    }
+
+    /** Whether an alert would be shown now: notifications allowed and this channel not turned off. */
+    @Suppress("TooGenericExceptionCaught") // A notification state that cannot be read is "cannot post".
+    fun canPost(): Boolean =
+        try {
+            val manager = ctx.getSystemService(NotificationManager::class.java)
+            manager != null &&
+                manager.areNotificationsEnabled() &&
+                manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        } catch (e: RuntimeException) {
+            safeLog("file alert: notification state unreadable", e)
+            false
+        }
+
+    /** One pass of the queue: inside it only the first risk alert sounds. Nested calls are one pass. */
+    override suspend fun <T> batch(block: suspend () -> T): T {
+        if (passSounded.get() != null) return block()
+        return withContext(passSounded.asContextElement(AtomicBoolean(false))) { block() }
+    }
+
+    override fun publish(
+        row: FileScanResultEntity?,
+        quarantined: QuarantineEntity?,
+    ): Published = publish(row, quarantined, quiet = false)
+
+    /** As the sink's [publish]; [quiet] (a sweep's) shows a risk alert silently in its group, whatever the pass. */
+    fun publish(
+        row: FileScanResultEntity?,
+        quarantined: QuarantineEntity?,
+        quiet: Boolean,
+    ): Published {
+        var done = Published.NOTHING
+        contained("publish") {
+            done =
+                when {
+                    quarantined != null -> {
+                        if (row != null) cancelNow(pathTag(row.path))
+                        publishHeld(quarantined)
+                    }
+
+                    row != null -> {
+                        publishRow(row, quiet)
+                    }
+
+                    else -> {
+                        Published.NOTHING
+                    }
+                }
+        }
+        return done
+    }
+
+    /** Cancels the alert of [tag] ([pathTag] or [quarantineTag]), and the summary below two risk alerts. */
+    fun cancel(tag: String) {
+        contained("cancel") { cancelNow(tag) }
+    }
+
+    private fun publishRow(
+        row: FileScanResultEntity,
+        quiet: Boolean,
+    ): Published {
+        val kind = FileAlertKind.of(row)
+        val tag = pathTag(row.path)
+        return when {
+            kind == null -> {
+                cancelNow(tag)
+                Published.RETIRED
+            }
+
+            !canPost() -> {
+                Published.NOT_PERMITTED
+            }
+
+            else -> {
+                postRow(row, kind, tag, quiet)
+                Published.POSTED
+            }
+        }
+    }
+
+    private fun publishHeld(q: QuarantineEntity): Published {
+        val tag = quarantineTag(q.id)
+        return when {
+            FileAlertKind.of(q) == null -> {
+                cancelNow(tag)
+                Published.RETIRED
+            }
+
+            !canPost() -> {
+                Published.NOT_PERMITTED
+            }
+
+            else -> {
+                postHeld(q, tag)
+                Published.POSTED
+            }
+        }
+    }
+
+    private fun postRow(
+        row: FileScanResultEntity,
+        kind: FileAlertKind,
+        tag: String,
+        quiet: Boolean,
+    ) {
+        if (!channelReady.get()) contained("channel") { createChannel() }
+        val file = File(row.path)
+        val name = shownName(file.name)
+        val details = FileIntents.details(ctx, row.path)
+        val builder = base(details).setAutoCancel(true)
+        folderOf(file.parent)?.let(builder::setSubText)
+        if (kind == FileAlertKind.RISK) {
+            builder
+                .setContentTitle(ctx.getString(R.string.files_alert_risk_title, name))
+                .body(ctx.getString(R.string.files_alert_risk_text))
+                .setGroup(GROUP_RISK)
+            val sounded = passSounded.get()
+            if (quiet || (sounded != null && !sounded.compareAndSet(false, true))) {
+                builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+            }
+            row.sha256?.let { sha ->
+                builder.addAction(action(R.string.files_alert_quarantine, FileIntents.move(ctx, row.path, sha)))
+            }
+        } else {
+            // NOT_MOVED: a known match whose move failed, with its reason; never grouped, never muted.
+            builder
+                .setContentTitle(ctx.getString(R.string.files_alert_not_moved_title, name))
+                .body(ctx.getString(moveFailureText(row.moveFailure ?: MoveFailure.OTHER)))
+        }
+        builder.addAction(action(R.string.files_alert_details, details))
+        port.notify(tag, ID, builder.build())
+        // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
+        contained("summary") { updateSummary(tag, nowRisk = kind == FileAlertKind.RISK) }
+    }
+
+    private fun postHeld(
+        q: QuarantineEntity,
+        tag: String,
+    ) {
+        if (!channelReady.get()) contained("channel") { createChannel() }
+        val details = FileIntents.quarantineDetails(ctx, q.id)
+        val builder =
+            base(details)
+                .setAutoCancel(true)
+                .setContentTitle(ctx.getString(R.string.files_alert_moved_title, shownName(q.originalName)))
+                .body(ctx.getString(R.string.files_alert_moved_text))
+                .addAction(action(R.string.files_alert_restore, FileIntents.restore(ctx, q.id)))
+                .addAction(action(R.string.files_alert_delete, FileIntents.delete(ctx, q.id)))
+                .addAction(action(R.string.files_alert_details, details))
+        folderOf(q.originalDir)?.let(builder::setSubText)
+        port.notify(tag, ID, builder.build())
+        contained("summary") { updateSummary(tag, nowRisk = false) }
+    }
+
+    /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
+    private fun cancelNow(tag: String) {
+        port.cancel(tag, ID)
+        contained("summary") { updateSummary(tag, nowRisk = false) }
+    }
+
+    /**
+     * Posts or updates the count-only summary from two active risk alerts, and cancels it below two. [changed] was
+     * just posted or cancelled: it is counted from [nowRisk], not from the list, which may not show it yet.
+     */
+    private fun updateSummary(
+        changed: String,
+        nowRisk: Boolean,
+    ) {
+        val others = port.active().count { it.id == ID && it.tag != changed && it.isRisk() }
+        val count = others + if (nowRisk) 1 else 0
+        if (count >= 2) port.notify(null, SUMMARY_ID, summary(count)) else port.cancel(null, SUMMARY_ID)
+    }
+
+    private fun StatusBarNotification.isRisk(): Boolean = notification.group == GROUP_RISK
+
+    private fun summary(count: Int): Notification =
+        base(AppIntents.openApp(ctx))
+            .setContentTitle(ctx.resources.getQuantityString(R.plurals.files_alert_risk_summary, count, count))
+            .setGroup(GROUP_RISK)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .setOnlyAlertOnce(true)
+            .build()
+
+    /** What every alert has: channel, icon, tap, private on the lock screen with the generic public version. */
+    private fun base(tap: PendingIntent): Notification.Builder =
+        Notification
+            .Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(tap)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion())
+
+    /** The lock screen's version: the app name and a generic line; no name, folder, reason or action. */
+    private fun publicVersion(): Notification =
+        Notification
+            .Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(ctx.getString(R.string.app_name))
+            .setContentText(ctx.getString(R.string.files_alert_public))
+            .build()
+
+    private fun Notification.Builder.body(text: String): Notification.Builder =
+        setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+
+    /** Every action needs the phone unlocked (CRY-009): the system asks for it before sending the intent. */
+    private fun action(
+        title: Int,
+        intent: PendingIntent,
+    ): Notification.Action {
+        val icon = Icon.createWithResource(ctx, R.drawable.ic_notification)
+        return Notification.Action
+            .Builder(icon, ctx.getString(title), intent)
+            .setAuthenticationRequired(true)
+            .build()
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Contained: an alert never stops the queue (SecurityException included).
+    private inline fun contained(
+        what: String,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+        } catch (e: Exception) {
+            safeLog("file alert: $what failed", e)
+        }
+    }
+
+    companion object {
+        const val CHANNEL = "file_alerts"
+
+        /** Above the app alerts' ids (0x200000 and 0x200001), so they never meet. */
+        const val ID = 0x210000
+        const val SUMMARY_ID = 0x210001
+        const val GROUP_RISK = "file_alerts_risk"
+
+        private const val PATH_PREFIX = "f:"
+        private const val QUARANTINE_PREFIX = "q:"
+        private const val TAG_BYTES = 8
+        private const val MAX_NAME = 40
+
+        /** What a name that is only hidden characters shows (never the path). */
+        private const val NO_NAME = "?"
+
+        /** The alert of a file row: `f:` and 16 hex digits of the SHA-256 of its path (no path in the tag). */
+        fun pathTag(path: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(path.toByteArray(Charsets.UTF_8))
+            return PATH_PREFIX + digest.take(TAG_BYTES).joinToString("") { "%02x".format(it) }
+        }
+
+        /** The alert of a quarantine row: `q:` and its id. */
+        fun quarantineTag(id: String): String = QUARANTINE_PREFIX + id
+
+        /** Whether [tag] is one of these alerts' tags. */
+        internal fun isTag(tag: String?): Boolean {
+            val t = tag ?: return false
+            return t.startsWith(PATH_PREFIX) || t.startsWith(QUARANTINE_PREFIX)
+        }
+
+        /** A file's name as an alert shows it: one clean line of at most 40 characters. */
+        internal fun shownName(name: String): String = DisplayText.clean(name, NO_NAME, MAX_NAME)
+
+        /** The last segment of [dir], cleaned; null when there is none. */
+        internal fun folderOf(dir: String?): String? {
+            val name = dir?.let { File(it).name }?.takeIf { it.isNotBlank() } ?: return null
+            return DisplayText.clean(name, NO_NAME, MAX_NAME)
+        }
+
+        /** The text of a failed move (spec §5.7; legal opinion 2026-12-11, C6 as amended by A6). */
+        internal fun moveFailureText(f: MoveFailure): Int =
+            when (f) {
+                MoveFailure.SD_READ_ONLY -> R.string.files_not_moved_sd_read_only
+                MoveFailure.NO_PERMISSION -> R.string.files_not_moved_no_permission
+                MoveFailure.PROVIDER_REFUSED_DELETE -> R.string.files_not_moved_provider_refused_delete
+                MoveFailure.NO_SPACE -> R.string.files_not_moved_no_space
+                MoveFailure.OTHER -> R.string.files_move_failed_other
+            }
+    }
+}

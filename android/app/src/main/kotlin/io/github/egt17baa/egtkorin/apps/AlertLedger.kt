@@ -47,6 +47,12 @@ data class LedgerEntry(
  * and writes them. A key names one row and one notification of that source.
  */
 interface AlertLedger {
+    /**
+     * Whether this source is swept now (its module is on). Read once per sweep; a ledger that is off is left as it
+     * is: nothing is posted, retired or cancelled for it. A gate that cannot be read counts as off.
+     */
+    suspend fun enabled(): Boolean = true
+
     /** Every row whose action is not [AlertAction.None]. */
     suspend fun pending(): List<LedgerEntry>
 
@@ -70,4 +76,12 @@ interface AlertLedger {
 
     /** The key of [n] if it is one of this source's alerts, else null (never a summary, never another source's). */
     fun owns(n: StatusBarNotification): String?
+}
+
+/** [ledger] swept only while [gate] says so (its module is on); every other call goes to [ledger]. */
+class GatedLedger(
+    private val ledger: AlertLedger,
+    private val gate: suspend () -> Boolean,
+) : AlertLedger by ledger {
+    override suspend fun enabled(): Boolean = gate()
 }

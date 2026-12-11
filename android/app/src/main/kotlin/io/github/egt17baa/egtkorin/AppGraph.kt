@@ -22,11 +22,11 @@ import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.apps.AppScanner
 import io.github.egt17baa.egtkorin.apps.DataStoreScanCursorStore
+import io.github.egt17baa.egtkorin.apps.GatedLedger
 import io.github.egt17baa.egtkorin.apps.InstalledApps
 import io.github.egt17baa.egtkorin.apps.IsolatedTrackerAnalyzer
 import io.github.egt17baa.egtkorin.apps.NativeScanEngine
 import io.github.egt17baa.egtkorin.apps.PackageEvent
-import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.ScanCursorStore
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.apps.TrackerSignatures
@@ -43,9 +43,13 @@ import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
-import io.github.egt17baa.egtkorin.files.FileAlertSink
+import io.github.egt17baa.egtkorin.files.FileAlertLedger
+import io.github.egt17baa.egtkorin.files.FileAlerts
+import io.github.egt17baa.egtkorin.files.FileMoveAction
+import io.github.egt17baa.egtkorin.files.FileMoveRequest
 import io.github.egt17baa.egtkorin.files.FileScanEngine
 import io.github.egt17baa.egtkorin.files.FileScanQueue
+import io.github.egt17baa.egtkorin.files.FileScreenRequests
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.Quarantine
 import io.github.egt17baa.egtkorin.files.StorageAccess
@@ -70,6 +74,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -189,17 +194,36 @@ class AppGraph(
     val appAlerts: AppAlerts by lazy { AppAlerts(appContext) }
 
     /**
-     * The process's only alert sweep (Plan 5b §5.2): over the app alerts' stored marks (Task 17 adds the files and the
-     * quarantine). It runs at start-up ([sweepAlerts] from `EgtKorinApplication`), at the start of every call of
-     * [appScanner], and when notifications become allowed ([MainActivity]).
+     * The file alerts (Plan 5b Task 17): told by [fileQueue] after every write and move, and by [alertSweeper]; each
+     * pass of the queue is one [FileAlerts.batch].
+     */
+    val fileAlerts: FileAlerts by lazy { FileAlerts(appContext) }
+
+    /**
+     * The process's only alert sweep (Plan 5b §5.2): over the app alerts' stored marks, swept only while the app
+     * antivirus is on, and the files' and the quarantine's ([FileAlertLedger]), only while the file module is on
+     * (settings that cannot be read: off). It runs at start-up ([sweepAlerts] from `EgtKorinApplication`), at the
+     * start of every pass of [appScanner] and [fileQueue], and when notifications become allowed ([MainActivity]). It
+     * may post when either channel can; each sink checks its own and leaves the mark unwritten when it cannot.
      */
     val alertSweeper: AlertSweeper by lazy {
         AlertSweeper(
-            ledgers = listOf(AppAlertLedger(db.appScans(), db.trustedApps(), appAlerts)),
+            ledgers =
+                listOf(
+                    GatedLedger(AppAlertLedger(db.appScans(), db.trustedApps(), appAlerts)) {
+                        settings.settings.first().appScanEnabled
+                    },
+                    FileAlertLedger(db.fileScans(), db.quarantine(), db.restoredFiles(), fileAlerts) {
+                        settings.settings.first().filesEnabled
+                    },
+                ),
             port = AppAlerts.managerPort(appContext),
-            canPost = appAlerts::canPost,
+            canPost = ::alertsCanPost,
         )
     }
+
+    /** Whether either alert channel can show an alert now (notifications allowed, that channel on). */
+    private fun alertsCanPost(): Boolean = appAlerts.canPost() || fileAlerts.canPost()
 
     /** «Ya no confío» (`AppDetailSources.untrustApp`): the trust row goes and no alert is posted (Plan 5a D9). */
     suspend fun untrustApp(name: String) = untrustWithoutAlert(name, db.trustedApps(), db.appScans(), alertSweeper)
@@ -292,9 +316,8 @@ class AppGraph(
     /**
      * The process's only file scan queue (Plan 5b Task 16): the watchers (Task 18), the periodic check (Task 19) and
      * the full scan (Task 20) hand it their paths. It reads «Acceso a todos los archivos» through [storageAccess] at
-     * the start of every call (an unknown state is never «granted»). Until Task 17 its alerts go nowhere: the rows keep
-     * no mark, and the alert sweep posts them once the file alerts exist. It gets no sweeper yet either: the only
-     * ledger today is the apps', which must not be swept while the app antivirus is off (Task 17 wires both).
+     * the start of every call (an unknown state is never «granted»). Its alerts go to [fileAlerts]; it sweeps
+     * [alertSweeper] at the start of every pass and shares its lock for every write, publish and mark.
      */
     val fileQueue: FileScanQueue by lazy {
         FileScanQueue(
@@ -302,14 +325,48 @@ class AppGraph(
             results = db.fileScans(),
             quarantine = quarantine,
             restored = db.restoredFiles(),
-            alerts = FileAlertSink { _, _ -> Published.NOTHING },
+            alerts = fileAlerts,
             settings = settings,
             access = StorageAccess { storageAccess.check() },
             hashesListAt = { listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix },
             analyzerVersion = native::nativeAnalyzerVersion,
             clock = System::currentTimeMillis,
             privateDirs = ::ownFolders,
+            sweeper = alertSweeper,
         )
+    }
+
+    /** The screen the last file alert asked for (`MainActivity` sets it; the Files tab, Task 23, navigates). */
+    val fileScreenRequests = FileScreenRequests()
+
+    /**
+     * «Mover a cuarentena» from a risk alert ([FileActionReceiver]): [FileMoveAction] over [fileQueue] in the
+     * background. [done] runs when the move ends, or after [RECEIVER_WAIT_MS] (the broadcast may not wait longer; the
+     * move goes on). Contained: a failure is logged.
+     */
+    @Suppress("TooGenericExceptionCaught") // Contained: a notification action must never fail the process.
+    fun moveFromAlert(
+        request: FileMoveRequest,
+        done: () -> Unit,
+    ) {
+        val finished = AtomicBoolean(false)
+        val finish = { if (finished.compareAndSet(false, true)) done() }
+        val job =
+            background.launch {
+                try {
+                    FileMoveAction(db.fileScans(), fileQueue::moveByUser).handle(request)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    safeLog("file alert: move from the alert failed", e)
+                } finally {
+                    finish()
+                }
+            }
+        background.launch {
+            delay(RECEIVER_WAIT_MS)
+            if (job.isActive) finish()
+        }
     }
 
     /**
@@ -393,12 +450,12 @@ class AppGraph(
      * setting the user chose (the default, unmetered only, if the settings cannot be read). It also starts
      * handing [packageEvents] to the app scanner, and keeps the app scan work in step with
      * `Settings.appScanEnabled` (the only caller of [AppScanScheduler.enable] and [AppScanScheduler.disable]), and
-     * creates the «Avisos de apps» channel.
+     * creates the «Avisos de apps» and «Avisos de archivos» channels.
      */
     fun startListsMaintenance() {
         if (!started.compareAndSet(false, true)) return
         background.launch { listsUpdater.installBundled() }
-        background.launch { createAppAlertsChannel() }
+        background.launch { createAlertChannels() }
         // The block log's 7 days hold even if the filter is never turned on again (CRY-010).
         background.launch { db.blockEvents().purgeExpired(System.currentTimeMillis()) }
         background.launch {
@@ -445,11 +502,11 @@ class AppGraph(
     val appScanFullRunning: Flow<Boolean> get() = AppScanScheduler.fullRunning(appContext)
 
     /**
-     * A sweep of the alerts in the background, only while the app antivirus is on (its pass sweeps too, and only then;
-     * the sweep reads no row while it is off). Contained: a failure is logged.
+     * A sweep of the alerts in the background; each source is swept only while its module is on (the sweep reads no
+     * row of a source that is off). Contained: a failure is logged.
      */
     fun sweepAlerts(reason: SweepReason) {
-        background.launch { sweepIfEnabled(reason) }
+        background.launch { sweepContained(reason) }
     }
 
     /**
@@ -471,16 +528,16 @@ class AppGraph(
      */
     fun checkAlertPermission() {
         background.launch {
-            val now = appAlerts.canPost()
+            val now = alertsCanPost()
             val before = alertsAllowed.getAndSet(now)
-            if (sweepsOnPermissionRead(before, now)) sweepIfEnabled(SweepReason.PERMISSION_GRANTED)
+            if (sweepsOnPermissionRead(before, now)) sweepContained(SweepReason.PERMISSION_GRANTED)
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Contained: settings that cannot be read mean no sweep now.
-    private suspend fun sweepIfEnabled(reason: SweepReason) {
+    @Suppress("TooGenericExceptionCaught") // Contained: a sweep that cannot run now is logged.
+    private suspend fun sweepContained(reason: SweepReason) {
         try {
-            if (settings.settings.first().appScanEnabled) alertSweeper.sweep(reason)
+            alertSweeper.sweep(reason)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -488,13 +545,18 @@ class AppGraph(
         }
     }
 
-    /** The «Avisos de apps» channel; a failure is logged (the first alert tries again). */
+    /** The «Avisos de apps» and «Avisos de archivos» channels; a failure is logged (the first alert tries again). */
     @Suppress("TooGenericExceptionCaught") // Contained: a channel that cannot be created must not stop the startup.
-    private fun createAppAlertsChannel() {
+    private fun createAlertChannels() {
         try {
             appAlerts.createChannel()
         } catch (e: Exception) {
             safeLog("app alerts: channel not created", e)
+        }
+        try {
+            fileAlerts.createChannel()
+        } catch (e: Exception) {
+            safeLog("file alerts: channel not created", e)
         }
     }
 
@@ -533,6 +595,9 @@ class AppGraph(
         const val SCAN_CURSOR_FILE = "app_scan"
         const val LISTS_DIR = "lists"
         const val QUARANTINE_DIR = "quarantine"
+
+        /** How long a notification action's broadcast waits for its move (`goAsync` allows about 10 s). */
+        const val RECEIVER_WAIT_MS = 8_000L
         const val TRACKERS_ASSET = "trackers.json"
         const val NOTICE_ASSET = "NOTICE"
         const val TAG = "EgtKorin"

@@ -312,7 +312,10 @@
     <string name="files_alert_not_moved_title">Known-malware match; it could not be moved: %1$s</string>
     <string name="files_alert_risk_title">Risk in a file: %1$s</string>
     <string name="files_alert_risk_text">EgtKorin\'s rules saw something that deserves attention. Nothing was moved: you decide.</string>
-    <string name="files_alert_risk_summary">%1$d files with risk</string>
+    <plurals name="files_alert_risk_summary">
+        <item quantity="one">%1$d file with risk</item>
+        <item quantity="other">%1$d files with risk</item>
+    </plurals>
     <string name="files_alert_public">EgtKorin alert about a file</string>
     <string name="files_alert_restore">Restore</string>
     <string name="files_alert_delete">Delete</string>

@@ -312,7 +312,11 @@
     <string name="files_alert_not_moved_title">Coincidencia con malware conocido; no se pudo mover: %1$s</string>
     <string name="files_alert_risk_title">Riesgo en un archivo: %1$s</string>
     <string name="files_alert_risk_text">Las reglas de EgtKorin han visto algo que merece atención. No se ha movido nada: decides tú.</string>
-    <string name="files_alert_risk_summary">%1$d archivos con riesgo</string>
+    <plurals name="files_alert_risk_summary">
+        <item quantity="one">%1$d archivo con riesgo</item>
+        <item quantity="many">%1$d archivos con riesgo</item>
+        <item quantity="other">%1$d archivos con riesgo</item>
+    </plurals>
     <string name="files_alert_public">Aviso de EgtKorin sobre un archivo</string>
     <string name="files_alert_restore">Restaurar</string>
     <string name="files_alert_delete">Borrar</string>

@@ -93,6 +93,12 @@
             android:name=".filter.NotificationActionReceiver"
             android:exported="false" />
 
+        <!-- «Mover a cuarentena» on a file risk alert (Plan 5b §5.7, Task 17): this app's own immutable pending intents
+             only; it hands the stored risk to the file queue, which checks it again [S21]. -->
+        <receiver
+            android:name=".files.FileActionReceiver"
+            android:exported="false" />
+
         <!-- System broadcasts reach a non-exported receiver; nobody else can send these protected actions. -->
         <receiver
             android:name=".filter.BootReceiver"

@@ -15,6 +15,8 @@ import io.github.egt17baa.egtkorin.apps.AlertRequestHandler
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.apps.SweepReason
+import io.github.egt17baa.egtkorin.files.FileIntents
+import io.github.egt17baa.egtkorin.files.FileRequestHandler
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.ui.AppContent
@@ -46,7 +48,10 @@ import kotlinx.coroutines.launch
  * The only activity: the four screens, plus the permissions behind the protection switch ([PermissionGate]): VPN
  * consent through `VpnService.prepare`, and POST_NOTIFICATIONS when protection is turned on. It also
  * receives the app alerts' requests ([AppIntents.requestOf], Task 12) and hands them to [AlertRequestHandler]; it
- * does not navigate (`AppContent` collects `AppGraph.appDetailRequests`, Task 13).
+ * does not navigate (`AppContent` collects `AppGraph.appDetailRequests`, Task 13). The file alerts' actions
+ * ([FileIntents]: a file's details, and a quarantine entry's details, restore and delete) only open a screen
+ * ([FileRequestHandler] sets `AppGraph.fileScreenRequests`, Task 23 navigates): no intent restores, deletes or moves
+ * anything [N15].
  */
 class MainActivity :
     ComponentActivity(),
@@ -121,6 +126,13 @@ class MainActivity :
             showDetails = graph.appDetailRequests::request,
         )
     }
+    private val fileRequests by lazy {
+        FileRequestHandler(
+            quarantineRow = { graph.db.quarantine().get(it) },
+            fileRow = { graph.db.fileScans().get(it) },
+            requests = graph.fileScreenRequests,
+        )
+    }
     private lateinit var protection: ProtectionSwitch
     private val vpnConsent =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -170,9 +182,10 @@ class MainActivity :
         handleAlert(intent)
     }
 
-    /** An app alert's request, if [intent] is a well-formed one (anyone can send this exported activity intents). */
+    /** An alert's request, if [intent] is one (anyone can send this exported activity intents). */
     private fun handleAlert(intent: Intent?) {
         AppIntents.requestOf(intent)?.let { request -> lifecycleScope.launch { alertRequests.handle(request) } }
+        FileIntents.requestOf(intent)?.let { request -> lifecycleScope.launch { fileRequests.handle(request) } }
     }
 
     override fun onResume() {

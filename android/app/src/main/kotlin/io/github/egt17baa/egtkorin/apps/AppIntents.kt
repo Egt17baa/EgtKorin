@@ -116,12 +116,24 @@ object AppIntents {
         context: Context,
         action: String,
         packageName: String,
+    ): PendingIntent = alertActivity(context, action, packageUri(packageName)) { putExtra(EXTRA_PACKAGE, packageName) }
+
+    /**
+     * An alert's request to `MainActivity` (the app alerts' and, Plan 5b Task 17, the file alerts'): explicit,
+     * immutable, request code 0, [action] and [data] set, [extras] added, reusing a running activity. Two alerts share
+     * a record only with the same [action] and [data] (`Intent.filterEquals`): each caller makes them distinct.
+     */
+    internal fun alertActivity(
+        context: Context,
+        action: String,
+        data: Uri,
+        extras: Intent.() -> Intent,
     ): PendingIntent {
         val intent =
             Intent(context, MainActivity::class.java)
                 .setAction(action)
-                .setData(packageUri(packageName))
-                .putExtra(EXTRA_PACKAGE, packageName)
+                .setData(data)
+                .extras()
                 .addFlags(ACTIVITY_FLAGS)
         return PendingIntent.getActivity(
             context,

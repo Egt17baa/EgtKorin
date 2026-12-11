@@ -21,8 +21,8 @@ import io.github.egt17baa.egtkorin.apps.reasonText
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.text.DisplayText
 import io.github.egt17baa.egtkorin.ui.ConfirmedButton
-import io.github.egt17baa.egtkorin.ui.DisplayText
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH

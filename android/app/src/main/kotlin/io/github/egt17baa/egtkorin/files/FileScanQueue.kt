@@ -118,16 +118,18 @@ class FileScanQueue(
     /**
      * One pass over [left], which it empties as it goes: whatever is still in it when the pass stops (three analyzer
      * deaths) or throws was not scanned. First, what the queue left for later is taken up again: the stored hashes
-     * not compared with the list of now ([rematch]) and the rows to retry ([retryStored]) (review C1, I2).
+     * not compared with the list of now ([rematch]) and the rows to retry ([retryStored]) (review C1, I2). The pass is
+     * one [FileAlertSink.batch]: of its risk alerts only the first sounds.
      */
-    private suspend fun runPass(left: MutableList<String>): PassResult {
-        unstable.value = false
-        sweeper?.sweep(SweepReason.PASS_START)
-        val pass = Pass(readVersion(), readListAt(), ownDirs())
-        rematch(pass)
-        retryStored(pass)
-        return scanList(pass, left)
-    }
+    private suspend fun runPass(left: MutableList<String>): PassResult =
+        alerts.batch {
+            unstable.value = false
+            sweeper?.sweep(SweepReason.PASS_START)
+            val pass = Pass(readVersion(), readListAt(), ownDirs())
+            rematch(pass)
+            retryStored(pass)
+            scanList(pass, left)
+        }
 
     private suspend fun scanList(
         pass: Pass,

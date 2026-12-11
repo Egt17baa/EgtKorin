@@ -225,24 +225,27 @@ class FileScanQueueTest {
             restoredSuffix = { "restaurado" },
         )
 
-    private fun queue(dispatcher: CoroutineDispatcher = Dispatchers.IO) =
-        FileScanQueue(
-            engine = engine,
-            results = results,
-            quarantine = quarantine(),
-            restored = restored,
-            alerts = { row, q ->
+    private fun queue(
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        alerts: FileAlertSink =
+            FileAlertSink { row, q ->
                 published += row to q
                 publishAnswer
             },
-            settings = settingsRepo,
-            access = StorageAccess { granted },
-            hashesListAt = { listAt },
-            analyzerVersion = { version },
-            clock = { now },
-            dispatcher = dispatcher,
-            privateDirs = { listOf(privateDir) },
-        )
+    ) = FileScanQueue(
+        engine = engine,
+        results = results,
+        quarantine = quarantine(),
+        restored = restored,
+        alerts = alerts,
+        settings = settingsRepo,
+        access = StorageAccess { granted },
+        hashesListAt = { listAt },
+        analyzerVersion = { version },
+        clock = { now },
+        dispatcher = dispatcher,
+        privateDirs = { listOf(privateDir) },
+    )
 
     private fun file(
         rel: String,
@@ -317,6 +320,41 @@ class FileScanQueueTest {
         val hashed = runBlocking { withTimeout(TIMEOUT_MS) { inAnalysis.await() } }!!
         assertEquals(FileStatus.HASHED, hashed.status)
         assertEquals(FileVerdict.KNOWN_MALWARE, hashed.verdict)
+    }
+
+    @Test
+    fun pass_is_one_alert_batch() {
+        // Task 17: of one pass's risk alerts only the first sounds, so the whole pass runs inside the sink's batch.
+        engine.script["a.pdf"] = mutableListOf(Answer.Risky)
+        engine.script["b.pdf"] = mutableListOf(Answer.Risky)
+        var batches = 0
+        var inside = false
+        val seen = Collections.synchronizedList(mutableListOf<Boolean>())
+        val sink =
+            object : FileAlertSink {
+                override suspend fun <T> batch(block: suspend () -> T): T {
+                    batches++
+                    inside = true
+                    try {
+                        return block()
+                    } finally {
+                        inside = false
+                    }
+                }
+
+                override fun publish(
+                    row: FileScanResultEntity?,
+                    quarantined: QuarantineEntity?,
+                ): Published {
+                    seen += inside
+                    return Published.POSTED
+                }
+            }
+
+        scan(file("Download/a.pdf"), file("Download/b.pdf"), q = queue(alerts = sink))
+
+        assertEquals(1, batches)
+        assertEquals(listOf(true, true), seen.toList())
     }
 
     // --- Known matches move on their own; risks never do ---

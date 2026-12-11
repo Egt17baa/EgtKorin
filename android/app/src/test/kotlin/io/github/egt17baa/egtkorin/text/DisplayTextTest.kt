@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package io.github.egt17baa.egtkorin.ui
+package io.github.egt17baa.egtkorin.text
 
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
 import org.junit.Assert.assertEquals

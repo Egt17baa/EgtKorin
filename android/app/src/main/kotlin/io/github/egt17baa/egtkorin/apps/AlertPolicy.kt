@@ -3,7 +3,7 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
-import io.github.egt17baa.egtkorin.ui.DisplayText
+import io.github.egt17baa.egtkorin.text.DisplayText
 
 /** What an app's alert says: a hash match with the known-malware list, or a high risk score. */
 enum class AlertKind { KNOWN_MALWARE, HIGH_RISK }

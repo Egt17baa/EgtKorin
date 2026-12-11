@@ -58,6 +58,9 @@ enum class FileAlertKind {
  * Called on the queue's thread, never the main one; a sink that throws is logged and the queue goes on.
  */
 fun interface FileAlertSink {
+    /** Runs [block] as one pass: inside it only the first risk alert sounds (spec §5.7). None by default. */
+    suspend fun <T> batch(block: suspend () -> T): T = block()
+
     fun publish(
         row: FileScanResultEntity?,
         quarantined: QuarantineEntity?,

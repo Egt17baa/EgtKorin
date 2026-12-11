@@ -34,15 +34,28 @@ class FileStringsTest {
         assertTrue("missing ${file.absolutePath}", file.isFile)
         val factory = DocumentBuilderFactory.newInstance()
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        val strings =
-            factory
-                .newDocumentBuilder()
-                .parse(file)
-                .documentElement
-                .getElementsByTagName("string")
-        return (0 until strings.length)
-            .map { strings.item(it) as Element }
-            .associate { it.getAttribute("name") to it.textContent.replace("\\'", "'") }
+        val root = factory.newDocumentBuilder().parse(file).documentElement
+        val strings = root.getElementsByTagName("string")
+        val single =
+            (0 until strings.length)
+                .map { strings.item(it) as Element }
+                .associate { it.getAttribute("name") to it.textContent.replace("\\'", "'") }
+        // A plural is checked item by item: `name` (its `other`) and `name#<quantity>`.
+        val plurals = root.getElementsByTagName("plurals")
+        val counted =
+            (0 until plurals.length).map { plurals.item(it) as Element }.flatMap { plural ->
+                val name = plural.getAttribute("name")
+                val items = plural.getElementsByTagName("item")
+                (0 until items.length).map { items.item(it) as Element }.flatMap { item ->
+                    val text = item.textContent.replace("\\'", "'")
+                    val quantity = item.getAttribute("quantity")
+                    listOfNotNull(
+                        "$name#$quantity" to text,
+                        (name to text).takeIf { quantity == "other" },
+                    )
+                }
+            }
+        return single + counted
     }
 
     private fun fileStrings(dir: String) = all(dir).filterKeys { name -> prefixes.any { name.startsWith(it) } }
@@ -82,7 +95,8 @@ class FileStringsTest {
         val english = fileStrings("values")
         val spanish = fileStrings("values-es")
 
-        assertEquals(english.keys.sorted(), spanish.keys.sorted())
+        // A plural's quantities follow each language's grammar («many» in Spanish): its name must be in both.
+        assertEquals(english.keys.filterNot { '#' in it }.sorted(), spanish.keys.filterNot { '#' in it }.sorted())
         val every = english + spanish.mapKeys { "es:${it.key}" }
         every.forEach { (name, text) -> assertTrue("$name is blank", text.isNotBlank()) }
     }

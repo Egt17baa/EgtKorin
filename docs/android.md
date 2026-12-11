@@ -1646,7 +1646,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     (`NOT_PERMITTED`) o si la notificación falla (`NOTHING`) no se escribe la marca. Si el proceso muere entre (1) y
     (3), el barrido publica el aviso. Borrar: primero `retire` (se cancela el aviso), después la fila.
   - **Barrido** (`AlertSweeper.sweep(motivo)`, uno por proceso en `AppGraph.alertSweeper`, con un libro por origen:
-    hoy el de apps; archivos y cuarentena en la tarea 17): retira lo que ya no toca y, solo si `canPost()`, publica lo
+    el de apps y, desde la tarea 17, el de archivos y cuarentena): retira lo que ya no toca y, solo si `canPost()`, publica lo
     pendiente (riesgo alto: agrupado y en silencio, con el resumen desde dos; malware conocido: uno a uno y con
     sonido) y escribe la marca; después cancela toda notificación propia (`AlertLedger.owns`: etiqueta = paquete e id
     `0x200000`) cuya clave no tiene fila, y nunca toca las demás (filtro, resumen, otras etiquetas). Cada paso se
@@ -1655,8 +1655,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     segundo plano y nunca en el proceso aislado), al empezar cada llamada de la cola (`AppScanner`, antes de abrir el
     lote, solo con el módulo activo), al conceder `POST_NOTIFICATIONS` y en `onResume` si `canPost()` pasó de falso a
     verdadero o en la primera lectura del proceso que lo encuentra permitido (`AppGraph.checkAlertPermission`, leído
-    fuera del hilo principal). Los barridos de `AppGraph` solo corren con el antivirus de apps activo (lo que no lee
-    filas mientras está apagado; al activarlo, su pasada barre). La tarea 17 revisa esta condición por origen.
+    fuera del hilo principal). **Cada libro se barre solo con su módulo activo** (tarea 17, `AlertLedger.enabled`): el
+    de apps con `appScanEnabled` (`GatedLedger`), el de archivos con `filesEnabled`; un ajuste que no se lee cuenta
+    como apagado. Un libro apagado no se toca: no publica, no retira y no cancela huérfanos (no lee sus filas; al
+    activarlo, su pasada barre). `canPost` del barrido es «puede publicar alguno de los dos canales»; cada sumidero
+    mira el suyo y devuelve `NOT_PERMITTED` (sin marca) si su canal está apagado.
   - **Tras actualizar desde el esquema 2** [B2]: `MIGRATION_2_3` da por publicado lo que el esquema 2 merecía, así que
     el primer barrido no publica nada; la marca `HIGH_RISK` de una app de confianza se retira en silencio. Coste
     (director, B2): lo encontrado con el esquema 2 sin permiso de notificaciones no se publica al concederlo; ninguna
@@ -1734,7 +1737,34 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   inactiva (pararía una llamada de la cola de apps); sí suelta el contexto del motor (`releaseContext`). `offer`
   acepta hasta 10 000 rutas pendientes y las analiza en pasadas en segundo plano. Al llegar una lista nueva,
   `rematchStored()` compara los hashes guardados sin leer los archivos y vuelve a hashear cada coincidencia nueva
-  antes de moverla. Hasta la Tarea 17 los avisos no van a ninguna parte (sin marca: el barrido los publicará).
+  antes de moverla. Cada pasada es un `FileAlerts.batch` (solo suena el primer aviso de riesgo) y barre los avisos al
+  empezar (`AppGraph.alertSweeper`).
+- **Avisos de archivos** (tarea 17; spec Plan 5b §5.7, §5.2; `files/FileAlerts`, `FileAlertLedger`, `FileIntents`,
+  `FileActionReceiver`). Canal `file_alerts` («Avisos de archivos», importancia alta, privado en la pantalla de
+  bloqueo con la versión pública `files_alert_public`), id `0x210000`, resumen `0x210001`, grupo `file_alerts_risk`.
+  Etiqueta por aviso: `q:<id>` (fila de cuarentena) o `f:<16 hex del SHA-256 de la ruta>` (fila de archivo; la ruta
+  no va en la etiqueta). El tipo es `FileAlertKind` (tarea 16), que es también la marca `alertedKind`:
+  - `MOVED` (fila `HELD` de una coincidencia): con sonido, nunca agrupado; «Restaurar», «Borrar» y «Ver detalles».
+  - `NOT_MOVED` (coincidencia con `moveFailure`): con sonido, nunca agrupado, con su motivo (`files_not_moved_*`;
+    `MoveFailure.OTHER` ⇒ `files_move_failed_other`, que no nombra causa); «Ver detalles».
+  - `RISK`: agrupado; en un mismo `batch` solo suena el primero; resumen silencioso desde dos (`<plurals>`
+    `files_alert_risk_summary`); «Mover a cuarentena» y «Ver detalles».
+  - Nombre con `DisplayText.clean(…, 40)` (movido a `text/` en esta tarea: lo usan apps, archivos y la interfaz) y la
+    carpeta (último segmento, limpio) como subtexto; nunca la ruta completa.
+  - **Ningún intent hace una acción de cuarentena** [N15]: «Restaurar», «Borrar» y «Ver detalles» llevan a
+    `MainActivity` (exportada) intents explícitos e inmutables, distintos por `data` (`egtkorin-file:<etiqueta>`) y
+    acción, que solo **abren una pantalla** (`FileRequestHandler` ⇒ `AppGraph.fileScreenRequests`, que navega la
+    tarea 23): un id que no es UUID, que no coincide con su `data` o que no nombra una fila `HELD` abre la lista de la
+    cuarentena y no dice nada de lo que existe; una ruta sin fila guardada abre la lista de archivos. Restaurar y borrar
+    solo ocurren con un toque dentro de la app. Todas las acciones piden desbloquear (`setAuthenticationRequired`).
+  - «Mover a cuarentena» es un broadcast inmutable y explícito a `FileActionReceiver` (`exported="false"`) con la ruta
+    (Base64 URL sin relleno) y el hash del aviso. El receptor ignora acciones ajenas y extras ausentes o mal formados;
+    `FileMoveAction` solo llama a `FileScanQueue.moveByUser` si la ruta tiene fila `RISK` con ese hash (la cola lo
+    vuelve a hashear [S21]); `goAsync` termina al acabar o a los 8 s (el movimiento sigue).
+  - **Libro** (`FileAlertLedger`, gobernado por `filesEnabled`): marcas de `file_scan_results` y de las filas `HELD`
+    de la cuarentena. Nunca da por pendiente una ruta restaurada con ese hash (`restored_files`, [S10]; la misma ruta
+    con otro contenido sí avisa) ni un movimiento pendiente (coincidencia sin `moveFailure`, [S9]). Las marcas que la
+    restauración escribe (`NOT_MOVED`, `RISK`, tarea 15) son nombres de `FileAlertKind` (prueba).
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las
