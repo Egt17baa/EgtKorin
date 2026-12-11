@@ -215,10 +215,73 @@ class Kinds(unittest.TestCase):
                       % (ANALYZER, PKG, PKG)), died(ANALYZER, PKG + ":analyzer", 95)]
         self.assertVerdict(ef.RED, run(added))
 
-    def test_reused_pid_fails_closed(self):
-        # n-1: the analyzer's pid, reused by another process that then crashes, is still taken for the analyzer.
-        added = [line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid %s (other), pid %s (com.other.app)"
-                      % (ANALYZER, ANALYZER))]
+
+
+class NamedLines(unittest.TestCase):
+    """Director decisions 6 §13 (replaces n-1's «reused pid ⇒ red» pin): a fault line that names its process is
+    attributed by the name. The lines are those of push run 48846651633 (API 37.2): the image's UWB HAL
+    (`android.hardwar`) crash-looping on pids that had been the analyzer's, and the declared analyzer crash
+    (`AnalyzerService`, the last 15 characters of the isolated analyzer's name)."""
+    UWB_FATAL = ("F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid %s (android.hardwar), "
+                 "pid %s (android.hardwar)")
+    UWB_DEBUG = ("F DEBUG   : pid: %s, ppid: 1, tid: %s, name: android.hardwar  "
+                 ">>> /vendor/bin/hw/android.hardware.uwb-service <<<")
+    OWN_FATAL = ("F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 6389 (binder:6379_1), "
+                 "pid %s (AnalyzerService)")
+
+    def assertVerdict(self, want, result):
+        verdict, report = result
+        self.assertEqual(want, verdict, "\n".join(report))
+
+    def test_foreign_name_on_our_old_pid_is_not_ours(self):
+        added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)), line(2, self.UWB_DEBUG % (ANALYZER, ANALYZER)),
+                 line(3, "I tombstoned: received crash request for pid %s" % ANALYZER)]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_our_name_on_an_unknown_pid_is_red(self):
+        verdict, report = run([line(1, self.OWN_FATAL % "6379")])
+        self.assertEqual(ef.RED, verdict, "\n".join(report))
+        self.assertIn("process analyzer: signal fault undeclared (pid 6379)", "\n".join(report))
+
+    def test_our_cut_names_from_real_lines(self):
+        p = ef.Patterns(PKG)
+        names = ef.own_names(p, {})
+        for name in ("AnalyzerService", "egtkorin:analyzer", PKG + ":analyzer", PKG, PKG[-15:]):
+            self.assertEqual(ef.OURS, ef.owner(p, name, names), name)
+        self.assertEqual(ef.FOREIGN, ef.owner(p, "android.hardwar", names))
+        self.assertEqual(ef.FOREIGN, ef.owner(p, TARGET[-15:], names))
+        # A head cut the e2e target shares, or a short tail, cannot be told apart: the pid decides.
+        self.assertIsNone(ef.owner(p, PKG[:15], names))
+        self.assertIsNone(ef.owner(p, "korin", names))
+        self.assertIsNone(ef.owner(p, "", names))
+
+    def test_declared_crash_by_our_name_on_an_unknown_pid_is_green(self):
+        self.assertVerdict(ef.GREEN, run([declare("analyzer", 1, n=0), line(1, self.OWN_FATAL % "6379")]))
+
+    def test_no_name_on_our_pid_is_red(self):
+        self.assertVerdict(ef.RED, run([line(1, "I tombstoned: received crash request for pid %s" % ANALYZER)]))
+
+    def test_unreadable_name_on_our_pid_is_red(self):
+        added = [line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid %s (x), pid %s ()" % (ANALYZER, ANALYZER))]
+        self.assertVerdict(ef.RED, run(added))
+
+    def test_head_cut_on_our_pid_keeps_the_pid_rule(self):
+        added = [line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid %s (x), pid %s (%s)"
+                      % (MAIN, MAIN, PKG[:15]))]
+        self.assertVerdict(ef.RED, run(added))
+        added = [line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid 5001 (x), pid 5001 (%s)" % PKG[:15])]
+        self.assertVerdict(ef.GREEN, run(added))
+
+    def test_tombstone_with_our_cmdline_is_red(self):
+        added = [line(1, "F DEBUG   : pid: 7777, tid: 7777, name: Binder:7777_2  >>> %s:analyzer <<<" % PKG)]
+        self.assertVerdict(ef.RED, run(added))
+
+    def test_tombstone_with_a_foreign_cmdline_is_not_ours(self):
+        self.assertVerdict(ef.GREEN, run([line(1, self.UWB_DEBUG % (MAIN, MAIN))]))
+
+    def test_nameless_line_with_both_names_on_the_pid_is_red(self):
+        added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)),
+                 line(2, "F DEBUG   : pid: %s, tid: %s, name: x  >>> %s:analyzer <<<" % (ANALYZER, ANALYZER, PKG))]
         self.assertVerdict(ef.RED, run(added))
 
 

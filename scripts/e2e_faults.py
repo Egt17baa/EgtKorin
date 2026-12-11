@@ -30,8 +30,18 @@ steps' windows follow each other, so the lines written between two steps are rea
   kernel log on the image, every death is red. A death with no evidence is always red.
 
 Pids are mapped to the app's processes from the process starts and deaths of the whole log up to the step's end.
-A pid the kernel reuses within that log for another process stays mapped to the app's: a fault of that other process
-by pid alone is then taken for the app's (n-1). That fails closed: it can only turn a step red, never green.
+A fault line that carries a process name is attributed by that name (director decisions 6 §13): the name in libc's
+«Fatal signal … pid N (name)» and the command line in debuggerd's «>>> cmdline <<<». The name the system prints may
+be cut (the last 15 characters of an app process's name, as in «pid 6379 (AnalyzerService)», the isolated analyzer
+of push run 48846651633; the first 15 of a native daemon's, as in «android.hardwar»). It is **ours** when it is one
+of the app's process names or a tail of at least 8 characters of one (red whatever the pid), **another process's**
+when it is neither a head nor a tail of one of them (not ours, even on a pid that was ours: 37.2's UWB HAL crash
+loop on reused pids), and otherwise it cannot be told apart from ours (a head cut such as «io.github.egt17», which
+the e2e target's name shares, or a tail shorter than 8 characters): then, as for a line with no name (tombstoned's
+«received crash request for pid N»), the pid decides. A pid reused within the log stays mapped to the app's (n-1),
+so a line with no readable name fails closed. One exception, so that one foreign crash is one verdict: a nameless
+line of a pid whose named fault lines in the same window all name another process (and none ours) belongs to that
+crash.
 
 Exit status: 0 green, 1 red, 3 killed (2 is a usage error). The lines each verdict rests on are printed.
 
@@ -115,10 +125,70 @@ def app_pids(p, lines):
     return pids
 
 
+# The app's process names besides the package itself (the isolated analyzer: `<package>:analyzer` before Android 14,
+# `<package>:analyzer:<package>.analyzer.FileAnalyzerService` from it, push run 48739766636).
+OWN_SUFFIXES = (":analyzer", ":analyzer:{package}.analyzer.FileAnalyzerService")
+# A cut name shorter than this is not told apart from another process's.
+MIN_TAIL = 8
+OURS, FOREIGN = "ours", "foreign"
+CMDLINE = re.compile(r">>> (.*?) <<<")
+
+
+def own_names(p, pids):
+    """The full names of the app's processes: the package, its known processes and those started in the log."""
+    names = {p.package} | {p.package + s.format(package=p.package) for s in OWN_SUFFIXES}
+    return names | set(pids.values())
+
+
+def owner(p, name, names):
+    """OURS, FOREIGN or None (no readable name, or one that cannot be told apart from ours) for a process name as a
+    fault line prints it (possibly cut, see the module's notes)."""
+    n = (name or "").strip()
+    if not n:
+        return None
+    if n == p.package or n.startswith(p.package + ":") or any(
+            n == f or (len(n) >= MIN_TAIL and f.endswith(n)) for f in names):
+        return OURS
+    if any(f.startswith(n) or f.endswith(n) for f in names):
+        return None
+    return FOREIGN
+
+
+def named_full(p, name, names):
+    """The full process name a cut name of ours stands for (for its label)."""
+    n = name.strip()
+    for f in sorted(names, key=len):
+        if n == f or f.endswith(n):
+            return f
+    return n if n.startswith(p.package) else p.package
+
+
+def line_owner(p, line, names):
+    """(pid, owner) of a fault line that names its process (libc's Fatal signal, debuggerd's cmdline); else None."""
+    m = p.fatal.search(line)
+    if m:
+        return m.group(1), owner(p, m.group(2), names)
+    c = CMDLINE.search(line)
+    pid = p.debug_pid.search(line)
+    if c and pid:
+        cmd = c.group(1).strip()
+        mine = cmd == p.package or cmd.startswith(p.package + ":")
+        return pid.group(1), OURS if mine else (FOREIGN if cmd else None)
+    return None
+
+
 def faults(p, lines, pids):
     """The faults of crash, signal and anr kind: a list of (process label, kind, key, line index, line), the key a pid
-    (or the line when none), one entry per (process, kind, key), at its first line."""
+    (or the line when none), one entry per (process, kind, key), at its first line. Lines that name their process
+    are attributed by the name; the others by pid (see the module's notes)."""
     found, seen = [], set()
+    names = own_names(p, pids)
+    owners = {}
+    for line in lines:
+        named = line_owner(p, line, names)
+        if named and named[1] is not None:
+            owners.setdefault(named[0], set()).add(named[1])
+    foreign_only = {pid for pid, o in owners.items() if o == {FOREIGN}}
 
     def add(process, kind, key, i, line):
         label = p.label(process)
@@ -148,15 +218,23 @@ def faults(p, lines, pids):
             continue
         m = p.fatal.search(line)
         if m:
-            name = m.group(2)
-            if m.group(1) in pids:
-                add(pids[m.group(1)], "signal", m.group(1), i, line)
-            elif name == p.package or name.startswith(p.package + ":"):
-                add(name, "signal", m.group(1), i, line)
+            pid, name = m.group(1), m.group(2)
+            who = owner(p, name, names)
+            if who == OURS:
+                add(pids.get(pid) or named_full(p, name, names), "signal", pid, i, line)
+            elif who is None and pid in pids:
+                add(pids[pid], "signal", pid, i, line)
+            continue
+        named = line_owner(p, line, names)
+        if named and named[1] == FOREIGN:
+            continue  # debuggerd's report of another process, whatever its pid was once
+        if named and named[1] == OURS:
+            pid = named[0]
+            add(pids.get(pid) or p.package, "signal", pid, i, line)
             continue
         for pattern in (p.tombstoned, p.debug_pid):
             m = pattern.search(line)
-            if m and m.group(1) in pids:
+            if m and m.group(1) in pids and m.group(1) not in foreign_only:
                 add(pids[m.group(1)], "signal", m.group(1), i, line)
                 break
     return found

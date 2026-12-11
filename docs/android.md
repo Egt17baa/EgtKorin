@@ -1009,9 +1009,18 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   libre, y cada cuenta declarada debe usarse: un fallo sin declarar, de otro tipo o proceso, anterior a su declaración,
   o uno declarado que no ocurre, son rojos. Una ejecución que no pasó solo es verde si acabó por un `kill` declarado de
   `main`, sin otro fallo (la fase a de arriba).
-- **Pids reutilizados (n-1):** los pids se asignan a los procesos de la app con los arranques y muertes de todo el
-  registro hasta el final del paso. Si el núcleo reutiliza un pid para otro proceso, sigue contando como de la app: un
-  fallo de ese otro proceso por pid se toma por de la app. Eso solo puede volver rojo un paso, nunca verde.
+- **Pids reutilizados y nombre del proceso (n-1; decisiones 6 §13):** los pids se asignan a los procesos de la app con
+  los arranques y muertes de todo el registro hasta el final del paso. Una línea de fallo que trae el nombre del
+  proceso se atribuye por ese nombre: el de `Fatal signal … pid N (nombre)` de libc y la línea de órdenes
+  `>>> … <<<` de debuggerd. El sistema puede cortar el nombre a 15 caracteres (el final en un proceso de app, como
+  `AnalyzerService`; el principio en un servicio nativo, como `android.hardwar`). Es **nuestro** si es el nombre de
+  uno de nuestros procesos o un final de al menos 8 caracteres de uno (rojo con cualquier pid); es **de otro
+  proceso** si no es ni principio ni final de ninguno (no cuenta, aunque su pid fuera nuestro: el bucle de caídas del
+  HAL de UWB de la imagen 37.2, ejecución 48846651633). Una línea sin nombre legible, o con uno que no se distingue
+  del nuestro (un principio cortado como `io.github.egt17`, que comparte la app de prueba, o un final de menos de
+  8 caracteres), sigue la regla del pid: un pid reutilizado cuenta como de la app y el paso es rojo. Única excepción:
+  una línea sin nombre de un pid cuyas líneas con nombre de la misma ventana nombran todas a otro proceso (y ninguna
+  al nuestro) es de esa caída.
 - **Estrés de primer plano** (solo a mano: `workflow_dispatch` con `foreground_stress`, más `foreground_stress_runs`,
   50 por defecto, y `foreground_replace_runs`, 10): tras la ejecución normal de `AppScanWorkerEndToEndTest`, la clase
   corre `foreground_stress_runs` veces y su reproducción dirigida (un `FULL` reemplazado mientras corre,
