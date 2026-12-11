@@ -113,7 +113,9 @@ data class AppDetailState(
 
     private companion object {
         val TRUSTABLE = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW)
-        val RETRIABLE = setOf(ScanStatus.FAILED, ScanStatus.PARTIAL)
+
+        /** Not complete: FAILED, PARTIAL, and HASHED (its tracker step has not run yet). */
+        val RETRIABLE = setOf(ScanStatus.FAILED, ScanStatus.PARTIAL, ScanStatus.HASHED)
     }
 }
 

@@ -24,18 +24,18 @@ class AppScannerStoreTest : AppScannerFixture() {
     fun scan_stores_facts_files_and_risk() =
         runTest {
             apps.install(appFacts("a", accessibility = true))
+            trackerStep.outcome = { TrackerOutcome.Done(listOf("firebase"), emptyList()) }
             scanner(this).scanPackages(listOf("a"))
 
             val r = results.rows.getValue("a")
             assertEquals(AppVerdict.HIGH, r.verdict)
-            // [S2] interim: the trackers are pending until the tracker step is wired, so the row is PARTIAL.
-            assertEquals(ScanStatus.PARTIAL, r.status)
+            assertEquals(ScanStatus.COMPLETE, r.status)
             assertNull(r.failure)
             assertEquals(listOf("ACCESSIBILITY_ACTIVE", "OVERLAY", "SMS"), r.reasons)
             assertEquals(listOf(ScannedFile("base.apk", hashOf("/data/app/a/base.apk"), false, null)), r.files)
-            assertEquals(emptyList<String>(), r.trackers)
-            assertEquals(listOf(TRACKERS_PENDING), r.trackerIssues)
-            assertEquals(listOf(HASH_BUDGET_MS), engine.budgets)
+            assertEquals(listOf("firebase"), r.trackers)
+            assertEquals(emptyList<String>(), r.trackerIssues)
+            assertEquals(listOf(AppBudget.TIME_MS), engine.budgets)
             assertEquals("Label a", r.label)
             assertEquals("v1", r.versionName)
             assertEquals("/data/app/a/base.apk", r.pathsKey)
@@ -84,7 +84,7 @@ class AppScannerStoreTest : AppScannerFixture() {
             assertEquals(2, engine.scans.size)
             val r = results.rows.getValue("a")
             assertEquals(2L, r.versionCode)
-            assertEquals(SCANNED_FULL, r.status)
+            assertEquals(ScanStatus.COMPLETE, r.status)
         }
 
     @Test
@@ -111,7 +111,8 @@ class AppScannerStoreTest : AppScannerFixture() {
             assertEquals(AppVerdict.NOT_RATED, r.verdict)
             assertFalse(r.fullAnalysis)
             assertTrue(r.reasons.isEmpty())
-            // Hash-only: no tracker step, so nothing is pending and the row is whole.
+            // Hash-only: no tracker step, so the analyzer is never opened and the row is whole.
+            assertEquals(emptyList<List<String>>(), trackerStep.opened)
             assertEquals(emptyList<String>(), r.trackerIssues)
             assertEquals(ScanStatus.COMPLETE, r.status)
         }
@@ -125,7 +126,8 @@ class AppScannerStoreTest : AppScannerFixture() {
 
             assertEquals(listOf(listOf("/data/app/sys/base.apk")), engine.scans)
             assertEquals(AppVerdict.HIGH, results.rows.getValue("sys").verdict)
-            assertEquals(listOf(TRACKERS_PENDING), results.rows.getValue("sys").trackerIssues)
+            assertEquals(ScanStatus.COMPLETE, results.rows.getValue("sys").status)
+            assertEquals("a full analysis has step 2", listOf(listOf("/data/app/sys/base.apk")), trackerStep.analyzed)
         }
 
     @Test
@@ -301,10 +303,10 @@ class AppScannerStoreTest : AppScannerFixture() {
         }
 
     @Test
-    fun pending_trackers_stay_partial_with_risk() =
+    fun tracker_time_limit_stays_partial_with_risk() =
         runTest {
-            // [S2] interim: a full analysis keeps its risk and hash verdict while its trackers are pending.
             apps.install(appFacts("a", accessibility = true))
+            trackerStep.outcome = { TrackerOutcome.Done(emptyList(), listOf("time_limit")) }
             scanner(this).scanPackages(listOf("a"))
 
             val r = results.rows.getValue("a")
@@ -312,6 +314,6 @@ class AppScannerStoreTest : AppScannerFixture() {
             assertEquals(AppVerdict.HIGH, r.verdict)
             assertNull(r.failure)
             assertTrue(r.fullAnalysis)
-            assertEquals(listOf(TRACKERS_PENDING), r.trackerIssues)
+            assertEquals(listOf("time_limit"), r.trackerIssues)
         }
 }

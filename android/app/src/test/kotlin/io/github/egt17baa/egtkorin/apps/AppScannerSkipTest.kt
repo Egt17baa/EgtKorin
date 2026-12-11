@@ -43,7 +43,7 @@ class AppScannerSkipTest : AppScannerFixture() {
             engine.openError = null
             assertEquals(1, s.scanPackages(listOf("a")))
 
-            assertEquals(SCANNED_FULL, results.rows.getValue("a").status)
+            assertEquals(ScanStatus.COMPLETE, results.rows.getValue("a").status)
             assertEquals(AppVerdict.LOW, results.rows.getValue("a").verdict)
         }
 
@@ -75,7 +75,7 @@ class AppScannerSkipTest : AppScannerFixture() {
                 // «Analizar ahora» and FULL run an unforced reconcile; a package event an unforced scanPackages.
                 if (i % 2 == 0) s.reconcile() else s.scanPackages(listOf(name))
                 val scanned = results.rows.getValue(name)
-                assertEquals("$error", SCANNED_FULL to AppVerdict.LOW, scanned.status to scanned.verdict)
+                assertEquals("$error", ScanStatus.COMPLETE to AppVerdict.LOW, scanned.status to scanned.verdict)
             }
         }
 
@@ -189,7 +189,7 @@ class AppScannerSkipTest : AppScannerFixture() {
             assertEquals(listOf(listOf("/data/app/a/base.apk"), listOf("/data/app/b/base.apk")), engine.scans)
             for (name in listOf("a", "b")) {
                 assertEquals(name, AppVerdict.LOW, results.rows.getValue(name).verdict)
-                assertEquals(name, SCANNED_FULL, results.rows.getValue(name).status)
+                assertEquals(name, ScanStatus.COMPLETE, results.rows.getValue(name).status)
             }
             // Analysed again, they are skipped as usual.
             assertEquals(0, s.scanAll())
@@ -213,5 +213,37 @@ class AppScannerSkipTest : AppScannerFixture() {
             assertTrue(engine.matched.isEmpty())
             assertEquals(listOf(listOf("/data/app/a/base.apk")), engine.scans)
             assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
+        }
+
+    @Test
+    fun unknown_enum_row_is_rescanned_on_next_pass() =
+        runTest {
+            // An unknown stored status reads as FAILED (Task 4) and a valid FAILED row always has a failure: a FAILED
+            // row without one was not written as FAILED, so the next pass analyses it again, unforced and the same day.
+            apps.install(appFacts("a"))
+            store(row("a", status = ScanStatus.FAILED, failure = null, verdict = AppVerdict.UNSCANNED, scannedAt = now))
+            val s = scanner(this)
+
+            assertEquals(1, s.scanAll())
+
+            assertEquals(listOf(listOf("/data/app/a/base.apk")), engine.scans)
+            assertEquals(ScanStatus.COMPLETE to AppVerdict.LOW, statusAndVerdict("a"))
+            assertEquals(0, s.scanAll())
+        }
+
+    @Test
+    fun hashed_row_is_never_skipped_while_its_tracker_step_is_pending() =
+        runTest {
+            apps.install(appFacts("a"))
+            store(row("a", status = ScanStatus.HASHED))
+            trackerStep.outcome = { TrackerOutcome.Failed(TrackerIssue.ANALYZER_UNAVAILABLE) }
+            val s = scanner(this)
+
+            assertEquals(0, s.scanAll())
+            assertEquals(0, s.scanAll())
+
+            assertEquals("tried on every pass", 2, trackerStep.analyzed.size)
+            assertEquals(0, engine.scans.size)
+            assertEquals(ScanStatus.HASHED, results.rows.getValue("a").status)
         }
 }

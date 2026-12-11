@@ -1074,17 +1074,31 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     cancelación nunca se guarda como fallo. Una fila FAILED siempre lleva motivo (sin lista
     ⇒ `NO_HASH_LIST`, sin archivos ⇒ `PACKAGE_UNREADABLE`, si no `ENGINE_ERROR`), y el motivo sale solo de una
     excepción o del primer archivo con `issue`, nunca de los avisos de la fase de rastreadores.
-  - **Más de 64 rutas**: llamadas de hasta 64 en orden, uniendo archivos (concatenados), rastreadores y avisos (sin
-    repetir). Cada llamada se captura por separado: si una falla, se guardan los archivos de las anteriores con el
-    fallo, así un hash conocido ya encontrado sigue dando «Coincide con malware conocido» (PARTIAL); sin coincidencia,
-    FAILED con el motivo de esa llamada. La cancelación se propaga y se comprueba antes de cada llamada después de la
-    primera: una app cancelada no guarda fila, y «Pausar» espera como mucho una llamada (unos 90 s más un DEX; un
-    archivo que a los 90 s aún se está hasheando sale con `time_limit`, sin hash), no todas. Más de 256 ⇒ FAILED /
-    `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda decide cuántos splits tiene; marcarla
-    ilegible sería una forma de saltarse el hash). **Los límites del motor son por llamada** (decisión del director):
-    una app de 65 a 256 rutas puede usar unos 4 × 90 s y 4 × 512 MiB de DEX leídos (en memoria, un solo DEX de 64 MiB a
-    la vez). No hay presupuesto por app: el motor hashea todos los archivos de una llamada antes de buscar rastreadores,
-    y un presupuesto común dejaría sin hash los archivos de las llamadas siguientes.
+  - **Más de 64 rutas**: llamadas de hasta 64 en orden, uniendo archivos (concatenados). Cada llamada se captura por
+    separado: si una falla, se guardan los archivos de las anteriores con el fallo, así un hash conocido ya encontrado
+    sigue dando «Coincide con malware conocido» (PARTIAL); sin coincidencia, FAILED con el motivo de esa llamada. La
+    cancelación se propaga y se comprueba antes de cada llamada después de la primera: una app cancelada no guarda
+    fila. Más de 256 ⇒ FAILED / `PACKAGE_UNREADABLE` sin llamar al motor (una app instalada fuera de tienda decide
+    cuántos splits tiene; marcarla ilegible sería una forma de saltarse el hash). **Presupuesto por app** (Plan 5b,
+    `AppBudget`): 90 s y 512 MiB de DEX para toda la app, compartidos por todas las llamadas de los dos pasos. El
+    tiempo lo mide la app con su propio reloj (el motor no lo devuelve): cada llamada recibe lo que queda, y con 0 no
+    se llama al motor ni al analizador; los archivos no alcanzados salen con `time_limit`. El DEX leído
+    (`dex_bytes`) se descuenta de lo que queda, sin bajar de 0 (el byte de sondeo puede pasarse en uno).
+  - **Dos pasos** (Plan 5b): el paso 1 solo hashea, en el proceso de la app, y guarda la fila como HASHED con su
+    veredicto por hash, y avisa, antes de buscar rastreadores; así un malware conocido queda guardado y avisado
+    aunque el analizador muera o se cuelgue. El paso 2 busca rastreadores en el proceso aislado `:analyzer`
+    (`IsolatedTrackerAnalyzer`), por descriptores de solo lectura, y escribe solo las columnas de rastreadores y el
+    estado (COMPLETE o PARTIAL), sin cambiar el veredicto ni volver a avisar. Los archivos se abren antes del hash y se
+    mantienen abiertos hasta el final del paso 2; antes de llamar al analizador se comprueba que cada ruta sigue
+    siendo el mismo archivo que el descriptor (dispositivo, inodo, tamaño, fecha): si no, `unreadable` sin llamada.
+    Así los rastreadores describen los mismos bytes que el hash. Una respuesta con `dex_bytes` mayor que lo pedido más
+    uno, o con un rastreador que no está en las firmas de la app, es `invalid_reply`. Muerte, tiempo agotado o
+    respuesta inválida ⇒ PARTIAL con el aviso (`analyzer_died`, `analyzer_timeout`, `invalid_reply`), nunca FAILED ni
+    otro veredicto. Analizador no disponible, incluida una llamada parada por «Pausar» (`release()`, que desconecta
+    el analizador sin esperar a la llamada en curso), no escribe nada: la fila sigue HASHED y la pasada siguiente
+    solo repite el paso 2. Las apps del sistema sin análisis completo no pasan por el analizador. Las filas antiguas
+    PARTIAL con el aviso `pending` (Task 2) se vuelven a analizar enteras. La comparación con una lista nueva y la
+    repuntuación mantienen HASHED ([S20]). La interfaz muestra HASHED como «Análisis incompleto».
   - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
     acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre los
     datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis completo que no
@@ -1248,16 +1262,16 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     el usuario no se vuelve a publicar mientras la fila siga igual. Desde el Plan 5b (tarea 5) `decide` solo dice si
     una escritura borra la marca guardada (`AlertPolicy.carriedMark`); qué se publica o se retira lo decide
     `AlertPolicy.action` desde lo guardado (ver «Avisos decididos desde lo guardado y barrido»).
-  - **Retirada**. Si la fila anterior era `KNOWN_MALWARE` o `HIGH` y la actual ya no merece aviso (baja de nivel,
-    pasa a confiable, falla el análisis) se cancela. `retire` (app desinstalada, antes de borrar su fila) cancela
-    también: un botón de acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la
-    primera se canceló entre medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa. Un aviso cancelado pocos
+  - **Retirada**. Si la fila anterior era `KNOWN_MALWARE` o `HIGH` y la actual ya no merece aviso (baja de nivel, pasa a
+    confiable, falla el análisis) se cancela. `retire` (app desinstalada, antes de borrar su fila) cancela también: un
+    botón de acción no descarta su notificación. Aceptado: HIGH → FAILED → HIGH avisa dos veces (la primera se canceló
+    entre medias); una app confiable con riesgo alto cuya firma deja de leerse no avisa. Un aviso cancelado pocos
     instantes después de publicarse puede verse un momento antes de irse: el aviso puede aparecer y luego irse. Medido
-    en los emuladores de la CI (ejecuciones 48535933146 y 48538894307, la limpieza de `AppScanEndToEndTest`): visto
-    por última vez a lo sumo 97 ms después de la cancelación, el mayor valor medido (37.2; en la primera ejecución:
-    36, 37 y 2 ms en 37.2 y 1 ms en API 26 y 37.0; en la segunda: 97, 1 y 1 ms en 37.2, 16 y 16 ms en 37.0, y ninguno
-    en API 26), y siempre desaparecido dentro de la ventana de 500 ms. Es la cifra más grande vista, no un tope;
-    nunca comprobado en un móvil.
+    en los emuladores de la CI (ejecuciones 48535933146 y 48538894307, la limpieza de `AppScanEndToEndTest`): visto por
+    última vez a lo sumo 97 ms después de la cancelación, el mayor valor medido (37.2; en la primera ejecución: 36, 37 y
+    2 ms en 37.2 y 1 ms en API 26 y 37.0; en la segunda: 97, 1 y 1 ms en 37.2, 16 y 16 ms en 37.0, y ninguno en API 26),
+    y siempre desaparecido dentro de la ventana de 500 ms. Es la cifra más grande vista, no un tope; nunca comprobado en
+    un móvil.
   - **Agrupación y sonido**. El malware conocido no se agrupa ni se silencia nunca: cada uno suena. El riesgo alto va
     en el grupo `app_alerts_high`; dentro de un lote (`AppAlerts.batch`, una ejecución de `AppScanWorker` en cualquier
     modo, porque `RECONCILE` al reactivar el módulo puede encontrar varios) solo suena el primero y los demás se

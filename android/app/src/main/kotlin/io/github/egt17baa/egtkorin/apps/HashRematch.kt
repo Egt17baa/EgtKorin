@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanStatus
 
 /** [stored]'s hashes to match again, decoded; null when the row needs its APKs. */
 internal fun storedHashes(stored: AppScanResultEntity): List<ByteArray>? {
@@ -15,7 +16,7 @@ internal fun storedHashes(stored: AppScanResultEntity): List<ByteArray>? {
 /**
  * [stored] after [found], the match of its [hashes] against the list of [hashesAt], `known` recomputed for each file.
  * Becoming KNOWN_MALWARE (or staying it) is decided again from the stored files; leaving it needs the APKs. A match
- * that does not answer every hash keeps the row.
+ * that does not answer every hash keeps the row. A HASHED row keeps its status [S20].
  */
 internal fun rematched(
     stored: AppScanResultEntity,
@@ -51,7 +52,9 @@ private fun matched(
     var row = stored.copy(files = files, hashesListAtUnix = hashesAt)
     if (known) {
         val (status, verdict) = Verdicts.decide(storedScan(row), null, stored.failure, stored.fullAnalysis)
-        row = row.copy(status = status, verdict = verdict)
+        // [S20] A HASHED row stays HASHED: only its tracker step sets COMPLETE or PARTIAL.
+        val kept = if (stored.status == ScanStatus.HASHED) ScanStatus.HASHED else status
+        row = row.copy(status = kept, verdict = verdict)
     }
     return Rematch.Changed(row)
 }

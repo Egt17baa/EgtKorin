@@ -244,6 +244,19 @@ class AppDetailViewModelTest {
         }
 
     @Test
+    fun hashed_status_shown_as_incomplete() =
+        runTest {
+            val vm = viewModel()
+            stored(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, status = ScanStatus.HASHED))
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            assertTrue("a HASHED row is offered the retry of an incomplete analysis", vm.state.value.offersRescan)
+            assertTrue(vm.state.value.canRescan)
+            vm.close()
+        }
+
+    @Test
     fun rescan_is_forced_for_this_package_only_and_only_when_not_complete() =
         runTest {
             val vm = viewModel()

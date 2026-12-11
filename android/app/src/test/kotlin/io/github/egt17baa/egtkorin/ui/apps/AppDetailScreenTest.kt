@@ -211,6 +211,14 @@ class AppDetailScreenTest {
     }
 
     @Test
+    fun hashed_status_shown_as_incomplete() {
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, status = ScanStatus.HASHED))
+
+        text("Coincide con malware conocido")
+        text("Análisis incompleto: no se pudo revisar todo el código de la app en busca de rastreadores")
+    }
+
+    @Test
     fun trust_button_hidden_for_known_malware() {
         show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE), trust = trustOf(pkg))
 

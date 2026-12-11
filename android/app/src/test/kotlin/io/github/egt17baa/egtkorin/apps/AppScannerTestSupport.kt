@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.data.AppScanDao
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppTrackerColumns
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -169,7 +170,7 @@ internal class FakeResults : AppScanDao {
     /** Each package's row as it was before its last upsert (null: none): what the scanner replaced. */
     val replaced = mutableMapOf<String, AppScanResultEntity?>()
 
-    /** Every write in order: "upsert <name>", "delete <names>", "mark <name> <kind>". */
+    /** Every write in order: "upsert <name>", "delete <names>", "mark <name> <kind>", "trackers <name>" (step 2). */
     val writes = mutableListOf<String>()
 
     /** Runs after a row is stored, inside `upsert`: like Room, a cancellation here finds the row already written. */
@@ -205,6 +206,14 @@ internal class FakeResults : AppScanDao {
         writes += "delete ${packageNames.joinToString(",")}"
         packageNames.forEach { rows.remove(it) }
         afterDelete()
+    }
+
+    override suspend fun setTrackers(columns: AppTrackerColumns) {
+        writes += "trackers ${columns.packageName}"
+        rows[columns.packageName]?.let {
+            rows[columns.packageName] =
+                it.copy(trackers = columns.trackers, trackerIssues = columns.trackerIssues, status = columns.status)
+        }
     }
 
     override suspend fun setAlerted(
@@ -296,6 +305,21 @@ abstract class AppScannerFixture {
     internal var alertError: RuntimeException? = null
     internal var now = 50 * DAY_MS
 
+    /** The monotonic clock of the apps' budgets (a test moves it, e.g. from the engine's `onScan`). */
+    internal var elapsedMs = 0L
+
+    /** Step 2; by default every app's trackers are found complete, with none. */
+    internal val trackerStep = FakeTrackers()
+
+    /** Replaces [trackerStep] (a test with the real `IsolatedTrackerAnalyzer`). */
+    internal var trackersOverride: AppTrackerAnalyzer? = null
+
+    /** The stored status and verdict of [name]. */
+    internal fun statusAndVerdict(name: String): Pair<ScanStatus, AppVerdict> {
+        val row = results.rows.getValue(name)
+        return row.status to row.verdict
+    }
+
     /** What the recording sink answers; by default nothing was done, so no mark is written. */
     internal var answer: (AppScanResultEntity, Boolean) -> Published = { _, _ -> Published.NOTHING }
 
@@ -337,6 +361,8 @@ abstract class AppScannerFixture {
         AppScanner(
             apps = apps,
             engine = engine,
+            trackers = trackersOverride ?: trackerStep,
+            budgets = { AppBudget(clock = { elapsedMs }) },
             results = results,
             trusted = trusted,
             settings = settings,
@@ -409,11 +435,54 @@ abstract class AppScannerFixture {
     }
 }
 
-/** The budget of one `hash` call, as `AppScanner` passes it ([S2]: the whole time of one app). */
-internal const val HASH_BUDGET_MS = 90_000L
+/**
+ * The tracker step as a test sees it: [outcome] answers each app (by its paths); every open, analysis, close and
+ * release is recorded. [beforeAnalyze] runs at the start of each analysis (a test can suspend or cancel there).
+ */
+internal class FakeTrackers : AppTrackerAnalyzer {
+    var outcome: (List<String>) -> TrackerOutcome = { TrackerOutcome.Done(emptyList(), emptyList()) }
+    var beforeAnalyze: suspend () -> Unit = {}
 
-/** The tracker issue of a fully analysed app until the tracker step is wired ([S2] interim). */
-internal const val TRACKERS_PENDING = "pending"
+    /** The paths of each `open`, in order. */
+    val opened = mutableListOf<List<String>>()
 
-/** The status of a fully analysed app whose hash step went well: PARTIAL while its trackers are pending ([S2]). */
-internal val SCANNED_FULL = ScanStatus.PARTIAL
+    /** The paths of each `analyze`, in order. */
+    val analyzed = mutableListOf<List<String>>()
+
+    /** What was left of the app's time at each `analyze`. */
+    val remainingAtAnalyze = mutableListOf<Long>()
+
+    /** Every handle `open` returned, closed or not. */
+    val handles = mutableListOf<Files>()
+    var releases = 0
+
+    inner class Files(
+        val paths: List<String>,
+    ) : AppFiles {
+        var closes = 0
+
+        override fun close() {
+            closes++
+        }
+    }
+
+    override fun open(paths: List<String>): AppFiles {
+        opened += paths
+        return Files(paths).also { handles += it }
+    }
+
+    override suspend fun analyze(
+        files: AppFiles,
+        budget: AppBudget,
+    ): TrackerOutcome {
+        val paths = (files as Files).paths
+        analyzed += paths
+        remainingAtAnalyze += budget.remainingMs()
+        beforeAnalyze()
+        return outcome(paths)
+    }
+
+    override fun release() {
+        releases++
+    }
+}

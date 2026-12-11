@@ -121,4 +121,25 @@ class VerdictsTest {
             assertEquals(code, ScanFailure.ENGINE_ERROR, failureOf(code))
         }
     }
+
+    @Test
+    fun `completeness - the status the tracker step writes, from the stored files and its issues`() {
+        assertEquals(ScanStatus.COMPLETE, Verdicts.completeness(scan(ok()), null))
+        val died = scan(ok(), trackerIssues = listOf("analyzer_died"))
+        assertEquals(ScanStatus.PARTIAL, Verdicts.completeness(died, null))
+        assertEquals(ScanStatus.PARTIAL, Verdicts.completeness(scan(ok(known = true), failed("time_limit")), null))
+        assertEquals(ScanStatus.PARTIAL, Verdicts.completeness(scan(ok(known = true)), ScanFailure.TIME_LIMIT))
+        assertEquals(ScanStatus.PARTIAL, Verdicts.completeness(null, null))
+    }
+
+    @Test
+    fun `decide - its status for a verdict that stands is completeness`() {
+        val cases =
+            listOf(scan(ok()), scan(ok(known = true), failed("unreadable")), scan(ok(), trackerIssues = listOf("x")))
+        cases.forEach { s ->
+            val (status, verdict) = Verdicts.decide(s, low, null, true)
+            assertEquals(Verdicts.completeness(s, null), status)
+            assertEquals(true, verdict != AppVerdict.UNSCANNED)
+        }
+    }
 }

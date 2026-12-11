@@ -12,6 +12,9 @@ private const val RANK_HIGH = 2
 /** Only these verdicts enter the hold, stored and new: never KNOWN_MALWARE, UNSCANNED or NOT_RATED. */
 private val RATED_VERDICTS = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW)
 
+/** Statuses a re-score keeps as they are: an incomplete analysis is never completed by re-scoring. */
+private val KEPT_STATUSES = setOf(ScanStatus.PARTIAL, ScanStatus.HASHED)
+
 /** What re-scoring a row from the facts of now decided. */
 internal sealed interface Rescored {
     /** Same verdict and reasons: nothing to write. */
@@ -56,7 +59,8 @@ internal fun rescored(
 
         else -> {
             // The stored tracker issues may have been lost to a corrupt cell: a rescore never completes an analysis.
-            val status = if (row.status == ScanStatus.PARTIAL) ScanStatus.PARTIAL else decided
+            // [S20] Nor does it end a HASHED one: only its tracker step sets COMPLETE or PARTIAL.
+            val status = if (row.status in KEPT_STATUSES) row.status else decided
             Rescored.Changed(row.copy(status = status, verdict = verdict, reasons = reasons))
         }
     }

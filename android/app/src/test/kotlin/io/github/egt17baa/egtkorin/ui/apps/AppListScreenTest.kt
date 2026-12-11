@@ -80,6 +80,24 @@ class AppListScreenTest {
     }
 
     @Test
+    fun hashed_status_shown_as_incomplete() {
+        val rows =
+            listOf(
+                row("com.example.h", "Hashed", AppVerdict.KNOWN_MALWARE, status = ScanStatus.HASHED),
+                row("com.example.c", "Complete", AppVerdict.LOW),
+            )
+        show(AppListState(loaded = true, enabled = true, main = sortRows(rows), system = emptyList()))
+
+        rule
+            .onNodeWithContentDescription("Hashed", substring = true)
+            .assertContentDescriptionContains("Coincide con malware conocido", substring = true)
+            .assertContentDescriptionContains("Análisis incompleto", substring = true)
+        val incomplete =
+            rule.onAllNodesWithContentDescription("Análisis incompleto", substring = true).fetchSemanticsNodes()
+        assertEquals("only the HASHED row says it", 1, incomplete.size)
+    }
+
+    @Test
     fun `system apps come last, under their own heading`() {
         val main = listOf(row("com.example.a", "Alfa", AppVerdict.LOW))
         val system = listOf(row("com.android.b", "Beta", AppVerdict.NOT_RATED, system = true))

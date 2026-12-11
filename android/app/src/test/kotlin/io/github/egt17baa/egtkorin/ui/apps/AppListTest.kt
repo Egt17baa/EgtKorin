@@ -168,4 +168,14 @@ class AppListTest {
             )
             vm.close()
         }
+
+    @Test
+    fun hashed_status_shown_as_incomplete() {
+        val incompleteOnes = ScanStatus.entries.filter { incomplete(it) }
+        assertEquals(
+            "HASHED is never a complete analysis",
+            setOf(ScanStatus.PARTIAL, ScanStatus.HASHED),
+            incompleteOnes.toSet(),
+        )
+    }
 }

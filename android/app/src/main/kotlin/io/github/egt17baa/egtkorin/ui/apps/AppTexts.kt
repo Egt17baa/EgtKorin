@@ -70,6 +70,12 @@ fun rootBannerText(signals: Set<RootSignal>): String? {
     return stringResource(R.string.apps_root_suspected, clauses.joinToString(", "))
 }
 
+/**
+ * An analysis shown as «Análisis incompleto»: PARTIAL, and HASHED (the verdict is stored, the tracker step has not run
+ * yet; Plan 5b). Never shown as complete.
+ */
+internal fun incomplete(status: ScanStatus): Boolean = status == ScanStatus.PARTIAL || status == ScanStatus.HASHED
+
 /** `apps_failure_<name>`: why an analysis did not finish, as the end of «No se pudo analizar: …». */
 internal fun failureText(failure: ScanFailure): Int =
     when (failure) {

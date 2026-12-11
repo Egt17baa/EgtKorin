@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin.core
 
 import io.github.egt17baa.egtkorin.analyzer.ANALYZER_PROTOCOL
+import io.github.egt17baa.egtkorin.apps.AppBudget
 import io.github.egt17baa.egtkorin.apps.sha256SelfCheck
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -164,5 +165,5 @@ class KorinNativeHostTest {
     }
 }
 
-/** The budget `AppScanner` gives one app's hash step. */
-private const val HASH_BUDGET_MS = 90_000L
+/** The budget `AppScanner` gives one app's hash step: the whole time of one app. */
+private const val HASH_BUDGET_MS = AppBudget.TIME_MS

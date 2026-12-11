@@ -110,7 +110,7 @@ private fun VerdictCard(
                 }
             }
         }
-        if (row.status == ScanStatus.PARTIAL) {
+        if (incomplete(row.status)) {
             val motive = row.failure?.let { failureText(it) } ?: R.string.apps_partial_trackers
             Body(stringResource(R.string.apps_status_partial, stringResource(motive)), GlassLevel.Medium)
         }

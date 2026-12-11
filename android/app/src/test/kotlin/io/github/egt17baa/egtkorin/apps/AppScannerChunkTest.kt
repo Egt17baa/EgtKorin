@@ -23,18 +23,20 @@ class AppScannerChunkTest : AppScannerFixture() {
         runTest {
             val paths = List(65) { "/data/app/big/split_$it.apk" }
             apps.install(appFacts("big", paths = paths))
+            trackerStep.outcome = { TrackerOutcome.Done(listOf("ads"), listOf("dex_too_large")) }
             engine.malware += hashOf(paths.last())
 
             scanner(this).scanPackages(listOf("big"))
 
             assertEquals(listOf(paths.take(64), paths.drop(64)), engine.scans)
-            assertEquals(listOf(HASH_BUDGET_MS, HASH_BUDGET_MS), engine.budgets)
+            val still = listOf(AppBudget.TIME_MS, AppBudget.TIME_MS)
+            assertEquals("one app budget, the clock still", still, engine.budgets)
+            assertEquals("step 2 reads every file of the app", listOf(paths), trackerStep.analyzed)
             val r = results.rows.getValue("big")
             assertEquals(paths.map { it.substringAfterLast('/') }, r.files.map { it.name })
             assertEquals(AppVerdict.KNOWN_MALWARE, r.verdict)
-            // [S2] interim: the tracker step is not wired yet, so the trackers stay pending.
-            assertEquals(emptyList<String>(), r.trackers)
-            assertEquals(listOf(TRACKERS_PENDING), r.trackerIssues)
+            assertEquals(listOf("ads"), r.trackers)
+            assertEquals(listOf("dex_too_large"), r.trackerIssues)
         }
 
     @Test

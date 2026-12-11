@@ -390,4 +390,4 @@ private fun realCheck(
 ): Boolean = size == bytes.size.toLong() && sha256Hex == digestHex(bytes)
 
 /** The whole time of one app, the most `nativeHashApp` uses. */
-private const val BUDGET_MS = 90_000L
+private const val BUDGET_MS = AppBudget.TIME_MS

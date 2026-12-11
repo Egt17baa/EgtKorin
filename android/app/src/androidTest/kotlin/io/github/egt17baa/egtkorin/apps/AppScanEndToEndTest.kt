@@ -20,6 +20,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
+import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.data.AppDatabase
@@ -179,13 +181,10 @@ class AppScanEndToEndTest {
 
         val row = row(TARGET)
         assertEquals(AppVerdict.KNOWN_MALWARE, row.verdict)
-        // [S2] interim (Plan 5b Task 2 to Task 6): the tracker step is not wired, so the trackers are pending.
-        assertEquals(ScanStatus.PARTIAL, row.status)
+        assertTrackerStepRan(row)
         assertTrue("a full analysis", row.fullAnalysis)
         assertEquals("the engine's hash of the installed APK", listOf(targetSha256), row.files.map { it.sha256 })
         assertTrue("the file is known", row.files.single().known)
-        assertEquals(emptyList<String>(), row.trackers)
-        assertEquals(listOf(TRACKERS_PENDING), row.trackerIssues)
         assertKnownMalwareAlert(awaitAlert(TARGET), row)
         passed("fabricated_apk_with_injected_hash_is_known_malware_and_alerts", "KNOWN_MALWARE, alert on $CHANNEL")
     }
@@ -196,18 +195,18 @@ class AppScanEndToEndTest {
         assertEquals("rows written", 1, runBlocking { scanner().scanPackages(listOf(TARGET), force = false) })
 
         val row = row(TARGET)
-        // [S2] interim (Plan 5b Task 2 to Task 6): the tracker step is not wired, so the trackers are pending.
-        assertEquals(ScanStatus.PARTIAL, row.status)
+        assertTrackerStepRan(row)
         // No permission, no component: no rule of the risk score holds.
         assertEquals(AppVerdict.LOW, row.verdict)
         assertEquals("the same APK, so the same hash", listOf(targetSha256), row.files.map { it.sha256 })
         assertFalse("not in this list", row.files.single().known)
-        assertEquals(emptyList<String>(), row.trackers)
-        assertEquals(listOf(TRACKERS_PENDING), row.trackerIssues)
         assertEquals(hashesAt, row.hashesListAtUnix)
         SystemClock.sleep(NO_ALERT_GRACE_MS)
         assertNoAlert("no alert for an app the list does not name", TARGET)
-        passed("same_apk_without_hash_is_not_known", "${row.status} ${row.verdict}, trackers ${row.trackers}")
+        passed(
+            "same_apk_without_hash_is_not_known",
+            "${row.status} ${row.verdict}, trackers ${row.trackers}, issues ${row.trackerIssues}",
+        )
     }
 
     @Test
@@ -374,10 +373,26 @@ class AppScanEndToEndTest {
             hashesFile
         }
 
+    /**
+     * Step 2 ran (Plan 5b Task 6): the row left HASHED, with no Task 2 "pending" issue. Its trackers come from the
+     * isolated analyzer, which reads the APK's own `trackers.json` (the e2e signatures are only this process's): the
+     * row and its tracker issues are logged, and Task 7 restores `trackers == [e2e-test]` [S2].
+     */
+    private fun assertTrackerStepRan(row: AppScanResultEntity) {
+        E2e.log("$TEST tracker step: ${row.status}, trackers ${row.trackers}, issues ${row.trackerIssues}")
+        assertTrue("step 2 wrote the status: ${row.status}", row.status in STEP_TWO_STATUSES)
+        assertFalse("no pending tracker issue", "pending" in row.trackerIssues)
+    }
+
     private fun scanner(alerts: AppAlerts = AppAlerts(context)) =
         AppScanner(
             apps = AndroidInstalledApps(context),
             engine = engine(),
+            trackers =
+                IsolatedTrackerAnalyzer(AnalyzerClient(ServiceAnalyzerBinder(context)), KorinNative) {
+                    TrackerSignatures { context.assets.open("trackers.json") }.entries().keys
+                },
+            budgets = { AppBudget(clock = SystemClock::elapsedRealtime) },
             results = db.appScans(),
             trusted = db.trustedApps(),
             settings = ModuleOn(),
@@ -592,11 +607,11 @@ class AppScanEndToEndTest {
         /** Instrumentation argument with the lowercase SHA-256 of the installed target APK (CI computes it). */
         const val TARGET_SHA256_ARGUMENT = "e2eTargetSha256"
 
-        /** The budget `AppScanner` gives one app's hash step. */
-        const val HASH_BUDGET_MS = 90_000L
+        /** The budget `AppScanner` gives one app's hash step: the whole time of one app. */
+        const val HASH_BUDGET_MS = AppBudget.TIME_MS
 
-        /** The tracker issue of a fully analysed app until the tracker step is wired ([S2] interim). */
-        const val TRACKERS_PENDING = "pending"
+        /** The statuses step 2 writes: COMPLETE, or PARTIAL with the reason. */
+        val STEP_TWO_STATUSES = setOf(ScanStatus.COMPLETE, ScanStatus.PARTIAL)
         const val TRACKERS_JSON =
             """{"format":1,"license":"Apache-2.0","trackers":[{"id":"e2e-test","name":"E2E",""" +
                 """"category":"analytics","prefixes":["Lio/github/egt17baa/e2etarget/tracker/"]}]}"""

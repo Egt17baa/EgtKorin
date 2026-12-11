@@ -105,7 +105,7 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertEquals(updated.joinToString("\n"), r.pathsKey)
             assertEquals(listOf(hashOf(updated.single())), r.files.map { it.sha256 })
             assertEquals(now, r.scannedAtMs)
-            assertEquals(SCANNED_FULL, r.status)
+            assertEquals(ScanStatus.COMPLETE, r.status)
             assertEquals(high.verdict to high.reasons, r.verdict to r.reasons)
         }
 

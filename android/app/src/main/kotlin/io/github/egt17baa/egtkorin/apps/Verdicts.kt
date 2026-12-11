@@ -16,8 +16,9 @@ object Verdicts {
      * failed; a [failure], no [scan], no hash list, no file, or a file without a hash or with an issue ⇒ UNSCANNED;
      * not [fullAnalysis] ⇒ NOT_RATED; no [risk] ⇒ UNSCANNED; otherwise the level of [risk].
      *
-     * The status: FAILED with UNSCANNED; PARTIAL when the tracker phase stopped short or, for KNOWN_MALWARE, when a
-     * file lacks its hash or has an issue or a [failure] was given; otherwise COMPLETE.
+     * The status: FAILED with UNSCANNED; otherwise [completeness]: PARTIAL when the tracker phase stopped short or, for
+     * KNOWN_MALWARE, when a file lacks its hash or has an issue or a [failure] was given; otherwise COMPLETE. The queue
+     * stores a fully analysed app as HASHED until its tracker step ends (Plan 5b, [ScanRows.scanned]).
      */
     fun decide(
         scan: NativeScan?,
@@ -33,13 +34,21 @@ object Verdicts {
                 !fullAnalysis -> AppVerdict.NOT_RATED
                 else -> risk?.level?.let(::verdictOf) ?: AppVerdict.UNSCANNED
             }
-        val status =
-            when {
-                verdict == AppVerdict.UNSCANNED -> ScanStatus.FAILED
-                scan?.trackerIssues.orEmpty().isNotEmpty() || !whole -> ScanStatus.PARTIAL
-                else -> ScanStatus.COMPLETE
-            }
+        val status = if (verdict == AppVerdict.UNSCANNED) ScanStatus.FAILED else completeness(scan, failure)
         return status to verdict
+    }
+
+    /**
+     * The status of an analysis whose verdict stands (not UNSCANNED): PARTIAL when the tracker phase stopped short
+     * ([NativeScan.trackerIssues]) or not every file was hashed without an issue (or a [failure] was given), otherwise
+     * COMPLETE. The tracker step (Plan 5b step 2) sets a HASHED row's status with it, and never its verdict.
+     */
+    fun completeness(
+        scan: NativeScan?,
+        failure: ScanFailure?,
+    ): ScanStatus {
+        val whole = failure == null && hashedEveryFile(scan)
+        return if (scan?.trackerIssues.orEmpty().isNotEmpty() || !whole) ScanStatus.PARTIAL else ScanStatus.COMPLETE
     }
 
     /** A hash list was used and every file, at least one, was hashed without an issue. */

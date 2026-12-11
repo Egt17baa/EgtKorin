@@ -2,6 +2,7 @@
 package io.github.egt17baa.egtkorin
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -14,11 +15,13 @@ import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.AndroidInstalledApps
 import io.github.egt17baa.egtkorin.apps.AppAlertLedger
 import io.github.egt17baa.egtkorin.apps.AppAlerts
+import io.github.egt17baa.egtkorin.apps.AppBudget
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.apps.AppScanner
 import io.github.egt17baa.egtkorin.apps.DataStoreScanCursorStore
 import io.github.egt17baa.egtkorin.apps.InstalledApps
+import io.github.egt17baa.egtkorin.apps.IsolatedTrackerAnalyzer
 import io.github.egt17baa.egtkorin.apps.NativeScanEngine
 import io.github.egt17baa.egtkorin.apps.PackageEvent
 import io.github.egt17baa.egtkorin.apps.ScanCursorStore
@@ -189,11 +192,19 @@ class AppGraph(
     /** The app whose details an alert asked for (`MainActivity` sets it; the Apps tab, Task 13, navigates). */
     val appDetailRequests = AppDetailRequests()
 
-    /** The process's only app scan queue (Plan 5a); its results reach [appAlerts]. */
+    /** The tracker ids of [trackerSignatures], read once: a reply of the analyzer may name no other. */
+    private val trackerIds: Set<String> by lazy { trackerSignatures.entries().keys }
+
+    /**
+     * The process's only app scan queue (Plan 5a); its results reach [appAlerts]. Plan 5b: step 2 (the trackers) runs
+     * in the isolated [analyzer]; each app has one budget, timed on the monotonic clock.
+     */
     val appScanner: AppScanner by lazy {
         AppScanner(
             apps = installedApps,
             engine = NativeScanEngine(native, trackerSignatures) { listsStore.active()?.files?.get(HASHES_LIST) },
+            trackers = IsolatedTrackerAnalyzer(analyzer, native) { trackerIds },
+            budgets = { AppBudget(clock = SystemClock::elapsedRealtime) },
             results = db.appScans(),
             trusted = db.trustedApps(),
             settings = settings,
@@ -273,12 +284,14 @@ class AppGraph(
 
     /**
      * «Pausar» (the Apps tab, Task 13): the only entry point. While the first scan is not done the pause is
-     * persisted and holds across app and device restarts; then the `FULL` work is cancelled. False = not persisted
-     * (shown).
+     * persisted and holds across app and device restarts; then the `FULL` work is cancelled, and the analyzer is
+     * released at once (spec Plan 5b §5.11: «Pausar» does not wait for a call). The app whose tracker step was stopped
+     * keeps its HASHED row, and a later pass runs that step again. False = not persisted (shown).
      */
     suspend fun pauseAppScan(): Boolean =
         persistPauseAndCancel(scanCursor, System::currentTimeMillis) {
             AppScanScheduler.cancelFull(appContext)
+            analyzer.release()
         }
 
     /**

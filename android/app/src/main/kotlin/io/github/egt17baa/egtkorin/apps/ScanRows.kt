@@ -20,7 +20,12 @@ internal class ScanRows(
     private val requiresFull: (system: Boolean) -> Boolean,
     private val now: () -> Long,
 ) {
-    /** The row of a finished scan, with the failure rules of Task 9's carries (a) and (b); null keeps [stored]. */
+    /**
+     * The row of a finished hash step (step 1), with the failure rules of Task 9's carries (a) and (b); null keeps
+     * [stored]. The verdict is complete (the hash and the score do not depend on trackers). A [full] analysis that did
+     * not fail is stored as HASHED: its tracker step (step 2) is still to run, and only it sets COMPLETE or PARTIAL
+     * (Plan 5b §5.2 point 1). A hash-only analysis has no step 2: its status is the final one.
+     */
     fun scanned(
         facts: AppFacts,
         stored: AppScanResultEntity?,
@@ -63,7 +68,7 @@ internal class ScanRows(
                 },
             system = summary.system,
             fullAnalysis = full,
-            status = status,
+            status = stepOneStatus(status, full),
             failure = failure ?: if (status == ScanStatus.FAILED) failedWithoutCause(scan) else null,
             verdict = held?.verdict ?: decided,
             reasons = held?.reasons ?: reasons,
@@ -113,6 +118,12 @@ internal class ScanRows(
         )
     }
 }
+
+/** A [full] analysis that did not fail waits for its tracker step as HASHED; any other status is final. */
+private fun stepOneStatus(
+    status: ScanStatus,
+    full: Boolean,
+): ScanStatus = if (full && status != ScanStatus.FAILED) ScanStatus.HASHED else status
 
 /** `decide` said FAILED without a failure: say why all the same (Task 9 carry (a)). */
 private fun failedWithoutCause(scan: NativeScan?): ScanFailure =

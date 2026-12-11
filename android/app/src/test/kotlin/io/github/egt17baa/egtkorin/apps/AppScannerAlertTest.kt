@@ -5,6 +5,7 @@ import android.app.Notification
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import kotlinx.coroutines.CompletableDeferred
@@ -40,10 +41,11 @@ class AppScannerAlertTest : AppScannerFixture() {
             apps.install(appFacts("a", version = 2, accessibility = true))
             s.scanPackages(listOf("a"))
 
+            // Step 1's row is the one alerted (HASHED); step 2 tells the sink nothing (Plan 5b Task 6).
             assertEquals(2, alerts.size)
-            assertEquals(Alert(null, first, true), alerts[0])
+            assertEquals(Alert(null, first.copy(status = ScanStatus.HASHED), true), alerts[0])
             assertEquals(first, alerts[1].previous)
-            assertEquals(results.rows.getValue("a"), alerts[1].current)
+            assertEquals(results.rows.getValue("a").copy(status = ScanStatus.HASHED), alerts[1].current)
             assertTrue(alerts[1].trusted)
         }
 
@@ -219,7 +221,7 @@ class AppScannerAlertTest : AppScannerFixture() {
             // (1) the row, unmarked; (2) the publish found it stored; (3) the mark of what was posted.
             assertEquals(AppVerdict.KNOWN_MALWARE, storedAtPublish?.verdict)
             assertNull(storedAtPublish?.alertedKind)
-            assertEquals(listOf("upsert a", "mark a KNOWN_MALWARE"), results.writes)
+            assertEquals(listOf("upsert a", "mark a KNOWN_MALWARE", "trackers a"), results.writes)
             assertEquals("KNOWN_MALWARE", results.rows.getValue("a").alertedKind)
 
             // A sink that did nothing, or failed, writes no mark.
@@ -228,7 +230,8 @@ class AppScannerAlertTest : AppScannerFixture() {
             engine.malware += hashOf("/data/app/b/base.apk")
             alertError = IllegalStateException("notification refused")
             scanner(this).scanPackages(listOf("b"))
-            assertEquals(listOf("upsert b"), results.writes)
+            // The tracker step still runs, and its partial write never sets a mark.
+            assertEquals(listOf("upsert b", "trackers b"), results.writes)
             assertNull(results.rows.getValue("b").alertedKind)
         }
 
@@ -245,7 +248,7 @@ class AppScannerAlertTest : AppScannerFixture() {
 
             s.scanPackages(listOf("a"))
             assertEquals(listOf(Published.NOT_PERMITTED), answers)
-            assertEquals(listOf("upsert a"), results.writes)
+            assertEquals(listOf("upsert a", "trackers a"), results.writes)
             assertNull(results.rows.getValue("a").alertedKind)
 
             // The same verdict written again once allowed is posted then: it was never marked.
@@ -303,14 +306,14 @@ class AppScannerAlertTest : AppScannerFixture() {
             apps.install(appFacts("a"))
             s.scanPackages(listOf("a"), force = true)
             assertEquals("KNOWN_MALWARE", alerts.last().current.alertedKind)
-            assertEquals(listOf("upsert a"), results.writes)
+            assertEquals(listOf("upsert a", "trackers a"), results.writes)
 
             // A new known hash (an update adds a known split): the mark is cleared, posted and written again.
             results.writes.clear()
             apps.install(appFacts("a", version = 2, paths = listOf(base, split)))
             s.scanPackages(listOf("a"))
             assertNull(alerts.last().current.alertedKind)
-            assertEquals(listOf("upsert a", "mark a KNOWN_MALWARE"), results.writes)
+            assertEquals(listOf("upsert a", "mark a KNOWN_MALWARE", "trackers a"), results.writes)
         }
 
     @Test
@@ -321,21 +324,21 @@ class AppScannerAlertTest : AppScannerFixture() {
             val s = scanner(this)
             s.scanPackages(listOf("a"))
             assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
-            assertEquals(listOf("upsert a", "mark a HIGH_RISK"), results.writes)
+            assertEquals(listOf("upsert a", "mark a HIGH_RISK", "trackers a"), results.writes)
 
             // An update with the same signer: still high, the mark is carried, nothing is posted.
             results.writes.clear()
             apps.install(appFacts("a", version = 2, accessibility = true))
             s.scanPackages(listOf("a"))
             assertEquals("HIGH_RISK", alerts.last().current.alertedKind)
-            assertEquals(listOf("upsert a"), results.writes)
+            assertEquals(listOf("upsert a", "trackers a"), results.writes)
 
             // Another signer (a repackaged app): the mark is cleared and the alert posted again.
             results.writes.clear()
             apps.install(appFacts("a", version = 3, signing = "sig-2", accessibility = true))
             s.scanPackages(listOf("a"))
             assertNull(alerts.last().current.alertedKind)
-            assertEquals(listOf("upsert a", "mark a HIGH_RISK"), results.writes)
+            assertEquals(listOf("upsert a", "mark a HIGH_RISK", "trackers a"), results.writes)
         }
 
     @Test
@@ -352,7 +355,7 @@ class AppScannerAlertTest : AppScannerFixture() {
             apps.install(appFacts("a", version = 2, accessibility = false))
             s.scanPackages(listOf("a"))
             assertEquals("HIGH_RISK", alerts.last().current.alertedKind)
-            assertEquals(listOf("upsert a", "mark a null"), results.writes)
+            assertEquals(listOf("upsert a", "mark a null", "trackers a"), results.writes)
             assertNull(results.rows.getValue("a").alertedKind)
         }
 

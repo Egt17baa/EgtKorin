@@ -3,6 +3,7 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.data.AppScanDao
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppTrackerColumns
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -48,8 +49,15 @@ fun interface AppAlertSink {
 }
 
 /**
- * The app scan queue (spec Plan 5a §7): one serial, cancellable queue. Per app: facts, native scan, score, Room,
- * alert. Every public method takes the queue, first runs [sweeper]'s sweep (Plan 5b §5.2: «al empezar cada pasada»),
+ * The app scan queue (spec Plan 5a §7): one serial, cancellable queue. Per app, in two steps with one [budgets] budget
+ * (Plan 5b §5.2 points 1-2, §5.11): step 1, facts, hash ([ScanSession.hash]), score, Room and alert: the verdict is
+ * stored and alerted first, as HASHED for a full analysis; step 2, the app's trackers in the isolated analyzer
+ * ([trackers]), which only writes the trackers and the status (COMPLETE, or PARTIAL with the reason) and never the
+ * verdict. A hash-only analysis (a system app) has no step 2 and never binds the analyzer. A HASHED row of an unchanged
+ * app (the process died between the steps) only runs step 2 again. When step 2 could not use the analyzer
+ * ([TrackerIssue.ANALYZER_UNAVAILABLE], also when «Pausar» released it) or the call was cancelled, nothing is written:
+ * the row stays HASHED and a later pass runs step 2 again. Every public method takes the queue, first runs [sweeper]'s
+ * sweep (Plan 5b §5.2: «al empezar cada pasada»), lets the analyzer go when it ends ([AppTrackerAnalyzer.release]),
  * runs on [dispatcher] (I/O), checks cancellation between apps, opens at
  * most one native session per call, writes each app in its own short statement (never one transaction for a pass)
  * and returns how many rows it wrote (skipped and deleted apps do not count). With the module off, or settings that
@@ -74,6 +82,10 @@ fun interface AppAlertSink {
 class AppScanner(
     private val apps: InstalledApps,
     private val engine: ScanEngine,
+    /** Step 2: the trackers, outside this process. */
+    private val trackers: AppTrackerAnalyzer,
+    /** A fresh budget for each app (90 s and 512 MiB of DEX for both steps together). */
+    private val budgets: () -> AppBudget,
     private val results: AppScanDao,
     private val trusted: TrustedAppDao,
     private val settings: SettingsRepository,
@@ -136,7 +148,8 @@ class AppScanner(
     /**
      * Rows whose hash list is not the current one, matched again from their stored hashes, without reading any APK.
      * A row that stops being KNOWN_MALWARE (its hash left the list), or whose stored hash is unreadable, is scanned
-     * from its APKs in the same pass. Returns how many rows became KNOWN_MALWARE. No hash list: 0, nothing touched.
+     * from its APKs in the same pass. A HASHED row stays HASHED [S20] (its tracker step runs on the next pass).
+     * Returns how many rows became KNOWN_MALWARE. No hash list: 0, nothing touched.
      */
     suspend fun rematchHashes(): Int =
         serial { current ->
@@ -161,7 +174,7 @@ class AppScanner(
      * the alert sink told, only when its verdict or reasons changed; its scan time stays. An app no longer installed
      * is deleted; one whose facts cannot be read is left as it is. A verdict of the same or a lower level is not
      * written when it drops a stored reason whose fact is unknown now (a failed read scores as absent); a higher one
-     * always is. A PARTIAL row stays PARTIAL. Returns how many rows changed.
+     * always is. A PARTIAL or HASHED row keeps its status [S20]. Returns how many rows changed.
      */
     override suspend fun rescore(names: Collection<String>?): Int =
         serial { current ->
@@ -185,6 +198,8 @@ class AppScanner(
                     block(current)
                 } finally {
                     progressState.value = ScanProgress.IDLE
+                    // Idle: the analyzer is let go (it never waits for a call); the next call binds again.
+                    trackers.release()
                 }
             }
         }
@@ -362,9 +377,13 @@ class AppScanner(
                     is Rematch.Changed -> Settled(r.row)
                 }
             }
+
+            Plan.TRACKERS -> {
+                resume(batch, summary, stored)
+            }
         }
 
-    private enum class Plan { SKIP, REMATCH, SCAN }
+    private enum class Plan { SKIP, REMATCH, TRACKERS, SCAN }
 
     private fun plan(
         batch: Batch,
@@ -373,12 +392,61 @@ class AppScanner(
     ): Plan =
         when {
             !sameApp(summary, stored) || stored.fullAnalysis != batch.requiresFull(summary.system) -> Plan.SCAN
+
             verdictUnread(stored) -> Plan.SCAN
+
             stored.status == ScanStatus.FAILED -> if (retries(batch, stored)) Plan.SCAN else Plan.SKIP
+
             batch.force || stored.files.isEmpty() || stored.files.any { it.undecodable() } -> Plan.SCAN
-            batch.hashesAt != null && stored.hashesListAtUnix != batch.hashesAt -> Plan.REMATCH
+
+            // [S2] A row of Plan 5b Task 2 waits for trackers that no step will bring: it is analysed again.
+            LEGACY_TRACKERS_PENDING in stored.trackerIssues -> Plan.SCAN
+
+            stored.status == ScanStatus.HASHED -> Plan.TRACKERS
+
+            needsRematch(batch, stored) -> Plan.REMATCH
+
             else -> Plan.SKIP
         }
+
+    private fun needsRematch(
+        batch: Batch,
+        stored: AppScanResultEntity,
+    ): Boolean = batch.hashesAt != null && stored.hashesListAtUnix != batch.hashesAt
+
+    /**
+     * An unchanged HASHED row (the process died, or step 2 could not run, between the steps): only step 2 runs again,
+     * on [summary]'s paths and a fresh budget; the hash step is not repeated. A row of an older hash list is re-matched
+     * first (it stays HASHED [S20]); one that needs its APKs for that is scanned in full (null).
+     */
+    private suspend fun resume(
+        batch: Batch,
+        summary: AppSummary,
+        stored: AppScanResultEntity,
+    ): Settled? {
+        var row = stored
+        var written: AppScanResultEntity? = null
+        if (needsRematch(batch, stored)) {
+            when (val r = rematch(batch, stored)) {
+                Rematch.NeedsScan -> {
+                    return null
+                }
+
+                Rematch.Kept -> {
+                    Unit
+                }
+
+                is Rematch.Changed -> {
+                    row = r.row
+                    written = r.row
+                }
+            }
+        }
+        batch.scored += summary.packageName
+        val budget = budgets()
+        val tracked = trackers.open(summary.apkPaths).use { files -> trackerStep(row, files, budget) }
+        return Settled(tracked ?: written)
+    }
 
     /** An unchanged FAILED row: retried when forced, when it lacked the engine or the list, or a day later. */
     private fun retries(
@@ -474,8 +542,10 @@ class AppScanner(
         }
 
     /**
-     * Scans [facts]' APKs and writes the row. When the engine throws or a file cannot be read, the facts are read
-     * again once: the app is gone ⇒ its row is deleted; it changed ⇒ it is scanned once more with the new facts.
+     * Scans [facts]' APKs in two steps and writes the row after each (see the class). When the engine throws or a file
+     * cannot be read, the facts are read again once: the app is gone ⇒ its row is deleted; it changed ⇒ it is scanned
+     * once more with the new facts. For a full analysis the APKs are opened before step 1 and held until step 2 ends,
+     * so step 2 reads the files step 1 hashed ([IsolatedTrackerAnalyzer]); they are closed on every outcome.
      */
     @Suppress("ReturnCount") // One early exit per outcome reads clearer than nesting.
     private suspend fun scanApp(
@@ -491,10 +561,30 @@ class AppScanner(
             return failed(batch, name, summary, facts, stored, ScanFailure.PACKAGE_UNREADABLE)
         }
         val full = batch.requiresFull(summary.system)
-        val (hashed, error) = scanInChunks(batch::session, paths, HASH_BUDGET_MS)
-        // Plan 5b Task 2, until Task 6: the tracker step leaves this process for the isolated analyzer, which is not
-        // wired yet. A fully analysed app is stored with its hash verdict and its trackers pending (PARTIAL).
-        val scan = if (full) hashed?.copy(trackers = emptyList(), trackerIssues = listOf(TRACKERS_PENDING)) else hashed
+        val budget = budgets()
+        // A hash-only analysis opens nothing and never binds the analyzer.
+        val files = if (full) trackers.open(paths) else null
+        try {
+            return scanSteps(batch, facts, stored, retried, budget, files)
+        } finally {
+            files?.close()
+        }
+    }
+
+    /** [scanApp]'s two steps, with the app's [budget] and its [files] (null: hash only). */
+    @Suppress("ReturnCount", "LongParameterList") // One early exit per outcome; the steps share the app's budget.
+    private suspend fun scanSteps(
+        batch: Batch,
+        facts: AppFacts,
+        stored: AppScanResultEntity?,
+        retried: Boolean,
+        budget: AppBudget,
+        files: AppFiles?,
+    ): AppScanResultEntity? {
+        val summary = facts.summary
+        val name = summary.packageName
+        val full = files != null
+        val (scan, error) = scanInChunks(batch::session, summary.apkPaths, budget)
         val thrown = error?.let(::failureOf)
         if (!retried && (error != null || scan?.files.orEmpty().any { it.issue == ISSUE_UNREADABLE })) {
             // Gone or replaced while being read? A failure to read the facts again keeps the first answer.
@@ -505,8 +595,42 @@ class AppScanner(
             }
         }
         batch.scored += name
-        // The row of a finished scan; null keeps a valid result.
-        return batch.rows.scanned(facts, stored, scan, thrown, full)?.let { write(stored, it) }
+        // Step 1: the row of the hash step, written and alerted; null keeps a valid result.
+        val hashed = batch.rows.scanned(facts, stored, scan, thrown, full)?.let { write(stored, it) } ?: return null
+        if (files == null || hashed.status != ScanStatus.HASHED) return hashed
+        // Step 2, with what is left of the same budget.
+        return trackerStep(hashed, files, budget) ?: hashed
+    }
+
+    /**
+     * Step 2 on the HASHED row [hashed]: its trackers, then only the trackers, their issues and the status written
+     * ([AppScanDao.setTrackers]; the verdict, the files and the alert mark as stored, and the alert sink is not told:
+     * the verdict did not change). Returns the row as written, or null when nothing was written: the analyzer could
+     * not be used ([TrackerIssue.ANALYZER_UNAVAILABLE]; «Pausar» releasing it included), so the row stays HASHED for
+     * a later pass, or the call was cancelled (thrown).
+     */
+    private suspend fun trackerStep(
+        hashed: AppScanResultEntity,
+        files: AppFiles,
+        budget: AppBudget,
+    ): AppScanResultEntity? {
+        val outcome = trackers.analyze(files, budget)
+        // «Pausar» cancels the run: a cancelled step writes nothing and the row stays HASHED.
+        currentCoroutineContext().ensureActive()
+        if (outcome == TrackerOutcome.Failed(TrackerIssue.ANALYZER_UNAVAILABLE)) {
+            safeLog("app scan: analyzer unavailable, tracker step left for a later pass")
+            return null
+        }
+        val (found, issues) =
+            when (outcome) {
+                is TrackerOutcome.Done -> outcome.trackers to outcome.issues
+                is TrackerOutcome.Failed -> emptyList<String>() to listOf(outcome.issue)
+            }
+        val scan = storedScan(hashed).copy(trackers = found, trackerIssues = issues)
+        val status = Verdicts.completeness(scan, hashed.failure)
+        // Only these columns: the verdict and its alert were settled by step 1 (no alert is told again).
+        results.setTrackers(AppTrackerColumns(hashed.packageName, found, issues, status))
+        return hashed.copy(trackers = found, trackerIssues = issues, status = status)
     }
 
     /** The facts could not be read: a FAILED row, unless that would replace a valid result. */
@@ -693,11 +817,11 @@ class AppScanner(
         const val RETRY_FAILED_AFTER_MS = 24L * 60 * 60 * 1000
         const val ISSUE_UNREADABLE = "unreadable"
 
-        /** The hash step's budget of each call (Plan 5b Task 2; Task 6 shares one 90 s budget per app). */
-        const val HASH_BUDGET_MS = 90_000L
-
-        /** The tracker issue of a row whose tracker step has not run yet (Plan 5b Task 2, until Task 6). */
-        const val TRACKERS_PENDING = "pending"
+        /**
+         * The tracker issue Plan 5b Task 2 stored on a fully analysed app before the tracker step existed (status
+         * PARTIAL). No code writes it any more; a row that has it is analysed again in full [S2].
+         */
+        const val LEGACY_TRACKERS_PENDING = "pending"
 
         /** Failures that say nothing about the app: retried on every pass. */
         val TRANSIENT_FAILURES = setOf(ScanFailure.ENGINE_UNAVAILABLE, ScanFailure.NO_HASH_LIST)

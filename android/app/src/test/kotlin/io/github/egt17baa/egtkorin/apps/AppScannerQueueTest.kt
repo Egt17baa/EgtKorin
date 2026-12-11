@@ -83,13 +83,17 @@ class AppScannerQueueTest : AppScannerFixture() {
             assertEquals(setOf("a", "b"), results.rows.keys)
             assertNull("a cut pass records no reconcile", cursor.state.value.lastFullReconcileMs)
             engine.onScan = {}
+            // b's hash verdict was stored before the pause stopped its tracker step (Plan 5b Task 6).
+            assertEquals(ScanStatus.HASHED, results.rows.getValue("b").status)
 
-            assertEquals(1, s.reconcile())
+            // b's tracker step only (no second hash), then c.
+            assertEquals(2, s.reconcile())
 
             assertEquals(
                 listOf("a", "b", "c"),
                 engine.scans.map { paths -> paths.single().substringAfter("/data/app/").substringBefore('/') },
             )
+            assertEquals(ScanStatus.COMPLETE, results.rows.getValue("b").status)
             assertEquals(now, cursor.state.value.lastFullReconcileMs)
         }
 

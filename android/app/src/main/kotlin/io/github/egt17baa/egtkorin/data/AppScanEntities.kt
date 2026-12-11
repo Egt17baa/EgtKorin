@@ -60,6 +60,17 @@ data class AppScanResultEntity(
     val alertedKind: String? = null,
 )
 
+/**
+ * The columns the tracker step of an app scan (Plan 5b step 2) writes, and no other: the verdict, the files and the
+ * alert mark of the row stay as stored ([AppScanDao.setTrackers]).
+ */
+data class AppTrackerColumns(
+    val packageName: String,
+    val trackers: List<String>,
+    val trackerIssues: List<String>,
+    val status: ScanStatus,
+)
+
 /** An app the user trusts: its findings are hidden while the signing certificate stays [signingDigest]. */
 @Entity(tableName = "trusted_apps")
 data class TrustedAppEntity(

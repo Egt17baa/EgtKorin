@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -28,6 +29,13 @@ interface AppScanDao {
     /** Deletes the rows of [packageNames] and no other. */
     @Query("DELETE FROM app_scan_results WHERE packageName IN (:packageNames)")
     suspend fun delete(packageNames: List<String>)
+
+    /**
+     * Writes the tracker step's result of [columns]' package: its trackers, tracker issues and status, and no other
+     * column (Plan 5b: step 2 never changes the verdict, and never the alert mark). No row: nothing changes.
+     */
+    @Update(entity = AppScanResultEntity::class)
+    suspend fun setTrackers(columns: AppTrackerColumns)
 
     /** Records what was posted for [packageName] (null: nothing); no other column and no other row changes. */
     @Query("UPDATE app_scan_results SET alertedKind = :kind WHERE packageName = :packageName")

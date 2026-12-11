@@ -22,7 +22,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
-import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
@@ -103,7 +102,7 @@ private fun AppListRow(
 private fun rowDetails(row: AppRow): List<String> =
     buildList {
         add(stringResource(verdictTitle(row)))
-        if (row.status == ScanStatus.PARTIAL) add(stringResource(R.string.apps_list_partial))
+        if (incomplete(row.status)) add(stringResource(R.string.apps_list_partial))
         if (row.trusted) add(stringResource(R.string.apps_list_trusted))
         if (row.system) add(stringResource(R.string.apps_list_system))
         if (row.trackers > 0) add(stringResource(R.string.apps_list_trackers, row.trackers))
