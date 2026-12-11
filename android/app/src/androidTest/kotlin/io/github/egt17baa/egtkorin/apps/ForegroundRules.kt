@@ -131,6 +131,7 @@ internal object ForegroundRules {
     /** Director decisions 6 §11: ... and comes at most this long after another FULL work ended CANCELLED. */
     const val HANDOVER_AFTER_CANCEL_MS = 2_000L
     private val CANCELLED = WorkInfo.State.CANCELLED.name
+    private val RUNNING = WorkInfo.State.RUNNING.name
     private const val LISTED = 5
 
     fun check(timeline: RecordedTimeline): List<String> {
@@ -177,7 +178,9 @@ internal object ForegroundRules {
      * (option (B)): a FULL work replacing another, the shared service leaves the foreground for a few ms (measured
      * 7-30). The gap is allowed only if all hold: it comes after the work's own FG3; its samples follow each other
      * (no FG3 between them: one gap, not two); it lasts at most [HANDOVER_MAX_MS] from the start of its first sample
-     * to the end of its last; the next sample in the window says FG3 (and, the gap being the only one, so does every
+     * to the end of its last (measured on the sampler's own samples, the instrument of the measured 7-30 ms: a true
+     * loss may run up to about two sampler periods longer at its edges, unseen between samples; review §11 s3); the
+     * next sample in the window says FG3 (and, the gap being the only one, so does every
      * sample to the window's end); and another FULL work ended CANCELLED at most [HANDOVER_AFTER_CANCEL_MS] before it
      * ([cancelledBefore]). Anything else is returned whole, for R1.
      */
@@ -202,10 +205,10 @@ internal object ForegroundRules {
     }
 
     /**
-     * Whether a FULL work other than [workId] ended CANCELLED at most [HANDOVER_AFTER_CANCEL_MS] before [gapMs]. Its
-     * end lies between the last look that did not see it CANCELLED and the first that did (looks are stamped before
-     * their query): that look before must come before the gap, and the first CANCELLED look at most the limit before
-     * it. A work seen CANCELLED from its first look (ended at a time nobody saw) never counts.
+     * Whether a FULL work other than [workId] ended CANCELLED at most [HANDOVER_AFTER_CANCEL_MS] before [gapMs]: it was
+     * seen RUNNING before it was seen CANCELLED (a replaced running work, not one cancelled while it waited; review
+     * §11 s2), and its first CANCELLED look is stamped before the gap starts (the cancel is known to precede it; s1)
+     * and at most the limit before it. A work seen CANCELLED from its first look never counts.
      */
     private fun cancelledBefore(
         timeline: RecordedTimeline,
@@ -218,7 +221,8 @@ internal object ForegroundRules {
             val seen = polls.filter { poll -> poll.works.any { it.id == id } }
             val cancelled = seen.indexOfFirst { poll -> poll.works.any { it.id == id && it.state == CANCELLED } }
             cancelled > 0 &&
-                seen[cancelled - 1].atMs < gapMs &&
+                seen.take(cancelled).any { poll -> poll.works.any { it.id == id && it.state == RUNNING } } &&
+                seen[cancelled].atMs < gapMs &&
                 gapMs - seen[cancelled].atMs <= HANDOVER_AFTER_CANCEL_MS
         }
     }

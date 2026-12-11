@@ -452,6 +452,35 @@ class ForegroundRulesTest {
     }
 
     /**
+     * Review §11 s1: the sibling's first CANCELLED look must be stamped before the gap starts. `w1` is still seen
+     * RUNNING next to `w2` at the looks of 3070 and 3120, CANCELLED from 3170; `w2`'s gap (ABSENT 3150..3165, NOTFG
+     * 3175..3190, FG3 from 3200) starts before that look, so the cancel is not known to precede it: R1. Logged
+     * mutation: back to «the last look not CANCELLED before the gap» ⇒ this test green.
+     */
+    @Test
+    fun handover_gap_before_the_cancel_is_seen_is_red() {
+        val timeline =
+            replaced(w2PostMs = 3_090, w1EndSeenFromMs = 3_150, service = gap(3_150, foregroundFromMs = 3_200))
+        assertEquals(3_120L, timeline.windows().single { it.workId == "w1" }.toMs)
+        val v = ForegroundRules.check(timeline)
+        assertRules(v, "R1")
+        assertTrue(v.single(), v.single().contains("ABSENT at 3150..3165"))
+    }
+
+    /**
+     * Review §11 s2: the sibling must have been seen RUNNING before CANCELLED. `w1` is only ever ENQUEUED, then
+     * CANCELLED from the look at 3070; the same 40 ms gap in `w2`'s window is then no handover: R1. Logged mutation:
+     * the RUNNING check removed ⇒ this test green.
+     */
+    @Test
+    fun handover_gap_after_a_sibling_cancelled_while_waiting_is_red() {
+        val service = gap(absentFromMs = 3_100, foregroundFromMs = 3_150)
+        val timeline = replaced(w2PostMs = 3_090, w1Before = "ENQUEUED", service = service)
+        assertEquals(listOf("w2"), timeline.windows().map { it.workId })
+        assertRules(ForegroundRules.check(timeline), "R1")
+    }
+
+    /**
      * §11: «foreground with id 3 in the next sample and to the end of the window». `w1` replaced at 8880 (seen
      * CANCELLED from the look at 8920), `w2` RUNNING from 8920 to its last look at 8970, posted 8900, FG3 at 8925,
      * then NOTFG 8950..8965 as the last sample of its window: short and right after the cancellation, but nothing
@@ -527,12 +556,17 @@ class ForegroundRulesTest {
      * notification (posted 80) to the look at 3020; replaced at [REPLACED_AT_MS] (`w1` CANCELLED from the next look);
      * `w2` RUNNING from the look at 3070 to the last look before [RUN_MS], seeing `w1`'s notification until its own
      * flagged one, posted at [w2PostMs]; then SUCCEEDED for the 5 s tail. [service] gives each sample's category (every
-     * 25 ms from 0) until [RUN_MS], ABSENT after.
+     * 25 ms from 0) until [RUN_MS], ABSENT after. [w1Before]: `w1`'s state before it ended (RUNNING, or ENQUEUED for a
+     * work cancelled while it waited); [w1EndSeenFromMs]: the first look that sees `w1` as [w1Ended] (by default the
+     * first after the replacement; later, `w1` is still seen as [w1Before] next to `w2` until then).
      */
+    @Suppress("LongParameterList")
     private fun replaced(
         w2PostMs: Long,
         w1Ended: String = "CANCELLED",
         replacedAtMs: Long = REPLACED_AT_MS,
+        w1Before: String = "RUNNING",
+        w1EndSeenFromMs: Long = replacedAtMs,
         service: (Long) -> String,
     ): RecordedTimeline {
         val polls = mutableListOf<TimelinePoll>()
@@ -540,11 +574,14 @@ class ForegroundRulesTest {
         while (at < RUN_MS) {
             polls +=
                 if (at < replacedAtMs) {
-                    TimelinePoll(at, listOf(WorkSeen("w1", "RUNNING")), flagged(80))
+                    TimelinePoll(at, listOf(WorkSeen("w1", w1Before)), flagged(80))
                 } else {
                     TimelinePoll(
                         at,
-                        listOf(WorkSeen("w1", w1Ended), WorkSeen("w2", "RUNNING")),
+                        listOf(
+                            WorkSeen("w1", if (at < w1EndSeenFromMs) w1Before else w1Ended),
+                            WorkSeen("w2", "RUNNING"),
+                        ),
                         if (at >= w2PostMs) flagged(w2PostMs) else flagged(80),
                     )
                 }
