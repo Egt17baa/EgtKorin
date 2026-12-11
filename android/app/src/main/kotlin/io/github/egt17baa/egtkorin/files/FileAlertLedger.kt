@@ -39,10 +39,11 @@ class FileAlertLedger(
     override suspend fun enabled(): Boolean = gate()
 
     override suspend fun pending(): List<LedgerEntry> {
+        // Only a row with something to do (its kind and its mark disagree) is looked up and tagged (review I1): a sweep
+        // runs at every pass, and most rows (no match, already posted) ask for nothing.
         val files =
             results.all().mapNotNull { row ->
-                val key = remember(row)
-                actionOf(row)?.let { LedgerEntry(key, it, quietGroup = it == RISK) }
+                actionOf(row)?.let { LedgerEntry(remember(row), it, quietGroup = it == RISK) }
             }
         val held =
             heldRows().mapNotNull { q ->
@@ -122,11 +123,15 @@ class FileAlertLedger(
         }
     }
 
-    /** What [row] asks for now; null when nothing, or when it is never this ledger's to alert ([S9], [S10]). */
+    /**
+     * What [row] asks for now; null when nothing, or when it is never this ledger's to alert ([S9], [S10]). Decided
+     * from the row's kind and mark first: `restored_files` is read only for a row that would otherwise ask for
+     * something.
+     */
     private suspend fun actionOf(row: FileScanResultEntity): AlertAction? {
+        val asked = action(FileAlertKind.of(row), row.alertedKind) ?: return null
         val pendingMove = row.verdict == FileVerdict.KNOWN_MALWARE && row.moveFailure == null
-        val never = pendingMove || restoredAs(row)
-        return if (never) null else action(FileAlertKind.of(row), row.alertedKind)
+        return if (pendingMove || restoredAs(row)) null else asked
     }
 
     private fun actionOf(q: QuarantineEntity): AlertAction? = action(FileAlertKind.of(q), q.alertedKind)

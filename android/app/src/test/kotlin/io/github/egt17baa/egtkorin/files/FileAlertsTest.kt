@@ -351,6 +351,21 @@ class FileAlertsTest {
     }
 
     @Test
+    fun ledger_reads_restored_files_only_for_rows_that_could_alert() {
+        // Review I1: a sweep runs at every pass; rows with nothing to post (no match, already posted) touch no other
+        // table.
+        val clean = (1..20).map { fileRow("$DOWNLOAD/clean-$it.pdf", FileVerdict.NO_MATCH) }
+        val posted = risk("$DOWNLOAD/posted.pdf", mark = "RISK")
+        val news = risk("$DOWNLOAD/news.pdf")
+        store(*(clean + posted + news).toTypedArray())
+
+        val pending = runBlocking { ledger.pending() }
+
+        assertEquals(listOf(news.path), restored.gets)
+        assertEquals(listOf(FileAlerts.pathTag(news.path)), pending.map { it.key })
+    }
+
+    @Test
     fun sweep_posts_pending_file_and_quarantine_alerts() {
         val r = risk("$DOWNLOAD/r.pdf")
         val n = notMoved("$DOWNLOAD/n.apk")

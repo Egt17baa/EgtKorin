@@ -269,7 +269,13 @@ class FakeRestoredFileDao(
 ) : RestoredFileDao {
     val rows = mutableMapOf<String, RestoredFileEntity>()
 
-    override suspend fun get(path: String): RestoredFileEntity? = rows[path]
+    /** The paths [get] was asked for, in order. */
+    val gets = mutableListOf<String>()
+
+    override suspend fun get(path: String): RestoredFileEntity? {
+        gets += path
+        return rows[path]
+    }
 
     override suspend fun put(e: RestoredFileEntity) {
         rows[e.path] = e
