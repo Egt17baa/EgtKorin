@@ -471,6 +471,14 @@ fn top_level_search_over_256k_is_directory_issue() {
     assert!(w.entries.is_empty());
     let w = walk_default(&searched_directory(200 * 1024));
     assert!(!w.issues.contains(&WalkIssue::Directory), "{:?}", w.issues);
+    // `korin scan` (`walk_zip`) has the same default bounds (fix round 1, m3).
+    let w = walk_zip(
+        &searched_directory(300 * 1024),
+        "t.zip",
+        &Limits::default(),
+        &mut noop(),
+    );
+    assert_eq!(w.issues, issues(&[WalkIssue::Directory]));
 }
 
 /// A valid ZIP64 archive behind `prefix` junk bytes whose locator gives the
@@ -940,4 +948,64 @@ fn cli_walk_keeps_128mib_top_entry() {
     drop(data);
     let w = walk_zip(&z, "t.zip", &Limits::default(), &mut noop());
     assert_eq!(w.issues, issues(&[WalkIssue::EntrySize]));
+}
+
+/// Task 9 review I1: zip 9.9 decides "directory" from the Unicode Path
+/// name. Header `payload.apk` with a Unicode Path `payload.apk/` is a file
+/// for Android; the walk must read and hash it and report the disagreement,
+/// never skip it as a directory and call the archive complete.
+#[test]
+fn unicode_path_directory_name_does_not_hide_a_file() {
+    let payload = b"known bad payload".to_vec();
+    let z = zip_with_unicode_paths(&[("payload.apk", Some("payload.apk/"), &payload)]);
+    let shown: Vec<String> = {
+        let mut a = zip::ZipArchive::new(Cursor::new(&z)).unwrap();
+        (0..a.len())
+            .map(|i| {
+                a.by_index(i)
+                    .ok()
+                    .and_then(|f| f.name().ok().map(|n| n.to_string()))
+                    .unwrap_or_default()
+            })
+            .collect()
+    };
+    assert_eq!(shown, ["payload.apk/"], "zip shows the Unicode Path name");
+    let (w, seen) = reader_walk(
+        &z,
+        &Limits::default(),
+        &TopLevel::default(),
+        &Counting::default(),
+    );
+    assert!(w.issues.contains(&WalkIssue::UnicodePath), "{:?}", w.issues);
+    assert_eq!(w.entries.len(), 1);
+    assert_eq!(w.entries[0].sha256, sha256_reader(&payload[..]).unwrap());
+    assert_eq!(seen[0].1.raw, "payload.apk");
+    let w = walk_zip(&z, "t.zip", &Limits::default(), &mut noop());
+    assert!(w.issues.contains(&WalkIssue::UnicodePath));
+    assert_eq!(w.entries.len(), 1);
+    // Through the rules: the known hash is found.
+    let hashes = HashSet256::build(vec![sha256_reader(&payload[..]).unwrap()]);
+    let trackers =
+        TrackerDb::from_json(r#"{"format":1,"license":"Apache-2.0","trackers":[]}"#).unwrap();
+    let ctx = ScanContext {
+        hashes: &hashes,
+        trackers: &trackers,
+        limits: Limits::default(),
+    };
+    let r = scan_bytes("t.zip", &z, &ctx);
+    assert_eq!(
+        r.verdict,
+        korin_core::scan::Verdict::Malware,
+        "{:?}",
+        r.findings
+    );
+    assert!(r.incomplete);
+    // A real directory, named as one by both its header and its field, is
+    // still skipped without an issue.
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    w.add_directory("d/", SimpleFileOptions::default()).unwrap();
+    let z = w.finish().unwrap().into_inner();
+    let w = walk_default(&z);
+    assert!(!w.incomplete, "{:?}", w.issues);
+    assert!(w.entries.is_empty());
 }

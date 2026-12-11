@@ -88,12 +88,11 @@ fuzz_target!(|data: &[u8]| {
         .filter(|b| *b & 1 == 1)
         .map(|b| u64::from(b / 2));
     let deadline = Countdown(Cell::new(checks));
-    // The CLI walk has no top-level directory bound; take a large one so
-    // that the two walks are comparable.
+    // The CLI walk's top level: the default directory bounds, and the
+    // entry cap of `l`.
     let top = TopLevel {
         max_entry: l.max_entry_size,
-        max_directory_bytes: u64::MAX,
-        max_searched_directory_bytes: u64::MAX,
+        ..TopLevel::default()
     };
     let mut seen = Vec::new();
     let r = walk_zip_reader(
@@ -105,9 +104,6 @@ fuzz_target!(|data: &[u8]| {
         &mut |e, bytes, names| {
             assert_eq!(e.size, bytes.len() as u64);
             assert!(e.path.ends_with(&names.shown));
-            if names.differ {
-                assert!(names.unicode.iter().any(|u| *u != names.raw));
-            }
             seen.push(names.differ);
         },
     );

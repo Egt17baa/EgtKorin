@@ -283,10 +283,9 @@ impl State<'_, '_> {
 
 /// Walk `bytes` as a ZIP named `name`, calling `visit` for every recorded
 /// entry with its full contents. Never panics on malformed input. The same
-/// walk as [`walk_zip_reader`], without a deadline, with the top-level
-/// entry cap of `limits.max_entry_size` (128 MiB by default) and, as
-/// `korin scan` always had, no bound on the top-level directory (the
-/// caller's own buffer); nested archives have theirs.
+/// walk as [`walk_zip_reader`], without a deadline, with the directory
+/// bounds of [`TopLevel::default`] at every level and the top-level entry
+/// cap of `limits.max_entry_size` (128 MiB by default).
 pub fn walk_zip(
     bytes: &[u8],
     name: &str,
@@ -303,10 +302,11 @@ pub(crate) fn walk_bytes_named(
     limits: &Limits,
     visit: &mut Visit<'_>,
 ) -> Walk {
+    // The default directory bounds; the top-level entry cap follows
+    // `limits` (128 MiB with `Limits::default()`, as `TopLevel::default()`).
     let top = TopLevel {
         max_entry: limits.max_entry_size,
-        max_directory_bytes: u64::MAX,
-        max_searched_directory_bytes: u64::MAX,
+        ..TopLevel::default()
     };
     let mut st = State {
         limits,
@@ -696,6 +696,11 @@ pub struct EntryNames {
 }
 
 impl EntryNames {
+    /// Whether `rule` holds for every name.
+    pub fn all(&self, rule: impl Fn(&str) -> bool) -> bool {
+        rule(&self.shown) && rule(&self.raw) && self.unicode.iter().all(|u| rule(u))
+    }
+
     /// Whether `rule` holds for any of the names.
     pub fn any(&self, rule: impl Fn(&str) -> bool) -> bool {
         rule(&self.shown) || rule(&self.raw) || self.unicode.iter().any(|u| rule(u))
@@ -920,15 +925,8 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
             st.walk.flag(WalkIssue::Unreadable);
             continue;
         };
-        if entry.is_dir() {
-            continue;
-        }
-        let recorded = st.walk.entries.len() + st.walk.unrecorded.len();
-        if recorded as u64 >= u64::from(st.limits.max_entries) {
-            st.walk.flag(WalkIssue::Entries);
-            st.stop = true;
-            return;
-        }
+        // The names come first: zip 9.9 decides "directory" from the name
+        // it shows, which a Unicode Path field may replace (review I1).
         let Ok(shown) = entry.name() else {
             st.walk.flag(WalkIssue::Unreadable);
             continue;
@@ -936,6 +934,17 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
         let names = entry_names(&shown, headers.get(&entry.central_header_start()));
         if names.differ {
             st.walk.flag(WalkIssue::UnicodePath);
+        }
+        // A directory only when every name says so; otherwise it is read
+        // as the file another reader (Android) sees.
+        if names.all(|n| n.ends_with('/') || n.ends_with('\\')) {
+            continue;
+        }
+        let recorded = st.walk.entries.len() + st.walk.unrecorded.len();
+        if recorded as u64 >= u64::from(st.limits.max_entries) {
+            st.walk.flag(WalkIssue::Entries);
+            st.stop = true;
+            return;
         }
         let Ok(mut file) = entry.with_reader(&mut *r, zip::read::ZipReadOptions::new()) else {
             // Encrypted, unsupported method, bad local header...

@@ -966,10 +966,17 @@ fn fake_end_record_after_real_one_skips_only_that_nested_archive() {
     let comment_len_at = inner.len() - 2;
     inner[comment_len_at..].copy_from_slice(&(fake.len() as u16).to_le_bytes());
     inner.extend_from_slice(&fake);
-    // zip still opens it (through the real record); the top level has no pre-check.
+    // zip would open it through the real record, but only after searching
+    // about 1 MiB for the directory the fake record declares: since Plan 5b
+    // Task 9 the top level of `korin scan` is bounded too (256 KiB of
+    // search), so it is refused before parsing, and the walk says why.
     let w = walk_zip(&inner, "in.zip", &Limits::default(), &mut |_, _| {});
-    assert_eq!(w.entries.len(), 2);
-    assert!(!w.incomplete);
+    assert!(w.entries.is_empty());
+    assert!(w.incomplete);
+    assert_eq!(
+        w.issues.iter().copied().collect::<Vec<_>>(),
+        [korin_core::scan::WalkIssue::Directory]
+    );
 
     let files = vec![
         ("in.zip".to_string(), inner),
