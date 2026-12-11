@@ -1205,6 +1205,129 @@ fn analyze_app_fds_does_not_close_caller_fd() {
     assert_eq!(scan_close(id), "OK");
 }
 
+fn hash_fd(id: i64, fd: i32, budget_ms: i64) -> String {
+    harness_call(
+        "hashFd",
+        "(JIJ)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Int(fd), Arg::Long(budget_ms)],
+    )
+    .expect("jvm")
+}
+
+fn analyze_file_fd(id: i64, fd: i32, budget_ms: i64) -> String {
+    harness_call(
+        "analyzeFileFd",
+        "(JIJ)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Int(fd), Arg::Long(budget_ms)],
+    )
+    .expect("jvm")
+}
+
+/// Plan 5b Task 11: `nativeHashFd` and `nativeAnalyzeFileFd` borrow the
+/// caller's descriptor (`ParcelFileDescriptor.getFd()`) and never close it,
+/// whatever they return; its offset is neither used nor moved. Errors are
+/// `KorinException` with their kind; `nativeNameFindings` too.
+#[test]
+fn fd_calls_never_close_the_caller_fd() {
+    use std::io::{Read, Seek, SeekFrom};
+    use std::os::fd::AsRawFd;
+    let dir = TempDir::new("jvm-file-fd");
+    let apk_bytes = apk::apk_with_dex(&dex::build_dex(&[apk::FAKE_TYPE]));
+    let base = dir.write("base.apk", &apk_bytes);
+    let Some(out) = scan_open(&apk::trackers_json(), None) else {
+        return;
+    };
+    let id = ok_id(&out);
+    let mut file = std::fs::File::open(&base).expect("open");
+    file.seek(SeekFrom::Start(9)).expect("seek");
+    let fd = file.as_raw_fd();
+    let sha = hex::encode(korin_core::hashset::sha256_reader(&apk_bytes[..]).expect("hash"));
+    assert_eq!(
+        hash_fd(id, fd, 120_000),
+        format!(
+            r#"OK {{"hashes":false,"sha256":"{sha}","size":{},"known":false,"issue":null}}"#,
+            apk_bytes.len()
+        )
+    );
+    let out = analyze_file_fd(id, fd, 60_000);
+    let reply = out.strip_prefix("OK ").unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        reply.starts_with(r#"{"v":1,"kind":"file","analyzer":1,"format":"apk","#),
+        "{reply}"
+    );
+    assert_eq!(
+        parse_analysis(Some(reply.as_bytes()), Some("file")),
+        format!("OK {reply}")
+    );
+    // Errors after the descriptor was received: nothing is closed either.
+    for (out, want) in [
+        (hash_fd(id, fd, 0), "budget out of range"),
+        (analyze_file_fd(id, fd, 600_001), "budget out of range"),
+        (hash_fd(0, fd, 120_000), "unknown scan handle"),
+        (analyze_file_fd(0, fd, 60_000), "unknown scan handle"),
+        (hash_fd(id, -1, 120_000), "invalid fd"),
+        (analyze_file_fd(id, -1, 60_000), "invalid fd"),
+    ] {
+        assert_eq!(out, format!("KorinException: {want}"));
+    }
+    let (out, kind) = harness_call_kind(
+        "hashFd",
+        "(JIJ)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Int(-1), Arg::Long(120_000)],
+    )
+    .expect("jvm");
+    assert_eq!(
+        (out.as_str(), kind.as_str()),
+        ("KorinException: invalid fd", "argument")
+    );
+    // A descriptor that is not a regular file: a hash says why, the analysis is `unreadable`.
+    let d = std::fs::File::open(&dir.0).expect("dir");
+    assert_eq!(
+        hash_fd(id, d.as_raw_fd(), 120_000),
+        r#"OK {"hashes":false,"sha256":null,"size":0,"known":false,"issue":"unreadable"}"#
+    );
+    assert_eq!(
+        analyze_file_fd(id, d.as_raw_fd(), 60_000),
+        r#"OK {"v":1,"kind":"file","analyzer":1,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
+    );
+    // Still open, and its offset was neither used nor moved.
+    assert_eq!(file.stream_position().expect("position"), 9);
+    let mut rest = Vec::new();
+    file.read_to_end(&mut rest).expect("still readable");
+    assert_eq!(rest, apk_bytes[9..]);
+    let mut again = Vec::new();
+    (&d).read_to_end(&mut again)
+        .expect_err("a directory, still open");
+    assert_eq!(scan_close(id), "OK");
+
+    // The name rule.
+    let name = |n: Option<&str>| {
+        harness_call_kind(
+            "nameFindings",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[Arg::Str(n)],
+        )
+        .expect("jvm")
+    };
+    assert_eq!(name(Some("a.pdf.apk")).0, "OK 1");
+    assert_eq!(name(Some("factura\u{202E}fdp.apk")).0, "OK 2");
+    assert_eq!(name(Some(&"\u{2066}".repeat(1024))).0, "OK 2");
+    assert_eq!(
+        name(Some(&"a".repeat(1025))),
+        (
+            "KorinException: name too long".to_string(),
+            "limit".to_string()
+        )
+    );
+    assert_eq!(
+        name(None),
+        (
+            "KorinException: null argument: name".to_string(),
+            "argument".to_string()
+        )
+    );
+}
+
 #[test]
 fn parse_analysis_over_jni() {
     let valid = br#"{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":["ratio"],"dex_bytes":7}"#;

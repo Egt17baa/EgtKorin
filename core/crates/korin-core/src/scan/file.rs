@@ -110,6 +110,22 @@ pub enum FileFormat {
 }
 
 impl FileFormat {
+    /// Every format, in declaration order.
+    pub const ALL: [FileFormat; 12] = [
+        FileFormat::Zip,
+        FileFormat::Apk,
+        FileFormat::OfficeOpenXml,
+        FileFormat::Pdf,
+        FileFormat::Elf,
+        FileFormat::Pe,
+        FileFormat::Rar,
+        FileFormat::SevenZip,
+        FileFormat::Gzip,
+        FileFormat::Tar,
+        FileFormat::Ole2,
+        FileFormat::Other,
+    ];
+
     /// Stable code: the name in lowercase.
     pub fn code(self) -> &'static str {
         match self {

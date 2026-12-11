@@ -897,6 +897,9 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | `nativeScanOpen(trackersJson: String, hashesPath: String?): Long` | `(Ljava/lang/String;Ljava/lang/String;)J` | Identificador del contexto de análisis (> 0). |
 | `nativeHashApp(scan: Long, paths: Array<String>, budgetMs: Long): String` | `(J[Ljava/lang/String;J)Ljava/lang/String;` | JSON con el hash de los archivos de una app (paso 1). |
 | `nativeAnalyzeAppFds(scan: Long, fds: IntArray, budgetMs: Long, dexBudgetBytes: Long): ByteArray` | `(J[IJJ)[B` | Respuesta del paso de rastreadores (paso 2), en el proceso aislado. |
+| `nativeHashFd(scan: Long, fd: Int, budgetMs: Long): String` | `(JIJ)Ljava/lang/String;` | JSON con el hash de un archivo, en el proceso de la app. |
+| `nativeAnalyzeFileFd(scan: Long, fd: Int, budgetMs: Long): ByteArray` | `(JIJ)[B` | Respuesta del análisis de un archivo, en el proceso aislado. |
+| `nativeNameFindings(name: String): Int` | `(Ljava/lang/String;)I` | La regla del nombre: bit 0 doble extensión, bit 1 caracteres de dirección. |
 | `nativeParseAnalysis(reply: ByteArray, kind: String): String` | `([BLjava/lang/String;)Ljava/lang/String;` | La respuesta del analizador validada, como JSON canónico. |
 | `nativeAnalyzerVersion(): Int` | `()I` | `ANALYZER_VERSION` del motor. |
 | `nativeMatchHashes(scan: Long, hashes: Array<ByteArray>): BooleanArray` | `(J[[B)[Z` | Si cada hash está en la lista `hashes`, en el mismo orden. |
@@ -1133,6 +1136,51 @@ por este orden: `null argument: fds`; `need 1 to 64 fds` (con la longitud del ar
 copiarlo); `invalid fd` (alguno negativo, antes de usar ninguno); `budget out of range`; `dex budget
 out of range`; `unknown scan handle`.
 
+`nativeHashFd(scan, fd, budgetMs)` es el **paso 1 de un archivo** (Plan 5b, Tarea 11), en el proceso de
+la app: el SHA-256 del archivo entero que hay detrás del descriptor y su comparación con la lista
+`hashes` del contexto, con un plazo de `budgetMs` (de 1 a 600 000 ms; como mucho **120 s** [N6]: un
+hash de 4 GiB en almacenamiento lento pasa de 60 s) y como mucho **4 GiB**. El descriptor es
+**prestado**, como en `nativeAnalyzeAppFds`: se duplica y se lee la copia; nunca se cierra el del
+llamante. Con un **archivo normal** (`S_ISREG`) se lee con `pread` desde el byte 0, así que el
+desplazamiento del descriptor (que comparte con el `ParcelFileDescriptor` de la app tras `dup`) **ni se
+usa ni se mueve**, y un archivo de más de 4 GiB da `too_large` por su tamaño, sin leer nada [S5]. Solo
+con una **tubería o FIFO** (un proveedor de SAF que entrega el archivo en flujo) se lee en orden con
+`read`, esperando los datos con `poll` como mucho hasta el plazo: un escritor que se para da
+`time_limit`, nunca un cuelgue; pasar de 4 GiB da `too_large`. Cualquier otro descriptor (un
+directorio, un socket) o uno que no se puede duplicar da `unreadable`. Resultado, compacto:
+
+```json
+{"hashes":true,"sha256":"<64 hex>","size":1234,"known":false,"issue":null}
+```
+
+`sha256` es `null` exactamente cuando hay `issue` (`unreadable`, `too_large` o `time_limit`), y
+`size` es entonces `0`: nunca un hash de parte del archivo. Errores, por este orden: `invalid fd`
+(negativo, en la capa JNI); `budget out of range`; `unknown scan handle`.
+
+`nativeAnalyzeFileFd(scan, fd, budgetMs)` es el **paso 2 de un archivo**, que la app solo llama en el
+proceso aislado `:analyzer` (`FileAnalyzerService.analyzeFile`): `analyze_file` (ver «Análisis de
+archivos») con los `FileLimits` por defecto y un plazo de `budgetMs` (de 1 a 600 000 ms; el motor para
+además a los 60 s), sobre una copia del descriptor leída con lecturas posicionales (`PositionalFile`):
+el del llamante nunca se cierra y su desplazamiento ni se usa ni se mueve. **Solo un archivo normal**:
+otro descriptor (una tubería, un directorio) o uno que no se puede duplicar da una respuesta cuyo
+único motivo es `unreadable`. Devuelve la respuesta de archivo (ver «Respuesta del analizador»), que
+la app valida con `nativeParseAnalysis(…, "file")`. Errores, por este orden: `invalid fd`; `budget out
+of range`; `unknown scan handle`.
+
+`nativeNameFindings(name)` es la **regla del nombre** del propio archivo (`scan::names`), en el proceso
+de la app (el analizador no recibe nombres): bit 0, doble extensión engañosa; bit 1, algún carácter de
+control de dirección. Mira solo los primeros 255 bytes. `name` como mucho **1024 unidades UTF-16**,
+medidas antes de copiarlo (`name too long`, `LIMIT`; nulo: `null argument: name`).
+
+**Memoria del analizador.** El análisis de un archivo tiene en memoria a la vez, como mucho, una
+entrada de primer nivel (64 MiB) y la cadena de anidados abierta (32 MiB por nivel), más las rutas y
+los directorios centrales de los niveles abiertos: el pico medido es de **128 MiB** (una entrada de
+64 MiB → un ZIP anidado de 32 MiB → una entrada de 32 MiB) y de unos 118 MiB con un directorio de
+32 MiB (Tarea 10). El proceso aislado debe poder reservar **al menos 256 MiB** de montón nativo;
+`tests/alloc_caps.rs` fija los picos (`analyze_fd_sparse_zip_with_64mib_entry_peak_bounded`, por
+debajo de 100 MiB; `analyze_fd_nested_chain_peak_under_256mib`). Si una reserva falla, el proceso
+aislado aborta y la app lo ve como `analyzer_died`: el hash del archivo, ya guardado, sigue contando.
+
 `nativeParseAnalysis(reply, kind)` valida en el proceso de la app una respuesta del analizador del
 tipo `kind` (`app` o `file`) y devuelve el **mismo JSON re-serializado por Rust** (canónico: los
 campos en el orden de la tabla, sin espacios). La longitud del array se comprueba **antes de
@@ -1177,31 +1225,68 @@ este orden:
 | Campo | Significado |
 |-------|-------------|
 | `v` | `PROTOCOL_VERSION`. |
-| `kind` | `app` (la respuesta de un archivo, `file`, llega con la Tarea 11; hasta entonces se rechaza). |
+| `kind` | `app`. |
 | `analyzer` | `ANALYZER_VERSION`. |
 | `trackers` | Los `id` de trackers.json encontrados, ordenados y sin repetir. |
 | `issues` | Los códigos de `ScanIssue` de por qué el paso quedó incompleto (vacía si analizó todos los DEX). |
 | `dex_bytes` | Los bytes de DEX descomprimidos leídos, con el byte de sondeo: la app los resta de su presupuesto. |
 
+Respuesta de un archivo (`kind` `file`, la de `nativeAnalyzeFileFd`; Plan 5b, Tarea 11), JSON
+compacto, con los campos en este orden:
+
+```json
+{"v":1,"kind":"file","analyzer":1,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
+ "entries":[{"path":"a.zip!/b","sha256":"<64 hex>"}],"apk":{"package":"com.example","permissions":["…"],
+ "accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":null,"trackers":["fake"]},
+ "issues":["launcher_unknown"]}
+```
+
+| Campo | Significado |
+|-------|-------------|
+| `format` | El `FileFormat` en minúsculas (`zip`, `apk`, `officeopenxml`, `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`, `ole2`, `other`). |
+| `findings` | `{code, path}`: un código de «Códigos de hallazgos» y la ruta interna (`""`: el propio archivo). Como mucho 1000. |
+| `entries` | `{path, sha256}` de cada entrada leída entera, hash en hexadecimal en minúsculas. Como mucho 10 000. |
+| `apk` | `null`, o los datos de un APK de primer nivel: `package` (`null` si no se leyó), `permissions`, los tres booleanos de componentes, `launcher` (`true`, `false` o `null`, que es **desconocido**, nunca «no oculta») y `trackers`. |
+| `issues` | Los códigos de «Códigos de `issues`» de origen `scan::file` o la respuesta, sin repetir. **Vacía significa análisis completo.** |
+
+**El codificador** (`encode_file_reply`) nunca escribe más de **256 KiB** y siempre escribe una
+respuesta que el validador acepta. Lo que no cabe en los topes se deja fuera y se añade
+`result_limit` (el resultado queda parcial, nunca completo): una ruta de más de 4096 bytes, hallazgos
+o entradas por encima de su tope, un `package` de más de 256 bytes (sale `null`), un permiso vacío o de
+más de 256 bytes. Si la respuesta pasa de 256 KiB, **quita entradas del final**; si aun así no cabe,
+hallazgos del final (siempre conserva el primero: un archivo con hallazgos sigue teniendo uno); y si
+aun así no cabe, permisos, conservando primero los `android.permission.*` (los únicos que lee la
+puntuación de riesgo).
+
 `parse_reply(bytes, kind)` (y `nativeParseAnalysis`) exige, por este orden:
 
 1. como mucho **256 KiB** (`MAX_REPLY_BYTES`), mirado con la longitud antes de copiar nada (`reply too
    large`);
-2. JSON con **exactamente** esos campos: ni uno de más (`deny_unknown_fields`), ni uno de menos, ni
-   repetido, cada uno de su tipo; `trackers` con como mucho 256 elementos y `issues` con como mucho
-   16 (la lista se corta al leer el elemento que pasa del tope). Si no, `invalid reply JSON:
-   <detalle>`, recortado a 200 caracteres;
+2. JSON con **exactamente** los campos de su `kind` (si es el esperado): ni uno de más
+   (`deny_unknown_fields`; un campo del otro tipo tampoco), ni uno de menos (`apk`, `package` y
+   `launcher` pueden ser `null` pero tienen que estar), ni repetido, cada uno de su tipo; `trackers`
+   con como mucho 256 elementos, `issues` con como mucho 16 (app) o 32 (archivo), `findings` 1000,
+   `entries` 10 000 y `permissions` 1024 (la lista se corta al leer el elemento que pasa del tope).
+   Si no, `invalid reply JSON: <detalle>`, recortado a 200 caracteres;
 3. `v == PROTOCOL_VERSION` (`unsupported protocol version`), `analyzer == ANALYZER_VERSION`
-   (`analyzer version mismatch`) y el `kind` esperado (`wrong reply kind`; una respuesta `file`, por
-   ahora, `file replies are not supported yet`);
-4. cada `id` de `[a-z0-9-]{1,64}` (`invalid tracker id`) y sin repetidos (`duplicate tracker`);
-5. cada código de `issues`, uno de los de `ScanIssue::code` (`unknown issue code`) y sin repetidos
-   (`duplicate issue`);
-6. `dex_bytes` como mucho 512 MiB más el byte de sondeo (`dex_bytes out of range`).
+   (`analyzer version mismatch`) y el `kind` esperado (`wrong reply kind`);
+4. en una respuesta de app: cada `id` de `[a-z0-9-]{1,64}` (`invalid tracker id`) y sin repetidos
+   (`duplicate tracker`); cada código de `issues`, uno de los de `ScanIssue::code` (`unknown issue
+   code`) y sin repetidos (`duplicate issue`); `dex_bytes` como mucho 512 MiB más el byte de sondeo
+   (`dex_bytes out of range`);
+5. en una respuesta de archivo: `format` conocido (`unknown file format`); cada hallazgo con un código
+   de `FINDING_CODES` (`unknown finding code`) y ruta de como mucho 4096 bytes (`path too long`); cada
+   entrada con ruta de como mucho 4096 bytes (`path too long`) y `sha256` de 64 caracteres
+   hexadecimales en minúsculas (`invalid entry hash`); en `apk`, `package` de como mucho 256 bytes
+   (`package too long`), cada permiso de 1 a 256 bytes (`invalid permission`) y sin repetidos
+   (`duplicate permission`), y los rastreadores como en la respuesta de app; cada código de `issues`,
+   uno de `ISSUE_CODES` (los `probe_*` del gancho de prueba solo con `test-hooks`; `unknown issue
+   code`) y sin repetidos (`duplicate issue`).
 
 Comprobar que `dex_bytes` no pasa de lo que se pidió y que cada `id` está en las firmas de la app es
-cosa de la app, que sabe qué pidió (Plan 5b, Tarea 6). Validar la respuesta más grande (256 KiB)
-usa menos de 4 MiB de memoria (`tests/alloc_caps.rs`).
+cosa de la app, que sabe qué pidió (Plan 5b, Tarea 6); en una respuesta de archivo, que cada
+rastreador esté en sus firmas lo comprueba la app (Tarea 14). Validar la respuesta más grande (256 KiB),
+de los dos tipos, usa menos de 4 MiB de memoria (`tests/alloc_caps.rs`).
 
 #### Códigos de `issues`
 
@@ -1210,8 +1295,12 @@ analizador (`scan::file`, ver «Análisis de archivos»), el que añade el codif
 el del hash en el proceso de la app y los de la cola de la app. `korin_core::scan::reply::ISSUE_CODES`
 es la copia en Rust de las filas cuyo origen es el analizador (`scan::file` y la respuesta), en este
 orden: son los únicos que una respuesta puede traer. Una prueba (`tests/file_scan.rs`,
-`issue_codes_match_formats_table`) compara las dos. Los `probe_*` del gancho de prueba no están aquí:
-solo existen con `test-hooks`.
+`issue_codes_match_formats_table`) compara las dos. `AnalyzerCodes` (Kotlin, `core/AnalyzerCodes.kt`)
+es la copia de la app de **esta tabla entera** (`ISSUES`, todos los códigos en este orden; `APP_QUEUE`,
+los de origen `nativeHashFd` y cola de la app) y de la de hallazgos (`FINDINGS`, con `apk_high_risk`,
+que añade la app); una prueba de la app (`AnalyzerCodesTest`) la compara con este fichero, y la prueba
+de textos exige un texto por código. Los `probe_*` del gancho de prueba no están aquí: solo existen con
+`test-hooks`.
 
 | Código | Origen | Significado |
 |--------|--------|-------------|
@@ -1245,7 +1334,9 @@ solo existen con `test-hooks`.
 
 #### Códigos de hallazgos
 
-`FINDING_CODES` (Rust) y `FindingCode::code` son la copia de esta tabla, en este orden.
+`FINDING_CODES` (Rust) y `FindingCode::code` son la copia de las filas de origen `scan::file`, en este
+orden; `apk_high_risk` lo añade la app y nunca llega en una respuesta. `AnalyzerCodes.FINDINGS` (Kotlin)
+es la tabla entera.
 
 | Código | Origen | Significado |
 |--------|--------|-------------|
@@ -1255,6 +1346,7 @@ solo existen con `test-hooks`.
 | `pdf_javascript` | `scan::file` | Un PDF con `/JavaScript` o `/JS` en sus bytes tal cual. |
 | `double_extension` | `scan::file` | Un nombre de entrada con doble extensión engañosa. |
 | `misleading_name` | `scan::file` | Un nombre de entrada con caracteres de control de dirección. |
+| `apk_high_risk` | app (Tarea 14) | Un APK con riesgo alto según `RiskScorer`; un `launcher` desconocido nunca cuenta como «no oculta». |
 
 **Ganchos de prueba** (función de cargo `test-hooks`; solo la `.so` de la APK de depuración, como
 `heap-stats`; `release.yml` comprueba que el motor de release no la tiene y `core.yml` que nada más
@@ -1281,8 +1373,8 @@ de errores propia de `korin-jni` (`ThrowKorinAndDefault`): si no puede lanzar `K
 | Código | `KorinErrorKind` | Cuándo | Mensajes |
 |---|---|---|---|
 | `io` | `IO` | Un fichero no se puede abrir o leer (almacenamiento: vale reintentar) | `cannot read list …` (salvo memoria agotada, abajo), `read error: …` |
-| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador |
-| `limit` | `LIMIT` | Por encima de un límite | `manifest larger than 1 MiB`, `list file larger than 64 MiB`, `list … is larger than 67108864 bytes`, `configJson`/`upstreamJson`/`trackersJson larger than 1 MiB`, `need 1 to 8 public keys`, `need 1 to 64 paths`, `need 1 to 64 fds`, `budget out of range`, `dex budget out of range`, `too many hashes`, `too many scan contexts`, `invalid trackers: too many trackers: …`, `reply too large`, `filter ids exhausted`, `scan ids exhausted` |
+| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador (`wrong reply kind`, `unknown file format`, `unknown finding code`, `path too long` de una respuesta, `invalid entry hash`, `package too long`, `invalid permission`, `duplicate permission`…) |
+| `limit` | `LIMIT` | Por encima de un límite | `manifest larger than 1 MiB`, `list file larger than 64 MiB`, `list … is larger than 67108864 bytes`, `configJson`/`upstreamJson`/`trackersJson larger than 1 MiB`, `need 1 to 8 public keys`, `need 1 to 64 paths`, `need 1 to 64 fds`, `budget out of range`, `dex budget out of range`, `too many hashes`, `too many scan contexts`, `invalid trackers: too many trackers: …`, `reply too large`, `name too long`, `filter ids exhausted`, `scan ids exhausted` |
 | `memory` | `MEMORY` | Una reserva de memoria falló (el proceso no aborta) | `cannot read list …: out of memory`, `invalid list …: not enough memory for the hash list`, `invalid list …: not enough memory for the list` |
 | `argument` | `ARGUMENT` | Un argumento de la app que no vale | `null argument: …`, `wrong element type: …`, `list path must be absolute` (también dentro de `invalid filter config: …`), `list path too long`, `path must be absolute`, `path too long`, `sha256 must be 64 lowercase hex characters`, `hash must be 32 bytes`, `public key must be 64 lowercase hex characters`, `bad public key`, `negative size`, `unknown list kind`, `unknown reply kind`, `invalid fd`, `invalid tun fd`, `max must not be negative`, `unknown filter handle`, `filter is stopped`, `filter is a pass-through`, `unknown scan handle`, `scan has no hash list` |
 | `internal` | `INTERNAL` | Un pánico, un fallo de JNI o lo que no debería pasar | `internal error (panic in native code)`, `JNI error: …`, `filter setup failed: …`, `the filter is not running`, `system random number generator failed` dentro de `invalid list …` |

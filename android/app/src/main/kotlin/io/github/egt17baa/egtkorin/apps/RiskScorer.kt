@@ -63,12 +63,15 @@ enum class RiskReason {
 
 /**
  * The risk of one app. [rule]: the rule that decided ("H1"…"M5"), null for [RiskLevel.LOW]. [reasons]: every
- * signal found, those of the rule first, then the rest in [RiskReason] order.
+ * signal found, those of the rule first, then the rest in [RiskReason] order. [unknown]: signals whose fact is unknown
+ * and that were scored as present (only [RiskScorer.scoreApkFile]); they are never in [reasons], so nothing claims
+ * them, and the app shows them as unknown.
  */
 data class Risk(
     val level: RiskLevel,
     val rule: String?,
     val reasons: List<RiskReason>,
+    val unknown: List<RiskReason> = emptyList(),
 )
 
 /**
@@ -121,6 +124,19 @@ object RiskScorer {
         val rule = RULES.firstOrNull { it.matches(signals) } ?: return Risk(RiskLevel.LOW, null, signals.sorted())
         val first = rule.reasons(signals)
         return Risk(rule.level, rule.id, first + signals.sorted().filter { it !in first })
+    }
+
+    /**
+     * The risk of an APK file that is not installed (spec Plan 5b §2, «APK sin instalar»; review I9c). The same rules,
+     * but a launcher the manifest leaves to the device (`hiddenFromLauncher == null`, issue `launcher_unknown`) is
+     * never «not hidden»: it is scored as hidden, the worst case, so an unknown fact never lowers the risk of a file
+     * nobody vouches for, and it is listed in [Risk.unknown], not in [Risk.reasons]. A known launcher scores as
+     * [score].
+     */
+    fun scoreApkFile(f: AppFacts): Risk {
+        if (f.hiddenFromLauncher != null) return score(f)
+        val risk = score(f.copy(hiddenFromLauncher = true))
+        return risk.copy(reasons = risk.reasons - HIDDEN_FROM_LAUNCHER, unknown = listOf(HIDDEN_FROM_LAUNCHER))
     }
 
     private fun signalsOf(f: AppFacts): Set<RiskReason> {

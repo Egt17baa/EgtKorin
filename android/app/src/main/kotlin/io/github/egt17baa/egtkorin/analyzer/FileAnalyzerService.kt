@@ -72,10 +72,11 @@ internal class AnalyzerEngine(
 
 /**
  * The analyzer's Binder interface. Every call checks, in this order: the caller is this app ([appUid], else
- * [SecurityException]); the arguments (1 to 64 descriptors, none null; `budgetMs` 1 to 600 000; `dexBudgetBytes` 0 to
- * 512 MiB; else [IllegalArgumentException]); the engine ([IllegalStateException]). Engine errors come back as
- * [IllegalStateException] too, which Binder carries to the client. The descriptors received are this process's own
- * copies and are closed when the call ends, whatever happens. A call runs under the [watchdog].
+ * [SecurityException]); the arguments (a file: one descriptor; an app: 1 to 64; none null; `budgetMs` 1 to
+ * 600 000; `dexBudgetBytes` 0 to 512 MiB; else [IllegalArgumentException]); the engine ([IllegalStateException]).
+ * Engine errors come back as [IllegalStateException] too, which Binder carries to the client. The descriptors
+ * received are this process's own copies and are closed when the call ends, whatever happens. A call runs under the
+ * [watchdog].
  */
 internal class AnalyzerEndpoint(
     private val native: KorinNativeApi,
@@ -90,7 +91,7 @@ internal class AnalyzerEndpoint(
         return ANALYZER_PROTOCOL
     }
 
-    /** [S13] Refused until the engine can analyse one file (Plan 5b Task 11 wires `nativeAnalyzeFileFd`). */
+    /** [S13] One file's full analysis ([KorinNativeApi.nativeAnalyzeFileFd]): the untrusted `file` reply. */
     override fun analyzeFile(
         fd: ParcelFileDescriptor?,
         budgetMs: Long,
@@ -99,8 +100,9 @@ internal class AnalyzerEndpoint(
             checkCaller()
             require(fd != null) { "need a descriptor" }
             checkBudget(budgetMs)
-            engine.handle()
-            error("analyzeFile is not supported yet")
+            val handle = engine.handle()
+            val raw = fd.fd
+            engineCall { watchdog.watch(budgetMs) { native.nativeAnalyzeFileFd(handle, raw, budgetMs) } }
         }
 
     override fun analyzeAppFiles(

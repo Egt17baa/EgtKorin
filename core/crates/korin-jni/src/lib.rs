@@ -13,8 +13,9 @@
 //! two raw JNI calls (`GetStringLength`, `GetStringUTFLength`) that measure a
 //! Java string before it is copied, which the `jni` crate does not expose;
 //! `OwnedFd::from_raw_fd`, which takes over the tun descriptor Kotlin
-//! hands to the filter; `BorrowedFd::borrow_raw`, which borrows the APK
-//! descriptors of `nativeAnalyzeAppFds` only to duplicate them; and, only in
+//! hands to the filter; `BorrowedFd::borrow_raw`, which borrows the
+//! descriptors of `nativeAnalyzeAppFds`, `nativeHashFd` and
+//! `nativeAnalyzeFileFd` only to duplicate them; and, only in
 //! test builds (feature `heap-stats`, the debug APK; never release or
 //! prueba), the global allocator of `heap`, which forwards every call to the
 //! system allocator and counts the bytes. Everything else is done by the
@@ -324,6 +325,19 @@ fn read_string(
     max_bytes: usize,
     too_long: fn() -> ApiError,
 ) -> Result<String, Failure> {
+    read_string_capped(env, s, name, max_bytes, max_bytes, too_long)
+}
+
+/// [`read_string`] with separate caps: at most `max_units` UTF-16 units and
+/// `max_bytes` MUTF-8 bytes, both measured before anything is copied.
+fn read_string_capped(
+    env: &Env<'_>,
+    s: &JString<'_>,
+    name: &str,
+    max_units: usize,
+    max_bytes: usize,
+    too_long: fn() -> ApiError,
+) -> Result<String, Failure> {
     non_null(s, name)?;
     if env.exception_check() {
         return Err(Failure::Jni(jni::errors::Error::JavaException));
@@ -338,9 +352,9 @@ fn read_string(
     // (the JNI signature types the argument as `String`). No exception is
     // pending (checked above), so the call is allowed; it does not throw.
     let units = unsafe { ((**raw_env).v1_1.GetStringLength)(raw_env, jstr) };
-    // MUTF-8 needs at least one byte per UTF-16 unit, so this bound also
-    // keeps the byte length below (3 x max_bytes), far from `jsize` overflow.
-    if usize::try_from(units).map_or(true, |u| u > max_bytes) {
+    // MUTF-8 needs at most three bytes per UTF-16 unit, so this bound also
+    // keeps the byte length below (3 x max_units), far from `jsize` overflow.
+    if usize::try_from(units).map_or(true, |u| u > max_units) {
         return Err(too_long().into());
     }
     // SAFETY: as above; `GetStringUTFLength` is also a JNI 1.1 function that
@@ -675,6 +689,100 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeA
             .collect();
         let reply = api::analyze_app_fds(scan, &borrowed, budget_ms, dex_budget_bytes)?;
         Ok(env.byte_array_from_slice(&reply)?)
+    })
+}
+
+/// Borrows the descriptor `fd` that Kotlin passes as an `Int` for the
+/// duration of one call (`nativeHashFd`, `nativeAnalyzeFileFd`); a negative
+/// one is refused (`invalid fd`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn borrow_fd<'fd>(fd: jint) -> Result<BorrowedFd<'fd>, Failure> {
+    if fd < 0 {
+        return Err(ApiError::argument("invalid fd").into());
+    }
+    // SAFETY: `BorrowedFd::borrow_raw` needs a descriptor that stays open for
+    // the borrow's lifetime, which ends when the native call returns (the
+    // borrow never leaves it), and is not -1 (negatives refused above). That
+    // is the documented contract of `nativeHashFd` and `nativeAnalyzeFileFd`
+    // (KorinNativeApi KDoc, docs/formats.md «Interfaz JNI»): the caller
+    // passes a descriptor it owns (`ParcelFileDescriptor.getFd()`) and keeps
+    // it open until the call returns. The borrow is only ever duplicated
+    // (`try_clone_to_owned`, fcntl F_DUPFD_CLOEXEC) and the duplicate read;
+    // nothing here closes or seeks the borrowed descriptor itself. A caller
+    // bug that passes a number not open in this process gets EBADF from the
+    // duplication, reported as `unreadable`.
+    Ok(unsafe { BorrowedFd::borrow_raw(fd) })
+}
+
+/// `KorinNative.nativeHashFd(scan: Long, fd: Int, budgetMs: Long): String`:
+/// [`api::hash_fd`], in the app's process. The descriptor is borrowed and
+/// duplicated; the caller's is never closed and its offset never moved.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(JIJ)Ljava/lang/String;` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeHashFd<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    scan: jlong,
+    fd: jint,
+    budget_ms: jlong,
+) -> JString<'local> {
+    entry(unowned, |env| {
+        let fd = borrow_fd(fd)?;
+        let json = api::hash_fd(scan, fd, budget_ms)?;
+        Ok(env.new_string(json)?)
+    })
+}
+
+/// `KorinNative.nativeAnalyzeFileFd(scan: Long, fd: Int, budgetMs: Long):
+/// ByteArray`: [`api::analyze_file_fd`], in the isolated analyzer. The
+/// descriptor is borrowed and duplicated; the caller's is never closed and
+/// its offset never used.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(JIJ)[B` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeAnalyzeFileFd<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    scan: jlong,
+    fd: jint,
+    budget_ms: jlong,
+) -> JByteArray<'local> {
+    entry(unowned, |env| {
+        let fd = borrow_fd(fd)?;
+        let reply = api::analyze_file_fd(scan, fd, budget_ms)?;
+        Ok(env.byte_array_from_slice(&reply)?)
+    })
+}
+
+/// `KorinNative.nativeNameFindings(name: String): Int`:
+/// [`api::name_findings`]. The name is measured (at most 1024 UTF-16 units)
+/// before it is copied.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(Ljava/lang/String;)I` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeNameFindings<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    name: JString<'local>,
+) -> jni::sys::jint {
+    entry(unowned, |env| {
+        // MUTF-8 takes at most 3 bytes per UTF-16 unit.
+        let name = read_string_capped(
+            env,
+            &name,
+            "name",
+            api::MAX_NAME_UNITS,
+            3 * api::MAX_NAME_UNITS,
+            api::name_too_long,
+        )?;
+        Ok(api::name_findings(&name)?)
     })
 }
 

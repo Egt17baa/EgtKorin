@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -46,51 +47,6 @@ class FileStringsTest {
 
     private fun fileStrings(dir: String) = all(dir).filterKeys { name -> prefixes.any { name.startsWith(it) } }
 
-    /**
-     * The codes of docs/formats.md («Respuesta del analizador») and of the app queue. Task 11 adds
-     * `AnalyzerCodes` (ISSUES, FINDINGS, APP_QUEUE); this list is its copy for the texts until then.
-     */
-    private val issues =
-        listOf(
-            "structure_too_large",
-            "hash_only_format",
-            "depth",
-            "entries",
-            "total",
-            "entry_size",
-            "ratio",
-            "directory",
-            "zip64_locator",
-            "unicode_path",
-            "duplicate_names",
-            "name_too_long",
-            "dex_invalid",
-            "dex_too_large",
-            "manifest",
-            "launcher_unknown",
-            "unreadable",
-            "time_limit",
-            "findings_cap",
-            "result_limit",
-            "too_large",
-            "analyzer_died",
-            "analyzer_timeout",
-            "analyzer_unavailable",
-            "invalid_reply",
-            "no_hash_list",
-            "engine_unavailable",
-        )
-    private val findings =
-        listOf(
-            "office_macro",
-            "embedded_apk",
-            "embedded_executable",
-            "pdf_javascript",
-            "double_extension",
-            "misleading_name",
-            "apk_high_risk",
-        )
-
     @Test
     fun file_strings_never_accuse_or_reassure() {
         for (dir in languages) {
@@ -131,11 +87,12 @@ class FileStringsTest {
         every.forEach { (name, text) -> assertTrue("$name is blank", text.isNotBlank()) }
     }
 
+    /** [AnalyzerCodes] is the whole code table of docs/formats.md: a new code without a text fails here. */
     @Test
     fun every_finding_issue_and_move_failure_has_a_text() {
         val expected =
-            findings.map { "files_finding_$it" } +
-                issues.map { "files_issue_$it" } +
+            AnalyzerCodes.FINDINGS.map { "files_finding_$it" } +
+                AnalyzerCodes.ISSUES.map { "files_issue_$it" } +
                 MoveFailure.entries.map { "files_not_moved_${it.name.lowercase()}" } +
                 "files_reason_apk_no_store"
         for (dir in languages) {

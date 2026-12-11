@@ -1172,8 +1172,10 @@ fn issue_codes_match_formats_table() {
     ] {
         assert!(all.contains(c), "{c}");
     }
+    // `apk_high_risk` is the app's (Task 14): never in a reply.
     let findings: Vec<String> = table("#### Códigos de hallazgos")
         .into_iter()
+        .filter(|(_, origin)| origin.contains("scan::file"))
         .map(|(c, _)| c)
         .collect();
     assert_eq!(findings, FINDING_CODES);

@@ -276,4 +276,36 @@ class RiskScorerTest {
         assertEquals(RiskLevel.LOW, risk.level)
         assertFalse(HIDDEN_FROM_LAUNCHER in risk.reasons)
     }
+
+    /**
+     * Plan 5b I9c: in an APK file a launcher the manifest leaves to the device (`hiddenFromLauncher == null`) is never
+     * «not hidden». It scores as the worst case, and is listed as unknown, never shown as a hidden app.
+     */
+    @Test
+    fun apk_file_unknown_launcher_scores_as_possibly_hidden() {
+        val f = facts(hiddenFromLauncher = null, origin = sideloaded, requested = setOf(REQUEST_INSTALL_PACKAGES))
+
+        val risk = RiskScorer.scoreApkFile(f)
+
+        assertEquals(RiskLevel.HIGH, risk.level)
+        assertEquals("H3", risk.rule)
+        assertFalse(HIDDEN_FROM_LAUNCHER in risk.reasons)
+        assertEquals(listOf(INSTALLS_APPS, UNKNOWN_SOURCE), risk.reasons)
+        assertEquals(listOf(HIDDEN_FROM_LAUNCHER), risk.unknown)
+        assertEquals("an installed app keeps «unknown is not present»", RiskLevel.LOW, RiskScorer.score(f).level)
+    }
+
+    @Test
+    fun apk_file_known_launcher_scores_as_an_app() {
+        val alone = facts(hiddenFromLauncher = null, origin = sideloaded)
+        assertEquals(RiskLevel.LOW, RiskScorer.scoreApkFile(alone).level)
+        assertEquals(listOf(HIDDEN_FROM_LAUNCHER), RiskScorer.scoreApkFile(alone).unknown)
+        assertEquals(listOf(UNKNOWN_SOURCE), RiskScorer.scoreApkFile(alone).reasons)
+
+        for (hidden in listOf(true, false)) {
+            val f = facts(hiddenFromLauncher = hidden, origin = sideloaded, requested = setOf(REQUEST_INSTALL_PACKAGES))
+            assertEquals(RiskScorer.score(f), RiskScorer.scoreApkFile(f))
+            assertTrue(RiskScorer.scoreApkFile(f).unknown.isEmpty())
+        }
+    }
 }

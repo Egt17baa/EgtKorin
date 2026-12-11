@@ -162,7 +162,45 @@ interface KorinNativeApi {
     ): ByteArray
 
     /**
-     * Validates a reply of the isolated analyzer of the [kind] `app` (or `file`, from Plan 5b Task 11) in the app's
+     * The SHA-256 of one file behind [fd], in the app's process, matched against the hash list of the context [scan]
+     * (none if it was opened without one). Returns JSON (docs/formats.md, «Interfaz JNI»):
+     * `{"hashes":b,"sha256":"<64 hex>"|null,"size":n,"known":b,"issue":null|"<code>"}`. A regular file is read with
+     * positional reads; a pipe (what a picker may hand out) is read in order. Over 4 GiB is `too_large`, a deadline
+     * met is `time_limit` and a read error is `unreadable`, each with no hash: never a made-up one. [budgetMs] is 1 to
+     * 600 000 (at most 120 s are used).
+     *
+     * **The descriptor is borrowed**: the engine duplicates it, never closes it and never moves its offset (a pipe's
+     * data is consumed, as with any read). The caller owns it, keeps it open until this returns and closes it. Blocks:
+     * call it off the main thread.
+     */
+    fun nativeHashFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): String
+
+    /**
+     * The full analysis of one file, **only in the isolated `:analyzer` process**: rules, entry hashes, APK manifest
+     * and trackers, with the context [scan]'s tracker signatures and [budgetMs] (1 to 600 000; the analysis uses at
+     * most 60 s). Returns the analyzer's `file` reply (docs/formats.md, «Respuesta del analizador», at most 256 KiB),
+     * which the app must validate with [nativeParseAnalysis] before reading it. Only a regular file is analysed;
+     * anything else is reported as `unreadable` in the reply. The descriptor is borrowed, as in [nativeHashFd].
+     * Blocks: call it off the main thread.
+     */
+    fun nativeAnalyzeFileFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): ByteArray
+
+    /**
+     * The name rules on a file's display [name] (at most 1024 UTF-16 units, else kind [KorinErrorKind.LIMIT]): bit 0
+     * a misleading double extension, bit 1 direction control characters (U+202A–U+202E, U+2066–U+2069).
+     */
+    fun nativeNameFindings(name: String): Int
+
+    /**
+     * Validates a reply of the isolated analyzer of the [kind] `app` or `file` in the app's
      * process, and returns it as canonical JSON (docs/formats.md, "Respuesta del analizador"). The analyzer is not
      * trusted: a reply over 256 KiB (checked before it is copied), of another kind, protocol or analyzer version, with
      * an unknown field or a value out of its schema throws [KorinException], and the file then counts as not analysed.

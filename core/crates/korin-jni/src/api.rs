@@ -1119,7 +1119,7 @@ mod registry {
 // ---------------------------------------------------------------------------
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub use scans::analyze_app_fds;
+pub use scans::{analyze_app_fds, analyze_file_fd, hash_fd};
 pub use scans::{check_fd_count, check_raw_fds, hash_app, match_hashes, scan_close, scan_open};
 pub(crate) use scans::{check_hash_count, check_path_count};
 
@@ -1140,6 +1140,11 @@ pub const MAX_TRACKERS_JSON_BYTES: usize = 1024 * 1024;
 pub const MAX_MATCH_HASHES: usize = 200_000;
 /// Most scan contexts open at once.
 pub const MAX_SCAN_CONTEXTS: usize = 4;
+/// Longest hash of one file in the app's process (`nativeHashFd`): 4 GiB on
+/// slow storage takes more than 60 s [N6].
+pub const MAX_HASH_FD_MS: u64 = 120_000;
+/// Longest file name `nativeNameFindings` takes, in UTF-16 units.
+pub const MAX_NAME_UNITS: usize = 1024;
 
 /// The app scan bridge. Like the filter registry, every open context lives
 /// in a global registry and Kotlin holds only its numeric id. Ids start at 1,
@@ -1445,6 +1450,131 @@ mod scans {
         Ok(encode_app_reply(&found))
     }
 
+    /// The hash step of one file (`nativeHashFd`, in the app's process):
+    /// [`korin_core::scan::hash_file`] over a duplicate of `fd`, with the
+    /// default [`AppLimits`] (4 GiB) and `budget_ms` capped at 120 s
+    /// ([`super::MAX_HASH_FD_MS`]), matched against the context's `hashes`
+    /// list. A regular file is read with positional reads from 0 (the
+    /// caller's offset is neither used nor moved [S5]); a pipe or FIFO in
+    /// order. The caller's descriptor is never closed. Returns compact JSON
+    /// `{"hashes":b,"sha256":"<64 hex>"|null,"size":n,"known":b,"issue":…}`.
+    ///
+    /// # Errors
+    ///
+    /// In this order: `budget out of range` (not 1 to 600 000), `unknown
+    /// scan handle`. A descriptor that cannot be duplicated or read is not
+    /// an error: `issue` is `unreadable`.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub fn hash_fd(
+        id: i64,
+        fd: std::os::fd::BorrowedFd<'_>,
+        budget_ms: i64,
+    ) -> Result<String, ApiError> {
+        let budget = check_budget_ms(budget_ms)?;
+        let ctx = context(id)?;
+        let limits = AppLimits {
+            max_duration: Duration::from_millis(super::MAX_HASH_FD_MS),
+            ..AppLimits::default()
+        };
+        let r = match fd.try_clone_to_owned() {
+            Ok(owned) => korin_core::scan::hash_file(
+                std::fs::File::from(owned),
+                ctx.hashes.as_ref(),
+                &limits,
+                budget,
+            ),
+            Err(_) => FileResult {
+                sha256: None,
+                size: 0,
+                known: false,
+                issue: Some(korin_core::scan::ScanIssue::Unreadable),
+            },
+        };
+        let out = FdHashJson {
+            hashes: ctx.hashes.is_some(),
+            sha256: r.sha256.map(hex::encode),
+            size: r.size,
+            known: r.known,
+            issue: r.issue.map(|i| i.code()),
+        };
+        serde_json::to_string(&out).map_err(|e| ApiError::internal(e.to_string()))
+    }
+
+    /// `nativeHashFd` output.
+    #[derive(Serialize)]
+    struct FdHashJson {
+        hashes: bool,
+        sha256: Option<String>,
+        size: u64,
+        known: bool,
+        issue: Option<&'static str>,
+    }
+
+    /// The analysis of one file (`nativeAnalyzeFileFd`, in the isolated
+    /// analyzer): [`korin_core::scan::analyze_file`] over a duplicate of
+    /// `fd`, read with positional reads ([`PositionalFile`]), with the
+    /// default [`korin_core::scan::FileLimits`] (60 s at most) and
+    /// `budget_ms`, and the context's tracker signatures. Returns the reply
+    /// of [`korin_core::scan::encode_file_reply`] (at most 256 KiB), which
+    /// the app validates with [`super::parse_analysis`]. A descriptor that
+    /// cannot be duplicated or is not a regular file gives a reply whose
+    /// only issue is `unreadable`. The caller's descriptor is never closed,
+    /// and its offset is neither used nor moved.
+    ///
+    /// # Errors
+    ///
+    /// In this order: `budget out of range` (not 1 to 600 000), `unknown
+    /// scan handle`.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub fn analyze_file_fd(
+        id: i64,
+        fd: std::os::fd::BorrowedFd<'_>,
+        budget_ms: i64,
+    ) -> Result<Vec<u8>, ApiError> {
+        use korin_core::scan::{
+            FileAnalysis, FileFormat, FileIssue, FileLimits, PositionalFile, analyze_file,
+            encode_file_reply,
+        };
+        let budget = check_budget_ms(budget_ms)?;
+        let ctx = context(id)?;
+        let file = fd
+            .try_clone_to_owned()
+            .map(std::fs::File::from)
+            .and_then(PositionalFile::new);
+        let analysis = match file {
+            Ok(mut f) => {
+                let size = f.len();
+                let deadline = Until(std::time::Instant::now().checked_add(budget));
+                analyze_file(
+                    &mut f,
+                    size,
+                    &ctx.trackers,
+                    &FileLimits::default(),
+                    &deadline,
+                )
+            }
+            Err(_) => FileAnalysis {
+                format: FileFormat::Other,
+                findings: Vec::new(),
+                entries: Vec::new(),
+                apk: None,
+                issues: vec![FileIssue::Unreadable.code().to_string()],
+            },
+        };
+        Ok(encode_file_reply(&analysis))
+    }
+
+    /// The caller's deadline of [`analyze_file_fd`] (`None`: none).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    struct Until(Option<std::time::Instant>);
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    impl korin_core::scan::Deadline for Until {
+        fn expired(&self) -> bool {
+            self.0.is_some_and(|u| std::time::Instant::now() >= u)
+        }
+    }
+
     /// Checks the hash list of [`match_hashes`] by its length.
     ///
     /// # Errors
@@ -1482,6 +1612,33 @@ mod scans {
             .ok_or_else(|| ApiError::argument("scan has no hash list"))?;
         Ok(parsed.iter().map(|h| set.contains(h)).collect())
     }
+}
+
+// ---------------------------------------------------------------------------
+// The name rule
+// ---------------------------------------------------------------------------
+
+/// The rule on a file's own name (`nativeNameFindings`, in the app's
+/// process; the analyzer never gets a name): bit 0, a misleading double
+/// extension; bit 1, a direction control (U+202A–U+202E, U+2066–U+2069).
+/// Only the first 255 bytes are read ([`korin_core::scan::name_findings`]).
+///
+/// # Errors
+///
+/// `name too long` over [`MAX_NAME_UNITS`] UTF-16 units (the JNI layer
+/// checks the length before copying the string).
+pub fn name_findings(name: &str) -> Result<i32, ApiError> {
+    if name.encode_utf16().count() > MAX_NAME_UNITS {
+        return Err(name_too_long());
+    }
+    let f = korin_core::scan::name_findings(name);
+    Ok(i32::from(f.double_extension) | (i32::from(f.direction_controls) << 1))
+}
+
+/// `name too long`, kind [`ErrorKind::Limit`].
+#[must_use]
+pub fn name_too_long() -> ApiError {
+    ApiError::limit("name too long")
 }
 
 // ---------------------------------------------------------------------------
