@@ -10,11 +10,14 @@ import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Turns the filter back on after a reboot or an app update if it was on (spec Plan 4 §6.3). Both
  * broadcasts may start a foreground service from the background. With the system's «VPN siempre activa»
- * Android starts the service itself; starting it again here is harmless.
+ * Android starts the service itself; starting it again here is harmless. The file watch is decided too (Plan 5b §5.4,
+ * Task 19): when its owner is its own service, the decision starts `FileWatchService` while the broadcast still allows
+ * it (the broadcast waits a few seconds at most for that decision).
  */
 class BootReceiver : BroadcastReceiver() {
     @Suppress("TooGenericExceptionCaught") // a failure here must only mean "not restarted", never a crash
@@ -45,7 +48,20 @@ class BootReceiver : BroadcastReceiver() {
                 null
             }
         // From the job, not the command body: an abandoned command would finish it twice, a dropped one never.
-        if (job != null) finishWhenEnded(job) { pending.finish() } else pending.finish()
+        val watch =
+            try {
+                app.graph.watchAfterBoot()
+            } catch (e: RuntimeException) {
+                safeLog("file watch after boot not started", e)
+                null
+            }
+        val jobs = listOfNotNull(job, watch)
+        if (jobs.isEmpty()) {
+            pending.finish()
+        } else {
+            val left = AtomicInteger(jobs.size)
+            jobs.forEach { finishWhenEnded(it) { if (left.decrementAndGet() == 0) pending.finish() } }
+        }
     }
 }
 

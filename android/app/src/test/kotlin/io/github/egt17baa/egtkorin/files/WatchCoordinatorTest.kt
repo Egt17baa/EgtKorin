@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import android.app.Application
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import io.github.egt17baa.egtkorin.TestWorkManager
+import io.github.egt17baa.egtkorin.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** Who watches the files, and what follows each decision (spec Plan 5b §5.4, §6 M10; Task 19). */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class WatchCoordinatorTest {
+    /** The runs the coordinator made, in order: each one's starts and stops. */
+    private class Runs {
+        val made = mutableListOf<FakeRun>()
+
+        fun new(): WatchRun = FakeRun().also { made += it }
+
+        val running: List<FakeRun> get() = made.filter { it.starts > it.stops }
+    }
+
+    private class FakeRun : WatchRun {
+        var starts = 0
+        var stops = 0
+
+        override fun start(): WatchCoverage {
+            starts++
+            return WatchCoverage(listOf(File("/sdcard/Download")), emptyList())
+        }
+
+        override fun stop() {
+            stops++
+        }
+    }
+
+    private class Periodic : PeriodicCheck {
+        var on: Boolean? = null
+        var writes = 0
+
+        override fun enable() {
+            on = true
+            writes++
+        }
+
+        override fun disable() {
+            on = false
+            writes++
+        }
+    }
+
+    private class Fixture(
+        test: TestScope,
+        realtimeSupported: Boolean = true,
+        settings: Settings = Settings(filesEnabled = true, realtimeWatch = true),
+        granted: Boolean = true,
+        val periodic: PeriodicCheck = Periodic(),
+    ) {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(test.testScheduler))
+        val settings = MutableStateFlow(settings)
+
+        @Volatile var granted = granted
+        val access = StorageAccessMonitor(StorageAccess { this.granted }, log = { _, _ -> })
+        val runs = Runs()
+        var serviceStarts = 0
+        var refuseStart = false
+        var recoveries = 0
+        var stuckReports = 0
+        val coordinator =
+            WatchCoordinator(
+                scope = scope,
+                settings = this.settings,
+                access = access,
+                realtimeSupported = realtimeSupported,
+                newRun = runs::new,
+                startService = {
+                    serviceStarts++
+                    check(!refuseStart) { "ForegroundServiceStartNotAllowedException" }
+                },
+                periodic = periodic,
+                recover = { recoveries++ },
+                onFilterStuck = { stuckReports++ },
+            )
+
+        /** Every ongoing notification the watch shows: the filter's suffix or `FileWatchService`'s own. */
+        fun ongoing(serviceRunning: Boolean): Int = listOf(coordinator.filterHosting.value, serviceRunning).count { it }
+    }
+
+    private fun watch(
+        realtimeSupported: Boolean = true,
+        settings: Settings = Settings(filesEnabled = true, realtimeWatch = true),
+        granted: Boolean = true,
+        periodic: PeriodicCheck = Periodic(),
+        body: suspend TestScope.(Fixture) -> Unit,
+    ) = runTest {
+        val f = Fixture(this, realtimeSupported, settings, granted, periodic)
+        try {
+            f.coordinator.start()
+            runCurrent()
+            body(f)
+        } finally {
+            f.scope.cancel()
+        }
+    }
+
+    @Test
+    fun handover_runs_recovery_each_time() =
+        watch { f ->
+            val c = f.coordinator
+            val vpn = Any()
+            val service = Any()
+            // No filter: the service is asked for; once there it hosts the watch.
+            assertEquals(1, f.serviceStarts)
+            c.serviceAttached(service)
+            runCurrent()
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+            assertEquals(
+                1,
+                f.runs.made
+                    .single()
+                    .starts,
+            )
+            // The filter starts: the watch moves to it (a new run, so a new recovery scan in its start).
+            c.filterAttached(vpn)
+            runCurrent()
+            assertEquals(WatchOwner.FILTER, c.owner.value)
+            assertEquals(2, f.runs.made.size)
+            assertEquals(1, f.runs.made[0].stops)
+            assertEquals(1, f.runs.made[1].starts)
+            assertEquals(false, c.serviceWanted.value)
+            c.serviceDetached(service)
+            // The filter stops: back to the service, a third run.
+            c.filterDetached(vpn)
+            runCurrent()
+            assertEquals(2, f.serviceStarts)
+            c.serviceAttached(service)
+            runCurrent()
+            assertEquals(3, f.runs.made.size)
+            assertEquals(listOf(f.runs.made[2]), f.runs.running)
+            // The switch goes off: PERIODIC_ONLY, no run, a recovery scan of its own.
+            f.settings.value = f.settings.value.copy(realtimeWatch = false)
+            runCurrent()
+            assertEquals(WatchOwner.PERIODIC_ONLY, c.owner.value)
+            assertTrue(f.runs.running.isEmpty())
+            assertEquals(1, f.recoveries)
+            assertEquals(WatchMode.PERIODIC, c.mode.value)
+        }
+
+    @Test
+    fun only_one_ongoing_notification() =
+        watch { f ->
+            val c = f.coordinator
+            val vpn = Any()
+            val service = Any()
+            c.serviceAttached(service)
+            runCurrent()
+            var serviceRunning = c.serviceWanted.value == true
+            assertEquals(1, f.ongoing(serviceRunning))
+            c.filterAttached(vpn)
+            runCurrent()
+            // The filter hosts it (its notification says so) and the service is told to go.
+            assertTrue(c.filterHosting.value)
+            serviceRunning = c.serviceWanted.value == true
+            assertFalse(serviceRunning)
+            assertEquals(1, f.ongoing(serviceRunning))
+            c.serviceDetached(service)
+            runCurrent()
+            assertEquals(1, f.serviceStarts) // not asked for again while the filter hosts
+            c.filterDetached(vpn)
+            runCurrent()
+            assertFalse(c.filterHosting.value)
+        }
+
+    @Test
+    fun foreground_start_refused_is_stopped_and_periodic_covers() {
+        val periodic = Periodic()
+        watch(periodic = periodic) { f ->
+            val c = f.coordinator
+            c.serviceRefused(WatchCoordinator.START_REFUSED)
+            runCurrent()
+            assertEquals(WatchMode.STOPPED, c.mode.value)
+            assertEquals(WatchCoordinator.START_REFUSED, c.stoppedReason.value)
+            assertEquals(true, periodic.on)
+            // Not asked again on its own; the app's open tries again.
+            c.filterDetached(Any())
+            runCurrent()
+            assertEquals(1, f.serviceStarts)
+            c.reevaluate()
+            runCurrent()
+            assertEquals(2, f.serviceStarts)
+            assertEquals(WatchMode.PERIODIC, c.mode.value)
+            assertNull(c.stoppedReason.value)
+        }
+        // A start that throws at once (refused from the background) is the same STOPPED.
+        watch { f ->
+            f.refuseStart = true
+            f.coordinator.reevaluate()
+            runCurrent()
+            assertEquals(WatchMode.STOPPED, f.coordinator.mode.value)
+        }
+    }
+
+    @Test
+    fun stopped_mode_keeps_periodic_enqueued() {
+        val context: Application = RuntimeEnvironment.getApplication()
+        FileWorkerDouble.reset()
+        TestWorkManager.ensure(context, FileWorkerDouble.Factory())
+        val work = WorkManager.getInstance(context)
+        work.cancelAllWork().result.get()
+        work.pruneWork().result.get()
+        val real =
+            object : PeriodicCheck {
+                override fun enable() = FileScanScheduler.enablePeriodic(context)
+
+                override fun disable() = FileScanScheduler.disable(context)
+            }
+        watch(periodic = real) { f ->
+            f.coordinator.serviceRefused(WatchCoordinator.START_REFUSED)
+            runCurrent()
+            assertEquals(WatchMode.STOPPED, f.coordinator.mode.value)
+            assertEquals(WorkInfo.State.ENQUEUED, settledState(work))
+        }
+        // A periodic check that cannot be enqueued: never STOPPED [S14].
+        val failing =
+            object : PeriodicCheck {
+                override fun enable() = error("WorkManager not initialised")
+
+                override fun disable() = Unit
+            }
+        watch(periodic = failing) { f ->
+            f.coordinator.serviceRefused(WatchCoordinator.START_REFUSED)
+            runCurrent()
+            assertEquals(WatchMode.PERIODIC, f.coordinator.mode.value)
+        }
+        work.cancelAllWork().result.get()
+    }
+
+    @Test
+    fun periodic_work_enqueued_while_module_on_with_access() {
+        val periodic = Periodic()
+        watch(periodic = periodic, settings = Settings(filesEnabled = true, realtimeWatch = false)) { f ->
+            assertEquals(true, periodic.on) // PERIODIC_ONLY
+            f.settings.value = Settings(filesEnabled = true, realtimeWatch = true)
+            f.coordinator.filterAttached(Any())
+            runCurrent()
+            assertEquals(true, periodic.on) // FILTER
+            assertEquals(1, periodic.writes) // written on a change only
+            f.settings.value = Settings(filesEnabled = false)
+            runCurrent()
+            assertEquals(false, periodic.on)
+            assertEquals(WatchOwner.NONE, f.coordinator.owner.value)
+            f.settings.value = Settings(filesEnabled = true)
+            runCurrent()
+            assertEquals(true, periodic.on)
+            f.granted = false
+            f.coordinator.reevaluate()
+            runCurrent()
+            assertEquals(false, periodic.on)
+        }
+    }
+
+    @Test
+    fun unsupported_sdk_never_shows_second_notification() =
+        watch(realtimeSupported = false) { f ->
+            val c = f.coordinator
+            assertEquals(WatchOwner.PERIODIC_ONLY, c.owner.value)
+            assertEquals(false, c.serviceWanted.value)
+            assertEquals(0, f.serviceStarts)
+            c.filterAttached(Any())
+            runCurrent()
+            assertFalse(c.filterHosting.value)
+            assertTrue(f.runs.made.isEmpty())
+            assertEquals(WatchMode.PERIODIC, c.mode.value)
+        }
+
+    @Test
+    fun stuck_filter_hands_watch_to_service() =
+        watch { f ->
+            val c = f.coordinator
+            val vpn = Any()
+            c.filterAttached(vpn)
+            runCurrent()
+            assertEquals(WatchOwner.FILTER, c.owner.value)
+            c.filterStopping(vpn)
+            runCurrent()
+            advanceTimeBy(WatchCoordinator.STUCK_AFTER_MS - 1)
+            runCurrent()
+            assertEquals(WatchOwner.FILTER, c.owner.value)
+            assertEquals(0, f.stuckReports)
+            advanceTimeBy(2)
+            runCurrent()
+            assertEquals(1, f.stuckReports)
+            assertEquals(WatchOwner.SERVICE, c.owner.value)
+            assertFalse(c.filterHosting.value)
+            assertTrue(f.runs.running.isEmpty())
+            c.serviceAttached(Any())
+            runCurrent()
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+            assertEquals(1, f.runs.running.size)
+            // A stop that ends in time is no stuck filter.
+            val next = Any()
+            c.filterAttached(next)
+            runCurrent()
+            c.filterStopping(next)
+            runCurrent()
+            c.filterDetached(next)
+            advanceTimeBy(WatchCoordinator.STUCK_AFTER_MS * 2)
+            runCurrent()
+            assertEquals(1, f.stuckReports)
+        }
+
+    @Test
+    fun boot_starts_service_when_owner_is_service() {
+        watch { f ->
+            assertTrue(f.coordinator.awaitDecision(1))
+            assertEquals(WatchOwner.SERVICE, f.coordinator.owner.value)
+            assertEquals(1, f.serviceStarts)
+        }
+        for (settings in listOf(Settings(filesEnabled = false), Settings(filesEnabled = true, realtimeWatch = false))) {
+            watch(settings = settings) { f -> assertEquals(0, f.serviceStarts) }
+        }
+        watch(granted = false) { f -> assertEquals(0, f.serviceStarts) }
+    }
+
+    @Test
+    fun revoked_access_stops_the_watch() =
+        watch { f ->
+            f.coordinator.serviceAttached(Any())
+            runCurrent()
+            assertEquals(1, f.runs.running.size)
+            f.granted = false
+            f.access.check()
+            runCurrent()
+            assertTrue(f.runs.running.isEmpty())
+            assertEquals(WatchOwner.NONE, f.coordinator.owner.value)
+            assertEquals(false, f.coordinator.serviceWanted.value)
+        }
+
+    /** The state of `files-periodic` once a run its double may have started is over (it ends at once). */
+    private fun settledState(work: WorkManager): WorkInfo.State? {
+        var state: WorkInfo.State? = null
+        repeat(POLLS) {
+            state =
+                work
+                    .getWorkInfosForUniqueWork(FileScanScheduler.PERIODIC_WORK)
+                    .get()
+                    .singleOrNull()
+                    ?.state
+            if (state != WorkInfo.State.RUNNING) return state
+            Thread.sleep(POLL_MS)
+        }
+        return state
+    }
+
+    private companion object {
+        const val POLLS = 50
+        const val POLL_MS = 100L
+    }
+}

@@ -120,6 +120,24 @@ class ManifestTest {
         assertEquals("", manifest.all("application").single().getAttribute("android:process"))
     }
 
+    /** Plan 5b Task 19 (spec §5.4, §5.7): «Vigilancia de archivos», started only by this app. */
+    @Test
+    fun watch_service_is_special_use_not_exported() {
+        val service = component("service", ".files.FileWatchService")
+
+        assertEquals("false", service.getAttribute("android:exported"))
+        assertEquals("specialUse", service.getAttribute("android:foregroundServiceType"))
+        assertEquals("", service.getAttribute("android:permission"))
+        assertEquals("", service.getAttribute("android:process"))
+        assertEquals(0, service.getElementsByTagName("intent-filter").length)
+        val property = service.all("property").single()
+        assertEquals("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE", property.getAttribute("android:name"))
+        assertEquals(
+            "On-device watch of new downloads against a known-malware hash list",
+            property.getAttribute("android:value"),
+        )
+    }
+
     @Test
     fun `receivers_not_exported - only this app and the system reach them`() {
         val actions = component("receiver", ".filter.NotificationActionReceiver")

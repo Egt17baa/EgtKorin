@@ -5,6 +5,7 @@ import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
+import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -77,6 +78,31 @@ class ServiceLifecycleTest {
 
             val stored = graph.settings.settings.first()
             assertFalse(stored.filterEnabled)
+        }
+
+    /**
+     * Spec Plan 5b §6 M10, third bullet: an instance asked to stop that never ends (its teardown, which would relaunch
+     * a raced start, does not run) must not leave the status at Off while the user wants the filter on.
+     */
+    @Test
+    fun `stuck_stop_reports_the_real_state - wanted on is an error, wanted off stays off`() =
+        runBlocking {
+            runner.apply(inputs())
+            runner.stop() // the stop ran (Off, status released); onDestroy never comes
+            assertEquals(FilterState.Off, status.state.value)
+
+            assertTrue(reportStuckFilter(FakeSettings(Settings(filterEnabled = true)), status))
+            assertEquals(FilterState.Error(START_REFUSED_REASON), status.state.value)
+
+            val off = FilterStatus()
+            assertFalse(reportStuckFilter(FakeSettings(Settings(filterEnabled = false)), off))
+            assertEquals(FilterState.Off, off.state.value)
+
+            // A newer instance owns the status: it knows better.
+            val owned = FilterStatus()
+            FilterRunner(native, FakeHost(), owned, clock).claim()
+            assertFalse(reportStuckFilter(FakeSettings(Settings(filterEnabled = true)), owned))
+            assertEquals(FilterState.Starting, owned.state.value)
         }
 
     @Test

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import android.content.ContentResolver
+import android.os.Handler
+import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+
+/**
+ * One owner's real-time watch (spec Plan 5b §5.4), started by the [WatchCoordinator] inside the service that owns it
+ * (the filter's VPN service or `FileWatchService`): the folders' [watcher] hands written files to the [debouncer],
+ * whose
+ * stable files go to the [queue]; a change the MediaStore [observer] sees, or a path the queue cannot take now (too
+ * many waiting), asks for a [recovery] scan, which lists the folders. [start] starts the watchers and the
+ * MediaStore observer at once and, in the background, [prepare] (the access read again, `StorageAccessMonitor.check`)
+ * and then a recovery scan: what came while nobody watched (a handover, a service the system killed) is found. Requests
+ * for a recovery are coalesced: one runs at a time, at most one waits, [recoveryQuietMs] after the request (a download
+ * raises many MediaStore changes). [stop] stops everything, a waiting file or recovery included. One start per host:
+ * the coordinator makes a new host for each owner.
+ */
+@Suppress("LongParameterList") // The plan's five parts, the host's scope and its two settings.
+class FileWatchHost(
+    private val watcher: FileWatcher,
+    private val observer: DownloadsObserver,
+    @Suppress("unused", "UnusedPrivateProperty") private val debouncer: Debouncer,
+    private val recovery: RecoveryScan,
+    private val queue: FileOffers,
+    private val scope: CoroutineScope,
+    private val prepare: suspend () -> Unit = {},
+    private val recoveryQuietMs: Long = RECOVERY_QUIET_MS,
+) : WatchRun {
+    private val lock = Any()
+    private var recovering: Job? = null
+    private var again = false
+
+    override fun start(): WatchCoverage {
+        val coverage = watcher.start()
+        contained("downloads observer") { observer.register() }
+        synchronized(lock) {
+            recovering =
+                scope.launch {
+                    contained("prepare") { prepare() }
+                    recoverWhileAsked()
+                }
+        }
+        return coverage
+    }
+
+    override fun stop() {
+        contained("watcher") { watcher.stop() }
+        contained("downloads observer") { observer.unregister() }
+        // The debouncer's waits and the recoveries live in [scope]: all of them end here.
+        scope.cancel()
+    }
+
+    /** A stable file from the [debouncer]: to the queue, or, if it cannot take it now, a recovery scan later. */
+    fun offer(file: File) {
+        if (!queue.offer(file.path)) requestRecovery()
+    }
+
+    /** A recovery scan soon; one already waiting or running takes this request too. */
+    fun requestRecovery() {
+        synchronized(lock) {
+            if (recovering?.isActive == true) {
+                again = true
+                return
+            }
+            recovering =
+                scope.launch {
+                    delay(recoveryQuietMs)
+                    recoverWhileAsked()
+                }
+        }
+    }
+
+    private suspend fun recoverWhileAsked() {
+        do {
+            synchronized(lock) { again = false }
+            contained("recovery") { recovery.run() }
+        } while (synchronized(lock) { again })
+    }
+
+    @Suppress("TooGenericExceptionCaught") // One failing part never stops the watch (global constraints).
+    private inline fun <T> contained(
+        what: String,
+        block: () -> T,
+    ): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("file watch: $what failed", e)
+            null
+        }
+
+    companion object {
+        /** How long after a request the recovery scan runs: a download raises many MediaStore changes. */
+        const val RECOVERY_QUIET_MS = 3_000L
+
+        /**
+         * A host over [roots] with its parts wired: the [FileWatcher] ([observerFactory]: `FileObserver` on the device)
+         * hands written files to a [Debouncer] ([stamp]), whose stable files go to [queue]; a [DownloadsObserver] on
+         * [resolver] (callbacks on [handler]) and a full queue ask for the [RecoveryScan] that [recovery] builds over
+         * [queue]. Everything runs in a child of [parent], which [stop] cancels.
+         */
+        @Suppress("LongParameterList") // Each part's real collaborator, as seams for the tests.
+        fun create(
+            roots: List<WatchedRoot>,
+            access: StorageAccess,
+            queue: FileOffers,
+            recovery: (FileOffers) -> RecoveryScan,
+            resolver: ContentResolver,
+            handler: Handler,
+            parent: CoroutineScope,
+            prepare: suspend () -> Unit = {},
+            observerFactory: (File, (Int, String?) -> Unit) -> Stoppable = FileWatcher::androidObserver,
+            stamp: (File) -> FileStamp? = FileStamps::read,
+            quietMs: Long = RECOVERY_QUIET_MS,
+        ): FileWatchHost {
+            val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+            lateinit var host: FileWatchHost
+            val debouncer = Debouncer(scope, quietMs, stamp) { host.offer(it) }
+            val watcher = FileWatcher(roots, observerFactory, debouncer::touch, access)
+            val observer = DownloadsObserver(resolver, handler) { host.requestRecovery() }
+            host = FileWatchHost(watcher, observer, debouncer, recovery(queue), queue, scope, prepare, quietMs)
+            return host
+        }
+    }
+}

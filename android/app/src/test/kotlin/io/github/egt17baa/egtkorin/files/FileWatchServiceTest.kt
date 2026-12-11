@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.egt17baa.egtkorin.files
+
+import android.app.AppOpsManager
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.Service
+import android.content.pm.ServiceInfo
+import android.os.FileObserver
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.TestWorkManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowEnvironment
+import java.io.File
+
+/** «Vigilancia de archivos», the service and the watch it hosts (spec Plan 5b §5.4, §5.7; Task 19). */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class FileWatchServiceTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val app = RuntimeEnvironment.getApplication() as EgtKorinApplication
+    private val graph get() = app.graph
+    private val work: WorkManager get() = WorkManager.getInstance(app)
+
+    @Before
+    fun setUp() {
+        FileWorkerDouble.reset()
+        TestWorkManager.ensure(app, FileWorkerDouble.Factory())
+        work.cancelAllWork().result.get()
+        work.pruneWork().result.get()
+    }
+
+    @After
+    fun tearDown() {
+        work.cancelAllWork().result.get()
+    }
+
+    /** The file module on with «Acceso a todos los archivos»: with the filter off, the watch's owner is the service. */
+    private fun moduleOnWithAccess() {
+        ShadowEnvironment.addExternalDir("emulated")
+        val ops = app.getSystemService(AppOpsManager::class.java)
+        val allowed = AppOpsManager.MODE_ALLOWED
+        shadowOf(ops).setMode(OPSTR_MANAGE_EXTERNAL_STORAGE, Process.myUid(), app.packageName, allowed)
+        runBlocking { graph.settings.update { it.copy(filesEnabled = true, realtimeWatch = true) } }
+    }
+
+    /** Runs the main looper until [done] (the coordinator decides on its own thread), at most a few seconds. */
+    private fun until(done: () -> Boolean): Boolean {
+        repeat(POLLS) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (done()) return true
+            Thread.sleep(POLL_MS)
+        }
+        return done()
+    }
+
+    @Test
+    fun foreground_notification_is_its_own_low_channel_special_use() {
+        moduleOnWithAccess()
+        val controller = Robolectric.buildService(FileWatchService::class.java).create()
+        val service = controller.get()
+        assertEquals(Service.START_STICKY, service.onStartCommand(null, 0, 1))
+        val shadow = shadowOf(service)
+        assertEquals(0x220000, shadow.lastForegroundNotificationId)
+        val n = shadow.lastForegroundNotification
+        assertEquals("file_watch", n.channelId)
+        assertTrue(n.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, service.foregroundServiceType)
+        val channel = app.getSystemService(NotificationManager::class.java).getNotificationChannel("file_watch")
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        // It hosts the watch once in the foreground.
+        assertTrue(until { graph.fileWatch.mode.value == WatchMode.REALTIME })
+        controller.destroy()
+    }
+
+    @Test
+    fun stops_itself_when_the_watch_no_longer_wants_it() {
+        moduleOnWithAccess()
+        val service = Robolectric.buildService(FileWatchService::class.java).create().get()
+        service.onStartCommand(null, 0, 1)
+        service.onStartCommand(null, 0, 2)
+        assertTrue(until { graph.fileWatch.serviceWanted.value == true })
+        runBlocking { graph.settings.update { it.copy(realtimeWatch = false) } }
+        assertTrue(until { shadowOf(service).isStoppedBySelf })
+        assertEquals(2, shadowOf(service).stopSelfId) // the last start it saw
+        assertTrue(shadowOf(service).isForegroundStopped)
+    }
+
+    @Test
+    fun foreground_refused_reports_stopped_with_periodic_enqueued() {
+        moduleOnWithAccess()
+        val service = Robolectric.buildService(FileWatchService::class.java).create().get()
+        shadowOf(service).setThrowInStartForeground(IllegalStateException("ForegroundServiceStartNotAllowedException"))
+        assertEquals(Service.START_NOT_STICKY, service.onStartCommand(null, 0, 3))
+        assertEquals(3, shadowOf(service).stopSelfId)
+        assertTrue(until { graph.fileWatch.mode.value == WatchMode.STOPPED })
+        assertEquals(WatchCoordinator.START_REFUSED, graph.fileWatch.stoppedReason.value)
+        val periodic = work.getWorkInfosForUniqueWork(FileScanScheduler.PERIODIC_WORK).get()
+        assertTrue(periodic.single().state in setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING))
+    }
+
+    @Test
+    fun host_starts_watchers_and_recovery_and_stops_everything() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            File(download, "old.apk").writeText("there before the watch")
+            val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+            val stopped = mutableListOf<File>()
+            val offered = mutableListOf<String>()
+            var accepts = true
+            var prepared = 0
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val access = StorageAccess { true }
+            val host =
+                FileWatchHost.create(
+                    roots = listOf(WatchedRoot(download, 2)),
+                    access = access,
+                    queue = { path -> accepts.also { if (it) offered += path } },
+                    recovery = { offers -> recoveryOver(download, offers, access) },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    prepare = { prepared++ },
+                    observerFactory = { dir, onEvent ->
+                        observers[dir] = onEvent
+                        Stoppable { stopped += dir }
+                    },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                )
+            val coverage = host.start()
+            assertEquals(listOf(download), coverage.watched)
+            runCurrent()
+            // The access read again, then a recovery scan: what came while nobody watched is found.
+            assertEquals(1, prepared)
+            assertEquals(listOf(File(download, "old.apk").path), offered)
+            // A written file reaches the queue once stable.
+            val new = File(download, "new.apk").apply { writeText("downloaded") }
+            observers.getValue(download)(FileObserver.CLOSE_WRITE, new.name)
+            advanceTimeBy(QUIET_MS * 3)
+            runCurrent()
+            assertEquals(new.path, offered.last())
+            // A queue that cannot take it asks for a recovery scan, which finds it later.
+            accepts = false
+            val full = File(download, "full.apk").apply { writeText("too many waiting") }
+            observers.getValue(download)(FileObserver.CLOSE_WRITE, full.name)
+            advanceTimeBy(QUIET_MS * 2 + QUIET_MS / 2) // stable and refused; the recovery waits its quiet time
+            runCurrent()
+            assertFalse(full.path in offered)
+            accepts = true
+            advanceTimeBy(QUIET_MS)
+            runCurrent()
+            assertTrue(full.path in offered)
+            // Stop: the observers go and nothing waiting runs afterwards.
+            val late = File(download, "late.apk").apply { writeText("after stop") }
+            observers.getValue(download)(FileObserver.CLOSE_WRITE, late.name)
+            host.stop()
+            assertEquals(listOf(download), stopped)
+            advanceTimeBy(QUIET_MS * 5)
+            runCurrent()
+            assertFalse(late.path in offered)
+            scope.cancel()
+        }
+
+    private fun stampOf(f: File): FileStamp? = if (f.isFile) FileStamp(f.length(), f.lastModified()) else null
+
+    private fun recoveryOver(
+        download: File,
+        offers: FileOffers,
+        access: StorageAccess,
+    ) = RecoveryScan(
+        roots = { listOf(WatchedRoot(download, 2)) },
+        results = FakeFileScanDao(Cutter()),
+        queue = offers,
+        access = access,
+        stamp = ::stampOf,
+    )
+
+    private companion object {
+        /** `AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE` is a system API: its public value. */
+        const val OPSTR_MANAGE_EXTERNAL_STORAGE = "android:manage_external_storage"
+        const val POLLS = 100
+        const val POLL_MS = 50L
+        const val QUIET_MS = 1_000L
+    }
+}

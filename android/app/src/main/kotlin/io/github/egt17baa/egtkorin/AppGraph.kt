@@ -2,7 +2,10 @@
 package io.github.egt17baa.egtkorin
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.util.Log
@@ -47,15 +50,27 @@ import io.github.egt17baa.egtkorin.files.FileAlertLedger
 import io.github.egt17baa.egtkorin.files.FileAlerts
 import io.github.egt17baa.egtkorin.files.FileMoveAction
 import io.github.egt17baa.egtkorin.files.FileMoveRequest
+import io.github.egt17baa.egtkorin.files.FileOffers
 import io.github.egt17baa.egtkorin.files.FileScanEngine
 import io.github.egt17baa.egtkorin.files.FileScanQueue
+import io.github.egt17baa.egtkorin.files.FileScanScheduler
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
+import io.github.egt17baa.egtkorin.files.FileWatchHost
+import io.github.egt17baa.egtkorin.files.FileWatchService
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
+import io.github.egt17baa.egtkorin.files.PeriodicCheck
+import io.github.egt17baa.egtkorin.files.PeriodicFileCheck
 import io.github.egt17baa.egtkorin.files.Quarantine
+import io.github.egt17baa.egtkorin.files.RealtimeSupport
+import io.github.egt17baa.egtkorin.files.RecoveryScan
 import io.github.egt17baa.egtkorin.files.StorageAccess
 import io.github.egt17baa.egtkorin.files.StorageAccessMonitor
+import io.github.egt17baa.egtkorin.files.WatchCoordinator
+import io.github.egt17baa.egtkorin.files.WatchedFolders
+import io.github.egt17baa.egtkorin.files.WatchedRoot
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
+import io.github.egt17baa.egtkorin.filter.reportStuckFilter
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
 import io.github.egt17baa.egtkorin.lists.FileListsStore
@@ -72,6 +87,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -328,13 +344,97 @@ class AppGraph(
             alerts = fileAlerts,
             settings = settings,
             access = StorageAccess { storageAccess.check() },
-            hashesListAt = { listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix },
+            hashesListAt = ::hashesListAt,
             analyzerVersion = native::nativeAnalyzerVersion,
-            clock = System::currentTimeMillis,
+            clock = fileClock,
             privateDirs = ::ownFolders,
             sweeper = alertSweeper,
         )
     }
+
+    /** The clock of the file queue's `scannedAtMs`, shared with the recovery scan so that their times compare. */
+    private val fileClock: () -> Long = System::currentTimeMillis
+
+    private fun hashesListAt(): Long? = listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix
+
+    /**
+     * Who watches the files (Plan 5b Task 19, spec §5.4): the one [WatchCoordinator]. It is started by the app's open
+     * ([watchFiles]), the VPN service, `FileWatchService`, the boot receiver and the 15-minute check, never at process
+     * start; it runs on its own serial dispatcher. A stuck VPN service (M10) reports the filter's real state.
+     */
+    val fileWatch: WatchCoordinator by lazy {
+        WatchCoordinator(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + failures("file watch")),
+            settings = settings.stored,
+            access = storageAccess,
+            realtimeSupported = RealtimeSupport.supported(Build.VERSION.SDK_INT),
+            newRun = ::newWatchHost,
+            startService = { FileWatchService.start(appContext) },
+            periodic =
+                object : PeriodicCheck {
+                    override fun enable() = FileScanScheduler.enablePeriodic(appContext)
+
+                    override fun disable() = FileScanScheduler.disable(appContext)
+                },
+            recover = { recoveryScan(fileQueue).run() },
+            onFilterStuck = { background.launch { reportStuckFilter(settings, filterStatus) } },
+        )
+    }
+
+    /** At every app open (`MainActivity.onResume`): the watch is decided again, a refused service tried again. */
+    fun watchFiles() {
+        fileWatch.reevaluate()
+    }
+
+    /**
+     * After a reboot or an update ([io.github.egt17baa.egtkorin.filter.BootReceiver]): the watch starts and decides; if
+     * its owner is `FileWatchService`, that decision starts it. The job ends with the decision, at most
+     * [BOOT_DECISION_MS] later.
+     */
+    fun watchAfterBoot(): Job =
+        background.launch {
+            fileWatch.start()
+            if (!fileWatch.awaitDecision(BOOT_DECISION_MS)) safeLog("file watch: no decision after boot in time")
+        }
+
+    /**
+     * The 15-minute check (`files-periodic`, [FileScanWorker]): the watch's decision wakes up in this process too, then
+     * the access is read and the watched folders are compared with Room and scanned as one pass. True when it ended.
+     */
+    suspend fun periodicFileCheck(): Boolean {
+        fileWatch.start()
+        return PeriodicFileCheck(storageAccess::check, ::recoveryScan) { paths, cause ->
+            fileQueue.scanPaths(paths, cause)
+        }.run()
+    }
+
+    /** The folders the watch covers now (spec §5.4): `Download` and what [WatchedFolders] fixes, if readable. */
+    private fun watchRoots(): List<WatchedRoot> =
+        WatchedFolders.roots(Environment.getExternalStorageDirectory()) { it.isDirectory && it.canRead() }
+
+    /** A recovery scan of the watched folders that hands its paths to [offers], on the queue's clock. */
+    private fun recoveryScan(offers: FileOffers): RecoveryScan =
+        RecoveryScan(
+            roots = ::watchRoots,
+            results = db.fileScans(),
+            queue = offers,
+            access = StorageAccess { storageAccess.check() },
+            hashesListAt = ::hashesListAt,
+            clock = fileClock,
+        )
+
+    /** One owner's watch (a new one per owner): watchers over [watchRoots], into [fileQueue]. */
+    private fun newWatchHost(): FileWatchHost =
+        FileWatchHost.create(
+            roots = watchRoots(),
+            access = StorageAccess { storageAccess.check() },
+            queue = fileQueue,
+            recovery = ::recoveryScan,
+            resolver = appContext.contentResolver,
+            handler = Handler(Looper.getMainLooper()),
+            parent = background,
+            prepare = { storageAccess.check() },
+        )
 
     /** The screen the last file alert asked for (`MainActivity` sets it; the Files tab, Task 23, navigates). */
     val fileScreenRequests = FileScreenRequests()
@@ -426,12 +526,9 @@ class AppGraph(
     val filter: FilterController by lazy { FilterController(appContext, this) }
 
     private val started = AtomicBoolean(false)
-    private val background =
-        CoroutineScope(
-            SupervisorJob() +
-                Dispatchers.IO +
-                CoroutineExceptionHandler { _, e -> Log.w(TAG, "lists maintenance failed", e) },
-        )
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO + failures("lists maintenance"))
+
+    private fun failures(what: String) = CoroutineExceptionHandler { _, e -> Log.w(TAG, "$what failed", e) }
 
     /**
      * The filter restarted and found no installed lists (re-review N6): install the bundled snapshot if the
@@ -590,6 +687,9 @@ class AppGraph(
 
     private companion object {
         const val PACKAGE_EVENTS_BUFFER = 64
+
+        /** How long the boot receiver waits for the file watch's decision (`goAsync` allows about 10 s). */
+        const val BOOT_DECISION_MS = 8_000L
         const val HASHES_LIST = "hashes"
         const val SETTINGS_FILE = "settings"
         const val SCAN_CURSOR_FILE = "app_scan"

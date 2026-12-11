@@ -194,6 +194,8 @@ class MainActivity :
         protection.refresh()
         // Spec Plan 5b §5.9: «Acceso a todos los archivos» is read again at every app open (in the background).
         graph.checkStorageAccess()
+        // Plan 5b §5.4: the file watch is decided again at every app open; a refused service start is tried again here.
+        graph.watchFiles()
         home.refresh()
         // Back from the notification settings with alerts now allowed: post what is pending (in the background).
         graph.checkAlertPermission()

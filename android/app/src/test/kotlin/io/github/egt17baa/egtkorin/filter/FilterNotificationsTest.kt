@@ -115,6 +115,19 @@ class FilterNotificationsTest {
         }
     }
 
+    /** Plan 5b §5.4, §5.7: while the filter hosts the file watch, its one ongoing notification says so. */
+    @Test
+    fun status_says_the_filter_watches_files_when_it_hosts_the_watch() {
+        val suffix = context.getString(io.github.egt17baa.egtkorin.R.string.watch_filter_notification_suffix)
+        val active = FilterState.Active(emptySet())
+        assertFalse(notifications.status(active, bypass = false).text().contains(suffix))
+        for (bypass in listOf(false, true)) {
+            assertTrue(notifications.status(active, bypass, watching = true).text().contains(suffix))
+        }
+        notifications.postStatus(active, bypass = false, watching = true)
+        assertTrue(posted().single().text().contains(suffix))
+    }
+
     @Test
     fun status_tap_reuses_the_open_activity() {
         val tap = shadowOf(notifications.status(FilterState.Active(emptySet()), bypass = false).contentIntent)

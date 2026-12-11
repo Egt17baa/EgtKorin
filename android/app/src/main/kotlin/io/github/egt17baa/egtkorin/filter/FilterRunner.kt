@@ -762,6 +762,31 @@ class FilterTeardown(
 }
 
 /**
+ * A VPN service instance that was asked to stop has not ended within the file watch's wait (spec Plan 5b §6 M10, the
+ * watch coordinator's `onFilterStuck`): its teardown, which relaunches a start that raced with the stop, has not run.
+ * The status then says what is real: if the user (or «VPN siempre activa») still wants the filter on, nothing filters,
+ * so the start failure is reported ([FilterStatus.reportStartFailure]: only while no instance owns the status; a tap on
+ * the switch tries again). A filter that is not wanted stays Off. Settings that cannot be read change nothing. True if
+ * the failure was reported.
+ */
+@Suppress("TooGenericExceptionCaught") // Unreadable settings: nothing reported.
+suspend fun reportStuckFilter(
+    settings: SettingsRepository,
+    status: FilterStatus,
+): Boolean {
+    val wanted =
+        try {
+            settings.settings.first().filterEnabled
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("settings unreadable after a stuck stop", e)
+            false
+        }
+    return wanted && status.reportStartFailure()
+}
+
+/**
  * The active lists of [store], kept current by a listener given to [register] (null: none installed, or
  * all dropped). The listener is registered before the first read, so a switch committed meanwhile is never
  * missed; the read only fills the value if no switch was reported yet (a reported one is at least as new).

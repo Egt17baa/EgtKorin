@@ -88,6 +88,18 @@
             android:isolatedProcess="true"
             android:process=":analyzer" />
 
+        <!-- The file watch when the DNS filter does not host it (Plan 5b §5.4, Task 19): specialUse, the same reason as
+             the filter (no runtime prerequisite, no quota); not exported, started only by this app; see docs/android.md,
+             "Vigilancia de archivos". -->
+        <service
+            android:name=".files.FileWatchService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="On-device watch of new downloads against a known-malware hash list" />
+        </service>
+
         <!-- Notification actions and the resume alarm: this app's own immutable pending intents only. -->
         <receiver
             android:name=".filter.NotificationActionReceiver"

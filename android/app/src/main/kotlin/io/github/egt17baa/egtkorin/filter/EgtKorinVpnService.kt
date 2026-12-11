@@ -59,6 +59,9 @@ class EgtKorinVpnService :
     private val teardown = CoroutineScope(SupervisorJob() + serial + handler)
     private val tunnel = AtomicReference<ParcelFileDescriptor?>(null)
     private val packageReceiver = AtomicReference<PackageChangeReceiver?>(null)
+
+    /** This instance, for the file watch's coordinator (Plan 5b Task 19): it hosts the watch while it filters. */
+    private val watchToken = Any()
     private val starts = ServiceStarts()
     private lateinit var runner: FilterRunner
     private lateinit var end: FilterTeardown
@@ -135,6 +138,7 @@ class EgtKorinVpnService :
         monitor.stop()
         vpnNetwork.stop()
         unregisterPackageReceiver()
+        contained("file watch") { graph.fileWatch.filterDetached(watchToken) } // the watch moves on
         closeTunnel() // at once; the native thread is stopped (and waited for) off the main thread
         val e = end
         teardown.launch { e.destroyed() }
@@ -158,6 +162,7 @@ class EgtKorinVpnService :
         enable?.join() // the system's "on" first, so the filter does not see the old "off" and stop at once
         contained("lists maintenance") { graph.startListsMaintenance() }
         registerPackageReceiver()
+        hostFileWatch()
         val lists =
             watchLists(graph.listsStore) { listener ->
                 listsListener = listener
@@ -179,11 +184,12 @@ class EgtKorinVpnService :
 
     private suspend fun showStatus() {
         val status = graph.filterStatus
-        combine(status.state, status.privateDnsBypass) { s, b -> s to b }.collect { (s, b) ->
-            // Off and Error come with the service going away: no status notification to show then.
-            val shown = s !is FilterState.Off && s !is FilterState.Error
-            if (shown) contained("status notification") { notifications.postStatus(s, b) }
-        }
+        combine(status.state, status.privateDnsBypass, graph.fileWatch.filterHosting) { s, b, w -> Triple(s, b, w) }
+            .collect { (s, b, watching) ->
+                // Off and Error come with the service going away: no status notification to show then.
+                val shown = s !is FilterState.Off && s !is FilterState.Error
+                if (shown) contained("status notification") { notifications.postStatus(s, b, watching) }
+            }
     }
 
     private suspend fun pumpEvents() {
@@ -227,6 +233,19 @@ class EgtKorinVpnService :
         if (!scope.isActive) unregisterPackageReceiver()
     }
 
+    /**
+     * The filter runs: this instance offers to host the file watch (spec Plan 5b §5.4, «Dónde corre»), like the package
+     * receiver above; the coordinator decides. If [onDestroy] ran meanwhile, the offer is withdrawn again here (both go
+     * to the coordinator in this order).
+     */
+    private fun hostFileWatch() {
+        contained("file watch") {
+            graph.fileWatch.start()
+            graph.fileWatch.filterAttached(watchToken)
+            if (!scope.isActive) graph.fileWatch.filterDetached(watchToken)
+        }
+    }
+
     private fun unregisterPackageReceiver() {
         val receiver = packageReceiver.getAndSet(null) ?: return
         contained("package receiver") { unregisterReceiver(receiver) }
@@ -253,7 +272,8 @@ class EgtKorinVpnService :
         }.orEmpty()
 
     private fun enterForeground() {
-        val n = notifications.status(graph.filterStatus.state.value, bypass = false)
+        val watching = contained("file watch") { graph.fileWatch.filterHosting.value } == true
+        val n = notifications.status(graph.filterStatus.state.value, bypass = false, watching = watching)
         contained("startForeground") {
             startForeground(FilterNotifications.ID_STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         }
@@ -329,6 +349,8 @@ class EgtKorinVpnService :
      */
     override fun shutdown() {
         val startId = starts.shutdown() ?: return
+        // Spec Plan 5b §6 M10: if this instance does not end soon, the watch leaves it.
+        contained("file watch") { graph.fileWatch.filterStopping(watchToken) }
         contained("stop foreground") { stopForeground(Service.STOP_FOREGROUND_REMOVE) }
         stopSelf(startId)
     }
