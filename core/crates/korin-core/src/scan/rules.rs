@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::archive::{Entry, Limits, walk_zip};
+use super::archive::{Entry, EntryNames, Limits, walk_bytes_named};
 use super::axml::parse_axml;
 use super::dex::dex_type_names;
 use super::trackers::TrackerDb;
@@ -191,10 +191,12 @@ fn is_native_lib(path: &str, name: &str) -> bool {
     )
 }
 
-pub(crate) fn is_classes_dex(path: &str, name: &str) -> bool {
+/// Whether `path` is the entry `shown` directly under the top-level archive
+/// `name`.
+fn is_top_level(path: &str, name: &str, shown: &str) -> bool {
     path.strip_prefix(name)
         .and_then(|r| r.strip_prefix("!/"))
-        .is_some_and(is_classes_dex_name)
+        .is_some_and(|r| r == shown)
 }
 
 /// `classes.dex` or `classes<digits>.dex`, at the top level of an APK.
@@ -334,23 +336,26 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
         let mut exec_candidates: Vec<(usize, ExecKind)> = Vec::new();
         let mut apk_named: Vec<usize> = Vec::new();
 
-        let walk = walk_zip(
+        let walk = walk_bytes_named(
             bytes,
             name,
             &ctx.limits,
-            &mut |e: &Entry, content: &[u8]| {
+            &mut |e: &Entry, content: &[u8], names: &EntryNames| {
                 let idx = next;
                 next += 1;
                 if ctx.hashes.contains(&e.sha256) {
                     hits.push((idx, Hit::KnownMalware(e.sha256)));
                 }
-                if has_double_extension(&e.path) {
+                // The name rules apply to every name the entry goes by (its
+                // header name and its Unicode Path names, Rust M1); the
+                // finding carries the path the ZIP reader shows.
+                if names.any(has_double_extension) {
                     hits.push((idx, Hit::DoubleExtension));
                 }
-                if ends_with_ci(&e.path, "vbaproject.bin") {
+                if names.any(|n| ends_with_ci(n, "vbaproject.bin")) {
                     hits.push((idx, Hit::OfficeMacro));
                 }
-                if ends_with_ci(&e.path, ".apk") {
+                if names.any(|n| ends_with_ci(n, ".apk")) {
                     apk_named.push(idx);
                 }
                 if let Some(kind) = exec_kind(content) {
@@ -364,7 +369,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                     // Copy only the first; duplicates are never parsed.
                     manifest = (manifest_seen == 1).then(|| content.to_vec());
                 }
-                if is_classes_dex(&e.path, name) {
+                if is_top_level(&e.path, name, &names.shown) && names.any(is_classes_dex_name) {
                     if let Some(names) = dex_type_names(content) {
                         // Detect now so only one DEX's descriptors are alive at a time.
                         tracker_ids.extend(ctx.trackers.detect(&names));

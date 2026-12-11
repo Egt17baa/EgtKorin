@@ -13,7 +13,9 @@ pub mod trackers;
 pub use app::{
     AppBudget, AppLimits, AppTrackers, FileResult, ScanIssue, app_trackers, hash_app_files,
 };
-pub use archive::{Entry, Limits, Walk, walk_zip};
+pub use archive::{
+    Deadline, Entry, EntryNames, Limits, TopLevel, Walk, WalkIssue, walk_zip, walk_zip_reader,
+};
 pub use axml::{ManifestInfo, parse_axml};
 pub use dex::dex_type_names;
 pub use positional::PositionalFile;

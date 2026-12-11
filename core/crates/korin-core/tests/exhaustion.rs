@@ -983,10 +983,13 @@ fn fake_end_record_after_real_one_skips_only_that_nested_archive() {
 }
 
 /// A self-inconsistent fake ZIP64 chain in the comment (2^40 records cannot
-/// fit before it) is rejected by zip, which falls back to the real record;
-/// the bound does the same and the nested archive is walked.
+/// fit before it) is rejected by zip, which falls back to the real record,
+/// but only after searching the whole archive for a ZIP64 record (its
+/// locator points at none). Since Plan 5b Task 9 that unbounded search is
+/// refused at every level: the nested archive is not walked, and the walk
+/// says why; the nested entry itself is still recorded and hashed.
 #[test]
-fn inconsistent_fake_chain_after_real_record_is_ignored() {
+fn inconsistent_fake_chain_after_real_record_is_refused() {
     let mut inner = zip_with(
         &[("a.txt".to_string(), b"a".to_vec())],
         CompressionMethod::Stored,
@@ -996,8 +999,13 @@ fn inconsistent_fake_chain_after_real_record_is_ignored() {
     inner[comment_len_at..].copy_from_slice(&(chain.len() as u16).to_le_bytes());
     inner.extend_from_slice(&chain);
     let w = walk_zip(&nested(inner), "t.zip", &Limits::default(), &mut |_, _| {});
-    assert!(!w.incomplete);
-    assert!(w.entries.iter().any(|e| e.path == "t.zip!/in.zip!/a.txt"));
+    assert!(w.incomplete);
+    assert_eq!(
+        w.issues.into_iter().collect::<Vec<_>>(),
+        [korin_core::scan::WalkIssue::Zip64Locator]
+    );
+    let paths: Vec<&str> = w.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["t.zip!/in.zip"]);
 }
 
 /// M3: a stray classic end record (comment bytes) declaring many entries
