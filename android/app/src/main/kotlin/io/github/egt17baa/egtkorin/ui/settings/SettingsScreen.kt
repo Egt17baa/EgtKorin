@@ -130,6 +130,9 @@ private fun ListsLines(state: SettingsState) {
             stringResource(R.string.settings_last_update, Formats.dateTime(last.first), result)
         }
     Text(lastLine, color = text, style = style)
+    // The last attempt lives only in memory, which the filter's VPN service can keep after the screens are
+    // closed: said as what it is (Task 12 review m3), not as «until you close the app».
+    Text(stringResource(R.string.settings_update_status_until_close), color = text, style = style)
 }
 
 @Composable

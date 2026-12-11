@@ -549,8 +549,10 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   sincronizados, en el orden en que lo calcula, aunque la lectura inicial y los avisos lleguen por hilos
   distintos. Antes, la VPN informada dejaba «Operador» en el sustituto Quad9 (revisión final I5); mientras la
   red no tiene ninguno (por ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, en silencio (la interfaz
-  de la tarea 10 debe mostrarlo). Perder la red por defecto conserva los valores anteriores: sin red no sale
-  ninguna consulta, y la red siguiente los sustituye con una sola recarga. El paso directo de reserva
+  de la tarea 10 debe mostrarlo). Perder la red por defecto conserva los DNS del operador: sin red no sale
+  ninguna consulta, y la red siguiente los sustituye con una sola recarga; el aviso de DNS privado estricto, en
+  cambio, se borra (`DefaultNetworkTracker.onDefaultLost`, spec 5b §6 M11): sin red no hay DNS que Android mande a
+  otro sitio, y la red siguiente vuelve a decir si es estricto. El paso directo de reserva
   (`Fallback`) y el puente de espera también siguen los resolvedores: si cambian (por ejemplo, de Wi-Fi a datos
   con «Operador»), se reinician con los nuevos (revisión final M4). Los ajustes que lee el servicio salen de
   `SettingsRepository.stored`: un error pasajero de lectura de DataStore se reintenta sin emitir los valores por
@@ -581,7 +583,12 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   no deje el filtro apagado) reactiva el servicio solo si el filtro estaba activo y la app conserva el permiso de
   VPN. Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
   filtro como activo. `onRevoke` (otra VPN o el usuario) ⇒ `Off` y `filterEnabled = false`, y la instancia no
-  se vuelve a arrancar aunque la escritura de los ajustes aún no haya terminado (`FilterTeardown`).
+  se vuelve a arrancar aunque la escritura de los ajustes aún no haya terminado (`FilterTeardown`). Salvo si
+  después de la revocación llega un arranque **del sistema** («VPN siempre activa», `FilterTeardown.systemStarting`,
+  llamado en `onStartCommand` antes de poner en cola la escritura del sistema): entonces la revocación ya no
+  escribe `false` si aún no lo había hecho (lo decide dentro de la propia escritura) y la instancia se relanza como
+  tras cualquier otro arranque tardío; un «apagar» del usuario posterior sigue ganando (spec 5b §6 M10). La prueba
+  con hilos de verdad (`RestartRaceTest`, 1 000 vueltas) cubre esta carrera y la de un arranque contra la parada.
 - Permisos que añade: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS` y
   `RECEIVE_BOOT_COMPLETED`; el servicio exige `BIND_VPN_SERVICE` (solo el sistema puede enlazarlo).
   `ManifestTest` falla si aparece cualquier otro permiso.
@@ -673,9 +680,13 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   estricto. Si falta phishing o malware distingue «Desactivado por ti» (no está en los ajustes) de «Aún no
   disponible» (está activado pero sin lista instalada). Anuncios y rastreadores no cambian el escudo. `Fallback`,
   `Error` y `Error("engine unavailable")` usan los textos fijados por la spec; sin bucle de reintentos: basta con
-  apagar y encender. Si no se pueden leer los ajustes (o el estado del filtro), el escudo dice «Estado de la
-  protección desconocido» y ningún módulo sale activo: nunca «Estás protegido» con datos viejos; los ajustes se
-  vuelven a leer con espera creciente (1 s hasta 60 s).
+  apagar y encender. Si no se puede leer el estado del filtro (o el del antivirus de apps), el escudo dice «Estado
+  de la protección desconocido» y ningún módulo sale activo: nunca «Estás protegido» con datos viejos. Si solo
+  fallan los ajustes, el estado del filtro sí se conoce y el escudo lo muestra (`Fallback`, `Error`, `Active`...),
+  con la nota «No se pudieron leer o guardar los ajustes» (`HomeState.settingsUnreadable`, spec 5b §6 M11); lo que
+  el escudo afirma no depende de los ajustes (`missing` ya cuenta las categorías apagadas), solo el reparto de
+  «Parcial» entre «Desactivado por ti» y «Aún no disponible» usa los últimos ajustes leídos, y los módulos no salen
+  activos. Los ajustes se vuelven a leer con espera creciente (1 s hasta 60 s).
 - **Barra inferior**: va debajo del contenido desplazable, no encima; así nada que se desplace hasta el borde
   (pruebas, TalkBack, teclado) queda tapado por la barra.
 - **Interruptor**: primero el consentimiento de VPN (`VpnService.prepare` con la API ActivityResult; si se niega,
@@ -700,7 +711,10 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   «usando Quad9», bandera de solo lectura `FilterStatus.operatorFallback`), solo Wi-Fi, «Actualizar ahora» (trabajo
   único con `KEEP`: pulsar otra vez no corta una descarga en curso), fecha de las listas (se relee tras cada cambio
   de generación, `ListsUpdater.installs`, también la instalación de las listas incluidas), aviso a los 7 días y
-  resultado de la última actualización con un texto por cada `UpdateFailure`.
+  resultado de la última actualización con un texto por cada `UpdateFailure`. Ese resultado solo vive en memoria:
+  la pantalla dice que se borra cuando Android cierra EgtKorin (por ejemplo al reiniciar el móvil), no «al cerrar la
+  app», porque el servicio del filtro la mantiene abierta aunque se cierren sus pantallas (revisión de la Tarea 12,
+  m3).
 - Ninguna lectura de disco, Room, DataStore o JNI en el hilo principal (todo en `Dispatchers.IO` dentro de los
   ViewModel); cada colector registra su error con `Log.w` y muestra un aviso, nunca se cae.
 
@@ -1122,7 +1136,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   `Build.TAGS` y `ro.debuggable == 1` o `ro.secure == 0` leídos con `/system/bin/getprop` (tope de 1 s y 128 bytes,
   nunca en el hilo principal). Cada sonda va contenida y no tapa las demás. Una sonda que no responde (lanza, o
   `getprop` agota el tiempo o no arranca) es «desconocida» para su señal, y esa señal conserva la última respuesta que
-  dio en este proceso; sin respuesta anterior, no hay señal. Así un fallo suelto no hace que un lote reanalice todas las
+  dio mientras EgtKorin siga abierta en memoria (se pierde cuando Android cierra la app, por ejemplo al reiniciar el
+  móvil; el servicio del filtro puede mantenerla abierta aunque el usuario cierre sus pantallas); sin respuesta
+  anterior, no hay señal. Así un fallo suelto no hace que un lote reanalice todas las
   apps del sistema y vuelva a avisar de ellas. Una sonda que responde «no» es «no». Conjunto vacío = no se dice nada; la
   app no afirma «no está rooteado». Las imágenes `userdebug` de los emuladores de CI dan `DEBUGGABLE_BUILD`
   (`ro.debuggable=1`), así que ninguna prueba E2E debe esperar un conjunto vacío en ellas. Los gestores de root se ven

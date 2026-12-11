@@ -613,8 +613,9 @@ fun filterInputs(
  * The end of one VPN service instance: [EgtKorinVpnService.onRevoke] and `onDestroy` each queue one step
  * on the service's serial dispatcher. A revoke (another VPN took over, the user disconnected it) leaves
  * the filter off: its settings write can suspend and let the destroy step run first, so the destroy step
- * must never restart the service after a revoke. [restart] asks Android to start the service again and
- * says whether it accepted.
+ * must never restart the service after a revoke, unless «VPN siempre activa» started it again after that
+ * revoke ([systemStarting], spec 5b §6 M10): the system's start is a request like any other, and the last
+ * request wins. [restart] asks Android to start the service again and says whether it accepted.
  */
 class FilterTeardown(
     private val runner: FilterRunner,
@@ -623,6 +624,7 @@ class FilterTeardown(
     private val restart: () -> Boolean,
 ) {
     private val revoked = AtomicBoolean(false)
+    private val systemStartAfterRevoke = AtomicBoolean(false)
     private val startAfterError = AtomicBoolean(false)
     private val enabling = ConcurrentLinkedQueue<Job>()
 
@@ -644,24 +646,41 @@ class FilterTeardown(
     /** Called in `onRevoke` itself, before any step is queued. */
     fun markRevoked() = revoked.set(true)
 
-    /** `onRevoke`: the filter stops, reports Off and stays off ([Settings.filterEnabled] false). */
+    /**
+     * A start from the system («VPN siempre activa») reached this instance (`onStartCommand`, main thread, like
+     * [markRevoked]). Called before that start's own write of the filter setting is queued: a revoke's write that
+     * has not run yet then leaves the setting alone, and one that already ran comes before the system's write. If
+     * the instance was revoked, the revoke no longer ends the filter: [destroyed] relaunches it as it would after
+     * any other late start (spec 5b §6 M10).
+     */
+    fun systemStarting() {
+        if (revoked.get()) systemStartAfterRevoke.set(true)
+    }
+
+    /**
+     * `onRevoke`: the filter stops, reports Off and stays off ([Settings.filterEnabled] false), unless the system
+     * started the service again since ([systemStarting]); its write is then the one that counts.
+     */
     suspend fun revoke() {
         markRevoked()
         runner.revoke()
-        settings.update { it.copy(filterEnabled = false) }
+        // Decided inside the write: the settings run their writes one after another, so a system start either
+        // comes before this one (and it changes nothing) or its own write comes after it.
+        settings.update { if (systemStartAfterRevoke.get()) it else it.copy(filterEnabled = false) }
     }
 
     /**
      * `onDestroy`: stops the runner. A start that raced with a stop (the user turned the filter off and
      * on within a moment) can reach this instance after it began shutting down ([ServiceStarts]): restart
      * the service if the filter is still wanted (the settings hold the last request, user's or system's)
-     * and no other instance runs it. After an error only if the user asked for a start since; never after
-     * a revoke. A relaunch Android refuses is reported as an error (final review M6).
+     * and no other instance runs it. After an error only if the user asked for a start since; after a
+     * revoke only if the system started the service since ([systemStarting]). A relaunch Android refuses is
+     * reported as an error (final review M6).
      */
     @Suppress("TooGenericExceptionCaught") // a settings error must not escape the teardown
     suspend fun destroyed() {
         runner.stop()
-        if (revoked.get()) return
+        if (endedByRevoke()) return
         var write = enabling.poll()
         while (write != null) {
             write.join()
@@ -676,9 +695,11 @@ class FilterTeardown(
                 safeLog("settings unreadable at teardown", e)
                 false
             }
-        val relaunch = wanted && !revoked.get() && status.canRelaunch(startAfterError.get())
+        val relaunch = wanted && !endedByRevoke() && status.canRelaunch(startAfterError.get())
         if (relaunch && !restart()) status.reportStartFailure()
     }
+
+    private fun endedByRevoke(): Boolean = revoked.get() && !systemStartAfterRevoke.get()
 }
 
 /**

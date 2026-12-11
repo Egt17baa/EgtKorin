@@ -116,7 +116,7 @@
     <string name="action_update_now">Update now</string>
     <string name="update_requested">Update requested; it will run as soon as there is a connection.</string>
     <string name="settings_last_update">Last update: %1$s — %2$s</string>
-    <string name="settings_no_update">No update has been tried since the app was opened.</string>
+    <string name="settings_no_update">No update has been tried yet.</string>
     <string name="update_up_to_date">The lists were already up to date</string>
     <string name="update_updated">Lists updated</string>
     <string name="update_failed_network">Could not download (no connection or server error)</string>
@@ -373,7 +373,7 @@
     <string name="files_picked_not_stored">This result is one-off: EgtKorin does not keep the file\'s path or track it, and it does not count towards the protection status.</string>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">The settings screen that is needed was not found on this phone. Nothing was opened.</string>
-    <string name="settings_update_status_until_close">This status is forgotten when you close the app.</string>
+    <string name="settings_update_status_until_close">This status is cleared when Android closes EgtKorin, for example when the phone restarts.</string>
     <!-- Antivirus de apps (Plan 5b, tareas 12 y 13): etiqueta con alfabetos mezclados, capacidades que no se pudieron leer y análisis de rastreadores parado. -->
     <string name="apps_label_mixed_scripts">This name mixes letters from different alphabets within a word. It can be done to make it look like another name, although there are legitimate names that do it too. Check the package.</string>
     <string name="apps_capability_unknown_accessibility">EgtKorin could not read whether this app\'s accessibility service is switched on.</string>

@@ -97,9 +97,6 @@ class PrivateDnsMonitor(
 
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
-            // No onLost(): losing the default network keeps the last values. Without a network no query
-            // leaves the phone anyway, and the next network's link properties replace them: one filter
-            // reload per network switch instead of two (one to the Quad9 stand-in, one to the new DNS).
             override fun onLinkPropertiesChanged(
                 network: Network,
                 linkProperties: LinkProperties,
@@ -113,6 +110,11 @@ class PrivateDnsMonitor(
                 networkCapabilities: NetworkCapabilities,
             ) {
                 contained { onPhysicalChange() }
+            }
+
+            // No network at all: the strict private DNS warning goes, the operator's DNS stays (M11).
+            override fun onLost(network: Network) {
+                contained { onDefaultLost() }
             }
         }
 
@@ -192,6 +194,12 @@ class PrivateDnsMonitor(
                     "using ${chosen.operatorDns}, strict ${chosen.privateDnsStrict}",
             )
         }
+    }
+
+    private fun onDefaultLost() {
+        val before = tracker.value
+        val chosen = tracker.onDefaultLost()
+        if (chosen != before) Log.i(TAG, "default network lost: strict private DNS warning cleared")
     }
 
     /** The walk of every network ([underlyingOf]) runs only while the default network is our VPN (Minor C). */

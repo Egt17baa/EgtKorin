@@ -94,13 +94,37 @@ class HomeStateTest {
     }
 
     @Test
-    fun `failed sources never look protected - the shield is Unknown and no module is Active`() {
+    fun `an unknown filter state never looks protected - the shield is Unknown and no module is Active`() {
         val running = state(FilterState.Active(emptySet()))
-        for (s in listOf(running.copy(settingsFailed = true), running.copy(filterFailed = true))) {
+        for (s in listOf(running.copy(filterFailed = true), running.copy(settingsFailed = true, filterFailed = true))) {
             assertEquals(Shield.Unknown, s.shield)
+            assertFalse("Unknown says it already", s.settingsUnreadable)
             assertTrue(s.modules.all { it.status == ModuleStatus.NotActive })
         }
         assertEquals(Shield.Checking, running.copy(checking = true, settingsFailed = true).shield)
+    }
+
+    // Spec 5b §6 M11: only the settings failed, the filter state is known: the shield shows it (never Unknown),
+    // with the note; the module cards, whose switches are the settings, still claim nothing.
+    @Test
+    fun `settings_unreadable_shows_real_filter_state_with_note - not Unknown when the filter state is known`() {
+        val cases =
+            listOf(
+                state(FilterState.Fallback) to Shield.Fallback,
+                state(FilterState.Error("filter failed")) to Shield.Error(engineUnavailable = false),
+                state(FilterState.Off) to Shield.Off,
+                state(FilterState.Retrying) to Shield.Retrying,
+                state(filtering) to Shield.Protected,
+            )
+        for ((known, shield) in cases) {
+            val s = known.copy(settingsFailed = true)
+            assertEquals(shield, s.shield)
+            assertTrue("the note", s.settingsUnreadable)
+            assertFalse(known.settingsUnreadable)
+            assertTrue(s.modules.all { it.status == ModuleStatus.NotActive })
+        }
+        val unreadableApps = state(filtering, apps = PROTECTING.copy(unreadable = true)).copy(settingsFailed = true)
+        assertEquals(Shield.Unknown, unreadableApps.shield)
     }
 
     @Test

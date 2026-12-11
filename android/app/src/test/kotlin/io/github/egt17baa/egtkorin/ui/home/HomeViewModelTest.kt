@@ -21,7 +21,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -193,7 +192,7 @@ class HomeViewModelTest {
         }
 
     @Test
-    fun `settings that fail while the filter runs leave the shield Unknown, then recover`() =
+    fun `settings that fail while the filter runs show the filter state with a note, then recover`() =
         runTest {
             controls.state.value = FilterState.Active(emptySet())
             var reads = 0
@@ -206,7 +205,10 @@ class HomeViewModelTest {
             val vm = viewModel(settingsFlow = flaky)
             testScheduler.runCurrent()
 
-            assertEquals(Shield.Unknown, vm.state.value.shield) // never Protected on stale defaults
+            // Spec 5b §6 M11: the filter state is known, so the shield shows it, with the note; the claim rests on
+            // the filter's own `missing`, never on the default settings, and the module cards claim nothing.
+            assertEquals(Shield.Protected, vm.state.value.shield)
+            assertTrue(vm.state.value.settingsUnreadable)
             assertTrue(
                 vm.state.value.modules
                     .none { it.status == ModuleStatus.Active },
@@ -214,13 +216,14 @@ class HomeViewModelTest {
             controls.state.value = FilterState.Off // the filter stops while the settings are failing
             testScheduler.runCurrent()
             assertEquals(FilterState.Off, vm.state.value.filter) // still followed, apart from the settings
-            assertNotEquals(Shield.Protected, vm.state.value.shield)
+            assertEquals(Shield.Off, vm.state.value.shield)
             controls.state.value = FilterState.Active(emptySet())
 
             testScheduler.advanceTimeBy(1_001)
             testScheduler.runCurrent()
 
             assertFalse(vm.state.value.failed)
+            assertFalse(vm.state.value.settingsUnreadable)
             assertEquals(Shield.Protected, vm.state.value.shield)
             vm.close()
         }
