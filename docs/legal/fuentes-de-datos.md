@@ -453,14 +453,19 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
    **Echap** (`echap-stalkerware-hashes` y `echap-stalkerware-domains`, CC-BY-4.0) entra en esta revisión; la
    próxima, el **2027-06-10**. Se leen la línea de licencia de su `README.md` (§«License») y su párrafo de fuentes
    («These indicators are largely based on…»). Si cambia la licencia o el README pasa a declarar fuentes ajenas, las
-   dos entradas salen de `data/sources.json` (suspensión; condición (g) de su ficha, §9).
+   dos entradas salen de `data/sources.json` (suspensión; condición (g) de su ficha, §9). **La suspensión exige editar
+   también el paso «Echap in both lists» de `.github/workflows/lists.yml`**, que exige las dos entradas de Echap y
+   falla si faltan; hasta que se edite, la publicación de las listas se detiene (falla cerrada, sin publicar datos de
+   Echap). Con la suspensión se retiran sus nombres de `NOTICE` y del `README.md` en la siguiente publicación, como en
+   la retirada del crédito (abajo).
 
    **Retirada del crédito a petición** (condición (g) de la ficha de Echap; §3(a)(3) CC BY 4.0). Si Echap pide que se
    retire su crédito, en la siguiente publicación se quita su nombre de `NOTICE`, del `README.md`, del `name` del
    manifiesto (que pasa a «stalkerware-indicators (hashes)» / «stalkerware-indicators (C2 domains)») y de su fila del
    §2, del §4.2 y del §4.7; y de `apps_known_malware_match` (y `files_known_match_sentence`) en la siguiente versión
-   de la app, en la medida razonablemente posible. Se conservan la URL y la licencia, y la petición se registra en la
-   ficha. Con la retirada cambian las pruebas literales `test_notice_attributions`, `test_readme_credits_echap`,
+   de la app, en la medida razonablemente posible. Se conservan la licencia y la indicación de que se modificó la fuente
+   (§3(a)(1)(B) y (C) CC BY 4.0, verificados el 2026-12-11); la URL de la fuente solo se conserva si Echap no pide
+   retirarla también (§3(a)(1)(A)(v)), y la petición se registra en la ficha. Con la retirada cambian las pruebas literales `test_notice_attributions`, `test_readme_credits_echap`,
    `NoticeTest` y `AppStringsTest`; la CI no depende del nombre (identifica a Echap por el prefijo de su URL de
    descarga).
 4. **Procedencia no auditable al 100 %.** ShadowWhisperer y Anudeep declaran que sus listas son
@@ -488,10 +493,10 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
    que la pestaña «Apps» muestra como coincidencia con malware conocido (el §4.2 cubre los dominios bloqueados;
    `README.md` enlaza este apartado):
 
-   > **App marcada por error.** Si desarrollas una app que EgtKorin muestra como coincidencia con
-   > malware conocido y crees que es un error, abre un *issue* en el repositorio con el nombre del
-   > paquete, la versión y el SHA-256 que muestra la ficha. Si se confirma que el archivo es
-   > legítimo, su hash se añade a `data/hashes-allow.txt` y deja de coincidir desde la siguiente
+   > **App marcada por error.** Si desarrollas o distribuyes una app o un archivo que EgtKorin muestra como
+   > coincidencia con malware conocido y crees que es un error, abre un *issue* en el repositorio con el nombre del
+   > paquete o del archivo, la versión y el SHA-256 que muestra la ficha. No adjuntes el archivo. Si se confirma que
+   > el archivo es legítimo, su hash se añade a `data/hashes-allow.txt` y deja de coincidir desde la siguiente
    > publicación de las listas. Además, te indicaremos qué fuente lo incluye (ESET `malware-ioc`, Cisco Talos IOCs o
    > Echap `stalkerware-indicators`) para que puedas pedir allí la corrección.
 
@@ -971,6 +976,11 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
     porque figura en la lista de *stalkerware* de Echap». Nunca «tu pareja te espía» ni nada que
     atribuya una conducta a una persona. Conviene enlazar, en la ficha de la app, el recurso para
     víctimas que cita Echap (`https://stopstalkerware.org/information-for-survivors/`).
+  - **(d) cerrada** (dictamen `docs/legal/dictamenes/2026-12-11-textos-del-antimalware-de-archivos.md`, §5.1).
+    Como las listas no guardan la fuente de cada entrada, no hay mensaje por fuente ni por categoría: en «Apps» y en
+    «Archivos» vale la frase conjunta («fuentes de la lista: ESET, Cisco Talos y Echap») y, en el filtro, un título
+    neutro que atribuye el bloqueo a «una lista» sin nombrar la categoría. No se enlaza el recurso para víctimas en la
+    ficha de la app ni del archivo. Nunca se nombra una conducta ni a una persona.
   - (e) El cauce «App marcada por error» (§4.7 de `fuentes-de-datos.md`) añade Echap a las fuentes
     a las que se remite al desarrollador (*issues* de GitHub o `contact AT echap.eu.org`).
   - (f) Sin condiciones añadidas ni medidas técnicas que impidan reutilizar las listas
@@ -1017,8 +1027,10 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   - (g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 (§4.3).
   - Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada Echap —
     procedimiento de release del Plan 6 (ver `docs/android.md`, «Publicar»).
-- **Riesgo de una entrada errónea** (un dominio o una app legítimos): es el mismo que con ESET o con Cisco Talos y se
-  cubre igual: `data/never-block.txt` al compilar, las exclusiones de `data/hashes-allow.txt` y el cauce del §4.7.
+- **Riesgo de una entrada errónea** (un dominio, una app o un archivo legítimos): es el de las fuentes ESET o Cisco Talos, con el
+  matiz propio de Echap descrito arriba («Riesgo propio de esta fuente»: empresas que presentan sus apps como «control
+  parental»). Se cubre igual: `data/never-block.txt` al compilar, las exclusiones de `data/hashes-allow.txt` y el cauce
+  del §4.7, que cubre también los archivos (dictamen del 2026-12-11, §5.4).
 - **Veredicto:** **admitida con condiciones** (2026-12-10). Sustituye al veredicto «rechazada
   (CC-BY, §4)» del 2026-12-06, que se conserva como historia.
 
