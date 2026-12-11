@@ -257,7 +257,7 @@ jobs:
           fi
           FUZZ_SECONDS=$((10#$FUZZ_SECONDS))
           cd core/fuzz
-          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk manifest_verify hash_lines jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops; do
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk file_analyze name_rules manifest_verify hash_lines jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops; do
             case "$t" in
               # The committed seed (cap_crossing_ops, checked by tunnel_props.rs) as a second corpus
               # directory; libFuzzer writes to the first, which must exist.
