@@ -46,6 +46,7 @@ import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
+import io.github.egt17baa.egtkorin.files.DataStoreFullScanCursor
 import io.github.egt17baa.egtkorin.files.FileAlertLedger
 import io.github.egt17baa.egtkorin.files.FileAlerts
 import io.github.egt17baa.egtkorin.files.FileMoveAction
@@ -57,6 +58,11 @@ import io.github.egt17baa.egtkorin.files.FileScanScheduler
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
 import io.github.egt17baa.egtkorin.files.FileWatchHost
 import io.github.egt17baa.egtkorin.files.FileWatchService
+import io.github.egt17baa.egtkorin.files.FullScanCursorStore
+import io.github.egt17baa.egtkorin.files.FullScanKind
+import io.github.egt17baa.egtkorin.files.FullScanRoots
+import io.github.egt17baa.egtkorin.files.FullScanRunner
+import io.github.egt17baa.egtkorin.files.FullScanWalker
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.PeriodicCheck
 import io.github.egt17baa.egtkorin.files.PeriodicFileCheck
@@ -372,7 +378,10 @@ class AppGraph(
             startService = { FileWatchService.start(appContext) },
             periodic =
                 object : PeriodicCheck {
-                    override fun enable() = FileScanScheduler.enablePeriodic(appContext)
+                    override fun enable() {
+                        FileScanScheduler.enablePeriodic(appContext)
+                        FileScanScheduler.enableWeekly(appContext)
+                    }
 
                     override fun disable() = FileScanScheduler.disable(appContext)
                 },
@@ -406,6 +415,59 @@ class AppGraph(
         return PeriodicFileCheck(storageAccess::check, ::recoveryScan) { paths, cause ->
             fileQueue.scanPaths(paths, cause)
         }.run()
+    }
+
+    /** Where the full file scan stands (Plan 5b Task 20 [N17]), in its own DataStore. */
+    val fullScanCursor: FullScanCursorStore by lazy {
+        DataStoreFullScanCursor(
+            scanCursorDataStore(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+                appContext.preferencesDataStoreFile(FULL_SCAN_CURSOR_FILE)
+            },
+        )
+    }
+
+    /**
+     * The process's only full file scan (spec Plan 5b §5.5): all shared storage, the primary volume and every mounted
+     * one, into [fileQueue]; the weekly work and «Análisis completo» share its pass and its cursor.
+     */
+    val fullScan: FullScanRunner by lazy {
+        FullScanRunner(
+            walker =
+                FullScanWalker(
+                    roots = ::sharedStorageRoots,
+                    excluded = { FullScanRoots.excluded(sharedStorageRoots(), ownFolders()) },
+                ),
+            queue = fileQueue,
+            results = db.fileScans(),
+            access = StorageAccess { storageAccess.check() },
+            cursor = fullScanCursor,
+            clock = fileClock,
+        )
+    }
+
+    /**
+     * A run of the full scan ([FileScanWorker], `files-weekly` or `files-full`). With the module off or without access
+     * there is nothing to do: finished. Otherwise true when the pass reached the end of its walk (complete or not); a
+     * run that stopped before (three analyzer deaths) is retried, and goes on from the cursor. One stopped because the
+     * module was switched off or the access withdrawn meanwhile is finished: the coordinator cancels the work.
+     */
+    suspend fun fullFileScan(kind: FullScanKind): Boolean {
+        if (!filesOn()) return true
+        val outcome = fullScan.run(kind)
+        safeLog("full scan ($kind): ${outcome.examined} files, ${"%.1f".format(outcome.filesPerSecond)} files/s")
+        return fullScanCursor.read().passStartedMs == null || !filesOn()
+    }
+
+    private suspend fun filesOn(): Boolean = settings.settings.first().filesEnabled && storageAccess.check()
+
+    /** «Análisis completo» from the Files tab (Task 23): `files-full` now, in the foreground. */
+    fun scanFilesNow() {
+        FileScanScheduler.scanNow(appContext)
+    }
+
+    /** «Cancelar» of the running «Análisis completo»; the pass goes on from its cursor later. */
+    fun cancelFullFileScan() {
+        FileScanScheduler.cancelFull(appContext)
     }
 
     /** The folders the watch covers now (spec §5.4): `Download` and what [WatchedFolders] fixes, if readable. */
@@ -488,16 +550,15 @@ class AppGraph(
         return listOf(ctx.dataDir, ctx.noBackupFilesDir, ctx.cacheDir) + own
     }
 
+    /** The primary shared storage root (reached by path with all-files access) and every mounted volume. */
     private fun sharedStorageRoots(): List<File> {
         val volumes =
             appContext
                 .getSystemService(StorageManager::class.java)
                 ?.storageVolumes
                 .orEmpty()
-                .mapNotNull { it.directory }
-        // The primary shared storage root; «Acceso a todos los archivos» reaches it by path.
-        val primary = Environment.getExternalStorageDirectory()
-        return (listOf(primary) + volumes).distinct()
+                .map { it.directory }
+        return FullScanRoots.of(Environment.getExternalStorageDirectory(), volumes)
     }
 
     /**
@@ -693,6 +754,7 @@ class AppGraph(
         const val HASHES_LIST = "hashes"
         const val SETTINGS_FILE = "settings"
         const val SCAN_CURSOR_FILE = "app_scan"
+        const val FULL_SCAN_CURSOR_FILE = "file_scan"
         const val LISTS_DIR = "lists"
         const val QUARANTINE_DIR = "quarantine"
 

@@ -2,35 +2,78 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.content.Context
+import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
 
 /**
- * Schedules [FileScanWorker] (spec Plan 5b §5.4, §5.5). Only the [WatchCoordinator] calls [enablePeriodic] and
- * [disable]: `files-periodic` runs whenever the file module is on with access, whoever watches in real time (the safety
- * net), every 15 minutes (Android's minimum, as `apps-periodic`) and without constraints. Task 20 adds the weekly and
- * the manual full scans.
+ * Schedules [FileScanWorker] (spec Plan 5b §5.4, §5.5). Only the [WatchCoordinator] (through `AppGraph`) calls
+ * [enablePeriodic], [enableWeekly] and [disable]: while the file module is on with access, `files-periodic` runs every
+ * 15 minutes (Android's minimum, as `apps-periodic`) without constraints, whoever watches in real time (the safety
+ * net), and `files-weekly` once a week, only while charging and idle. «Análisis completo» is [scanNow]; [cancelFull]
+ * cancels it.
  */
 object FileScanScheduler {
     const val PERIODIC_WORK = "files-periodic"
+    const val WEEKLY_WORK = "files-weekly"
+    const val FULL_WORK = "files-full"
     private const val PERIOD_MINUTES = 15L
+    private const val WEEK_DAYS = 7L
 
     /** `files-periodic`, mode [FileScanMode.PERIODIC]; [ExistingPeriodicWorkPolicy.UPDATE] keeps its schedule. */
     fun enablePeriodic(context: Context) {
         val periodic =
             PeriodicWorkRequestBuilder<FileScanWorker>(PERIOD_MINUTES, TimeUnit.MINUTES)
-                .setInputData(workDataOf(FileScanWorker.KEY_MODE to FileScanMode.PERIODIC.name))
+                .setInputData(input(FileScanMode.PERIODIC))
                 .build()
         WorkManager
             .getInstance(context)
             .enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.UPDATE, periodic)
     }
 
+    /**
+     * `files-weekly`, mode [FileScanMode.WEEKLY], every 7 days, only while charging and idle (the screen off and the
+     * phone unused for a while: Android decides when). WorkManager stops it when either ends and runs it again when
+     * both hold; it goes on from its cursor. One already enqueued is kept ([ExistingPeriodicWorkPolicy.KEEP]).
+     */
+    fun enableWeekly(context: Context) {
+        val constraints =
+            Constraints
+                .Builder()
+                .setRequiresCharging(true)
+                .setRequiresDeviceIdle(true)
+                .build()
+        val weekly =
+            PeriodicWorkRequestBuilder<FileScanWorker>(WEEK_DAYS, TimeUnit.DAYS)
+                .setConstraints(constraints)
+                .setInputData(input(FileScanMode.WEEKLY))
+                .build()
+        WorkManager
+            .getInstance(context)
+            .enqueueUniquePeriodicWork(WEEKLY_WORK, ExistingPeriodicWorkPolicy.KEEP, weekly)
+    }
+
+    /** «Análisis completo»: `files-full`, mode [FileScanMode.MANUAL], now, in the foreground; one running is kept. */
+    fun scanNow(context: Context) {
+        val request = OneTimeWorkRequestBuilder<FileScanWorker>().setInputData(input(FileScanMode.MANUAL)).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(FULL_WORK, ExistingWorkPolicy.KEEP, request)
+    }
+
+    /** Cancels «Análisis completo» (between files); the pass goes on from its cursor in the next full scan. */
+    fun cancelFull(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(FULL_WORK)
+    }
+
     /** The module is off or has no access: no file scan work. A run in progress is cancelled (between files). */
     fun disable(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK)
+        val work = WorkManager.getInstance(context)
+        listOf(PERIODIC_WORK, WEEKLY_WORK, FULL_WORK).forEach(work::cancelUniqueWork)
     }
+
+    private fun input(mode: FileScanMode) = workDataOf(FileScanWorker.KEY_MODE to mode.name)
 }

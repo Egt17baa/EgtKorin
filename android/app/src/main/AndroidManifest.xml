@@ -67,7 +67,8 @@
                 android:value="Local DNS-only VPN that blocks malware, phishing, ad and tracker domains on the device" />
         </service>
 
-        <!-- WorkManager's foreground service, for the first full app scan (AppScanWorker, mode FULL): specialUse,
+        <!-- WorkManager's foreground service, for the first full app scan (AppScanWorker, mode FULL) and the manual
+             full file scan (FileScanWorker, mode MANUAL): specialUse,
              not dataSync (which has a daily quota since Android 15 and does not describe a local scan); see
              docs/android.md, "Antivirus de apps". -->
         <service
@@ -76,7 +77,7 @@
             tools:node="merge">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="On-device scan of installed apps against a known-malware hash list" />
+                android:value="On-device scan of installed apps and stored files against a known-malware hash list" />
         </service>
 
         <!-- The isolated analyzer (Plan 5b, spec §5.1): reads hostile files in a process with no permission, no network
