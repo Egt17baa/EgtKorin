@@ -1366,3 +1366,42 @@ fn end_record_pointing_nowhere_is_plain_data() {
     let a = analyze(&zip64);
     assert!(!a.issues.is_empty(), "zip64: {:?}", a.issues);
 }
+
+/// Review m2: without the `test-hooks` feature a file that starts with the
+/// hook marker, in either case, is plain data.
+#[cfg(not(feature = "test-hooks"))]
+#[test]
+fn file_test_hook_absent_without_feature() {
+    for marker in ["egtkorin-test-hook:", "EGTKORIN-TEST-HOOK:"] {
+        for action in ["crash", "hang", "probe"] {
+            let file = format!("{marker}{action}");
+            let a = analyze(file.as_bytes());
+            assert_eq!(a.format, FileFormat::Other, "{file}");
+            assert!(a.issues.is_empty() && a.findings.is_empty(), "{file}");
+            assert_eq!(a.entries, Vec::new());
+        }
+    }
+}
+
+/// Review m2: with the feature, the probe hook (marker in either case)
+/// answers exactly the three `probe_*` codes; other files are analysed.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn file_test_hook_probe_answers_three_codes() {
+    for marker in ["egtkorin-test-hook:", "EGTKORIN-TEST-HOOK:"] {
+        let a = analyze(format!("{marker}probe").as_bytes());
+        let probes: Vec<&str> = a
+            .issues
+            .iter()
+            .map(String::as_str)
+            .filter(|c| c.starts_with("probe_"))
+            .collect();
+        assert_eq!(probes.len(), 3, "{marker}: {:?}", a.issues);
+        for (code, what) in probes.iter().zip(["files", "quarantine", "net"]) {
+            let rest = code.strip_prefix(&format!("probe_{what}_")[..]);
+            assert!(matches!(rest, Some("open" | "denied")), "{marker}: {code}");
+        }
+    }
+    let a = analyze(b"egtkorin-test-hook:nothing");
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+}

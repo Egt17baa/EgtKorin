@@ -793,14 +793,22 @@ fn pdf_stream_has_javascript<R: Read + Seek + ?Sized>(
 /// `libkorin_jni.so` enables; release and prueba are checked not to have
 /// it): lets the emulator tests make the isolated analyzer die, hang, or
 /// report what it can reach, on a fabricated file. A file that starts with
-/// `EGTKORIN-TEST-HOOK:crash` aborts the process; `…:hang` sleeps forever
+/// `egtkorin-test-hook:crash` aborts the process; `…:hang` sleeps forever
 /// without looking at the deadline; `…:probe` returns the `probe_*` codes
-/// (see [`probe`]) instead of an analysis. The prefix goes through
-/// `black_box` so that it stays as bytes in the optimised library.
+/// (see [`probe`]) instead of an analysis. The marker is matched in any
+/// ASCII case (the plan writes `EGTKORIN-TEST-HOOK:`) but kept in lower
+/// case, as android.yml looks for `egtkorin-test-hook` to prove that the
+/// debug library has the hooks and release and prueba do not (review m2);
+/// it goes through `black_box` so that it stays as bytes in the optimised
+/// library.
 #[cfg(feature = "test-hooks")]
 fn test_hook(head: &[u8]) -> Option<Vec<String>> {
     use std::hint::black_box;
-    let rest = head.strip_prefix(black_box("EGTKORIN-TEST-HOOK:").as_bytes())?;
+    let marker = black_box("egtkorin-test-hook:").as_bytes();
+    let rest = head
+        .get(..marker.len())
+        .filter(|h| h.eq_ignore_ascii_case(marker))
+        .map(|_| &head[marker.len()..])?;
     if rest.starts_with(black_box(b"crash")) {
         std::process::abort();
     }
