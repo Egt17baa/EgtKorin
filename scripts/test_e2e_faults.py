@@ -239,9 +239,10 @@ class NamedLines(unittest.TestCase):
 
     def test_tombstone_paired_with_a_foreign_crash_on_our_old_pid_is_not_ours(self):
         # Director decisions 6 §18 (replaces review of 27+28 m1's pin for tombstoned's line): tombstoned's line takes
-        # the name of its crash's header.
-        added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)), line(2, self.UWB_DEBUG % (ANALYZER, ANALYZER)),
-                 line(3, "I tombstoned: received crash request for pid %s" % ANALYZER)]
+        # the name of its crash's header. The real order (37.2): libc's line, tombstoned's, then debuggerd's header.
+        added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)),
+                 line(2, "I tombstoned: received crash request for pid %s" % ANALYZER),
+                 line(3, self.UWB_DEBUG % (ANALYZER, ANALYZER))]
         self.assertVerdict(ef.GREEN, run(added))
 
     # Review of 27+28 I1: a name that is no process's own is no name: on our pid, red.
@@ -346,9 +347,9 @@ class NamedLines(unittest.TestCase):
 
 
 class TombstonedPairing(unittest.TestCase):
-    """Director decisions 6 §18: tombstoned's «received crash request for pid N» is attributed by the header of the
-    same crash (debuggerd's or libc's), N being that crash's pid or one of its thread ids; with no header it keeps
-    the pid rule. The lines are those of run 48910483970 (API 34 and 37.2), with this file's pids."""
+    """Director decisions 6 §18: tombstoned's «received crash request for pid N» is attributed by debuggerd's header of
+    the same crash, which comes after it (Task 29 review m1), N being that crash's pid or one of its thread ids; with no
+    such header it keeps the pid rule. The lines are those of run 48910483970 (API 34 and 37.2), with this file's pids."""
     TOMB = "I tombstoned: received crash request for pid %s"
     # 37.2: the image's UWB HAL, its pid one that had been ours; tombstoned first, debuggerd's header 11 ms later.
     UWB_DEBUG = NamedLines.UWB_DEBUG
@@ -410,6 +411,24 @@ class TombstonedPairing(unittest.TestCase):
                 far = [line(1, self.TOMB % pid)] + [line(2, "I filler: x")] * ef.PAIR_LINES + [
                     line(3, self.UWB_DEBUG % (pid, pid))]
                 self.assertVerdict(ef.RED, run(far))
+
+    def test_a_header_before_the_tombstone_line_is_another_crash(self):
+        # Task 29 review m1: a foreign crash on number N, then tombstoned's line for N, N now a thread of ours, and our
+        # own headers lost. debuggerd writes its header after tombstoned's line, so the earlier header is not this
+        # crash: the pid rule decides, red.
+        for pid in (MAIN, ANALYZER):
+            with self.subTest(pid=pid):
+                before = [line(1, NamedLines.UWB_FATAL % (pid, pid)), line(2, self.UWB_DEBUG % (pid, pid)),
+                          line(3, self.TOMB % pid)]
+                self.assertVerdict(ef.RED, run(before))
+                # libc's line alone (it comes before tombstoned's) does not pair either.
+                self.assertVerdict(ef.RED, run([line(1, NamedLines.UWB_FATAL % (pid, pid)), line(2, self.TOMB % pid)]))
+                # The same lines with the header after tombstoned's line: the 37.2 shape, not ours.
+                self.assertVerdict(ef.GREEN, run([before[0], before[2], before[1]]))
+        # Our own crash with its header before the line: the header is still ours by its own name, red.
+        report = self.assertVerdict(ef.RED, run([line(1, self.AN_DEBUG % ("7000", "7001", "7000")),
+                                                 line(2, self.TOMB % "7001")]))
+        self.assertIn("process analyzer: signal fault undeclared (pid 7000)", report)
 
     def test_tombstone_paired_with_an_unreadable_header_keeps_the_pid_rule(self):
         unreadable = line(2, "F DEBUG   : pid: %s, tid: %s, name: x  >>> <unknown> <<<" % (ANALYZER, ANALYZER))

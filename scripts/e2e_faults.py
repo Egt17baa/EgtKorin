@@ -46,9 +46,10 @@ reused within the log stays mapped to the app's (n-1), so a line with no readabl
 another process's named lines on the same pid (review of 27+28 m1), with one exception (director decisions 6 §18):
 tombstoned's «received crash request for pid N» is never attributed alone. N is the crashing thread's id, which is
 the process's pid only for its main thread (34's declared analyzer crash: N was a binder thread of the analyzer, on
-a number that had been main's pid). The line takes the name and pid of its crash's header within PAIR_LINES:
-debuggerd's «pid: P, tid: T, name: … >>> cmdline <<<» or libc's «Fatal signal … in tid T (…), pid P (name)», with N
-as P or T. Ours ⇒ that process's fault on pid P (the same fault as the header's own lines); only another process's
+a number that had been main's pid). The line takes the name and pid of its crash's header within PAIR_LINES after it:
+debuggerd's «pid: P, tid: T, name: … >>> cmdline <<<», with N as P or T. Only forward (Task 29 review m1): debuggerd
+writes its header after tombstoned's line of the same crash, so a header before it is another, earlier crash (libc's
+«Fatal signal» comes before tombstoned's line, and is attributed by its own name). Ours ⇒ that process's fault on pid P (the same fault as the header's own lines); only another process's
 headers ⇒ not ours (37.2's UWB HAL on reused pids); no header, or one with no readable name ⇒ the pid rule on N, red
 when N was ours. A line that names one of the app's processes is labelled by that name, not by what the pid was last
 (review m2).
@@ -109,7 +110,6 @@ class Patterns:
         self.anr_event = re.compile(r"\bam_anr\s*:\s*\[\d+,(\d+),%s," % proc)
         # Faults found by pid (the process name there may be cut to 15 characters).
         self.fatal = re.compile(r"\bFatal signal \d+\b.*?\bpid (\d+) \(([^)]*)\)")
-        self.fatal_tid = re.compile(r"\bFatal signal \d+\b.*?\bin tid (\d+)\b")
         self.tombstoned = re.compile(r"\btombstoned\s*:.*\bpid (\d+)\b")
         # debuggerd's tombstone header: «pid: P, [ppid: Q, ]tid: T, name: … >>> cmdline <<<».
         self.debug_header = re.compile(
@@ -233,21 +233,19 @@ def line_owner(p, line, names):
     return None
 
 
-# How far (in lines, either way) a crash's libc or debuggerd header may be from tombstoned's line of the same crash.
-# In the saved logs of run 48910483970 they are a few lines apart (tombstoned first, debuggerd's header ~10 ms
+# How far (in lines, after it) debuggerd's header may be from tombstoned's line of the same crash. In the saved logs
+# of run 48910483970 they are a few lines apart (tombstoned first, debuggerd's header 11 ms (37.2) and 112 ms (34)
 # later); a tombstone's own dump is hundreds of lines, but it comes after its header.
 PAIR_LINES = 300
 
 
 def crash_headers(p, lines):
-    """The lines that name a crash's process: (line index, the crash's pid and tid numbers, line). libc's «Fatal
-    signal … in tid T (…), pid P (name)» and debuggerd's «pid: P, tid: T, name: … >>> cmdline <<<»."""
+    """debuggerd's header lines, which name a crash's process: (line index, the crash's pid and tid numbers, line), from
+    «pid: P, tid: T, name: … >>> cmdline <<<». libc's «Fatal signal» is not one: it comes before tombstoned's line of
+    its crash, and tombstoned's line pairs only forward (Task 29 review m1)."""
     out = []
     for i, line in enumerate(lines):
-        m = p.fatal.search(line)
-        if m:
-            t = p.fatal_tid.search(line)
-            out.append((i, {m.group(1)} | ({t.group(1)} if t else set()), line))
+        if p.fatal.search(line):
             continue
         m = p.debug_header.search(line)
         if m:
@@ -255,14 +253,9 @@ def crash_headers(p, lines):
     return out
 
 
-def header_owner(p, line, names, pids):
-    """(owner, process, pid) of a crash header line: the owner as for the line itself, the full process name when it is
-    ours, and the crash's process pid."""
-    m = p.fatal.search(line)
-    if m:
-        pid, name = m.group(1), m.group(2)
-        who = owner(p, name, names)
-        return who, (named_full(p, name, names) or pids.get(pid) or p.package) if who == OURS else None, pid
+def header_owner(p, line, names):
+    """(owner, process, pid) of a debuggerd header line: the owner as for the line itself, the full process name when it
+    is ours, and the crash's process pid."""
     pid, who, cmd = line_owner(p, line, names)
     return who, cmd if who == OURS else None, pid
 
@@ -314,11 +307,12 @@ def faults(p, lines, pids):
         if m:
             # Director decisions 6 §18: tombstoned's number is the crashing thread's id (the process's pid only for
             # its main thread), and the line names no process. It is attributed by the header of the same crash
-            # (debuggerd's, or libc's «Fatal signal»): one whose pid or tid is that number, within PAIR_LINES. Ours ⇒
-            # that process's fault, keyed by its pid (one fault with the header's own lines); only another process's
-            # headers ⇒ not ours; none, or one with no readable name ⇒ the pid rule.
+            # (debuggerd's): one whose pid or tid is that number, within PAIR_LINES after the line (only forward: a
+            # header before it is an earlier crash; Task 29 review m1). Ours ⇒ that process's fault, keyed by its pid
+            # (one fault with the header's own lines); only another process's headers ⇒ not ours; none, or one with no
+            # readable name ⇒ the pid rule.
             n = m.group(1)
-            paired = [header_owner(p, h[2], names, pids) for h in headers if n in h[1] and abs(h[0] - i) <= PAIR_LINES]
+            paired = [header_owner(p, h[2], names) for h in headers if n in h[1] and 0 < h[0] - i <= PAIR_LINES]
             ours = [(process, pid) for who, process, pid in paired if who == OURS]
             for process, pid in ours:
                 add(process, "signal", pid, i, line)
