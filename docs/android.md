@@ -1093,19 +1093,28 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `files_per_second=<n> sdk=<n>` [S7], `cursor_write_ms=` (media de 200 escrituras del cursor en un almacén propio) y
   `unlisted=`/`truncated=`; falla si una carpeta del almacenamiento compartido no se pudo listar, que dejaría todas las
   pasadas incompletas, tarea 20) y `boot_starts_watch_service_on_this_sdk` (`boot-prepare` deja el módulo encendido
-  con tiempo real y el filtro apagado; `adb reboot` y `wait-for-device`; la CI lee si `FileWatchService` corre en
+  con tiempo real y el filtro apagado; reinicio del sistema con `svc power reboot`, reconocido por un `boot_id` nuevo
+  y `sys.boot_completed=1`; la CI lee si `FileWatchService` corre en
   primer plano antes de `boot-check`, porque `am instrument` para la app, y lo pasa con `-e e2eBootService`: `running`
   en 60 s; si aparece más tarde, hasta 180 s, `late`, que también falla, con su tiempo como medida; antes del paso de
   comprobación imprime lo que dejó el arranque en logcat: las trazas de depuración `boot receiver:` y `boot watch:`
   —dueño, modo y negativa— (solo en la compilación de depuración), los avisos de la app, las líneas del sistema que la
   nombran y su estado `stopped=`. Ciclo 8 de la CI: en API 34 el servicio no estaba a los 60 s y sin el registro del
-  arranque no se pudo saber por qué; en 37.0 y 37.2 arrancó por `BOOT_COMPLETED` en 9 y 13 s. Ciclo 9: en API 34 el
-  receptor corrió unos 9 s después de `BOOT_COMPLETED` y decidió `owner=NONE` —módulo apagado o sin «Acceso a todos
-  los archivos», no una negativa de Android—, con `adb reboot`, que reinicia desde init sin el apagado del sistema, y
-  con los permisos dados por `appops set` en esa misma sesión. Desde entonces la CI reinicia como un usuario, con
-  `svc power reboot` (apagado del sistema), reconoce el reinicio por un `boot_id` nuevo, imprime `appops get` de
-  `MANAGE_EXTERNAL_STORAGE` y `ACTIVATE_VPN` antes y después, y `boot-check` registra el módulo, el tiempo real y el
-  acceso que lee tras el reinicio) y
+  arranque no se pudo saber por qué; en 37.0 y 37.2 arrancó por `BOOT_COMPLETED` en 9 y 13 s. Ciclo 9: el reinicio
+  era brusco (`adb reboot`, que init hace sin el apagado del sistema) y los permisos se habían dado con `appops set` en
+  esa misma sesión; en API 34 el receptor corrió unos 9 s después de `BOOT_COMPLETED` y decidió `owner=NONE` —módulo
+  apagado o sin «Acceso a todos los archivos», no una negativa de Android—, mientras que en 35, 36 y 37 el mismo flujo
+  eligió el servicio. Desde entonces la CI reinicia como un usuario, con `svc power reboot` (apagado del sistema),
+  imprime `appops get` de `MANAGE_EXTERNAL_STORAGE` y `ACTIVATE_VPN` antes y después, y `boot-check` registra el
+  módulo, el tiempo real y el acceso que lee tras el reinicio. Ciclo 10: en API 34 el permiso seguía concedido antes y
+  después del reinicio, la decisión fue `owner=SERVICE … access=true` y `FileWatchService` corría 9 s después del
+  arranque; también en verde en 35, 36, 37.0 y 37.2. **Estado de la causa:** que el reinicio brusco perdiera el
+  permiso recién cambiado (Android guarda los cambios de permisos especiales en disco más tarde o en su apagado) es la
+  explicación que apoyan los dos ciclos, no un hecho medido: la pérdida del permiso tras el reinicio brusco nunca se
+  observó directamente (el ciclo 9 no imprimía el acceso). **Lo que puede ver un usuario:** si el móvil se apaga de
+  golpe (sin batería, un cuelgue del sistema) poco después de conceder «Acceso a todos los archivos», puede que
+  Android no haya guardado el permiso; entonces la app muestra el acceso como no concedido y no vigila los archivos
+  hasta que se conceda otra vez. Un reinicio normal lo guarda) y
   `sticky_restart_brings_the_watch_service_back` (`sticky-check`, tarea 19, §14: la CI abre la app con esos ajustes, ve
   `FileWatchService` en primer plano, manda la app al fondo, declara un `kill` de `main` y mata el proceso principal con
   `su 0 kill -9`; espera hasta 180 s a que el servicio vuelva en primer plano en un proceso nuevo y lo pasa con
@@ -1248,7 +1257,7 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   de un proceso aún sin especializar (`zygote`, `zygote64`, `usap64`, `app_process64`, `main`), uno vacío o un texto
   que no es nombre de proceso (espacios, paréntesis): justo lo que imprime una caída nuestra antes o durante la
   especialización, o con la memoria rota. Una línea que nombra uno de nuestros procesos se etiqueta con ese nombre, no
-  con lo que fue su pid (m2). Tras `adb reboot` la CI escribe en el registro continuo la línea
+  con lo que fue su pid (m2). Tras el reinicio (`svc power reboot`) la CI escribe en el registro continuo la línea
   `e2e-faults: device rebooted, pid map reset`, y las líneas que siguen se leen solo con los procesos arrancados
   después (m3: los demonios del arranque reutilizan los pids de la app).
 - **Estrés de primer plano** (solo a mano: `workflow_dispatch` con `foreground_stress`, más `foreground_stress_runs`,
@@ -2456,8 +2465,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   corren `AnalyzerEndToEndTest` (con las dos variantes del objetivo), sus dos fases y la prueba del permiso, cada una en
   su paso, y `AppScanWorkerEndToEndTest` (tope de 900 s); al final, `FileScanEndToEndTest` y `WatchEndToEndTest` (Plan
   5b, tareas 27 y 28), cada fase en su paso, con el señuelo `e2e-decoy.apk` instalado, el reemplazo en segundo plano
-  del escaneo de apps, el reinicio sticky (`su 0 kill -9`) y un `adb reboot` (el lector del registro continuo se pone
-  al día, se para y se arranca de nuevo tras él, detrás de la marca de reinicio); la ejecución principal excluye las
+  del escaneo de apps, el reinicio sticky (`su 0 kill -9`) y un reinicio del sistema con `svc power reboot` (el lector
+  del registro continuo se pone al día, se para y se arranca de nuevo tras él, detrás de la marca de reinicio); la ejecución principal excluye las
   cinco clases. Dos patas más de la matriz, API 35 y 36 (`measure-only`), solo miden los disparadores de
   `WatchEndToEndTest` y no son checks obligatorios. Antes de cada
   `adb logcat -c` entre pasos, el registro continuo se pone al día (`clear_log`, menor m2 de la tarea 7). Cada paso
