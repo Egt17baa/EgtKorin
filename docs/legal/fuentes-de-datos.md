@@ -1029,8 +1029,9 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   `license: "CC-BY-4.0"`; y `id: "echap-stalkerware-domains"`, `kind: "malware"`,
   `format: "domains"`, `url` la de `generated/hosts`, `archive: null`, `auth: null`,
   `license: "CC-BY-4.0"`. Ambas con `legal: "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"`.
-- **Condiciones abiertas** (cada una con su dueño; la Tarea 29 del Plan 5b copia esta lista a
-  `pendientes-plan-5b.md`):
+- **Condiciones abiertas** (cada una con su dueño; la revisión final de la Tarea 29 del Plan 5b copia esta lista al
+  fichero de pendientes del plan, `docs/superpowers/plans/…-pendientes-plan-5b.md`, que crea esa revisión: aún no
+  existe):
   - (f) el aviso legal futuro lleva la salvedad sobre datos de terceros — plan que redacte el aviso legal.
   - (g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 (§4.3).
   - Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada Echap —
@@ -1042,8 +1043,11 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
     «Antes de eliminar» antes del diálogo del sistema, nada automático). Dueño: el titular (la decisión y el lugar
     del plan) y ese plan (la implementación); su commit de cierre quita esta condición de la lista. Mientras siga
     aquí, `scripts/test_data_files.py` (`EchapVictimSafetyGate`) falla en `main` y en un pull request a `main`.
-    Nota: el enlace `stopstalkerware.org/information-for-survivors/` que cita esta ficha da 404 (2026-12-12);
-    no se enlaza en la app.
+    La release del APK queda cubierta porque solo incluye la instantánea `lists-current`, que solo se firma y publica
+    desde `main` (`lists.yml`, `scripts/fetch_snapshot.py`).
+    Nota: el enlace `stopstalkerware.org/information-for-survivors/` que cita esta ficha da 404 (2026-12-12); el
+    contenido para víctimas está hoy en `stopstalkerware.org/stalkerware-detection-removal-and-prevention/`
+    (comprobado el 2026-12-12 por la adenda del dictamen). Ninguno de los dos se enlaza en la app.
 - **Riesgo de una entrada errónea** (un dominio, una app o un archivo legítimos): es el de las fuentes ESET o Cisco Talos, con el
   matiz propio de Echap descrito arriba («Riesgo propio de esta fuente»: empresas que presentan sus apps como «control
   parental»). Se cubre igual: `data/never-block.txt` al compilar, las exclusiones de `data/hashes-allow.txt` y el cauce
