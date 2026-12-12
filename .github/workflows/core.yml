@@ -54,6 +54,13 @@ jobs:
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt --no-self-update
           cd core/fuzz && cargo "+$NIGHTLY" fmt --check
+      # fuzz-smoke runs only on schedule and by hand, so a type change in core could break a fuzz target
+      # unseen (Rust audit I1: jni_scan_app stopped compiling for days). Type-check every target on every
+      # push with the same dated nightly and the `--cfg fuzzing` that cargo-fuzz passes; nothing is linked or run.
+      - name: fuzz targets compile
+        env:
+          RUSTFLAGS: --cfg fuzzing
+        run: cd core/fuzz && cargo "+$NIGHTLY" check --locked --bins
       - name: clippy
         run: cd core && cargo clippy --locked --all-targets -- -D warnings
       - name: test

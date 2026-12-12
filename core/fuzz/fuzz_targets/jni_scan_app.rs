@@ -102,7 +102,9 @@ fuzz_target!(|data: &[u8]| {
     assert!(found.dex_bytes_read <= budget.dex_bytes + 1);
     let reply = encode_app_reply(&found);
     let parsed = parse_reply(&reply, ReplyKind::App).expect("the analyzer's own reply validates");
-    let Reply::App(r) = &parsed;
+    let Reply::App(r) = &parsed else {
+        panic!("an app reply parsed with ReplyKind::App must be Reply::App");
+    };
     assert_eq!(r.trackers, found.trackers);
     assert_eq!(r.dex_bytes, found.dex_bytes_read);
     assert_eq!(parsed.to_json().into_bytes(), reply);
