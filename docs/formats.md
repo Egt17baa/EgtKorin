@@ -1289,12 +1289,11 @@ hashes, así que no puede dejar fuera precisamente la entrada que la app reconoc
    los permisos que no son `android.permission.*` (la puntuación de riesgo solo lee esos); las entradas
    que ni tienen hallazgo ni parecen ejecutables; los hallazgos salvo el primero (un archivo con
    hallazgos sigue teniendo uno); los demás permisos; y por último las entradas con hallazgo o
-   ejecutables. Las rutas de lo que queda tienen entonces 32 bytes (`…` y los 32 últimos), o lo corto
-   que haga falta antes de dejar fuera una entrada con hallazgo o ejecutable; el sitio que sobra vuelve
-   a las rutas.
+   ejecutables. Mientras tanto las rutas de los hallazgos (las que ve el usuario) tienen 32 bytes (`…` y
+   los 32 últimos) y las de las entradas se quedan en `…` (nadie las lee), para conservar tantos hashes
+   como quepan; si al final sobra sitio para todas las rutas con 32 bytes o más, se les da.
 
-Una respuesta lleva como mucho unos 2 900 hashes distintos (unos 2 100 si deja fuera entradas y
-ninguna es de las marcadas o ejecutables). Lo que aun así no cabe **queda fuera y el resultado es
+Una respuesta lleva como mucho unos 2 900 hashes distintos. Lo que aun así no cabe **queda fuera y el resultado es
 «incompleto» (`result_limit`), nunca limpio**.
 
 `parse_reply(bytes, kind)` (y `nativeParseAnalysis`) exige, por este orden:

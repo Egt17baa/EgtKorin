@@ -379,14 +379,13 @@ const RESULT_LIMIT: &str = "result_limit";
 ///    `android.permission.*` (the risk score reads only those); entries
 ///    that are neither flagged nor executable; findings past the first (a
 ///    file with findings still has one); the other permissions; and last
-///    the flagged and executable entries. Paths are then 32 bytes (`…` and
-///    the last 32), or as short as it takes before a flagged or executable
-///    entry is left out; what room is left goes back to the paths of what
-///    was kept.
+///    the flagged and executable entries. Meanwhile finding paths are 32
+///    bytes (`…` and the last 32) and entry paths stay at their shortest
+///    (nothing reads them), so as many hashes as possible are kept; if
+///    room is left for every path at 32 bytes or more, all get it.
 ///
-/// A reply carries at most about 2 900 distinct hashes (about 2 100 when
-/// something is left out and no flagged or executable entry is): past that
-/// some are not sent, and `result_limit` says the result is partial.
+/// A reply carries at most about 2 900 distinct hashes: past that some are
+/// not sent, and `result_limit` says the result is partial.
 pub fn encode_file_reply(a: &FileAnalysis) -> Vec<u8> {
     let (mut r, limited, executable) = FileReply::from_analysis(a);
     if limited {
@@ -401,10 +400,11 @@ pub fn encode_file_reply(a: &FileAnalysis) -> Vec<u8> {
 
 /// What a shortened path starts with.
 const ELLIPSIS: &str = "…";
-/// Bytes of each path kept (after [`ELLIPSIS`]) when a reply that does not
-/// fit even with the shortest paths leaves entries out: a readable name for
-/// what is kept, about 2 100 hashes instead of 2 900. The last flagged and
-/// executable entries to leave out are tried with the shortest paths first.
+/// Bytes of each finding path kept (after [`ELLIPSIS`]) when a reply that
+/// does not fit even with the shortest paths leaves something out: the
+/// user sees finding paths, so they keep a readable name. Entry paths stay
+/// at their shortest then (nothing reads them; review I-1): every byte goes
+/// to hashes, about 2 900 of them.
 const DROP_PATH_BYTES: usize = 32;
 
 /// `path` in at most `max` bytes plus [`ELLIPSIS`]: unchanged if it is
@@ -551,12 +551,13 @@ impl FileReply {
         let findings = std::mem::take(&mut self.findings);
         let entries = std::mem::take(&mut self.entries);
         if let Some(max) = self.longest_paths(&findings, &entries, 0) {
-            self.set_paths(&findings, &entries, max);
+            self.set_paths(&findings, max, &entries, max);
             return;
         }
         // Even the shortest paths do not fit, so something is left out:
-        // what is kept keeps a readable name ([`DROP_PATH_BYTES`]).
-        self.set_paths(&findings, &entries, DROP_PATH_BYTES);
+        // findings keep a readable name ([`DROP_PATH_BYTES`]), entries the
+        // shortest path, so that as many hashes as possible are kept.
+        self.set_paths(&findings, DROP_PATH_BYTES, &entries, 0);
         let platform = match self.apk.as_mut() {
             Some(apk) => {
                 apk.permissions.sort_by_key(|p| !is_platform_permission(p));
@@ -571,20 +572,16 @@ impl FileReply {
             || self.keep(entries_of, ranked)
             || self.keep(findings_of, 1)
             || self.keep(permissions_of, 0)
-            || {
-                // Only flagged and executable entries are left to drop:
-                // with the shortest paths, as many of them as fit.
-                let nf = self.findings.len();
-                self.set_paths(&findings[..nf], &entries[..ranked.min(entries.len())], 0);
-                self.keep(entries_of, 0)
-            };
+            || self.keep(entries_of, 0);
         if fits {
-            // What was kept is a prefix of each list: give it what room is
-            // left, as long paths as fit.
+            // What was kept is a prefix of each list: if there is room for
+            // every path at the findings' length or longer, give it to all.
             let (nf, ne) = (self.findings.len(), self.entries.len());
             let (findings, entries) = (&findings[..nf], &entries[..ne]);
-            let max = self.longest_paths(findings, entries, 0).unwrap_or(0);
-            self.set_paths(findings, entries, max);
+            match self.longest_paths(findings, entries, DROP_PATH_BYTES) {
+                Some(max) => self.set_paths(findings, max, entries, max),
+                None => self.set_paths(findings, DROP_PATH_BYTES, entries, 0),
+            }
         }
         if !self.fits() {
             // Unreachable: a finding of at most 4 KiB, a package and 256
@@ -688,19 +685,25 @@ impl FileReply {
     }
 
     /// Puts `findings` and `entries` back as the reply's lists, their paths
-    /// shortened to `max` (see [`shorten`]).
-    fn set_paths(&mut self, findings: &[ReplyFinding], entries: &[ReplyEntry], max: usize) {
+    /// shortened to `finding_max` and `entry_max` (see [`shorten`]).
+    fn set_paths(
+        &mut self,
+        findings: &[ReplyFinding],
+        finding_max: usize,
+        entries: &[ReplyEntry],
+        entry_max: usize,
+    ) {
         self.findings = findings
             .iter()
             .map(|f| ReplyFinding {
                 code: f.code.clone(),
-                path: shorten(&f.path, max).into_owned(),
+                path: shorten(&f.path, finding_max).into_owned(),
             })
             .collect();
         self.entries = entries
             .iter()
             .map(|e| ReplyEntry {
-                path: shorten(&e.path, max).into_owned(),
+                path: shorten(&e.path, entry_max).into_owned(),
                 sha256: e.sha256.clone(),
             })
             .collect();

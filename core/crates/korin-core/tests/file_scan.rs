@@ -1788,7 +1788,9 @@ fn reply_over_cap_keeps_likely_executable_entries_first() {
     let a = analyze(&deflated(&files));
     assert!(a.issues.is_empty(), "{:?}", a.issues);
     let (matched, issues) = app_view(&a, &known(&[&evil]));
-    assert_eq!(matched, vec!["zz/update.dat"]);
+    // The hash is sent; its path is at its shortest (`…`: entries are being
+    // left out, and the app never reads entry paths; review I-1).
+    assert_eq!(matched.len(), 1, "{matched:?}");
     assert_eq!(issues, vec!["result_limit"]);
 }
 
@@ -1836,5 +1838,29 @@ fn reply_that_cannot_fit_stays_incomplete_never_clean() {
     // Over 2 900 distinct hashes never fit in 256 KiB: this one is left
     // out, and the result says it is partial.
     assert!(matched.is_empty(), "{matched:?}");
+    assert_eq!(issues, vec!["result_limit"]);
+}
+
+/// Review I-1: when even the shortest paths do not fit, plain entries are
+/// left out with their paths at the shortest (nothing reads entry names),
+/// so a reply keeps about 2 880 hashes, not 2 130: a known plain file at
+/// position 2 500 of 3 500 long-named photos is still sent.
+#[test]
+fn reply_over_cap_drops_plain_entries_at_shortest_paths() {
+    let names: Vec<String> = (0..3500)
+        .map(|i| format!("DCIM/Camera/IMG_20261201_{i:06}.jpg"))
+        .collect();
+    let mut bodies: Vec<Vec<u8>> = (0..3500u32).map(|i| i.to_le_bytes().to_vec()).collect();
+    let evil: &[u8] = b"fabricated known sample, a plain file";
+    bodies[2500] = evil.to_vec();
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(&bodies)
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let a = analyze(&deflated(&files));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    let (matched, issues) = app_view(&a, &known(&[evil]));
+    assert_eq!(matched.len(), 1, "{matched:?}");
     assert_eq!(issues, vec!["result_limit"]);
 }

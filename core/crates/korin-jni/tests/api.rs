@@ -2308,8 +2308,8 @@ fn name_too_long_is_limit() {
 
 /// The encoder never sends more than 256 KiB: past what fits even with
 /// the shortest paths, entries are left out from the end and
-/// `result_limit` says so; what is kept validates, in order, each path
-/// whole or `…` and its end (Rust audit I2).
+/// `result_limit` says so; what is kept validates, in order, with the
+/// shortest entry paths (Rust audit I2, review I-1).
 #[test]
 fn file_reply_over_256k_drops_entries_and_says_result_limit() {
     use korin_core::scan::{FileAnalysis, FileFinding, FileFormat, FindingCode, encode_file_reply};
@@ -2339,23 +2339,20 @@ fn file_reply_over_256k_drops_entries_and_says_result_limit() {
     };
     assert_eq!(r.issues, vec!["ratio", "result_limit"]);
     assert_eq!(r.findings.len(), 1);
-    // About 2 100 hashes with 32-byte paths, then the room left to the paths.
+    // About 2 880 hashes: with entries left out, entry paths stay at their
+    // shortest (review I-1); the finding keeps its (short) name.
     assert!(
-        r.entries.len() > 2_000 && r.entries.len() < entries.len(),
+        r.entries.len() > 2_800 && r.entries.len() < entries.len(),
         "{}",
         r.entries.len()
     );
+    assert_eq!(r.findings[0].path, "dir/x.apk");
     for (got, want) in r.entries.iter().zip(&entries) {
-        let end = got.path.strip_prefix('…').expect("shortened");
-        assert!(end.len() >= 32 && want.0.ends_with(end), "{}", got.path);
+        assert_eq!(got.path, "…");
         assert_eq!(got.sha256, hex::encode(want.1));
     }
-    // Close to the cap: one more byte per path would not have fitted.
-    assert!(
-        bytes.len() + r.entries.len() + 3 > MAX_REPLY_BYTES,
-        "{}",
-        bytes.len()
-    );
+    // Close to the cap: one more entry would not have fitted.
+    assert!(bytes.len() + 92 > MAX_REPLY_BYTES, "{}", bytes.len());
     // A reply that fits is sent whole, without `result_limit`.
     let small = FileAnalysis {
         entries: entries[..10].to_vec(),
@@ -2427,9 +2424,10 @@ fn file_reply_over_256k_keeps_executable_and_flagged_entries() {
     assert_eq!(r.issues, vec!["result_limit"]);
     // Flagged first, then executable, then plain entries as room allows.
     assert_eq!(r.entries[0].sha256, hex::encode(sha_of(b"flagged")));
-    assert_eq!(r.entries[0].path, "payload/flagged.bin");
+    // Entry paths at their shortest while entries are left out (review I-1).
+    assert_eq!(r.entries[0].path, "…");
     assert_eq!(r.entries[1].sha256, hex::encode(sha_of(b"executable")));
-    assert_eq!(r.entries[1].path, "lib/arm64-v8a/libx.so");
+    assert_eq!(r.entries[1].path, "…");
     assert!(
         r.entries.len() > 1_000 && r.entries.len() < 6_002,
         "{}",
