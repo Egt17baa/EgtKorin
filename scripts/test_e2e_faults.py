@@ -237,11 +237,12 @@ class NamedLines(unittest.TestCase):
         added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)), line(2, self.UWB_DEBUG % (ANALYZER, ANALYZER))]
         self.assertVerdict(ef.GREEN, run(added))
 
-    def test_nameless_line_next_to_a_foreign_crash_on_our_old_pid_keeps_the_pid_rule(self):
-        # Review of 27+28 m1: a line with no name keeps the pid rule, whatever the named lines of its pid say.
+    def test_tombstone_paired_with_a_foreign_crash_on_our_old_pid_is_not_ours(self):
+        # Director decisions 6 §18 (replaces review of 27+28 m1's pin for tombstoned's line): tombstoned's line takes
+        # the name of its crash's header.
         added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)), line(2, self.UWB_DEBUG % (ANALYZER, ANALYZER)),
                  line(3, "I tombstoned: received crash request for pid %s" % ANALYZER)]
-        self.assertVerdict(ef.RED, run(added))
+        self.assertVerdict(ef.GREEN, run(added))
 
     # Review of 27+28 I1: a name that is no process's own is no name: on our pid, red.
     PLACEHOLDERS = ("<unknown>", "<pre-initialized>", "zygote64", "zygote", "zygote32", "usap64", "usap32",
@@ -342,6 +343,85 @@ class NamedLines(unittest.TestCase):
         added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)),
                  line(2, "F DEBUG   : pid: %s, tid: %s, name: x  >>> %s:analyzer <<<" % (ANALYZER, ANALYZER, PKG))]
         self.assertVerdict(ef.RED, run(added))
+
+
+class TombstonedPairing(unittest.TestCase):
+    """Director decisions 6 §18: tombstoned's «received crash request for pid N» is attributed by the header of the
+    same crash (debuggerd's or libc's), N being that crash's pid or one of its thread ids; with no header it keeps
+    the pid rule. The lines are those of run 48910483970 (API 34 and 37.2), with this file's pids."""
+    TOMB = "I tombstoned: received crash request for pid %s"
+    # 37.2: the image's UWB HAL, its pid one that had been ours; tombstoned first, debuggerd's header 11 ms later.
+    UWB_DEBUG = NamedLines.UWB_DEBUG
+    # 34: the declared analyzer crash; tombstoned names a binder thread of the analyzer (here: main's old pid).
+    AN_FATAL = ("F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid %s (binder:%s_2), "
+                "pid %s (AnalyzerService)")
+    AN_DEBUG = ("F DEBUG   : pid: %s, tid: %s, name: binder:%s_2  >>> " + PKG + ":analyzer:" + PKG
+                + ".analyzer.FileAnalyzerService <<<")
+
+    def assertVerdict(self, want, result):
+        verdict, report = result
+        self.assertEqual(want, verdict, "\n".join(report))
+        return "\n".join(report)
+
+    def test_a_uwb_crash_on_a_pid_that_was_ours_is_not_ours(self):
+        for pid in (ANALYZER, MAIN):
+            with self.subTest(pid=pid):
+                # The 37.2 shape: tombstoned's line before debuggerd's header, and with libc's line too.
+                self.assertVerdict(ef.GREEN, run([line(1, self.TOMB % pid), line(2, self.UWB_DEBUG % (pid, pid))]))
+                self.assertVerdict(ef.GREEN, run([line(0, NamedLines.UWB_FATAL % (pid, pid)), line(1, self.TOMB % pid),
+                                                  line(2, self.UWB_DEBUG % (pid, pid))]))
+
+    def test_declared_analyzer_crash_whose_tombstone_names_a_tid_is_counted_once(self):
+        # The 34 shape: the analyzer (pid 6000) aborts on its binder thread, whose id was main's pid; declared once.
+        crash, tid = "6000", MAIN
+        added = [declare("analyzer", 1, n=0),
+                 line(1, "I ActivityManager: Start proc %s:%s:analyzer:%s.analyzer.FileAnalyzerService/u0i78 for s"
+                      % (crash, PKG, PKG)),
+                 line(2, self.AN_FATAL % (tid, crash, crash)), line(3, self.TOMB % tid),
+                 line(4, self.AN_DEBUG % (crash, tid, crash))]
+        report = self.assertVerdict(ef.GREEN, run(added))
+        self.assertIn("declared faults found as declared", report)
+        self.assertNotIn("process main", report)
+        # One fault: a second declared one would be missing.
+        self.assertVerdict(ef.RED, run([declare("analyzer", 2, n=0)] + added[1:]))
+        # And it is the analyzer's, not main's.
+        self.assertVerdict(ef.RED, run([declare("main", 1, n=0)] + added[1:]))
+
+    def test_undeclared_crash_of_ours_with_its_headers_is_red(self):
+        crash, tid = "6000", "6011"
+        for headers in ([2, 3, 4], [3, 4], [2, 3]):
+            with self.subTest(headers=headers):
+                lines = {2: line(2, self.AN_FATAL % (tid, crash, crash)), 3: line(3, self.TOMB % tid),
+                         4: line(4, self.AN_DEBUG % (crash, tid, crash))}
+                report = self.assertVerdict(ef.RED, run([lines[k] for k in headers]))
+                self.assertIn("process analyzer: signal fault undeclared (pid %s)" % crash, report)
+        # Only the tombstone line of the crash reaches the window with its header: still ours.
+        main_header = line(4, "F DEBUG   : pid: 6100, tid: 6101, name: x  >>> %s <<<" % PKG)
+        report = self.assertVerdict(ef.RED, run([line(3, self.TOMB % "6101"), main_header]))
+        self.assertIn("process main: signal fault undeclared (pid 6100)", report)
+
+    def test_unpaired_tombstone_on_our_pid_is_red(self):
+        for pid in (MAIN, ANALYZER):
+            with self.subTest(pid=pid):
+                self.assertVerdict(ef.RED, run([line(1, self.TOMB % pid)]))
+                # Another crash nearby, on other numbers, does not pair.
+                self.assertVerdict(ef.RED, run([line(1, self.TOMB % pid), line(2, self.UWB_DEBUG % ("777", "777"))]))
+                # A header of the same number too far away is another crash.
+                far = [line(1, self.TOMB % pid)] + [line(2, "I filler: x")] * ef.PAIR_LINES + [
+                    line(3, self.UWB_DEBUG % (pid, pid))]
+                self.assertVerdict(ef.RED, run(far))
+
+    def test_tombstone_paired_with_an_unreadable_header_keeps_the_pid_rule(self):
+        unreadable = line(2, "F DEBUG   : pid: %s, tid: %s, name: x  >>> <unknown> <<<" % (ANALYZER, ANALYZER))
+        self.assertVerdict(ef.RED, run([line(1, self.TOMB % ANALYZER), unreadable]))
+        # A foreign header and an unreadable one for the same number: not all foreign, so the pid rule.
+        self.assertVerdict(ef.RED, run([line(1, self.TOMB % ANALYZER), unreadable,
+                                        line(3, self.UWB_DEBUG % (ANALYZER, ANALYZER))]))
+
+    def test_tombstone_paired_with_our_header_on_an_unknown_pid_is_red(self):
+        report = self.assertVerdict(ef.RED, run([line(1, self.TOMB % "7001"),
+                                                 line(2, self.AN_DEBUG % ("7000", "7001", "7000"))]))
+        self.assertIn("process analyzer: signal fault undeclared (pid 7000)", report)
 
 
 class KillReasons(unittest.TestCase):
