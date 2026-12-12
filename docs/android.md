@@ -2088,10 +2088,14 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   y al final pide `checkError()`: un proveedor que murió o cerró con error tampoco deja una copia cortada. Un error de
   `poll` que no es `EINTR` es una `IOException`, nunca una espera en bucle. La tubería de más de 256 MiB que solo se
   hashea pide también `checkError()` después del hash: si su proveedor falló, no hay hash (`unreadable`), nunca el
-  de lo leído (revisión de la Tarea 14, O-2). **Riesgo residual:** un
+  de lo leído (revisión de la Tarea 14, O-2). **Sin tamaño declarado (CRY-021, Tarea 29):** un
   proveedor que entrega una tubería no fiable (sin `createReliablePipe`), no declara su tamaño
-  (`OpenableColumns.SIZE`) y se corta antes de tiempo no se puede distinguir de un archivo completo; esa copia se
-  analiza como el archivo entero. Con un tamaño declarado, el corte sí se detecta y se rechaza.
+  (`OpenableColumns.SIZE`) y se corta antes de tiempo no se puede distinguir de un archivo completo. Por eso
+  `ProviderGate.stage` solo da la copia por entera con un tamaño declarado (y entonces el corte se detecta y se
+  rechaza) o con un descriptor que es un archivo normal cuyo tamaño de `fstat` es el de la copia; si no,
+  `StagedDocument.sizeConfirmed` es falso y `FileVerdicts.decide` añade `size_unconfirmed`: «Análisis parcial» («No se
+  pudo comprobar que el archivo llegó entero»), nunca «Sin coincidencias» completo. Una coincidencia de hash sigue
+  valiendo: lo leído es exactamente malware conocido.
 - **Cola de archivos** (tarea 16; `files/FileScanQueue`, `AppGraph.fileQueue`): un archivo a la vez, con un
   `Mutex`; con el módulo apagado (`Settings.filesEnabled`, que llega a `false`) o sin «Acceso a todos los archivos»
   (`StorageAccessMonitor.check()` al empezar cada llamada; un estado desconocido nunca cuenta como concedido) no

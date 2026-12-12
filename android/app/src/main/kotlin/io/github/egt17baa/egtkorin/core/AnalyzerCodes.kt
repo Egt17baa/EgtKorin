@@ -40,6 +40,7 @@ object AnalyzerCodes {
             "invalid_reply",
             "no_hash_list",
             "engine_unavailable",
+            "size_unconfirmed",
         )
 
     /** What the rules found: the analyzer's codes, then `apk_high_risk`, which the app adds from `RiskScorer`. */
@@ -64,5 +65,6 @@ object AnalyzerCodes {
             "invalid_reply",
             "no_hash_list",
             "engine_unavailable",
+            "size_unconfirmed",
         )
 }

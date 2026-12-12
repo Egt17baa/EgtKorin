@@ -228,7 +228,8 @@ class PickedScans internal constructor(
             withTimeout(fileBudgetMs) {
                 gate.stage(uri, fileBudgetMs).use { staged ->
                     val scan = staged.open().use { engine.scan(it) }
-                    val decision = FileVerdicts.decide(scan)
+                    val unconfirmed = if (staged.sizeConfirmed) emptyList() else listOf(ProviderGate.SIZE_UNCONFIRMED)
+                    val decision = FileVerdicts.decide(scan, unconfirmed)
                     val movable = decision.verdict in MOVABLE && scan.hash.sha256 != null && deletable(uri)
                     PickedResult(uri, staged.name, scan, decision, movable)
                 }

@@ -1355,6 +1355,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `invalid_reply` | cola de la app (Tarea 16) | La respuesta del analizador no validó. |
 | `no_hash_list` | cola de la app (Tarea 16) | No hay lista `hashes` instalada: solo reglas. |
 | `engine_unavailable` | cola de la app (Tarea 16) | El motor nativo no está disponible. |
+| `size_unconfirmed` | cola de la app (Tarea 29, CRY-021) | Un archivo elegido o compartido sin tamaño declarado llegó por un descriptor que no es un archivo normal (una tubería): nada confirma que la copia sea el archivo entero. Una coincidencia de hash sigue valiendo. |
 
 #### Códigos de hallazgos
 

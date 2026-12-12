@@ -315,6 +315,7 @@
     <string name="files_issue_invalid_reply">La respuesta del analizador no era válida y se ha descartado</string>
     <string name="files_issue_no_hash_list">Aún no hay una lista de muestras con la que comparar</string>
     <string name="files_issue_engine_unavailable">El motor de análisis no está disponible</string>
+    <string name="files_issue_size_unconfirmed">No se pudo comprobar que el archivo llegó entero</string>
     <!-- Archivos: avisos. Una coincidencia suena; la pantalla de bloqueo solo dice «Aviso de EgtKorin sobre un archivo». -->
     <string name="files_alert_channel">Avisos de archivos</string>
     <string name="files_alert_moved_title">Coincidencia con malware conocido, movida a la cuarentena: %1$s</string>

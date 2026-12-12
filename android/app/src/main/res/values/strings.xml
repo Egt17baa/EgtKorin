@@ -315,6 +315,7 @@
     <string name="files_issue_invalid_reply">The analyser\'s answer was not valid and was discarded</string>
     <string name="files_issue_no_hash_list">There is no list of samples to compare with yet</string>
     <string name="files_issue_engine_unavailable">The analysis engine is not available</string>
+    <string name="files_issue_size_unconfirmed">It could not be confirmed that the whole file arrived</string>
     <!-- Archivos: avisos. Una coincidencia suena; la pantalla de bloqueo solo dice «Aviso de EgtKorin sobre un archivo». -->
     <string name="files_alert_channel">File alerts</string>
     <string name="files_alert_moved_title">Known-malware match, moved to quarantine: %1$s</string>

@@ -45,6 +45,20 @@ class FileVerdictsTest {
     private fun decide(o: FileScanOutcome) = FileVerdicts.decide(o)
 
     @Test
+    fun a_copy_nothing_proves_whole_is_never_complete() {
+        // CRY-021: the app's own `size_unconfirmed`, after the scan's issues.
+        val unconfirmed = listOf(ProviderGate.SIZE_UNCONFIRMED)
+        val clean = FileVerdicts.decide(outcome(), unconfirmed)
+        assertEquals(FileStatus.PARTIAL, clean.status)
+        assertEquals(FileVerdict.NO_MATCH, clean.verdict)
+        assertEquals(unconfirmed, clean.issues)
+        val known = FileVerdicts.decide(outcome(hash = hash(known = true)), unconfirmed)
+        assertEquals("what was read is known malware", FileVerdict.KNOWN_MALWARE, known.verdict)
+        assertEquals(FileStatus.PARTIAL, known.status)
+        assertEquals("the same scan, confirmed", FileStatus.COMPLETE, decide(outcome()).status)
+    }
+
+    @Test
     fun known_entry_wins() {
         val d =
             decide(

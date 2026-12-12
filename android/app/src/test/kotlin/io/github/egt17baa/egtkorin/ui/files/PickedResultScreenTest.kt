@@ -139,6 +139,30 @@ class PickedResultScreenTest {
     }
 
     @Test
+    fun a_copy_nothing_proves_whole_is_partial_and_says_so() {
+        // CRY-021: a pipe with no declared size.
+        show(
+            PickedResultState(
+                total = 1,
+                analysed = 1,
+                results =
+                    listOf(
+                        result(
+                            1,
+                            FileVerdict.NO_MATCH,
+                            status = FileStatus.PARTIAL,
+                            issues = listOf(ProviderGate.SIZE_UNCONFIRMED),
+                        ),
+                    ),
+            ),
+        )
+
+        lazy("Análisis parcial")
+        lazy("No se pudo comprobar que el archivo llegó entero", substring = true)
+        assertEquals("never «Sin coincidencias»", 0, count("Sin coincidencias"))
+    }
+
+    @Test
     fun move_offered_only_when_provider_supports_delete() {
         show(
             PickedResultState(
@@ -359,4 +383,6 @@ private object NoCalls : DocumentCalls {
     override fun delete(uri: Uri): Boolean = error("never called")
 
     override fun checkError(pfd: ParcelFileDescriptor) = Unit
+
+    override fun regularFileSize(pfd: ParcelFileDescriptor): Long? = error("never called")
 }

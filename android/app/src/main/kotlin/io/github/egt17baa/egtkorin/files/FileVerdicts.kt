@@ -37,7 +37,8 @@ data class FileDecision(
  * 6. otherwise [FileStatus.COMPLETE] / [FileVerdict.NO_MATCH].
  *
  * A known match or a risk with anything missing is [FileStatus.PARTIAL]. Nothing incomplete is ever «Sin
- * coincidencias» complete.
+ * coincidencias» complete. [appIssues] are the app's own reasons, after the scan's (`size_unconfirmed`, CRY-021: a
+ * picked or shared copy that nothing proves whole); a known hash of what was read still counts.
  */
 object FileVerdicts {
     /** `nativeNameFindings` bit 0: a misleading double extension. */
@@ -54,8 +55,11 @@ object FileVerdicts {
     private const val TOO_LARGE = "too_large"
     private const val UNREADABLE = "unreadable"
 
-    fun decide(scan: FileScanOutcome): FileDecision {
-        val issues = issuesOf(scan)
+    fun decide(
+        scan: FileScanOutcome,
+        appIssues: List<String> = emptyList(),
+    ): FileDecision {
+        val issues = (issuesOf(scan) + appIssues).distinct()
         val findings = findingsOf(scan)
         val hash = scan.hash
         val known = (hash.known && hash.sha256 != null) || scan.knownEntries.isNotEmpty()

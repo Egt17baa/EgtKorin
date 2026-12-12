@@ -223,6 +223,62 @@ class PickedScansTest {
         }
 
     @Test
+    fun a_pipe_cut_short_with_no_declared_size_is_a_partial_analysis() =
+        runBlocking {
+            // CRY-021: the copy is a prefix of the document; nothing says so but the missing size.
+            val uri = document(1, "the whole document, of which only a prefix arrives")
+            calls.declaresSize = false
+            calls.pipeEndsAfter = 9
+            val scans = scans()
+
+            scans.scan(listOf(uri))
+
+            val result = scans.results.value.single()
+            assertEquals("the prefix was what was analysed", sha("the whole".toByteArray()), result.scan?.hash?.sha256)
+            assertEquals("«Análisis parcial», never «Sin coincidencias»", FileStatus.PARTIAL, result.decision?.status)
+            assertEquals(FileVerdict.NO_MATCH, result.decision?.verdict)
+            assertEquals(listOf(ProviderGate.SIZE_UNCONFIRMED), result.decision?.issues)
+            assertTrue("the private copy is gone", staging.listFiles().orEmpty().isEmpty())
+            assertNothingStored()
+        }
+
+    @Test
+    fun a_whole_pipe_with_no_declared_size_is_still_partial_and_a_match_still_counts() =
+        runBlocking {
+            val clean = document(1)
+            val match = document(2)
+            known += sha("content 2")
+            calls.declaresSize = false
+            calls.pipeEndsAfter = "content 1".length
+            val scans = scans()
+
+            scans.scan(listOf(clean, match))
+
+            val (first, second) = scans.results.value
+            assertEquals("nothing proves it arrived whole", FileStatus.PARTIAL, first.decision?.status)
+            assertEquals(FileVerdict.NO_MATCH, first.decision?.verdict)
+            assertEquals(listOf(ProviderGate.SIZE_UNCONFIRMED), first.decision?.issues)
+            assertEquals("what was read is known malware", FileVerdict.KNOWN_MALWARE, second.decision?.verdict)
+            assertEquals(FileStatus.PARTIAL, second.decision?.status)
+            assertTrue("a match may still be moved", second.canMove)
+        }
+
+    @Test
+    fun a_regular_file_with_no_declared_size_is_complete() =
+        runBlocking {
+            val uri = document(1)
+            calls.declaresSize = false
+            val scans = scans()
+
+            scans.scan(listOf(uri))
+
+            val result = scans.results.value.single()
+            assertEquals("its own size, read from the descriptor", FileStatus.COMPLETE, result.decision?.status)
+            assertEquals(FileVerdict.NO_MATCH, result.decision?.verdict)
+            assertTrue(result.decision!!.issues.isEmpty())
+        }
+
+    @Test
     fun move_offered_only_when_provider_supports_delete() =
         runBlocking {
             val match = document(1)
@@ -878,10 +934,21 @@ class FakeDocumentCalls : DocumentCalls {
     @Volatile
     var deletable: (Uri) -> Boolean = { true }
 
+    /** Whether [facts] gives the document's size (`OpenableColumns.SIZE`); a provider may leave it out. */
+    @Volatile
+    var declaresSize = true
+
+    /**
+     * Null: [open] gives the document's file. A number: an unreliable pipe (`createPipe`) that ends after that many of
+     * its bytes, as when the app writing it loses its network and closes its end (CRY-021): a normal end of file.
+     */
+    @Volatile
+    var pipeEndsAfter: Int? = null
+
     override fun facts(
         uri: Uri,
         signal: CancellationSignal,
-    ): DocumentFacts = DocumentFacts("evil.apk", documents[uri]?.length())
+    ): DocumentFacts = DocumentFacts("evil.apk", if (declaresSize) documents[uri]?.length() else null)
 
     override fun open(
         uri: Uri,
@@ -894,7 +961,11 @@ class FakeDocumentCalls : DocumentCalls {
             hang.await()
         }
         val file = documents[uri] ?: throw FileNotFoundException("no document")
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val cut = pipeEndsAfter ?: return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        // Small documents: the pipe's buffer holds them, so the writer ends before the copy starts.
+        ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(file.readBytes().copyOf(cut)) }
+        return read
     }
 
     override fun deletes(
@@ -912,4 +983,7 @@ class FakeDocumentCalls : DocumentCalls {
     }
 
     override fun checkError(pfd: ParcelFileDescriptor) = Unit
+
+    // Robolectric's `createPipe` is backed by a file (its `fstat` says regular file): the fake says what a device says.
+    override fun regularFileSize(pfd: ParcelFileDescriptor): Long? = if (pipeEndsAfter != null) null else pfd.statSize
 }

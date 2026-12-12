@@ -94,6 +94,7 @@ object FileTexts {
             "invalid_reply" -> R.string.files_issue_invalid_reply
             "no_hash_list" -> R.string.files_issue_no_hash_list
             "engine_unavailable" -> R.string.files_issue_engine_unavailable
+            "size_unconfirmed" -> R.string.files_issue_size_unconfirmed
             else -> null
         }
 

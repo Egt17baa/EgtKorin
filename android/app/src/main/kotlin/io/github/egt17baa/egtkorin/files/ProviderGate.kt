@@ -54,6 +54,9 @@ interface DocumentCalls {
 
     /** Throws if the provider of a stream read to its end died or closed it with an error. */
     fun checkError(pfd: ParcelFileDescriptor)
+
+    /** The size `fstat` gives when [pfd] is a regular file; null for a pipe, a socket or anything else (CRY-021). */
+    fun regularFileSize(pfd: ParcelFileDescriptor): Long?
 }
 
 /** [DocumentCalls] on the device, through the `ContentResolver`, each one cancellable where the API takes a signal. */
@@ -101,14 +104,21 @@ class AndroidDocumentCalls(
     override fun delete(uri: Uri): Boolean = DocumentsContract.deleteDocument(resolver, uri)
 
     override fun checkError(pfd: ParcelFileDescriptor) = pfd.checkError()
+
+    // `getStatSize` is `fstat`'s size for a regular file (or a link to one) and -1 for anything else.
+    override fun regularFileSize(pfd: ParcelFileDescriptor): Long? = pfd.statSize.takeIf { it >= 0 }
 }
 
-/** A picked or shared document copied into a private file: [open] it to scan or quarantine it, then [close] it. */
+/**
+ * A picked or shared document copied into a private file: [open] it to scan or quarantine it, then [close] it.
+ * [sizeConfirmed] is false when nothing says the copy is the whole document (CRY-021): its scan is then partial.
+ */
 class StagedDocument internal constructor(
     val file: File,
     val name: String,
     val size: Long,
     private val onClose: () -> Unit,
+    val sizeConfirmed: Boolean = true,
 ) : Closeable {
     private val closed = AtomicBoolean()
 
@@ -172,6 +182,11 @@ class ProviderGate internal constructor(
      * Copies [uri] (read-only) into a private file within [budgetMs]: the provider's name and declared size, then its
      * bytes, at most [copyCap]. Throws [IOException] if it could not be read whole in time: past the deadline, past the
      * cap, short of its declared size, failed by its provider, or with no thread or copy room left.
+     *
+     * A provider that declares no size and hands out a pipe (CRY-021): an unreliable pipe (`createPipe`) whose writer
+     * stops half way ends like a whole one, and `checkError` cannot tell. The copy is then
+     * [StagedDocument.sizeConfirmed] false («en caso de duda, rechazar»): only a declared size, or a regular file whose
+     * `fstat` size is the copy's, confirms it.
      */
     @Suppress("TooGenericExceptionCaught") // Any failure deletes the copy and frees its room, then goes on.
     suspend fun stage(
@@ -199,11 +214,14 @@ class ProviderGate internal constructor(
                 val pfd = calls.open(uri, signal)
                 opened.set(pfd)
                 if (abandoned.get()) pfd.closeQuietly()
+                // Null unless the descriptor is a regular file (not a pipe, not a socket): read before the copy.
+                val statSize = calls.regularFileSize(pfd)
                 val size = copy(pfd, target, reserved, abandoned)
                 if (facts.declaredSize != null && facts.declaredSize != size) {
                     throw IOException("the provider gave $size bytes of the ${facts.declaredSize} it declared")
                 }
-                StagedDocument(target, facts.name ?: uri.lastPathSegment.orEmpty(), size, free)
+                val confirmed = facts.declaredSize != null || statSize == size
+                StagedDocument(target, facts.name ?: uri.lastPathSegment.orEmpty(), size, free, confirmed)
             } catch (e: Throwable) {
                 free()
                 throw e
@@ -327,6 +345,12 @@ class ProviderGate internal constructor(
 
         /** The most all private copies hold together: one full copy per analysis at a time. */
         const val MAX_IN_FLIGHT_BYTES = MAX_ANALYSES * COPY_CAP
+
+        /**
+         * The issue of a copy whose size nothing confirms (CRY-021): the provider declared none and its descriptor is
+         * not a regular file of the copy's size (a pipe, a socket). An unreliable pipe cut short ends like a whole one.
+         */
+        const val SIZE_UNCONFIRMED = "size_unconfirmed"
 
         private const val BUFFER = 64 * 1024
         private const val STAGING_DIR = "picked"
