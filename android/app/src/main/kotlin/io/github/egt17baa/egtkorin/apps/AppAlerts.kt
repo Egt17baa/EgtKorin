@@ -168,7 +168,8 @@ class AppAlerts internal constructor(
                 builder
                     .setContentTitle(ctx.getString(R.string.apps_alert_malware_title, label))
                     .body(malwareBody(name))
-                    .addAction(action(R.string.apps_alert_uninstall, AppIntents.uninstallFromAlert(ctx, name)))
+                // No «Desinstalar» here (Task 29, legal opinion C1): only the details screen offers it, after «Antes
+                // de eliminar»; nothing is uninstalled from a notification.
             }
 
             AlertKind.HIGH_RISK -> {

@@ -60,14 +60,17 @@ fun Modifier.rejectObscuredTouches(onRejected: () -> Unit = {}): Modifier =
 /**
  * A button for an action an overlay would want to provoke (legal opinion C4: «Confío en esta app», «Restaurar»,
  * «Borrar», «Conceder acceso a todos los archivos»): it ignores obscured touches and opens a confirmation with
- * [title] and [text]; only [confirmLabel], also protected, calls [onConfirm]. Dismissing does nothing.
+ * [title] and [text]; only [confirmLabel], also protected, calls [onConfirm]. Dismissing ([dismissLabel], «Cerrar» by
+ * default) does nothing.
  */
+@Suppress("LongParameterList") // The button and its confirmation's four texts.
 @Composable
 fun ConfirmedButton(
     label: String,
     title: String?,
     text: String,
     confirmLabel: String,
+    dismissLabel: String? = null,
     onConfirm: () -> Unit,
 ) {
     var asking by rememberSaveable { mutableStateOf(false) }
@@ -108,7 +111,7 @@ fun ConfirmedButton(
                     },
                     modifier = Modifier.heightIn(min = MIN_TOUCH),
                 ) {
-                    Text(stringResource(R.string.action_dismiss))
+                    Text(dismissLabel ?: stringResource(R.string.action_dismiss))
                 }
             },
             title = title?.let { { Text(it) } },

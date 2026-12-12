@@ -624,7 +624,7 @@ revise y se añada aquí con su motivo.
 | `RECEIVE_BOOT_COMPLETED` | app y WorkManager | Reactivar el filtro tras reiniciar; WorkManager reprograma su trabajo periódico. |
 | `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización de listas y el del análisis de apps. |
 | `QUERY_ALL_PACKAGES` | app | Antivirus de apps (Plan 5a): en Android 11+ es la única forma de ver todas las apps instaladas para analizarlas (y los gestores de root de `RootSignals`). La APK se publica solo en GitHub, no en Google Play, cuya política restringe este permiso. La lista de apps, sus hashes y los resultados **no salen del móvil** (spec Plan 5a §3); la política de privacidad lo dirá (Plan 6). |
-| `REQUEST_DELETE_PACKAGES` | app | «Desinstalar» en un aviso de malware conocido (Plan 5a, tarea 12): con targetSdk ≥ 28, `ACTION_DELETE` no abre nada sin él. Solo permite abrir el diálogo de desinstalación del sistema; nada se desinstala sin que el usuario lo confirme ahí. |
+| `REQUEST_DELETE_PACKAGES` | app | «Desinstalar» en la ficha de una app (Plan 5a, tarea 12; desde la Tarea 29, nunca desde un aviso): con targetSdk ≥ 28, `ACTION_DELETE` no abre nada sin él. Solo permite abrir el diálogo de desinstalación del sistema; nada se desinstala sin que el usuario lo confirme ahí. |
 | `MANAGE_EXTERNAL_STORAGE` | app | «Acceso a todos los archivos» del antimalware de archivos (Plan 5b, spec §5.9; tarea 21): vigilar Descargas (y las carpetas de mensajería cuya ruta fije una fuente primaria: hoy ninguna), el análisis completo y mover a la cuarentena (y devolver lo que se restaura). El módulo llega apagado; el permiso se pide solo después de que el usuario lo encienda, con `files_access_explainer` delante (dictamen 2026-12-11, C3), en la pantalla del sistema `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` resuelta a una app del sistema (CRY-017). Sin él solo quedan «Analizar archivo» y «Compartir con EgtKorin». Se lee al abrir la app, al arrancar cada servicio y en cada pasada (`StorageAccessMonitor`); retirado, se para la vigilancia sin notificación. Android 14+ (2026-12-11): **no** se piden `READ_`/`WRITE_EXTERNAL_STORAGE` (ni con `maxSdkVersion="29"`) ni se declara `requestLegacyExternalStorage`; lo fijan `ManifestTest` y `test_check_apk_manifest.py`. `tools:ignore="ScopedStorage"`: la APK no va a Google Play. Ningún archivo, nombre ni resultado sale del móvil. |
 | `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
 
@@ -882,12 +882,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   prueba siguen llevando `data/trackers.json` byte a byte (`copyTrackers`), y la tarea nueva no está en su grafo. Sin el argumento o sin el objetivo
   instalado, todas fallan (ninguna se omite). Comprueba: con el hash en la lista, fila `KNOWN_MALWARE` y `COMPLETE` con
   el hash que calculó el motor sobre la APK instalada y el rastreador `e2e-test`, y un aviso activo en el canal
-  `app_alerts` (etiqueta = paquete, id `0x200000`, título fijo, acciones «Desinstalar» y «Ver detalles» con sus
-  `PendingIntent` exactos; el emulador está en inglés, así que el texto se compara con el recurso y aparte se comprueba
-  que el español es «Desinstalar»); con otra lista, `COMPLETE`, `LOW`, mismo hash, `e2e-test` y ningún aviso; una lista
+  `app_alerts` (etiqueta = paquete, id `0x200000`, título fijo y «Ver detalles» como única acción, con su
+  `PendingIntent` exacto: ningún «Desinstalar» en el aviso, Tarea 29; el emulador está en inglés, así que el texto se
+  compara con el recurso y aparte se comprueba que el español es «Ver detalles»); con otra lista, `COMPLETE`, `LOW`, mismo hash, `e2e-test` y ningún aviso; una lista
   nueva que sí lo contiene: `rematchHashes` la convierte en `KNOWN_MALWARE` sin releer la APK (misma hora de análisis) y
-  avisa; «Desinstalar» resuelve a una actividad del sistema (el diálogo de desinstalación; no se pulsa) y
-  `UninstallFlow` lo permite; rutas hostiles (relativa, con `..`, de más de 4096 bytes, 65 rutas, ninguna, contexto
+  avisa; el «Desinstalar» de la ficha resuelve a una actividad del sistema (el diálogo de desinstalación; no se pulsa); rutas hostiles (relativa, con `..`, de más de 4096 bytes, 65 rutas, ninguna, contexto
   cerrado) lanzan `KorinException`, un archivo inexistente sale como `unreadable` y el proceso y la misma sesión siguen
   analizando; `sha256SelfCheck(KorinNative)` pasa con la biblioteca de esta APK en cada imagen; con `MainActivity`
   abierta (arrancada por la instrumentación), el toque simple de una notificación (`AppIntents.openApp`, el mismo para
@@ -1337,8 +1336,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
 - **Permiso de notificaciones** (siempre aplica en Android 14+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
   la pestaña Apps cambia según la respuesta.
-- **«Ver detalles» y «Desinstalar» de un aviso** → ambos abren la ficha de esa app; «Desinstalar» abre antes el
-  diálogo del sistema y, tras desinstalar, la ficha dice que la app ya no está.
+- **«Ver detalles» de un aviso** → abre la ficha de esa app (el aviso ya no tiene «Desinstalar», Tarea 29). En la
+  ficha de una coincidencia, «Desinstalar» → «Antes de eliminar»; «Cancelar» no hace nada y «Desinstalar de todos
+  modos» abre el diálogo del sistema; tras desinstalar, la ficha dice que la app ya no está. Un aviso publicado por
+  una versión anterior, con su «Desinstalar», solo abre la ficha.
 - **Aviso de B estando en la ficha de A:** tocar el aviso de otra app → se abre la ficha de B, sin una segunda
   `MainActivity` (Atrás no vuelve a otra copia de la app).
 - **Girar el móvil durante «Volver a analizar»** → el análisis sigue y el resultado aparece en la ficha.
@@ -1754,25 +1755,28 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     (con «…») y, si queda vacía, el nombre del paquete (`AlertPolicy.label`).
   - **Pantalla de bloqueo** (CRY-009). Todo aviso, también el resumen, es `VISIBILITY_PRIVATE` con una versión
     pública «EgtKorin» / «Aviso de EgtKorin sobre una app», sin etiqueta, paquete, motivo ni acciones.
-  - **Acciones**. «Ver detalles» (también al tocar el aviso) en los dos tipos; «Desinstalar» solo en malware
-    conocido. Las dos piden el móvil desbloqueado (`setAuthenticationRequired`, siempre en Android 14+); `setAutoCancel`.
-  - **Intents** (`AppIntents`). Los dos `PendingIntent` van a `MainActivity` (explícito), con la acción
-    `io.github.egt17baa.egtkorin.apps.DETAILS` o `.UNINSTALL`, `data = package:<paquete>` (los hace distintos por
+  - **Acciones**. Solo «Ver detalles» (también al tocar el aviso), en los dos tipos. Pide el móvil desbloqueado
+    (`setAuthenticationRequired`, siempre en Android 14+); `setAutoCancel`. **Ningún aviso ofrece «Desinstalar»**
+    (Tarea 29; dictamen `2026-12-12-revision-final-plan-5b.md`, C1, opción A; decisiones del director 6 §18): quien
+    instaló una app para vigilar a alguien puede notar que desaparece, así que la desinstalación solo se ofrece en la
+    ficha, después de «Antes de eliminar». Las listas no guardan la fuente de cada entrada: vale para toda
+    coincidencia, no solo las de Echap.
+  - **Intents** (`AppIntents`). El `PendingIntent` va a `MainActivity` (explícito), con la acción
+    `io.github.egt17baa.egtkorin.apps.DETAILS`, `data = package:<paquete>` (los hace distintos por
     paquete, `Intent.filterEquals`) y el extra `io.github.egt17baa.egtkorin.apps.PACKAGE` (el contrato con la tarea
     13); `NEW_TASK | CLEAR_TOP | SINGLE_TOP` (la actividad abierta recibe `onNewIntent`, sin segunda copia), código 0,
     `FLAG_IMMUTABLE | FLAG_UPDATE_CURRENT`. `MainActivity` está exportada, así que cualquier app puede enviarle esas
-    acciones: `AppIntents.requestOf` solo acepta una de las dos acciones con un nombre de paquete válido
+    acciones: `AppIntents.requestOf` solo acepta `.DETAILS` o `.UNINSTALL` (la que aún puede llevar un aviso publicado
+    por una versión anterior) con un nombre de paquete válido
     (`isPackageName`, ≤ 255) en el extra y `data` exactamente `package:<ese nombre>`, y nunca una relanzada desde
-    recientes (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`: reabrir desde recientes no vuelve a lanzar el diálogo).
+    recientes (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`).
     `MainActivity` trata su intent en `onCreate` (solo sin estado guardado) y en `onNewIntent`, y no navega: pasa la
-    petición a `AlertRequestHandler`. «Ver detalles» ⇒ `AppGraph.appDetailRequests.request(paquete)` (la tarea 13
-    lo recoge, navega a la ficha y llama a `consume`). «Desinstalar» ⇒ lee la fila y los administradores activos en
-    E/S (una lectura que falla cuenta como desconocida) y `UninstallFlow.decide`: sin fila o con un veredicto que no
-    es `KNOWN_MALWARE` ⇒ solo la ficha (una petición falsificada no abre el diálogo: solo una ficha); administradora
-    activa ⇒ solo la ficha (que lo explica, tarea 13); si no (también con la lista de administradores desconocida, que
-    Android rechaza por sí mismo) ⇒ el diálogo del sistema (`ACTION_DELETE`, `package:<paquete>`) y después la ficha.
-    Si el diálogo no arranca (`ActivityNotFoundException`, `SecurityException`) se registra y la ficha se muestra
-    igual. Nada se desinstala sin el diálogo del sistema.
+    petición a `AlertRequestHandler`, que con cualquiera de las dos acciones solo hace
+    `AppGraph.appDetailRequests.request(paquete)` (la tarea 13 lo recoge, navega a la ficha y llama a `consume`).
+    Ninguna petición abre el diálogo de desinstalación (Tarea 29). Nada se desinstala sin el diálogo del sistema, y
+    nada se desinstala solo: `AppIntentsTest.nothing_is_uninstalled_but_through_the_details_screen_button` fija que
+    `ACTION_DELETE` se construye en un sitio, que solo lo lanza el botón de la ficha y que no hay ninguna API que
+    borre un paquete por sí misma.
   - **Permiso de notificaciones** (siempre en Android 14+). Esta tarea no lo pide (no tiene pantalla). Lo pide la tarea 13 al
     activar el antivirus de apps (tarjeta Antivirus o ajustes del módulo), después de escribir el ajuste; nunca al abrir
     la app ni otra vez tras una negativa en el mismo proceso. `AppAlerts.canPost()` dice si un aviso se vería ahora; un
@@ -1816,7 +1820,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     Sin certificado no se ofrece, y una línea dice por qué. Con malware conocido no hay ningún botón de confianza y
     una fila de confianza guardada se ignora. Una fila de confianza con otro certificado no cuenta y la ficha lo
     dice. Una app de confianza conserva su veredicto y motivos, con la marca. «Desinstalar» solo abre el diálogo del
-    sistema (`AppIntents.uninstall`); nada se borra desde la app. Los nombres de los archivos que coinciden con
+    sistema (`AppIntents.uninstall`); nada se borra desde la app. Con malware conocido, «Desinstalar» abre antes
+    «Antes de eliminar» (Tarea 29; dictamen de la revisión final, C1): quien la instaló puede notar que se quita; pedir
+    ayuda y cambiar las contraseñas desde otro dispositivo de confianza; el 016 y el 112. Solo «Desinstalar de todos
+    modos» abre el diálogo del sistema; «Cancelar» no hace nada. El diálogo rechaza los toques tapados (CRY-020). Los nombres de los archivos que coinciden con
     malware conocido se muestran limpios como la etiqueta de la app (`AlertPolicy.label`: una línea, 40 caracteres como
     mucho); el SHA-256, entero. Administradora activa ⇒ explicación y botón a los
     ajustes de seguridad; accesibilidad activa ⇒ botón a sus ajustes; capacidades desconocidas ⇒ ningún bloque.

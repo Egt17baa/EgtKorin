@@ -232,14 +232,15 @@ class AppScanEndToEndTest {
         passed("new_hash_list_rematch_turns_known_and_alerts", "LOW -> KNOWN_MALWARE on the new list")
     }
 
-    /** «Desinstalar» leads to the system's uninstall dialog: the intent resolves to it; nothing is tapped. */
+    /**
+     * The details screen's «Desinstalar» (for a known match, after «Antes de eliminar» and «Desinstalar de todos
+     * modos», Task 29) leads to the system's uninstall dialog: the intent resolves to it; nothing is tapped.
+     */
     @Test
     fun uninstall_intent_resolves_to_system_dialog() {
         useHashList(targetSha256)
         runBlocking { scanner().scanPackages(listOf(TARGET), force = false) }
-        val row = row(TARGET)
-        val admins = AndroidInstalledApps(context).capabilities().deviceAdmins
-        assertEquals(UninstallStep.SYSTEM_DIALOG_THEN_DETAILS, UninstallFlow.decide(row, admins))
+        assertEquals(AppVerdict.KNOWN_MALWARE, row(TARGET).verdict)
         assertEquals(
             "REQUEST_DELETE_PACKAGES (without it ACTION_DELETE opens nothing from targetSdk 28)",
             PackageManager.PERMISSION_GRANTED,
@@ -472,7 +473,10 @@ class AppScanEndToEndTest {
                 "when=${stamp(it.notification.`when`)} actions=${it.notification.actions?.size ?: 0} key=${it.key}"
         }
 
-    /** Channel `app_alerts`, tag = package, id 0x200000, the fixed title, actions «Desinstalar» and «Ver detalles». */
+    /**
+     * Channel `app_alerts`, tag = package, id 0x200000, the fixed title, and «Ver detalles» as its only action: no
+     * «Desinstalar» on a notification (Task 29, legal opinion C1 (i), director decisions 6 §18).
+     */
     private fun assertKnownMalwareAlert(
         alert: StatusBarNotification,
         row: AppScanResultEntity,
@@ -487,18 +491,12 @@ class AppScanEndToEndTest {
                 ?.toString()
         assertEquals(context.getString(R.string.apps_alert_malware_title, AlertPolicy.label(row.label, name)), title)
         val actions = alert.notification.actions.orEmpty()
-        val uninstall = actions.firstOrNull { it.title?.toString() == context.getString(R.string.apps_alert_uninstall) }
-        assertNotNull("no «Desinstalar» action: ${actions.map { it.title }}", uninstall)
-        assertEquals(
-            "«Desinstalar» asks MainActivity to uninstall $name",
-            AppIntents.uninstallFromAlert(context, name),
-            checkNotNull(uninstall).actionIntent,
-        )
-        val details = actions.firstOrNull { it.title?.toString() == context.getString(R.string.apps_alert_details) }
-        assertNotNull("no «Ver detalles» action: ${actions.map { it.title }}", details)
-        assertEquals(AppIntents.openDetails(context, name), checkNotNull(details).actionIntent)
-        // The device speaks the emulator's language; the Spanish text of the same action is «Desinstalar».
-        assertEquals("Desinstalar", spanish().getString(R.string.apps_alert_uninstall))
+        assertEquals("only «Ver detalles»: ${actions.map { it.title }}", 1, actions.size)
+        val details = actions.single()
+        assertEquals(context.getString(R.string.apps_alert_details), details.title?.toString())
+        assertEquals(AppIntents.openDetails(context, name), details.actionIntent)
+        // The device speaks the emulator's language; the Spanish text of the same action is «Ver detalles».
+        assertEquals("Ver detalles", spanish().getString(R.string.apps_alert_details))
     }
 
     private fun cancelAlerts() {

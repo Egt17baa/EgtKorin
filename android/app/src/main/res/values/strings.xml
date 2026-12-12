@@ -163,7 +163,6 @@
     <string name="apps_alert_high_title">High risk: %1$s</string>
     <string name="apps_alert_high_summary">%1$d apps with high risk</string>
     <string name="apps_alert_public">EgtKorin alert about an app</string>
-    <string name="apps_alert_uninstall">Uninstall</string>
     <string name="apps_alert_details">View details</string>
     <!-- App antivirus screens (Plan 5a, task 13). Only a hash match says «malware»; heuristics are «risk». -->
     <string name="apps_module_title">App antivirus</string>
@@ -254,6 +253,12 @@
     <string name="apps_action_accessibility_settings">Open accessibility settings</string>
     <string name="apps_action_uninstall">Uninstall</string>
     <string name="apps_uninstall_note">EgtKorin uninstalls nothing by itself: Android will ask you to confirm.</string>
+    <!-- Task 29, legal opinion C1 (Option A) and director decisions 6 §18: before the system's uninstall dialog of a
+         known match. -->
+    <string name="apps_uninstall_safety_title">Before you remove it</string>
+    <string name="apps_uninstall_safety">This app matches the known-malware list. Some apps of that kind are used to watch a person without their knowledge. If you think someone installed it to watch you, bear in mind that they may notice that you uninstall it. If you fear for your safety, before you do it, ask for help and change your passwords from another device you trust. Uninstalling it also removes the evidence: if you may want to report it, keep the evidence first (for example, screenshots and the app\'s name) and ask for advice. In Spain, 016 helps victims of violence against women: it is free, confidential and open 24 hours, also on WhatsApp at 600 000 016 (messages only). The call may stay in the phone\'s call log. For technical help, there is INCIBE\'s 017 (8:00 to 23:00). In an emergency, call your local emergency number (112 in the EU).</string>
+    <string name="apps_uninstall_safety_confirm">Uninstall anyway</string>
+    <string name="apps_uninstall_safety_cancel">Cancel</string>
     <string name="apps_action_app_settings">Open app settings</string>
     <string name="licenses_open">Licences</string>
     <string name="licenses_title">Licences</string>

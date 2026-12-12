@@ -158,12 +158,7 @@ class MainActivity :
         )
     }
     private val alertRequests by lazy {
-        AlertRequestHandler(
-            row = { graph.db.appScans().get(it) },
-            activeAdmins = { graph.installedApps.capabilities().deviceAdmins },
-            startUninstall = systemScreens::open,
-            showDetails = graph.appDetailRequests::request,
-        )
+        AlertRequestHandler(showDetails = graph.appDetailRequests::request)
     }
     private val fileRequests by lazy {
         FileRequestHandler(
@@ -234,7 +229,7 @@ class MainActivity :
 
     /** An alert's request, if [intent] is one (anyone can send this exported activity intents). */
     private fun handleAlert(intent: Intent?) {
-        AppIntents.requestOf(intent)?.let { request -> lifecycleScope.launch { alertRequests.handle(request) } }
+        AppIntents.requestOf(intent)?.let(alertRequests::handle)
         FileIntents.requestOf(intent)?.let { request -> lifecycleScope.launch { fileRequests.handle(request) } }
     }
 

@@ -3,29 +3,24 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.app.PendingIntent
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import io.github.egt17baa.egtkorin.MainActivity
-import io.github.egt17baa.egtkorin.data.AppScanResultEntity
-import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.safeLog
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withContext
 
 /**
- * The intents of the app alerts (Task 12). The alerts deliver [ACTION_APP_DETAILS] and [ACTION_APP_UNINSTALL] to
- * `MainActivity` with the package in [EXTRA_PACKAGE] and in `data = package:<name>`; `MainActivity` is exported, so
- * [requestOf] trusts neither until they agree, and [UninstallFlow] decides what an uninstall request may do. The
- * system intents built here are implicit: they are only ever launched through `SystemScreens`, which resolves each to
- * a system app's explicit component (CRY-017).
+ * The intents of the app alerts (Task 12). The alerts deliver [ACTION_APP_DETAILS] to `MainActivity` with the package
+ * in [EXTRA_PACKAGE] and in `data = package:<name>`; `MainActivity` is exported, so [requestOf] trusts neither until
+ * they agree. No alert offers «Desinstalar» any more (Task 29, legal opinion C1, director decisions 6 §18): removing an
+ * app that watches someone can be noticed by whoever installed it, so the system's uninstall dialog opens only from
+ * the details screen, after «Antes de eliminar». [ACTION_APP_UNINSTALL], which an alert posted by an older version may
+ * still carry, only opens the details. The system intents built here are implicit: they are only ever launched
+ * through `SystemScreens`, which resolves each to a system app's explicit component (CRY-017).
  */
 @Suppress("TooManyFunctions") // Every intent of the alerts and of the details screen, built in one place.
 object AppIntents {
@@ -41,7 +36,11 @@ object AppIntents {
     /** A well-formed Android package name ("android" included), at most 255 characters. */
     fun isPackageName(name: String): Boolean = name.length <= MAX_PACKAGE_NAME && PACKAGE_NAME.matches(name)
 
-    /** The system's uninstall dialog for [packageName] (needs `REQUEST_DELETE_PACKAGES` from targetSdk 28). */
+    /**
+     * The system's uninstall dialog for [packageName] (needs `REQUEST_DELETE_PACKAGES` from targetSdk 28). Launched
+     * only by the details screen's «Desinstalar»: for a known match, after «Antes de eliminar» and its explicit
+     * «Desinstalar de todos modos». Nothing else uninstalls or asks to (`AppIntentsTest`).
+     */
     fun uninstall(packageName: String): Intent = Intent(Intent.ACTION_DELETE, packageUri(packageName))
 
     /** The system's «App info» screen of [packageName]. */
@@ -81,32 +80,21 @@ object AppIntents {
         packageName: String,
     ): PendingIntent = activity(context, ACTION_APP_DETAILS, packageName)
 
-    /** «Desinstalar» (known malware only): `MainActivity` asked to uninstall [packageName], see [UninstallFlow]. */
-    fun uninstallFromAlert(
-        context: Context,
-        packageName: String,
-    ): PendingIntent = activity(context, ACTION_APP_UNINSTALL, packageName)
-
     /**
-     * Null unless [intent] is one of ours, well formed, and not relaunched from the recents list (reopening from
-     * recents must not raise the uninstall dialog again). Well formed: one of the two actions, a valid package name in
-     * [EXTRA_PACKAGE] and `data` exactly `package:<that name>`.
+     * Null unless [intent] is one of ours, well formed, and not relaunched from the recents list. Well formed: one of
+     * the two actions, a valid package name in [EXTRA_PACKAGE] and `data` exactly `package:<that name>`. Either action
+     * asks for the details only.
      */
     fun requestOf(intent: Intent?): AlertRequest? {
-        val uninstall =
-            when (intent?.action) {
-                ACTION_APP_DETAILS -> false
-                ACTION_APP_UNINSTALL -> true
-                else -> null
-            }
+        val ours = intent?.action == ACTION_APP_DETAILS || intent?.action == ACTION_APP_UNINSTALL
         val name = intent?.let(::packageExtra)
         val wellFormed =
-            uninstall != null &&
+            ours &&
                 name != null &&
                 isPackageName(name) &&
                 intent.dataString == "$PACKAGE_SCHEME:$name" &&
                 intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
-        return if (wellFormed) AlertRequest(name, uninstall) else null
+        return if (wellFormed) AlertRequest(name) else null
     }
 
     /**
@@ -159,10 +147,9 @@ private fun packageExtra(intent: Intent): String? =
         null
     }
 
-/** What an alert asked `MainActivity` for: [packageName]'s details, after the uninstall dialog if [uninstall]. */
+/** What an alert asked `MainActivity` for: [packageName]'s details. Never an uninstall (Task 29, legal opinion C1). */
 data class AlertRequest(
     val packageName: String,
-    val uninstall: Boolean,
 )
 
 /** The app whose details an alert asked for. Task 13 collects [pending], navigates and calls [consume]. */
@@ -181,74 +168,12 @@ class AppDetailRequests {
     }
 }
 
-/** What an uninstall request leads to. */
-enum class UninstallStep { DETAILS_ONLY, SYSTEM_DIALOG_THEN_DETAILS }
-
 /**
- * Whether an uninstall request may open the system dialog. `MainActivity` is exported, so any app can send the
- * request: the dialog opens only for an app EgtKorin itself rated as a match with known malware (the only alert that
- * offers «Desinstalar»), and never for an active device admin (Android refuses it; the details screen explains why).
- * A forged request can do no more than open a details screen. Nothing is ever uninstalled without the system's dialog.
- */
-object UninstallFlow {
-    /** [activeAdmins] null: unknown (the dialog still opens; Android itself refuses an admin). */
-    fun decide(
-        row: AppScanResultEntity?,
-        activeAdmins: Set<String>?,
-    ): UninstallStep =
-        when {
-            row == null || row.verdict != AppVerdict.KNOWN_MALWARE -> UninstallStep.DETAILS_ONLY
-            activeAdmins != null && row.packageName in activeAdmins -> UninstallStep.DETAILS_ONLY
-            else -> UninstallStep.SYSTEM_DIALOG_THEN_DETAILS
-        }
-}
-
-/**
- * Carries out an [AlertRequest] for `MainActivity`. Details: [showDetails] only. Uninstall: the stored row and the
- * active admins are read on [io] (a failing read counts as unknown: no row, or no admin list), [UninstallFlow]
- * decides, and then, on the caller's thread, the system dialog may start before the details are shown. A dialog that
- * cannot start is logged and the details are still shown.
+ * Carries out an [AlertRequest] for `MainActivity`: [showDetails] only. No request from an alert, a forged one or one
+ * an older version's alert still carries ([AppIntents.ACTION_APP_UNINSTALL]), ever opens the uninstall dialog.
  */
 class AlertRequestHandler(
-    private val row: suspend (String) -> AppScanResultEntity?,
-    private val activeAdmins: () -> Set<String>?,
-    private val startUninstall: (Intent) -> Unit,
     private val showDetails: (String) -> Unit,
-    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    suspend fun handle(request: AlertRequest) {
-        val name = request.packageName
-        if (request.uninstall) {
-            val step =
-                withContext(io) {
-                    UninstallFlow.decide(read("row") { row(name) }, read("admins") { activeAdmins() })
-                }
-            if (step == UninstallStep.SYSTEM_DIALOG_THEN_DETAILS) startDialog(name)
-        }
-        showDetails(name)
-    }
-
-    private fun startDialog(name: String) {
-        try {
-            startUninstall(AppIntents.uninstall(name))
-        } catch (e: ActivityNotFoundException) {
-            safeLog("app alert: no uninstall dialog", e)
-        } catch (e: SecurityException) {
-            safeLog("app alert: uninstall dialog refused", e)
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught") // A failing read is an unknown, never a crash of the activity.
-    private suspend fun <T> read(
-        what: String,
-        block: suspend () -> T?,
-    ): T? =
-        try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            safeLog("app alert: $what unreadable", e)
-            null
-        }
+    fun handle(request: AlertRequest) = showDetails(request.packageName)
 }

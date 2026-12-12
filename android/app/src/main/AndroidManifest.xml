@@ -24,7 +24,8 @@
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
-    <!-- «Desinstalar» on a known-malware alert (spec Plan 5a §11 bis): with targetSdk 28+ ACTION_DELETE opens nothing
+    <!-- «Desinstalar» in an app's details (spec Plan 5a §11 bis; never on an alert since Task 29, legal opinion C1;
+         for a known match after «Antes de eliminar»): with targetSdk 28+ ACTION_DELETE opens nothing
          without it. It only lets the app open the system's uninstall dialog: nothing is uninstalled unless the user
          confirms there (docs/android.md, "Permisos"). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />

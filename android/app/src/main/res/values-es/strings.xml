@@ -163,7 +163,6 @@
     <string name="apps_alert_high_title">Riesgo alto: %1$s</string>
     <string name="apps_alert_high_summary">%1$d apps con riesgo alto</string>
     <string name="apps_alert_public">Aviso de EgtKorin sobre una app</string>
-    <string name="apps_alert_uninstall">Desinstalar</string>
     <string name="apps_alert_details">Ver detalles</string>
     <!-- Pantallas del antivirus de apps (Plan 5a, tarea 13). Solo una coincidencia de hash dice «malware»; lo heurístico es «riesgo». -->
     <string name="apps_module_title">Antivirus de apps</string>
@@ -254,6 +253,12 @@
     <string name="apps_action_accessibility_settings">Abrir ajustes de accesibilidad</string>
     <string name="apps_action_uninstall">Desinstalar</string>
     <string name="apps_uninstall_note">EgtKorin no desinstala nada por su cuenta: Android te pedirá que lo confirmes.</string>
+    <!-- Task 29, legal opinion C1 (Option A) and director decisions 6 §18: before the system's uninstall dialog of a
+         known match. -->
+    <string name="apps_uninstall_safety_title">Antes de eliminar</string>
+    <string name="apps_uninstall_safety">Esta app coincide con la lista de malware conocido. Algunas apps de ese tipo sirven para vigilar a una persona sin que lo sepa. Si crees que alguien la instaló para vigilarte, ten en cuenta que esa persona puede notar que la desinstalas. Si temes por tu seguridad, antes de hacerlo pide ayuda y cambia tus contraseñas desde otro dispositivo de confianza. Al desinstalarla también desaparecen las pruebas: si quizá quieras denunciarlo, guárdalas antes (por ejemplo, capturas de pantalla y el nombre de la app) y pide consejo. En España, el 016 atiende a víctimas de violencia contra las mujeres: es gratuito y confidencial y funciona las 24 horas, también por WhatsApp en el 600 000 016 (solo mensajes). La llamada puede quedar en el registro del teléfono. Para ayuda técnica, está el 017 de INCIBE (de 8:00 a 23:00). En una emergencia, llama al 112.</string>
+    <string name="apps_uninstall_safety_confirm">Desinstalar de todos modos</string>
+    <string name="apps_uninstall_safety_cancel">Cancelar</string>
     <string name="apps_action_app_settings">Abrir ajustes de la app</string>
     <string name="licenses_open">Licencias</string>
     <string name="licenses_title">Licencias</string>

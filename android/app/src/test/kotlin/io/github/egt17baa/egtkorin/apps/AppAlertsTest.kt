@@ -489,14 +489,19 @@ class AppAlertsTest {
     // ---- texts and actions (rulings E6 and F) ----
 
     @Test
-    fun uninstall_action_only_on_known_malware() {
+    fun no_alert_offers_uninstall() {
+        // Task 29 (legal opinion C1 (i), director decisions 6 §18): «Desinstalar» only in the details screen, after
+        // «Antes de eliminar»; a known match's alert has «Ver detalles» only.
         postMalware("com.a")
         postHigh("com.b")
 
         val m = alertOf("com.a")!!
         val h = alertOf("com.b")!!
-        assertEquals(listOf("Uninstall", "View details"), m.actionTitles())
+        assertEquals(listOf("View details"), m.actionTitles())
         assertEquals(listOf("View details"), h.actionTitles())
+        for (action in m.actions.toList() + h.actions.toList()) {
+            assertEquals(AppIntents.ACTION_APP_DETAILS, shadowOf(action.actionIntent).savedIntent.action)
+        }
         (m.actions.toList() + h.actions.toList()).forEach { assertTrue(it.isAuthenticationRequired) }
         assertTrue(m.flags and Notification.FLAG_AUTO_CANCEL != 0)
         assertTrue(h.flags and Notification.FLAG_AUTO_CANCEL != 0)

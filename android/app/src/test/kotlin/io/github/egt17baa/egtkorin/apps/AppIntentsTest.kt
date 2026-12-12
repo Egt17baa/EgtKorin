@@ -3,19 +3,11 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.app.PendingIntent
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import io.github.egt17baa.egtkorin.MainActivity
-import io.github.egt17baa.egtkorin.data.AppScanResultEntity
-import io.github.egt17baa.egtkorin.data.AppVerdict
-import io.github.egt17baa.egtkorin.data.ScanStatus
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -28,38 +20,12 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
-import java.io.IOException
 
 /** Task 12 ruling E: what the alerts deliver to `MainActivity`, and what an intent from anyone can make it do. */
-@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class AppIntentsTest {
     private val context: Context = RuntimeEnvironment.getApplication()
-
-    private fun row(
-        name: String,
-        verdict: AppVerdict,
-    ) = AppScanResultEntity(
-        packageName = name,
-        label = "Label",
-        versionName = "1",
-        versionCode = 1,
-        lastUpdateTime = 1,
-        pathsKey = "/data/app/$name/base.apk",
-        files = emptyList(),
-        system = false,
-        fullAnalysis = true,
-        status = ScanStatus.COMPLETE,
-        failure = null,
-        verdict = verdict,
-        reasons = emptyList(),
-        trackers = emptyList(),
-        trackerIssues = emptyList(),
-        signingDigest = "sig-1",
-        hashesListAtUnix = 100,
-        scannedAtMs = 1,
-    )
 
     private fun saved(intent: PendingIntent): Intent = shadowOf(intent).savedIntent
 
@@ -95,9 +61,7 @@ class AppIntentsTest {
     fun pending_intents_are_immutable_and_distinct_per_package() {
         val detailsA = AppIntents.openDetails(context, "com.a")
         val detailsB = AppIntents.openDetails(context, "com.b")
-        val uninstallA = AppIntents.uninstallFromAlert(context, "com.a")
-        val uninstallB = AppIntents.uninstallFromAlert(context, "com.b")
-        val all = listOf(detailsA, detailsB, uninstallA, uninstallB)
+        val all = listOf(detailsA, detailsB)
 
         all.forEach { assertTrue(it.isImmutable) }
         assertEquals(all.size, all.toSet().size)
@@ -106,13 +70,12 @@ class AppIntentsTest {
         // Asking again for the same package gives the same one (no growth in the system's table).
         assertEquals(detailsA, AppIntents.openDetails(context, "com.a"))
 
-        val expected = listOf(detailsA to AppIntents.ACTION_APP_DETAILS, uninstallA to AppIntents.ACTION_APP_UNINSTALL)
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        for ((pending, action) in expected) {
+        for (pending in listOf(detailsA)) {
             val intent = saved(pending)
             assertEquals(MainActivity::class.java.name, intent.component?.className)
             assertEquals(context.packageName, intent.component?.packageName)
-            assertEquals(action, intent.action)
+            assertEquals(AppIntents.ACTION_APP_DETAILS, intent.action)
             assertEquals("package:com.a", intent.dataString)
             assertEquals("com.a", intent.getStringExtra(AppIntents.EXTRA_PACKAGE))
             assertEquals(flags, intent.flags and flags)
@@ -124,14 +87,15 @@ class AppIntentsTest {
     // ---- requestOf ----
 
     @Test
-    fun request_roundtrips_both_actions() {
+    fun request_roundtrips_and_an_old_uninstall_action_asks_for_details_only() {
         val details = saved(AppIntents.openDetails(context, "com.a"))
-        val uninstall = saved(AppIntents.uninstallFromAlert(context, "org.b_c.D9"))
+        // Task 29 (legal opinion C1): an alert posted by an older version may still carry «Desinstalar».
+        val uninstall = ours(AppIntents.ACTION_APP_UNINSTALL, "org.b_c.D9")
 
-        assertEquals(AlertRequest("com.a", uninstall = false), AppIntents.requestOf(details))
-        assertEquals(AlertRequest("org.b_c.D9", uninstall = true), AppIntents.requestOf(uninstall))
-        val android = ours(AppIntents.ACTION_APP_UNINSTALL, "android")
-        assertEquals(AlertRequest("android", uninstall = true), AppIntents.requestOf(android))
+        assertEquals(AlertRequest("com.a"), AppIntents.requestOf(details))
+        assertEquals(AlertRequest("org.b_c.D9"), AppIntents.requestOf(uninstall))
+        val android = ours(AppIntents.ACTION_APP_DETAILS, "android")
+        assertEquals(AlertRequest("android"), AppIntents.requestOf(android))
     }
 
     @Test
@@ -165,7 +129,7 @@ class AppIntentsTest {
 
     @Test
     fun request_from_recents_is_ignored() {
-        val intent = saved(AppIntents.uninstallFromAlert(context, "com.a"))
+        val intent = saved(AppIntents.openDetails(context, "com.a"))
         intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
 
         assertNull(AppIntents.requestOf(intent))
@@ -179,119 +143,19 @@ class AppIntentsTest {
         assertNull(AppIntents.requestOf(Intent(context, MainActivity::class.java)))
     }
 
-    // ---- UninstallFlow and the handler ----
+    // ---- the handler (Task 29, legal opinion C1: no request opens the uninstall dialog) ----
 
-    /** A handler whose effects are recorded in [events], in order. */
-    private class Harness(
-        scope: TestScope,
-        var stored: AppScanResultEntity?,
-        var admins: Set<String>?,
-    ) {
+    @Test
+    fun every_alert_request_only_opens_the_details() {
         val events = mutableListOf<String>()
-        val started = mutableListOf<Intent>()
-        var startError: RuntimeException? = null
-        var readError: Exception? = null
-        val handler =
-            AlertRequestHandler(
-                row = { name ->
-                    events += "row $name"
-                    readError?.let { throw it }
-                    stored
-                },
-                activeAdmins = {
-                    events += "admins"
-                    admins
-                },
-                startUninstall = {
-                    events += "start ${it.dataString}"
-                    startError?.let { e -> throw e }
-                    started += it
-                },
-                showDetails = { events += "details $it" },
-                io = StandardTestDispatcher(scope.testScheduler),
-            )
+        val handler = AlertRequestHandler(showDetails = { events += "details $it" })
+        val forged = ours(AppIntents.ACTION_APP_UNINSTALL, "com.a")
+        val details = saved(AppIntents.openDetails(context, "com.b"))
+
+        for (intent in listOf(forged, details)) handler.handle(checkNotNull(AppIntents.requestOf(intent)))
+
+        assertEquals(listOf("details com.a", "details com.b"), events)
     }
-
-    @Test
-    fun uninstall_flow_needs_known_malware_and_no_active_admin() {
-        val malware = row("com.a", AppVerdict.KNOWN_MALWARE)
-
-        assertEquals(UninstallStep.SYSTEM_DIALOG_THEN_DETAILS, UninstallFlow.decide(malware, emptySet()))
-        assertEquals(UninstallStep.SYSTEM_DIALOG_THEN_DETAILS, UninstallFlow.decide(malware, setOf("com.other")))
-        assertEquals(UninstallStep.SYSTEM_DIALOG_THEN_DETAILS, UninstallFlow.decide(malware, null))
-        assertEquals(UninstallStep.DETAILS_ONLY, UninstallFlow.decide(malware, setOf("com.a")))
-        assertEquals(UninstallStep.DETAILS_ONLY, UninstallFlow.decide(null, emptySet()))
-        for (verdict in AppVerdict.entries - AppVerdict.KNOWN_MALWARE) {
-            assertEquals("$verdict", UninstallStep.DETAILS_ONLY, UninstallFlow.decide(row("com.a", verdict), null))
-        }
-    }
-
-    @Test
-    fun admin_active_uninstall_emits_details_intent_instead() =
-        runTest {
-            val h = Harness(this, row("com.a", AppVerdict.KNOWN_MALWARE), setOf("com.a"))
-
-            h.handler.handle(AlertRequest("com.a", uninstall = true))
-
-            assertTrue(h.started.isEmpty())
-            assertEquals(listOf("row com.a", "admins", "details com.a"), h.events)
-        }
-
-    @Test
-    fun forged_uninstall_for_unflagged_package_opens_no_dialog() =
-        runTest {
-            for (stored in listOf(null, row("com.a", AppVerdict.HIGH))) {
-                val h = Harness(this, stored, emptySet())
-
-                h.handler.handle(AlertRequest("com.a", uninstall = true))
-
-                assertTrue(h.started.isEmpty())
-                assertEquals("details com.a", h.events.last())
-                assertFalse(h.events.any { it.startsWith("start") })
-            }
-            // A row that cannot be read counts as none.
-            val failing = Harness(this, row("com.a", AppVerdict.KNOWN_MALWARE), emptySet())
-            failing.readError = IOException("disk I/O error")
-            failing.handler.handle(AlertRequest("com.a", uninstall = true))
-            assertTrue(failing.started.isEmpty())
-            assertEquals("details com.a", failing.events.last())
-        }
-
-    @Test
-    fun unknown_admin_state_still_opens_the_dialog() =
-        runTest {
-            val h = Harness(this, row("com.a", AppVerdict.KNOWN_MALWARE), null)
-
-            h.handler.handle(AlertRequest("com.a", uninstall = true))
-
-            assertEquals(listOf("row com.a", "admins", "start package:com.a", "details com.a"), h.events)
-            val intent = h.started.single()
-            assertEquals(Intent.ACTION_DELETE, intent.action)
-            assertEquals("package:com.a", intent.dataString)
-        }
-
-    @Test
-    fun details_request_reads_nothing_and_opens_no_dialog() =
-        runTest {
-            val h = Harness(this, row("com.a", AppVerdict.KNOWN_MALWARE), emptySet())
-
-            h.handler.handle(AlertRequest("com.a", uninstall = false))
-
-            assertEquals(listOf("details com.a"), h.events)
-        }
-
-    @Test
-    fun failed_dialog_start_still_shows_details() =
-        runTest {
-            for (error in listOf(ActivityNotFoundException("no installer"), SecurityException("refused"))) {
-                val h = Harness(this, row("com.a", AppVerdict.KNOWN_MALWARE), emptySet())
-                h.startError = error
-
-                h.handler.handle(AlertRequest("com.a", uninstall = true))
-
-                assertEquals(listOf("row com.a", "admins", "start package:com.a", "details com.a"), h.events)
-            }
-        }
 
     @Test
     fun detail_request_is_consumed_once() {
@@ -332,5 +196,36 @@ class AppIntentsTest {
         assertTrue("main sources found", sources.size > 10)
         assertEquals(2 to 2, counts[appIntents])
         assertEquals(emptyMap<String, Pair<Int, Int>>(), counts.filter { it.key != appIntents && it.value != (0 to 0) })
+    }
+
+    @Test
+    fun nothing_is_uninstalled_but_through_the_details_screen_button() {
+        // Task 29 (legal opinion C1 (i), director decisions 6 §18): nothing is removed automatically. The only
+        // uninstall there is, the system's dialog (`ACTION_DELETE`, built once in AppIntents), is launched only by
+        // the details screen's «Desinstalar» (for a known match after «Antes de eliminar», AppDetailScreenTest); no
+        // API that removes a package by itself is used, and the manifest cannot ask for one.
+        val root = File("src/main/kotlin")
+        val sources = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        val comment = Regex("""^\s*(//|/?\*)""")
+
+        fun count(pattern: Regex) =
+            sources
+                .associate { file ->
+                    val code = file.readLines().filterNot { comment.containsMatchIn(it) }.joinToString("\n")
+                    file.relativeTo(root).invariantSeparatorsPath to pattern.findAll(code).count()
+                }.filterValues { it > 0 }
+
+        assertTrue("main sources found", sources.size > 10)
+        assertEquals(mapOf(APP_INTENTS to 1), count(Regex("""\bACTION_DELETE\b""")))
+        assertEquals(mapOf(DETAIL_SCREEN to 1), count(Regex("""\bAppIntents\.uninstall\(""")))
+        val removers = Regex("""\b(PackageInstaller|deletePackage|ACTION_UNINSTALL_PACKAGE|uninstallFromAlert)\b""")
+        assertEquals(emptyMap<String, Int>(), count(removers))
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertFalse("deletes packages itself", Regex("""permission\.DELETE_PACKAGES\b""").containsMatchIn(manifest))
+    }
+
+    private companion object {
+        const val APP_INTENTS = "io/github/egt17baa/egtkorin/apps/AppIntents.kt"
+        const val DETAIL_SCREEN = "io/github/egt17baa/egtkorin/ui/apps/AppDetailScreen.kt"
     }
 }

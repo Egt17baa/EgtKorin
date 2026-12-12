@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+@file:Suppress("TooManyFunctions") // One small composable per card and control of the details screen.
+
 package io.github.egt17baa.egtkorin.ui.apps
 
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +40,9 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
  * The details of [packageName] (decisions D6, D10 to D12). A state for another package is not shown. Every action
  * goes through [actions]; «Desinstalar» and the settings buttons only launch the system's own screens (resolved to a
  * system app by `SystemScreens`, CRY-017); «Confío en esta app» ignores obscured touches and asks first (CRY-020).
+ * For a known match «Desinstalar» opens «Antes de eliminar» first (Task 29, legal opinion C1, director decisions 6
+ * §18): whoever installed an app that watches someone may notice it is gone, so the system's dialog opens only after
+ * «Desinstalar de todos modos». Lists keep no source per entry, so this is every known match, not only Echap's.
  */
 @Composable
 fun AppDetailScreen(
@@ -178,7 +183,7 @@ private fun ActionsCard(
         if (state.canTrust) {
             // CRY-020: an overlay must not be able to make the user trust an app; a confirmation says what it means.
             val trust = stringResource(R.string.apps_action_trust)
-            ConfirmedButton(trust, null, stringResource(R.string.apps_trusted_note), trust, actions.onTrust)
+            ConfirmedButton(trust, null, stringResource(R.string.apps_trusted_note), trust, onConfirm = actions.onTrust)
         }
         if (state.noSigner) Body(stringResource(R.string.apps_detail_no_signer))
         if (state.canUntrust) DetailButton(stringResource(R.string.apps_action_untrust), onClick = actions.onUntrust)
@@ -197,9 +202,34 @@ private fun ActionsCard(
                 actions.launch(AppIntents.accessibilitySettings())
             }
         }
-        DetailButton(stringResource(R.string.apps_action_uninstall)) { actions.launch(AppIntents.uninstall(name)) }
+        UninstallButton(row) { actions.launch(AppIntents.uninstall(name)) }
         Body(stringResource(R.string.apps_uninstall_note))
         DetailButton(stringResource(R.string.apps_action_app_settings)) { actions.launch(AppIntents.appSettings(name)) }
+    }
+}
+
+/**
+ * «Desinstalar»: for a known match, «Antes de eliminar» first, which ignores obscured touches like every
+ * confirmation (CRY-020) and launches nothing unless «Desinstalar de todos modos» is pressed; for any other app, the
+ * system's dialog.
+ */
+@Composable
+private fun UninstallButton(
+    row: AppScanResultEntity,
+    uninstall: () -> Unit,
+) {
+    val label = stringResource(R.string.apps_action_uninstall)
+    if (row.verdict == AppVerdict.KNOWN_MALWARE) {
+        ConfirmedButton(
+            label = label,
+            title = stringResource(R.string.apps_uninstall_safety_title),
+            text = stringResource(R.string.apps_uninstall_safety),
+            confirmLabel = stringResource(R.string.apps_uninstall_safety_confirm),
+            onConfirm = uninstall,
+            dismissLabel = stringResource(R.string.apps_uninstall_safety_cancel),
+        )
+    } else {
+        DetailButton(label, onClick = uninstall)
     }
 }
 

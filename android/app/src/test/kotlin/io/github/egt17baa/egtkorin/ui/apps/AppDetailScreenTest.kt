@@ -267,11 +267,46 @@ class AppDetailScreenTest {
 
     @Test
     fun uninstall_only_launches_the_system_dialog() {
+        // An app that is not a known match: no «Antes de eliminar».
         show(scanRow(pkg, verdict = AppVerdict.HIGH))
 
         text("EgtKorin no desinstala nada por su cuenta: Android te pedirá que lo confirmes.")
         button("Desinstalar").performClick()
 
+        assertEquals(1, launched.size)
+        assertEquals(Intent.ACTION_DELETE, launched.single().action)
+        assertEquals("package:$pkg", launched.single().dataString)
+        assertEquals("nothing else is called", emptyList<String>(), calls)
+    }
+
+    @Test
+    fun known_match_uninstall_asks_before_removing_and_only_the_explicit_choice_launches() {
+        // Task 29 (legal opinion C1 (i), director decisions 6 §18): «Antes de eliminar» before the system's dialog.
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
+
+        button("Desinstalar").performClick()
+        assertEquals("nothing launched before the choice", emptyList<Intent>(), launched)
+        rule.onNode(hasText("Antes de eliminar") and hasAnyAncestor(isDialog())).assertExists()
+        val parts =
+            listOf(
+                "puede notar que la desinstalas",
+                "cambia tus contraseñas",
+                "otro dispositivo de confianza",
+                "también desaparecen las pruebas",
+                "016",
+                "600 000 016",
+                "017",
+                "112",
+            )
+        for (part in parts) {
+            rule.onNode(hasText(part, substring = true) and hasAnyAncestor(isDialog())).assertExists()
+        }
+        rule.onNode(hasText("Cancelar") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals("«Cancelar» launches nothing", emptyList<Intent>(), launched)
+        absent("Antes de eliminar")
+
+        button("Desinstalar").performClick()
+        rule.onNode(hasText("Desinstalar de todos modos") and hasAnyAncestor(isDialog())).performClick()
         assertEquals(1, launched.size)
         assertEquals(Intent.ACTION_DELETE, launched.single().action)
         assertEquals("package:$pkg", launched.single().dataString)

@@ -185,6 +185,28 @@ class AppStringsTest {
         }
     }
 
+    /** Task 29 (legal opinion C1 (i)): «Antes de eliminar», in both languages, with its help numbers. */
+    @Test
+    fun before_removing_says_who_may_notice_the_evidence_and_where_to_get_help() {
+        val wants =
+            mapOf(
+                "values-es" to listOf("puede notar", "pruebas", "contraseñas", "otro dispositivo", "600 000 016"),
+                "values" to listOf("may notice", "evidence", "passwords", "another device", "600 000 016"),
+            )
+        for ((dir, parts) in wants) {
+            val strings = appsStrings(dir)
+            val text = checkNotNull(strings["apps_uninstall_safety"]) { "$dir: no apps_uninstall_safety" }
+            for (part in parts + listOf("016", "017", "112")) assertTrue("$dir: «$part» in $text", part in text)
+            for (key in listOf("_title", "_confirm", "_cancel")) {
+                val label = strings["apps_uninstall_safety$key"]
+                assertTrue("$dir: apps_uninstall_safety$key", label?.isNotBlank() == true)
+            }
+        }
+        assertEquals("Antes de eliminar", appsStrings("values-es")["apps_uninstall_safety_title"])
+        assertEquals("Desinstalar de todos modos", appsStrings("values-es")["apps_uninstall_safety_confirm"])
+        assertEquals("Cancelar", appsStrings("values-es")["apps_uninstall_safety_cancel"])
+    }
+
     @Test
     fun no_text_says_the_phone_is_not_rooted() {
         val denial =
@@ -266,8 +288,8 @@ class AppStringsTest {
     }
 
     private companion object {
-        /** channel, two titles, summary, public version, two actions. */
-        const val ALERT_STRINGS = 7
+        /** Channel, two titles, summary, public version, «Ver detalles» (Task 29: no «Desinstalar» on an alert). */
+        const val ALERT_STRINGS = 6
 
         /**
          * Outside `apps_alert_*`, the only texts that may say «malware»: the exact hash match and what is built on it
@@ -283,6 +305,8 @@ class AppStringsTest {
                 "apps_verdict_not_rated",
                 // Binding text (decisions E): a trusted app is still alerted on an exact known-malware match.
                 "apps_trusted_note",
+                // Task 29 (legal opinion C1): «Antes de eliminar» says what the match is, attributed to the list.
+                "apps_uninstall_safety",
             )
     }
 }
