@@ -1719,3 +1719,148 @@ fn unknown_launcher_is_an_issue() {
     assert!(a.issues.is_empty(), "{:?}", a.issues);
     assert_eq!(a.apk.unwrap().launcher, Some(true));
 }
+
+// ------------------------------- the reply over 256 KiB (Rust audit I2)
+
+/// What the app does with a file reply (`FileScanEngine`): the reply is
+/// validated, and the entries whose hash is in the list are known matches.
+/// Returns the matched paths and the reply's issues (empty: complete).
+fn app_view(a: &FileAnalysis, list: &HashSet256) -> (Vec<String>, Vec<String>) {
+    use korin_core::scan::reply::MAX_REPLY_BYTES;
+    use korin_core::scan::{Reply, ReplyKind, encode_file_reply, parse_reply};
+    let bytes = encode_file_reply(a);
+    assert!(bytes.len() <= MAX_REPLY_BYTES, "{}", bytes.len());
+    let Ok(Reply::File(r)) = parse_reply(&bytes, ReplyKind::File) else {
+        panic!("the analyzer's own reply validates");
+    };
+    let matched = r
+        .entries
+        .iter()
+        .filter(|e| {
+            let mut h = [0u8; 32];
+            hex::decode_to_slice(&e.sha256, &mut h).unwrap();
+            list.contains(&h)
+        })
+        .map(|e| e.path.clone())
+        .collect();
+    (matched, r.issues)
+}
+
+/// I2: hundreds of entries with long names and the known file last. The
+/// reply does not fit in 256 KiB with its paths whole: the paths are
+/// shortened first, so the known file's hash still reaches the app (and
+/// the reply says it is partial).
+#[test]
+fn reply_over_cap_keeps_known_entry_last_after_long_names() {
+    let names: Vec<String> = (0..300)
+        .map(|i| format!("{i:03}/{}", "n".repeat(1000)))
+        .collect();
+    let bodies: Vec<Vec<u8>> = (0..300u32).map(|i| i.to_le_bytes().to_vec()).collect();
+    let evil: &[u8] = b"fabricated known sample, plain bytes";
+    let mut files: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(&bodies)
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    files.push(("zz/last.bin", evil));
+    let a = analyze(&deflated(&files));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert_eq!(a.entries.len(), 301);
+    let (matched, issues) = app_view(&a, &known(&[evil]));
+    assert_eq!(matched, vec!["zz/last.bin"]);
+    assert_eq!(issues, vec!["result_limit"]);
+}
+
+/// I2: more distinct entries than any reply can hold even with the
+/// shortest paths, the known file last. Likely-executable content (here a
+/// nested ZIP, as an APK is) is kept before plain entries are dropped.
+#[test]
+fn reply_over_cap_keeps_likely_executable_entries_first() {
+    let names: Vec<String> = (0..4000).map(|i| format!("p/{i:04}.txt")).collect();
+    let bodies: Vec<Vec<u8>> = (0..4000u32).map(|i| i.to_le_bytes().to_vec()).collect();
+    let evil = stored(&[("classes.dex", b"fabricated, not a real dex")]);
+    let mut files: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(&bodies)
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    files.push(("zz/update.dat", &evil));
+    let a = analyze(&deflated(&files));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    let (matched, issues) = app_view(&a, &known(&[&evil]));
+    // The hash is sent; its path is at its shortest (`…`: entries are being
+    // left out, and the app never reads entry paths; review I-1).
+    assert_eq!(matched.len(), 1, "{matched:?}");
+    assert_eq!(issues, vec!["result_limit"]);
+}
+
+/// I2: an entry repeated many times (same bytes, other names) is sent once
+/// when the reply does not fit, so padding with copies cannot push the
+/// known file out.
+#[test]
+fn reply_over_cap_sends_repeated_contents_once() {
+    let names: Vec<String> = (0..5000).map(|i| format!("bin/{i:04}/tool")).collect();
+    let pad = elf();
+    let mut evil = elf();
+    evil.extend_from_slice(b"fabricated known sample");
+    let mut files: Vec<(&str, &[u8])> =
+        names.iter().map(|n| (n.as_str(), pad.as_slice())).collect();
+    files.push(("bin/zz/tool", &evil));
+    let a = analyze(&deflated(&files));
+    let (matched, issues) = app_view(&a, &known(&[&evil]));
+    assert_eq!(matched, vec!["bin/zz/tool"]);
+    assert!(issues.contains(&"result_limit".to_string()), "{issues:?}");
+}
+
+/// I2: what cannot fit even then is left out, and the reply is partial
+/// («incompleto»), never complete: thousands of distinct DEX-shaped
+/// entries, the known one last.
+#[test]
+fn reply_that_cannot_fit_stays_incomplete_never_clean() {
+    let names: Vec<String> = (0..5000).map(|i| format!("d/{i:04}")).collect();
+    let dex = |tail: &[u8]| {
+        let mut b = b"dex\n035\0".to_vec();
+        b.extend_from_slice(tail);
+        b
+    };
+    let bodies: Vec<Vec<u8>> = (0..5000u32).map(|i| dex(&i.to_le_bytes())).collect();
+    let evil = dex(b"fabricated known sample");
+    let mut files: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(&bodies)
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    files.push(("d/zz", &evil));
+    let a = analyze(&deflated(&files));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert!(a.findings.is_empty(), "{:?}", a.findings);
+    let (matched, issues) = app_view(&a, &known(&[&evil]));
+    // Over 2 900 distinct hashes never fit in 256 KiB: this one is left
+    // out, and the result says it is partial.
+    assert!(matched.is_empty(), "{matched:?}");
+    assert_eq!(issues, vec!["result_limit"]);
+}
+
+/// Review I-1: when even the shortest paths do not fit, plain entries are
+/// left out with their paths at the shortest (nothing reads entry names),
+/// so a reply keeps about 2 880 hashes, not 2 130: a known plain file at
+/// position 2 500 of 3 500 long-named photos is still sent.
+#[test]
+fn reply_over_cap_drops_plain_entries_at_shortest_paths() {
+    let names: Vec<String> = (0..3500)
+        .map(|i| format!("DCIM/Camera/IMG_20261201_{i:06}.jpg"))
+        .collect();
+    let mut bodies: Vec<Vec<u8>> = (0..3500u32).map(|i| i.to_le_bytes().to_vec()).collect();
+    let evil: &[u8] = b"fabricated known sample, a plain file";
+    bodies[2500] = evil.to_vec();
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(&bodies)
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let a = analyze(&deflated(&files));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    let (matched, issues) = app_view(&a, &known(&[evil]));
+    assert_eq!(matched.len(), 1, "{matched:?}");
+    assert_eq!(issues, vec!["result_limit"]);
+}

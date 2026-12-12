@@ -324,6 +324,11 @@ pub struct FileAnalysis {
     /// Every entry read whole, with its internal path and the SHA-256 of
     /// its bytes. An entry that was not read is not here.
     pub entries: Vec<(String, Sha256)>,
+    /// For each of [`entries`](Self::entries), in the same order: its bytes
+    /// start like something that runs or installs (ELF, PE, DEX, or a ZIP,
+    /// as an APK or a JAR is). The reply keeps these first when it does not
+    /// fit (`encode_file_reply`). Missing or `false`: not known to be one.
+    pub executable: Vec<bool>,
     /// The facts of a top-level APK.
     pub apk: Option<ApkFacts>,
     /// [`FileIssue`] codes, in first-seen order, without repeats: empty
@@ -345,6 +350,7 @@ pub fn analyze_file<R: Read + Seek>(
         format: FileFormat::Other,
         findings: Vec::new(),
         entries: Vec::new(),
+        executable: Vec::new(),
         apk: None,
         issues: Vec::new(),
         #[cfg(feature = "test-hooks")]
@@ -448,6 +454,7 @@ struct Analysis {
     format: FileFormat,
     findings: Vec<FileFinding>,
     entries: Vec<(String, Sha256)>,
+    executable: Vec<bool>,
     apk: Option<ApkFacts>,
     issues: Vec<FileIssue>,
     /// The `probe_*` codes of the test hook (feature `test-hooks`).
@@ -463,6 +470,8 @@ struct Seen {
     office_macro: bool,
     apk_named: bool,
     exec: Option<ExecKind>,
+    /// ELF, PE, DEX or ZIP bytes (see [`FileAnalysis::executable`]).
+    executable: bool,
     pdf_javascript: bool,
 }
 
@@ -482,6 +491,7 @@ impl Analysis {
             format: self.format,
             findings: self.findings,
             entries: self.entries,
+            executable: self.executable,
             apk: self.apk,
             issues,
         }
@@ -596,12 +606,16 @@ impl Analysis {
                 }
                 office |= top && names.any(|n| n == "[Content_Types].xml");
                 // Rust M1: the name rules apply to every name of the entry.
+                let exec = exec_kind(content);
                 seen.push(Seen {
                     double_extension: names.any(has_double_extension),
                     misleading: names.any(has_direction_controls),
                     office_macro: names.any(|n| ends_with_ci(n, "vbaproject.bin")),
                     apk_named: names.any(|n| ends_with_ci(n, ".apk")),
-                    exec: exec_kind(content),
+                    exec,
+                    executable: exec.is_some()
+                        || content.starts_with(ZIP_MAGIC)
+                        || content.starts_with(b"dex\n"),
                     pdf_javascript: pdf_has_javascript(content),
                 });
             },
@@ -648,6 +662,11 @@ impl Analysis {
         // paths are moved, not copied (review m1: up to 10 000 of 4 KiB).
         let recorded = std::mem::take(&mut walk.entries);
         let unrecorded = std::mem::take(&mut walk.unrecorded);
+        // Entries not visited (names too long) are not known to be one.
+        self.executable = (0..recorded.len())
+            .map(|i| seen.get(i).is_some_and(|s| s.executable))
+            .chain(unrecorded.iter().map(|_| false))
+            .collect();
         self.entries = recorded
             .into_iter()
             .chain(unrecorded)

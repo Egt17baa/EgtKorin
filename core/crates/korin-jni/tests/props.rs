@@ -10,7 +10,10 @@ use std::sync::OnceLock;
 use korin_core::hashset::sha256_reader;
 use korin_core::manifest::{ListKind, generate_keypair, sign_manifest};
 use korin_core::scan::reply::MAX_REPLY_DEX_BYTES;
-use korin_core::scan::{AppTrackers, Reply, ReplyKind, ScanIssue, encode_app_reply, parse_reply};
+use korin_core::scan::{
+    AppTrackers, Reply, ReplyEntry, ReplyFinding, ReplyKind, ScanIssue, encode_app_reply,
+    parse_reply,
+};
 use korin_jni::api::{
     MAX_ALLOW_ENTRIES, MAX_CONFIG_BYTES, MAX_LIST_BYTES, MAX_MANIFEST_BYTES, check_list_file,
     check_list_reader, check_list_size, parse_filter_config, parse_upstream, verify_manifest,
@@ -618,7 +621,7 @@ proptest! {
         bytes in prop_oneof![
             prop::collection::vec(any::<u8>(), 0..512),
             (any::<usize>(), any::<u8>()).prop_map(|(at, b)| {
-                let mut v = br#"{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":["ratio"],"dex_bytes":3}"#.to_vec();
+                let mut v = br#"{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":["ratio"],"dex_bytes":3}"#.to_vec();
                 let i = at % v.len();
                 v[i] = b;
                 v
@@ -698,8 +701,10 @@ fn file_analysis() -> impl Strategy<Value = korin_core::scan::FileAnalysis> {
         prop_oneof![prop::collection::vec(entry, 0..100), bulk],
         prop::option::of(apk),
         prop::sample::subsequence(FileIssue::ALL.to_vec(), 0..=FileIssue::ALL.len()).prop_shuffle(),
+        // Not always as long as the entries: missing means not executable.
+        prop::collection::vec(any::<bool>(), 0..3_000),
     )
-        .prop_map(|(format, findings, entries, apk, mut issues)| {
+        .prop_map(|(format, findings, entries, apk, mut issues, executable)| {
             // What `scan::file` guarantees (and the validator checks): APK
             // facts with the `apk` format only, and an unknown launcher
             // with the issue that says why.
@@ -717,6 +722,7 @@ fn file_analysis() -> impl Strategy<Value = korin_core::scan::FileAnalysis> {
                 format,
                 findings,
                 entries,
+                executable,
                 apk,
                 issues: issues.iter().map(|i| i.code().to_string()).collect(),
             }
@@ -740,41 +746,87 @@ proptest! {
             return Err(TestCaseError::fail(format!("{parsed:?}")));
         };
         prop_assert_eq!(&r.format, a.format.code());
-        let findings: Vec<(String, String)> =
-            a.findings.iter().map(|f| (f.code.code().to_string(), f.path.clone())).collect();
-        let got: Vec<(String, String)> =
-            r.findings.iter().map(|f| (f.code.clone(), f.path.clone())).collect();
-        prop_assert_eq!(got, findings);
-        // Entries: a prefix of the analysis's, each with its hash.
-        prop_assert!(r.entries.len() <= a.entries.len());
-        for (got, (path, sha)) in r.entries.iter().zip(&a.entries) {
-            prop_assert_eq!(&got.path, path);
-            prop_assert_eq!(&got.sha256, &hex::encode(sha));
-        }
-        let mut limited = r.entries.len() < a.entries.len();
-        match (&a.apk, &r.apk) {
-            (None, None) => {}
+        // What the reply's per-item limits leave out (`result_limit`).
+        let apk = a.apk.as_ref().map(|want| korin_core::scan::ReplyApk {
+            package: want.package.clone().filter(|p| p.len() <= 256),
+            permissions: want.permissions.iter().filter(|p| p.len() <= 256).cloned().collect(),
+            accessibility_service: want.accessibility_service,
+            notification_listener: want.notification_listener,
+            device_admin: want.device_admin,
+            launcher: want.launcher,
+            trackers: want.trackers.clone(),
+        });
+        let item_limited = match (&a.apk, &apk) {
             (Some(want), Some(got)) => {
-                let package = want.package.clone().filter(|p| p.len() <= 256);
-                limited |= package != want.package;
-                prop_assert_eq!(&got.package, &package);
-                let perms: Vec<String> =
-                    want.permissions.iter().filter(|p| p.len() <= 256).cloned().collect();
-                limited |= perms.len() < want.permissions.len();
-                prop_assert_eq!(&got.permissions, &perms);
-                prop_assert_eq!(got.accessibility_service, want.accessibility_service);
-                prop_assert_eq!(got.notification_listener, want.notification_listener);
-                prop_assert_eq!(got.device_admin, want.device_admin);
-                prop_assert_eq!(got.launcher, want.launcher);
-                prop_assert_eq!(&got.trackers, &want.trackers);
+                got.package != want.package || got.permissions.len() < want.permissions.len()
             }
-            other => return Err(TestCaseError::fail(format!("apk {other:?}"))),
-        }
+            _ => false,
+        };
         let mut issues = a.issues.clone();
-        if limited {
+        if item_limited {
             issues.push("result_limit".to_string());
         }
-        prop_assert_eq!(&r.issues, &issues);
+        // The whole reply, before the 256 KiB fit.
+        let whole = korin_core::scan::FileReply {
+            format: a.format.code().to_string(),
+            findings: a
+                .findings
+                .iter()
+                .map(|f| ReplyFinding { code: f.code.code().to_string(), path: f.path.clone() })
+                .collect(),
+            entries: a
+                .entries
+                .iter()
+                .map(|(path, sha)| ReplyEntry { path: path.clone(), sha256: hex::encode(sha) })
+                .collect(),
+            apk,
+            issues,
+        };
+        if Reply::File(whole.clone()).to_json().len() <= MAX_REPLY_BYTES {
+            // It fits: sent as it is.
+            prop_assert_eq!(&r, &whole);
+        } else {
+            let mut issues = a.issues.clone();
+            issues.push("result_limit".to_string());
+            prop_assert_eq!(&r.issues, &issues);
+            // A path is whole, or `…` and its end.
+            let shortened = |got: &str, want: &str| {
+                got == want
+                    || got.strip_prefix('…').is_some_and(|end| end.len() < want.len() && want.ends_with(end))
+            };
+            prop_assert!(r.findings.len() <= whole.findings.len());
+            prop_assert!(r.findings.len() >= whole.findings.len().min(1));
+            for (got, want) in r.findings.iter().zip(&whole.findings) {
+                prop_assert_eq!(&got.code, &want.code);
+                prop_assert!(shortened(&got.path, &want.path), "{:?} {:?}", got.path, want.path);
+            }
+            // Every entry is one of the analysis's, each hash once; with
+            // these few distinct hashes (at most ~360), every one is sent.
+            let mut sent = std::collections::BTreeSet::new();
+            for got in &r.entries {
+                prop_assert!(sent.insert(got.sha256.clone()), "repeated {}", got.sha256);
+                prop_assert!(
+                    whole.entries.iter().any(|w| w.sha256 == got.sha256 && shortened(&got.path, &w.path)),
+                    "{:?}", got.path
+                );
+            }
+            let all: std::collections::BTreeSet<String> =
+                whole.entries.iter().map(|e| e.sha256.clone()).collect();
+            prop_assert_eq!(sent, all);
+            match (&whole.apk, &r.apk) {
+                (None, None) => {}
+                (Some(want), Some(got)) => {
+                    prop_assert_eq!(&got.package, &want.package);
+                    prop_assert!(got.permissions.iter().all(|p| want.permissions.contains(p)));
+                    prop_assert_eq!(got.accessibility_service, want.accessibility_service);
+                    prop_assert_eq!(got.notification_listener, want.notification_listener);
+                    prop_assert_eq!(got.device_admin, want.device_admin);
+                    prop_assert_eq!(got.launcher, want.launcher);
+                    prop_assert_eq!(&got.trackers, &want.trackers);
+                }
+                other => return Err(TestCaseError::fail(format!("apk {other:?}"))),
+            }
+        }
         prop_assert_eq!(
             parse_analysis(&bytes, "file"),
             Ok(String::from_utf8(bytes).expect("utf-8"))

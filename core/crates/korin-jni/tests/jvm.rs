@@ -1161,7 +1161,7 @@ fn analyze_app_fds_does_not_close_caller_fd() {
     assert_eq!(
         reply,
         format!(
-            r#"{{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":[],"dex_bytes":{}}}"#,
+            r#"{{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":[],"dex_bytes":{}}}"#,
             2 * dex_bytes.len()
         )
     );
@@ -1253,7 +1253,7 @@ fn fd_calls_never_close_the_caller_fd() {
     let out = analyze_file_fd(id, fd, 60_000);
     let reply = out.strip_prefix("OK ").unwrap_or_else(|| panic!("{out}"));
     assert!(
-        reply.starts_with(r#"{"v":1,"kind":"file","analyzer":1,"format":"apk","#),
+        reply.starts_with(r#"{"v":1,"kind":"file","analyzer":2,"format":"apk","#),
         "{reply}"
     );
     assert_eq!(
@@ -1289,7 +1289,7 @@ fn fd_calls_never_close_the_caller_fd() {
     );
     assert_eq!(
         analyze_file_fd(id, d.as_raw_fd(), 60_000),
-        r#"OK {"v":1,"kind":"file","analyzer":1,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
+        r#"OK {"v":1,"kind":"file","analyzer":2,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
     );
     // Still open, and its offset was neither used nor moved.
     assert_eq!(file.stream_position().expect("position"), 9);
@@ -1331,7 +1331,7 @@ fn fd_calls_never_close_the_caller_fd() {
 
 #[test]
 fn parse_analysis_over_jni() {
-    let valid = br#"{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":["ratio"],"dex_bytes":7}"#;
+    let valid = br#"{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":["ratio"],"dex_bytes":7}"#;
     let Some(out) = harness_call(
         "parseAnalysis",
         "([BLjava/lang/String;)Ljava/lang/String;",
@@ -1414,7 +1414,7 @@ fn large_directory_over_jni_keeps_hash() {
     let file = std::fs::File::open(&base).expect("open");
     assert_eq!(
         analyze_app_fds(id, Some(&[file.as_raw_fd()]), 90_000, 512 << 20),
-        r#"OK {"v":1,"kind":"app","analyzer":1,"trackers":[],"issues":["zip_limit"],"dex_bytes":0}"#
+        r#"OK {"v":1,"kind":"app","analyzer":2,"trackers":[],"issues":["zip_limit"],"dex_bytes":0}"#
     );
     assert_eq!(scan_close(id), "OK");
 }

@@ -313,15 +313,15 @@ fn parse_256k_reply_peak_under_4mib() {
     let _m = measuring();
     // Valid: padded with spaces up to the cap.
     let mut valid =
-        br#"{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":[],"dex_bytes":0}"#
+        br#"{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":[],"dex_bytes":0}"#
             .to_vec();
     valid.resize(MAX_REPLY_BYTES, b' ');
     // Invalid: one tracker id of almost 256 KiB.
-    let mut long = br#"{"v":1,"kind":"app","analyzer":1,"trackers":[""#.to_vec();
+    let mut long = br#"{"v":1,"kind":"app","analyzer":2,"trackers":[""#.to_vec();
     long.resize(MAX_REPLY_BYTES - 2, b'a');
     long.extend_from_slice(b"\"]");
     // Invalid: as many one-letter ids as fit (the list stops at 257).
-    let mut many = br#"{"v":1,"kind":"app","analyzer":1,"trackers":["a""#.to_vec();
+    let mut many = br#"{"v":1,"kind":"app","analyzer":2,"trackers":["a""#.to_vec();
     while many.len() + 4 < MAX_REPLY_BYTES {
         many.extend_from_slice(br#","a""#);
     }
@@ -732,7 +732,7 @@ fn hash_fd_constant_memory() {
 #[test]
 fn parse_256k_file_reply_peak_under_4mib() {
     let _m = measuring();
-    let head = br#"{"v":1,"kind":"file","analyzer":1,"format":"zip","findings":[],"apk":null,"issues":[],"entries":["#;
+    let head = br#"{"v":1,"kind":"file","analyzer":2,"format":"zip","findings":[],"apk":null,"issues":[],"entries":["#;
     // Valid: as many entries with an empty path as fit.
     let one = format!(r#"{{"path":"","sha256":"{}"}}"#, "0".repeat(64));
     let mut valid = head.to_vec();
