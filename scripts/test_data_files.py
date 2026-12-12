@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Sanity checks for data/sources.json, the own lists and never-block.txt."""
 import json
+import os
 import re
 import unittest
 from pathlib import Path
@@ -279,7 +280,7 @@ class SourcesJson(unittest.TestCase):
         self.assertTrue(sep, "no «Condiciones abiertas» list in the Echap card")
         open_list = re.match(r".*?:\n((?:  +- [^\n]*\n(?:    +[^\n]*\n)*)+)", rest, re.S).group(1)
         items = [flat(i) for i in re.split(r"\n(?=  +- )", open_list.strip("\n"))]
-        self.assertEqual(len(items), 3, items)
+        self.assertEqual(len(items), 4 if echap_victim_safety_open() else 3, items)
         self.assertIn("(f) el aviso legal futuro lleva la salvedad sobre datos de terceros — plan que redacte el "
                       "aviso legal", items[0])
         self.assertIn("(g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 "
@@ -294,6 +295,90 @@ class SourcesJson(unittest.TestCase):
         review = flat(legal_section("## 4. "))
         self.assertIn("2027-06-10", review)
         self.assertIn("These indicators are largely based on", review)
+
+
+# The Echap card's open condition on victim safety (legal opinion of the final review of Plan 5b, I3; director
+# decisions 6 §18): it starts so, and plan C1 (ii)'s closing commit removes it from «Condiciones abiertas».
+VICTIM_SAFETY = "Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse"
+
+
+def echap_open_conditions():
+    """The items of the Echap card's «Condiciones abiertas» list, each on one line."""
+    card = legal_section("### echap-stalkerware-hashes")
+    _, sep, rest = card.partition("**Condiciones abiertas**")
+    if not sep:
+        raise AssertionError("no «Condiciones abiertas» list in the Echap card")
+    open_list = re.match(r".*?:\n((?:  +- [^\n]*\n(?:    +[^\n]*\n)*)+)", rest, re.S).group(1)
+    return [flat(i).strip() for i in re.split(r"\n(?=  +- )", open_list.strip("\n"))]
+
+
+def echap_victim_safety_open():
+    return any(flat(VICTIM_SAFETY) in item for item in echap_open_conditions())
+
+
+def targets_main(env):
+    """True on a GitHub Actions run of `main` (a push, schedule or manual run: GITHUB_REF) or of a pull request to
+    `main` (GITHUB_BASE_REF); False elsewhere, a local run included."""
+    return env.get("GITHUB_REF") == "refs/heads/main" or env.get("GITHUB_BASE_REF") == "main"
+
+
+def victim_safety_gate(env, condition_open):
+    """None when nothing stops the run, else why it must fail: Echap data waits for the stalkerware-protection plan
+    while the condition is open, and lists are published only from `main` (director decisions 6 §18)."""
+    if condition_open and targets_main(env):
+        return ("the Echap card's open condition on victim safety (legal opinion 2026-12-12, I3; director decisions "
+                "6 §18) is still open: Echap data stays unpublished, so nothing reaches main until plan C1 (ii) "
+                "closes it")
+    return None
+
+
+class EchapVictimSafetyGate(unittest.TestCase):
+    """Director decisions 6 §18: pinned by a check, not by memory. Red on `main` and on a pull request to `main` while
+    the Echap card lists the victim-safety condition as open; green on any other branch and locally."""
+
+    def test_condition_is_listed_with_its_owner(self):
+        items = [i for i in echap_open_conditions() if flat(VICTIM_SAFETY) in i]
+        if not items:
+            return  # Closed by plan C1 (ii): nothing left to pin.
+        item = items[0]
+        for part in ("2026-12-12-revision-final-plan-5b.md", "I3", "§18", "C1 (ii)", "Dueño:", "commit de cierre",
+                     "EchapVictimSafetyGate", "pull request a `main`"):
+            self.assertIn(part, item)
+
+    def test_no_main_while_open(self):
+        why = victim_safety_gate(os.environ, echap_victim_safety_open())
+        self.assertIsNone(why, why)
+
+    def test_gate_self_test(self):
+        main_push = {"GITHUB_REF": "refs/heads/main", "GITHUB_BASE_REF": ""}
+        pr_to_main = {"GITHUB_REF": "refs/pull/7/merge", "GITHUB_BASE_REF": "main"}
+        branch = {"GITHUB_REF": "refs/heads/claude/android-antimalware-app-mzchz4", "GITHUB_BASE_REF": ""}
+        pr_elsewhere = {"GITHUB_REF": "refs/pull/8/merge", "GITHUB_BASE_REF": "develop"}
+        for env in (main_push, pr_to_main):
+            self.assertIsNotNone(victim_safety_gate(env, True), env)
+            self.assertIsNone(victim_safety_gate(env, False), env)
+        for env in (branch, pr_elsewhere, {}):
+            self.assertIsNone(victim_safety_gate(env, True), env)
+        self.assertFalse(targets_main({"GITHUB_REF": "refs/heads/mainline"}))
+        self.assertFalse(targets_main({"GITHUB_REF": "refs/tags/main"}))
+
+    def test_run_as_main_or_pr_to_main_fails_while_open(self):
+        # The real card, through the test runner, with the environment of a run on main and of a pull request to it.
+        if not echap_victim_safety_open():
+            self.skipTest("closed by plan C1 (ii)")
+        for env in ({"GITHUB_REF": "refs/heads/main"}, {"GITHUB_BASE_REF": "main"}):
+            suite = unittest.defaultTestLoader.loadTestsFromName("test_no_main_while_open", EchapVictimSafetyGate)
+            saved = dict(os.environ)
+            try:
+                os.environ.pop("GITHUB_REF", None)
+                os.environ.pop("GITHUB_BASE_REF", None)
+                os.environ.update(env)
+                result = unittest.TestResult()
+                suite.run(result)
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+            self.assertEqual(1, len(result.failures), env)
 
 
 class DomainFiles(unittest.TestCase):

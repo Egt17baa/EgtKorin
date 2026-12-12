@@ -1035,6 +1035,15 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   - (g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 (§4.3).
   - Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada Echap —
     procedimiento de release del Plan 6 (ver `docs/android.md`, «Publicar»).
+  - Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse (ni en una release del APK ni
+    en las listas, que solo se publican desde `main`) hasta que esté hecho el plan de protección contra apps espía
+    (C1 (ii) del dictamen `docs/legal/dictamenes/2026-12-12-revision-final-plan-5b.md`, su I3; decisiones del
+    director 6 §18). La parte mínima, C1 (i), ya está (Tarea 29 del Plan 5b: sin «Desinstalar» en el aviso,
+    «Antes de eliminar» antes del diálogo del sistema, nada automático). Dueño: el titular (la decisión y el lugar
+    del plan) y ese plan (la implementación); su commit de cierre quita esta condición de la lista. Mientras siga
+    aquí, `scripts/test_data_files.py` (`EchapVictimSafetyGate`) falla en `main` y en un pull request a `main`.
+    Nota: el enlace `stopstalkerware.org/information-for-survivors/` que cita esta ficha da 404 (2026-12-12);
+    no se enlaza en la app.
 - **Riesgo de una entrada errónea** (un dominio, una app o un archivo legítimos): es el de las fuentes ESET o Cisco Talos, con el
   matiz propio de Echap descrito arriba («Riesgo propio de esta fuente»: empresas que presentan sus apps como «control
   parental»). Se cubre igual: `data/never-block.txt` al compilar, las exclusiones de `data/hashes-allow.txt` y el cauce
