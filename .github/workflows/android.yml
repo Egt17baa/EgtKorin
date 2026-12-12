@@ -1550,20 +1550,31 @@ jobs:
           sync_stream || echo "::warning::the streamed log lags before the reboot (its lines up to here may be lost)"
           kill "$stream_pid" 2>/dev/null || true
           wait "$stream_pid" 2>/dev/null || true
-          adb reboot
-          timeout 300 adb wait-for-device
+          # CI cycle 9: after `adb reboot` (init reboots at once, no framework shutdown) API 34 came back with the
+          # watch's owner NONE, so the module or «Acceso a todos los archivos» read as off; app ops changes are written
+          # to disk by the framework later or at its shutdown. A user's reboot goes through the framework's shutdown:
+          # `svc power reboot` does the same. The app ops of both permissions are printed before and after the reboot,
+          # and the reboot is known by a new kernel boot_id, not by the device dropping off adb.
+          echo "app ops before the reboot on API $sdk: $(adb shell appops get "$pkg" MANAGE_EXTERNAL_STORAGE \
+            | tr -d '\r') | $(adb shell appops get "$pkg" ACTIVATE_VPN | tr -d '\r')"
+          old_boot_id="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
+          adb shell svc power reboot e2e || true
           booted=0
           for _ in $(seq 1 150); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+            sleep 2
+            if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
+              && boot_id="$(timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r')" \
+              && [ -n "$boot_id" ] && [ "$boot_id" != "$old_boot_id" ]; then
               booted=1
               break
             fi
-            sleep 2
           done
           if [ "$booted" -ne 1 ]; then
-            echo "::error::the emulator did not finish booting after adb reboot (API $sdk)"
+            echo "::error::the emulator did not reboot and finish booting after svc power reboot (API $sdk)"
             exit 1
           fi
+          echo "app ops after the reboot on API $sdk: $(adb shell appops get "$pkg" MANAGE_EXTERNAL_STORAGE \
+            | tr -d '\r') | $(adb shell appops get "$pkg" ACTIVATE_VPN | tr -d '\r')"
           # A partial last line of the old reader stays its own; the mark is a line of its own.
           printf '\n%s\n' "e2e-faults: device rebooted, pid map reset" >> "$stream"
           adb logcat -b main -b system -b crash -b events >> "$stream" 2>/dev/null &

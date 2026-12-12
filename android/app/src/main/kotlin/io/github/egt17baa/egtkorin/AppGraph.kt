@@ -443,7 +443,7 @@ class AppGraph(
             // Debug builds only (a no-op elsewhere): what the boot decided, read by the emulator's boot step (Task 28).
             TestHooks.trace(
                 "boot watch: owner=${fileWatch.owner.value} mode=${fileWatch.mode.value} " +
-                    "refused=${fileWatch.stoppedReason.value}",
+                    "refused=${fileWatch.stoppedReason.value} access=${storageAccess.state.value}",
             )
         }
 

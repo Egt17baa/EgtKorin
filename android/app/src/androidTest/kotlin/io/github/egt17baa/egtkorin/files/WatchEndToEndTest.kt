@@ -436,6 +436,12 @@ class WatchEndToEndTest {
         moduleTurnedOn = true
         val seen = InstrumentationRegistry.getArguments().getString(BOOT_ARGUMENT)
         val after = InstrumentationRegistry.getArguments().getString(BOOT_MS_ARGUMENT)
+        // What the boot decision read, as stored after the reboot (CI cycle 9: owner NONE on API 34).
+        val module = runBlocking { graph.settings.stored.first() }
+        E2e.log(
+            "$TEST boot state after the reboot: module=${module.filesEnabled} realtime=${module.realtimeWatch} " +
+                "access=${graph.storageAccess.check()} (API ${Build.VERSION.SDK_INT})",
+        )
         assertEquals("FileWatchService after the boot (CI read it before this run)", "running", seen)
         passed("boot_starts_watch_service_on_this_sdk", "FileWatchService running ${after}s after boot_completed")
     }

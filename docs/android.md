@@ -1099,7 +1099,13 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   comprobación imprime lo que dejó el arranque en logcat: las trazas de depuración `boot receiver:` y `boot watch:`
   —dueño, modo y negativa— (solo en la compilación de depuración), los avisos de la app, las líneas del sistema que la
   nombran y su estado `stopped=`. Ciclo 8 de la CI: en API 34 el servicio no estaba a los 60 s y sin el registro del
-  arranque no se pudo saber por qué; en 37.0 y 37.2 arrancó por `BOOT_COMPLETED` en 9 y 13 s) y
+  arranque no se pudo saber por qué; en 37.0 y 37.2 arrancó por `BOOT_COMPLETED` en 9 y 13 s. Ciclo 9: en API 34 el
+  receptor corrió unos 9 s después de `BOOT_COMPLETED` y decidió `owner=NONE` —módulo apagado o sin «Acceso a todos
+  los archivos», no una negativa de Android—, con `adb reboot`, que reinicia desde init sin el apagado del sistema, y
+  con los permisos dados por `appops set` en esa misma sesión. Desde entonces la CI reinicia como un usuario, con
+  `svc power reboot` (apagado del sistema), reconoce el reinicio por un `boot_id` nuevo, imprime `appops get` de
+  `MANAGE_EXTERNAL_STORAGE` y `ACTIVATE_VPN` antes y después, y `boot-check` registra el módulo, el tiempo real y el
+  acceso que lee tras el reinicio) y
   `sticky_restart_brings_the_watch_service_back` (`sticky-check`, tarea 19, §14: la CI abre la app con esos ajustes, ve
   `FileWatchService` en primer plano, manda la app al fondo, declara un `kill` de `main` y mata el proceso principal con
   `su 0 kill -9`; espera hasta 180 s a que el servicio vuelva en primer plano en un proceso nuevo y lo pasa con
