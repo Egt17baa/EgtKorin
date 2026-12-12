@@ -1094,7 +1094,12 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `unlisted=`/`truncated=`; falla si una carpeta del almacenamiento compartido no se pudo listar, que dejaría todas las
   pasadas incompletas, tarea 20) y `boot_starts_watch_service_on_this_sdk` (`boot-prepare` deja el módulo encendido
   con tiempo real y el filtro apagado; `adb reboot` y `wait-for-device`; la CI lee si `FileWatchService` corre en
-  primer plano antes de `boot-check`, porque `am instrument` para la app, y lo pasa con `-e e2eBootService`) y
+  primer plano antes de `boot-check`, porque `am instrument` para la app, y lo pasa con `-e e2eBootService`: `running`
+  en 60 s; si aparece más tarde, hasta 180 s, `late`, que también falla, con su tiempo como medida; antes del paso de
+  comprobación imprime lo que dejó el arranque en logcat: las trazas de depuración `boot receiver:` y `boot watch:`
+  —dueño, modo y negativa— (solo en la compilación de depuración), los avisos de la app, las líneas del sistema que la
+  nombran y su estado `stopped=`. Ciclo 8 de la CI: en API 34 el servicio no estaba a los 60 s y sin el registro del
+  arranque no se pudo saber por qué; en 37.0 y 37.2 arrancó por `BOOT_COMPLETED` en 9 y 13 s) y
   `sticky_restart_brings_the_watch_service_back` (`sticky-check`, tarea 19, §14: la CI abre la app con esos ajustes, ve
   `FileWatchService` en primer plano, manda la app al fondo, declara un `kill` de `main` y mata el proceso principal con
   `su 0 kill -9`; espera hasta 180 s a que el servicio vuelva en primer plano en un proceso nuevo y lo pasa con

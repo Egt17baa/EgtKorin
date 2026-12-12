@@ -315,10 +315,11 @@ jobs:
       # no DEX of the release APK; the prueba job checks its own APK the same way. Since round 4 of Tasks 27+28 also
       # the app scan's hold flag, the worker's foreground trace and the debug-only E2eAppScanReceiver: their code is
       # inert in release (TestHooks.flag is false, trace does nothing), and this checks that R8 also left out its text.
+      # Since CI cycle 8 also the boot receiver's and the boot watch's traces (the emulator's boot evidence).
       - name: app test hooks only in the debug DEX
         run: |
           set -euo pipefail
-          markers=('test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver')
+          markers=('test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver' 'boot watch: ' 'boot receiver: ')
           x="$(mktemp -d)"
           for kind in debug release; do
             case "$kind" in
@@ -1568,18 +1569,33 @@ jobs:
           adb logcat -b main -b system -b crash -b events >> "$stream" 2>/dev/null &
           stream_pid=$!
           trap 'sudo -n kill "$stub" 2>/dev/null || true; kill "$stream_pid" 2>/dev/null || true' EXIT
+          # Within 60 s it is «running»; a service seen only later (up to 180 s) is «late», still red in the check, and
+          # its time is the measurement (CI cycle 8: absent at 60 s on API 34, cause unknown without the boot's log).
           boot_service=absent
           boot_seconds=none
-          for i in $(seq 1 60); do
+          for i in $(seq 1 180); do
             if watch_service_up; then
-              boot_service=running
+              if [ "$i" -le 60 ]; then boot_service=running; else boot_service=late; fi
               boot_seconds="$i"
               break
             fi
             sleep 1
           done
-          echo "file watch after boot on API $sdk: FileWatchService $boot_service (${boot_seconds}s after boot_completed)"
+          if [ "$boot_seconds" = "none" ]; then
+            echo "file watch after boot on API $sdk: FileWatchService $boot_service (not seen within 180 s of boot_completed)"
+          else
+            echo "file watch after boot on API $sdk: FileWatchService $boot_service (${boot_seconds} s after boot_completed)"
+          fi
           adb shell dumpsys activity services "$pkg" | head -n 40 || true
+          # The boot's own evidence, read before the check's run clears the log: the boot receiver's and the watch's
+          # traces (debug build), the app's warnings (a refused start names its exception), the system's lines naming
+          # the app (process starts and their cause, FGS starts allowed or refused) and the package's stopped state.
+          echo "--- boot evidence on API $sdk (logcat since the reboot, lines naming the app)"
+          adb logcat -d -b main -b system -b events -b crash \
+            | grep -E "EgtKorin|$pkg|BOOT_COMPLETED|ForegroundService|Background started FGS" \
+            | grep -vE ' (sync unfroze|freezing|froze) ' | tail -n 200 || true
+          echo "--- package state of $pkg after the reboot (user 0)"
+          adb shell dumpsys package "$pkg" | grep -E '^ *User 0:|stopped=|notLaunched=' | head -n 5 || true
           e2e_run "boot, check (Plan 5b Task 28)" "$watch_test#boot_starts_watch_service_on_this_sdk" \
             -e e2eWatchPhase boot-check -e e2eBootService "$boot_service" -e e2eBootSeconds "$boot_seconds"
           require_passed WatchEndToEndTest boot_starts_watch_service_on_this_sdk
@@ -1789,7 +1805,7 @@ jobs:
           done
           rm -rf "$x"
       # Same DEX gate as the release APK in the build job: no DEX of the prueba APK names the app's test hooks, the
-      # app scan's hold flag, the worker's foreground trace or the debug-only E2eAppScanReceiver.
+      # app scan's hold flag, the worker's foreground trace, the debug-only E2eAppScanReceiver or the boot traces.
       - name: no app test hooks in the DEX (prueba APK)
         run: |
           set -euo pipefail
@@ -1797,7 +1813,7 @@ jobs:
           x="$(mktemp -d)"
           unzip -q "$apk" 'classes*.dex' -d "$x"
           ls "$x"/classes*.dex > /dev/null || { echo "::error::$apk has no classes*.dex"; exit 1; }
-          for marker in 'test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver'; do
+          for marker in 'test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver' 'boot watch: ' 'boot receiver: '; do
             if grep -aqF "$marker" "$x"/classes*.dex; then
               echo "::error::$apk: a DEX names $marker (the app's test hooks)"; exit 1
             fi

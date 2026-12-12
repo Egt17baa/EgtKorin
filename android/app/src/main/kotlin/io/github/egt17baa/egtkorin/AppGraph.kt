@@ -440,6 +440,11 @@ class AppGraph(
         background.launch {
             fileWatch.start()
             if (!fileWatch.awaitDecision(BOOT_DECISION_MS)) safeLog("file watch: no decision after boot in time")
+            // Debug builds only (a no-op elsewhere): what the boot decided, read by the emulator's boot step (Task 28).
+            TestHooks.trace(
+                "boot watch: owner=${fileWatch.owner.value} mode=${fileWatch.mode.value} " +
+                    "refused=${fileWatch.stoppedReason.value}",
+            )
         }
 
     /**

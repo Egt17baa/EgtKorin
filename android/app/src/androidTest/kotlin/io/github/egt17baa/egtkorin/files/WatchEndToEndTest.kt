@@ -77,9 +77,9 @@ import java.io.File
  * its own CI step, with its phase: `no-realtime`, `no-access` (after `appops … deny`), `db5a-a` / `db5a-b` (`appops …
  * deny` before b: a fresh install has no access), `weekly`, `boot-prepare` / `boot-check` (an `adb reboot` between
  * them; CI reads whether `FileWatchService` runs before the check, which `am instrument` would stop, and passes it as
- * `-e e2eBootService running|absent`), and `sticky-check` (CI killed the main process while `FileWatchService` ran,
- * declared as a fault, and passes whether the service came back as `-e e2eStickyService running|absent`). Each test
- * logs one `WatchEndToEndTest passed <name>:` line, which CI requires.
+ * `-e e2eBootService running|late|absent`), and `sticky-check` (CI killed the main process while `FileWatchService`
+ * ran, declared as a fault, and passes whether the service came back as `-e e2eStickyService running|absent`). Each
+ * test logs one `WatchEndToEndTest passed <name>:` line, which CI requires.
  */
 @RunWith(AndroidJUnit4::class)
 class WatchEndToEndTest {
