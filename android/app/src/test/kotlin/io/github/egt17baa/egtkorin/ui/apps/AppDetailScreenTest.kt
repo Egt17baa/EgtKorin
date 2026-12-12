@@ -4,11 +4,14 @@ package io.github.egt17baa.egtkorin.ui.apps
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -16,6 +19,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.RiskReason
@@ -35,6 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Decisions D10 to D12 on the details screen (Robolectric; `launch` is a recording fake, nothing is started). */
 @RunWith(RobolectricTestRunner::class)
@@ -314,6 +323,45 @@ class AppDetailScreenTest {
     }
 
     @Test
+    @Config(qualifiers = "es-w640dp-h360dp-land", fontScale = 1.3f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // Real text measurement: lines wrap as on a device.
+    fun `on a small landscape screen with large text the whole safety text can be scrolled to and read`() {
+        // Task 29 review I1: Material 3's AlertDialog clips its text slot and does not scroll it; the help numbers at
+        // the end (016, 112) must stay reachable, not only «Desinstalar de todos modos».
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
+        // The screen is a lazy list: on a short screen the button is composed only once scrolled to.
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText("Desinstalar"))
+        button("Desinstalar").performClick()
+
+        val body = rule.onNode(hasText("112", substring = true) and hasAnyAncestor(isDialog()))
+        val layout = textLayout(body)
+        val scroller = rule.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+        val viewport = scroller.fetchSemanticsNode().boundsInRoot
+        val top = body.fetchSemanticsNode().positionInRoot.y
+        val shownText = layout.layoutInput.text.text
+        val line = layout.getLineForOffset(shownText.lastIndexOf("112"))
+        val below = top + layout.getLineBottom(line) > viewport.bottom
+        assertTrue("before scrolling, the «112» line ends below the visible part", below)
+
+        scroller.performTouchInput { repeat(SWIPES) { swipeUp() } }
+        val scrolledTop = body.fetchSemanticsNode().positionInRoot.y
+        val shown = rule.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).fetchSemanticsNode().boundsInRoot
+        val lineTop = scrolledTop + layout.getLineTop(line)
+        val lineBottom = scrolledTop + layout.getLineBottom(line)
+        assertTrue("the «112» line is inside the visible part", lineTop >= shown.top && lineBottom <= shown.bottom)
+        body.assertIsDisplayed()
+        rule.onNode(hasText("Cancelar") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        rule.onNode(hasText("Desinstalar de todos modos") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        assertEquals("nothing launched while reading", emptyList<Intent>(), launched)
+    }
+
+    private fun textLayout(node: SemanticsNodeInteraction): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single()
+    }
+
+    @Test
     fun `open app settings launches the app's system settings`() {
         show(scanRow(pkg))
 
@@ -514,6 +562,9 @@ class AppDetailScreenTest {
         text("Desinstalar")
     }
 }
+
+/** Enough swipes to reach the end of the longest confirmation text. */
+private const val SWIPES = 6
 
 private const val MIXED = "Este nombre mezcla letras de distintos alfabetos dentro de una palabra."
 private const val UNKNOWN_ACCESSIBILITY =

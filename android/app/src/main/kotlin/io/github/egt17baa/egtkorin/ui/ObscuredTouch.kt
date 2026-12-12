@@ -6,6 +6,8 @@ import android.view.MotionEvent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -115,8 +117,11 @@ fun ConfirmedButton(
                 }
             },
             title = title?.let { { Text(it) } },
+            // Material 3's AlertDialog clips its text slot and does not scroll it (Task 29 review I1): a long text,
+            // such as «Antes de eliminar» on a small or landscape screen or with large text, must still be readable
+            // to its end, not only its confirm button.
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(text)
                     if (blocked) ObscuredTouchNote(Color.Unspecified)
                 }
