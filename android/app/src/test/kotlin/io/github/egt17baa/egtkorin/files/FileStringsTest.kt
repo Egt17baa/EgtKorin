@@ -135,8 +135,37 @@ class FileStringsTest {
     fun stopped_card_names_what_still_works() {
         assertTrue("15 minutos" in fileStrings("values-es").getValue("files_watch_stopped_periodic_on"))
         assertTrue("15 minutes" in fileStrings("values").getValue("files_watch_stopped_periodic_on"))
-        assertEquals("Revisión cada 15 minutos", fileStrings("values-es")["files_watch_periodic"])
-        assertEquals("Check every 15 minutes", fileStrings("values")["files_watch_periodic"])
+        assertEquals("Revisión de Descargas cada 15 minutos", fileStrings("values-es")["files_watch_periodic"])
+        assertEquals("Downloads checked every 15 minutes", fileStrings("values")["files_watch_periodic"])
+    }
+
+    /**
+     * Legal opinion of the final review, I2 (director decisions 6 §18): every text of the watch, real time or the
+     * 15-minute check, names Downloads, the only folder it covers; the honest limit says so and what covers the rest.
+     */
+    @Test
+    fun watch_texts_name_downloads_only() {
+        val keys =
+            listOf(
+                "files_watch_realtime",
+                "files_watch_periodic",
+                "files_watch_stopped",
+                "files_watch_stopped_periodic_on",
+                "files_watch_stopped_periodic_on_no_cause",
+                "files_card_realtime",
+                "files_card_periodic",
+                "files_honest_limit",
+            )
+        for ((dir, folder) in listOf("values-es" to "Descargas", "values" to "Downloads")) {
+            val strings = fileStrings(dir)
+            for (key in keys) assertTrue("$dir/$key names $folder", folder in strings.getValue(key))
+        }
+        assertEquals("Activado: Descargas en tiempo real", fileStrings("values-es")["files_card_realtime"])
+        assertEquals("Activado: Descargas cada 15 minutos", fileStrings("values-es")["files_card_periodic"])
+        assertEquals("On: Downloads in real time", fileStrings("values")["files_card_realtime"])
+        assertEquals("On: Downloads every 15 minutes", fileStrings("values")["files_card_periodic"])
+        assertTrue("solo cubre la carpeta Descargas" in fileStrings("values-es").getValue("files_honest_limit"))
+        assertTrue("only covers the Downloads folder" in fileStrings("values").getValue("files_honest_limit"))
     }
 
     @Test

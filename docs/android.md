@@ -504,7 +504,7 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   cierra el túnel (estado `Error`, aviso «La protección se ha detenido por un error») y para el servicio. Mientras se
   espera el reinicio, un paso directo puente (`nativePassthroughStart`) mantiene la resolución de nombres sin filtrar
   (política más abajo); el estado es `Retrying` («Sin filtrar, reintentando…» en el escudo y en la notificación, nunca
-  «Estás protegido») mientras el puente responde, y `Starting` si no pudo arrancar o se paró (entonces nada responde).
+  «Protección activa») mientras el puente responde, y `Starting` si no pudo arrancar o se paró (entonces nada responde).
   El puente sigue los resolvedores como el paso directo de reserva (un cambio de red con «Operador» lo reinicia con los
   nuevos, re-revisión N3) y se para antes de arrancar el motor otra vez. Cada reinicio vuelve a leer las listas
   instaladas (`ListsStore.active()`); si no hay ninguna instalada (almacén reiniciado o puntero ilegible), conserva las
@@ -694,12 +694,12 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   `rememberSaveable` y `BackHandler`); navigation-compose no es dependencia y cuatro pantallas no lo justifican.
   Inicio; «Red» lleva a Registro de bloqueos y Excepciones; «Avanzado» y la cabecera, a Ajustes; «Apps» sigue en
   «Próximamente» (Plan 5).
-- **Escudo**: «Estás protegido» solo con el filtro `Active` sin phishing ni malware en `missing` y sin DNS privado
+- **Escudo**: «Protección activa» (hasta la Tarea 29, «Protección activa»; dictamen de la revisión final, I1) solo con el filtro `Active` sin phishing ni malware en `missing` y sin DNS privado
   estricto. Si falta phishing o malware distingue «Desactivado por ti» (no está en los ajustes) de «Aún no
   disponible» (está activado pero sin lista instalada). Anuncios y rastreadores no cambian el escudo. `Fallback`,
   `Error` y `Error("engine unavailable")` usan los textos fijados por la spec; sin bucle de reintentos: basta con
   apagar y encender. Si no se puede leer el estado del filtro (o el del antivirus de apps), el escudo dice «Estado
-  de la protección desconocido» y ningún módulo sale activo: nunca «Estás protegido» con datos viejos. Si solo
+  de la protección desconocido» y ningún módulo sale activo: nunca «Protección activa» con datos viejos. Si solo
   fallan los ajustes, el estado del filtro sí se conoce y el escudo lo muestra (`Fallback`, `Error`, `Active`...),
   con la nota «No se pudieron leer o guardar los ajustes» (`HomeState.settingsUnreadable`, spec 5b §6 M11); lo que
   el escudo afirma no depende de los ajustes (`missing` ya cuenta las categorías apagadas), solo el reparto de
@@ -1798,7 +1798,7 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Escudo** (orden fijo): comprobando ⇒ «Comprobando»; estado ilegible (también el del antivirus de apps) ⇒
     desconocido; módulo activo con apps de malware conocido ⇒ «Atención: hay apps que coinciden con la lista de malware
     conocido» (el interruptor de protección y la pausa siguen funcionando, y hay un botón a la lista); después, como en
-    el Plan 4, pero «Estás protegido» exige además el antivirus de apps activo, con el primer análisis hecho y su estado
+    el Plan 4, pero «Protección activa» exige además el antivirus de apps activo, con el primer análisis hecho y su estado
     legible; si no, «Protección parcial» dice qué falta (desactivado, primer análisis pendiente o en pausa). Con el
     módulo desactivado no hay escudo rojo: la cola no borra filas y la de una app ya desinstalada lo dejaría rojo para
     siempre.

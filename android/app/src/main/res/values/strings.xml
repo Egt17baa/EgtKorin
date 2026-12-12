@@ -7,11 +7,11 @@
     <string name="shield_checking">Checking protection…</string>
     <string name="shield_partial">Partial protection</string>
     <!-- Only while the DNS filter runs with phishing and malware on and no private DNS bypass (Shield.Protected). -->
-    <string name="shield_protected">You are protected</string>
+    <string name="shield_protected">Protection on</string>
     <string name="shield_unavailable">Protection unavailable</string>
     <string name="shield_unknown">Protection status unknown</string>
     <string name="shield_detail_checking">Verifying the engine and the threat lists.</string>
-    <string name="shield_detail_protected">The DNS filter blocks phishing and malware.</string>
+    <string name="shield_detail_protected">The filter blocks the sites that are in EgtKorin\'s phishing and malware lists. No protection detects everything.</string>
     <string name="shield_detail_unavailable">The security engine could not start on this device.</string>
     <string name="shield_description">Protection status: %1$s</string>
     <string name="engine_version">Engine %1$s</string>
@@ -344,7 +344,7 @@
     <string name="files_not_moved_no_space">There is not enough space on the phone to move it. The file is still where it was.</string>
     <string name="files_move_failed_other">It could not be moved. The file is still where it was.</string>
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
-    <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. It cannot see inside the private folders of other apps, and some formats (RAR, 7z, tar, gzip and old Office documents) are only compared by their hash.</string>
+    <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. Watching, in real time or every 15 minutes, only covers the Downloads folder; Android may delay the 15-minute check. Your other files are checked by the full scan: the weekly one, which Android runs while the phone is charging and not in use, or the one you ask for. It cannot see inside the private folders of other apps, and some formats (RAR, 7z, tar, gzip and old Office documents) are only compared by their hash.</string>
     <string name="files_pdf_limit">In a PDF, EgtKorin only looks for JavaScript outside the compressed parts of the file.</string>
     <string name="files_access_explainer">To watch your downloads and examine your files, Android asks for the “All files access” permission. EgtKorin uses it only to read the files; to move to its quarantine, by itself, one that matches the known-malware list; to move a risky file there when you ask it to; and to put back in its folder what you restore. You can restore anything that is moved. It never deletes a file of yours without your confirmation. Everything happens on your phone: no file, name or result leaves it. You can withdraw the permission at any time in Android\'s settings. Without it you can only use “Analyse file” and “Share with EgtKorin” with the files you choose.</string>
     <string name="files_tab">Files</string>
@@ -369,19 +369,19 @@
     <string name="watch_notification_title">File watch</string>
     <string name="watch_notification_text">Examining new files in Downloads</string>
     <string name="watch_filter_notification_suffix">It also examines new files</string>
-    <string name="files_watch_realtime">Real-time watching</string>
-    <string name="files_watch_periodic">Check every 15 minutes</string>
-    <string name="files_watch_stopped">Real-time watching stopped</string>
-    <string name="files_watch_stopped_periodic_on">Real-time watching stopped by Android; the check every 15 minutes is still running</string>
+    <string name="files_watch_realtime">Real-time watching of Downloads</string>
+    <string name="files_watch_periodic">Downloads checked every 15 minutes</string>
+    <string name="files_watch_stopped">Real-time watching of Downloads stopped</string>
+    <string name="files_watch_stopped_periodic_on">Real-time watching of Downloads stopped by Android; the check of Downloads every 15 minutes is still running</string>
     <string name="files_card_off">Off</string>
-    <string name="files_card_realtime">On: real-time watching</string>
-    <string name="files_card_periodic">On: check every 15 minutes</string>
+    <string name="files_card_realtime">On: Downloads in real time</string>
+    <string name="files_card_periodic">On: Downloads every 15 minutes</string>
     <string name="files_card_no_access">The “All files access” permission is missing</string>
     <string name="files_card_first_full_pending">The first full scan is still pending</string>
     <string name="files_gap_no_access">Without the “All files access” permission there is no file watching or full file scan</string>
     <string name="files_gap_first_full_pending">The first full file scan has not finished</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
-    <string name="files_watch_stopped_periodic_on_no_cause">Real-time watching stopped; the check every 15 minutes is still running</string>
+    <string name="files_watch_stopped_periodic_on_no_cause">Real-time watching of Downloads stopped; the check of Downloads every 15 minutes is still running</string>
     <string name="files_access_unknown">EgtKorin could not read whether it has the “All files access” permission; it will try again.</string>
     <string name="files_state_unreadable">The state of the file module could not be read; it will try again.</string>
     <string name="files_full_incomplete_too_many">The full scan could not go through everything: there are too many files or folders, or they are nested too deep.</string>

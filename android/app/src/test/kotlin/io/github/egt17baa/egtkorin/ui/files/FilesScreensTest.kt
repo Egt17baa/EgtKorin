@@ -149,7 +149,11 @@ class FilesScreensTest {
         inDialog("Acceso a todos los archivos")
         dialogButton("Conceder acceso a todos los archivos")
         assertEquals(listOf("grant"), calls)
-        assertEquals("no real-time switch without access", 0, count("Vigilancia en tiempo real", substring = false))
+        assertEquals(
+            "no real-time switch without access",
+            0,
+            count("Vigilancia de Descargas en tiempo real", substring = false),
+        )
     }
 
     @Test
@@ -158,20 +162,32 @@ class FilesScreensTest {
         val stopped = FILES_PROTECTING.copy(watch = WatchMode.STOPPED, watchStoppedReason = refused)
         var state by mutableStateOf(FilesTabState(stopped))
         rule.setContent { AuroraTheme { Scrolling { FilesModuleCard(state, tabActions) } } }
-        assertTrue(count("detenida por Android; la revisión cada 15 minutos sigue activa") > 0)
+        assertTrue(count("detenida por Android; la revisión de Descargas cada 15 minutos sigue activa") > 0)
 
         state = FilesTabState(stopped.copy(watchStoppedReason = "something else"))
         rule.waitForIdle()
         assertEquals("no Android cause claimed", 0, count("por Android"))
-        assertTrue(count("Vigilancia en tiempo real detenida; la revisión cada 15 minutos sigue activa") > 0)
+        val noCause =
+            "Vigilancia de Descargas en tiempo real detenida; la revisión de Descargas cada 15 minutos sigue activa"
+        assertTrue(count(noCause) > 0)
     }
 
     @Test
     fun realtime_switch_calls_the_setting() {
         showTab(FilesTabState(FILES_PROTECTING))
 
-        text("Vigilancia en tiempo real").performClick()
+        text("Vigilancia de Descargas en tiempo real").performClick()
         assertEquals(listOf("realtime:false"), calls)
+    }
+
+    @Test
+    fun no_realtime_switch_where_real_time_was_not_measured() {
+        // Legal opinion of the final review, I2 (C11); director decisions 6 §15 and §18.
+        showTab(FilesTabState(FILES_PROTECTING.copy(watch = WatchMode.PERIODIC, realtimeAvailable = false)))
+
+        assertEquals(0, count("Vigilancia de Descargas en tiempo real", substring = false))
+        text("Vigilancia ahora: Revisión de Descargas cada 15 minutos")
+        text("solo cubre la carpeta Descargas", substring = true)
     }
 
     @Test

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import android.os.Build
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
@@ -9,6 +10,7 @@ import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.files.FileScanProgress
 import io.github.egt17baa.egtkorin.files.FullScanCursor
 import io.github.egt17baa.egtkorin.files.QuarantineUsage
+import io.github.egt17baa.egtkorin.files.RealtimeSupport
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchCoverage
 import io.github.egt17baa.egtkorin.files.WatchMode
@@ -84,8 +86,14 @@ data class FilesModuleState(
     val fullTruncated: Boolean = false,
     /** The pass passed over a folder it could not read: it did not go through everything. */
     val fullUnlisted: Boolean = false,
-    /** «Vigilancia en tiempo real» as the user set it (`Settings.realtimeWatch`); what runs is [watch]. */
+    /** «Vigilancia de Descargas en tiempo real» as the user set it (`Settings.realtimeWatch`); what runs is [watch]. */
     val realtimeSetting: Boolean = true,
+    /**
+     * Whether this Android version is one where real time was measured ([RealtimeSupport]): on any other the switch is
+     * not shown (legal opinion of the final review, I2 and its condition C11; director decisions 6 §15, §18), since
+     * only the 15-minute check runs there.
+     */
+    val realtimeAvailable: Boolean = RealtimeSupport.supported(Build.VERSION.SDK_INT),
     /**
      * [enabled] comes from a read of the settings. False before the first read and while they cannot be read: then
      * «off» is not known, and an [unreadable] module makes the shield Unknown (review I1), never the Plan 5a one.

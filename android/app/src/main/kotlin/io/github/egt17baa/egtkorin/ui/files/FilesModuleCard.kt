@@ -134,7 +134,10 @@ private fun StatusCard(
     }
 }
 
-/** The permission, then the real-time switch, the watch now and its folders (only with the permission). */
+/**
+ * The permission, then the real-time switch (only where real time was measured, C11), the watch now and its folders
+ * (only with the permission).
+ */
 @Composable
 private fun AccessAndWatch(
     tab: FilesTabState,
@@ -154,7 +157,9 @@ private fun AccessAndWatch(
             return
         }
     }
-    SwitchRow(stringResource(R.string.files_watch_realtime), files.realtimeSetting, !tab.busy, actions.onRealtime)
+    if (files.realtimeAvailable) {
+        SwitchRow(stringResource(R.string.files_watch_realtime), files.realtimeSetting, !tab.busy, actions.onRealtime)
+    }
     Text(stringResource(R.string.files_watch_now, stringResource(watchText(files))), color = text, style = style)
     if (files.watch == WatchMode.REALTIME && files.folders.isNotEmpty()) {
         val names =

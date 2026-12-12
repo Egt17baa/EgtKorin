@@ -85,7 +85,7 @@ class HomeScreenTest {
     @Test
     fun `shield_protected_only_when_dangerous_categories_on - Estas protegido`() {
         show(state())
-        rule.onNodeWithText("Estás protegido").assertExists()
+        rule.onNodeWithText("Protección activa").assertExists()
     }
 
     @Test
@@ -93,7 +93,7 @@ class HomeScreenTest {
         show(state(FilterState.Active(setOf(FilterCategory.PHISHING)), categories = all - FilterCategory.PHISHING))
         rule.onNodeWithText("Protección parcial").assertExists()
         rule.onNodeWithText("Desactivado por ti: Phishing").assertExists()
-        rule.onNodeWithText("Estás protegido").assertDoesNotExist()
+        rule.onNodeWithText("Protección activa").assertDoesNotExist()
     }
 
     @Test
@@ -106,7 +106,7 @@ class HomeScreenTest {
     fun `shield_shows_private_dns_warning`() {
         show(state(bypass = true))
         rule.onNodeWithText("El DNS privado está activado").assertExists()
-        rule.onNodeWithText("Estás protegido").assertDoesNotExist()
+        rule.onNodeWithText("Protección activa").assertDoesNotExist()
     }
 
     @Test
@@ -119,7 +119,7 @@ class HomeScreenTest {
     fun `an unreadable filter state shows an unknown status, never protected`() {
         show(state().copy(filterFailed = true))
         rule.onNodeWithText("Estado de la protección desconocido").assertExists()
-        rule.onNodeWithText("Estás protegido").assertDoesNotExist()
+        rule.onNodeWithText("Protección activa").assertDoesNotExist()
     }
 
     // Spec 5b §6 M11: settings that cannot be read do not hide the filter state, which is known.
@@ -346,7 +346,7 @@ class HomeScreenTest {
         rule
             .onNodeWithText("Apps que coinciden con la lista de malware conocido: 2. Ábrelas para ver los detalles.")
             .assertExists()
-        rule.onNodeWithText("Estás protegido").assertDoesNotExist()
+        rule.onNodeWithText("Protección activa").assertDoesNotExist()
         rule.onNodeWithText("Ver las apps").assertHeightIsAtLeast(48.dp).performClick()
         rule
             .onNodeWithText("Protección")
@@ -458,7 +458,8 @@ class HomeScreenTest {
         rule
             .onNode(
                 hasContentDescription(
-                    "Estado de la protección: Estás protegido. El filtro DNS bloquea phishing y malware. Motor 0.1.0",
+                    "Estado de la protección: Protección activa. El filtro bloquea las webs que figuran en las " +
+                        "listas de phishing y malware de EgtKorin. Ninguna protección lo detecta todo. Motor 0.1.0",
                 ),
             ).assertExists()
     }
@@ -566,7 +567,7 @@ class HomeScreenTest {
 
         rule.onNodeWithText("Protección parcial").assertExists()
         rule.onNodeWithText("una carpeta no se pudo leer", substring = true).assertExists()
-        rule.onNodeWithText("Estás protegido").assertDoesNotExist()
+        rule.onNodeWithText("Protección activa").assertDoesNotExist()
     }
 
     @Test
@@ -598,7 +599,7 @@ class HomeScreenEnglishTest {
             )
         rule.setContent { AuroraTheme { HomeScreen(state) } }
         rule.onNodeWithText("Partial protection").assertExists()
-        rule.onNodeWithText("You are protected").assertDoesNotExist()
+        rule.onNodeWithText("Protection on").assertDoesNotExist()
     }
 }
 
