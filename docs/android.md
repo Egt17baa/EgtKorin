@@ -1821,9 +1821,12 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     una fila de confianza guardada se ignora. Una fila de confianza con otro certificado no cuenta y la ficha lo
     dice. Una app de confianza conserva su veredicto y motivos, con la marca. «Desinstalar» solo abre el diálogo del
     sistema (`AppIntents.uninstall`); nada se borra desde la app. Con malware conocido, «Desinstalar» abre antes
-    «Antes de eliminar» (Tarea 29; dictamen de la revisión final, C1): quien la instaló puede notar que se quita; pedir
-    ayuda y cambiar las contraseñas desde otro dispositivo de confianza; el 016 y el 112. Solo «Desinstalar de todos
-    modos» abre el diálogo del sistema; «Cancelar» no hace nada. El diálogo rechaza los toques tapados (CRY-020). Los nombres de los archivos que coinciden con
+    «Antes de eliminar» (Tarea 29; dictamen de la revisión final, C1; texto según su adenda, §3): quien la instaló
+    puede notar que se quita; en una emergencia, el 112 o el número de emergencias del país; pedir ayuda desde otro
+    dispositivo de confianza y, con ella, decidir cómo cambiar las contraseñas; desinstalar puede borrar pruebas (pedir
+    consejo antes sobre cómo guardarlas); el 016 (y su WhatsApp) y el 017 de INCIBE para dudas de ciberseguridad. Solo
+    «Desinstalar de todos modos» abre el diálogo del sistema; «Cancelar» no hace nada. El texto se desplaza cuando no
+    cabe (pantallas pequeñas, apaisado o letra grande). El diálogo rechaza los toques tapados (CRY-020). Los nombres de los archivos que coinciden con
     malware conocido se muestran limpios como la etiqueta de la app (`AlertPolicy.label`: una línea, 40 caracteres como
     mucho); el SHA-256, entero. Administradora activa ⇒ explicación y botón a los
     ajustes de seguridad; accesibilidad activa ⇒ botón a sus ajustes; capacidades desconocidas ⇒ ningún bloque.

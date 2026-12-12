@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -299,13 +300,15 @@ class AppDetailScreenTest {
         val parts =
             listOf(
                 "puede notar que la desinstalas",
-                "cambia tus contraseñas",
-                "otro dispositivo de confianza",
-                "también desaparecen las pruebas",
+                "llama al 112 o al número de emergencias de tu país",
+                "pide ayuda desde otro dispositivo de confianza",
+                "decide cómo cambiar tus contraseñas",
+                "Desinstalarla puede borrar pruebas",
+                "pide consejo antes sobre cómo guardarlas",
                 "016",
                 "600 000 016",
-                "017",
-                "112",
+                "Las llamadas y los mensajes pueden quedar en el móvil",
+                "Para dudas de ciberseguridad, está el 017 de INCIBE",
             )
         for (part in parts) {
             rule.onNode(hasText(part, substring = true) and hasAnyAncestor(isDialog())).assertExists()
@@ -326,8 +329,8 @@ class AppDetailScreenTest {
     @Config(qualifiers = "es-w640dp-h360dp-land", fontScale = 1.3f)
     @GraphicsMode(GraphicsMode.Mode.NATIVE) // Real text measurement: lines wrap as on a device.
     fun `on a small landscape screen with large text the whole safety text can be scrolled to and read`() {
-        // Task 29 review I1: Material 3's AlertDialog clips its text slot and does not scroll it; the help numbers at
-        // the end (016, 112) must stay reachable, not only «Desinstalar de todos modos».
+        // Task 29 review I1: Material 3's AlertDialog clips its text slot and does not scroll it. Every line, the help
+        // numbers included (112 first, 016 and 017 last), must be reachable, not only «Desinstalar de todos modos».
         show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
         // The screen is a lazy list: on a short screen the button is composed only once scrolled to.
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("Desinstalar"))
@@ -336,22 +339,26 @@ class AppDetailScreenTest {
         val body = rule.onNode(hasText("112", substring = true) and hasAnyAncestor(isDialog()))
         val layout = textLayout(body)
         val scroller = rule.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
-        val viewport = scroller.fetchSemanticsNode().boundsInRoot
-        val top = body.fetchSemanticsNode().positionInRoot.y
-        val shownText = layout.layoutInput.text.text
-        val line = layout.getLineForOffset(shownText.lastIndexOf("112"))
-        val below = top + layout.getLineBottom(line) > viewport.bottom
-        assertTrue("before scrolling, the «112» line ends below the visible part", below)
+        val text = layout.layoutInput.text.text
+        val lineOf = { part: String -> layout.getLineForOffset(text.indexOf(part).also { assertTrue(part, it >= 0) }) }
+        val shown = { line: Int ->
+            val viewport = scroller.fetchSemanticsNode().boundsInRoot
+            val top = body.fetchSemanticsNode().positionInRoot.y
+            top + layout.getLineTop(line) >= viewport.top && top + layout.getLineBottom(line) <= viewport.bottom
+        }
+        val last = layout.lineCount - 1
+        assertTrue("the «112» line is shown first", shown(lineOf("112")))
+        assertFalse("on this screen the end of the text does not fit before scrolling", shown(last))
 
         scroller.performTouchInput { repeat(SWIPES) { swipeUp() } }
-        val scrolledTop = body.fetchSemanticsNode().positionInRoot.y
-        val shown = rule.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).fetchSemanticsNode().boundsInRoot
-        val lineTop = scrolledTop + layout.getLineTop(line)
-        val lineBottom = scrolledTop + layout.getLineBottom(line)
-        assertTrue("the «112» line is inside the visible part", lineTop >= shown.top && lineBottom <= shown.bottom)
+        for (part in listOf("600 000 016", "017 de INCIBE", "23:00")) assertTrue("«$part» reached", shown(lineOf(part)))
+        assertTrue("the last line is reached", shown(last))
         body.assertIsDisplayed()
         rule.onNode(hasText("Cancelar") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         rule.onNode(hasText("Desinstalar de todos modos") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+
+        scroller.performTouchInput { repeat(SWIPES) { swipeDown() } }
+        assertTrue("and back to the «112» line", shown(lineOf("112")))
         assertEquals("nothing launched while reading", emptyList<Intent>(), launched)
     }
 

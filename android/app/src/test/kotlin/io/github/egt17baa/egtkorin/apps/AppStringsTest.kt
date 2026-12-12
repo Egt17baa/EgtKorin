@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -185,18 +186,58 @@ class AppStringsTest {
         }
     }
 
-    /** Task 29 (legal opinion C1 (i)): «Antes de eliminar», in both languages, with its help numbers. */
+    /**
+     * Task 29 (legal opinion C1 (i); its addendum §3 gives the text): «Antes de eliminar», in both languages, with its
+     * help numbers, the emergency number first, and none of the wording counsel removed.
+     */
     @Test
     fun before_removing_says_who_may_notice_the_evidence_and_where_to_get_help() {
         val wants =
             mapOf(
-                "values-es" to listOf("puede notar", "pruebas", "contraseñas", "otro dispositivo", "600 000 016"),
-                "values" to listOf("may notice", "evidence", "passwords", "another device", "600 000 016"),
+                "values-es" to
+                    listOf(
+                        "puede notar",
+                        "112 o al número de emergencias de tu país",
+                        "pide ayuda desde otro dispositivo de confianza",
+                        "decide cómo cambiar tus contraseñas",
+                        "puede borrar pruebas",
+                        "pide consejo antes sobre cómo guardarlas",
+                        "por teléfono funciona las 24 horas",
+                        "600 000 016",
+                        "Las llamadas y los mensajes pueden quedar",
+                        "dudas de ciberseguridad",
+                    ),
+                "values" to
+                    listOf(
+                        "may notice",
+                        "your local emergency number (112 in the EU)",
+                        "ask for help from another device you trust",
+                        "decide how to change your passwords",
+                        "may erase evidence",
+                        "first ask for advice on how to keep the evidence",
+                        "its phone line is open 24 hours",
+                        "600 000 016",
+                        "Calls and messages may stay",
+                        "cybersecurity questions",
+                    ),
+            )
+        // Counsel's addendum: the 017 is not technical support (I-A); no screenshots before advice and no absolute
+        // «the evidence disappears» (I-B); WhatsApp's hours are not given (M1).
+        val removed =
+            listOf(
+                "ayuda técnica",
+                "technical help",
+                "desaparecen las pruebas",
+                "removes the evidence",
+                "guárdalas antes",
+                "keep the evidence first",
             )
         for ((dir, parts) in wants) {
             val strings = appsStrings(dir)
             val text = checkNotNull(strings["apps_uninstall_safety"]) { "$dir: no apps_uninstall_safety" }
             for (part in parts + listOf("016", "017", "112")) assertTrue("$dir: «$part» in $text", part in text)
+            for (part in removed) assertFalse("$dir: «$part» not in $text", part in text)
+            assertTrue("$dir: 112 before 016", text.indexOf("112") < text.indexOf("016"))
             for (key in listOf("_title", "_confirm", "_cancel")) {
                 val label = strings["apps_uninstall_safety$key"]
                 assertTrue("$dir: apps_uninstall_safety$key", label?.isNotBlank() == true)
