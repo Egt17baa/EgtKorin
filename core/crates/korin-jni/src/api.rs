@@ -1558,6 +1558,7 @@ mod scans {
                 format: FileFormat::Other,
                 findings: Vec::new(),
                 entries: Vec::new(),
+                executable: Vec::new(),
                 apk: None,
                 issues: vec![FileIssue::Unreadable.code().to_string()],
             },

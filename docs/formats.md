@@ -1231,15 +1231,17 @@ no da veredicto ni calcula el hash del archivo entero.
 Dos versiones, cuya única copia está en Rust:
 
 - `PROTOCOL_VERSION = 1`: la forma de la respuesta y del contrato AIDL del proceso aislado.
-- `ANALYZER_VERSION = 1`: las reglas y los límites del analizador. **Se sube con cada cambio que
+- `ANALYZER_VERSION = 2`: las reglas y los límites del analizador. **Se sube con cada cambio que
   pueda alterar un resultado**, para que la app vuelva a analizar lo que vio un analizador anterior.
-  La app la lee con `nativeAnalyzerVersion()` [N8].
+  La app la lee con `nativeAnalyzerVersion()` [N8]. El 2 (Tarea 29, auditoría Rust I2): una respuesta de
+  archivo de más de 256 KiB acorta rutas y conserva primero las entradas marcadas y ejecutables antes de
+  quitar ninguna.
 
 Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en
 este orden:
 
 ```json
-{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
+{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
 ```
 
 | Campo | Significado |
@@ -1255,7 +1257,7 @@ Respuesta de un archivo (`kind` `file`, la de `nativeAnalyzeFileFd`; Plan 5b, Ta
 compacto, con los campos en este orden:
 
 ```json
-{"v":1,"kind":"file","analyzer":1,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
+{"v":1,"kind":"file","analyzer":2,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
  "entries":[{"path":"a.zip!/b","sha256":"<64 hex>"}],"apk":{"package":"com.example","permissions":["…"],
  "accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":null,"trackers":["fake"]},
  "issues":["launcher_unknown"]}
@@ -1271,12 +1273,29 @@ compacto, con los campos en este orden:
 
 **El codificador** (`encode_file_reply`) nunca escribe más de **256 KiB** y siempre escribe una
 respuesta que el validador acepta. Lo que no cabe en los topes se deja fuera y se añade
-`result_limit` (el resultado queda parcial, nunca completo): una ruta de más de 4096 bytes, hallazgos
-o entradas por encima de su tope, un `package` de más de 256 bytes (sale `null`), un permiso vacío o de
-más de 256 bytes. Si la respuesta pasa de 256 KiB, **quita entradas del final**; si aun así no cabe,
-hallazgos del final (siempre conserva el primero: un archivo con hallazgos sigue teniendo uno); y si
-aun así no cabe, permisos, conservando primero los `android.permission.*` (los únicos que lee la
-puntuación de riesgo).
+`result_limit` (el resultado queda parcial, nunca completo): una ruta de más de 4096 bytes (se acorta,
+ver abajo), hallazgos o entradas por encima de su tope, un `package` de más de 256 bytes (sale `null`),
+un permiso vacío o de más de 256 bytes.
+
+Si la respuesta pasa de 256 KiB (Tarea 29, auditoría Rust I2: el analizador no tiene la lista de
+hashes, así que no puede dejar fuera precisamente la entrada que la app reconocería):
+
+1. **ordena las entradas**: primero las que tienen un hallazgo, después las que por su contenido
+   parecen ejecutables o instalables (ELF, PE, DEX o ZIP, como un APK o un JAR), después el resto,
+   cada grupo en su orden; una entrada cuyo hash ya tiene otra anterior se deja fuera (su hash ya va);
+2. **acorta las rutas** de hallazgos y entradas, todas a la misma longitud, la mayor que cabe: una
+   ruta acortada es `…` y sus últimos bytes (el nombre de la entrada), nunca vacía;
+3. si ni con las rutas más cortas cabe, **deja fuera**, cada cosa desde el final y hasta que quepa:
+   los permisos que no son `android.permission.*` (la puntuación de riesgo solo lee esos); las entradas
+   que ni tienen hallazgo ni parecen ejecutables; los hallazgos salvo el primero (un archivo con
+   hallazgos sigue teniendo uno); los demás permisos; y por último las entradas con hallazgo o
+   ejecutables. Las rutas de lo que queda tienen entonces 32 bytes (`…` y los 32 últimos), o lo corto
+   que haga falta antes de dejar fuera una entrada con hallazgo o ejecutable; el sitio que sobra vuelve
+   a las rutas.
+
+Una respuesta lleva como mucho unos 2 900 hashes distintos (unos 2 100 si deja fuera entradas y
+ninguna es de las marcadas o ejecutables). Lo que aun así no cabe **queda fuera y el resultado es
+«incompleto» (`result_limit`), nunca limpio**.
 
 `parse_reply(bytes, kind)` (y `nativeParseAnalysis`) exige, por este orden:
 
@@ -1347,7 +1366,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `unreadable` | `scan::file` | Error de lectura, archivo más corto que su tamaño, comprimido o entrada ilegibles, o cabeceras locales que no coinciden con el directorio central. |
 | `time_limit` | `scan::file` | Venció el plazo (60 s o el que dio la app); el análisis para. |
 | `findings_cap` | `scan::file` | Más de 1000 hallazgos: los demás se descartan. |
-| `result_limit` | respuesta del analizador (Tarea 11) | La respuesta no cabía en 256 KiB: se quitaron entradas del final. |
+| `result_limit` | respuesta del analizador (Tarea 11) | Algo no cabía en los topes de la respuesta o en sus 256 KiB: se acortaron rutas o se dejó fuera parte (ver «El codificador»). |
 | `too_large` | `nativeHashFd` (Tarea 11) | El archivo pasa de 4 GiB: sin hash. |
 | `analyzer_died` | cola de la app (Tarea 16) | El proceso aislado murió analizando el archivo. |
 | `analyzer_timeout` | cola de la app (Tarea 16) | El proceso aislado no contestó a tiempo y se desenlazó. |

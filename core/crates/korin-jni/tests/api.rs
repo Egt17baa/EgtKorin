@@ -1041,7 +1041,7 @@ fn analyze_app_fds_reply_parses() {
     assert_eq!(
         text,
         format!(
-            r#"{{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":[],"dex_bytes":{dex_len}}}"#
+            r#"{{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":[],"dex_bytes":{dex_len}}}"#
         )
     );
     assert_eq!(
@@ -1095,7 +1095,7 @@ fn test_hooks_absent_without_feature() {
 fn analyzer_version_getter_equals_const() {
     assert_eq!(i64::from(analyzer_version()), i64::from(ANALYZER_VERSION));
     assert_eq!(PROTOCOL_VERSION, 1);
-    assert_eq!(ANALYZER_VERSION, 1);
+    assert_eq!(ANALYZER_VERSION, 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -1107,7 +1107,7 @@ fn app_reply(fields: &[(&str, &str)]) -> Vec<u8> {
     let mut all: Vec<(String, String)> = [
         ("v", "1"),
         ("kind", r#""app""#),
-        ("analyzer", "1"),
+        ("analyzer", "2"),
         ("trackers", r#"["fake","other-2"]"#),
         ("issues", r#"["not_zip"]"#),
         ("dex_bytes", "10"),
@@ -1144,7 +1144,7 @@ fn parse_accepts_a_valid_reply() {
     );
     // Canonical: whitespace and field order are not kept.
     let spaced = br#" { "dex_bytes" : 10 , "issues":["not_zip"], "trackers":["fake","other-2"],
-        "analyzer":1, "kind":"app", "v":1 } "#;
+        "analyzer":2, "kind":"app", "v":1 } "#;
     assert_eq!(
         parse_analysis(spaced, "app"),
         Ok(String::from_utf8(app_reply(&[])).expect("utf-8"))
@@ -1160,7 +1160,7 @@ fn parse_rejects_unknown_field() {
         "{e}"
     );
     // A missing field, a repeated one, a wrong type.
-    let e = parse_err(br#"{"v":1,"kind":"app","analyzer":1,"trackers":[],"issues":[]}"#);
+    let e = parse_err(br#"{"v":1,"kind":"app","analyzer":2,"trackers":[],"issues":[]}"#);
     assert!(e.contains("missing field `dex_bytes`"), "{e}");
     let mut twice = app_reply(&[]);
     twice.pop();
@@ -1224,11 +1224,14 @@ fn parse_rejects_wrong_kind() {
 
 #[test]
 fn parse_rejects_wrong_analyzer_version() {
-    for v in ["0", "2", "4294967295"] {
+    // "1": a reply of the analyzer before Task 29 (Rust audit I2).
+    for v in ["0", "1", "3", "4294967295"] {
         assert_eq!(
             parse_err(&app_reply(&[("analyzer", v)])),
             "analyzer version mismatch"
         );
+    }
+    for v in ["0", "2", "4294967295"] {
         assert_eq!(
             parse_err(&app_reply(&[("v", v)])),
             "unsupported protocol version"
@@ -2038,7 +2041,7 @@ fn file_reply(fields: &[(&str, &str)]) -> Vec<u8> {
     let mut all: Vec<(String, String)> = [
         ("v", "1"),
         ("kind", r#""file""#),
-        ("analyzer", "1"),
+        ("analyzer", "2"),
         ("format", r#""apk""#),
         ("findings", r#"[{"code":"embedded_executable","path":"a.zip!/b"},{"code":"double_extension","path":""}]"#),
         ("entries", entries.as_str()),
@@ -2240,7 +2243,7 @@ fn analyze_fd_of_pipe_is_unreadable() {
     let reply = analyze_file_fd(id, reader.as_fd(), FILE_BUDGET_MS).expect("analyze");
     assert_eq!(
         String::from_utf8(reply.clone()).expect("utf-8"),
-        r#"{"v":1,"kind":"file","analyzer":1,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
+        r#"{"v":1,"kind":"file","analyzer":2,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
     );
     let Ok(Reply::File(r)) = parse_reply(&reply, ReplyKind::File) else {
         panic!("{}", String::from_utf8_lossy(&reply));
@@ -2303,8 +2306,10 @@ fn name_too_long_is_limit() {
     assert_eq!(e, "name too long");
 }
 
-/// The encoder never sends more than 256 KiB: entries are dropped from the
-/// end and `result_limit` says so; what is left validates.
+/// The encoder never sends more than 256 KiB: past what fits even with
+/// the shortest paths, entries are left out from the end and
+/// `result_limit` says so; what is kept validates, in order, each path
+/// whole or `…` and its end (Rust audit I2).
 #[test]
 fn file_reply_over_256k_drops_entries_and_says_result_limit() {
     use korin_core::scan::{FileAnalysis, FileFinding, FileFormat, FindingCode, encode_file_reply};
@@ -2323,6 +2328,7 @@ fn file_reply_over_256k_drops_entries_and_says_result_limit() {
             path: "dir/x.apk".into(),
         }],
         entries: entries.clone(),
+        executable: Vec::new(),
         apk: None,
         issues: vec!["ratio".into()],
     };
@@ -2333,13 +2339,23 @@ fn file_reply_over_256k_drops_entries_and_says_result_limit() {
     };
     assert_eq!(r.issues, vec!["ratio", "result_limit"]);
     assert_eq!(r.findings.len(), 1);
-    assert!(!r.entries.is_empty() && r.entries.len() < entries.len());
+    // About 2 100 hashes with 32-byte paths, then the room left to the paths.
+    assert!(
+        r.entries.len() > 2_000 && r.entries.len() < entries.len(),
+        "{}",
+        r.entries.len()
+    );
     for (got, want) in r.entries.iter().zip(&entries) {
-        assert_eq!(got.path, want.0);
+        let end = got.path.strip_prefix('…').expect("shortened");
+        assert!(end.len() >= 32 && want.0.ends_with(end), "{}", got.path);
         assert_eq!(got.sha256, hex::encode(want.1));
     }
-    // Close to the cap: one more entry would not have fitted.
-    assert!(bytes.len() > MAX_REPLY_BYTES - 400, "{}", bytes.len());
+    // Close to the cap: one more byte per path would not have fitted.
+    assert!(
+        bytes.len() + r.entries.len() + 3 > MAX_REPLY_BYTES,
+        "{}",
+        bytes.len()
+    );
     // A reply that fits is sent whole, without `result_limit`.
     let small = FileAnalysis {
         entries: entries[..10].to_vec(),
@@ -2349,7 +2365,86 @@ fn file_reply_over_256k_drops_entries_and_says_result_limit() {
         panic!("small");
     };
     assert_eq!(r.entries.len(), 10);
+    assert_eq!(r.entries[0].path, entries[0].0);
     assert_eq!(r.issues, vec!["ratio"]);
+}
+
+/// Rust audit I2: when entries must be left out, the executable and
+/// flagged ones are kept before permissions the risk score does not read,
+/// before plain entries and before findings past the first; the result is
+/// partial, never complete.
+#[test]
+fn file_reply_over_256k_keeps_executable_and_flagged_entries() {
+    use korin_core::scan::{
+        ApkFacts, FileAnalysis, FileFinding, FileFormat, FindingCode, encode_file_reply,
+    };
+    let mut entries: Vec<(String, [u8; 32])> = (0..6_000u32)
+        .map(|i| (format!("assets/{i:05}"), sha_of(&i.to_le_bytes())))
+        .collect();
+    let mut executable = vec![false; entries.len()];
+    // The last two: one flagged by a finding, one executable.
+    entries.push(("payload/flagged.bin".into(), sha_of(b"flagged")));
+    executable.push(false);
+    entries.push(("lib/arm64-v8a/libx.so".into(), sha_of(b"executable")));
+    executable.push(true);
+    let findings: Vec<FileFinding> = (0..1000u32)
+        .map(|i| FileFinding {
+            code: FindingCode::DoubleExtension,
+            path: if i == 999 {
+                "payload/flagged.bin".into()
+            } else {
+                format!("names/{i:04}.pdf.exe")
+            },
+        })
+        .collect();
+    let permissions: Vec<String> = (0..1024u32)
+        .map(|i| {
+            if i < 4 {
+                format!("android.permission.P{i}")
+            } else {
+                format!("com.example.{i:04}.{}", "x".repeat(230))
+            }
+        })
+        .collect();
+    let a = FileAnalysis {
+        format: FileFormat::Apk,
+        findings,
+        entries,
+        executable,
+        apk: Some(ApkFacts {
+            package: Some("com.example".into()),
+            permissions,
+            launcher: Some(true),
+            ..ApkFacts::default()
+        }),
+        issues: Vec::new(),
+    };
+    let bytes = encode_file_reply(&a);
+    assert!(bytes.len() <= MAX_REPLY_BYTES, "{}", bytes.len());
+    let Ok(Reply::File(r)) = parse_reply(&bytes, ReplyKind::File) else {
+        panic!("{}", String::from_utf8_lossy(&bytes[..200]));
+    };
+    assert_eq!(r.issues, vec!["result_limit"]);
+    // Flagged first, then executable, then plain entries as room allows.
+    assert_eq!(r.entries[0].sha256, hex::encode(sha_of(b"flagged")));
+    assert_eq!(r.entries[0].path, "payload/flagged.bin");
+    assert_eq!(r.entries[1].sha256, hex::encode(sha_of(b"executable")));
+    assert_eq!(r.entries[1].path, "lib/arm64-v8a/libx.so");
+    assert!(
+        r.entries.len() > 1_000 && r.entries.len() < 6_002,
+        "{}",
+        r.entries.len()
+    );
+    // Plain entries left out before findings and the platform permissions;
+    // the other permissions before anything else.
+    assert_eq!(r.findings.len(), 1000);
+    let apk = r.apk.expect("apk");
+    assert_eq!(
+        apk.permissions,
+        (0..4)
+            .map(|i| format!("android.permission.P{i}"))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -2613,11 +2708,11 @@ fn parse_file_rejects_unknown_code() {
         assert!(e.starts_with("invalid reply JSON: "), "{k}={v}: {e}");
     }
     let e = parse_file_err(
-        br#"{"v":1,"kind":"file","analyzer":1,"findings":[],"entries":[],"apk":null,"issues":[]}"#,
+        br#"{"v":1,"kind":"file","analyzer":2,"findings":[],"entries":[],"apk":null,"issues":[]}"#,
     );
     assert!(e.contains("missing field `format`"), "{e}");
     let e = parse_file_err(
-        br#"{"v":1,"kind":"file","analyzer":1,"format":"zip","findings":[],"entries":[],"issues":[]}"#,
+        br#"{"v":1,"kind":"file","analyzer":2,"format":"zip","findings":[],"entries":[],"issues":[]}"#,
     );
     assert!(e.contains("missing field `apk`"), "{e}");
     // An app reply may not carry file fields.

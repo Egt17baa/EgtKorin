@@ -5,8 +5,8 @@
 //! resultado es no fiable»; `docs/formats.md`, «Respuesta del analizador»).
 //!
 //! The analyzer encodes its result with [`encode_app_reply`] or
-//! [`encode_file_reply`] (at most 256 KiB: what does not fit is dropped and
-//! `result_limit` says so). The app never
+//! [`encode_file_reply`] (at most 256 KiB: what does not fit is shortened
+//! or dropped and `result_limit` says so). The app never
 //! trusts those bytes: [`parse_reply`] checks them against a strict schema
 //! (exact fields, the expected kind, both versions, bounded lists of known
 //! values, no repeats) before anything reads them, and a reply that does not
@@ -14,6 +14,7 @@
 //! the length alone ([`check_reply_len`]), so the JNI layer can refuse an
 //! oversized array before copying it.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -30,7 +31,10 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// can alter a result, so the app re-analyses what an older analyzer saw. A
 /// reply with another `analyzer` is refused. This is the only copy: the app
 /// reads it through `nativeAnalyzerVersion`.
-pub const ANALYZER_VERSION: u32 = 1;
+///
+/// 2 (Plan 5b Task 29, Rust audit I2): a file reply over 256 KiB shortens
+/// paths and keeps likely-executable entries before dropping any.
+pub const ANALYZER_VERSION: u32 = 2;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
 /// Most tracker ids in an app reply.
@@ -66,7 +70,7 @@ const MAX_DETAIL_CHARS: usize = 200;
 /// of the table «Códigos de `issues`» in `docs/formats.md` (the rows whose
 /// origin is the analyzer; a Rust test compares the two): the codes of
 /// `scan::file` ([`FileIssue`](super::FileIssue)) and `result_limit`, which
-/// the reply's encoder adds when it drops entries (Plan 5b Task 11). The
+/// the reply's encoder adds when it shortens or leaves out (Plan 5b Task 11). The
 /// `probe_*` codes of the debug-only test hook are not here [S16].
 pub const ISSUE_CODES: &[&str] = &[
     "structure_too_large",
@@ -261,7 +265,7 @@ pub fn check_reply_len(len: usize) -> Result<(), ReplyError> {
 }
 
 /// The reply of the tracker step (`nativeAnalyzeAppFds`): compact JSON
-/// `{"v":1,"kind":"app","analyzer":1,"trackers":[…],"issues":[…],"dex_bytes":n}`.
+/// `{"v":1,"kind":"app","analyzer":2,"trackers":[…],"issues":[…],"dex_bytes":n}`.
 pub fn encode_app_reply(t: &AppTrackers) -> Vec<u8> {
     let issues: Vec<&str> = t.issues.iter().map(|i| i.code()).collect();
     app_json(&t.trackers, &issues, t.dex_bytes_read).into_bytes()
@@ -346,59 +350,126 @@ fn json_len(value: &impl Serialize) -> usize {
 const RESULT_LIMIT: &str = "result_limit";
 
 /// The reply of the analysis of one file (`nativeAnalyzeFileFd`): compact
-/// JSON `{"v":1,"kind":"file","analyzer":1,"format":…,"findings":[…],
+/// JSON `{"v":1,"kind":"file","analyzer":2,"format":…,"findings":[…],
 /// "entries":[…],"apk":…,"issues":[…]}`, never over [`MAX_REPLY_BYTES`],
 /// always one that [`parse_reply`] accepts.
 ///
-/// What the reply's limits refuse is left out and `result_limit` is added
-/// to `issues` (the result is then partial, never complete):
-/// - a finding or entry path over [`MAX_REPLY_PATH_BYTES`], findings past
-///   [`MAX_FILE_FINDINGS`], entries past [`MAX_FILE_ENTRIES`];
+/// What the reply's limits refuse is shortened or left out and
+/// `result_limit` is added to `issues` (the result is then partial, never
+/// complete):
+/// - a finding or entry path over [`MAX_REPLY_PATH_BYTES`] is shortened
+///   (see below); findings past [`MAX_FILE_FINDINGS`] and entries past
+///   [`MAX_FILE_ENTRIES`] are left out;
 /// - a package over [`MAX_PACKAGE_BYTES`] (sent as `null`), a permission
 ///   that is empty or over [`MAX_PERMISSION_BYTES`] (repeats are dropped
-///   silently), a tracker id that is not `[a-z0-9-]{1,64}`;
-/// - if the reply is over 256 KiB: entries from the end; if it still does
-///   not fit, findings from the end (the first one is always kept, so a
-///   file with findings still has one); if it still does not fit, the
-///   APK's permissions, those named `android.permission.*` (the only ones
-///   the risk score reads) kept first.
+///   silently), a tracker id that is not `[a-z0-9-]{1,64}`.
+///
+/// If the reply is over 256 KiB (Rust audit I2: the analyzer never sees
+/// the hash list, so the entry the app would match must not be the one
+/// left out):
+/// 1. the entries are ordered: those with a finding first, then those
+///    whose bytes are ELF, PE, DEX or ZIP ([`FileAnalysis::executable`]),
+///    then the rest, each group in its order; an entry whose hash an
+///    earlier one already has is left out (its hash is in the reply);
+/// 2. paths of findings and entries are shortened, all to the same length,
+///    the longest that fits: a shortened path is `…` and the path's last
+///    bytes (the entry's own name), never empty;
+/// 3. if even the shortest paths do not fit, these are left out, each from
+///    the end, until it fits: APK permissions not named
+///    `android.permission.*` (the risk score reads only those); entries
+///    that are neither flagged nor executable; findings past the first (a
+///    file with findings still has one); the other permissions; and last
+///    the flagged and executable entries. Paths are then 32 bytes (`…` and
+///    the last 32), or as short as it takes before a flagged or executable
+///    entry is left out; what room is left goes back to the paths of what
+///    was kept.
+///
+/// A reply carries at most about 2 900 distinct hashes (about 2 100 when
+/// something is left out and no flagged or executable entry is): past that
+/// some are not sent, and `result_limit` says the result is partial.
 pub fn encode_file_reply(a: &FileAnalysis) -> Vec<u8> {
-    let (mut r, limited) = FileReply::from_analysis(a);
+    let (mut r, limited, executable) = FileReply::from_analysis(a);
     if limited {
         r.mark_limited();
     }
-    if json_len(&FileOut::of(&r)) > MAX_REPLY_BYTES {
+    if !r.fits() {
         r.mark_limited();
-        r.fit();
+        r.fit(&executable);
     }
     file_json(&r).into_bytes()
 }
 
+/// What a shortened path starts with.
+const ELLIPSIS: &str = "…";
+/// Bytes of each path kept (after [`ELLIPSIS`]) when a reply that does not
+/// fit even with the shortest paths leaves entries out: a readable name for
+/// what is kept, about 2 100 hashes instead of 2 900. The last flagged and
+/// executable entries to leave out are tried with the shortest paths first.
+const DROP_PATH_BYTES: usize = 32;
+
+/// `path` in at most `max` bytes plus [`ELLIPSIS`]: unchanged if it is
+/// that short, else `…` and its last bytes (at most `max`, cut on a
+/// character boundary). Never longer than `path`, never empty if `path`
+/// is not.
+fn shorten(path: &str, max: usize) -> Cow<'_, str> {
+    if path.len() <= max.saturating_add(ELLIPSIS.len()) {
+        return Cow::Borrowed(path);
+    }
+    let mut start = path.len() - max;
+    while !path.is_char_boundary(start) {
+        start += 1;
+    }
+    Cow::Owned(format!("{ELLIPSIS}{}", &path[start..]))
+}
+
+/// A list of a reply that [`FileReply::keep`] shortens.
+type ListOf<T> = fn(&mut FileReply) -> Option<&mut Vec<T>>;
+
+fn findings_of(r: &mut FileReply) -> Option<&mut Vec<ReplyFinding>> {
+    Some(&mut r.findings)
+}
+
+fn entries_of(r: &mut FileReply) -> Option<&mut Vec<ReplyEntry>> {
+    Some(&mut r.entries)
+}
+
+fn permissions_of(r: &mut FileReply) -> Option<&mut Vec<String>> {
+    r.apk.as_mut().map(|a| &mut a.permissions)
+}
+
 impl FileReply {
-    /// The reply of `a`, and whether a reply limit left something out.
-    fn from_analysis(a: &FileAnalysis) -> (FileReply, bool) {
+    /// The reply of `a`, whether a reply limit left something out, and
+    /// for each entry of the reply whether its bytes look executable.
+    fn from_analysis(a: &FileAnalysis) -> (FileReply, bool, Vec<bool>) {
         let mut limited = false;
+        let fitted = |path: &str, limited: &mut bool| {
+            let p = shorten(path, MAX_REPLY_PATH_BYTES - ELLIPSIS.len());
+            *limited |= matches!(p, Cow::Owned(_));
+            p.into_owned()
+        };
         let mut findings = Vec::with_capacity(a.findings.len().min(MAX_FILE_FINDINGS));
         for f in &a.findings {
-            if f.path.len() > MAX_REPLY_PATH_BYTES || findings.len() == MAX_FILE_FINDINGS {
+            if findings.len() == MAX_FILE_FINDINGS {
                 limited = true;
-                continue;
+                break;
             }
             findings.push(ReplyFinding {
                 code: f.code.code().to_string(),
-                path: f.path.clone(),
+                path: fitted(&f.path, &mut limited),
             });
         }
         let mut entries = Vec::with_capacity(a.entries.len().min(MAX_FILE_ENTRIES));
-        for (path, sha) in &a.entries {
-            if path.len() > MAX_REPLY_PATH_BYTES || entries.len() == MAX_FILE_ENTRIES {
+        let mut executable = Vec::with_capacity(entries.capacity());
+        for (i, (path, sha)) in a.entries.iter().enumerate() {
+            if entries.len() == MAX_FILE_ENTRIES {
                 limited = true;
-                continue;
+                break;
             }
             entries.push(ReplyEntry {
-                path: path.clone(),
+                path: fitted(path, &mut limited),
                 sha256: hex::encode(sha),
             });
+            executable.push(a.executable.get(i).copied().unwrap_or(false));
         }
         let apk = a.apk.as_ref().map(|f| {
             let package = f.package.clone().filter(|p| p.len() <= MAX_PACKAGE_BYTES);
@@ -453,7 +524,12 @@ impl FileReply {
             apk,
             issues,
         };
-        (r, limited)
+        (r, limited, executable)
+    }
+
+    /// Whether the reply fits in [`MAX_REPLY_BYTES`].
+    fn fits(&self) -> bool {
+        json_len(&FileOut::of(self)) <= MAX_REPLY_BYTES
     }
 
     /// Adds `result_limit` once (there is always room: the issues were cut
@@ -464,56 +540,210 @@ impl FileReply {
         }
     }
 
-    /// Leaves out what does not fit in [`MAX_REPLY_BYTES`], in the order of
-    /// [`encode_file_reply`].
-    fn fit(&mut self) {
-        let entries = std::mem::take(&mut self.entries);
-        let keep = fitting(json_len(&FileOut::of(self)), entries.iter().map(json_len));
-        if let Some(n) = keep {
-            self.entries = entries;
-            self.entries.truncate(n);
+    /// Shortens and leaves out what does not fit in [`MAX_REPLY_BYTES`], in
+    /// the order of [`encode_file_reply`]. `executable` goes with the
+    /// entries, index by index.
+    fn fit(&mut self, executable: &[bool]) {
+        let ranked = self.rank_entries(executable);
+        if self.fits() {
             return;
         }
         let findings = std::mem::take(&mut self.findings);
-        let keep = fitting(json_len(&FileOut::of(self)), findings.iter().map(json_len));
-        if let Some(n) = keep {
-            self.findings = findings;
-            self.findings.truncate(n);
+        let entries = std::mem::take(&mut self.entries);
+        if let Some(max) = self.longest_paths(&findings, &entries, 0) {
+            self.set_paths(&findings, &entries, max);
             return;
         }
-        // The permissions do not fit even alone: keep the first finding and
-        // the permissions the risk score reads first.
-        self.findings = findings.into_iter().take(1).collect();
-        if let Some(apk) = self.apk.as_mut() {
-            let mut permissions = std::mem::take(&mut apk.permissions);
-            permissions.sort_by_key(|p| !is_platform_permission(p));
-            let base = json_len(&FileOut::of(self));
-            let n = fitting(base, permissions.iter().map(json_len)).unwrap_or(0);
-            permissions.truncate(n);
-            if let Some(apk) = self.apk.as_mut() {
-                apk.permissions = permissions;
+        // Even the shortest paths do not fit, so something is left out:
+        // what is kept keeps a readable name ([`DROP_PATH_BYTES`]).
+        self.set_paths(&findings, &entries, DROP_PATH_BYTES);
+        let platform = match self.apk.as_mut() {
+            Some(apk) => {
+                apk.permissions.sort_by_key(|p| !is_platform_permission(p));
+                apk.permissions
+                    .iter()
+                    .filter(|p| is_platform_permission(p))
+                    .count()
             }
+            None => 0,
+        };
+        let fits = self.keep(permissions_of, platform)
+            || self.keep(entries_of, ranked)
+            || self.keep(findings_of, 1)
+            || self.keep(permissions_of, 0)
+            || {
+                // Only flagged and executable entries are left to drop:
+                // with the shortest paths, as many of them as fit.
+                let nf = self.findings.len();
+                self.set_paths(&findings[..nf], &entries[..ranked.min(entries.len())], 0);
+                self.keep(entries_of, 0)
+            };
+        if fits {
+            // What was kept is a prefix of each list: give it what room is
+            // left, as long paths as fit.
+            let (nf, ne) = (self.findings.len(), self.entries.len());
+            let (findings, entries) = (&findings[..nf], &entries[..ne]);
+            let max = self.longest_paths(findings, entries, 0).unwrap_or(0);
+            self.set_paths(findings, entries, max);
         }
-        if json_len(&FileOut::of(self)) > MAX_REPLY_BYTES {
-            // Unreachable with the caps above (a finding, a package and 256
-            // tracker ids are under 40 KiB); never send more than the cap.
+        if !self.fits() {
+            // Unreachable: a finding of at most 4 KiB, a package and 256
+            // tracker ids are under 40 KiB. Never send more than the cap.
             self.findings.truncate(1);
             self.apk = None;
+            self.keep(entries_of, 0);
         }
+    }
+
+    /// Orders the entries as step 1 of [`encode_file_reply`] says, sends a
+    /// repeated hash once, and returns how many are flagged or executable
+    /// (they come first).
+    fn rank_entries(&mut self, executable: &[bool]) -> usize {
+        let flagged: BTreeSet<&str> = self.findings.iter().map(|f| f.path.as_str()).collect();
+        let mut ranked: Vec<(u8, ReplyEntry)> = std::mem::take(&mut self.entries)
+            .into_iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let rank = if flagged.contains(e.path.as_str()) {
+                    0
+                } else if executable.get(i).copied().unwrap_or(false) {
+                    1
+                } else {
+                    2
+                };
+                (rank, e)
+            })
+            .collect();
+        ranked.sort_by_key(|(rank, _)| *rank);
+        let mut seen = BTreeSet::new();
+        let mut first = 0;
+        for (rank, e) in ranked {
+            if seen.insert(e.sha256.clone()) {
+                first += usize::from(rank < 2);
+                self.entries.push(e);
+            }
+        }
+        first
+    }
+
+    /// The longest length, `min` or more, to which the paths of `findings`
+    /// and `entries` can be shortened (see [`shorten`]) for the reply with
+    /// them as its lists to fit; `None` if not even `min`. Leaves the
+    /// reply's findings and entries empty.
+    fn longest_paths(
+        &mut self,
+        findings: &[ReplyFinding],
+        entries: &[ReplyEntry],
+        min: usize,
+    ) -> Option<usize> {
+        self.findings.clear();
+        self.entries.clear();
+        let base = json_len(&FileOut::of(self));
+        // Each item's length without its path, and its path.
+        let items: Vec<(usize, &str)> = findings
+            .iter()
+            .map(|f| {
+                (
+                    json_len(f).saturating_sub(json_len(&f.path)),
+                    f.path.as_str(),
+                )
+            })
+            .chain(entries.iter().map(|e| {
+                (
+                    json_len(e).saturating_sub(json_len(&e.path)),
+                    e.path.as_str(),
+                )
+            }))
+            .collect();
+        let commas = findings.len().saturating_sub(1) + entries.len().saturating_sub(1);
+        let fits_at = |max: usize| {
+            let mut total = base.saturating_add(commas);
+            for (rest, path) in &items {
+                total = total
+                    .saturating_add(*rest)
+                    .saturating_add(json_len(&shorten(path, max)));
+                if total > MAX_REPLY_BYTES {
+                    return false;
+                }
+            }
+            true
+        };
+        if !fits_at(min) {
+            return None;
+        }
+        // `best` fits; search the longest that does (the length grows with
+        // `max`, give or take a cut character; every `best` kept was
+        // measured to fit).
+        let mut best = min;
+        let mut hi = MAX_REPLY_PATH_BYTES;
+        while best < hi {
+            let mid = best + (hi - best).div_ceil(2);
+            if fits_at(mid) {
+                best = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        Some(best)
+    }
+
+    /// Puts `findings` and `entries` back as the reply's lists, their paths
+    /// shortened to `max` (see [`shorten`]).
+    fn set_paths(&mut self, findings: &[ReplyFinding], entries: &[ReplyEntry], max: usize) {
+        self.findings = findings
+            .iter()
+            .map(|f| ReplyFinding {
+                code: f.code.clone(),
+                path: shorten(&f.path, max).into_owned(),
+            })
+            .collect();
+        self.entries = entries
+            .iter()
+            .map(|e| ReplyEntry {
+                path: shorten(&e.path, max).into_owned(),
+                sha256: e.sha256.clone(),
+            })
+            .collect();
+    }
+
+    /// Keeps the first `min` items of a list and, after them, as many of
+    /// the others as fit; `true` if the reply then fits (no list: whether
+    /// it already fits).
+    fn keep<T: Serialize>(&mut self, list: ListOf<T>, min: usize) -> bool {
+        let Some(items) = list(self) else {
+            return self.fits();
+        };
+        let mut head = std::mem::take(items);
+        let tail = head.split_off(min.min(head.len()));
+        let kept = head.len();
+        if let Some(items) = list(self) {
+            *items = head;
+        }
+        let Some(n) = fitting(
+            json_len(&FileOut::of(self)),
+            kept,
+            tail.iter().map(json_len),
+        ) else {
+            return false;
+        };
+        if let Some(items) = list(self) {
+            items.extend(tail.into_iter().take(n));
+        }
+        true
     }
 }
 
-/// How many of the items whose JSON lengths are `costs` fit, in order, in a
-/// list of a reply whose length with that list empty is `base`; `None` if
-/// the reply does not fit even with the list empty.
-fn fitting(base: usize, costs: impl Iterator<Item = usize>) -> Option<usize> {
+/// How many of the items whose JSON lengths are `costs` fit, in order, at
+/// the end of a list of `kept` items of a reply whose length with only
+/// those is `base`; `None` if the reply does not fit even so.
+fn fitting(base: usize, kept: usize, costs: impl Iterator<Item = usize>) -> Option<usize> {
     if base > MAX_REPLY_BYTES {
         return None;
     }
     let mut total = base;
     let mut n = 0;
     for c in costs {
-        let add = c.saturating_add(usize::from(n > 0));
+        let add = c.saturating_add(usize::from(kept + n > 0));
         if total.saturating_add(add) > MAX_REPLY_BYTES {
             break;
         }
