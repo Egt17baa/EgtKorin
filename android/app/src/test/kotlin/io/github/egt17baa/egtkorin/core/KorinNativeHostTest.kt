@@ -122,14 +122,15 @@ class KorinNativeHostTest {
             "unknown scan handle",
             thrown { KorinNative.nativeMatchHashes(0L, emptyArray()) },
         )
-        assertEquals(1, KorinNative.nativeAnalyzerVersion())
-        val reply = """{"v":1,"kind":"app","analyzer":1,"trackers":["fake"],"issues":[],"dex_bytes":7}"""
+        val current = KorinNative.nativeAnalyzerVersion()
+        assertEquals(2, current)
+        val reply = """{"v":1,"kind":"app","analyzer":$current,"trackers":["fake"],"issues":[],"dex_bytes":7}"""
         assertEquals(reply, KorinNative.nativeParseAnalysis(reply.toByteArray(), "app"))
         assertEquals(
             "unknown reply kind",
             thrown { KorinNative.nativeParseAnalysis(reply.toByteArray(), "dex") },
         )
-        val newer = reply.replace("\"analyzer\":1", "\"analyzer\":2").toByteArray()
+        val newer = reply.replace("\"analyzer\":$current", "\"analyzer\":${current + 1}").toByteArray()
         assertEquals("analyzer version mismatch", thrown { KorinNative.nativeParseAnalysis(newer, "app") })
         assertEquals(
             "invalid trackers: unexpected license \"MIT\"",
@@ -149,7 +150,10 @@ class KorinNativeHostTest {
     @Test
     fun analyzer_protocol_is_the_engine_reply_version() {
         // No getter: the engine accepts a reply of ANALYZER_PROTOCOL and refuses the next one.
-        val reply = """{"v":$ANALYZER_PROTOCOL,"kind":"app","analyzer":1,"trackers":[],"issues":[],"dex_bytes":0}"""
+        val current = KorinNative.nativeAnalyzerVersion()
+        val reply =
+            """{"v":$ANALYZER_PROTOCOL,"kind":"app","analyzer":$current,""" +
+                """"trackers":[],"issues":[],"dex_bytes":0}"""
         assertEquals(reply, KorinNative.nativeParseAnalysis(reply.toByteArray(), "app"))
         val next = reply.replace("\"v\":$ANALYZER_PROTOCOL", "\"v\":${ANALYZER_PROTOCOL + 1}").toByteArray()
         try {

@@ -313,7 +313,7 @@ class FileScanEngineTest {
     ): AnalyzerOutcome.Reply =
         AnalyzerOutcome.Reply(
             (
-                """{"v":1,"kind":"file","analyzer":1,"format":"$format","findings":$findings,"entries":$entries,""" +
+                """{"v":1,"kind":"file","analyzer":2,"format":"$format","findings":$findings,"entries":$entries,""" +
                     """"apk":$apk,"issues":$issues}"""
             ).toByteArray(),
         )

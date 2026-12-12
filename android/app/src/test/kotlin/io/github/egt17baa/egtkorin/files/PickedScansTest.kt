@@ -653,7 +653,7 @@ class PickedScansTest {
             ): AnalyzerOutcome {
                 analysed += bytesOf(fd.fd)
                 val json =
-                    """{"v":1,"kind":"file","analyzer":1,"format":"other","findings":[],"entries":[],"apk":null,""" +
+                    """{"v":1,"kind":"file","analyzer":2,"format":"other","findings":[],"entries":[],"apk":null,""" +
                         """"issues":[]}"""
                 return AnalyzerOutcome.Reply(json.toByteArray())
             }

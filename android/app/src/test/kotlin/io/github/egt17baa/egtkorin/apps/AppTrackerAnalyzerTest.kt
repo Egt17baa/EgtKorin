@@ -129,7 +129,7 @@ class AppTrackerAnalyzerTest : AppScannerFixture() {
     ): AnalyzerOutcome.Reply {
         val list = { l: List<String> -> l.joinToString(",", "[", "]") { "\"$it\"" } }
         val json =
-            """{"v":1,"kind":"app","analyzer":1,"trackers":${list(trackers)},"issues":${list(issues)},""" +
+            """{"v":1,"kind":"app","analyzer":2,"trackers":${list(trackers)},"issues":${list(issues)},""" +
                 """"dex_bytes":$dex}"""
         return AnalyzerOutcome.Reply(json.toByteArray())
     }
