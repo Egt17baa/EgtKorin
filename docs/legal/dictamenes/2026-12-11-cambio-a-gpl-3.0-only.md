@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE. -->
 # Cambio de licencia del proyecto de Apache-2.0 a GPL-3.0-only
 
 - **Emisor:** abogado digital del proyecto. Es un borrador profesional y no sustituye la firma de un

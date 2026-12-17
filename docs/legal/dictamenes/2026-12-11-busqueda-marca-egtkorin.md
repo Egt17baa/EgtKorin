@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE. -->
 # Búsqueda de anterioridades del nombre «EgtKorin»
 
 - **Emisor:** abogado digital del proyecto. Es un borrador profesional y no sustituye la firma de un
@@ -305,3 +307,196 @@ anteriores, asumiendo de forma expresa el riesgo residual.
 ## Decisión del titular (2026-12-11)
 
 El titular decide cambiar el nombre del proyecto antes de la primera APK pública, siguiendo la recomendación de la Adenda 3. El nombre nuevo se buscará en TMview (red EUIPN, OMPI; clases 9, 42 y 45) antes de adoptarse.
+
+## Adenda — nombre propuesto EgtKwha (2026-12-11)
+
+El titular propone sustituir «EgtKorin» por **«EgtKwha»**. Según él, sale de «EgtWhatching», es decir,
+«Egt» + *watching*.
+
+Esta es una búsqueda **preliminar**, hecha con el mismo método y los mismos límites que la búsqueda
+inicial.
+
+### Qué se buscó y con qué resultado (11-12-2026)
+
+| Fuente | Búsqueda | Resultado |
+|---|---|---|
+| Buscador web | `"EgtKwha"` | Sin resultados exactos. Solo aparecen coincidencias parciales sin relación: la lengua ega, las lenguas kwa y la palabra «egt» del neerlandés y el sueco |
+| Buscador web | `"Kwha" app OR software OR trademark` | Ninguna app ni marca «Kwha». Lo más cercano es **KWÄ** (EE. UU., n.º 90730799, de Marcelin KWA LLC), según un agregador y sin verificar en la USPTO. No consta para qué productos |
+| GitHub (lo buscó el coordinador) | `egtkwha`, `egtwatching` | 0 repositorios. «kwha» aparece en proyectos sin relación, como **KWhatsApp**, una modificación no oficial de WhatsApp |
+| Google Play (España) | `egtkwha` / `kwha` | Ninguna app con ese nombre. Para «kwha» salen KWASAA, Kaha, KW App, Quatta, KUA y otras, todas con signos distintos |
+| F-Droid | `egtkwha`, `kwha`, `egtwatching` | Ninguna app |
+| App Store (España; API pública de búsqueda) | `egtkwha`, `kwha` | 0 resultados |
+| Dominios (RDAP público: Verisign, PIR y el registro de Google) | egtkwha.com, .org, .app, .dev | Los cuatro responden **404, que equivale a no registrado** a la fecha. Contrastado: los mismos servidores responden 200 para dominios registrados. Disponibles salvo registro posterior |
+| TMview, EUIPO, OEPM, OMPI y USPTO | — | **No los he consultado.** En la búsqueda inicial no se pudo acceder desde aquí, y no lo he vuelto a intentar. Hace falta la consulta manual del titular (ver abajo) |
+
+### Análisis
+
+**1. Signo.**
+- «EgtKwha» es una palabra inventada, sin significado en español ni en inglés. Eso le da una distintividad
+  alta.
+- No he encontrado ningún signo idéntico.
+
+**2. Relación con WHATSAPP (marca notoria de Meta en las clases 9, 38 y 42).**
+- La protección reforzada de las marcas renombradas exige que el público **relacione** los dos signos, y
+  eso requiere cierta similitud entre ellos (art. 8.5 y 9.2.c) Reglamento (UE) 2017/1001; TJUE C-252/07,
+  *Intel*).
+- «EgtKwha» y «WhatsApp» solo comparten la secuencia «wha»:
+  - visualmente, la parte inicial y la longitud son distintas;
+  - fonéticamente, «egt-kua» y «uatsap» no se parecen;
+  - conceptualmente, ninguno de los dos remite al otro.
+- Por sí solo, el riesgo es **bajo**.
+- Lo que sí lo aumentaría:
+  - escribir **«EgtKWha»**, **«Egt-Wha»** o cualquier forma que destaque «Wha»;
+  - publicar la etimología **«EgtWhatching»**, que contiene «What» con la ortografía de WhatsApp y es una
+    falta de ortografía de *watching*;
+  - usar el verde y el bocadillo de chat de WhatsApp.
+- El parecido con **KWhatsApp** es de ese mismo tipo de riesgo. Es una modificación no oficial de WhatsApp,
+  y las modificaciones de ese estilo se han asociado públicamente a *malware*. Que un antimalware recuerde
+  ese nombre sería malo para la reputación del proyecto, aunque no infrinja nada.
+
+**3. Pronunciación y significado.**
+- En español se leerá «egt-kua» o «eje-kua». En inglés, «egt-kwa».
+- No le conozco ningún significado ofensivo o negativo en español ni en inglés.
+- «Kwa» es el nombre de una familia de lenguas de África occidental. Es neutro.
+- Visualmente, «kWh» (kilovatio hora) se parece a «Kwha». Es una asociación neutra, pero puede causar
+  confusión al escribirlo o al buscarlo.
+- La combinación «gtkw» es difícil de pronunciar y de recordar. Es un riesgo comercial, no jurídico.
+
+**4. Elemento «Egt».**
+- Aparece en los dos nombres, el antiguo y el nuevo.
+- Existe una empresa conocida, **EGT (Euro Games Technology)**, que fabrica máquinas y software de juego.
+  Previsiblemente tiene marcas «EGT» en la clase 9. **No lo he verificado.**
+- En EgtKwha, «Egt» va unido a otra palabra y los productos son distintos (juego de azar frente a
+  seguridad). Lo considero un riesgo bajo, pero hay que incluirlo en la búsqueda.
+
+### Nivel de riesgo y recomendación
+
+- **Riesgo: bajo, provisional** hasta que el titular haga la consulta en TMview.
+- **Recomendación: adoptar con cautelas**, siempre que las búsquedas siguientes no den ningún signo
+  idéntico o muy parecido en las clases 9 o 42:
+  1. Escribir siempre «EgtKwha», en una sola palabra, sin destacar «Wha» ni «Kwha».
+  2. **No** publicar la etimología «EgtWhatching». Si se explica el nombre, usar «Egt» + *watching*, bien
+     escrito.
+  3. No usar colores, iconos ni bocadillos que recuerden a WhatsApp, y no mencionar WhatsApp en la
+     promoción.
+  4. Registrar cuanto antes al menos `egtkwha.org` o `egtkwha.dev`, y si se quiere también `.com` y
+     `.app`. Son baratos y evitan el acaparamiento por terceros. El coste es del titular.
+  5. Cambiar a la vez el `applicationId`, los nombres de los *crates* y los textos legales: NOTICE, los
+     términos (d) y (e) del §7, el README y la app. Después, repetir la lectura de los textos.
+
+### Qué debe buscar el titular en TMview antes de adoptarlo
+
+Conservar captura de pantalla fechada de cada búsqueda.
+
+1. **«EgtKwha»**: todas las oficinas, clases 9, 38, 42 y 45, **todos los estados**. Se espera que no haya
+   ningún resultado.
+2. **«Kwha»**: todas las oficinas, las mismas clases, todos los estados.
+3. **«Kwa»** y **«Kua»**: todas las oficinas, clases 9 y 42, **solo estados activos**. Desplegar cualquier
+   resultado que cubra *software*, aplicaciones o seguridad informática.
+4. **«EGT»**: todas las oficinas, clases 9 y 42, solo estados activos. Anotar el titular y los productos de
+   cada resultado, en particular los de Euro Games Technology.
+5. **«Egtwatching»** y **«Egt watching»**: todas las oficinas, clases 9 y 42, todos los estados.
+
+Las clases son:
+- 9: *software*;
+- 38: telecomunicaciones, por el filtro DNS y una futura VPN;
+- 42: servicios informáticos y de seguridad;
+- 45: servicios de seguridad.
+
+Si alguna búsqueda devuelve un signo idéntico, o uno muy parecido que cubra *software* de seguridad, en la
+UE o en España, se aplica la regla «en caso de duda, se rechaza» y hay que buscar otro nombre.
+
+## Adenda — nombre propuesto EgtSoan y comparación (2026-12-11)
+
+El titular propone también **«EgtSoan»** como alternativa a «EgtKwha». Todavía no ha elegido.
+
+Esta búsqueda es preliminar, con el mismo método y los mismos límites que la de EgtKwha.
+
+### Qué se buscó y con qué resultado (11-12-2026)
+
+| Fuente | Búsqueda | Resultado |
+|---|---|---|
+| Buscador web | `"EgtSoan"` | Sin resultados exactos. Solo aparecen coincidencias parciales con «EGT» |
+| Buscador web | marcas «SOAN» de *software* o seguridad | No he encontrado ninguna marca «SOAN» registrada para *software* ni seguridad. Los resultados eran otras marcas («SOFTWARE SECURITY», «TAP APP SECURITY», etc.) |
+| GitHub (lo buscó el coordinador) | `egtsoan` | 0 repositorios. «soan» es una palabra vietnamita corriente y da muchos repositorios sin relación |
+| Google Play (España) | `egtsoan` / `soan` | Ninguna app «EgtSoan». Para «soan» salen **«Soan POS, Billing & Accounting»** (software de caja y facturación), **«Amigo IA: SOAN Holograma Vivo»** y **«SOAN \| صون»** |
+| App Store (API pública; España y Arabia Saudí) | `egtsoan` / `soan` | Ninguna app «EgtSoan». Para «soan» salen **«SOAN \| صون»** (Abdulshakour Bakhsh, categoría *Business*) y **«Friend AI: SOAN Live Hologram»** (PAVLISOLUTIONS LLC, categoría *Entertainment*). Ninguna es de seguridad |
+| F-Droid | `egtsoan` / `soan` | Ninguna app «EgtSoan». Para «soan» hay 4 resultados, cuyos nombres no he extraído. Por las otras tiendas, presumiblemente sin relación, pero **no lo he verificado** |
+| Dominios (RDAP público) | egtsoan.com, .org, .app, .dev | Los cuatro responden **404, que equivale a no registrado** a la fecha |
+| TMview, EUIPO, OEPM, OMPI y USPTO | — | **No los he consultado**, por la misma razón que en las adendas anteriores |
+
+### Análisis de EgtSoan
+
+**Signo y significado.**
+- Es fácil de pronunciar en español («eget-soán» o «eje-soán») y en inglés.
+- No le conozco ningún significado negativo en español ni en inglés.
+- **Vietnamita:** «soạn» significa «redactar» o «preparar». Es neutro.
+- **Árabe:** «صون» (*ṣawn*) significa «preservación» o «protección». Es un significado favorable para un
+  antimalware, pero también lo hace más evocador y algo menos distintivo en ese idioma.
+- **Hindi y urdu:** «soan» evoca el *soan papdi* (un dulce) y el río Soan (Pakistán). Ambos son neutros.
+
+**Anterioridades.**
+- Hay **apps de *software* llamadas «SOAN»**: un TPV con facturación, un asistente de IA y una app de
+  empresa saudí. No sé si tienen marca registrada ni dónde.
+- Escrito «EgtSoan», con la S mayúscula en medio, **se destaca «Soan»**. Es el mismo problema que llevó a
+  descartar «EgtKorin» (doctrina *Medion*, C-120/04).
+- Si existiera una marca «SOAN» para *software* en la UE o en España, la similitud de productos sería
+  apreciable, porque la EUIPO suele considerar similares los programas entre sí aunque su función
+  difiera. El riesgo pasaría a medio.
+
+**Elemento «EGT».** Es común a todas las propuestas y se analiza igual que en la adenda de EgtKwha: hay que
+buscarlo; el riesgo es bajo porque va unido a otra palabra y los productos son distintos de los de Euro
+Games Technology.
+
+**Riesgo de EgtSoan: bajo-medio, provisional.** No hay ningún signo idéntico, pero ya existen apps de
+*software* con el elemento «Soan», cuya situación registral no he podido comprobar.
+
+### Comparación
+
+| Criterio | EgtKwha | EgtSoan |
+|---|---|---|
+| Signo idéntico encontrado | No | No |
+| Software con el elemento final («Kwha» / «Soan») | No encontrado (solo KWÄ en EE. UU., sin verificar) | **Sí**: apps SOAN de TPV, de IA y de empresa |
+| Evocación de una marca notoria | Débil, de WHATSAPP («wha»; parecido con KWhatsApp); se controla con cautelas | Ninguna |
+| Significados | «kWh» y lenguas kwa; neutros | Vietnamita «preparar», árabe «protección»; neutros o favorables |
+| Pronunciación y memoria | Difícil («gtkw») | Fácil |
+| Dominios .com, .org, .app y .dev | Libres | Libres |
+| Riesgo preliminar | **Bajo** | **Bajo-medio** |
+
+### Recomendación
+
+Con la regla del titular («en caso de duda, se rechaza»), **recomiendo «EgtKwha»**:
+
+- es la opción con **menos anterioridades** en el elemento que se destaca;
+- su único riesgo, la evocación de WhatsApp, depende de cómo se use y se neutraliza con las cautelas de su
+  adenda.
+
+«EgtSoan» es más fácil de decir y de recordar, pero ya hay *software* llamado «SOAN». Solo la recomendaría
+si la búsqueda de «Soan» en TMview no diera **ninguna** marca vigente en las clases 9 o 42 con efectos en la
+UE o en España.
+
+La elección es del titular. Antes de adoptar cualquiera de los dos nombres hay que hacer su búsqueda en
+TMview y guardar captura fechada.
+
+### Búsquedas en TMview para el nombre recomendado (EgtKwha)
+
+Son las de la adenda anterior, todas en todas las oficinas:
+1. «EgtKwha»: clases 9, 38, 42 y 45, todos los estados.
+2. «Kwha»: clases 9, 38, 42 y 45, todos los estados.
+3. «Kwa» y «Kua»: clases 9 y 42, solo activos.
+4. «EGT»: clases 9 y 42, solo activos.
+5. «Egtwatching» y «Egt watching»: clases 9 y 42, todos los estados.
+
+**Si el titular prefiere EgtSoan**, todas en todas las oficinas:
+- «EgtSoan»: clases 9, 38, 42 y 45, todos los estados.
+- «Soan»: clases 9, 38, 42 y 45, todos los estados. Desplegar cada resultado y anotar titular, productos y
+  designaciones.
+- «Sohan» y «Soane»: clases 9 y 42, solo activos.
+- «EGT»: clases 9 y 42, solo activos.
+
+## Decisión del titular (2026-12-11)
+El titular elige «EgtSoan» («Mejor EgtSoan»). Se adopta solo tras las búsquedas en TMview indicadas en la adenda y la confirmación del abogado.
+Confirmado por el titular: «Vamos a quedarnos con EgtSoan y listo» (2026-12-11).
+
+## Decisión final del titular (2026-12-11)
+«Entonces mejor No, vamos a dejarlo EgtKorin, no quiero cambiar nada». Se mantiene «EgtKorin»; queda sin efecto la elección de EgtSoan. El titular asume expresamente el riesgo bajo-medio del dictamen, con las cautelas de mantenimiento: escribirlo siempre en una palabra, nunca «Korin» solo, sin hardware ni productos antirrobo, sin ingresos, sin registrar la marca sin nuevo dictamen y, si llega un requerimiento, cambiar el nombre sin litigar.
