@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.filter
 
+import io.github.egt17baa.egtkorin.settings.FilterCategory
+
 /**
  * How many exceptions the user may add. The filter sends never-block first and then the exceptions, capped at
  * [EngineConfig.MAX_ALLOW] entries and [EngineConfig.MAX_ALLOW_BYTES] of JSON; anything beyond is dropped there.
@@ -22,32 +24,52 @@ object AllowListPolicy {
     const val MAX_BYTES = EngineConfig.MAX_ALLOW_BYTES - NEVER_BLOCK_BYTES
 
     /**
-     * JSON bytes [domains] take in the `allow` array as user exceptions: each one's object
-     * (`AllowEntry.user`) and a comma (names are ASCII).
+     * JSON bytes [domains] take in the `allow` array as user exceptions of ads and trackers: each one's object
+     * (`AllowEntry.user`) and a comma (names are ASCII). A screen's estimate only: the write path prices each row's
+     * own categories ([cost]).
      */
     fun bytes(domains: Collection<String>): Int = domains.sumOf { cost(it) }
 
-    /** [domain] (normalized) may join [current]: it is already there, or both caps still hold with it. */
+    /**
+     * [domain] (normalized) may join [current] as an exception of ads and trackers: it is already there, or both caps
+     * still hold with it. A screen's estimate only, to word its message: [FilterCommands.allow] decides.
+     */
     fun canAdd(
         current: Collection<String>,
         domain: String,
     ): Boolean = domain in current || fits(current.size, bytes(current).toLong(), domain)
 
-    /** A new [domain] fits next to [entries] exceptions that take [bytes] (as [bytes] counts them). */
+    /**
+     * [domain] with [categories] fits next to [entries] other exceptions that take [bytes] (as [cost] counts them).
+     */
     fun fits(
         entries: Int,
         bytes: Long,
         domain: String,
-    ): Boolean = entries < MAX_ENTRIES && bytes + cost(domain) <= MAX_BYTES
-
-    /** What one name adds; `AllowedDomainDao.usage` computes the same sum in SQL. */
-    fun cost(domain: String): Int = domain.length + JSON_OVERHEAD
+        categories: Set<FilterCategory> = UserException.DEFAULT,
+    ): Boolean = entries < MAX_ENTRIES && bytes + cost(domain, categories) <= MAX_BYTES
 
     /**
-     * The bytes of a user exception's JSON besides its name: `{"domain":"","categories":["ads","trackers"]}` and a
-     * comma (engine stale-trust M5). `AllowedDomainDao.usage` repeats the number; a test pins both to the JSON.
+     * What one exception adds: its object JSON (`AllowEntry.user`, its own [categories]) and a comma.
+     * `AllowedDomainDao.usage` computes the same sum in SQL; a test pins both to the JSON for every set of categories.
      */
-    const val JSON_OVERHEAD = 46
+    fun cost(
+        domain: String,
+        categories: Set<FilterCategory> = UserException.DEFAULT,
+    ): Int = domain.length + OBJECT_OVERHEAD + categoriesJsonBytes(categories)
+
+    /** `["ads","trackers"]`: each kind quoted, commas between, the brackets. */
+    private fun categoriesJsonBytes(categories: Set<FilterCategory>): Int {
+        val kinds = FilterCategory.entries.filter { it in categories }.map { EngineConfig.kindOf(it) }
+        return 2 + kinds.sumOf { it.length + 2 } + (kinds.size - 1).coerceAtLeast(0)
+    }
+
+    /**
+     * The bytes of a user exception's JSON besides its name and its categories array: `{"domain":"","categories":}`
+     * and a comma. The stored categories (`["ADS","TRACKERS"]`, [io.github.egt17baa.egtkorin.data.ScanConverters])
+     * are exactly as long as the array sent, so `AllowedDomainDao.usage` adds their `LENGTH` to this.
+     */
+    const val OBJECT_OVERHEAD = 28
 }
 
 /** Outcome of adding an exception. */

@@ -259,12 +259,15 @@ class EgtKorinVpnService :
         contained("package receiver") { unregisterReceiver(receiver) }
     }
 
-    /** The user's exceptions; a database error is retried with backoff and never ends the filter. */
-    private fun allowedDomains(): Flow<List<String>> =
+    /**
+     * The user's exceptions, each with its stored categories; a database error is retried with backoff and never ends
+     * the filter.
+     */
+    private fun allowedDomains(): Flow<List<UserException>> =
         graph.db
             .allowedDomains()
             .all()
-            .map { rows -> rows.map { it.domain } }
+            .map { rows -> rows.map { UserException(it.domain, it.categories) } }
             .retryWhen { cause, attempt ->
                 if (cause is CancellationException) return@retryWhen false
                 safeLog("exceptions unreadable", cause)

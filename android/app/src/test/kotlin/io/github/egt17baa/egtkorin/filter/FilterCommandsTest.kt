@@ -28,7 +28,7 @@ class FilterCommandsTest {
         neverBlock: List<String>,
     ): Flow<FilterInputs> {
         val network = MutableStateFlow(DefaultNetwork())
-        return filterInputs(settings.state, dao.domains(), MutableStateFlow(lists), network, neverBlock)
+        return filterInputs(settings.state, dao.exceptions(), MutableStateFlow(lists), network, neverBlock)
     }
 
     private suspend fun until(condition: () -> Boolean) {
@@ -177,4 +177,29 @@ class FilterCommandsTest {
         val paused = Settings(filterEnabled = true, pausedUntilMs = Settings.PAUSED_UNTIL_REENABLED)
         assertTrue(shouldStartOnBoot(paused, vpnPrepared = true))
     }
+
+    /**
+     * Allow-categories: a grant names its categories (a malware block's: malware only); it reaches the running engine
+     * as stored, and a later plain grant (ads and trackers) adds to it, never takes it away.
+     */
+    @Test
+    fun `allow_with_categories - stored and sent as granted, merged by later grants`() =
+        runBlocking {
+            val native = FakeFilterNative()
+            val runner = FilterRunner(native, FakeHost(), FilterStatus(), clock).also { it.claim() }
+            val follow = launch { runner.follow(inputsFrom(testLists("malware"), emptyList())) }
+            until { native.starts.isNotEmpty() }
+
+            assertEquals(AllowResult.ADDED, commands.allow("Bad.Example.", setOf(FilterCategory.MALWARE)))
+            until { native.updates.isNotEmpty() }
+            fun sent() = (native.lastConfig()["allow"] as List<*>).single() as Map<*, *>
+            assertEquals(listOf("malware"), sent()["categories"])
+
+            assertEquals(AllowResult.ADDED, commands.allow("bad.example"))
+            until { native.updates.size >= 2 }
+            assertEquals(listOf("ads", "trackers", "malware"), sent()["categories"])
+            val merged = setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.MALWARE)
+            assertEquals(merged, dao.rows.value.single().categories)
+            follow.cancel()
+        }
 }

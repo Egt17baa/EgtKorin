@@ -693,7 +693,7 @@ suspend fun FilterRunner.follow(inputs: Flow<FilterInputs>) {
 /** The inputs from their sources; equal successive inputs are dropped. */
 fun filterInputs(
     settings: Flow<Settings>,
-    allowed: Flow<List<String>>,
+    allowed: Flow<List<UserException>>,
     lists: Flow<ActiveLists?>,
     network: Flow<DefaultNetwork>,
     neverBlock: List<String>,
