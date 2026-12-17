@@ -8,7 +8,8 @@
 //! Open XML document, and a ZIP behind other data, found by its end record)
 //! is walked with [`walk_zip_reader`] and the rules of `scan::rules` are
 //! applied to every entry under **all** its names. The formats without a
-//! reader of their own (RAR, 7z, gzip, tar, OLE2) are only hashed, by the
+//! reader of their own (RAR, 7z, gzip, tar, OLE2, and every other
+//! container recognised but not opened, review I2) are only hashed, by the
 //! app, at the top level and as entries (`hash_only_format` either way). A top-level APK also gives the facts of its manifest and the
 //! trackers of its DEX files (the tracker step of `scan::app`).
 //!
@@ -534,7 +535,11 @@ impl Analysis {
             return;
         }
         self.format = sniff(&head);
-        if self.format.is_hash_only() {
+        // Review I2: a container this engine does not open is only hashed
+        // too, though its format stays `other`.
+        let hash_only =
+            self.format.is_hash_only() || is_unopened_container(&head) || has_volume_marker(src);
+        if hash_only {
             self.issue(FileIssue::HashOnlyFormat);
         }
         if self.format == FileFormat::Pdf {
@@ -562,7 +567,7 @@ impl Analysis {
             };
         if zip {
             self.walk(src, trackers, limits, clock);
-        } else if !self.format.is_hash_only() {
+        } else if !hash_only {
             // Audit M5: a ZIP the walk does not find (its end record is not
             // in the last 64 KiB) may still open by its local headers.
             match reader_contains_local_header(src, src.len, clock) {
@@ -794,10 +799,149 @@ impl FileFormat {
     }
 }
 
-/// Whether `bytes` (a whole file or entry) start like a format that is only
-/// hashed ([`FileFormat::is_hash_only`]).
+/// Whether `bytes` (a whole file or entry) are in a format that is only
+/// hashed: one of [`FileFormat::is_hash_only`], or another archive,
+/// compressed stream or disk image this engine recognises but does not open
+/// ([`is_unopened_container`], [`volume_marker_at`]; review I2).
 pub(crate) fn is_hash_only(bytes: &[u8]) -> bool {
     sniff(bytes).is_hash_only()
+        || is_unopened_container(bytes)
+        || VOLUME_MARKER_OFFSETS
+            .iter()
+            .any(|&at| volume_marker_at(bytes.get(at..).unwrap_or_default()))
+}
+
+/// Leading magics of archives, compressed streams and packages that this
+/// engine does not open (review I2). What it does analyse is closed: ZIP
+/// (and APK, Office), PDF, ELF, PE and plain bytes; RAR, 7z, gzip, tar and
+/// OLE2 have their own [`FileFormat`]; anything here is only hashed too, so
+/// a payload inside one is never called read.
+const UNOPENED_MAGICS: [&[u8]; 21] = [
+    b"BZh",                  // bzip2
+    b"\xfd7zXZ\x00",         // xz
+    b"\x28\xb5\x2f\xfd",     // zstd frame
+    b"\x04\x22\x4d\x18",     // lz4 frame
+    b"\x02\x21\x4c\x18",     // lz4 legacy frame
+    b"\x1f\xa0",             // SCO compress (LZH)
+    b"\x1f\x1e",             // pack
+    b"LZIP",                 // lzip
+    b"MSCF\x00\x00\x00\x00", // Microsoft CAB
+    b"ISc(",                 // InstallShield CAB
+    b"!<arch>\n",            // ar, deb
+    b"!<thin>\n",            // thin ar
+    b"070701",               // cpio newc
+    b"070702",               // cpio crc
+    b"070707",               // cpio odc
+    b"xar!",                 // xar, pkg
+    b"\xed\xab\xee\xdb",     // RPM
+    b"MSWIM\x00\x00\x00",    // WIM
+    b"ANDROID BACKUP\n",     // adb backup (a compressed tar)
+    b"RE~^",                 // RAR before 1.5
+    b"hsqs",                 // SquashFS (little-endian)
+];
+
+/// Whether `head` starts like a container this engine does not open: one
+/// of [`UNOPENED_MAGICS`], or a format whose magic is short or not at 0
+/// and is checked with its header: Unix compress (`.Z`, valid bit width),
+/// lzma alone (default properties, a power-of-two dictionary), binary cpio
+/// (a full header), ARJ (a header size it allows), LHA/LZH (`-lxx-` at 2),
+/// ACE (`**ACE**` at 7), SquashFS big-endian, and a tar without the
+/// `ustar` magic (v7), told by its header checksum.
+fn is_unopened_container(head: &[u8]) -> bool {
+    let u16le = |at: usize| {
+        head.get(at..at + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+    };
+    let u32le = |at: usize| {
+        head.get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    UNOPENED_MAGICS.iter().any(|m| head.starts_with(m))
+        || head.starts_with(b"sqsh")
+        || (head.starts_with(b"\x1f\x9d")
+            && head.get(2).is_some_and(|b| (9..=16).contains(&(b & 0x1f))))
+        || (head.first() == Some(&0x5d)
+            && head.len() >= 13
+            && u32le(1).is_some_and(|d| d >= 1 << 12 && d.is_power_of_two()))
+        || ((head.starts_with(b"\xc7\x71") || head.starts_with(b"\x71\xc7")) && head.len() >= 26)
+        || (head.starts_with(b"\x60\xea") && u16le(2).is_some_and(|n| (1..=2600).contains(&n)))
+        || head
+            .get(2..7)
+            .is_some_and(|m| m.starts_with(b"-l") && m[4] == b'-')
+        || head.get(7..14) == Some(b"**ACE**")
+        || is_v7_tar(head)
+}
+
+/// Whether the first 512 bytes are a tar header whose checksum (octal, at
+/// 148, computed with that field as spaces) matches, as `tar` checks it;
+/// the name must not be empty (an all-zero block is the end marker).
+fn is_v7_tar(head: &[u8]) -> bool {
+    let Some(h) = head.get(..512) else {
+        return false;
+    };
+    if h[0] == 0 {
+        return false;
+    }
+    // At most 8 octal digits: fits in u32 with room to spare.
+    let mut digits = 0;
+    let mut want: u32 = 0;
+    for &b in h[148..156].iter().skip_while(|&&b| b == b' ') {
+        if !(b'0'..=b'7').contains(&b) {
+            break;
+        }
+        want = want * 8 + u32::from(b - b'0');
+        digits += 1;
+    }
+    if digits == 0 {
+        return false;
+    }
+    let unsigned: u32 = h
+        .iter()
+        .enumerate()
+        .map(|(i, &b)| {
+            if (148..156).contains(&i) {
+                32
+            } else {
+                u32::from(b)
+            }
+        })
+        .sum();
+    let signed: i32 = h
+        .iter()
+        .enumerate()
+        .map(|(i, &b)| {
+            if (148..156).contains(&i) {
+                32
+            } else {
+                i32::from(b.cast_signed())
+            }
+        })
+        .sum();
+    want == unsigned || i32::try_from(want).is_ok_and(|w| w == signed)
+}
+
+/// Offsets of the volume descriptors of an ISO 9660 or UDF image (sectors
+/// 16, 17 and 18 of 2048 bytes, after the identifier's type byte).
+const VOLUME_MARKER_OFFSETS: [usize; 3] = [0x8001, 0x8801, 0x9001];
+
+/// Whether `at` (the bytes at one of [`VOLUME_MARKER_OFFSETS`]) starts with
+/// an ISO 9660 or UDF volume identifier.
+fn volume_marker_at(at: &[u8]) -> bool {
+    [&b"CD001"[..], b"BEA01", b"NSR02", b"NSR03"]
+        .iter()
+        .any(|m| at.starts_with(m))
+}
+
+/// Whether the file has an ISO 9660 or UDF volume identifier past the head
+/// ([`VOLUME_MARKER_OFFSETS`]). Five bytes read at each; a read error is
+/// taken as none (the rest of the analysis reads the file again).
+fn has_volume_marker<R: Read + Seek + ?Sized>(src: &mut Window<'_, R>) -> bool {
+    VOLUME_MARKER_OFFSETS.iter().any(|&at| {
+        let mut id = Vec::with_capacity(5);
+        src.seek(SeekFrom::Start(at as u64)).is_ok()
+            && (&mut *src).take(5).read_to_end(&mut id).is_ok()
+            && volume_marker_at(&id)
+    })
 }
 
 /// The format told by the first bytes of a file.

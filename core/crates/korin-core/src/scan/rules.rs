@@ -374,8 +374,9 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
         });
     }
 
-    // Audit F2: a format without a reader here (RAR, 7z, gzip, tar, OLE2),
-    // the file or an entry, was only hashed: its contents were not read.
+    // Audit F2, review I2: a format without a reader here (RAR, 7z, gzip,
+    // tar, OLE2, or another container recognised but not opened), the file
+    // or an entry, was only hashed: its contents were not read.
     let mut incomplete = is_hash_only(bytes);
     let mut apk = None;
     // A ZIP behind prepended data (found by its end record) is walked too

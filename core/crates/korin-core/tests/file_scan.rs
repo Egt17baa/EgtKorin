@@ -1976,6 +1976,87 @@ fn nested_hash_only_formats_are_partial() {
     assert!(a.issues.is_empty(), "{:?}", a.issues);
 }
 
+/// A v7 (pre-POSIX) tar header for `name`: no `ustar` magic, only its
+/// header checksum tells it.
+fn v7_tar(name: &str) -> Vec<u8> {
+    let mut h = vec![0u8; 1024];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[100..107].copy_from_slice(b"0000644");
+    h[124..135].copy_from_slice(b"00000000000");
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u32 = h[..512].iter().map(|&b| u32::from(b)).sum();
+    let field = format!("{sum:06o}\0 ");
+    h[148..156].copy_from_slice(field.as_bytes());
+    h
+}
+
+/// Review I2: every archive or compressed format the engine recognises but
+/// does not open is only hashed, as RAR or 7z are: `hash_only_format`
+/// (partial), at the top level and nested, and `korin scan` incomplete.
+/// The format stays `other`.
+#[test]
+fn unopened_containers_are_partial() {
+    let pad = |m: &[u8]| {
+        let mut v = m.to_vec();
+        v.extend_from_slice(&[0x41; 64]);
+        v
+    };
+    let mut iso = vec![0u8; 0x8800];
+    iso[0x8001..0x8006].copy_from_slice(b"CD001");
+    let mut udf = vec![0u8; 0x8800];
+    udf[0x8001..0x8006].copy_from_slice(b"BEA01");
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("a.bz2", pad(b"BZh91AY&SY")),
+        ("a.xz", pad(b"\xfd7zXZ\x00")),
+        ("a.zst", pad(b"\x28\xb5\x2f\xfd")),
+        ("a.lz4", pad(b"\x04\x22\x4d\x18")),
+        ("a.Z", pad(b"\x1f\x9d\x90")),
+        ("a.lz", pad(b"LZIP\x01")),
+        ("a.lzma", pad(b"\x5d\x00\x00\x80\x00")),
+        ("a.cab", pad(b"MSCF\x00\x00\x00\x00")),
+        ("a.deb", pad(b"!<arch>\ndebian-binary   ")),
+        ("a.cpio", pad(b"070701")),
+        ("b.cpio", pad(b"070707")),
+        ("a.xar", pad(b"xar!\x00\x1c")),
+        ("a.arj", pad(b"\x60\xea\x22\x00")),
+        ("a.lzh", pad(b"\x00\x00-lh5-")),
+        ("a.rpm", pad(b"\xed\xab\xee\xdb")),
+        ("a.sqfs", pad(b"hsqs")),
+        ("a.wim", pad(b"MSWIM\x00\x00\x00")),
+        ("a.ab", pad(b"ANDROID BACKUP\n")),
+        ("old.rar", pad(b"RE~^")),
+        ("a.tar", v7_tar("payload.apk")),
+        ("a.iso", iso),
+        ("a.udf", udf),
+    ];
+    let hashes = known(&[]);
+    let t = trackers();
+    for (name, bytes) in &cases {
+        let a = analyze(bytes);
+        assert!(has(&a, "hash_only_format"), "top {name}: {:?}", a.issues);
+        assert!(
+            scan_bytes(name, bytes, &scan_ctx(&hashes, &t)).incomplete,
+            "top {name}"
+        );
+        let file = stored(&[(name, bytes)]);
+        let a = analyze(&file);
+        assert!(has(&a, "hash_only_format"), "nested {name}: {:?}", a.issues);
+        assert!(
+            scan_bytes("f.zip", &file, &scan_ctx(&hashes, &t)).incomplete,
+            "nested {name}"
+        );
+    }
+    // Plain files stay complete: text, an image, a short binary.
+    for plain in [
+        b"hello world, plain text\n".to_vec(),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec(),
+        vec![0u8; 2048],
+    ] {
+        let a = analyze(&plain);
+        assert!(a.issues.is_empty(), "{:?}", a.issues);
+    }
+}
+
 /// CORE-P25: a padded double extension in an entry name is found, as in the
 /// file's own name.
 #[test]

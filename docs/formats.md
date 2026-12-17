@@ -752,7 +752,14 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   comprimido y para `korin scan`.
 - **Solo por hash** (RAR, 7z, gzip, tar, OLE2): `hash_only_format`, tanto el archivo mismo como
   una entrada de un ZIP, APK u Office Open XML a cualquier profundidad (su contenido no se lee;
-  auditoría F2). `korin scan` marca `incomplete` en los mismos casos.
+  auditoría F2). `korin scan` marca `incomplete` en los mismos casos. Lo mismo, con el formato `other`,
+  para cualquier otro comprimido, paquete o imagen de disco que el motor reconoce pero no abre (revisión
+  del motor I2): bzip2, xz, zstd, lz4, compress (`.Z`), pack, lzip, lzma, CAB (también InstallShield),
+  ar/deb, cpio (texto y binario), xar/pkg, ARJ, LHA/LZH, ACE, RPM, WIM, SquashFS, copia de `adb backup`,
+  RAR anterior a 1.5, tar v7 sin `ustar` (por la suma de su cabecera) e imágenes ISO 9660 o UDF (su
+  identificador en los sectores 16 a 18). Lo que el motor analiza es cerrado: ZIP (con APK y Office),
+  PDF, ELF, PE y bytes sin contenedor; un contenedor que no abre nunca queda como leído. Sin firma no
+  se reconoce (brotli, un flujo zlib suelto, DMG por su cola): esos quedan como `other`.
 - **ZIP, APK, Office Open XML**: un ZIP se reconoce por su cabecera local al principio **o por su
   registro de fin** en los últimos 66 KiB (un ZIP detrás de otros datos, como un autoextraíble, que
   `java.util.zip.ZipFile` abre; revisión de la Tarea 9, o3), sea cual sea el formato de sus primeros
@@ -1403,7 +1410,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | Código | Origen | Significado |
 |--------|--------|-------------|
 | `structure_too_large` | `scan::file` | El archivo pasa de 256 MiB: no se lee nada; solo cuentan su hash y la regla del nombre. |
-| `hash_only_format` | `scan::file` | RAR, 7z, gzip, tar u OLE2 (`.doc`, `.xls`, `.ppt`), el archivo o una entrada a cualquier profundidad: sin lector propio, solo cuenta su hash. |
+| `hash_only_format` | `scan::file` | RAR, 7z, gzip, tar u OLE2 (`.doc`, `.xls`, `.ppt`), o cualquier otro contenedor que el motor reconoce y no abre (bzip2, xz, zstd, CAB, ar/deb, cpio, ISO…; revisión I2), el archivo o una entrada a cualquier profundidad: sin lector propio, solo cuenta su hash. |
 | `depth` | `scan::file` | Un comprimido anidado a más de 3 niveles. |
 | `entries` | `scan::file` | Más de 10 000 entradas; el recorrido para. |
 | `total` | `scan::file` | Más de 512 MiB descomprimidos en total; el recorrido para. |
