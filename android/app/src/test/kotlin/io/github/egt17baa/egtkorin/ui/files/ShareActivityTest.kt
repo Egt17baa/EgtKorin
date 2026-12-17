@@ -86,7 +86,7 @@ class ShareActivityTest {
 
     private val engine =
         object : FileScanEngine {
-            override suspend fun open(source: FileSource): OpenedFile = error("the gate opens, never the engine")
+            override suspend fun open(source: FileSource.Path): OpenedFile = error("the gate opens, never the engine")
 
             override suspend fun hash(file: OpenedFile): FileHash {
                 val bytes = FileInputStream(file.pfd.fileDescriptor).readBytes()

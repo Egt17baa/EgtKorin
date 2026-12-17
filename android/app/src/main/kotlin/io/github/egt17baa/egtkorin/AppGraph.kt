@@ -302,8 +302,8 @@ class AppGraph(
 
     /**
      * The process's only file scan engine (Plan 5b Task 14): its own scan context, with the active `hashes` list if
-     * there is one (optional: without it files are still hashed and analysed, as partial), the shared [analyzer] and
-     * `cacheDir` for the copy of a picked pipe. The file queue (Task 16) and `PickedScans` use it.
+     * there is one (optional: without it files are still hashed and analysed, as partial) and the shared [analyzer].
+     * The file queue (Task 16) and `PickedScans` (with its staged private copy) use it.
      */
     val fileScanEngine: FileScanEngine by lazy {
         NativeFileScanEngine(
@@ -318,8 +318,6 @@ class AppGraph(
                     ?.absolutePath
             },
             analyzer = analyzer,
-            resolver = appContext.contentResolver,
-            cacheDir = appContext.cacheDir,
             trackerIds = { trackerIds },
         )
     }

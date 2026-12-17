@@ -637,8 +637,6 @@ class FileScanEndToEndTest {
             trackersJson = trackers::json,
             hashesPath = { list.absolutePath },
             analyzer = client(),
-            resolver = context.contentResolver,
-            cacheDir = context.cacheDir,
             trackerIds = { trackers.entries().keys },
         )
     }

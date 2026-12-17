@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
-import android.net.Uri
 import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
@@ -12,20 +11,14 @@ import io.github.egt17baa.egtkorin.core.NoFilterNative
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -35,14 +28,11 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The file scan engine (Plan 5b Task 14) over real read-only descriptors on temporary files, a double of the native
- * engine (its reply validator returns the reply as the engine would re-serialise it) and a fake [Analyzer]. A
- * "pipe" is a descriptor the [FileOpening] double says cannot seek.
+ * engine (its reply validator returns the reply as the engine would re-serialise it) and a fake [Analyzer]. A picked
+ * document is never opened by the engine (final review m1): `PickedScansTest` covers its staged copy.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -50,7 +40,6 @@ class FileScanEngineTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private val cache: File by lazy { tmp.newFolder("cache") }
     private val opened = mutableListOf<ParcelFileDescriptor>()
 
     @After
@@ -193,12 +182,6 @@ class FileScanEngineTest {
 
     // --- The opening double ---
 
-    private val pipes = mutableSetOf<ParcelFileDescriptor>()
-    private val uriFiles = mutableMapOf<Uri, File>()
-    private val declared = mutableMapOf<Uri, Long>()
-    private val uriOpens = mutableListOf<Uri>()
-    private val pipeUris = mutableSetOf<Uri>()
-
     private fun track(
         pfd: ParcelFileDescriptor,
         file: File,
@@ -213,52 +196,11 @@ class FileScanEngineTest {
             override fun openPath(file: File): ParcelFileDescriptor =
                 track(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), file)
 
-            override fun openUri(uri: Uri): ParcelFileDescriptor {
-                uriOpens += uri
-                val file = uriFiles.getValue(uri)
-                val pfd = track(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), file)
-                if (uri in pipeUris) pipes += pfd
-                return pfd
-            }
-
-            override fun identity(pfd: ParcelFileDescriptor): FileIdentity? =
-                if (pfd in pipes) null else FileIdentity(1, pfd.fd.toLong(), pfd.statSize, 0)
-
-            override fun seekable(pfd: ParcelFileDescriptor): Boolean = pfd !in pipes
-
-            override fun declaredSize(uri: Uri): Long? = declared[uri]
-
-            override fun displayName(uri: Uri): String? = "picked.bin"
-
-            override fun awaitReadable(
-                pfd: ParcelFileDescriptor,
-                timeoutMs: Int,
-            ): Boolean {
-                waits.incrementAndGet()
-                waited.countDown()
-                if (slowMs > 0) Thread.sleep(slowMs)
-                if (!stalled) return true
-                Thread.sleep(minOf(timeoutMs, 5).toLong())
-                return false
-            }
-
-            override fun checkError(pfd: ParcelFileDescriptor) {
-                pipeError?.let { throw it }
+            override fun identity(pfd: ParcelFileDescriptor): FileIdentity? {
+                val inode = pfd.fd.toLong()
+                return FileIdentity(1, inode, pfd.statSize, 0)
             }
         }
-
-    /** A provider that sends, but slowly: every wait for data takes this long before the data comes. */
-    @Volatile
-    private var slowMs = 0L
-
-    /** A provider that never writes: every wait times out. */
-    @Volatile
-    private var stalled = false
-    private val waits = AtomicInteger()
-    private val waited = CountDownLatch(1)
-
-    /** What `checkError` reports once the pipe ended: the provider died or closed with an error. */
-    private var pipeError: IOException? = null
 
     private var identityOverride: ((ParcelFileDescriptor) -> FileIdentity?)? = null
 
@@ -266,7 +208,6 @@ class FileScanEngineTest {
         hashes: String? = "/lists/hashes.khs",
         trackers: Set<String> = setOf("ads"),
         cap: Long = 1024,
-        copyBudgetMs: Long = 60_000,
     ): NativeFileScanEngine {
         val open =
             identityOverride?.let { override ->
@@ -279,11 +220,9 @@ class FileScanEngineTest {
             trackersJson = { "{}" },
             hashesPath = { hashes },
             analyzer = analyzer,
-            cacheDir = cache,
             trackerIds = { trackers },
             opening = open,
             structureCap = cap,
-            copyBudgetMs = copyBudgetMs,
         )
     }
 
@@ -291,18 +230,6 @@ class FileScanEngineTest {
         name: String,
         bytes: ByteArray,
     ): File = File(tmp.root, name).apply { writeBytes(bytes) }
-
-    private fun picked(
-        bytes: ByteArray,
-        pipe: Boolean,
-        size: Long? = null,
-    ): Uri {
-        val uri = Uri.parse("content://docs/${uriFiles.size}")
-        uriFiles[uri] = file("picked-${uriFiles.size}", bytes)
-        if (pipe) pipeUris += uri
-        size?.let { declared[uri] = it }
-        return uri
-    }
 
     private fun reply(
         format: String = "other",
@@ -417,73 +344,6 @@ class FileScanEngineTest {
         val d = FileVerdicts.decide(out)
         assertEquals(FileStatus.PARTIAL, d.status)
         assertEquals(FileVerdict.NO_MATCH, d.verdict)
-    }
-
-    @Test
-    fun pipe_copied_to_cache_and_deleted() {
-        val bytes = "PK\u0003\u0004 a zip".toByteArray()
-        val uri = picked(bytes, pipe = true, size = bytes.size.toLong())
-        val engine = engine()
-        val file = runBlocking { engine.open(FileSource.Picked(uri)) }
-        val temp = file.temp
-        assertTrue(temp != null && temp.isFile && temp.parentFile == cache && temp.name.startsWith("scan-"))
-        assertArrayEquals(bytes, temp!!.readBytes())
-        assertFalse(file.pfd in pipes)
-        assertEquals("picked.bin", file.displayName)
-        contentOf[file.pfd.fd] = temp.readBytes()
-        runBlocking { engine.scan(file) }
-        assertEquals(1, analyzed.size)
-        assertSame(file.pfd, analyzed.single())
-        file.close()
-        assertFalse(temp.exists())
-    }
-
-    @Test
-    fun pipe_shorter_than_declared_is_refused() {
-        val uri = picked("short".toByteArray(), pipe = true, size = 100)
-        val engine = engine()
-        try {
-            runBlocking { engine.open(FileSource.Picked(uri)) }
-            fail("a pipe that ended before its declared size was taken as the whole file")
-        } catch (_: IOException) {
-            // Expected: the provider gave fewer bytes than it declared.
-        }
-        assertTrue(cache.listFiles().orEmpty().isEmpty())
-    }
-
-    @Test
-    fun pipe_over_cap_rehashed_by_reopening_and_partial() {
-        val bytes = ByteArray(2048) { it.toByte() }
-        val uri = picked(bytes, pipe = true)
-        val engine = engine(cap = 1024)
-        val out =
-            runBlocking {
-                engine.open(FileSource.Picked(uri)).use { file ->
-                    assertTrue(file.streamOnly)
-                    assertNull(file.temp)
-                    assertTrue(file.pfd in pipes)
-                    engine.scan(file).also { assertEquals(file.pfd.fd, hashedFds.single()) }
-                }
-            }
-        assertEquals(listOf(uri, uri), uriOpens)
-        assertTrue(cache.listFiles().orEmpty().isEmpty())
-        assertTrue(analyzed.isEmpty())
-        assertEquals(sha(bytes), out.hash.sha256)
-        assertEquals(listOf("structure_too_large"), out.analysis?.issues)
-        val d = FileVerdicts.decide(out)
-        assertEquals(FileStatus.PARTIAL, d.status)
-        assertEquals(FileVerdict.NO_MATCH, d.verdict)
-    }
-
-    @Test
-    fun reopened_pipe_shorter_than_declared_has_no_hash() {
-        val bytes = ByteArray(2048) { it.toByte() }
-        val uri = picked(bytes, pipe = true, size = 4096)
-        val engine = engine(cap = 1024)
-        val hash = runBlocking { engine.open(FileSource.Picked(uri)).use { engine.hash(it) } }
-        assertNull(hash.sha256)
-        assertEquals("unreadable", hash.hashIssue)
-        assertFalse(hash.known)
     }
 
     @Test
@@ -627,43 +487,6 @@ class FileScanEngineTest {
         assertEquals(listOf(FileFinding("double_extension", null)), FileVerdicts.decide(out).findings)
     }
 
-    @Test
-    fun temp_deleted_on_exception() {
-        val uri = picked(ByteArray(100), pipe = true, size = 100)
-        // The copy is written whole, then opening it read-only fails: the temp file must not stay behind.
-        val failing =
-            object : FileOpening by opening {
-                override fun openPath(file: File): ParcelFileDescriptor = throw IOException("cannot open the copy")
-            }
-        val engine =
-            NativeFileScanEngine(
-                native = native,
-                trackersJson = { "{}" },
-                hashesPath = { null },
-                analyzer = analyzer,
-                cacheDir = cache,
-                trackerIds = { emptySet() },
-                opening = failing,
-                structureCap = 1024,
-            )
-        try {
-            runBlocking { engine.open(FileSource.Picked(uri)) }
-            fail("the failure was not reported")
-        } catch (_: IOException) {
-            // Expected.
-        }
-        assertTrue(cache.listFiles().orEmpty().isEmpty())
-        assertTrue(opened.all { it.isClosed() })
-    }
-
-    private fun ParcelFileDescriptor.isClosed(): Boolean =
-        try {
-            fd
-            false
-        } catch (_: IllegalStateException) {
-            true
-        }
-
     /**
      * CI cycle 4 of Tasks 27+28 (fail-open): the hash read fewer bytes than the descriptor's size when it was opened
      * (a file being written, or a cache that showed it short). What it read is never the file's hash, and an analysis
@@ -761,89 +584,6 @@ class FileScanEngineTest {
         assertEquals(FileStatus.FAILED, d.status)
         assertEquals(FileVerdict.UNSCANNED, d.verdict)
         assertTrue(d.issues.toString(), "engine_unavailable" in d.issues)
-    }
-
-    @Test
-    fun stalled_pipe_copy_times_out() {
-        stalled = true
-        val uri = picked(ByteArray(100), pipe = true)
-        val engine = engine(copyBudgetMs = 100)
-        try {
-            runBlocking { engine.open(FileSource.Picked(uri)) }
-            fail("a stalled provider was not stopped by the copy's deadline")
-        } catch (_: IOException) {
-            // Expected.
-        }
-        assertTrue(waits.get() > 0)
-        assertTrue(cache.listFiles().orEmpty().isEmpty())
-    }
-
-    @Test
-    fun cancelling_open_stops_a_stalled_copy() {
-        stalled = true
-        val uri = picked(ByteArray(100), pipe = true)
-        val engine = engine(copyBudgetMs = 60_000)
-        runBlocking {
-            val job = async(Dispatchers.Default) { engine.open(FileSource.Picked(uri)) }
-            assertTrue("the copy never waited on the pipe", waited.await(5, TimeUnit.SECONDS))
-            job.cancel()
-            try {
-                withTimeout(5_000) { job.await() }
-                fail("a cancelled copy went on")
-            } catch (e: CancellationException) {
-                assertTrue(job.isCancelled)
-                assertFalse(e.toString(), e is kotlinx.coroutines.TimeoutCancellationException)
-            }
-        }
-        assertTrue(cache.listFiles().orEmpty().isEmpty())
-    }
-
-    @Test
-    fun provider_error_at_the_end_is_refused() {
-        pipeError = IOException("provider died")
-        val uri = picked("PK partial".toByteArray(), pipe = true)
-        try {
-            runBlocking { engine().open(FileSource.Picked(uri)) }
-            fail("a pipe whose provider failed was taken as the whole file")
-        } catch (_: IOException) {
-            // Expected.
-        }
-        assertTrue(cache.listFiles().orEmpty().isEmpty())
-    }
-
-    // --- Task 16 (carries of the Task 14 review: O-2, inactivity deadline) ---
-
-    @Test
-    fun truncated_stream_only_pipe_stores_no_hash() {
-        // No declared size, past the cap: copied, dropped, opened again and hashed in order (stream only).
-        val uri = picked(ByteArray(2048) { 7 }, pipe = true)
-        val engine = engine(cap = 1024)
-        runBlocking {
-            engine.open(FileSource.Picked(uri)).use { file ->
-                assertTrue(file.streamOnly)
-                // The provider died while the hash read it: what was read is not the file.
-                pipeError = IOException("provider died")
-                val hash = engine.hash(file)
-                assertNull("a truncated pipe's hash was stored as the file's", hash.sha256)
-                assertEquals("unreadable", hash.hashIssue)
-                assertFalse(hash.known)
-            }
-        }
-    }
-
-    @Test
-    fun slow_pipe_that_keeps_sending_is_copied() {
-        // Each wait takes 40 ms and the deadline is 100 ms of silence: the whole copy takes longer than 100 ms.
-        slowMs = 40
-        val bytes = ByteArray(5 * 64 * 1024) { (it % 251).toByte() }
-        val uri = picked(bytes, pipe = true)
-        val engine = engine(cap = 1024L * 1024, copyBudgetMs = 100)
-        runBlocking {
-            engine.open(FileSource.Picked(uri)).use { file ->
-                assertFalse(file.streamOnly)
-                assertEquals(bytes.size.toLong(), file.temp?.length())
-            }
-        }
     }
 
     @Test

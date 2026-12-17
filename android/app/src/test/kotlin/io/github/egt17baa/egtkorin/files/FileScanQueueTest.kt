@@ -124,8 +124,8 @@ class FileScanQueueTest {
         private val pathOf = mutableMapOf<ParcelFileDescriptor, File>()
         private val open = mutableListOf<OpenedFile>()
 
-        override suspend fun open(source: FileSource): OpenedFile {
-            val f = (source as FileSource.Path).file
+        override suspend fun open(source: FileSource.Path): OpenedFile {
+            val f = source.file
             opens += f.path
             if (!f.isFile) throw FileNotFoundException(f.path)
             val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)

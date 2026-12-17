@@ -2,15 +2,10 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
-import android.content.ContentResolver
-import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.ParcelFileDescriptor.MODE_READ_ONLY
-import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
-import android.system.OsConstants
-import android.system.StructPollfd
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.apps.Risk
@@ -25,16 +20,9 @@ import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
-import java.util.UUID
 
 /**
  * Step 1 of a file scan, in the app's process: what is stored before any analysis of the structure [B3].
@@ -79,11 +67,11 @@ data class FileScanOutcome(
  */
 interface FileScanEngine {
     /**
-     * Opens [source] read-only. A picked document that cannot seek (a pipe) is copied to `cacheDir` first (at most
-     * 256 MiB; past that it is opened again and only hashed). Throws [IOException] (or what the provider throws) if it
-     * cannot be opened, or if a pipe ended before the size its provider declared. The caller closes the file.
+     * Opens the path [source] read-only, with its descriptor's identity. Throws [IOException] if it cannot be opened.
+     * The caller closes the file. A picked or shared document is never opened here: `PickedScans` stages it through
+     * [ProviderGate], under a deadline, and hands the engine its private copy (final review m1).
      */
-    suspend fun open(source: FileSource): OpenedFile
+    suspend fun open(source: FileSource.Path): OpenedFile
 
     /** Step 1 [B3]: hash, list match and name rule. Never calls the analyzer; the queue stores its row next. */
     suspend fun hash(file: OpenedFile): FileHash
@@ -112,42 +100,13 @@ interface FileScanEngine {
 internal interface FileOpening {
     fun openPath(file: File): ParcelFileDescriptor
 
-    fun openUri(uri: Uri): ParcelFileDescriptor
-
     /** `fstat` of [pfd], with the quarantine's mtime formula; null if it cannot be read. */
     fun identity(pfd: ParcelFileDescriptor): FileIdentity?
-
-    /** False when `lseek` fails (a pipe). */
-    fun seekable(pfd: ParcelFileDescriptor): Boolean
-
-    /** `OpenableColumns.SIZE`, null if the provider gives none. */
-    fun declaredSize(uri: Uri): Long?
-
-    /** `OpenableColumns.DISPLAY_NAME`, null if the provider gives none. */
-    fun displayName(uri: Uri): String?
-
-    /**
-     * Waits at most [timeoutMs] for [pfd] to have data or reach its end (`poll`, `POLLIN`): true then, false if the
-     * time ran out (or the wait was interrupted, `EINTR`). A read after true does not block. Any other failure of the
-     * wait is an [IOException]: the caller never spins on an error that does not go away.
-     */
-    fun awaitReadable(
-        pfd: ParcelFileDescriptor,
-        timeoutMs: Int,
-    ): Boolean
-
-    /** `ParcelFileDescriptor.checkError`: throws [IOException] if the other end closed with an error or died. */
-    fun checkError(pfd: ParcelFileDescriptor)
 }
 
-/** [FileOpening] on the device: `ParcelFileDescriptor`, the `ContentResolver` and `Os` (API 27+). */
-internal class AndroidFileOpening(
-    private val resolver: ContentResolver,
-) : FileOpening {
+/** [FileOpening] on the device: `ParcelFileDescriptor` and `Os`. */
+internal class AndroidFileOpening : FileOpening {
     override fun openPath(file: File): ParcelFileDescriptor = ParcelFileDescriptor.open(file, MODE_READ_ONLY)
-
-    override fun openUri(uri: Uri): ParcelFileDescriptor =
-        resolver.openFileDescriptor(uri, "r") ?: throw FileNotFoundException("the provider gave no descriptor")
 
     override fun identity(pfd: ParcelFileDescriptor): FileIdentity? =
         try {
@@ -157,56 +116,6 @@ internal class AndroidFileOpening(
             FileIdentity(st.st_dev, st.st_ino, st.st_size, mtimeMs)
         } catch (e: ErrnoException) {
             safeLog("file scan: fstat failed", e)
-            null
-        }
-
-    override fun seekable(pfd: ParcelFileDescriptor): Boolean =
-        try {
-            Os.lseek(pfd.fileDescriptor, 0, OsConstants.SEEK_CUR)
-            true
-        } catch (_: ErrnoException) {
-            false
-        }
-
-    override fun declaredSize(uri: Uri): Long? {
-        val size = column(uri, OpenableColumns.SIZE) { cursor, i -> cursor.getLong(i) }
-        return size?.takeIf { it >= 0 }
-    }
-
-    override fun displayName(uri: Uri): String? = column(uri, OpenableColumns.DISPLAY_NAME) { c, i -> c.getString(i) }
-
-    override fun awaitReadable(
-        pfd: ParcelFileDescriptor,
-        timeoutMs: Int,
-    ): Boolean =
-        try {
-            val poll =
-                StructPollfd().apply {
-                    fd = pfd.fileDescriptor
-                    events = OsConstants.POLLIN.toShort()
-                }
-            Os.poll(arrayOf(poll), timeoutMs) > 0
-        } catch (e: ErrnoException) {
-            // EINTR: the caller waits again, within its deadline. Anything else would fail again at once.
-            if (e.errno != OsConstants.EINTR) throw IOException("waiting for the provider failed", e)
-            false
-        }
-
-    override fun checkError(pfd: ParcelFileDescriptor) = pfd.checkError()
-
-    @Suppress("TooGenericExceptionCaught") // A provider may throw anything: the column is then unknown.
-    private fun <T> column(
-        uri: Uri,
-        name: String,
-        read: (android.database.Cursor, Int) -> T?,
-    ): T? =
-        try {
-            resolver.query(uri, arrayOf(name), null, null, null)?.use { cursor ->
-                val i = cursor.getColumnIndex(name)
-                if (i >= 0 && cursor.moveToFirst() && !cursor.isNull(i)) read(cursor, i) else null
-            }
-        } catch (e: Exception) {
-            safeLog("file scan: the provider did not say $name", e)
             null
         }
 
@@ -227,8 +136,8 @@ internal class AndroidFileOpening(
  * - [analyze]: every file of at most 256 MiB goes to `analyzer.analyzeFile(pfd, 60 s)` [S7], whatever it looks like:
  *   the app reads no structure outside the isolated process. The reply is validated by `nativeParseAnalysis(…,
  *   "file")` and read strictly; a tracker id the app's signatures do not have is `invalid_reply`; the entries' hashes
- *   are matched with `nativeMatchHashes` on the same context (not without a list). Over 256 MiB, or a pipe that went
- *   past the copy, the analyzer is not called: `structure_too_large`, as the analyzer itself would answer.
+ *   are matched with `nativeMatchHashes` on the same context (not without a list). Over 256 MiB the analyzer is not
+ *   called: `structure_too_large`, as the analyzer itself would answer.
  */
 @Suppress("TooManyFunctions", "LongParameterList") // The steps, each named; the plan's collaborators and two seams.
 class NativeFileScanEngine internal constructor(
@@ -236,178 +145,24 @@ class NativeFileScanEngine internal constructor(
     private val trackersJson: () -> String,
     private val hashesPath: () -> String?,
     private val analyzer: Analyzer,
-    private val cacheDir: File,
     private val trackerIds: () -> Set<String>,
     private val opening: FileOpening,
     private val structureCap: Long,
-    private val copyBudgetMs: Long = COPY_BUDGET_MS,
 ) : FileScanEngine {
-    @Suppress("LongParameterList") // The engine's collaborators, as the plan declares them.
     constructor(
         native: KorinNativeApi,
         trackersJson: () -> String,
         hashesPath: () -> String?,
         analyzer: Analyzer,
-        resolver: ContentResolver,
-        cacheDir: File,
         trackerIds: () -> Set<String>,
-    ) : this(
-        native,
-        trackersJson,
-        hashesPath,
-        analyzer,
-        cacheDir,
-        trackerIds,
-        AndroidFileOpening(resolver),
-        STRUCTURE_CAP,
-    )
+    ) : this(native, trackersJson, hashesPath, analyzer, trackerIds, AndroidFileOpening(), STRUCTURE_CAP)
 
     // --- Opening ---
 
-    override suspend fun open(source: FileSource): OpenedFile =
+    override suspend fun open(source: FileSource.Path): OpenedFile =
         withContext(Dispatchers.IO) {
-            when (source) {
-                is FileSource.Path -> {
-                    val pfd = opening.openPath(source.file)
-                    OpenedFile(pfd, identityOf(pfd), source.file.name, null)
-                }
-
-                is FileSource.Picked -> {
-                    openPicked(source.uri)
-                }
-            }
-        }
-
-    @Suppress("TooGenericExceptionCaught") // The descriptor is closed on any failure, which goes on to the caller.
-    private suspend fun openPicked(uri: Uri): OpenedFile {
-        val name = opening.displayName(uri) ?: uri.lastPathSegment.orEmpty()
-        val declared = opening.declaredSize(uri)
-        val pfd = opening.openUri(uri)
-        val seekable =
-            try {
-                opening.seekable(pfd)
-            } catch (e: Throwable) {
-                pfd.closeQuietly()
-                throw e
-            }
-        return when {
-            seekable -> {
-                OpenedFile(pfd, identityOf(pfd), name, null, declaredSize = declared)
-            }
-
-            // Declared past the cap: no copy can hold it, hash the pipe as it is.
-            declared != null && declared > structureCap -> {
-                OpenedFile(pfd, null, name, null, streamOnly = true, declaredSize = declared)
-            }
-
-            else -> {
-                copyPipe(uri, pfd, name, declared)
-            }
-        }
-    }
-
-    /**
-     * Copies the pipe [pipe] to `cacheDir/scan-<uuid>.tmp`, at most [structureCap] bytes, and opens the copy
-     * read-only. If the pipe goes on past the cap, the copy is dropped and [uri] is opened again, to be hashed in order
-     * and never analysed. A pipe that ends before its declared size is refused: a partial copy is never taken for the
-     * file. The copy is deleted on every failure (cancellation included); on success, by [OpenedFile.close].
-     */
-    @Suppress("TooGenericExceptionCaught", "ThrowsCount") // Any failure deletes the copy, then goes on to the caller.
-    private suspend fun copyPipe(
-        uri: Uri,
-        pipe: ParcelFileDescriptor,
-        name: String,
-        declared: Long?,
-    ): OpenedFile {
-        val temp =
-            try {
-                newTemp()
-            } catch (e: Throwable) {
-                pipe.closeQuietly()
-                throw e
-            }
-        try {
-            val copied =
-                ParcelFileDescriptor.AutoCloseInputStream(pipe).use { input ->
-                    FileOutputStream(temp).use { output -> copyBounded(pipe, input, output) }
-                }
-            if (copied > structureCap) {
-                temp.delete()
-                val again = opening.openUri(uri)
-                return OpenedFile(again, null, name, null, streamOnly = true, declaredSize = declared)
-            }
-            if (declared != null && copied != declared) {
-                throw IOException("the provider gave $copied bytes of the $declared it declared")
-            }
-            return OpenedFile(opening.openPath(temp), null, name, temp, declaredSize = declared)
-        } catch (e: Throwable) {
-            temp.delete()
-            pipe.closeQuietly()
-            throw e
-        }
-    }
-
-    /**
-     * Copies up to [structureCap] + 1 bytes of [pipe]: one more than the cap says the source goes on. Every read waits
-     * first for data in short slices, so a cancellation stops the copy; a provider that sends nothing for
-     * [copyBudgetMs] (an inactivity deadline, restarted by every read that brings data) ends it with an [IOException],
-     * never a hang, while a slow provider that keeps sending is copied whole. At the end, a provider that died or
-     * closed with an error (`checkError`) is an [IOException]: a cut copy is never taken for the file.
-     */
-    private suspend fun copyBounded(
-        pipe: ParcelFileDescriptor,
-        input: InputStream,
-        output: OutputStream,
-    ): Long {
-        val buffer = ByteArray(COPY_BUFFER)
-        var total = 0L
-        while (total <= structureCap) {
-            awaitData(pipe, System.nanoTime() + copyBudgetMs * NS_PER_MS)
-            val want = minOf(buffer.size.toLong(), structureCap + 1 - total).toInt()
-            val n = input.read(buffer, 0, want)
-            if (n < 0) {
-                opening.checkError(pipe)
-                break
-            }
-            output.write(buffer, 0, n)
-            total += n
-        }
-        return total
-    }
-
-    /** Waits for [pipe] to have data or end, checking cancellation between slices, until [deadline] (nanoTime). */
-    private suspend fun awaitData(
-        pipe: ParcelFileDescriptor,
-        deadline: Long,
-    ) {
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val left = (deadline - System.nanoTime()) / NS_PER_MS
-            if (left <= 0) throw IOException("the provider sent nothing for ${copyBudgetMs / MS_PER_S} s")
-            if (opening.awaitReadable(pipe, minOf(left, WAIT_SLICE_MS).toInt())) return
-        }
-    }
-
-    private val tempLock = Any()
-    private var tempsPurged = false
-
-    /**
-     * A new temp file in `cacheDir`. The first one first deletes the `scan-*.tmp` a dead process left behind (a copy
-     * may be 256 MiB); under the lock, so no copy of this process is ever among them.
-     */
-    private fun newTemp(): File =
-        synchronized(tempLock) {
-            if (!tempsPurged) {
-                tempsPurged = true
-                cacheDir
-                    .listFiles { f -> f.name.startsWith(TEMP_PREFIX) && f.name.endsWith(TEMP_SUFFIX) }
-                    .orEmpty()
-                    .forEach { it.delete() }
-            }
-            if (!cacheDir.isDirectory && !cacheDir.mkdirs()) throw IOException("no cache folder")
-            File(cacheDir, TEMP_PREFIX + UUID.randomUUID() + TEMP_SUFFIX).also {
-                if (!it.createNewFile()) throw IOException("temp file exists")
-            }
+            val pfd = opening.openPath(source.file)
+            OpenedFile(pfd, identityOf(pfd), source.file.name, null)
         }
 
     @Suppress("TooGenericExceptionCaught") // An identity that cannot be read is null: «not the same file» later.
@@ -470,7 +225,6 @@ class NativeFileScanEngine internal constructor(
                 return noHash(ENGINE_UNAVAILABLE, context.hashes)
             }
         return when {
-            file.streamOnly && hash.sha256 != null -> streamChecked(file, hash)
             hash.sha256 != null && file.identity != null && hash.size != file.identity.size -> notWhole(hash)
             else -> hash
         }
@@ -486,35 +240,6 @@ class NativeFileScanEngine internal constructor(
         safeLog("file scan: the file was not read at its opened size")
         return hash.copy(sha256 = null, size = 0, hashIssue = UNREADABLE, known = false)
     }
-
-    /**
-     * The hash of a pipe read in order, kept only if it is the whole file: its provider did not die or close with an
-     * error (`checkError`, review of Task 14, O-2) and it gave the size it declared (review of Task 11, m2). Else no
-     * hash (`unreadable`): what was read is never stored as the file's hash.
-     */
-    private fun streamChecked(
-        file: OpenedFile,
-        hash: FileHash,
-    ): FileHash {
-        val shortOfDeclared = file.declaredSize?.let { hash.size != it } ?: false
-        if (shortOfDeclared) safeLog("file scan: the pipe ended before its declared size")
-        return if (shortOfDeclared || !providerSound(file)) {
-            hash.copy(sha256 = null, size = 0, hashIssue = UNREADABLE, known = false)
-        } else {
-            hash
-        }
-    }
-
-    /** `checkError` of a pipe the hash read to its end: false if its provider died or closed with an error. */
-    @Suppress("TooGenericExceptionCaught") // Any failure of the check: the provider is not known to be sound.
-    private fun providerSound(file: OpenedFile): Boolean =
-        try {
-            opening.checkError(file.pfd)
-            true
-        } catch (e: Exception) {
-            safeLog("file scan: the pipe's provider failed while it was hashed", e)
-            false
-        }
 
     /** The name rule; null if the engine could not run it. The rule reads only the first 255 bytes of the name. */
     @Suppress("TooGenericExceptionCaught") // Any failure leaves the rule unknown, never «no finding».
@@ -540,7 +265,7 @@ class NativeFileScanEngine internal constructor(
     ): FileScanOutcome =
         withContext(Dispatchers.IO) {
             val size = file.identity?.size ?: hash.sha256?.let { hash.size }
-            if (file.streamOnly || (size != null && size > structureCap)) {
+            if (size != null && size > structureCap) {
                 return@withContext FileScanOutcome(hash, TOO_LARGE, null, emptyList(), null)
             }
             val context = acquire() ?: return@withContext failed(hash, ENGINE_UNAVAILABLE)
@@ -785,19 +510,10 @@ class NativeFileScanEngine internal constructor(
         /** The isolated analysis's budget (the engine stops at 60 s itself; the client adds its margin). */
         const val ANALYZE_BUDGET_MS = 60_000L
 
-        /** The most a pipe's copy may take, as `nativeHashFd` on a pipe [N6]: a stalled provider never hangs. */
-        const val COPY_BUDGET_MS = 120_000L
-
-        /** `FileLimits.max_structure_bytes`: larger files are only hashed; also the most a pipe is copied. */
+        /** `FileLimits.max_structure_bytes`: larger files are only hashed. */
         const val STRUCTURE_CAP = 256L * 1024 * 1024
 
-        private const val COPY_BUFFER = 64 * 1024
-        private const val WAIT_SLICE_MS = 250L
-        private const val NS_PER_MS = 1_000_000L
-        private const val MS_PER_S = 1_000L
         private const val MAX_NAME_UNITS = 1024
-        private const val TEMP_PREFIX = "scan-"
-        private const val TEMP_SUFFIX = ".tmp"
         private const val REPLY_KIND = "file"
 
         private const val UNREADABLE = "unreadable"
@@ -832,14 +548,6 @@ class NativeFileScanEngine internal constructor(
 
         private fun hexBytes(hex: String): ByteArray =
             ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(HEX_RADIX).toByte() }
-
-        private fun ParcelFileDescriptor.closeQuietly() {
-            try {
-                close()
-            } catch (e: IOException) {
-                safeLog("file scan: descriptor not closed", e)
-            }
-        }
     }
 }
 

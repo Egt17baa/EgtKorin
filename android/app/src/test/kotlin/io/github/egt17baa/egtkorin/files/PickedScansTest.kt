@@ -108,7 +108,7 @@ class PickedScansTest {
 
     private val engine =
         object : FileScanEngine {
-            override suspend fun open(source: FileSource): OpenedFile = error("PickedScans opens nothing itself")
+            override suspend fun open(source: FileSource.Path): OpenedFile = error("PickedScans opens nothing itself")
 
             override suspend fun hash(file: OpenedFile): FileHash {
                 val copy = checkNotNull(file.temp) { "only the private copy is ever hashed" }
@@ -670,19 +670,16 @@ class PickedScansTest {
         }
 
     /** The real engine; it opens nothing here (PickedScans hands it the private copy). */
-    private fun realEngine(): NativeFileScanEngine {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        return NativeFileScanEngine(
+    private fun realEngine(): NativeFileScanEngine =
+        NativeFileScanEngine(
             native = native,
             trackersJson = { "{}" },
             hashesPath = { "/lists/hashes.khs" },
             analyzer = analyzer,
-            cacheDir = tmp.newFolder("cache-engine"),
             trackerIds = { emptySet() },
-            opening = AndroidFileOpening(context.contentResolver),
+            opening = AndroidFileOpening(),
             structureCap = 1024,
         )
-    }
 
     /** The real engine behind the real gate, over the real resolver. */
     private fun realScans(budgetMs: Long = PickedScans.FILE_BUDGET_MS): PickedScans {

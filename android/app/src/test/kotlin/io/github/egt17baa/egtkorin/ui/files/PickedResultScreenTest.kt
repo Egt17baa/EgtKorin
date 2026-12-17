@@ -219,7 +219,7 @@ class PickedResultScreenTest {
 
     private val engine =
         object : FileScanEngine {
-            override suspend fun open(source: io.github.egt17baa.egtkorin.files.FileSource): OpenedFile {
+            override suspend fun open(source: io.github.egt17baa.egtkorin.files.FileSource.Path): OpenedFile {
                 error("not used")
             }
 
