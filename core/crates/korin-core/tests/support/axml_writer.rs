@@ -401,3 +401,39 @@ pub fn app_manifest(utf8: bool, children: Vec<El>) -> Vec<u8> {
         ),
     )
 }
+
+/// The chunks after the 8-byte XML file header, each whole.
+pub fn chunks(file: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut pos = 8;
+    while pos < file.len() {
+        let size = u32::from_le_bytes(file[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        out.push(file[pos..pos + size].to_vec());
+        pos += size;
+    }
+    out
+}
+
+/// An XML file from its chunks, with the standard 8-byte header.
+pub fn assemble(chunks: &[Vec<u8>]) -> Vec<u8> {
+    let body: Vec<u8> = chunks.concat();
+    let mut out = Vec::new();
+    p16(&mut out, 0x0003);
+    p16(&mut out, 8);
+    p32(&mut out, 8 + body.len() as u32);
+    out.extend(body);
+    out
+}
+
+/// A resource map chunk with `header` bytes of header and these ids.
+pub fn resource_map(header: u16, ids: &[u32]) -> Vec<u8> {
+    let mut rm = Vec::new();
+    p16(&mut rm, 0x0180);
+    p16(&mut rm, header);
+    p32(&mut rm, u32::from(header) + 4 * ids.len() as u32);
+    rm.resize(usize::from(header), 0);
+    for id in ids {
+        p32(&mut rm, *id);
+    }
+    rm
+}

@@ -62,6 +62,46 @@ fn has_unreadable_attributes(data: &[u8]) -> bool {
     false
 }
 
+/// Review N1 (fix round 4): whether the chunks the parser walks over
+/// differ from the canonical layout (an 8-byte file header, one string pool
+/// first with a 28-byte header, at most one resource map right after it
+/// with an 8-byte header, then only XML nodes 0x0100..=0x0104 with 16-byte
+/// headers). Says nothing of which pool or map anyone picks: any such
+/// layout must leave the manifest truncated.
+fn has_non_canonical_layout(data: &[u8]) -> bool {
+    let (Some(header), Some(total)) = (u16_at(data, 2), u32_at(data, 4)) else {
+        return false;
+    };
+    let total = total.min(data.len());
+    let mut odd = header != 8;
+    let mut pos = header;
+    let mut index = 0;
+    while pos < total {
+        let (Some(ty), Some(hs), Some(sz)) = (
+            u16_at(data, pos),
+            u16_at(data, pos + 2),
+            u32_at(data, pos + 4),
+        ) else {
+            break;
+        };
+        let Some(end) = pos.checked_add(sz).filter(|&e| sz >= 8 && e <= total) else {
+            break;
+        };
+        if hs < 8 || hs > sz {
+            break;
+        }
+        odd |= match ty {
+            0x0001 => index != 0 || hs != 28,
+            0x0180 => index != 1 || hs != 8,
+            0x0100..=0x0104 => index == 0 || hs != 16,
+            _ => true,
+        };
+        index += 1;
+        pos = end;
+    }
+    odd
+}
+
 /// Whether string `idx` of the pool chunk `pool` (header size `hs`) is the
 /// ASCII `want`, read as `StringPool::eq_ascii` reads it.
 fn pool_eq(pool: &[u8], hs: usize, idx: usize, want: &[u8]) -> bool {
@@ -123,9 +163,10 @@ fn pool_eq(pool: &[u8], hs: usize, idx: usize, want: &[u8]) -> bool {
 /// that could be `android:permission` (its resource id, or the name
 /// `permission` in any namespace) whose type is not a plain value (a
 /// reference, an attribute or an unknown type, which only the device
-/// resolves; review I1), or several such attributes (review R1). Walks the
-/// chunks as `parse_axml` does: the first string pool that parses, the
-/// latest resource map; elements it cannot read are left to the F1 check.
+/// resolves; review I1), or several such attributes (review R1). Only
+/// asked of a canonical layout (one pool, at most one map before the
+/// nodes), where no choice of pool or map is left; elements it cannot read
+/// are left to the F1 check.
 fn has_referenced_component_permission(data: &[u8]) -> bool {
     let (Some(header), Some(total)) = (u16_at(data, 2), u32_at(data, 4)) else {
         return false;
@@ -210,9 +251,16 @@ fuzz_target!(|data: &[u8]| {
             assert!(info.truncated, "{info:?}");
             assert_ne!(info.launcher, Some(false));
         }
+        // Review N1: a chunk layout other than the canonical one leaves the
+        // manifest truncated, whichever pool or map Android would take.
+        let odd_layout = has_non_canonical_layout(data);
+        if odd_layout {
+            assert!(info.truncated, "{info:?}");
+            assert_ne!(info.launcher, Some(false));
+        }
         // Review I1: a component permission only the device resolves
         // leaves the manifest truncated.
-        if has_referenced_component_permission(data) {
+        if !odd_layout && has_referenced_component_permission(data) {
             assert!(info.truncated, "{info:?}");
             assert_ne!(info.launcher, Some(false));
         }

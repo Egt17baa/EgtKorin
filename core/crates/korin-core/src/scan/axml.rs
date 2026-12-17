@@ -12,6 +12,10 @@ const RES_STRING_POOL: u16 = 0x0001;
 const RES_XML_START_ELEMENT: u16 = 0x0102;
 const RES_XML_END_ELEMENT: u16 = 0x0103;
 const RES_XML_RESOURCE_MAP: u16 = 0x0180;
+/// XML node chunk types: namespace start and end, element start and end,
+/// CDATA.
+const RES_XML_FIRST_NODE: u16 = 0x0100;
+const RES_XML_LAST_NODE: u16 = 0x0104;
 const UTF8_FLAG: u32 = 0x100;
 const TYPE_STRING: u8 = 0x03;
 /// `TypedValue.TYPE_NULL` (`@null`, or no data).
@@ -1068,8 +1072,56 @@ fn handle_start(
     Some(())
 }
 
+/// Review N1 (fix round 4): whether the chunks follow the canonical layout
+/// aapt2 writes: an 8-byte file header, one string pool first (header 28),
+/// at most one resource map right after it (header 8), then only XML nodes
+/// with 16-byte headers. Android takes the last pool and map before the
+/// first node and skips them after it, while this parser keeps its own
+/// choice; any other layout could make the two read different strings or
+/// ids, so it leaves the manifest truncated instead of copying Android.
+struct Layout {
+    ok: bool,
+    chunks: usize,
+    maps: usize,
+    nodes: bool,
+}
+
+impl Layout {
+    fn new(file_header: usize) -> Self {
+        Layout {
+            ok: file_header == 8,
+            chunks: 0,
+            maps: 0,
+            nodes: false,
+        }
+    }
+
+    fn chunk(&mut self, ty: u16, hs: usize) {
+        let fits = match ty {
+            RES_STRING_POOL => self.chunks == 0 && hs == 28,
+            RES_XML_RESOURCE_MAP => self.chunks == 1 && hs == 8,
+            RES_XML_FIRST_NODE..=RES_XML_LAST_NODE => {
+                self.nodes = true;
+                self.chunks > 0 && hs == 16
+            }
+            _ => false,
+        };
+        if ty == RES_XML_RESOURCE_MAP {
+            self.maps += 1;
+        }
+        self.ok &= fits && !(self.nodes && ty == RES_XML_RESOURCE_MAP) && self.maps <= 1;
+        self.chunks += 1;
+    }
+
+    fn canonical(&self) -> bool {
+        self.ok && self.chunks > 0
+    }
+}
+
 /// Parse a binary AndroidManifest. Returns `None` when the buffer is not a
 /// valid AXML file header, or when parsing stopped early with nothing found.
+/// A chunk layout other than the canonical one leaves it truncated
+/// (review N1).
 pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     if u16_at(bytes, 0)? != RES_XML {
         return None;
@@ -1090,6 +1142,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     let mut app = AppPermission::default();
     let mut pos = file_header;
     let mut clean = true;
+    let mut layout = Layout::new(file_header);
 
     while pos < total {
         let (Some(ty), Some(hs), Some(sz)) =
@@ -1113,6 +1166,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             clean = false;
             break;
         }
+        layout.chunk(ty, hs);
         if dec.exhausted() {
             info.truncated = true;
             break; // stop collecting, keep what was found
@@ -1154,7 +1208,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
         return None;
     }
     // A malformed chunk stopped the walk: whatever followed it was never seen.
-    info.truncated |= !clean;
+    info.truncated |= !clean || !layout.canonical();
     app.apply(&mut info);
     info.launcher = comp.launcher(info.truncated);
     Some(info)

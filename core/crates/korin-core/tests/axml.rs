@@ -6,8 +6,8 @@ use proptest::prelude::*;
 #[path = "support/axml_writer.rs"]
 mod axml_writer;
 use axml_writer::{
-    A, ANDROID_PERMISSION_RES_ID, El, Spec, app_manifest, build, build_manifest, build_tree, el,
-    enabled, enabled_ref, name, permission,
+    A, ANDROID_PERMISSION_RES_ID, El, Spec, app_manifest, assemble, build, build_manifest,
+    build_tree, chunks, el, enabled, enabled_ref, name, permission, resource_map,
 };
 
 fn expected() -> ManifestInfo {
@@ -1495,5 +1495,82 @@ fn application_permission_is_never_hidden() {
             vec![svc(vec![(A::Plain("permission"), ACCESSIBILITY)])],
         )]));
         assert!(i.accessibility_service, "{i:?}");
+    }
+}
+
+/// Review N1 (fix round 4): a chunk layout other than the canonical one
+/// (one string pool first, at most one resource map next, then nodes with
+/// standard headers) is never read as whole, whichever pool or map Android
+/// would pick.
+#[test]
+fn non_canonical_chunk_layout_is_truncated() {
+    let svc = |attrs: Vec<(A, &'static str)>| {
+        let mut a = vec![name("x.S")];
+        a.extend(attrs);
+        root(vec![el("application", vec![], vec![el("service", a, vec![])])])
+    };
+    for utf8 in [false, true] {
+        let control = build_tree(utf8, &svc(vec![permission(ACCESSIBILITY)]));
+        let i = parse_axml(&control).unwrap();
+        assert!(i.accessibility_service && !i.truncated, "{i:?}");
+        // P1: two pools before the nodes; the second names the BIND
+        // permission where the first names x.FOO.
+        let foo = chunks(&build_tree(utf8, &svc(vec![permission("x.FOOFOO")])));
+        let bind = chunks(&control);
+        let mut p1 = foo.clone();
+        p1.insert(1, bind[0].clone());
+        let i = parse_axml(&assemble(&p1)).unwrap();
+        assert!(i.truncated && i.launcher != Some(false), "P1: {i:?}");
+        // P2: a late resource map (header 16) after <manifest> starts turns
+        // `zzz` back into a plain name.
+        let zzz = chunks(&build_tree(
+            utf8,
+            &svc(vec![(A::Android("zzz", ANDROID_PERMISSION_RES_ID), ACCESSIBILITY)]),
+        ));
+        let n_ids = (zzz[1].len() - 8) / 4;
+        let mut p2 = zzz.clone();
+        p2.insert(4, resource_map(16, &vec![0; n_ids]));
+        let i = parse_axml(&assemble(&p2)).unwrap();
+        assert!(i.truncated && i.launcher != Some(false), "P2: {i:?}");
+        let i = parse_axml(&assemble(&zzz)).unwrap();
+        assert!(i.accessibility_service && !i.truncated, "P2 control: {i:?}");
+        // Other shapes: a second map before the nodes, a map with another
+        // header size, a pool after the nodes start, an unknown chunk, a
+        // node header that is not 16 bytes, no pool first, a file header
+        // that is not 8 bytes.
+        let ids = vec![0; n_ids];
+        let mut shapes: Vec<(&str, Vec<u8>)> = Vec::new();
+        let mut c = bind.clone();
+        c.insert(2, resource_map(8, &ids));
+        shapes.push(("second map", assemble(&c)));
+        let mut c = bind.clone();
+        c[1] = resource_map(12, &ids);
+        shapes.push(("map header 12", assemble(&c)));
+        let mut c = bind.clone();
+        c.insert(4, bind[0].clone());
+        shapes.push(("late pool", assemble(&c)));
+        let mut c = bind.clone();
+        c.insert(3, vec![0x34, 0x12, 8, 0, 8, 0, 0, 0]);
+        shapes.push(("unknown chunk", assemble(&c)));
+        let mut c = bind.clone();
+        c[2][2] = 20;
+        let len = c[2].len();
+        c[2].resize(len + 4, 0);
+        let n = c[2].len() as u32;
+        c[2][4..8].copy_from_slice(&n.to_le_bytes());
+        shapes.push(("namespace header 20", assemble(&c)));
+        let mut c = bind.clone();
+        c.swap(0, 1);
+        shapes.push(("map first", assemble(&c)));
+        let mut f = assemble(&bind);
+        f.splice(8..8, [0u8; 4]);
+        f[2] = 12;
+        let n = f.len() as u32;
+        f[4..8].copy_from_slice(&n.to_le_bytes());
+        shapes.push(("file header 12", f));
+        for (what, f) in &shapes {
+            let i = parse_axml(f).unwrap();
+            assert!(i.truncated && i.launcher != Some(false), "{what}: {i:?}");
+        }
     }
 }

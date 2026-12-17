@@ -836,6 +836,13 @@ del árbol y del orden de los atributos, así que el motor no modela esa elecci�
 o no permiso propio. Una capacidad de más es aceptable; una de menos, no. Lo ambiguo deja además el
 manifiesto `truncated`: varios atributos que podrían ser el permiso en un mismo elemento, o más de una
 `<application>` cuando alguna tiene permiso.
+Lo mismo vale para la estructura de trozos (revisión del motor N1 de la ronda 4): Android toma el
+último *pool* de cadenas y el último mapa de recursos antes del primer nodo y salta los que vienen
+después, y el motor no copia esa elección. Todo manifiesto que no tenga la estructura canónica de aapt2
+queda `truncated`: cabecera de archivo de 8 bytes, un solo *pool* y como primer trozo (cabecera de 28),
+como mucho un mapa de recursos justo detrás (cabecera de 8), y después solo nodos XML (0x0100 a 0x0104)
+con cabecera de 16. Así, un segundo *pool* o mapa, uno que llega tras los nodos, un tipo de trozo
+desconocido o una cabecera de otro tamaño no pueden ocultar un permiso, un paquete ni un lanzador.
 Para el lanzador, el `name` de
 `action` y `category` se lee como lo lee Android en un `intent-filter`
 (`getAttributeValue(ANDROID, "name")`; revisión de la Tarea 10, I8): el **primer** atributo con espacio
