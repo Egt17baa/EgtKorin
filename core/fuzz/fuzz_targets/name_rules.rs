@@ -3,7 +3,7 @@
 #![no_main]
 //! `scan::names::name_findings` over arbitrary names (bytes read as lossy
 //! UTF-8).
-use korin_core::scan::name_findings;
+use korin_core::scan::{MAX_NAME_BYTES, TAIL_NAME_BYTES, name_findings};
 use libfuzzer_sys::fuzz_target;
 
 fn is_control(c: char) -> bool {
@@ -13,14 +13,15 @@ fn is_control(c: char) -> bool {
 fuzz_target!(|data: &[u8]| {
     let name = String::from_utf8_lossy(data);
     let f = name_findings(&name);
-    // Audit F3: the whole name is read up to 4096 bytes; past that the
-    // result says so, never a complete "no finding".
-    assert_eq!(f.unread, name.len() > 4096);
+    // Audit F3, review I3: the whole name is read up to MAX_NAME_BYTES
+    // (what 4096 UTF-16 units take); past that the result says so, never a
+    // complete "no finding".
+    assert_eq!(f.unread, name.len() > MAX_NAME_BYTES);
     let controls = name.chars().any(is_control);
     if f.unread {
         assert!(!f.direction_controls || controls);
-        // The extensions are read from the last 255 bytes.
-        let mut start = name.len() - 255;
+        // The extensions are read from the last TAIL_NAME_BYTES bytes.
+        let mut start = name.len() - TAIL_NAME_BYTES;
         while !name.is_char_boundary(start) {
             start += 1;
         }
@@ -33,7 +34,7 @@ fuzz_target!(|data: &[u8]| {
         // CORE-P25: padding after the name never changes the extension rule.
         for pad in [" ", ".", "\u{2003}", "\u{200B}", " . "] {
             let padded = format!("{name}{pad}");
-            if padded.len() <= 4096 {
+            if padded.len() <= MAX_NAME_BYTES {
                 assert_eq!(
                     name_findings(&padded).double_extension,
                     f.double_extension,
