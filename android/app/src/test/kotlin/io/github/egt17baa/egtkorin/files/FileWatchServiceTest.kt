@@ -201,7 +201,7 @@ class FileWatchServiceTest {
             scope.cancel()
         }
 
-    private fun stampOf(f: File): FileStamp? = if (f.isFile) FileStamp(f.length(), f.lastModified()) else null
+    private fun stampOf(f: File): FileIdentity? = if (f.isFile) FakeQuarantineFs.identityOf(f) else null
 
     private fun recoveryOver(
         download: File,

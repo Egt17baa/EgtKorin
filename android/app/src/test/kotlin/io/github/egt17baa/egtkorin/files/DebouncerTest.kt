@@ -27,7 +27,7 @@ class DebouncerTest {
         val debouncer =
             Debouncer(
                 scope,
-                stamp = { FileStamp(size, mtime) },
+                stamp = { FileIdentity(dev = 1, ino = 1, size = size, mtimeMs = mtime) },
                 emit = { offered += scope.testScheduler.currentTime to it },
             )
 
@@ -67,7 +67,7 @@ class DebouncerTest {
     fun each_file_waits_on_its_own() {
         val scope = TestScope()
         val offered = mutableListOf<File>()
-        val debouncer = Debouncer(scope, stamp = { FileStamp(1, 1) }, emit = { offered += it })
+        val debouncer = Debouncer(scope, stamp = { FileIdentity(1, 1, 1, 1) }, emit = { offered += it })
 
         debouncer.touch(File(download, "a"))
         scope.advanceTimeBy(1_000)

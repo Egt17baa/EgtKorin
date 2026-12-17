@@ -124,7 +124,7 @@ class FileWatchHost(
             parent: CoroutineScope,
             prepare: suspend () -> Unit = {},
             observerFactory: (File, (Int, String?) -> Unit) -> Stoppable = FileWatcher::androidObserver,
-            stamp: (File) -> FileStamp? = FileStamps::read,
+            stamp: (File) -> FileIdentity? = FileStamps::read,
             quietMs: Long = RECOVERY_QUIET_MS,
             fileObserver: Boolean = true,
             mediaStore: Boolean = true,

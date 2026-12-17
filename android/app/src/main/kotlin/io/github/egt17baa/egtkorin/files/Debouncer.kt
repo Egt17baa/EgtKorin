@@ -13,25 +13,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-/** A file's size and modification time in milliseconds (`st_mtim`), as `stat` reads them. */
-data class FileStamp(
-    val size: Long,
-    val mtimeMs: Long,
-)
-
-/** The real [FileStamp] reader: `stat` of a regular file; null when it is gone, unreadable or not a regular file. */
+/**
+ * The real reader of a path's [FileIdentity] (device, inode, size, mtime and ctime, see [FileIdentities.of]): `stat`
+ * of a regular file; null when it is gone, unreadable or not a regular file.
+ */
 object FileStamps {
-    private const val MS_PER_S = 1_000L
-    private const val NS_PER_MS = 1_000_000L
-
-    fun read(file: File): FileStamp? =
+    fun read(file: File): FileIdentity? =
         try {
             val st = Os.stat(file.path)
-            if (OsConstants.S_ISREG(st.st_mode)) {
-                FileStamp(st.st_size, st.st_mtim.tv_sec * MS_PER_S + st.st_mtim.tv_nsec / NS_PER_MS)
-            } else {
-                null
-            }
+            if (OsConstants.S_ISREG(st.st_mode)) FileIdentities.of(st) else null
         } catch (_: ErrnoException) {
             null
         }
@@ -48,7 +38,7 @@ object FileStamps {
 class Debouncer(
     private val scope: CoroutineScope,
     private val quietMs: Long = 3_000,
-    private val stamp: (File) -> FileStamp?,
+    private val stamp: (File) -> FileIdentity?,
     private val emit: (File) -> Unit,
 ) {
     private val waiting = HashMap<File, Job>()
@@ -75,14 +65,14 @@ class Debouncer(
         while (true) {
             delay(quietMs)
             val now = read(file) ?: return
-            if (now == before) break
+            if (now.size == before.size && now.mtimeMs == before.mtimeMs) break
             before = now
         }
         contained("emit") { emit(file) }
     }
 
-    private fun read(file: File): FileStamp? {
-        var s: FileStamp? = null
+    private fun read(file: File): FileIdentity? {
+        var s: FileIdentity? = null
         contained("stamp") { s = stamp(file) }
         return s
     }

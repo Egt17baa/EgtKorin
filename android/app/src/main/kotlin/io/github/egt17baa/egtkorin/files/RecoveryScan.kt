@@ -22,10 +22,12 @@ fun interface FileOffers {
 /**
  * The recovery scan (spec Plan 5b §5.4, «Si el sistema mata el servicio»): after a start, a restart of the service, a
  * change seen by the MediaStore observer or a full queue, it lists the watched folders ([roots], to their depth) and
- * offers [queue] every regular file with no row, or whose size or modification time is not the stored one (an archive
- * extracted with an old date included: any difference counts, never «newer than»), or a container whose entries were
- * compared with another `hashes` list than the one of now ([hashesListAt]; Task 16's note: without this, a container
- * is matched again only when someone offers its path). A restored file's row carries its stamp [S10]: not offered.
+ * offers [queue] every regular file with no row, or that the queue would not count as unchanged
+ * ([FileIdentities.sameFile] on an [emulated] volume: device, inode, size, mtime and ctime all the stored ones, any
+ * difference counts, never «newer than»; a row without them, or another volume, is always offered), or a container
+ * whose entries were compared with another `hashes` list than the one of now ([hashesListAt]; Task 16's note: without
+ * this, a container is matched again only when someone offers its path). A restored file's row carries its identity
+ * [S10]: not offered.
  *
  * Then it forgets the rows under a root of the files no longer there, and only when their absence is established
  * [S22] ([Absence]): with the access granted before and after, and a listed parent without the name. A root or a
@@ -38,11 +40,13 @@ class RecoveryScan(
     private val results: FileScanDao,
     private val queue: FileOffers,
     private val access: StorageAccess,
-    private val stamp: (File) -> FileStamp? = FileStamps::read,
+    private val stamp: (File) -> FileIdentity? = FileStamps::read,
     private val listDir: (File) -> List<String>? = { it.list()?.toList() },
     private val hashesListAt: () -> Long? = { null },
     /** The clock the queue stamps `scannedAtMs` with: a row scanned since this run started is never forgotten. */
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Whether a file is on an emulated volume ([FileIdentities.emulated]); not known ⇒ not emulated. */
+    private val emulated: (File) -> Boolean = { false },
 ) {
     suspend fun run(): RecoveryResult {
         if (!Absence.granted(access)) return RecoveryResult(0, 0)
@@ -94,13 +98,16 @@ class RecoveryScan(
             .map { File(dir, it) }
             .partition { contained("stat") { it.isDirectory } == true }
 
+    @Suppress("ReturnCount") // Unreadable, no row, or compared.
     private suspend fun needsScan(
         file: File,
         listAt: Long?,
     ): Boolean {
         val now = contained("stamp") { stamp(file) } ?: return false
-        val row = results.get(file.path)
-        return row == null || now.size != row.size || now.mtimeMs != row.mtimeMs || stale(row, listAt)
+        val row = results.get(file.path) ?: return true
+        // The queue's own decision (audit R-1/I1): only on an emulated volume, with all five values the stored ones.
+        val same = contained("volume") { emulated(file) } == true && FileIdentities.sameFile(row, now)
+        return !same || stale(row, listAt)
     }
 
     private fun stale(

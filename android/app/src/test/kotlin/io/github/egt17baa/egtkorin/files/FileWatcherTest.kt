@@ -63,7 +63,7 @@ class FileWatcherTest {
         val scope = TestScope()
         val offered = mutableListOf<File>()
         val debouncer =
-            Debouncer(scope, stamp = { FileStamp(it.length(), it.lastModified()) }, emit = { offered += it })
+            Debouncer(scope, stamp = { FileIdentity(1, 1, it.length(), it.lastModified()) }, emit = { offered += it })
         val w = watcher(debouncer::touch)
         w.start()
         val f = File(download, "a.pdf").apply { writeText("pdf") }
@@ -188,7 +188,8 @@ class FileWatcherTest {
         shadowOf(Looper.getMainLooper()).idle()
         val scope = TestScope()
         Debouncer(scope, stamp = { error("stat broken") }, emit = { error("never") }).touch(File(download, "x"))
-        Debouncer(scope, stamp = { FileStamp(1, 1) }, emit = { error("queue broken") }).touch(File(download, "y"))
+        val stable = FileIdentity(1, 1, 1, 1)
+        Debouncer(scope, stamp = { stable }, emit = { error("queue broken") }).touch(File(download, "y"))
         scope.advanceUntilIdle()
         scope.runCurrent()
     }

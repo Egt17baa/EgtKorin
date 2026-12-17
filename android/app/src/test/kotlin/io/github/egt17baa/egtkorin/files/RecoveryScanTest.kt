@@ -33,6 +33,7 @@ class RecoveryScanTest {
     private val unreadable = mutableSetOf<File>()
     private var listAt: Long? = LIST_AT
     private var onOffer: (String) -> Unit = {}
+    private var emulatedVolume = true
 
     @Before
     fun setUp() {
@@ -47,9 +48,10 @@ class RecoveryScanTest {
             results = results,
             queue = { path -> accepts.also { if (it) offered += path }.also { onOffer(path) } },
             access = access,
-            stamp = { f -> if (f.isFile) FileStamp(f.length(), f.lastModified()) else null },
+            stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
             listDir = { d -> if (d in unreadable) null else d.list()?.toList() },
             hashesListAt = { listAt },
+            emulated = { emulatedVolume },
         )
 
     private fun file(
@@ -57,18 +59,24 @@ class RecoveryScanTest {
         content: String = "content of $rel",
     ): File = File(download, rel).apply { parentFile!!.mkdirs() }.also { it.writeText(content) }
 
+    @Suppress("LongParameterList") // The row's columns a test sets.
     private fun stored(
         f: File,
         size: Long = f.length(),
         mtime: Long = f.lastModified(),
         entries: Int = 0,
         listAt: Long? = LIST_AT,
+        identity: FileIdentity? = FakeQuarantineFs.identityOf(f),
     ) = runBlocking {
         results.upsert(
             FileScanResultEntity(
                 path = f.path,
                 size = size,
                 mtimeMs = mtime,
+                dev = identity?.dev,
+                ino = identity?.ino,
+                mtimeNs = identity?.mtimeNs,
+                ctimeNs = identity?.ctimeNs,
                 sha256 = "a".repeat(64),
                 verdict = FileVerdict.NO_MATCH,
                 status = FileStatus.COMPLETE,
@@ -107,6 +115,59 @@ class RecoveryScanTest {
         )
         assertEquals(4, result.queued)
         assertTrue(same.path !in offered && tooDeep.path !in offered)
+    }
+
+    /**
+     * Audit R-1/I1: the recovery decides «unchanged» as the queue does ([FileIdentities.sameFile]): the same size and
+     * mtime with a new ctime (a file written and its date set back) is offered.
+     */
+    @Test
+    fun same_size_and_mtime_with_a_new_ctime_is_offered() {
+        val f = file("same.pdf")
+        check(f.setLastModified(DATE_MS))
+        stored(f)
+        Thread.sleep(SETTLE_MS)
+        f.writeText(f.readText().uppercase())
+        check(f.setLastModified(DATE_MS))
+        assertEquals(row(f)!!.mtimeNs, FakeQuarantineFs.identityOf(f)!!.mtimeNs)
+
+        run()
+
+        assertEquals(listOf(f.path), offered)
+    }
+
+    /** Audit R-1/I1: another file under the same name, size and date (another inode) is offered. */
+    @Test
+    fun another_inode_with_the_same_size_and_date_is_offered() {
+        val f = file("same.pdf").also { stored(it) }
+        val other = File(download, "other.tmp").apply { writeText("x".repeat(f.length().toInt())) }
+        check(other.setLastModified(f.lastModified()))
+        check(other.renameTo(f))
+
+        run()
+
+        assertEquals(listOf(f.path), offered)
+    }
+
+    /** Audit R-1/I1: a row without its identity (a version-4 row, a restore of old) is always offered. */
+    @Test
+    fun a_row_without_identity_is_offered() {
+        val f = file("same.pdf").also { stored(it, identity = null) }
+
+        run()
+
+        assertEquals(listOf(f.path), offered)
+    }
+
+    /** Audit R-1/I1 and CRY-024: off an emulated volume, or on one that cannot be told, nothing counts as unchanged. */
+    @Test
+    fun off_an_emulated_volume_every_file_is_offered() {
+        val f = file("same.pdf").also { stored(it) }
+        emulatedVolume = false
+
+        run()
+
+        assertEquals(listOf(f.path), offered)
     }
 
     @Test
@@ -230,5 +291,7 @@ class RecoveryScanTest {
 
     private companion object {
         const val LIST_AT = 1_700_000_000L
+        const val DATE_MS = 1_600_000_000_000L
+        const val SETTLE_MS = 20L
     }
 }

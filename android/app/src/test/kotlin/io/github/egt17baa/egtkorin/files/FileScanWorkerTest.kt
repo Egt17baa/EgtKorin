@@ -73,7 +73,7 @@ class FileScanWorkerTest {
                     results = FakeFileScanDao(Cutter()),
                     queue = offers,
                     access = access,
-                    stamp = { f -> if (f.isFile) FileStamp(f.length(), f.lastModified()) else null },
+                    stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
                 )
             },
         ) { paths, cause ->

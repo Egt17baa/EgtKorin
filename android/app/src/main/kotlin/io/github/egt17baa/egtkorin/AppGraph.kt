@@ -555,6 +555,7 @@ class AppGraph(
             access = StorageAccess { storageAccess.check() },
             hashesListAt = ::hashesListAt,
             clock = fileClock,
+            emulated = { onEmulatedVolume(it.path) },
         )
 
     /** One owner's watch (a new one per owner): watchers over [watchRoots], into [fileQueue]. */
