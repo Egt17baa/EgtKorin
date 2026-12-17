@@ -53,6 +53,9 @@ enum class FilesGap {
 
     /** No watcher covers everything and the 15-minute check is not known to have run in 45 minutes (audit C-4). */
     PERIODIC_OVERDUE,
+
+    /** File alerts cannot be shown (notifications or their channel off): a risk would reach no one (audit C-6). */
+    NOTIFICATIONS_OFF,
 }
 
 /**
@@ -157,7 +160,8 @@ data class FilesModuleState(
      * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
      * pass that went through everything done, and its state readable. The 15-minute check is protection too, so a
      * [WatchMode.STOPPED] real-time watch does not lower it. Item 15 (CI I4): also a verified hash list installed, the
-     * analyzer answering, and no file left only hashed or not analysed ([analysisGap]).
+     * analyzer answering, and no file left only hashed or not analysed ([analysisGap]). Audit C-4 and C-6: the checks
+     * run in time, and a file alert can be shown ([checksGap]).
      */
     val protects: Boolean
         get() =
@@ -176,13 +180,15 @@ data class FilesModuleState(
 
     /**
      * The checks that back the claim have not run in time (audit C-4): the full scan in 8 days, always; the 15-minute
-     * check in 45 minutes, unless a watcher covers everything now ([WatchMode.REALTIME]).
+     * check in 45 minutes, unless a watcher covers everything now ([WatchMode.REALTIME]); and a file alert can be
+     * shown (C-6: a risk found while they are off reaches no one).
      */
     private val checksGap: FilesGap?
         get() =
             when {
                 weeklyOverdue -> FilesGap.WEEKLY_OVERDUE
                 watch != WatchMode.REALTIME && periodicOverdue -> FilesGap.PERIODIC_OVERDUE
+                !notificationsAllowed -> FilesGap.NOTIFICATIONS_OFF
                 else -> null
             }
 
@@ -264,6 +270,7 @@ fun filesGapText(gap: FilesGap): Int =
         FilesGap.SOME_UNANALYSED -> R.string.files_gap_some_unanalysed
         FilesGap.WEEKLY_OVERDUE -> R.string.files_gap_weekly_overdue
         FilesGap.PERIODIC_OVERDUE -> R.string.files_gap_periodic_overdue
+        FilesGap.NOTIFICATIONS_OFF -> R.string.files_gap_notifications_off
     }
 
 /**

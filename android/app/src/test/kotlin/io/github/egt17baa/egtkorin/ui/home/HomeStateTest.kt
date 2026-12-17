@@ -376,6 +376,13 @@ class HomeStateTest {
         assertEquals(Shield.Partial(emptySet(), emptySet(), null, FilesGap.NO_ACCESS), s.shield)
     }
 
+    /** Audit C-6: with file alerts not shown, a risk found in a file reaches no one; the module backs no claim. */
+    @Test
+    fun files_without_alerts_is_partial() {
+        val s = state(filtering, files = FILES_PROTECTING.copy(notificationsAllowed = false))
+        assertEquals(Shield.Partial(emptySet(), emptySet(), null, FilesGap.NOTIFICATIONS_OFF), s.shield)
+    }
+
     @Test
     fun first_full_pending_is_partial() {
         val s = state(filtering, files = FILES_PROTECTING.copy(initialFullDone = false))

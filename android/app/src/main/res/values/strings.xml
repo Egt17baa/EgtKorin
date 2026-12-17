@@ -402,6 +402,7 @@
     <string name="files_gap_some_unanalysed">There are files EgtKorin could not fully analyse</string>
     <string name="files_gap_weekly_overdue">There is no record of a full file scan finishing in the last 8 days</string>
     <string name="files_gap_periodic_overdue">There is no record of the check of Downloads in the last 45 minutes</string>
+    <string name="files_gap_notifications_off">File alerts are turned off: a risk found in a file would not be shown</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Real-time watching of Downloads stopped; the check of Downloads every 15 minutes is still running</string>
     <string name="files_access_unknown">EgtKorin could not read whether it has the “All files access” permission; it will try again.</string>
