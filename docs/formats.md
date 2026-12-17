@@ -816,15 +816,19 @@ uno a uno, con `max_dex_bytes`, `max_total_dex_bytes`, la ratio y el plazo; sus 
 `dex_invalid`, `dex_too_large`, `ratio`, `time_limit`, `directory` o `unreadable`. Un DEX solo
 anidado no es de la app.
 
-**`AndroidManifest.xml` ampliado (`ManifestInfo`).** Los permisos de `service` y `receiver` se leen
-por el id de recurso de `android:permission` (0x01010006), como Android, o, si el atributo no tiene id,
-por su nombre `permission` (más de lo que lee Android, nunca menos). Se compara el valor tipado, que
-es lo que lee Android (`getNonConfigurationString`): una cadena se compara; nulo o un número nunca es un
-permiso; una referencia (`@string/p`, que solo el dispositivo resuelve), un atributo u otro tipo deja el
-manifiesto `truncated` (revisión del motor I1), nunca un componente sin permiso. Un `service` o
-`receiver` sin `android:permission` (o con `@null`) toma el de la **primera** `<application>` que lo
-contiene, como Android (`permission != null ? permission : pkg.getPermission()`; revisión N1); el de la
-aplicación se lee con las mismas reglas, y si no es una cadena legible el manifiesto queda `truncated`.
+**`AndroidManifest.xml` ampliado (`ManifestInfo`).** Los permisos de `service`, `receiver` y
+`<application>` se leen **en el peor caso** (revisión del motor R1; más de lo que lee Android, nunca
+menos): cuenta todo atributo que podría ser `android:permission`, por su id de recurso (0x01010006) o
+por su nombre `permission` en cualquier espacio de nombres y con cualquier id. Se compara el valor
+tipado (`getNonConfigurationString`): una cadena se compara; nulo o un número no nombra ningún permiso;
+una referencia (`@string/p`, que solo el dispositivo resuelve), un atributo u otro tipo deja el
+manifiesto `truncated` (revisión I1). Android da a un `service` o `receiver` sin permiso propio (o con
+`@null`) el de la `<application>` que toma (revisión N1); cuál toma y si lee el permiso propio dependen
+del árbol y del orden de los atributos, así que el motor no modela esa elección: los permisos BIND de
+**cualquier** `<application>` del manifiesto cuentan para **todos** los `service` y `receiver`, tengan
+o no permiso propio. Una capacidad de más es aceptable; una de menos, no. Lo ambiguo deja además el
+manifiesto `truncated`: varios atributos que podrían ser el permiso en un mismo elemento, o más de una
+`<application>` cuando alguna tiene permiso.
 Para el lanzador, el `name` de
 `action` y `category` se lee como lo lee Android en un `intent-filter`
 (`getAttributeValue(ANDROID, "name")`; revisión de la Tarea 10, I8): el **primer** atributo con espacio
