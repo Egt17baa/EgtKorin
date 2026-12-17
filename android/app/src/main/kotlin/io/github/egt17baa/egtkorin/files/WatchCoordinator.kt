@@ -296,7 +296,11 @@ class WatchCoordinator(
 
     /** The run of [holder] (null: none). A new holder is a new run, so a new recovery scan (spec §5.4, «traspaso»). */
     private fun host(holder: WatchOwner?) {
-        if (holder == runHolder) return
+        if (holder == runHolder) {
+            // The same holder, but not everything watched (audit C-2: nothing at its start, a root lost): again.
+            if (!coverageState.value.complete) run?.let { contained("watch refresh") { it.refresh() } }
+            return
+        }
         stopRun()
         val next = holder?.let { contained("watch start") { newRun() } }
         val covered = next?.let { contained("watch start") { it.start() } }

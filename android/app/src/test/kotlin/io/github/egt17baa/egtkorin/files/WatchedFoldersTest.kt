@@ -47,4 +47,19 @@ class WatchedFoldersTest {
         assertTrue(candidates.none { c -> roots.any { it.dir == File(primary, c) } })
         assertTrue(candidates.all { it in WatchedFolders.UNVERIFIED })
     }
+
+    /**
+     * Audit C-2: the watch always has `Download` as a root, there or not; one that is not there is shown as missing
+     * (never as nothing to watch), and watched once it is there. A messaging folder only when it is there.
+     */
+    @Test
+    fun the_watch_expects_download_even_when_it_is_not_there() {
+        val signal = "Signal/Documents"
+
+        assertEquals(listOf(WatchedRoot(download, 2)), WatchedFolders.expected(primary, { false }, listOf(signal)))
+        assertEquals(
+            listOf(WatchedRoot(download, 2), WatchedRoot(File(primary, signal), 0)),
+            WatchedFolders.expected(primary, { true }, listOf(signal)),
+        )
+    }
 }

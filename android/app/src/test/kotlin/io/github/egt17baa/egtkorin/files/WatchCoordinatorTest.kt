@@ -38,7 +38,9 @@ class WatchCoordinatorTest {
     private class Runs {
         val made = mutableListOf<FakeRun>()
 
-        fun new(): WatchRun = FakeRun().also { made += it }
+        var first: WatchCoverage = FULL
+
+        fun new(): WatchRun = FakeRun(first).also { made += it }
 
         val running: List<FakeRun> get() = made.filter { it.starts > it.stops }
     }
@@ -200,6 +202,29 @@ class WatchCoordinatorTest {
             run.live.value = WatchCoverage(emptyList(), emptyList(), missing = listOf(DOWNLOAD))
             runCurrent()
             assertEquals(WatchMode.PERIODIC, c.mode.value)
+
+            run.live.value = FULL
+            runCurrent()
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+        }
+
+    /**
+     * Audit C-2: a run that starts watching nothing (no `Download` yet, the access unreadable at its start) is not
+     * real time, and every later decision asks it to watch again what it can.
+     */
+    @Test
+    fun empty_start_is_not_realtime_and_is_refreshed() =
+        watch { f ->
+            val c = f.coordinator
+            f.runs.first = WatchCoverage(emptyList(), emptyList(), missing = listOf(DOWNLOAD))
+            c.filterAttached(Any())
+            runCurrent()
+            assertEquals(WatchMode.PERIODIC, c.mode.value)
+            val run = f.runs.made.single() as FakeRun
+
+            f.settings.value = f.settings.value.copy(appScanEnabled = !f.settings.value.appScanEnabled)
+            runCurrent()
+            assertTrue("not asked to watch again", run.refreshes >= 1)
 
             run.live.value = FULL
             runCurrent()

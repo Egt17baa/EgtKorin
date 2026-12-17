@@ -551,6 +551,10 @@ class AppGraph(
     private fun watchRoots(): List<WatchedRoot> =
         WatchedFolders.roots(Environment.getExternalStorageDirectory()) { it.isDirectory && it.canRead() }
 
+    /** What a watch expects: `Download` whether or not it is there, and the readable messaging folders. */
+    private fun expectedWatchRoots(): List<WatchedRoot> =
+        WatchedFolders.expected(Environment.getExternalStorageDirectory()) { it.isDirectory && it.canRead() }
+
     /** A recovery scan of the watched folders that hands its paths to [offers], on the queue's clock. */
     private fun recoveryScan(offers: FileOffers): RecoveryScan =
         RecoveryScan(
@@ -567,7 +571,8 @@ class AppGraph(
     /** One owner's watch (a new one per owner): watchers over [watchRoots], into [fileQueue]. */
     private fun newWatchHost(): FileWatchHost =
         FileWatchHost.create(
-            roots = watchRoots(),
+            // `Download` whether or not it is there now: not there, it is missing until it is (audit C-2).
+            roots = expectedWatchRoots(),
             access = StorageAccess { storageAccess.check() },
             queue = fileQueue,
             recovery = ::recoveryScan,

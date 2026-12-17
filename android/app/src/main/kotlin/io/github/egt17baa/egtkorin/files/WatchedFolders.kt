@@ -49,6 +49,23 @@ object WatchedFolders {
         exists: (File) -> Boolean,
     ): List<WatchedRoot> = roots(primary, exists, MESSAGING)
 
+    /**
+     * The roots the watch expects (audit C-2): `Download` always, so that its absence is seen as missing (never as
+     * «nothing to watch»), and the messaging folders that [exists] says are there.
+     */
+    fun expected(
+        primary: File,
+        exists: (File) -> Boolean,
+    ): List<WatchedRoot> = expected(primary, exists, MESSAGING)
+
+    internal fun expected(
+        primary: File,
+        exists: (File) -> Boolean,
+        messaging: List<String>,
+    ): List<WatchedRoot> =
+        listOf(WatchedRoot(File(primary, DOWNLOADS), DOWNLOADS_DEPTH)) +
+            messaging.map { WatchedRoot(File(primary, it), 0) }.filter { exists(it.dir) }
+
     internal fun roots(
         primary: File,
         exists: (File) -> Boolean,
