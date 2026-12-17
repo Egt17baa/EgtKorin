@@ -36,7 +36,8 @@ class FileMoveAction(
  * The receiver of «Mover a cuarentena» (not exported: only this app's immutable pending intents reach it). It reads
  * the request ([FileIntents.moveRequestOf]; anything else is ignored), then `goAsync` and the graph's
  * [FileMoveAction] in the background; the broadcast is finished when the move ends or after a short wait, whichever is
- * first (the move goes on). Every failure is logged.
+ * first (the move goes on). Every failure is logged. An alert swiped away, or its «Mover a cuarentena», is first
+ * reported to the alerts as seen ([FileIntents.seenOf], I-2).
  */
 class FileActionReceiver : BroadcastReceiver() {
     @Suppress("TooGenericExceptionCaught") // A bug in the action must never crash the process.
@@ -44,8 +45,9 @@ class FileActionReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent,
     ) {
-        val request = FileIntents.moveRequestOf(intent) ?: return
         val app = context.applicationContext as? EgtKorinApplication ?: return
+        FileIntents.seenOf(intent)?.let { (tag, token) -> app.graph.fileAlerts.seen(tag, token) }
+        val request = FileIntents.moveRequestOf(intent) ?: return
         val pending = goAsync()
         try {
             app.graph.moveFromAlert(request) { pending.finish() }

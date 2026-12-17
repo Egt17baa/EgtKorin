@@ -367,7 +367,7 @@
     <string name="files_not_moved_no_space">No queda espacio en el móvil para moverlo. El archivo sigue donde estaba.</string>
     <string name="files_move_failed_other">No se pudo mover. El archivo sigue donde estaba.</string>
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
-    <string name="files_honest_limit">EgtKorin solo reconoce archivos que ya están en su lista de malware conocido y aplica unas reglas de riesgo. Un archivo nuevo puede ser peligroso aunque aquí no aparezca. La vigilancia, en tiempo real o cada 15 minutos, solo cubre la carpeta Descargas; Android puede retrasar la revisión cada 15 minutos. El resto de tus archivos se revisa en el análisis completo: el semanal, que Android hace mientras el móvil se carga y no se usa, o el que pidas. No puede ver dentro de las carpetas privadas de otras apps, y algunos formatos (RAR, 7z, tar, gzip y documentos de Office antiguos) solo se comparan por su hash.</string>
+    <string name="files_honest_limit">EgtKorin solo reconoce archivos que ya están en su lista de malware conocido y aplica unas reglas de riesgo. Un archivo nuevo puede ser peligroso aunque aquí no aparezca. La vigilancia, en tiempo real o cada 15 minutos, solo cubre la carpeta Descargas y, si existen en el móvil, unas pocas carpetas de documentos de mensajería; Android puede retrasar la revisión cada 15 minutos. El resto de tus archivos se revisa en el análisis completo: el semanal, que Android hace mientras el móvil se carga y no se usa, o el que pidas. No puede ver dentro de las carpetas privadas de otras apps, y algunos formatos (RAR, 7z, tar, gzip y documentos de Office antiguos) solo se comparan por su hash.</string>
     <string name="files_pdf_limit">En un PDF, EgtKorin solo busca JavaScript fuera de las partes comprimidas del archivo.</string>
     <string name="files_access_explainer">Para vigilar tus descargas y revisar tus archivos, Android pide el permiso «Acceso a todos los archivos». EgtKorin lo usa solo para leer los archivos; para mover a su cuarentena, por su cuenta, uno que coincida con la lista de malware conocido; para mover a ella un archivo con riesgo cuando tú se lo pides; y para devolver a su carpeta lo que restaures. Puedes restaurar lo que se mueva. Nunca borra un archivo tuyo sin que lo confirmes. Todo ocurre en tu móvil: ningún archivo, nombre ni resultado sale de él. Puedes retirar el permiso cuando quieras en los ajustes de Android. Sin él solo puedes usar «Analizar archivo» y «Compartir con EgtKorin» con los archivos que elijas.</string>
     <string name="files_tab">Archivos</string>
@@ -393,12 +393,23 @@
     <string name="watch_notification_text">Revisando los archivos nuevos de Descargas</string>
     <string name="watch_filter_notification_suffix">También revisa los archivos nuevos</string>
     <string name="files_watch_realtime">Vigilancia de Descargas en tiempo real</string>
+    <string name="files_watch_partial">Vigilancia de Descargas incompleta: no todas las carpetas se vigilan en tiempo real</string>
+    <plurals name="files_watch_delayed">
+        <item quantity="one">vigilancia de Descargas con retraso, %1$d archivo espera su análisis</item>
+        <item quantity="many">vigilancia de Descargas con retraso, %1$d archivos esperan su análisis</item>
+        <item quantity="other">vigilancia de Descargas con retraso, %1$d archivos esperan su análisis</item>
+    </plurals>
+    <string name="files_watch_behind">vigilancia de Descargas con retraso, hay archivos pendientes de revisar</string>
     <string name="files_watch_periodic">Revisión de Descargas cada 15 minutos</string>
+    <string name="files_watch_periodic_overdue">Revisión de Descargas atrasada: no consta en los últimos 45 minutos</string>
     <string name="files_watch_stopped">Vigilancia de Descargas en tiempo real detenida</string>
     <string name="files_watch_stopped_periodic_on">Vigilancia de Descargas en tiempo real detenida por Android; la revisión de Descargas cada 15 minutos sigue activa</string>
     <string name="files_card_off">Desactivado</string>
     <string name="files_card_realtime">Activado: Descargas en tiempo real</string>
+    <string name="files_card_partial">Activado: vigilancia de Descargas incompleta</string>
+    <string name="files_card_delayed">Activado: vigilancia de Descargas con retraso</string>
     <string name="files_card_periodic">Activado: Descargas cada 15 minutos</string>
+    <string name="files_card_periodic_overdue">Activado: revisión de Descargas atrasada</string>
     <string name="files_card_no_access">Falta el permiso «Acceso a todos los archivos»</string>
     <string name="files_card_first_full_pending">Falta el primer análisis completo</string>
     <string name="files_gap_no_access">Sin el permiso «Acceso a todos los archivos» no hay vigilancia ni análisis completo de archivos</string>
@@ -407,6 +418,10 @@
     <string name="files_gap_not_rematched">Hay archivos que aún no se han comparado con la lista de malware conocido instalada</string>
     <string name="files_gap_analyzer">El analizador de archivos no ha respondido en el último análisis</string>
     <string name="files_gap_some_unanalysed">Hay archivos que EgtKorin no ha podido analizar del todo</string>
+    <string name="files_gap_weekly_overdue">No consta que un análisis completo de archivos haya terminado en los últimos 8 días</string>
+    <string name="files_gap_periodic_overdue">No consta la revisión de Descargas en los últimos 45 minutos</string>
+    <string name="files_gap_notifications_off">Los avisos de archivos están desactivados: no se avisaría de un riesgo encontrado en un archivo</string>
+    <string name="files_gap_watch_delayed">Hay archivos de Descargas pendientes de analizar</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Vigilancia de Descargas en tiempo real detenida; la revisión de Descargas cada 15 minutos sigue activa</string>
     <string name="files_access_unknown">EgtKorin no pudo leer si tiene el permiso «Acceso a todos los archivos»; se vuelve a intentar.</string>

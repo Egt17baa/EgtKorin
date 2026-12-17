@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -103,5 +106,97 @@ class DebouncerTest {
         scope.advanceUntilIdle()
 
         assertEquals(listOf(File(download, "a"), File(download, "b")), offered)
+    }
+
+    /**
+     * Re-triage T1718-m7: a wait that ends inside `launch` (an unconfined scope, no quiet time, a file already gone)
+     * must not read its job before it is assigned, and must not leave its entry behind.
+     */
+    @Test
+    fun a_wait_that_ends_at_once_leaves_nothing_behind() {
+        val errors = mutableListOf<Throwable>()
+        val scope = CoroutineScope(Dispatchers.Unconfined + CoroutineExceptionHandler { _, e -> errors += e })
+        val debouncer = Debouncer(scope, quietMs = 0, stamp = { null }, emit = {})
+
+        debouncer.touch(File(download, "gone.apk"))
+
+        assertEquals(emptyList<Throwable>(), errors)
+        assertEquals(0, debouncer.waitingCount())
+    }
+
+    /** Audit D-2 (b): a file written again forever, with an event each time, is handed on after a bounded wait. */
+    @Test
+    fun a_file_rewritten_forever_is_emitted_after_a_bounded_wait() {
+        val scope = TestScope()
+        val offered = mutableListOf<Long>()
+        var size = 0L
+        val debouncer =
+            Debouncer(
+                scope,
+                stamp = { FileIdentity(1, 1, ++size, 1) },
+                emit = { offered += scope.testScheduler.currentTime },
+            )
+        val f = File(download, "x.apk")
+
+        repeat(300) {
+            debouncer.touch(f)
+            scope.advanceTimeBy(2_000)
+        }
+
+        assertTrue("never emitted while written every 2 s", offered.isNotEmpty())
+        assertTrue("first emitted at ${offered.first()} ms", offered.first() <= Debouncer.MAX_WAIT_MS)
+    }
+
+    /**
+     * Review m2: an event that arrives once a wait is capped is not lost: the file waits again after its hand-on, so
+     * the content written last is handed on too.
+     */
+    @Test
+    fun an_event_after_the_restart_cap_is_handed_on_again() {
+        val scope = TestScope()
+        var size = 1L
+        val offered = mutableListOf<Long>()
+        lateinit var debouncer: Debouncer
+        val f = File(download, "x.apk")
+        debouncer =
+            Debouncer(
+                scope,
+                stamp = { FileIdentity(1, 1, size, 1) },
+                emit = {
+                    offered += size
+                    if (offered.size == 1) {
+                        // Written again while it is handed on: the event reaches a wait that no longer restarts.
+                        size++
+                        debouncer.touch(f)
+                    }
+                },
+            )
+
+        repeat(Debouncer.MAX_RESTARTS + 2) { debouncer.touch(f) }
+        scope.advanceUntilIdle()
+
+        assertEquals(listOf(1L, 2L), offered)
+    }
+
+    /** Audit D-2 (a) and C-5: past the cap a file is not kept waiting; a recovery scan is asked for instead. */
+    @Test
+    fun past_the_cap_files_are_left_to_a_recovery() {
+        val scope = TestScope()
+        var overflows = 0
+        val debouncer =
+            Debouncer(
+                scope,
+                stamp = { FileIdentity(1, 1, 1, 1) },
+                emit = {},
+                maxWaiting = 512,
+                onOverflow = { overflows++ },
+            )
+
+        repeat(1_000) { debouncer.touch(File(download, "junk$it.txt")) }
+
+        assertTrue(debouncer.waitingCount() <= 512)
+        assertTrue("no recovery asked for", overflows >= 1)
+        scope.advanceUntilIdle()
+        assertEquals(0, debouncer.waitingCount())
     }
 }

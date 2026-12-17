@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -160,8 +161,18 @@ private fun AccessAndWatch(
     if (files.realtimeAvailable) {
         SwitchRow(stringResource(R.string.files_watch_realtime), files.realtimeSetting, !tab.busy, actions.onRealtime)
     }
-    Text(stringResource(R.string.files_watch_now, stringResource(watchText(files))), color = text, style = style)
-    if (files.watch == WatchMode.REALTIME && files.folders.isNotEmpty()) {
+    val now =
+        if (files.watchDelayed && files.watchBehind) {
+            // A refused offer is not counted among the files waiting (review m7): no number is shown.
+            stringResource(R.string.files_watch_behind)
+        } else if (files.watchDelayed) {
+            pluralStringResource(R.plurals.files_watch_delayed, files.queued, files.queued)
+        } else {
+            stringResource(watchText(files))
+        }
+    Text(stringResource(R.string.files_watch_now, now), color = text, style = style)
+    val watching = files.watch == WatchMode.REALTIME || files.watch == WatchMode.PARTIAL
+    if (watching && files.folders.isNotEmpty()) {
         val names =
             files.folders
                 .mapNotNull { FileTexts.folderName(it) }
@@ -169,7 +180,7 @@ private fun AccessAndWatch(
                 .joinToString(", ")
         Text(stringResource(R.string.files_folders_watched, names), color = text, style = style)
     }
-    if (files.watch == WatchMode.REALTIME && files.overflowFolders > 0) {
+    if (watching && files.overflowFolders > 0) {
         Text(stringResource(R.string.files_folders_overflow, files.overflowFolders), color = text, style = style)
     }
 }
@@ -180,10 +191,26 @@ private fun AccessAndWatch(
  */
 fun watchText(files: FilesModuleState): Int =
     when (files.watch) {
-        WatchMode.REALTIME -> R.string.files_watch_realtime
-        WatchMode.PERIODIC -> R.string.files_watch_periodic
-        WatchMode.STOPPED -> watchStoppedText(files.watchStoppedReason)
-        WatchMode.UNSCHEDULED -> R.string.files_watch_stopped
+        WatchMode.REALTIME -> {
+            R.string.files_watch_realtime
+        }
+
+        WatchMode.PARTIAL -> {
+            R.string.files_watch_partial
+        }
+
+        WatchMode.PERIODIC -> {
+            if (files.periodicOverdue) R.string.files_watch_periodic_overdue else R.string.files_watch_periodic
+        }
+
+        // A stopped watch names the 15-minute check only while it is known to run (audit C-4).
+        WatchMode.STOPPED -> {
+            if (files.periodicOverdue) R.string.files_watch_stopped else watchStoppedText(files.watchStoppedReason)
+        }
+
+        WatchMode.UNSCHEDULED -> {
+            R.string.files_watch_stopped
+        }
     }
 
 @Composable

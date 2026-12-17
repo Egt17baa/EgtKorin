@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -37,18 +38,30 @@ class WatchCoordinatorTest {
     private class Runs {
         val made = mutableListOf<FakeRun>()
 
-        fun new(): WatchRun = FakeRun().also { made += it }
+        var first: WatchCoverage = FULL
+
+        fun new(): WatchRun = FakeRun(first).also { made += it }
 
         val running: List<FakeRun> get() = made.filter { it.starts > it.stops }
     }
 
-    private class FakeRun : WatchRun {
+    private class FakeRun(
+        private val first: WatchCoverage = FULL,
+    ) : WatchRun {
         var starts = 0
         var stops = 0
+        var refreshes = 0
+        val live = MutableStateFlow(first)
+
+        override val changes: Flow<WatchCoverage> get() = live
+
+        override fun refresh() {
+            refreshes++
+        }
 
         override fun start(): WatchCoverage {
             starts++
-            return WatchCoverage(listOf(File("/sdcard/Download")), emptyList())
+            return first
         }
 
         override fun stop() {
@@ -59,6 +72,11 @@ class WatchCoordinatorTest {
     private class Periodic : PeriodicCheck {
         var on: Boolean? = null
         var writes = 0
+        var reschedules = 0
+
+        override fun reschedule() {
+            reschedules++
+        }
 
         override fun enable() {
             on = true
@@ -167,6 +185,73 @@ class WatchCoordinatorTest {
             assertEquals(1, f.recoveries)
             assertEquals(WatchMode.PERIODIC, c.mode.value)
         }
+
+    /**
+     * Audit C-1: the run's coverage is followed after its start. A lost root or overflow makes the watch PARTIAL, a
+     * run that watches nothing is not real time at all, and the whole coverage back is REALTIME again.
+     */
+    @Test
+    fun live_coverage_decides_realtime() =
+        watch { f ->
+            val c = f.coordinator
+            c.filterAttached(Any())
+            runCurrent()
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+            val run = f.runs.made.single() as FakeRun
+
+            run.live.value = WatchCoverage(listOf(DOWNLOAD), listOf(File(DOWNLOAD, "x")))
+            runCurrent()
+            assertEquals(WatchMode.PARTIAL, c.mode.value)
+            assertEquals(1, c.coverage.value.overflow.size)
+
+            run.live.value = WatchCoverage(emptyList(), emptyList(), missing = listOf(DOWNLOAD))
+            runCurrent()
+            assertEquals(WatchMode.PERIODIC, c.mode.value)
+
+            run.live.value = FULL
+            runCurrent()
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+        }
+
+    /**
+     * Audit C-2: a run that starts watching nothing (no `Download` yet, the access unreadable at its start) is not
+     * real time, and every later decision asks it to watch again what it can.
+     */
+    @Test
+    fun empty_start_is_not_realtime_and_is_refreshed() =
+        watch { f ->
+            val c = f.coordinator
+            f.runs.first = WatchCoverage(emptyList(), emptyList(), missing = listOf(DOWNLOAD))
+            c.filterAttached(Any())
+            runCurrent()
+            assertEquals(WatchMode.PERIODIC, c.mode.value)
+            val run = f.runs.made.single() as FakeRun
+
+            f.settings.value = f.settings.value.copy(appScanEnabled = !f.settings.value.appScanEnabled)
+            runCurrent()
+            assertTrue("not asked to watch again", run.refreshes >= 1)
+
+            run.live.value = FULL
+            runCurrent()
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+        }
+
+    /** Audit K-1: the periodic work is enqueued again (its schedule reset) only while the module wants it. */
+    @Test
+    fun periodic_work_rescheduled_only_while_enabled() {
+        val periodic = Periodic()
+        watch(periodic = periodic) { f ->
+            f.coordinator.reschedulePeriodic()
+            runCurrent()
+            assertEquals(1, periodic.reschedules)
+
+            f.settings.value = f.settings.value.copy(filesEnabled = false)
+            runCurrent()
+            f.coordinator.reschedulePeriodic()
+            runCurrent()
+            assertEquals(1, periodic.reschedules)
+        }
+    }
 
     @Test
     fun only_one_ongoing_notification() =
@@ -415,5 +500,7 @@ class WatchCoordinatorTest {
     private companion object {
         const val POLLS = 50
         const val POLL_MS = 100L
+        val DOWNLOAD = File("/sdcard/Download")
+        val FULL = WatchCoverage(listOf(DOWNLOAD), emptyList())
     }
 }

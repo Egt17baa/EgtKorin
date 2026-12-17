@@ -48,6 +48,10 @@ import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
 import io.github.egt17baa.egtkorin.files.AndroidSaveAsDocuments
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
+import io.github.egt17baa.egtkorin.files.CheckStamp
+import io.github.egt17baa.egtkorin.files.CheckStampStore
+import io.github.egt17baa.egtkorin.files.ClockNow
+import io.github.egt17baa.egtkorin.files.DataStoreCheckStamps
 import io.github.egt17baa.egtkorin.files.DataStoreFullScanCursor
 import io.github.egt17baa.egtkorin.files.FileAlertLedger
 import io.github.egt17baa.egtkorin.files.FileAlerts
@@ -69,6 +73,7 @@ import io.github.egt17baa.egtkorin.files.FullScanWalker
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.PeriodicCheck
 import io.github.egt17baa.egtkorin.files.PeriodicFileCheck
+import io.github.egt17baa.egtkorin.files.PeriodicRescue
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.Quarantine
 import io.github.egt17baa.egtkorin.files.RealtimeSupport
@@ -111,12 +116,15 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import android.provider.Settings as AndroidSettings
 import io.github.egt17baa.egtkorin.apps.pauseAppScan as persistPauseAndCancel
 import io.github.egt17baa.egtkorin.apps.resumeAppScan as clearPauseAndStart
 
@@ -432,6 +440,8 @@ class AppGraph(
                     }
 
                     override fun disable() = FileScanScheduler.disable(appContext)
+
+                    override fun reschedule() = FileScanScheduler.reschedule(appContext)
                 },
             recover = { recoveryScan(fileQueue).run() },
             onFilterStuck = { background.launch { reportStuckFilter(settings, filterStatus) } },
@@ -441,6 +451,31 @@ class AppGraph(
     /** At every app open (`MainActivity.onResume`): the watch is decided again, a refused service tried again. */
     fun watchFiles() {
         fileWatch.reevaluate()
+        background.launch { rescuePeriodic(clockChanged = false) }
+    }
+
+    /**
+     * The clock or the time zone changed ([io.github.egt17baa.egtkorin.files.ClockChangeReceiver]), or the app opens:
+     * the periodic work is enqueued again when [PeriodicRescue] says so (audit K-1). The job ends once that is
+     * decided, at most [BOOT_DECISION_MS] after the watch's first decision.
+     */
+    fun clockChanged(): Job = background.launch { rescuePeriodic(clockChanged = true) }
+
+    @Suppress("TooGenericExceptionCaught") // An unreadable record is unknown: the work is enqueued again.
+    private suspend fun rescuePeriodic(clockChanged: Boolean) {
+        val last =
+            try {
+                periodicChecks.read()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLog("file watch: last periodic check unreadable", e)
+                null
+            }
+        if (!PeriodicRescue.needed(last, clockNow(), clockChanged)) return
+        fileWatch.start()
+        fileWatch.awaitDecision(BOOT_DECISION_MS)
+        fileWatch.reschedulePeriodic()
     }
 
     /**
@@ -465,10 +500,41 @@ class AppGraph(
      */
     suspend fun periodicFileCheck(): Boolean {
         fileWatch.start()
-        return PeriodicFileCheck(storageAccess::check, ::recoveryScan) { paths, cause ->
-            fileQueue.scanPaths(paths, cause)
-        }.run()
+        // A root back, or a folder whose watch ended, is watched again (audit C-1).
+        fileWatch.refresh()
+        return PeriodicFileCheck(
+            checkAccess = storageAccess::check,
+            recovery = ::recoveryScan,
+            ran = { periodicChecks.write(clockNow().let { CheckStamp(it.wallMs, it.elapsedMs, it.boot) }) },
+            scan = { paths, cause -> fileQueue.scanPaths(paths, cause) },
+        ).run()
     }
+
+    /** When the 15-minute check last ran to its end (audit C-4), in its own DataStore. */
+    val periodicChecks: CheckStampStore by lazy {
+        DataStoreCheckStamps(
+            scanCursorDataStore(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+                appContext.preferencesDataStoreFile(CHECK_STAMPS_FILE)
+            },
+        )
+    }
+
+    /** The three clocks now ([ClockNow]): the wall clock, the monotonic one and the boot count (-1 unknown). */
+    fun clockNow(): ClockNow =
+        ClockNow(
+            wallMs = System.currentTimeMillis(),
+            elapsedMs = SystemClock.elapsedRealtime(),
+            boot = AndroidSettings.Global.getInt(appContext.contentResolver, AndroidSettings.Global.BOOT_COUNT, -1),
+        )
+
+    /** The clocks every minute, for the screens' ages (they grow while nothing else changes). */
+    private val clockTicks: Flow<ClockNow> =
+        flow {
+            while (true) {
+                emit(clockNow())
+                delay(CLOCK_TICK_MS)
+            }
+        }
 
     /** Where the full file scan stands (Plan 5b Task 20 [N17]), in its own DataStore. */
     val fullScanCursor: FullScanCursorStore by lazy {
@@ -540,17 +606,24 @@ class AppGraph(
             watch = fileWatch.mode,
             stoppedReason = fileWatch.stoppedReason,
             coverage = fileWatch.coverage,
+            queued = fileQueue.waiting,
             progress = fileQueue.progress,
             fullRunning = FileScanScheduler.fullRunning(appContext),
             analyzerUnstable = fileQueue.analyzerUnstable,
             // Read again after every lists switch (the bundled install too); a failed read is retried as not installed.
             hashListAt = hashListAt(),
             canPost = fileAlerts::canPost,
+            periodicLast = periodicChecks.last,
+            clock = clockTicks.flowOn(Dispatchers.Default),
         )
 
     /** The folders the watch covers now (spec §5.4): `Download` and what [WatchedFolders] fixes, if readable. */
     private fun watchRoots(): List<WatchedRoot> =
         WatchedFolders.roots(Environment.getExternalStorageDirectory()) { it.isDirectory && it.canRead() }
+
+    /** The readable messaging folders of now: the watch reads them again at every walk (review NR3-1). */
+    private fun messagingWatchRoots(): List<WatchedRoot> =
+        WatchedFolders.messaging(Environment.getExternalStorageDirectory()) { it.isDirectory && it.canRead() }
 
     /** A recovery scan of the watched folders that hands its paths to [offers], on the queue's clock. */
     private fun recoveryScan(offers: FileOffers): RecoveryScan =
@@ -568,7 +641,10 @@ class AppGraph(
     /** One owner's watch (a new one per owner): watchers over [watchRoots], into [fileQueue]. */
     private fun newWatchHost(): FileWatchHost =
         FileWatchHost.create(
-            roots = watchRoots(),
+            // `Download` whether or not it is there now: not there, it is missing until it is (audit C-2). The
+            // messaging folders are read again at every walk, never fixed at the start (review NR3-1, §15.1).
+            roots = WatchedFolders.required(Environment.getExternalStorageDirectory()),
+            optionalRoots = ::messagingWatchRoots,
             access = StorageAccess { storageAccess.check() },
             queue = fileQueue,
             recovery = ::recoveryScan,
@@ -838,6 +914,8 @@ class AppGraph(
         const val SETTINGS_FILE = "settings"
         const val SCAN_CURSOR_FILE = "app_scan"
         const val FULL_SCAN_CURSOR_FILE = "file_scan"
+        const val CHECK_STAMPS_FILE = "file_checks"
+        const val CLOCK_TICK_MS = 60_000L
         const val LISTS_DIR = "lists"
         const val QUARANTINE_DIR = "quarantine"
         const val SAVE_AS_DIR = "saveas"

@@ -3,7 +3,11 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.os.FileObserver
+import android.os.SystemClock
 import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.nio.file.Files
 
@@ -12,41 +16,303 @@ fun interface Stoppable {
     fun stop()
 }
 
-/** The folders watched now, and those beyond [WatchedFolders.MAX_DIRS] (left to the 15-minute check). */
+/**
+ * The folders watched now, those beyond [WatchedFolders.MAX_DIRS] (left to the 15-minute check), and the roots that
+ * are not there to be watched ([missing]: `Download` deleted or moved, or not there yet, audit C-1 and C-2).
+ */
 data class WatchCoverage(
     val watched: List<File>,
     val overflow: List<File>,
-)
+    val missing: List<File> = emptyList(),
+    val behind: Boolean = false,
+    /**
+     * Some folder may be neither watched nor listed (review N1): one the overflow's cap could not list, one whose
+     * folder could not be listed, or a walk in progress. Cleared only when a full re-walk ends with nothing dropped.
+     */
+    val unlisted: Boolean = false,
+    /**
+     * No clean full re-walk within two [FileWatcher.REWALK_PERIOD_MS] by the monotonic clock, or none known (director
+     * decisions-7 §11): a hole nobody knows of is bounded too.
+     */
+    val stale: Boolean = false,
+) {
+    /** Everything the watch should cover is watched: only then is it «Tiempo real». */
+    val complete: Boolean
+        get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty() && !unlisted && !stale
+}
 
 /**
  * The real-time watch of the [roots] (spec Plan 5b §5.4): one `FileObserver` ([observerFactory]) per folder, down to
  * each root's depth, at most [WatchedFolders.MAX_DIRS]; the rest are [WatchCoverage.overflow]. A file is handed to
  * [onPath] when it was written and closed (`CLOSE_WRITE`) or moved in (`MOVED_TO`: a browser's rename at the end of a
  * download); never on an open or a modify. `CREATE` only adds a new folder (within depth); a folder moved in is added
- * and its files handed on. [start] reads «Acceso a todos los archivos» ([access], an unknown state is not granted):
- * without it nothing is watched. Every callback is contained (logged), so one failure never stops the watch.
+ * and its files handed on (both listed through [handOff], off the observers' thread). [start] reads «Acceso a todos
+ * los archivos» ([access], an unknown state is not granted): without it nothing is watched. Every callback is
+ * contained (logged), so one failure never stops the watch.
+ *
+ * Audit C-1: a watch ends with its folder. A watched folder deleted or renamed (`DELETE_SELF`, `MOVE_SELF`), or seen
+ * deleted or moved away by its parent (`DELETE`, `MOVED_FROM`), leaves the coverage with its subfolders; a folder
+ * created or moved in at a watched path replaces the old watch. A required root ([roots]) that is gone, or not there
+ * at [start], is [WatchCoverage.missing] until a [refresh] finds it again; the [optionalRoots] are read again at every
+ * walk and watched while they exist (review NR3-1). [live] follows every change; [onOverflow] asks for a
+ * recovery scan whenever something may have been missed.
  */
+@Suppress("TooManyFunctions", "LongParameterList") // One function per step; every seam injected for tests.
 class FileWatcher(
     private val roots: List<WatchedRoot>,
     private val observerFactory: (File, (Int, String?) -> Unit) -> Stoppable,
     private val onPath: (File) -> Unit,
     private val access: StorageAccess,
+    private val handOff: (() -> Unit) -> Unit = { it() },
+    private val onOverflow: () -> Unit = {},
+    private val nanos: () -> Long = System::nanoTime,
+    private val maxDirs: Int = WatchedFolders.MAX_DIRS,
+    private val maxOverflow: Int = MAX_OVERFLOW,
+    private val listDir: (File) -> List<File>? = { d -> d.listFiles()?.toList() },
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
+    private val optionalRoots: () -> List<WatchedRoot> = { emptyList() },
 ) {
     private val lock = Any()
+
+    /**
+     * The roots of the last walk (review NR3-1): the required [roots] and the [optionalRoots] that were there. Written
+     * by each walk; read by [rank] and [lost].
+     */
+    @Volatile
+    private var rootsNow: List<WatchedRoot> = roots
     private val watched = LinkedHashMap<File, Stoppable>()
-    private val overflow = mutableListOf<File>()
+    private val overflow = LinkedHashSet<File>()
+    private val missing = LinkedHashSet<File>()
+    private val liveState = MutableStateFlow(WatchCoverage(emptyList(), emptyList()))
+
+    /**
+     * Under [lock]: a folder was dropped (not listed) since the last full re-walk that dropped nothing ([dropped],
+     * sticky; [drops] counts them), and the walks in progress ([walks]): with either, the watch is not complete.
+     */
+    private var dropped = false
+    private var drops = 0L
+    private var walks = 0
+
+    /** Under [lock]: when (by [elapsedMs]) the last clean full re-walk started, and the watches committed so far. */
+    private var cleanAtMs: Long? = null
+    private var commits = 0L
+
+    /**
+     * Under [lock]: when (by [elapsedMs]) the last walk started, clean or not, and whether a re-walk was asked for by
+     * a publish that found the bound passed ([publish], review NR3-4) and has not started yet.
+     */
+    private var walkedAtMs: Long? = null
+    private var rewalkAsked = false
+
+    /** The events of the current [BURST_WINDOW_NS] window ([counted]). */
+    private val burstLock = Any()
+    private var burstStart = Long.MIN_VALUE
+    private var burstEvents = 0
+
+    /** What the watch covers now, after every change. */
+    val live: StateFlow<WatchCoverage> = liveState.asStateFlow()
 
     /** Starts the watch (a running one is stopped first) and says what it covers. */
     fun start(): WatchCoverage {
         stop()
-        if (!granted()) return coverage()
-        for (root in roots) {
-            for ((dir, depth) in walk(root)) add(root, dir, depth)
-        }
+        // The host's recovery scan at start reads every folder's files: the first walk asks for none.
+        if (granted()) refresh(askRecovery = false)
         return coverage()
     }
 
-    fun coverage(): WatchCoverage = synchronized(lock) { WatchCoverage(watched.keys.toList(), overflow.toList()) }
+    /**
+     * Watches what is not watched yet: a root back after it was lost, a folder created while nothing saw it, a folder
+     * in the overflow that now comes before a watched one ([rank], audit C-3), a watch that failed. A root that is not
+     * a folder now is missing (its old watches end). Without access nothing changes.
+     */
+    fun refresh() = refresh(askRecovery = true)
+
+    /**
+     * A watch committed by this walk is of a folder nothing watched: the files written into it before were seen by no
+     * event, so a recovery scan is asked for ([askRecovery], director decisions-7 §11).
+     */
+    private fun refresh(askRecovery: Boolean) {
+        if (!granted()) return
+        val startedMs = elapsedMs()
+        val (dropsBefore, commitsBefore) =
+            synchronized(lock) {
+                walks++
+                walkedAtMs = startedMs
+                rewalkAsked = false
+                drops to commits
+            }
+        var walked = false
+        val added: Boolean
+        try {
+            walkAll()
+            walked = true
+        } finally {
+            added =
+                synchronized(lock) {
+                    walks--
+                    // Review N1 (director decisions-7 §8): cleared only by a full re-walk that dropped nothing.
+                    if (walked && drops == dropsBefore) {
+                        dropped = false
+                        cleanAtMs = maxOf(cleanAtMs ?: startedMs, startedMs)
+                    }
+                    commits != commitsBefore
+                }
+        }
+        publish()
+        if (askRecovery && added) contained("overflow") { onOverflow() }
+    }
+
+    private fun walkAll() {
+        val now = currentRoots()
+        rootsNow = now
+        // A watched folder that is no longer there, or under no root of now (a messaging root gone), lost its watch,
+        // whether or not its end was seen.
+        val watchedNow = synchronized(lock) { watched.keys.toList() }
+        watchedNow.filterNot { isFolder(it) && now.any { r -> under(r.dir, it) } }.forEach { lost(it, publish = false) }
+        // An overflow folder that is gone is no longer left out of the watch (review m3).
+        val goneOver =
+            synchronized(lock) { overflow.toList() }
+                .filterNot { isFolder(it) && now.any { r -> under(r.dir, it) } }
+                .toSet()
+        if (goneOver.isNotEmpty()) synchronized(lock) { overflow.removeAll(goneOver) }
+        val candidates = mutableListOf<Triple<WatchedRoot, File, Int>>()
+        for (root in now) {
+            if (!isFolder(root.dir)) {
+                lost(root.dir, publish = false)
+                continue
+            }
+            synchronized(lock) { missing.remove(root.dir) }
+            for ((dir, depth) in walk(root, ::listed)) candidates += Triple(root, dir, depth)
+        }
+        val known = candidates.mapTo(HashSet()) { it.second }
+        // The roots, the known messaging folders and the folders in use first: empty ones cannot take their slots.
+        candidates
+            .map { it to rank(it.second) }
+            .sortedBy { it.second }
+            .forEach { (c, r) ->
+                val (root, dir, depth) = c
+                if (add(root, dir, depth, replace = false, rank = r)) relist(root, dir, depth, known)
+            }
+    }
+
+    /**
+     * The roots as they are now (review NR3-1, director decisions-7 §15.1): the required [roots] (`Download`, missing
+     * while it is gone) and the [optionalRoots] that exist now (the messaging folders, read again at every walk: one
+     * that appears is watched, one that is gone is not missing). A list that cannot be read is a drop, and the last one
+     * read stands meanwhile.
+     */
+    @Suppress("TooGenericExceptionCaught") // An unreadable list is a gap, never a stop.
+    private fun currentRoots(): List<WatchedRoot> {
+        val optional =
+            try {
+                optionalRoots()
+            } catch (e: RuntimeException) {
+                safeLog("file watch: the messaging folders could not be read", e)
+                synchronized(lock) { drop() }
+                rootsNow.filterNot { r -> roots.any { it.dir == r.dir } }
+            }
+        return (roots + optional.filterNot { o -> roots.any { it.dir == o.dir } }).distinctBy { it.dir }
+    }
+
+    private fun under(
+        root: File,
+        dir: File,
+    ): Boolean = dir == root || dir.path.startsWith(root.path.trimEnd('/') + "/")
+
+    /**
+     * Review NR-1: [dir] was listed before its watch started, so a folder made in between raised no event. Once the
+     * watch is committed, [dir] is listed again (watch, then list): a subfolder that is not [known] to the walk, nor
+     * watched, nor in the overflow is handled as a new folder; a listing that fails is a drop. Returns [dir]'s files
+     * (empty when it could not be listed).
+     */
+    private fun relist(
+        root: WatchedRoot,
+        dir: File,
+        depth: Int,
+        known: Set<File>,
+    ): List<File> {
+        val entries = listed(dir) ?: return emptyList()
+        if (depth < root.maxDepth) {
+            entries
+                .filter { it !in known && isFolder(it) }
+                .filter { synchronized(lock) { it !in watched && it !in overflow } }
+                .forEach { queueNewFolder(root, it, depth + 1) }
+        }
+        return entries.filter { it.isFile }
+    }
+
+    /**
+     * [newFolder] off the observers' thread ([handOff]); counted as a walk from now, so the watch is not complete
+     * while it waits (review NR-1). A hand-off that throws leaves the folder unwatched: a drop.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun queueNewFolder(
+        root: WatchedRoot,
+        dir: File,
+        depth: Int,
+    ) {
+        synchronized(lock) { walks++ }
+        try {
+            handOff {
+                try {
+                    contained("new folder") { newFolder(root, dir, depth) }
+                } finally {
+                    synchronized(lock) { walks-- }
+                    publish()
+                }
+            }
+        } catch (e: RuntimeException) {
+            safeLog("file watch: a new folder could not be handed off", e)
+            synchronized(lock) {
+                walks--
+                drop()
+            }
+            publish()
+        }
+    }
+
+    /** A folder's entries for a walk; one that cannot be listed hides its subfolders: a drop (review N1). */
+    private fun listed(dir: File): List<File>? {
+        val entries = listDir(dir)
+        if (entries == null) synchronized(lock) { drop() }
+        return entries
+    }
+
+    /** Under [lock]: a folder is neither watched nor listed. */
+    private fun drop() {
+        dropped = true
+        drops++
+    }
+
+    fun coverage(): WatchCoverage = synchronized(lock) { coverageLocked() }
+
+    /** Under [lock]: the coverage as it reads now. */
+    private fun coverageLocked(): WatchCoverage =
+        WatchCoverage(
+            watched.keys.toList(),
+            overflow.toList(),
+            missing.toList(),
+            unlisted = dropped || walks > 0,
+            stale = stale(),
+        )
+
+    /**
+     * Whether the host's backstop should re-walk now: no walk known, or the last one started [periodMs] ago or more
+     * (or ahead of the monotonic clock). Read every minute by the host (review NR3-4).
+     */
+    fun rewalkDue(periodMs: Long = REWALK_PERIOD_MS): Boolean =
+        synchronized(lock) {
+            val at = walkedAtMs ?: return@synchronized true
+            val now = elapsedMs()
+            now < at || now - at >= periodMs
+        }
+
+    /** Under [lock]: no clean re-walk known, or one older than two periods (or ahead of the monotonic clock). */
+    private fun stale(): Boolean {
+        val at = cleanAtMs ?: return true
+        val now = elapsedMs()
+        return now < at || now - at > 2 * REWALK_PERIOD_MS
+    }
 
     /** Stops every observer. */
     fun stop() {
@@ -55,36 +321,131 @@ class FileWatcher(
                 watched.values.toList().also {
                     watched.clear()
                     overflow.clear()
+                    missing.clear()
+                    cleanAtMs = null
+                    walkedAtMs = null
+                    rewalkAsked = false
                 }
             }
         all.forEach { contained("stop") { it.stop() } }
+        publish()
     }
 
-    // Already watched, over the limit, or refused by the system: each its own end. Any failure of the factory (a
-    // folder gone meanwhile, the system's limit of watches) sends the folder to the 15-minute check.
+    // Already watched (unless [replace]), over the limit, or refused by the system: each its own end. Over the limit,
+    // a folder that comes before a watched one ([rank]) takes its slot, and that one goes to the overflow (audit C-3).
+    // Any failure of the factory (a folder gone meanwhile, the system's limit of watches, a watch the system did not
+    // start) sends the folder to the overflow, tried again at the next refresh, and left meanwhile to the recovery
+    // scans and the 15-minute check. The factory (the system call and its check) and the ranks (a listing each) run
+    // outside [lock], so the events of the folders already watched are never held by them (review m4).
+    // Returns whether this call committed a watch on [dir].
     @Suppress("ReturnCount", "TooGenericExceptionCaught")
     private fun add(
         root: WatchedRoot,
         dir: File,
         depth: Int,
-    ) {
-        synchronized(lock) {
-            if (dir in watched || dir in overflow) return
-            if (watched.size >= WatchedFolders.MAX_DIRS) {
-                overflow += dir
-                return
+        replace: Boolean,
+        rank: Int = rank(dir),
+    ): Boolean {
+        val old = synchronized(lock) { if (replace) watched.remove(dir) else null }
+        old?.let { contained("stop") { it.stop() } }
+        val full =
+            synchronized(lock) {
+                if (dir in watched) return false
+                // Review N2: an overflow folder stays listed until its watch is committed ([commit]).
+                watched.size >= maxDirs
             }
+        val victim = if (full) victimFor(rank) else null
+        if (full && victim == null) {
+            synchronized(lock) { overflowed(dir) }
+            return false
         }
         val observer =
             try {
-                observerFactory(dir) { event, name -> contained("event") { onEvent(root, dir, depth, event, name) } }
+                observerFactory(dir) { event, name ->
+                    contained("event") { onEvent(root, dir, depth, event, name) }
+                }
             } catch (e: RuntimeException) {
                 safeLog("file watch: a folder could not be watched", e)
-                synchronized(lock) { overflow += dir }
-                return
+                val there = isFolder(dir)
+                synchronized(lock) { if (there) overflowed(dir) else overflow.remove(dir) }
+                return false
             }
-        synchronized(lock) { watched[dir] = observer }
+        val unused = synchronized(lock) { commit(dir, observer, victim) }
+        unused.forEach { contained("stop") { it.stop() } }
+        return unused.none { it === observer }
     }
+
+    /**
+     * Under [lock]: [observer] watches [dir], in [victim]'s slot when the watch is full. Returns the observers to stop:
+     * [victim]'s, or [observer] itself when another add won the folder or the slot meanwhile.
+     */
+    private fun commit(
+        dir: File,
+        observer: Stoppable,
+        victim: File?,
+    ): List<Stoppable> {
+        val unused = mutableListOf<Stoppable>()
+        val slot = watched.size < maxDirs || (victim != null && victim in watched)
+        when {
+            dir in watched -> {
+                unused += observer
+            }
+
+            !slot -> {
+                overflowed(dir)
+                unused += observer
+            }
+
+            else -> {
+                if (watched.size >= maxDirs && victim != null) {
+                    watched.remove(victim)?.let(unused::add)
+                    overflowed(victim)
+                }
+                watched[dir] = observer
+                overflow.remove(dir)
+                commits++
+            }
+        }
+        return unused
+    }
+
+    /** The last watched folder that comes after [rank]; null when none does. Ranked outside [lock] (review m4). */
+    private fun victimFor(rank: Int): File? {
+        if (rank >= RANK_EMPTY) return null
+        val now = synchronized(lock) { watched.keys.toList() }
+        return now
+            .map { it to rank(it) }
+            .filter { it.second > rank }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    /** Under [lock]: [dir] is left out of the watch; at most [MAX_OVERFLOW] are listed (review m3). */
+    private fun overflowed(dir: File) {
+        if (dir in overflow) return
+        if (overflow.size < maxOverflow) overflow += dir else drop()
+    }
+
+    /**
+     * Which folders take the slots first (audit C-3): a root, then a known messaging folder that saves into
+     * `Download` ([WatchedFolders.KNOWN_SUBFOLDERS]) or one inside it, then a folder with something in it, then an
+     * empty one ([RANK_EMPTY]).
+     */
+    private fun rank(dir: File): Int =
+        when {
+            rootsNow.any { it.dir == dir } -> RANK_ROOT
+            known(dir) -> RANK_KNOWN
+            dir.list()?.isNotEmpty() == true -> RANK_IN_USE
+            else -> RANK_EMPTY
+        }
+
+    private fun known(dir: File): Boolean =
+        rootsNow.any { root ->
+            WatchedFolders.KNOWN_SUBFOLDERS.any { name ->
+                val k = File(root.dir, name)
+                dir == k || dir.path.startsWith(k.path + "/")
+            }
+        }
 
     private fun onEvent(
         root: WatchedRoot,
@@ -93,14 +454,23 @@ class FileWatcher(
         event: Int,
         name: String?,
     ) {
-        if (name.isNullOrEmpty()) return
+        counted()
         val mask = event and FileObserver.ALL_EVENTS
+        if (name.isNullOrEmpty()) {
+            // The watched folder itself was deleted or moved: its watch is over (audit C-1).
+            if (mask and (FileObserver.DELETE_SELF or FileObserver.MOVE_SELF) != 0) lost(dir, publish = true)
+            return
+        }
         val target = File(dir, name)
-        val isDir = target.isDirectory && !Files.isSymbolicLink(target.toPath())
+        if (mask and (FileObserver.DELETE or FileObserver.MOVED_FROM) != 0) {
+            if (synchronized(lock) { target in watched || target in overflow }) lost(target, publish = true)
+            return
+        }
+        val isDir = isFolder(target)
         when {
             isDir && mask and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 -> {
-                val movedIn = mask and FileObserver.MOVED_TO != 0
-                if (depth < root.maxDepth) newFolder(root, target, depth + 1, handOn = movedIn)
+                // Listed off the observers' shared thread (audit D-2): a big folder never holds other folders' events.
+                if (depth < root.maxDepth) queueNewFolder(root, target, depth + 1)
             }
 
             !isDir && mask and (FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) != 0 -> {
@@ -109,25 +479,126 @@ class FileWatcher(
         }
     }
 
-    /** A folder created or moved in: watched (with its subfolders within depth); a moved one's files are handed on. */
+    /**
+     * Audit C-5: the system's event queue overflows in a flood, and that overflow reaches no watch (it has no
+     * folder). [BURST_EVENTS] events within [BURST_WINDOW_NS] ask for a recovery scan, once per window, and are a
+     * drop (review NR-2): the events of new folders may be lost, so the watch is not complete until a full re-walk
+     * drops nothing. An overflow without such a burst (a stalled observer thread) is not seen (docs/android.md).
+     */
+    private fun counted() {
+        val now = nanos()
+        val burst =
+            synchronized(burstLock) {
+                if (burstStart == Long.MIN_VALUE || now - burstStart > BURST_WINDOW_NS) {
+                    burstStart = now
+                    burstEvents = 0
+                }
+                ++burstEvents == BURST_EVENTS
+            }
+        if (!burst) return
+        synchronized(lock) { drop() }
+        publish()
+        contained("overflow") { onOverflow() }
+    }
+
+    /**
+     * [dir] is gone (deleted, or moved away): its watch and its subfolders' end, and none of them stays in the
+     * overflow. A root gone is missing. A recovery scan is asked for when this came from an event.
+     */
+    private fun lost(
+        dir: File,
+        publish: Boolean,
+    ) {
+        val prefix = dir.path.trimEnd('/') + "/"
+        val under: (File) -> Boolean = { it == dir || it.path.startsWith(prefix) }
+        val ended =
+            synchronized(lock) {
+                val gone = watched.keys.filter(under)
+                overflow.removeAll(under)
+                // Only a required root is missing when gone; a messaging root gone is no gap (review NR3-1).
+                if (roots.any { it.dir == dir }) missing += dir
+                gone.mapNotNull { watched.remove(it) }
+            }
+        ended.forEach { contained("stop") { it.stop() } }
+        if (publish) {
+            publish()
+            contained("overflow") { onOverflow() }
+        }
+    }
+
+    /**
+     * A folder created or moved in: watched (with its subfolders within depth), replacing a watch of the same path
+     * whose end was not seen. Each folder is listed again after its watch starts ([relist], review NR-1), and the files
+     * already in it are handed on (created or moved in alike: a file closed before the watch raised no event; one
+     * closed after it raises one too, and the queue takes a path once), at most [MAX_HAND_ON]: past that, [onOverflow]
+     * asks for a recovery scan, which lists them. Runs counted as a walk ([queueNewFolder]).
+     */
     private fun newFolder(
         root: WatchedRoot,
         dir: File,
         depth: Int,
-        handOn: Boolean,
     ) {
+        // Gone before its hand-off (created and deleted at once): nothing to watch, nothing left over (review m3).
+        if (!isFolder(dir)) return
         val sub = WatchedRoot(dir, root.maxDepth - depth)
-        for ((d, level) in walk(sub)) {
-            add(root, d, depth + level)
-            if (handOn) {
-                d
-                    .listFiles()
-                    .orEmpty()
-                    .filter { it.isFile }
-                    .forEach { f -> contained("moved folder") { onPath(f) } }
-            }
+        var left = MAX_HAND_ON
+        val folders = walk(sub, ::listed)
+        val known = folders.mapTo(HashSet()) { it.first }
+        for ((d, level) in folders) {
+            add(root, d, depth + level, replace = true)
+            val files = relist(root, d, depth + level, known)
+            if (left >= 0) left = handOnFiles(files, left)
         }
+        if (left < 0) contained("overflow") { onOverflow() }
     }
+
+    /** Hands on at most [left] of [files]; returns how many more may go, or -1 once some were left over. */
+    private fun handOnFiles(
+        files: List<File>,
+        left: Int,
+    ): Int {
+        files.take(left).forEach { f -> contained("new folder's file") { onPath(f) } }
+        return if (files.size > left) -1 else left - files.size
+    }
+
+    /**
+     * Publishes the coverage as it reads now. Review NR3-4 (director decisions-7 §15.5): a publish that finds no walk
+     * started within two periods (a phone asleep for hours: the monotonic clock counts the sleep) publishes it stale,
+     * never complete, and asks for a re-walk at once ([handOff]), once: the stale state lasts one re-walk. A walk that
+     * ran and was not clean asks for none here (no loop): the host's tick re-walks it every period.
+     */
+    private fun publish() {
+        val (now, ask) =
+            synchronized(lock) {
+                val c = coverageLocked()
+                val ask = c.stale && overdue() && !rewalkAsked
+                if (ask) rewalkAsked = true
+                c to ask
+            }
+        liveState.value = now
+        if (ask) contained("re-walk") { handOff { contained("re-walk") { refresh() } } }
+    }
+
+    /** Under [lock]: a walk started in this run, and none for more than two periods (or one ahead of the clock). */
+    private fun overdue(): Boolean {
+        val at = walkedAtMs ?: return false
+        val now = elapsedMs()
+        return now < at || now - at > 2 * REWALK_PERIOD_MS
+    }
+
+    /**
+     * Something outside the watcher dropped a file the watch saw (matrix F-1: the debouncer's cap): a drop, the same
+     * rule as a burst (review NR-2), so the watch is not complete until a full re-walk drops nothing.
+     */
+    fun dropped() {
+        synchronized(lock) { drop() }
+        publish()
+    }
+
+    /** Publishes the coverage as it reads now (its age included): the host's own re-walk calls it every period. */
+    fun republish() = publish()
+
+    private fun isFolder(f: File): Boolean = f.isDirectory && !Files.isSymbolicLink(f.toPath())
 
     @Suppress("TooGenericExceptionCaught") // An unreadable app op is no access.
     private fun granted(): Boolean =
@@ -151,6 +622,24 @@ class FileWatcher(
     }
 
     internal companion object {
+        private const val RANK_ROOT = 0
+        private const val RANK_KNOWN = 1
+        private const val RANK_IN_USE = 2
+        private const val RANK_EMPTY = 3
+
+        /** The most folders kept in the overflow (review m3); past it the watch is still not complete. */
+        const val MAX_OVERFLOW = 1_024
+
+        /** The most files of a folder moved in that are handed on one by one (audit D-2). */
+        const val MAX_HAND_ON = 512
+
+        /** Events in one window that make a burst (Android queues 16 384 events before it drops them). */
+        const val BURST_EVENTS = 4_096
+        const val BURST_WINDOW_NS = 1_000_000_000L
+
+        /** How often the host re-walks the folders by itself (director decisions-7 §11). */
+        const val REWALK_PERIOD_MS = 15 * 60_000L
+
         /** The folders of [root], breadth first, with their depth: the root, then down to its depth. No links. */
         fun walk(
             root: WatchedRoot,
@@ -170,12 +659,17 @@ class FileWatcher(
             return out
         }
 
-        /** The real observer: `CLOSE_WRITE | MOVED_TO | CREATE` on [dir], started at once. */
+        /**
+         * The real observer on [dir], started at once: `CLOSE_WRITE | MOVED_TO | CREATE`, and the ends of folders
+         * (`DELETE_SELF | MOVE_SELF | DELETE | MOVED_FROM`, audit C-1).
+         */
         fun androidObserver(
             dir: File,
             callback: (Int, String?) -> Unit,
         ): Stoppable {
-            val mask = FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.CREATE
+            val mask =
+                FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.CREATE or FileObserver.DELETE_SELF or
+                    FileObserver.MOVE_SELF or FileObserver.DELETE or FileObserver.MOVED_FROM
             val observer =
                 object : FileObserver(dir, mask) {
                     override fun onEvent(
@@ -184,6 +678,10 @@ class FileWatcher(
                     ) = callback(event, path)
                 }
             observer.startWatching()
+            // `startWatching` does not throw when the system refuses the watch (audit C-3): checked by its effect.
+            val started = InotifyProbe.watching(dir)
+            if (!started) observer.stopWatching()
+            check(started) { "file watch: the system did not start the watch" }
             return Stoppable { observer.stopWatching() }
         }
     }

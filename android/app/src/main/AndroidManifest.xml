@@ -141,6 +141,17 @@
             android:name=".files.FileActionReceiver"
             android:exported="false" />
 
+        <!-- The clock or the time zone changed (audit K-1): the file module's periodic work is scheduled again. Protected
+             system broadcasts, exempt from the implicit-broadcast limits; nobody else can send them. -->
+        <receiver
+            android:name=".files.ClockChangeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <!-- System broadcasts reach a non-exported receiver; nobody else can send these protected actions. -->
         <receiver
             android:name=".filter.BootReceiver"

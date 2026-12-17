@@ -7,6 +7,9 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.files.CheckAge
+import io.github.egt17baa.egtkorin.files.CheckStamp
+import io.github.egt17baa.egtkorin.files.ClockNow
 import io.github.egt17baa.egtkorin.files.FileScanProgress
 import io.github.egt17baa.egtkorin.files.FullScanCursor
 import io.github.egt17baa.egtkorin.files.QuarantineUsage
@@ -47,6 +50,18 @@ enum class FilesGap {
 
     /** Some file is only hashed (its analysis was cut) or could not be analysed. */
     SOME_UNANALYSED,
+
+    /** No full pass is known to have ended in the last 8 days (audit C-4). */
+    WEEKLY_OVERDUE,
+
+    /** No watcher covers everything and the 15-minute check is not known to have run in 45 minutes (audit C-4). */
+    PERIODIC_OVERDUE,
+
+    /** The watch is behind (a refused offer, or a long backlog): files are known to wait unanalysed (review I-1). */
+    WATCH_DELAYED,
+
+    /** File alerts cannot be shown (notifications or their channel off): a risk would reach no one (audit C-6). */
+    NOTIFICATIONS_OFF,
 }
 
 /**
@@ -79,8 +94,8 @@ data class FilesModuleState(
     val quarantine: QuarantineUsage = QuarantineUsage.EMPTY,
     /** Three analyzer deaths in a row stopped the last pass (`FileScanQueue.analyzerUnstable`). */
     val analyzerUnstable: Boolean = false,
-    /** A file alert would be shown now (`FileAlerts.canPost`). */
-    val notificationsAllowed: Boolean = true,
+    /** A file alert would be shown now (`FileAlerts.canPost`); false until read (review m1: unknown is not allowed). */
+    val notificationsAllowed: Boolean = false,
     /**
      * The settings, the full scan cursor, the rows, the quarantine or the watch could not be read: nothing is claimed.
      */
@@ -99,6 +114,8 @@ data class FilesModuleState(
     val fullExamined: Int = 0,
     /** When the last pass reached the end of its walk (complete or not: see [fullTruncated], [fullUnlisted]). */
     val lastFullDoneMs: Long? = null,
+    /** When the last complete pass started (`FullScanCursor.lastCompleteMs`; null: none known). */
+    val lastCompleteFullMs: Long? = null,
     /** What that pass found (a known match or a risk). */
     val lastFullFound: Int? = null,
     /** The pass met a cap of the walk (too many files or folders, too deep): it did not go through everything. */
@@ -139,17 +156,44 @@ data class FilesModuleState(
      * (review S-m2): meanwhile the shield is still checking, nothing is claimed and no gap line is shown.
      */
     val hashListRead: Boolean = true,
+    /** Offered files waiting for the queue (`FileScanQueue.waiting`). */
+    val queued: Int = 0,
+    /** The queue refused an offer, and no recovery scan has offered everything again since. */
+    val watchBehind: Boolean = false,
+    /** When the 15-minute check last ran to its end (null: no record). */
+    val periodicStamp: CheckStamp? = null,
+    /** The clocks now, read again every minute (null: not read, so every age is unknown and overdue). */
+    val clock: ClockNow? = null,
 ) {
+    /** The 15-minute check has no run within [CheckAge.PERIODIC_BOUND_MS] (audit C-4, K-3). */
+    val periodicOverdue: Boolean get() = CheckAge.overdue(periodicStamp, clock, CheckAge.PERIODIC_BOUND_MS)
+
+    /**
+     * No complete full pass ended within [CheckAge.WEEKLY_BOUND_MS] (audit C-4, K-3; review I-2: a truncated or
+     * unlisted pass does not count, and no record is overdue).
+     */
+    val weeklyOverdue: Boolean get() = CheckAge.wallOverdue(lastCompleteFullMs, clock, CheckAge.WEEKLY_BOUND_MS)
+
+    /**
+     * A running watch is behind (audit D-1): the queue refused an offer, or [FILES_DELAY_SHOWN] files or more wait.
+     * Then it is never shown as «Tiempo real», but as delayed, with the files waiting.
+     */
+    val watchDelayed: Boolean
+        get() =
+            (watch == WatchMode.REALTIME || watch == WatchMode.PARTIAL) &&
+                (watchBehind || queued >= FILES_DELAY_SHOWN)
+
     /**
      * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
      * pass that went through everything done, and its state readable. The 15-minute check is protection too, so a
      * [WatchMode.STOPPED] real-time watch does not lower it. Item 15 (CI I4): also a verified hash list installed, the
      * analyzer answering, and no file left only hashed, not analysed or analysed in part ([analysisGap], ruling m6).
+     * Audit C-4 and C-6: the checks run in time, and a file alert can be shown ([checksGap]).
      */
     val protects: Boolean
         get() =
             enabled && access && !accessUnknown && initialFullDone && !unreadable && hashListRead &&
-                analysisGap == null
+                analysisGap == null && checksGap == null
 
     /** Only with the module on: off is not a gap (the user's decision, 2026-12-10). */
     val gap: FilesGap?
@@ -159,7 +203,23 @@ data class FilesModuleState(
                 !access -> FilesGap.NO_ACCESS
                 !initialFullDone -> FilesGap.FIRST_FULL_SCAN_PENDING
                 !hashListRead -> null
-                else -> analysisGap
+                else -> analysisGap ?: checksGap
+            }
+
+    /**
+     * The checks that back the claim have not run in time (audit C-4): the full scan in 8 days, always; the 15-minute
+     * check in 45 minutes, unless a watcher covers everything now ([WatchMode.REALTIME]) and is not behind (review
+     * I-1: a delayed watch is a gap of its own, [watchDelayed]); and a file alert can be
+     * shown (C-6: a risk found while they are off reaches no one).
+     */
+    private val checksGap: FilesGap?
+        get() =
+            when {
+                weeklyOverdue -> FilesGap.WEEKLY_OVERDUE
+                (watch != WatchMode.REALTIME || watchDelayed) && periodicOverdue -> FilesGap.PERIODIC_OVERDUE
+                watchDelayed -> FilesGap.WATCH_DELAYED
+                !notificationsAllowed -> FilesGap.NOTIFICATIONS_OFF
+                else -> null
             }
 
     /**
@@ -206,9 +266,21 @@ fun filesCardText(files: FilesModuleState): Int =
         files.accessUnknown -> R.string.files_access_unknown
         !files.access -> R.string.files_card_no_access
         !files.initialFullDone -> R.string.files_card_first_full_pending
+        files.watchDelayed -> R.string.files_card_delayed
         files.watch == WatchMode.REALTIME -> R.string.files_card_realtime
+        files.watch == WatchMode.PARTIAL -> R.string.files_card_partial
+        else -> withoutWatcherCardText(files)
+    }
+
+/**
+ * No watcher covers it now: «cada 15 minutos» only while the check is known to be enqueued and to run (CRY-025, audit
+ * C-4); a stopped watch names the check only then.
+ */
+private fun withoutWatcherCardText(files: FilesModuleState): Int =
+    when {
+        files.watch == WatchMode.PERIODIC && files.periodicOverdue -> R.string.files_card_periodic_overdue
         files.watch == WatchMode.PERIODIC -> R.string.files_card_periodic
-        files.watch == WatchMode.UNSCHEDULED -> R.string.files_watch_stopped
+        files.periodicOverdue || files.watch == WatchMode.UNSCHEDULED -> R.string.files_watch_stopped
         else -> watchStoppedText(files.watchStoppedReason)
     }
 
@@ -223,6 +295,9 @@ fun watchStoppedText(reason: String?): Int =
         R.string.files_watch_stopped_periodic_on_no_cause
     }
 
+/** From this many files waiting, a running watch is shown as delayed (audit D-1). */
+const val FILES_DELAY_SHOWN = 100
+
 /** [S23]: the file module's gaps say `files_gap_*`. */
 fun filesGapText(gap: FilesGap): Int =
     when (gap) {
@@ -232,6 +307,10 @@ fun filesGapText(gap: FilesGap): Int =
         FilesGap.NOT_REMATCHED -> R.string.files_gap_not_rematched
         FilesGap.ANALYZER_NOT_ANSWERING -> R.string.files_gap_analyzer
         FilesGap.SOME_UNANALYSED -> R.string.files_gap_some_unanalysed
+        FilesGap.WEEKLY_OVERDUE -> R.string.files_gap_weekly_overdue
+        FilesGap.PERIODIC_OVERDUE -> R.string.files_gap_periodic_overdue
+        FilesGap.NOTIFICATIONS_OFF -> R.string.files_gap_notifications_off
+        FilesGap.WATCH_DELAYED -> R.string.files_gap_watch_delayed
     }
 
 /**
@@ -277,6 +356,8 @@ class FilesSources(
     val watch: Flow<WatchMode> = flowOf(WatchMode.PERIODIC),
     val stoppedReason: Flow<String?> = flowOf(null),
     val coverage: Flow<WatchCoverage> = flowOf(WatchCoverage(emptyList(), emptyList())),
+    /** `FileScanQueue.waiting`: offered files waiting for the queue. */
+    val queued: Flow<Int> = flowOf(0),
     val progress: Flow<FileScanProgress> = flowOf(FileScanProgress.IDLE),
     val fullRunning: Flow<Boolean> = flowOf(false),
     val analyzerUnstable: Flow<Boolean> = flowOf(false),
@@ -284,6 +365,10 @@ class FilesSources(
     val hashListAt: Flow<Long?> = flowOf(null),
     /** `FileAlerts.canPost`: a Binder call, never on the main thread. */
     val canPost: () -> Boolean = { true },
+    /** When the 15-minute check last ran to its end (audit C-4). */
+    val periodicLast: Flow<CheckStamp?> = flowOf(null),
+    /** The clocks, read again every minute, so that ages grow while nothing else changes. */
+    val clock: Flow<ClockNow?> = flowOf(null),
 )
 
 /**
@@ -291,7 +376,8 @@ class FilesSources(
  * the cursor, the rows or the quarantine (not a cancellation) is logged, marks the state [FilesModuleState.unreadable]
  * and is retried with the 1 s → 60 s backoff; the next good read clears it. The access, the watch, the progress and
  * the work state are followed apart (a failure reads as the fail-safe value: unknown access, no work running). The
- * permission and [FilesSources.canPost] are read at start and on every [refresh], in the collector's context.
+ * permission is read at start and on every [refresh]; [FilesSources.canPost] also on every [FilesSources.clock] tick,
+ * in the collector's context.
  */
 fun filesModule(
     sources: FilesSources,
@@ -304,6 +390,11 @@ fun filesModule(
         val faults = MutableStateFlow(emptySet<FilesFault>())
         val fault = { f: FilesFault, on: Boolean -> faults.update { if (on) it + f else it - f } }
         followReads(sources, state, fault, log)
+        // A failure reads as not allowed (review m1).
+        val readCanPost = {
+            val allowed = contained(log, "notification state") { sources.canPost() } ?: false
+            state.update { it.copy(notificationsAllowed = allowed) }
+        }
         launch {
             sources.progress
                 .catch { emit(FileScanProgress.IDLE) }
@@ -315,6 +406,12 @@ fun filesModule(
                     log("files module: full scan work state unreadable", e)
                     state.update { it.copy(fullRunning = false) }
                 }.collect { running -> state.update { it.copy(fullRunning = running) } }
+        }
+        launch {
+            // An unreadable record or clock is unknown: every age is overdue (audit K-3).
+            combine(sources.periodicLast, sources.clock, ::Pair)
+                .catch { emit(null to null) }
+                .collect { (stamp, now) -> state.update { it.copy(periodicStamp = stamp, clock = now) } }
         }
         launch {
             sources.analyzerUnstable
@@ -332,9 +429,14 @@ fun filesModule(
         launch {
             refresh.onStart { emit(Unit) }.collect {
                 contained(log, "access") { sources.checkAccess() }
-                val allowed = contained(log, "notification state") { sources.canPost() } ?: false
-                state.update { it.copy(notificationsAllowed = allowed) }
+                readCanPost()
             }
+        }
+        launch {
+            // No broadcast tells a revoked notification permission: the one-minute tick reads it again (review N5).
+            sources.clock
+                .catch { }
+                .collect { readCanPost() }
         }
         combine(state, faults, ::withFaults).collect { send(it) }
     }
@@ -387,13 +489,15 @@ private fun CoroutineScope.followReads(
             }
     }
     launch {
-        combine(sources.watch, sources.stoppedReason, sources.coverage) { mode, reason, coverage ->
+        combine(sources.watch, sources.stoppedReason, sources.coverage, sources.queued) { mode, reason, coverage, n ->
             { s: FilesModuleState ->
                 s.copy(
                     watch = mode,
                     watchStoppedReason = reason,
                     folders = coverage.watched.map { it.path },
                     overflowFolders = coverage.overflow.size,
+                    watchBehind = coverage.behind,
+                    queued = n,
                 )
             }
         }.retryWithBackoff { e ->
@@ -433,6 +537,7 @@ private fun stored(
             fullPassPending = cursor.passStartedMs != null,
             fullExamined = cursor.examined,
             lastFullDoneMs = cursor.lastDoneMs,
+            lastCompleteFullMs = cursor.lastCompleteMs,
             lastFullFound = cursor.lastFound,
             fullTruncated = cursor.truncated,
             fullUnlisted = cursor.unlisted,

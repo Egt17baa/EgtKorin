@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,6 +24,12 @@ interface WatchRun {
     fun start(): WatchCoverage
 
     fun stop()
+
+    /** The coverage as it changes after [start] (a folder lost, added, or sent to the overflow; audit C-1, C-3). */
+    val changes: Flow<WatchCoverage> get() = emptyFlow()
+
+    /** Watches again what it can: a root back after it was lost, a folder that was missed. */
+    fun refresh() = Unit
 }
 
 /** Starts `FileWatchService`; throws when Android refuses (`ForegroundServiceStartNotAllowedException`). */
@@ -35,6 +42,9 @@ interface PeriodicCheck {
     fun enable()
 
     fun disable()
+
+    /** Enqueues it again with a new schedule (audit K-1: a clock set back may have left it a year ahead). */
+    fun reschedule() = enable()
 }
 
 /**
@@ -111,6 +121,7 @@ class WatchCoordinator(
     private var serviceRequested = false
     private var refused: String? = null
     private var run: WatchRun? = null
+    private var following: Job? = null
     private var runHolder: WatchOwner? = null
     private var periodicOn: Boolean? = null
     private var lastOwner: WatchOwner? = null
@@ -150,8 +161,18 @@ class WatchCoordinator(
             serviceRequested = false
             access.check()
             evaluate()
+            run?.let { contained("watch refresh") { it.refresh() } }
         }
     }
+
+    /**
+     * The clock changed, or the last 15-minute check is in the future or late (audit K-1): the periodic work is
+     * enqueued again with a new schedule, only while the module wants it (the last write enabled it).
+     */
+    fun reschedulePeriodic() =
+        post {
+            if (periodicOn == true) contained("periodic reschedule") { periodic.reschedule() }
+        }
 
     /** Waits at most [timeoutMs] for the first decision (the boot receiver); false if none came in time. */
     suspend fun awaitDecision(timeoutMs: Long): Boolean = withTimeoutOrNull(timeoutMs) { decided.await() } != null
@@ -255,10 +276,16 @@ class WatchCoordinator(
     private fun publishMode(owner: WatchOwner) {
         // [S14]: STOPPED only with the 15-minute check enqueued.
         val stopped = owner == WatchOwner.SERVICE && refused != null && periodicOn == true
+        val covered = coverageState.value
         modeState.value =
             when {
-                runHolder != null -> WatchMode.REALTIME
+                // Audit C-1, C-3: «Tiempo real» only while everything it should cover is watched now.
+                runHolder != null && covered.complete -> WatchMode.REALTIME
+
+                runHolder != null && covered.watched.isNotEmpty() -> WatchMode.PARTIAL
+
                 stopped -> WatchMode.STOPPED
+
                 else -> withoutWatcher()
             }
         reasonState.value = if (stopped) refused else null
@@ -281,7 +308,11 @@ class WatchCoordinator(
 
     /** The run of [holder] (null: none). A new holder is a new run, so a new recovery scan (spec §5.4, «traspaso»). */
     private fun host(holder: WatchOwner?) {
-        if (holder == runHolder) return
+        if (holder == runHolder) {
+            // The same holder, but not everything watched (audit C-2: nothing at its start, a root lost): again.
+            if (!coverageState.value.complete) run?.let { contained("watch refresh") { it.refresh() } }
+            return
+        }
         stopRun()
         val next = holder?.let { contained("watch start") { newRun() } }
         val covered = next?.let { contained("watch start") { it.start() } }
@@ -292,15 +323,32 @@ class WatchCoordinator(
         run = next
         runHolder = holder
         coverageState.value = covered
+        following = scope.launch { follow(next) }
     }
 
+    /** The run's coverage after its start (audit C-1): every change is shown, and decides «Tiempo real». */
+    private suspend fun follow(followed: WatchRun) {
+        followed.changes.collect { covered ->
+            if (run !== followed) return@collect
+            coverageState.value = covered
+            lastOwner?.let { publishMode(it) }
+        }
+    }
+
+    /** Watches again what the run can (a root back, a folder missed): the app opens, or the 15-minute check runs. */
+    fun refresh() = post { run?.let { contained("watch refresh") { it.refresh() } } }
+
     private fun stopRun() {
+        following?.cancel()
+        following = null
         run?.let { contained("watch stop") { it.stop() } }
         run = null
         runHolder = null
         coverageState.value = NO_COVERAGE
         filterHostingState.value = false
-        if (modeState.value == WatchMode.REALTIME) modeState.value = withoutWatcher()
+        if (modeState.value == WatchMode.REALTIME || modeState.value == WatchMode.PARTIAL) {
+            modeState.value = withoutWatcher()
+        }
     }
 
     private fun requestService() {

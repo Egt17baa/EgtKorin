@@ -76,7 +76,10 @@ class FullScanRunner(
         if (!Absence.granted(access)) return FullScanOutcome(0, 0, 0, false, false, 0.0)
         var c = cursor.read()
         if (c.passStartedMs == null) {
-            c = FullScanCursor(began, null, 0, 0, c.lastDoneMs, c.lastFound, c.initialDoneMs)
+            val done = c
+            c =
+                FullScanCursor(began, null, 0, 0, done.lastDoneMs, done.lastFound, done.initialDoneMs)
+                    .copy(lastCompleteMs = done.lastCompleteMs)
             cursor.write(c)
         }
         examinedState.value = c.examined
@@ -101,6 +104,9 @@ class FullScanRunner(
                     lastDoneMs = now,
                     lastFound = c.found,
                     initialDoneMs = c.initialDoneMs ?: now.takeIf { complete },
+                    // Review I-2: only a pass that went through everything backs the weekly freshness; review N3: as
+                    // fresh as its start (a pass resumed over days covered its first part days ago).
+                    lastCompleteMs = if (complete) c.passStartedMs ?: now else c.lastCompleteMs,
                 )
         }
         cursor.write(c)
@@ -169,7 +175,7 @@ class FullScanRunner(
             val gone =
                 results
                     .under(root.path)
-                    .filter { it.scannedAtMs < startedAt && !walker.excludes(it.path) }
+                    .filter { Absence.stampedBefore(it.scannedAtMs, startedAt) && !walker.excludes(it.path) }
                     .map { it.path }
                     .filter { Absence.established(File(it), access, fresh, root) }
             // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.

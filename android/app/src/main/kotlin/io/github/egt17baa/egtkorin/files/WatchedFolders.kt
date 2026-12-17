@@ -12,16 +12,15 @@ data class WatchedRoot(
 
 /**
  * What is watched (spec Plan 5b §5.4, «Qué se vigila»): `Download` of the primary shared storage, two levels deep, and
- * the messaging apps' folders of received files **only** when a primary source (the app's documentation or source
- * code) fixes their path ([MESSAGING]). A folder that does not exist, or cannot be read ([roots]' `exists`), is not
- * watched. At most [MAX_DIRS] folders: the rest go to the 15-minute check ([WatchCoverage.overflow]).
+ * the folders of [MESSAGING] that exist (director decisions-7 §12.3). A folder that does not exist, or cannot be read
+ * ([roots]' `exists`), is not watched. At most [MAX_DIRS] folders: the rest go to the 15-minute check
+ * ([WatchCoverage.overflow]).
  *
- * Sources read on 2026-12-11 (docs/android.md, «Vigilancia»): Telegram (DrKLO/Telegram `4a0740d`,
- * `MediaController.saveFile`) and Signal (signalapp/Signal-Android `ad9eb06`, `SaveAttachmentUtil`) save a document
- * the user keeps into `Download/Telegram` and `Download/Signal`, which `Download` already covers; Telegram keeps what
- * it downloads in its own `Android/data` folder, which no other app can read since Android 11. WhatsApp has no
- * published source or documentation of its folders: its candidates are [UNVERIFIED], not watched, and the weekly full
- * scan covers them.
+ * The [MESSAGING] folders are watched by path, as any folder that exists: nothing is claimed about where any app saves
+ * (the screen lists the watched folders by path). Sources read on 2026-12-11 (docs/android.md, «Vigilancia»): Telegram
+ * (DrKLO/Telegram `4a0740d`, `MediaController.saveFile`) and Signal (signalapp/Signal-Android `ad9eb06`,
+ * `SaveAttachmentUtil`) save a document the user keeps into `Download/Telegram` and `Download/Signal`, which `Download`
+ * already covers. The other paths have no primary source; the device list keeps a row to confirm them.
  */
 object WatchedFolders {
     const val MAX_DIRS = 64
@@ -31,16 +30,23 @@ object WatchedFolders {
 
     private const val DOWNLOADS = "Download"
 
-    /** Messaging folders with a primary source, relative to the primary storage (depth 0). None today, see above. */
-    private val MESSAGING: List<String> = emptyList()
+    /**
+     * The folders under `Download` that the messaging apps with a primary source save into (Telegram, Signal; see
+     * above): over [MAX_DIRS], they are watched before any other subfolder (audit C-3).
+     */
+    val KNOWN_SUBFOLDERS: List<String> = listOf("Telegram", "Signal")
 
-    /** The candidates of the plan without a primary source: never watched (the manual list of docs/android.md). */
-    val UNVERIFIED: List<String> =
+    /**
+     * Folders watched when they exist, relative to the primary storage (depth 0): the messaging candidates of the plan
+     * (director decisions-7 §12.3), by path only.
+     */
+    val MESSAGING: List<String> =
         listOf(
             "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents",
             "WhatsApp/Media/WhatsApp Documents",
             "Telegram/Telegram Documents",
             "Android/media/org.telegram.messenger/Telegram/Telegram Documents",
+            "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Documents",
         )
 
     /** The roots under [primary] (the primary shared storage) that [exists] says are there and readable. */
@@ -48,6 +54,27 @@ object WatchedFolders {
         primary: File,
         exists: (File) -> Boolean,
     ): List<WatchedRoot> = roots(primary, exists, MESSAGING)
+
+    /**
+     * The root the watch requires (audit C-2): `Download`, there or not, so that its absence is seen as missing (never
+     * as «nothing to watch»).
+     */
+    fun required(primary: File): List<WatchedRoot> = listOf(WatchedRoot(File(primary, DOWNLOADS), DOWNLOADS_DEPTH))
+
+    /**
+     * The messaging folders that [exists] says are there now: the watch reads them again at every walk (review NR3-1,
+     * director decisions-7 §15.1), so one that appears is watched and one that is gone is no gap.
+     */
+    fun messaging(
+        primary: File,
+        exists: (File) -> Boolean,
+    ): List<WatchedRoot> = messaging(primary, exists, MESSAGING)
+
+    internal fun messaging(
+        primary: File,
+        exists: (File) -> Boolean,
+        messaging: List<String>,
+    ): List<WatchedRoot> = messaging.map { WatchedRoot(File(primary, it), 0) }.filter { exists(it.dir) }
 
     internal fun roots(
         primary: File,

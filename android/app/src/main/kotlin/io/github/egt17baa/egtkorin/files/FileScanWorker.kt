@@ -213,12 +213,16 @@ class FileScanWorker internal constructor(
 class PeriodicFileCheck(
     private val checkAccess: () -> Boolean,
     private val recovery: (FileOffers) -> RecoveryScan,
+    /** Records that the check ran to its end (audit C-4): only then, never for a run without access or stopped. */
+    private val ran: suspend () -> Unit = {},
     private val scan: suspend (Collection<String>, ScanCause) -> PassResult,
 ) {
     suspend fun run(): Boolean {
         if (!checkAccess()) return true
         val paths = LinkedHashSet<String>()
         recovery { path -> paths.add(path) || true }.run()
-        return !scan(paths, ScanCause.PERIODIC).stoppedForCrashes
+        val done = !scan(paths, ScanCause.PERIODIC).stoppedForCrashes
+        if (done) ran()
+        return done
     }
 }

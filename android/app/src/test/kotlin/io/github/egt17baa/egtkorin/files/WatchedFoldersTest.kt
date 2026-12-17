@@ -3,7 +3,6 @@
 package io.github.egt17baa.egtkorin.files
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -14,7 +13,7 @@ class WatchedFoldersTest {
 
     @Test
     fun downloads_watched_two_levels_deep() {
-        assertEquals(listOf(WatchedRoot(download, 2)), WatchedFolders.roots(primary) { true })
+        assertEquals(listOf(WatchedRoot(download, 2)), WatchedFolders.roots(primary) { it == download })
         assertEquals(64, WatchedFolders.MAX_DIRS)
     }
 
@@ -32,19 +31,41 @@ class WatchedFoldersTest {
     }
 
     @Test
-    fun only_folders_with_a_primary_source_are_watched() {
-        // None of the candidate messaging folders has a primary source (docs/android.md, «Vigilancia»): an existing
-        // one is not watched; the weekly scan covers it. Telegram and Signal save into Download/… (watched).
-        val candidates =
+    fun the_messaging_folders_are_watched_when_they_exist() {
+        // Director decisions-7 §12.3: watched by path when they exist (nothing is promised about any app).
+        val folders =
             listOf(
                 "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents",
                 "WhatsApp/Media/WhatsApp Documents",
                 "Telegram/Telegram Documents",
                 "Android/media/org.telegram.messenger/Telegram/Telegram Documents",
+                "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Documents",
             )
-        val roots = WatchedFolders.roots(primary) { true }
+        val all = WatchedFolders.roots(primary) { true }
+        assertEquals(listOf(WatchedRoot(download, 2)) + folders.map { WatchedRoot(File(primary, it), 0) }, all)
+        assertEquals(all, WatchedFolders.required(primary) + WatchedFolders.messaging(primary) { true })
 
-        assertTrue(candidates.none { c -> roots.any { it.dir == File(primary, c) } })
-        assertTrue(candidates.all { it in WatchedFolders.UNVERIFIED })
+        val only = File(primary, folders[4])
+        val some = WatchedFolders.roots(primary) { it == download || it == only }
+        assertEquals(listOf(WatchedRoot(download, 2), WatchedRoot(only, 0)), some)
+        // Download is required there or not; a messaging folder only when it is there.
+        assertEquals(listOf(WatchedRoot(download, 2)), WatchedFolders.required(primary))
+        assertEquals(emptyList<WatchedRoot>(), WatchedFolders.messaging(primary) { false })
+    }
+
+    /**
+     * Audit C-2: the watch always has `Download` as a root, there or not; one that is not there is shown as missing
+     * (never as nothing to watch), and watched once it is there. A messaging folder only when it is there.
+     */
+    @Test
+    fun the_watch_expects_download_even_when_it_is_not_there() {
+        val signal = "Signal/Documents"
+
+        assertEquals(listOf(WatchedRoot(download, 2)), WatchedFolders.required(primary))
+        assertEquals(emptyList<WatchedRoot>(), WatchedFolders.messaging(primary, { false }, listOf(signal)))
+        assertEquals(
+            listOf(WatchedRoot(File(primary, signal), 0)),
+            WatchedFolders.messaging(primary, { true }, listOf(signal)),
+        )
     }
 }

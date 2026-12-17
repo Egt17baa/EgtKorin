@@ -250,6 +250,7 @@ class MainActivity :
             request.token?.let { PendingAlerts.confirmShown(this, request.packageName, it) }
             alertRequests.handle(request)
         }
+        FileIntents.seenOf(intent)?.let { (tag, token) -> graph.fileAlerts.seen(tag, token) }
         FileIntents.requestOf(intent)?.let { request -> lifecycleScope.launch { fileRequests.handle(request) } }
     }
 

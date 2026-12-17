@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -30,45 +31,102 @@ object FileStamps {
 /**
  * The watch's debouncing (spec Plan 5b §5.4, «Antirrebote»): a file [touch]ed by a watcher is handed to [emit] once it
  * has had [quietMs] without events **and** two reads of its [stamp] ([FileIdentity]: device, inode, size, mtime and
- * ctime), [quietMs] apart, agree; every event starts its wait again. So a file that is closed and opened again, or
- * written in place with pauses (another app's writes may raise no event through FUSE), is analysed once, when it is
- * stable. A file that is gone or cannot be read ([stamp] null) is dropped: the recovery scan and the periodic check
- * find it if it comes back. Each file waits on its own, in [scope]; [stamp] and [emit] are contained (logged).
+ * ctime), [quietMs] apart, agree; every event starts its wait again (at most [MAX_RESTARTS] times, and a wait
+ * reads at most [MAX_ROUNDS] times: a file written forever is handed on within [MAX_WAIT_MS], audit D-2). So a
+ * file that is closed and opened again, or written in place with pauses (another app's writes may raise no event
+ * through FUSE), is analysed once, when it is stable. A file that is gone or cannot be read ([stamp] null) is
+ * dropped: the recovery scan and the periodic check find it if it comes back. Each file waits on its own, in
+ * [scope], at most [maxWaiting] at once (past it, [onOverflow]); [stamp], [emit] and [onOverflow] are contained.
  */
 class Debouncer(
     private val scope: CoroutineScope,
     private val quietMs: Long = 3_000,
     private val stamp: (File) -> FileIdentity?,
     private val emit: (File) -> Unit,
+    private val maxWaiting: Int = MAX_WAITING,
+    private val onOverflow: () -> Unit = {},
 ) {
-    private val waiting = HashMap<File, Job>()
+    /** One file's wait: its entry is told apart by this object, made before its job starts (T1718-m7). */
+    private class Wait(
+        /** How many times an event started this file's wait again; past [MAX_RESTARTS] events no longer do. */
+        val restarts: Int,
+    ) {
+        var job: Job? = null
 
-    fun touch(file: File) {
-        synchronized(waiting) {
-            waiting.remove(file)?.cancel()
-            lateinit var job: Job
-            job =
-                scope.launch {
-                    try {
-                        settle(file)
-                    } finally {
-                        synchronized(waiting) { if (waiting[file] === job) waiting.remove(file) }
-                    }
-                }
-            waiting[file] = job
-        }
+        /** An event came once the wait no longer restarts (review m2): the file waits again after its hand-on. */
+        var dirty = false
     }
 
+    private val waiting = HashMap<File, Wait>()
+
+    /** How many files wait now (for the tests). */
+    internal fun waitingCount(): Int = synchronized(waiting) { waiting.size }
+
+    /**
+     * An event on [file]: its wait starts again, at most [MAX_RESTARTS] times (audit D-2: a file written again
+     * forever is still handed on). Past [maxWaiting] files waiting, a new one is not kept: [onOverflow] asks for a
+     * recovery scan, which finds it (audit D-2, C-5: a flood of files never grows without bound).
+     */
+    fun touch(file: File) {
+        val overflow =
+            synchronized(waiting) {
+                val previous = waiting[file]
+                when {
+                    previous != null && previous.restarts >= MAX_RESTARTS -> {
+                        previous.dirty = true // its wait goes on, ends within its bound, then waits again
+                        false
+                    }
+
+                    previous == null && waiting.size >= maxWaiting -> {
+                        true
+                    }
+
+                    else -> {
+                        previous?.job?.cancel()
+                        start(file, Wait((previous?.restarts ?: -1) + 1))
+                        false
+                    }
+                }
+            }
+        if (overflow) contained("overflow") { onOverflow() }
+    }
+
+    // Called under the lock of [waiting].
+    private fun start(
+        file: File,
+        wait: Wait,
+    ) {
+        // Entered before the job starts: a job that ends inside `launch` (an unconfined scope) still removes it.
+        waiting[file] = wait
+        wait.job =
+            scope.launch {
+                try {
+                    settle(file)
+                } finally {
+                    synchronized(waiting) {
+                        if (waiting[file] === wait) {
+                            waiting.remove(file)
+                            if (wait.dirty && scope.isActive) start(file, Wait(0))
+                        }
+                    }
+                }
+            }
+    }
+
+    /** Two reads [quietMs] apart that agree, or at most [MAX_ROUNDS] reads: then the file is handed on anyway. */
     private suspend fun settle(file: File) {
         delay(quietMs)
         var before = read(file) ?: return
-        while (true) {
+        var rounds = 0
+        while (rounds < MAX_ROUNDS) {
             delay(quietMs)
+            rounds++
             val now = read(file) ?: return
             // The whole identity (re-triage AND-P): a new ctime or inode at the same size and date is a change.
             if (now == before) break
             before = now
         }
+        // Stable, or still changing after its bound: the queue scans what is there now, and a later change again.
         contained("emit") { emit(file) }
     }
 
@@ -90,5 +148,19 @@ class Debouncer(
         } catch (e: Exception) {
             safeLog("file watch: debounce $what failed", e)
         }
+    }
+
+    companion object {
+        /** The most files waiting at once (audit D-2). */
+        const val MAX_WAITING = 512
+
+        /** The most times events start one file's wait again. */
+        const val MAX_RESTARTS = 20
+
+        /** The most reads of one wait after its first. */
+        const val MAX_ROUNDS = 20
+
+        /** The longest a file can wait with the default [quietMs] (3 s): every restart, then every round. */
+        const val MAX_WAIT_MS = (MAX_RESTARTS + 1 + MAX_ROUNDS + 1) * 3_000L
     }
 }

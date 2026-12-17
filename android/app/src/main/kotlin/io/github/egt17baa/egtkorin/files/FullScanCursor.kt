@@ -26,6 +26,9 @@ import kotlinx.coroutines.flow.map
  *   flag did not go through everything, and says so.
  * - The last pass that ran to the end of its walk: when ([lastDoneMs]) and what it found ([lastFound]).
  * - [initialDoneMs]: when the first complete pass (neither flag) ended; null until then.
+ * - [lastCompleteMs]: when the last complete pass started (review I-2, N3): the weekly freshness is judged by it,
+ *   never by [lastDoneMs], which a truncated or unlisted pass also sets. Not stored before this key existed: unknown,
+ *   so the full scan reads as overdue until the next complete pass.
  */
 data class FullScanCursor(
     val passStartedMs: Long? = null,
@@ -37,6 +40,7 @@ data class FullScanCursor(
     val initialDoneMs: Long? = null,
     val truncated: Boolean = false,
     val unlisted: Boolean = false,
+    val lastCompleteMs: Long? = null,
 )
 
 interface FullScanCursorStore {
@@ -73,6 +77,7 @@ class DataStoreFullScanCursor(
         val INITIAL_DONE_MS = longPreferencesKey("initial_done_ms")
         val TRUNCATED = booleanPreferencesKey("truncated")
         val UNLISTED = booleanPreferencesKey("unlisted")
+        val LAST_COMPLETE_MS = longPreferencesKey("last_complete_ms")
 
         fun read(prefs: Preferences) =
             FullScanCursor(
@@ -85,6 +90,7 @@ class DataStoreFullScanCursor(
                 initialDoneMs = prefs[INITIAL_DONE_MS],
                 truncated = prefs[TRUNCATED] ?: false,
                 unlisted = prefs[UNLISTED] ?: false,
+                lastCompleteMs = prefs[LAST_COMPLETE_MS],
             )
 
         fun write(
@@ -100,6 +106,7 @@ class DataStoreFullScanCursor(
             prefs.put(INITIAL_DONE_MS, c.initialDoneMs)
             prefs[TRUNCATED] = c.truncated
             prefs[UNLISTED] = c.unlisted
+            prefs.put(LAST_COMPLETE_MS, c.lastCompleteMs)
         }
 
         fun <T> MutablePreferences.put(

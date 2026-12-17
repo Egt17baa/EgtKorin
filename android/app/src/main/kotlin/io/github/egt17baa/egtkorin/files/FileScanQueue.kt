@@ -119,6 +119,8 @@ class FileScanQueue(
     private val emulated: (String) -> Boolean = { false },
     /** The wall clock the racy window is measured against (file times are wall-clock times). */
     private val wallMs: () -> Long = System::currentTimeMillis,
+    /** Whether an offered path goes before the bulk ([FilePriority.urgent], audit D-1). */
+    private val urgent: (String) -> Boolean = FilePriority::urgent,
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -130,9 +132,13 @@ class FileScanQueue(
     /** True after a pass stopped for three analyzer deaths in a row, until the next pass starts. */
     val analyzerUnstable: StateFlow<Boolean> = unstable.asStateFlow()
 
-    // The watchers' paths, waiting for the drain; guarded by [pendingLock].
+    // The watchers' paths, waiting for the drain, risky ones first (audit D-1); guarded by [pendingLock].
     private val pendingLock = Any()
-    private val pending = LinkedHashSet<String>()
+    private val pending = PendingPaths(urgent = urgent)
+    private val waitingState = MutableStateFlow(0)
+
+    /** How many offered paths wait for the drain (the Files tab shows a backlog, audit D-1). */
+    val waiting: StateFlow<Int> = waitingState.asStateFlow()
     private var draining = false
     private val drainScope = CoroutineScope(SupervisorJob() + dispatcher)
 
@@ -222,11 +228,13 @@ class FileScanQueue(
      */
     @Suppress("ReturnCount") // Already waiting, or too many waiting: each its own answer.
     override fun offer(path: String): Boolean {
+        // Read outside the lock: it may open the file (its first bytes, audit D-1).
+        val isUrgent = synchronized(pendingLock) { path in pending } || urgent(path)
         val start =
             synchronized(pendingLock) {
                 if (path in pending) return true
-                if (pending.size >= MAX_PENDING) return false
-                pending += path
+                if (!pending.add(path, isUrgent)) return false
+                waitingState.value = pending.size
                 !draining.also { draining = true }
             }
         if (start) drainScope.launch { drain() }
@@ -249,7 +257,7 @@ class FileScanQueue(
                 val batch =
                     synchronized(pendingLock) {
                         val next = pending.take(DRAIN_BATCH)
-                        pending.removeAll(next.toSet())
+                        waitingState.value = pending.size
                         if (next.isEmpty()) draining = false
                         next
                     }
@@ -273,7 +281,8 @@ class FileScanQueue(
             if (!ended) {
                 synchronized(pendingLock) {
                     // What the stopped or failed pass did not reach waits again (review I1): `offer` took it.
-                    pending.addAll(left)
+                    pending.putBack(left)
+                    waitingState.value = pending.size
                     draining = false
                 }
             }
@@ -362,7 +371,7 @@ class FileScanQueue(
     }
 
     /** Whether a watcher's path waits for the drain ([offer]). */
-    private fun offersWaiting(): Boolean = synchronized(pendingLock) { pending.isNotEmpty() }
+    private fun offersWaiting(): Boolean = synchronized(pendingLock) { !pending.isEmpty() }
 
     /**
      * A move the user asked for on a file's sheet or a risk alert [S21]: «Mover a cuarentena» of a risk, or
@@ -949,8 +958,8 @@ class FileScanQueue(
     private suspend fun restoring(path: String): Boolean = path in quarantine.restoreTargets()
 
     internal companion object {
-        /** `offer` refuses past this many waiting paths: the watcher asks for a recovery scan. */
-        const val MAX_PENDING = 10_000
+        /** `offer` refuses past this many waiting paths (bulk): the watcher asks for a recovery scan. */
+        const val MAX_PENDING = PendingPaths.MAX_BULK
         private const val DRAIN_BATCH = 64
         private const val DEATHS_TO_STOP = 3
 

@@ -150,4 +150,15 @@ class ManifestTest {
             boot.all("action").map { it.getAttribute("android:name") }.toSet(),
         )
     }
+
+    /** Audit K-1: the clock or the time zone changed reaches a receiver nobody else can send to. */
+    @Test
+    fun clock_change_receiver_not_exported() {
+        val clock = component("receiver", ".files.ClockChangeReceiver")
+        assertEquals("false", clock.getAttribute("android:exported"))
+        assertEquals(
+            setOf("android.intent.action.TIME_SET", "android.intent.action.TIMEZONE_CHANGED"),
+            clock.all("action").map { it.getAttribute("android:name") }.toSet(),
+        )
+    }
 }

@@ -625,7 +625,7 @@ revise y se añada aquí con su motivo.
 | `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización de listas y el del análisis de apps. |
 | `QUERY_ALL_PACKAGES` | app | Antivirus de apps (Plan 5a): en Android 11+ es la única forma de ver todas las apps instaladas para analizarlas (y los gestores de root de `RootSignals`). La APK se publica solo en GitHub, no en Google Play, cuya política restringe este permiso. La lista de apps, sus hashes y los resultados **no salen del móvil** (spec Plan 5a §3); la política de privacidad lo dirá (Plan 6). |
 | `REQUEST_DELETE_PACKAGES` | app | «Desinstalar» en la ficha de una app (Plan 5a, tarea 12; desde la Tarea 29, nunca desde un aviso): con targetSdk ≥ 28, `ACTION_DELETE` no abre nada sin él. Solo permite abrir el diálogo de desinstalación del sistema; nada se desinstala sin que el usuario lo confirme ahí. |
-| `MANAGE_EXTERNAL_STORAGE` | app | «Acceso a todos los archivos» del antimalware de archivos (Plan 5b, spec §5.9; tarea 21): vigilar Descargas (y las carpetas de mensajería cuya ruta fije una fuente primaria: hoy ninguna), el análisis completo y mover a la cuarentena (y devolver lo que se restaura). El módulo llega apagado; el permiso se pide solo después de que el usuario lo encienda, con `files_access_explainer` delante (dictamen 2026-12-11, C3), en la pantalla del sistema `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` resuelta a una app del sistema (CRY-017). Sin él solo quedan «Analizar archivo» y «Compartir con EgtKorin». Se lee al abrir la app, al arrancar cada servicio y en cada pasada (`StorageAccessMonitor`); retirado, se para la vigilancia sin notificación. Android 14+ (2026-12-11): **no** se piden `READ_`/`WRITE_EXTERNAL_STORAGE` (ni con `maxSdkVersion="29"`) ni se declara `requestLegacyExternalStorage`; lo fijan `ManifestTest` y `test_check_apk_manifest.py`. `tools:ignore="ScopedStorage"`: la APK no va a Google Play. Ningún archivo, nombre ni resultado sale del móvil. |
+| `MANAGE_EXTERNAL_STORAGE` | app | «Acceso a todos los archivos» del antimalware de archivos (Plan 5b, spec §5.9; tarea 21): vigilar Descargas (y las carpetas de documentos de mensajería de `WatchedFolders.MESSAGING` que existan), el análisis completo y mover a la cuarentena (y devolver lo que se restaura). El módulo llega apagado; el permiso se pide solo después de que el usuario lo encienda, con `files_access_explainer` delante (dictamen 2026-12-11, C3), en la pantalla del sistema `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` resuelta a una app del sistema (CRY-017). Sin él solo quedan «Analizar archivo» y «Compartir con EgtKorin». Se lee al abrir la app, al arrancar cada servicio y en cada pasada (`StorageAccessMonitor`); retirado, se para la vigilancia sin notificación. Android 14+ (2026-12-11): **no** se piden `READ_`/`WRITE_EXTERNAL_STORAGE` (ni con `maxSdkVersion="29"`) ni se declara `requestLegacyExternalStorage`; lo fijan `ManifestTest` y `test_check_apk_manifest.py`. `tools:ignore="ScopedStorage"`: la APK no va a Google Play. Ningún archivo, nombre ni resultado sale del móvil. |
 | `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
 
 El mismo script exige `android:allowBackup="false"` y que ningún componente (actividad, servicio, receptor,
@@ -1173,8 +1173,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   de permitidos (§14, I4; §15): **34, 35, 36 y 37**, porque `FileObserver` vio la escritura de otra app en `Download`
   en cada ejecución medida de cada imagen (de 6,0 a 6,5 s). Cualquier otro SDK, también los futuros, tiene «Revisión
   cada 15 minutos». «Tiempo real» se promete solo para las carpetas que vigila el `FileObserver`: `Download` y dos
-  niveles debajo (`WatchedFolders`; ninguna carpeta de mensajería tiene hoy fuente primaria, así que ninguna se vigila
-  y la notificación de la vigilancia dice solo «Descargas»). MediaStore es la vía de respaldo y aquí solo se mide.
+  niveles debajo, y las carpetas de `WatchedFolders.MESSAGING` que existan (decisiones del director 7 §12.3; se
+  vigilan por su ruta, sin prometer nada de ninguna app; la notificación de la vigilancia dice solo «Descargas»). MediaStore es la vía de respaldo y aquí solo se mide.
   Además de los tres emuladores obligatorios, dos jobs, `emulator (35, google_apis)` y `emulator (36, google_apis)`,
   corren las dos pruebas de disparadores con la comprobación de fallos (nombres de check nuevos, fuera del conjunto
   obligatorio de `main`); desde §15 la de `FileObserver` también es aserción dura en ellos. **Ninguna versión se da
@@ -1316,6 +1316,13 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   los archivos por segundo que registra el log (`full scan (MANUAL): … files/s`) y el consumo en Ajustes → Batería;
   después, con el móvil cargando y sin usar, comprobar que `files-weekly` corre y se para al desenchufar o encender
   la pantalla, y sigue después desde donde iba.
+- **Desbordamiento de la cola de inotify sin ráfaga visible** (Plan 5b, revisión NR-2): con el tiempo real
+  activo, crear miles de carpetas y archivos en `Download` mientras el hilo principal de la app está ocupado (o con
+  `adb shell kill -STOP`/`-CONT` del proceso durante la creación) → anotar si `logcat` muestra el aviso de cola
+  desbordada del núcleo y si la tarjeta deja de decir «Tiempo real» en los 30 min siguientes; ninguna carpeta nueva
+  queda sin vigilar después del siguiente recorrido.
+- **Vigilar y después listar** (Plan 5b, revisión NR-1): `adb shell mkdir -p /sdcard/Download/a/b/c` y, al momento,
+  escribir un archivo en `c` → en `dumpsys`/log, `a`, `b` y `c` quedan vigiladas y el archivo se ofrece a la cola.
 - **`BOOT_COUNT` ilegible:** en un móvil o imagen cuyo `adb shell settings get global boot_count` no dé un número →
   tras un reinicio, la siguiente ejecución periódica sigue funcionando (relee los datos de todas las apps, más
   lenta, pero sin errores ni avisos repetidos).
@@ -2206,25 +2213,51 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     restauración escribe (`NOT_MOVED`, `RISK`, tarea 15) son nombres de `FileAlertKind` (prueba).
 - **Vigilancia** (tarea 18; spec Plan 5b §5.4, §5.6; `files/WatchedFolders`, `FileWatcher`, `DownloadsObserver`,
   `Debouncer`, `RecoveryScan`). Las piezas existen y están probadas; arrancarlas en el servicio es de la tarea 19.
-  - **Qué se vigila:** `Download` del almacenamiento principal, dos niveles de subcarpetas. De la mensajería, solo las
-    rutas con fuente primaria; hoy **ninguna** aparte de `Download`. Fuentes leídas el 2026-12-11:
+  - **Qué se vigila:** `Download` del almacenamiento principal, dos niveles de subcarpetas, y estas carpetas cuando
+    existen, sin subcarpetas (`WatchedFolders.MESSAGING`; decisiones del director 7 §12.3): se vigilan por su ruta,
+    como cualquier carpeta que existe, y ningún texto promete nada sobre dónde guarda una app (la pantalla lista las
+    carpetas vigiladas por su ruta). Fuentes leídas el 2026-12-11:
     - Telegram (DrKLO/Telegram, commit `4a0740d`, `MediaController.saveFile`): desde Android 11 guarda lo que
       descarga en su carpeta de `Android/data` (ilegible para otras apps); «Guardar en descargas» lo copia a
       `Download/Telegram`, que `Download` ya cubre. Su carpeta pública de `Android/media` solo tiene imágenes y vídeo.
     - Signal (signalapp/Signal-Android, commit `ad9eb06`, `SaveAttachmentUtil`): «Guardar» deja los documentos en
       `Download/Signal`, ya cubierto.
-    - WhatsApp: sin código ni documentación pública de sus carpetas. **Lista manual** (no se vigilan; las cubre la
-      pasada semanal; `WatchedFolders.UNVERIFIED`): `Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents`,
-      `WhatsApp/Media/WhatsApp Documents`, `Telegram/Telegram Documents` y
-      `Android/media/org.telegram.messenger/Telegram/Telegram Documents`.
+    - Sin fuente primaria (se vigilan si existen; la **lista manual** conserva una fila para confirmar dónde guardan
+      las apps reales): `Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents`,
+      `WhatsApp/Media/WhatsApp Documents`, `Telegram/Telegram Documents`,
+      `Android/media/org.telegram.messenger/Telegram/Telegram Documents` y
+      `Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Documents`.
   - **`FileWatcher`:** un `FileObserver` por carpeta (`CLOSE_WRITE`, `MOVED_TO`, `CREATE`; `CREATE` y `MOVED_TO` de
     una carpeta la añaden dentro de la profundidad, y los archivos de una carpeta movida dentro se pasan a la cola).
     Como mucho 64 carpetas: el resto, y las que el sistema no deja vigilar, van a `WatchCoverage.overflow` (revisión
     cada 15 min). Recibe además el `StorageAccess` (desvío del plan): sin acceso concedido, o ilegible, no vigila nada;
     la tarea 19 lo arranca y lo para con `StorageAccessMonitor.check()` (acceso retirado: se para sin aviso). Las
     retrollamadas fallidas se registran y no paran nada.
-  - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` (con descendientes); un
-    cambio pide una revisión de recuperación (nunca se fía de la ruta del aviso).
+    Desbordamiento de la cola de inotify (revisión NR-2): `IN_Q_OVERFLOW` no llega a ningún `FileObserver`. Una
+    ráfaga de 4096 eventos en 1 s cuenta como pérdida (`drop()`): la vigilancia no es completa (no es «Tiempo real»)
+    hasta que un recorrido completo no pierda nada, y se pide una revisión de recuperación. **Límite declarado:** un
+    desbordamiento sin esa ráfaga (el hilo de los observadores parado que se pone al día despacio) no se ve (lista
+    manual).
+    Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas
+    cada 15 min por sí misma (`FileWatchHost`), y «completa» exige además un recorrido limpio empezado hace como mucho
+    30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la
+    revisión de 15 min. Una carpeta vigilada por primera vez en un recorrido pide una revisión de recuperación, que
+    ofrece los archivos escritos antes de su vigilancia.
+    Tras un sueño largo (revisión NR3-4, decisiones del director 7 §15.5): `delay` no cuenta el sueño profundo y
+    `elapsedRealtime` sí. El respaldo es un tic por minuto despierto: si ha pasado un periodo desde el último recorrido,
+    recorre antes de publicar (el primer tic tras una noche no muestra «Protección parcial»). Una publicación que
+    encuentra el último recorrido con más de dos periodos (un evento al despertar) lo publica no completo y pide un
+    recorrido en el acto, una sola vez; un recorrido que corrió y no fue limpio no pide otro (sin bucle). Lo que queda:
+    al despertar, el estado publicado antes del sueño se ve hasta el primer tic o evento (como mucho un minuto
+    despierto; lista manual: tras una noche, «Tiempo real» en menos de un minuto y sin parpadeo).
+    Raíces (revisión NR3-1, §15.1): solo `Download` es obligatoria (falta mientras no está); las carpetas de
+    mensajería se leen otra vez en cada recorrido: una que aparece se vigila y sus archivos van a la revisión de
+    recuperación; una que desaparece no es un hueco. Una que aparece entre recorridos espera al siguiente (cambio de
+    MediaStore o el tic de 15 min); fila 11b de la matriz (R15) para probarlo en el kernel real.
+  - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` y de toda la colección
+    `MediaStore.Files` externa (con descendientes; decisiones del director 7 §12.3); un cambio pide una revisión de
+    recuperación de todas las carpetas vigiladas (nunca se fía de la ruta del aviso; las peticiones se agrupan como
+    antes). Coste por medir en un móvil (cada foto nueva también despierta una revisión de recuperación).
   - **Antirrebote:** un archivo se entrega cuando lleva 3 s sin eventos y dos lecturas de `FileStamp` (`stat`:
     tamaño y `st_mtim` en ms; solo archivos regulares) separadas 3 s coinciden; cada evento reinicia su espera. Un
     archivo que desaparece o no se puede leer se descarta (lo recogen la revisión de recuperación o la de 15 min).

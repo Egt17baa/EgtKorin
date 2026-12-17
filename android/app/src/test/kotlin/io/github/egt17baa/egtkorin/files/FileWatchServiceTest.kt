@@ -7,20 +7,24 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.pm.ServiceInfo
+import android.os.Environment
 import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.provider.MediaStore
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.TestWorkManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -77,6 +81,8 @@ class FileWatchServiceTest {
     /** The file module on with «Acceso a todos los archivos»: with the filter off, the watch's owner is the service. */
     private fun moduleOnWithAccess() {
         ShadowEnvironment.addExternalDir("emulated")
+        // Real time needs a folder to watch (audit C-2): nothing watched is never «Tiempo real».
+        File(Environment.getExternalStorageDirectory(), "Download").mkdirs()
         val ops = app.getSystemService(AppOpsManager::class.java)
         val allowed = AppOpsManager.MODE_ALLOWED
         shadowOf(ops).setMode(OPSTR_MANAGE_EXTERNAL_STORAGE, Process.myUid(), app.packageName, allowed)
@@ -148,7 +154,7 @@ class FileWatchServiceTest {
             val offered = mutableListOf<String>()
             var accepts = true
             var prepared = 0
-            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val scope = hostScope()
             val access = StorageAccess { true }
             val host =
                 FileWatchHost.create(
@@ -200,6 +206,286 @@ class FileWatchServiceTest {
             assertFalse(late.path in offered)
             scope.cancel()
         }
+
+    /**
+     * Audit D-1: an offer the queue refused leaves the watch behind (shown, never «Tiempo real») until a recovery scan
+     * has offered everything again without a refusal.
+     */
+    @Test
+    fun refused_offer_leaves_the_watch_behind_until_a_recovery_takes_it() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+            val offered = mutableListOf<String>()
+            var accepts = true
+            val scope = hostScope()
+            val access = StorageAccess { true }
+            val host =
+                FileWatchHost.create(
+                    roots = listOf(WatchedRoot(download, 2)),
+                    access = access,
+                    queue = { path -> accepts.also { if (it) offered += path } },
+                    recovery = { offers -> recoveryOver(download, offers, access) },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { dir, onEvent ->
+                        observers[dir] = onEvent
+                        Stoppable {}
+                    },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                )
+            host.start()
+            runCurrent()
+            val seen = mutableListOf<WatchCoverage>()
+            val following = scope.launch { host.changes.collect { seen += it } }
+            runCurrent()
+            assertFalse(seen.last().behind)
+
+            accepts = false
+            val payload = File(download, "payload.apk").apply { writeText("refused") }
+            observers.getValue(download)(FileObserver.CLOSE_WRITE, payload.name)
+            advanceTimeBy(QUIET_MS * 2 + QUIET_MS / 2)
+            runCurrent()
+            assertTrue("a refused offer is not shown", seen.last().behind)
+
+            accepts = true
+            advanceTimeBy(QUIET_MS * 60)
+            runCurrent()
+            assertTrue(payload.path in offered)
+            assertFalse(seen.last().behind)
+            following.cancel()
+            host.stop()
+            scope.cancel()
+        }
+
+    /**
+     * Audit D-3: while the queue refuses everything, recovery scans back off (bounded) instead of running back to back,
+     * and they keep being tried until one offers everything.
+     */
+    @Test
+    fun recoveries_back_off_while_the_queue_is_full() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+            var accepts = false
+            var runs = 0
+            val scope = hostScope()
+            val access = StorageAccess { true }
+            val host =
+                FileWatchHost.create(
+                    roots = listOf(WatchedRoot(download, 2)),
+                    access = access,
+                    queue = { accepts },
+                    recovery = { offers ->
+                        RecoveryScan(
+                            roots = {
+                                runs++
+                                listOf(WatchedRoot(download, 2))
+                            },
+                            results = FakeFileScanDao(Cutter()),
+                            restored = FakeRestoredFileDao(Cutter()),
+                            queue = offers,
+                            access = access,
+                            stamp = ::stampOf,
+                        )
+                    },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { dir, onEvent ->
+                        observers[dir] = onEvent
+                        Stoppable {}
+                    },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                )
+            host.start()
+            runCurrent()
+            repeat(100) {
+                val f = File(download, "junk$it.txt").apply { writeText("x") }
+                observers.getValue(download)(FileObserver.CLOSE_WRITE, f.name)
+                advanceTimeBy(QUIET_MS / 2)
+                runCurrent()
+            }
+            advanceTimeBy(QUIET_MS * 10)
+            runCurrent()
+
+            // 60 s of refusals: an exponential backoff from 1 s runs about seven recoveries, not one per request.
+            assertTrue("$runs recoveries while the queue was full", runs in 2..10)
+            accepts = true
+            advanceTimeBy(FileWatchHost.MAX_BACKOFF_MS + QUIET_MS)
+            runCurrent()
+            val settled = runs
+            advanceTimeBy(FileWatchHost.MAX_BACKOFF_MS * 2)
+            runCurrent()
+            assertEquals("recoveries go on once one offered everything", settled, runs)
+            host.stop()
+            scope.cancel()
+        }
+
+    /**
+     * Director decisions-7 §11 (backstop): while the host runs, it re-walks its folders every 15 minutes by itself: a
+     * folder that slipped in (no event) is watched within one period and its file is offered; a host whose re-walks
+     * are not clean for two periods does not read complete.
+     */
+    @Test
+    fun the_host_re_walks_by_itself_and_its_age_bounds_complete() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+            val offered = mutableListOf<String>()
+            var granted = true
+            val scope = hostScope()
+            val access = StorageAccess { granted }
+            val host =
+                FileWatchHost.create(
+                    roots = listOf(WatchedRoot(download, 2)),
+                    access = access,
+                    queue = { path -> true.also { offered += path } },
+                    recovery = { offers -> recoveryOver(download, offers, StorageAccess { true }) },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { dir, onEvent ->
+                        observers[dir] = onEvent
+                        Stoppable { observers.remove(dir) }
+                    },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                    elapsedMs = { testScheduler.currentTime },
+                )
+            host.start()
+            runCurrent()
+            val seen = mutableListOf<WatchCoverage>()
+            val following = scope.launch { host.changes.collect { seen += it } }
+            runCurrent()
+            assertTrue(seen.last().complete)
+
+            val slipped = File(download, "slipped").apply { mkdir() }
+            val inside = File(slipped, "payload.apk").apply { writeText("written before any watch") }
+            advanceTimeBy(FileWatcher.REWALK_PERIOD_MS + QUIET_MS * 5)
+            runCurrent()
+            assertTrue("watched within one period: ${observers.keys}", slipped in observers.keys)
+            assertTrue(inside.path in offered)
+            assertTrue(seen.last().complete)
+
+            // No clean re-walk (access unreadable for the watcher) for over two periods: not complete.
+            granted = false
+            advanceTimeBy(FileWatcher.REWALK_PERIOD_MS * 3)
+            runCurrent()
+            assertFalse("no clean re-walk for two periods", seen.last().complete)
+            following.cancel()
+            host.stop()
+            scope.cancel()
+        }
+
+    /**
+     * Director decisions-7 §12.3: a MediaStore change in the Files collection asks for the recovery of every watched
+     * root: a file saved into a messaging folder that raised no inotify event is offered.
+     */
+    @Test
+    fun a_files_collection_change_recovers_every_watched_root() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val docs = tmp.newFolder("WhatsApp", "Media", "WhatsApp Documents")
+            val roots = listOf(WatchedRoot(download, 2), WatchedRoot(docs, 0))
+            val offered = mutableListOf<String>()
+            val scope = hostScope()
+            val access = StorageAccess { true }
+            val host =
+                FileWatchHost.create(
+                    roots = roots,
+                    access = access,
+                    queue = { path -> true.also { offered += path } },
+                    recovery = { offers ->
+                        RecoveryScan(
+                            roots = { roots },
+                            results = FakeFileScanDao(Cutter()),
+                            restored = FakeRestoredFileDao(Cutter()),
+                            queue = offers,
+                            access = access,
+                            stamp = ::stampOf,
+                        )
+                    },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { _, _ -> Stoppable {} },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                )
+            host.start()
+            advanceTimeBy(QUIET_MS * 5)
+            runCurrent()
+            val saved = File(docs, "invoice.apk").apply { writeText("saved with no inotify event") }
+
+            app.contentResolver.notifyChange(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, 7), null)
+            shadowOf(Looper.getMainLooper()).idle()
+            advanceTimeBy(QUIET_MS * 5)
+            runCurrent()
+
+            assertTrue("$offered", saved.path in offered)
+            host.stop()
+            scope.cancel()
+        }
+
+    /**
+     * Matrix F-1: files past the debouncer's cap are dropped and left to a recovery scan: until a clean re-walk and a
+     * recovery that offered them, the watch is not complete and is shown behind (never «Tiempo real»).
+     */
+    @Test
+    fun a_debouncer_overflow_keeps_the_watch_incomplete_until_recovered() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+            val offered = mutableListOf<String>()
+            val scope = hostScope()
+            val access = StorageAccess { true }
+            val host =
+                FileWatchHost.create(
+                    roots = listOf(WatchedRoot(download, 2)),
+                    access = access,
+                    queue = { path -> true.also { offered += path } },
+                    recovery = { offers -> recoveryOver(download, offers, access) },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { dir, onEvent ->
+                        observers[dir] = onEvent
+                        Stoppable {}
+                    },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                )
+            host.start()
+            runCurrent()
+            val seen = mutableListOf<WatchCoverage>()
+            scope.launch { host.changes.collect { seen += it } }
+            runCurrent()
+            assertTrue(seen.last().complete)
+
+            val files = (0..Debouncer.MAX_WAITING).map { File(download, "f$it.bin").apply { writeText("x$it") } }
+            files.forEach { observers.getValue(download)(FileObserver.CLOSE_WRITE, it.name) }
+            runCurrent()
+            assertFalse("a debouncer overflow must not read complete", seen.last().complete)
+            assertTrue("dropped files wait for a recovery", seen.last().behind)
+
+            advanceTimeBy(QUIET_MS * 60)
+            runCurrent()
+            assertTrue(files.all { it.path in offered })
+            assertTrue(seen.last().complete)
+            assertFalse(seen.last().behind)
+            host.stop()
+        }
+
+    /**
+     * The hosts' scope, in the test's background: the host's own re-walk never ends by itself, so a test that fails
+     * before `stop` must not wait for it.
+     */
+    private fun TestScope.hostScope(): CoroutineScope =
+        CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job]))
 
     private fun stampOf(f: File): FileIdentity? = if (f.isFile) FakeQuarantineFs.identityOf(f) else null
 

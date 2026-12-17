@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
@@ -26,6 +27,8 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -38,6 +41,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Task 17: the file alerts on the real notification objects, and their ledger in the alert sweep. */
 @RunWith(RobolectricTestRunner::class)
@@ -482,6 +487,312 @@ class FileAlertsTest {
         assertEquals("RISK", results.rows.value[r.path]!!.alertedKind)
     }
 
+    /** A port that drops a new alert once [limit] notifications of the app are active, as Android does. */
+    private fun capped(limit: Int): AlertPort =
+        object : AlertPort by port {
+            override fun notify(
+                tag: String?,
+                id: Int,
+                notification: Notification,
+            ) {
+                val active = real.active()
+                val replaces = active.any { it.tag == tag && it.id == id }
+                if (replaces || active.size < limit) port.notify(tag, id, notification) else calls += "dropped $tag $id"
+            }
+        }
+
+    private fun liveRisks(): Int =
+        manager.activeNotifications.count {
+            it.id == FileAlerts.ID && it.notification.group == FileAlerts.GROUP_RISK
+        }
+
+    /**
+     * D-4: a flood of risk alerts cannot use up the app's notifications. At most a few are live, the rest are counted
+     * by the summary, and a «moved» or «not moved» alert always finds room.
+     */
+    @Test
+    fun a_flood_of_risk_alerts_leaves_room_for_a_moved_or_not_moved_file() {
+        val other =
+            Notification
+                .Builder(context, FileAlerts.CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .build()
+        repeat(OTHER_ALERTS) { manager.notify("other", it, other) }
+        val full = FileAlerts(context, capped(ANDROID_LIMIT))
+
+        runBlocking { full.batch { (1..FLOOD).forEach { full.publish(risk("$DOWNLOAD/r$it.pdf"), null) } } }
+        assertTrue("${liveRisks()} risk alerts live", liveRisks() <= 5)
+        assertEquals("$FLOOD files with risk", summary()!!.title())
+
+        assertEquals(Published.POSTED, full.publish(null, held()))
+        assertEquals(Published.POSTED, full.publish(notMoved("$DOWNLOAD/n.apk"), null))
+        assertNotNull(heldAlert(ID_1))
+        assertNotNull(pathAlert("$DOWNLOAD/n.apk"))
+        assertEquals("$FLOOD files with risk", summary()!!.title())
+        assertFalse(calls.toString(), calls.any { it.startsWith("dropped") })
+    }
+
+    /** A port whose list leaves out the file alerts while [lag] says so, as Android a moment after `notify`. */
+    private fun lagging(lag: () -> Boolean): AlertPort =
+        object : AlertPort by port {
+            override fun active(): List<StatusBarNotification> {
+                val all = port.active()
+                return if (lag()) all.filter { it.id != FileAlerts.ID } else all
+            }
+        }
+
+    private fun notifies(tag: String): Int = calls.count { it == "notify $tag ${FileAlerts.ID}" }
+
+    /** What Android does with the intent an alert sends: the receiver or the activity reports it as seen. */
+    private fun send(
+        alerts: FileAlerts,
+        intent: PendingIntent?,
+    ) {
+        assertNotNull("no intent to send", intent)
+        val sent = shadowOf(intent).savedIntent
+        val seen = FileIntents.seenOf(sent)
+        assertNotNull("not read as seen: $sent", seen)
+        alerts.seen(seen!!.first, seen.second)
+    }
+
+    /**
+     * I-2: Android lists an alert a moment after `notify`. One the user swiped away before that is seen (its delete
+     * intent), and the next publish does not post it again.
+     */
+    @Test
+    fun an_alert_dismissed_before_it_was_listed_is_not_posted_again() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+        val shown = pathAlert(path)!!
+        manager.cancel(tag, FileAlerts.ID)
+        send(slow, shown.deleteIntent)
+        lag = false
+
+        assertEquals(Published.POSTED, slow.publish(notMoved(path), null))
+        assertEquals(1, notifies(tag))
+    }
+
+    /** I-2: a tap on the alert (auto-cancelled) or on one of its actions also counts as seen. */
+    @Test
+    fun an_alert_tapped_or_acted_on_before_it_was_listed_is_not_posted_again() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/r.pdf"
+        val moved = FileAlerts.quarantineTag(ID_1)
+        val risky = FileAlerts.pathTag(path)
+
+        assertEquals(Published.NOTHING, slow.publish(null, held()))
+        assertEquals(Published.NOTHING, slow.publish(risk(path), null))
+        val heldShown = heldAlert(ID_1)!!
+        val riskShown = pathAlert(path)!!
+        manager.cancel(moved, FileAlerts.ID)
+        manager.cancel(risky, FileAlerts.ID)
+        send(slow, heldShown.contentIntent)
+        send(slow, riskShown.actions.first().actionIntent)
+        lag = false
+
+        assertEquals(Published.POSTED, slow.publish(null, held()))
+        assertEquals(Published.POSTED, slow.publish(risk(path), null))
+        assertEquals(1, notifies(moved))
+        assertEquals(1, notifies(risky))
+    }
+
+    /**
+     * Review I-3: a waiting alert stands only for the content it was posted for. A second known-malware file at the
+     * same path, whose move fails too, is posted although the first one's alert was seen.
+     */
+    @Test
+    fun new_content_at_the_same_path_is_posted_though_the_old_alert_was_seen() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/x.apk"
+        val tag = FileAlerts.pathTag(path)
+
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+        val first = pathAlert(path)!!
+        manager.cancel(tag, FileAlerts.ID)
+        send(slow, first.deleteIntent)
+
+        val second = fileRow(path, FileVerdict.KNOWN_MALWARE, sha = SHA_B, moveFailure = MoveFailure.NO_SPACE)
+        assertEquals(Published.NOTHING, slow.publish(second, null))
+        assertEquals(2, notifies(tag))
+        lag = false
+        assertEquals(Published.POSTED, slow.publish(second, null))
+        assertEquals(2, notifies(tag))
+    }
+
+    /**
+     * Review N4 (director decisions-7 §8): the same content whose move failed for another reason is alerted again,
+     * with the new reason, though the first alert was seen.
+     */
+    @Test
+    fun a_new_move_failure_reason_is_posted_with_its_text() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/x.apk"
+        val tag = FileAlerts.pathTag(path)
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path, MoveFailure.NO_SPACE), null))
+        val first = pathAlert(path)!!
+        send(slow, first.deleteIntent)
+
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path, MoveFailure.NO_PERMISSION), null))
+
+        assertEquals(2, notifies(tag))
+        val reason = context.getString(FileAlerts.moveFailureText(MoveFailure.NO_PERMISSION))
+        assertTrue(pathAlert(path)!!.texts(), reason in pathAlert(path)!!.texts())
+        lag = false
+        assertEquals(Published.POSTED, slow.publish(notMoved(path, MoveFailure.NO_PERMISSION), null))
+        assertEquals(2, notifies(tag))
+    }
+
+    /** Review I-3: a risk alert still shown for the old content does not stand for new content at its path. */
+    @Test
+    fun a_live_alert_for_old_content_does_not_confirm_new_content() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/r.pdf"
+        val tag = FileAlerts.pathTag(path)
+
+        assertEquals(Published.NOTHING, slow.publish(risk(path), null))
+        lag = false
+
+        assertEquals(Published.POSTED, slow.publish(fileRow(path, FileVerdict.RISK, sha = SHA_B), null))
+        assertEquals(2, notifies(tag))
+    }
+
+    /**
+     * Review m8: a «seen» that races a cancel never writes back to disk an entry the cancel removed (read back after a
+     * restart, it would settle an alert never shown).
+     */
+    @Test
+    fun a_seen_racing_a_cancel_leaves_nothing_on_disk() {
+        val slow = FileAlerts(context, lagging { true })
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        val disk = context.getSharedPreferences("file_alerts_pending", Context.MODE_PRIVATE)
+        repeat(RACES) {
+            slow.publish(notMoved(path), null)
+            val (_, token) = FileIntents.seenOf(shadowOf(pathAlert(path)!!.deleteIntent).savedIntent)!!
+            val running = CountDownLatch(1)
+            val done = AtomicBoolean(false)
+            val seer =
+                Thread {
+                    slow.seen(tag, token)
+                    running.countDown()
+                    while (!done.get()) slow.seen(tag, token)
+                }
+            seer.start()
+            running.await()
+            slow.cancel(tag)
+            done.set(true)
+            seer.join()
+            assertFalse("round $it", disk.contains(tag))
+        }
+    }
+
+    /** I-2: «seen» needs the token of the alert posted: a forged or old one settles nothing. */
+    @Test
+    fun a_seen_with_another_token_does_not_settle_the_alert() {
+        val slow = FileAlerts(context, lagging { true })
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+        manager.cancel(tag, FileAlerts.ID)
+
+        slow.seen(tag, "NOT_MOVED:00000000-0000-0000-0000-000000000000")
+        slow.seen(FileAlerts.pathTag("$DOWNLOAD/other.apk"), "NOT_MOVED:x")
+
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+        assertEquals(2, notifies(tag))
+    }
+
+    /**
+     * I-2: off the queue's path, the alert is looked for again a moment after `notify`. Listed then, a later tap that
+     * removed it (no intent reaches the app) does not make the next publish post it again.
+     */
+    @Test
+    fun an_alert_listed_a_moment_later_is_confirmed_off_the_scan_path() =
+        runTest {
+            var lag = true
+            val slow = FileAlerts(context, lagging { lag }, backgroundScope)
+            val path = "$DOWNLOAD/n.apk"
+            val tag = FileAlerts.pathTag(path)
+
+            assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+            lag = false
+            advanceTimeBy(5_000)
+            manager.cancel(tag, FileAlerts.ID)
+
+            assertEquals(Published.POSTED, slow.publish(notMoved(path), null))
+            assertEquals(1, notifies(tag))
+        }
+
+    /** I-2: an alert updated in place never sounds again. */
+    @Test
+    fun row_and_held_alerts_alert_only_once() {
+        alerts.publish(notMoved("$DOWNLOAD/n.apk"), null)
+        alerts.publish(risk("$DOWNLOAD/r.pdf"), null)
+        alerts.publish(null, held())
+
+        for (n in listOf(pathAlert("$DOWNLOAD/n.apk")!!, pathAlert("$DOWNLOAD/r.pdf")!!, heldAlert(ID_1)!!)) {
+            assertTrue(n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        }
+    }
+
+    /**
+     * M-7: the alerts waiting for the system's list outlive the process. After a restart an alert still shown is
+     * confirmed without posting it again.
+     */
+    @Test
+    fun after_a_restart_a_waiting_alert_still_shown_is_not_posted_again() {
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        assertEquals(Published.NOTHING, FileAlerts(context, lagging { true }).publish(notMoved(path), null))
+
+        val restarted = FileAlerts(context, port)
+        assertEquals(Published.POSTED, restarted.publish(notMoved(path), null))
+        assertEquals(1, notifies(tag))
+    }
+
+    /**
+     * M-7: after a restart, a waiting alert that is no longer shown (swiped away or dropped, it cannot be told) is
+     * posted again at most once, silently.
+     */
+    @Test
+    fun after_a_restart_a_waiting_alert_gone_is_posted_again_once_and_silently() {
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        assertEquals(Published.NOTHING, FileAlerts(context, lagging { true }).publish(notMoved(path), null))
+        manager.cancel(tag, FileAlerts.ID)
+
+        val restarted = FileAlerts(context, port)
+        assertEquals(Published.POSTED, restarted.publish(notMoved(path), null))
+
+        assertEquals(2, notifies(tag))
+        val again = pathAlert(path)!!
+        assertNotNull(again.group)
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, again.groupAlertBehavior)
+    }
+
+    /** M-7: an alert seen before the process died is not posted again after the restart. */
+    @Test
+    fun after_a_restart_an_alert_seen_before_is_not_posted_again() {
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        val before = FileAlerts(context, lagging { true })
+        assertEquals(Published.NOTHING, before.publish(notMoved(path), null))
+        val shown = pathAlert(path)!!
+        manager.cancel(tag, FileAlerts.ID)
+        send(before, shown.deleteIntent)
+
+        assertEquals(Published.POSTED, FileAlerts(context, port).publish(notMoved(path), null))
+        assertEquals(1, notifies(tag))
+    }
+
     @Test
     fun sweep_without_permission_marks_nothing() {
         store(risk("$DOWNLOAD/r.pdf"))
@@ -575,5 +886,9 @@ class FileAlertsTest {
         const val ID_3 = "0b6a1c7e-1111-4c1a-9e7a-000000000003"
         val SHA_A = "a".repeat(64)
         val SHA_B = "b".repeat(64)
+        const val ANDROID_LIMIT = 50
+        const val OTHER_ALERTS = 44
+        const val FLOOD = 60
+        const val RACES = 300
     }
 }
