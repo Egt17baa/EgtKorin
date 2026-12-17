@@ -3,10 +3,7 @@
 package io.github.egt17baa.egtkorin.ui.files
 
 import android.text.format.Formatter
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -19,11 +16,9 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.LinkCard
-import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
-import io.github.egt17baa.egtkorin.ui.buttonLabelColor
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -55,10 +50,10 @@ fun FileDetailScreen(
         }
         state.outcome?.let { outcome -> item { MessageCard(outcomeText(outcome), actions.onDismiss) } }
         if (row != null && state.canMove) {
-            item { MoveButton(stringResource(R.string.files_alert_quarantine), !state.moving, actions.onMove) }
+            item { MoveButton(!state.moving, actions.onMove) }
         }
         if (row != null && state.canRetry) {
-            item { MoveButton(stringResource(R.string.files_action_retry_move), !state.moving, actions.onMove) }
+            item { MoveButton(!state.moving, actions.onMove, stringResource(R.string.files_action_retry_move)) }
         }
         val moved = (state.outcome as? FileMoveOutcome.Moved)?.id
         item { LinkCard(stringResource(R.string.files_action_view_quarantine)) { actions.onOpenQuarantine(moved) } }
@@ -134,28 +129,6 @@ internal fun Section(
             modifier = Modifier.semantics { heading() },
         )
         lines.forEach { Text("• $it", color = text, style = MaterialTheme.typography.bodyMedium) }
-    }
-}
-
-@Composable
-private fun MoveButton(
-    label: String,
-    enabled: Boolean,
-    onMove: () -> Unit,
-) {
-    val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
-    GlassCard {
-        OutlinedButton(
-            onClick = onMove,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
-        ) {
-            Text(
-                label,
-                color = buttonLabelColor(color, enabled),
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
     }
 }
 

@@ -150,11 +150,16 @@ private fun Details(
     }
 }
 
-/** «Mover a cuarentena»: a touch under another app's window does nothing and says why (CRY-020). */
+/**
+ * A button that moves a file to the quarantine ([label]: «Mover a cuarentena», or «Reintentar» on a file's sheet): a
+ * touch under another app's window does nothing and says why (CRY-020, CRY-022). Shared by this screen and
+ * [FileDetailScreen].
+ */
 @Composable
-private fun MoveButton(
+internal fun MoveButton(
     enabled: Boolean,
     onMove: () -> Unit,
+    label: String = stringResource(R.string.files_alert_quarantine),
 ) {
     var blocked by remember { mutableStateOf(false) }
     val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
@@ -168,7 +173,7 @@ private fun MoveButton(
             modifier = Modifier.rejectObscuredTouches { blocked = true }.fillMaxWidth().heightIn(min = MIN_TOUCH),
         ) {
             Text(
-                stringResource(R.string.files_alert_quarantine),
+                label,
                 color = buttonLabelColor(color, enabled),
                 style = MaterialTheme.typography.labelLarge,
             )

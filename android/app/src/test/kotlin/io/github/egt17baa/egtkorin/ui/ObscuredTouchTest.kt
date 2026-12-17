@@ -10,20 +10,29 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailActions
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailState
 import io.github.egt17baa.egtkorin.ui.apps.scanRow
+import io.github.egt17baa.egtkorin.ui.files.FileDetailActions
+import io.github.egt17baa.egtkorin.ui.files.FileDetailScreen
+import io.github.egt17baa.egtkorin.ui.files.FileDetailState
+import io.github.egt17baa.egtkorin.ui.files.storedRow
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -186,6 +195,47 @@ class ObscuredTouchTest {
         checkProtected(delete, delete, string(R.string.quarantine_confirm_delete)) { deleted }
         // Legal opinion C3: the explainer is shown before the permission screen is opened.
         checkProtected(grant, grant, string(R.string.files_access_explainer)) { granted }
+    }
+
+    /**
+     * CRY-022 (final review m2): the file sheet's «Mover a cuarentena» (a risk) and «Reintentar» (a known match whose
+     * move failed) ignore obscured and partly obscured touches, say why, and act on a clear one. The sheet is reachable
+     * from the exported launcher activity with a path, so an overlay could otherwise provoke the move.
+     */
+    @Test
+    fun file_sheet_move_buttons_ignore_obscured_touches() {
+        var moves = 0
+        val risk = storedRow("/sdcard/Download/d.pdf", FileVerdict.RISK)
+        val failed = storedRow("/sdcard/Download/e.apk", FileVerdict.KNOWN_MALWARE, moveFailure = MoveFailure.NO_SPACE)
+        val row = mutableStateOf(risk)
+        rule.setContent {
+            AuroraTheme {
+                FileDetailScreen(
+                    FileDetailState(path = row.value.path, loaded = true, row = row.value),
+                    FileDetailActions(onMove = { moves++ }),
+                )
+            }
+        }
+        val note = string(R.string.obscured_touch_rejected)
+        val buttons = listOf(risk to R.string.files_alert_quarantine, failed to R.string.files_action_retry_move)
+        for ((shown, label) in buttons) {
+            row.value = shown
+            rule.waitForIdle()
+            val button = string(label)
+            for (flags in listOf(MotionEvent.FLAG_WINDOW_IS_OBSCURED, MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)) {
+                rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(button))
+                onScreen(button).tap(flags)
+                assertEquals("$button acted under an overlay", 0, moves)
+                rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(note))
+                onScreen(note).assertExists()
+            }
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(button))
+            onScreen(button).tap(0)
+            assertEquals(1, moves)
+            val notes = rule.onAllNodes(hasText(note)).fetchSemanticsNodes()
+            assertTrue("the note goes once a clear touch went through", notes.isEmpty())
+            moves = 0
+        }
     }
 
     // Task 21: a harmless overlay (a chat bubble) blocks the protected buttons too; the screen says why.
