@@ -312,7 +312,14 @@ internal class FakeBlockEventDao : BlockEventDao {
         inserted += e
     }
 
+    val trims = mutableListOf<Int>()
+
     override fun recent(limit: Int): Flow<List<BlockEventEntity>> = error("not used")
+
+    override suspend fun trimTo(keep: Int): Int {
+        trims += keep
+        return 0
+    }
 
     override suspend fun deleteOlderThan(cutoffMs: Long): Int {
         purges += cutoffMs

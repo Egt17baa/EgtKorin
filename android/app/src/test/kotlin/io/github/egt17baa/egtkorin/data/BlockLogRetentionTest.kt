@@ -23,6 +23,8 @@ private class RecordingDao(
 
     override fun recent(limit: Int): Flow<List<BlockEventEntity>> = emptyFlow()
 
+    override suspend fun trimTo(keep: Int): Int = 0
+
     override suspend fun deleteOlderThan(cutoffMs: Long): Int {
         failure?.let { throw it }
         cutoff = cutoffMs

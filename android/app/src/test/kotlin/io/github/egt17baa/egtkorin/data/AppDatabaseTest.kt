@@ -74,6 +74,20 @@ class AppDatabaseTest {
             assertEquals(7L * 24 * 60 * 60 * 1000, BLOCK_EVENT_RETENTION_MS)
         }
 
+    /** General audit A-I5: the block log has a row cap; the oldest rows go first. */
+    @Test
+    fun `trim_to - keeps the newest rows only`() =
+        runBlocking {
+            db.blockEvents().insertAll((1..50L).map { event(it, "d$it.example") })
+
+            assertEquals(0, db.blockEvents().trimTo(100))
+            assertEquals(40, db.blockEvents().trimTo(10))
+
+            val left = db.blockEvents().recent(100).first()
+            assertEquals((50L downTo 41L).toList(), left.map { it.timeMs })
+            assertEquals(0, db.blockEvents().trimTo(10))
+        }
+
     @Test
     fun `delete_all - the whole block log goes, the exceptions stay`() =
         runBlocking {

@@ -154,7 +154,8 @@ class EventPumpTest {
             pump.pump(1, clock.now)
 
             assertEquals(1, labelCalls)
-            assertEquals(3, lookups.size) // the owner of each query is still looked up
+            // One owner lookup per distinct sender in a poll (general audit A-I5), not one per event.
+            assertEquals(2, lookups.size)
             assertEquals(
                 listOf("app10123"),
                 dao.inserted
@@ -162,6 +163,71 @@ class EventPumpTest {
                     .map { it.appLabel }
                     .distinct(),
             )
+        }
+
+    /**
+     * General audit A-I5: an app with only INTERNET sends the same listed query in a tight loop. 10 full polls of
+     * 1024 identical events store one row (repeats within a minute are not stored again), with one owner lookup per
+     * poll, and the table is trimmed to its cap after each batch.
+     */
+    @Test
+    fun `flood_of_one_domain_is_coalesced - one row, one lookup per poll`() =
+        runBlocking {
+            val pump = pump()
+            repeat(10) {
+                native.events = eventsJson(*Array(EventPump.MAX_EVENTS) { eventJson("x.ads.example", "ads") })
+                pump.pump(1, clock.now)
+                clock.now += 1_000
+            }
+
+            assertEquals(1, dao.inserted.flatten().size)
+            assertEquals(10, lookups.size)
+            assertTrue(dao.trims.isNotEmpty())
+            assertTrue(dao.trims.all { it == EventPump.MAX_ROWS })
+        }
+
+    /**
+     * A-I5: a flood of distinct domains from distinct ports: the owner lookups of a poll are bounded, the rows stored
+     * in a minute are bounded, and the stored table never passes its cap (trimmed after each batch).
+     */
+    @Test
+    fun `flood_of_distinct_domains_is_rate_limited - bounded rows and lookups`() =
+        runBlocking {
+            val pump = pump()
+            repeat(10) { poll ->
+                native.events =
+                    eventsJson(
+                        *Array(EventPump.MAX_EVENTS) { i ->
+                            eventJson("d$poll-$i.ads.example", "ads", src = "10.111.222.2:${1024 + i}")
+                        },
+                    )
+                pump.pump(1, clock.now)
+                assertTrue(lookups.size <= (poll + 1) * EventPump.MAX_LOOKUPS)
+                clock.now += 1_000
+            }
+
+            val stored = dao.inserted.flatten().size
+            assertTrue("$stored rows", stored <= EventPump.MAX_ROWS_PER_MINUTE)
+            assertTrue(stored > 0)
+            assertTrue(EventPump.MAX_ROWS <= 20_000)
+        }
+
+    /** A-I5: the log's rate limit never holds back a danger alert. */
+    @Test
+    fun `danger_alert_is_not_rate_limited_by_the_log`() =
+        runBlocking {
+            val pump = pump()
+
+            fun flood(poll: Int) =
+                List(EventPump.MAX_EVENTS - 1) { i ->
+                    eventJson("d$poll-$i.ads.example", "ads", src = "10.111.222.2:${1024 + i}")
+                }
+            native.events = eventsJson(*flood(0).toTypedArray())
+            pump.pump(1, clock.now)
+            native.events = eventsJson(*(flood(1) + eventJson("bad.example", "phishing")).toTypedArray())
+            pump.pump(1, clock.now)
+
+            assertEquals(listOf("bad.example"), alerts.map { it.first })
         }
 
     @Test
