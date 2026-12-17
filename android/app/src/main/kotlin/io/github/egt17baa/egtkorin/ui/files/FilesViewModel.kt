@@ -32,6 +32,11 @@ data class FileRow(
     val folder: String,
     val verdict: FileVerdict,
     val status: FileStatus,
+    /**
+     * A «Sin coincidencias» APK's risk level (`RiskLevel` name) when its rules found reasons (review S-I4): such a row
+     * is listed, with its level, so that its sheet can be reached. Null otherwise.
+     */
+    val apkRisk: String? = null,
 )
 
 /** A stored row as the results show it. */
@@ -42,19 +47,27 @@ fun fileRow(row: FileScanResultEntity): FileRow =
         folder = FileTexts.folderOf(row.path).orEmpty(),
         verdict = row.verdict,
         status = row.status,
+        apkRisk = row.apkRisk?.takeIf { row.apkReasons.isNotEmpty() },
     )
 
-/** A complete analysis with no match: «Sin coincidencias», counted and never listed one by one (spec §5.8). */
-fun isNoMatch(row: FileRow): Boolean = row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE
+/**
+ * A complete analysis with no match and nothing more to say: «Sin coincidencias», counted and never listed one by one
+ * (spec §5.8). An APK with risk reasons has more to say ([FileRow.apkRisk], review S-I4).
+ */
+fun isNoMatch(row: FileRow): Boolean {
+    val noMatch = row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE
+    return noMatch && row.apkRisk == null
+}
 
-/** KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL (no match, incomplete), then «Sin coincidencias». */
+/** KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL (no match, incomplete), an APK with reasons, then «Sin coincidencias». */
 private fun gravity(row: FileRow): Int =
     when {
         row.verdict == FileVerdict.KNOWN_MALWARE -> 0
         row.verdict == FileVerdict.RISK -> 1
         row.verdict == FileVerdict.UNSCANNED -> 2
-        !isNoMatch(row) -> 3
-        else -> 4
+        row.status != FileStatus.COMPLETE -> 3
+        !isNoMatch(row) -> 4
+        else -> 5
     }
 
 /** By gravity (KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL), then by name, then by path. */

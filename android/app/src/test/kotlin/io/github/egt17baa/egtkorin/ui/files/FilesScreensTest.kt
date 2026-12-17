@@ -35,6 +35,7 @@ import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchMode
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -294,6 +295,35 @@ class FilesScreensTest {
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(e)
         rule.onNode(e).assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(listOf("/sdcard/Download/e.apk"), calls)
+    }
+
+    /**
+     * Review S-I4 (spec §5.3: «medio o bajo solo se ven en la ficha»): a «Sin coincidencias» APK with reasons is
+     * listed, its line says its risk, and its sheet is reachable.
+     */
+    @Test
+    fun an_apk_file_with_risk_reasons_is_listed_with_its_level() {
+        val calls = mutableListOf<String>()
+        val apk =
+            storedRow("/sdcard/Download/tool.apk").copy(apkRisk = "MEDIUM", apkReasons = listOf("OVERLAY"))
+        val row = fileRow(apk)
+        assertFalse(isNoMatch(row))
+        val partial = fileRow(storedRow("/sdcard/b.zip", FileVerdict.NO_MATCH, FileStatus.PARTIAL))
+        val sorted = sortFileRows(listOf(fileRow(storedRow("/sdcard/a.txt")), row, partial))
+        assertEquals(listOf("b.zip", "tool.apk", "a.txt"), sorted.map { it.name })
+        rule.setContent {
+            AuroraTheme {
+                FilesScreen(
+                    FilesListState(loaded = true, rows = listOf(row)),
+                    FilesListActions(onOpen = { calls += it }),
+                )
+            }
+        }
+
+        val node = hasContentDescription("tool.apk. APK sin instalar: Riesgo medio. Download")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(node)
+        rule.onNode(node).performClick()
+        assertEquals(listOf("/sdcard/Download/tool.apk"), calls)
     }
 
     @Test

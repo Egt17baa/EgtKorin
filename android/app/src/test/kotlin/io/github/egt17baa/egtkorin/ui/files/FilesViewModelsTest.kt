@@ -79,6 +79,22 @@ class FilesViewModelsTest {
             vm.close()
         }
 
+    /** Review S-I4: a «Sin coincidencias» APK with risk reasons is listed, never only counted. */
+    @Test
+    fun an_apk_with_risk_reasons_is_listed_not_counted() =
+        runTest {
+            val apk = storedRow("/sdcard/t.apk").copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"))
+            val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt"), apk))
+            val vm = FilesViewModel(rows, StandardTestDispatcher(testScheduler), log)
+            testScheduler.advanceUntilIdle()
+
+            val listed = vm.state.value.rows
+            assertEquals(listOf("t.apk"), listed.map { it.name })
+            assertEquals("LOW", listed.single().apkRisk)
+            assertEquals(1, vm.state.value.noMatch)
+            vm.close()
+        }
+
     @Test
     fun an_unreadable_list_says_so_and_recovers() =
         runTest {

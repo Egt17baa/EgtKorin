@@ -55,7 +55,13 @@ private fun FileListRow(
     onClick: () -> Unit,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
-    val verdict = stringResource(FileTexts.verdictTitle(row.verdict, row.status))
+    val level = row.apkRisk?.let(FileTexts::apkRiskText)
+    val verdict =
+        if (level != null) {
+            stringResource(R.string.files_detail_apk_title, stringResource(level))
+        } else {
+            stringResource(FileTexts.verdictTitle(row.verdict, row.status))
+        }
     val details = listOf(verdict, row.folder).filter { it.isNotEmpty() }
     val description = (listOf(row.name) + details).joinToString(". ")
     Column(
