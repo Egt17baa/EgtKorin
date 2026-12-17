@@ -64,8 +64,11 @@ enum class ListsGap {
     UNKNOWN_AGE,
 }
 
-/** Why the app scanner does not back «Estás protegido» yet. */
-enum class AppsGap { OFF, FIRST_SCAN_PENDING, FIRST_SCAN_PAUSED }
+/**
+ * Why the app scanner does not back «Estás protegido» yet. [SOME_UNSCANNED]: some app could not be analysed (FAILED),
+ * so it was never compared with the list (general audit A-I2).
+ */
+enum class AppsGap { OFF, FIRST_SCAN_PENDING, FIRST_SCAN_PAUSED, SOME_UNSCANNED }
 
 /** What the shield says. Only [Protected] says «Estás protegido». */
 sealed interface Shield {
@@ -261,7 +264,8 @@ data class HomeState(
             apps.protects -> null
             !apps.enabled -> AppsGap.OFF
             apps.paused -> AppsGap.FIRST_SCAN_PAUSED
-            else -> AppsGap.FIRST_SCAN_PENDING
+            !apps.initialDone -> AppsGap.FIRST_SCAN_PENDING
+            else -> AppsGap.SOME_UNSCANNED
         }
 
     val modules: List<ModuleCard>
@@ -281,12 +285,19 @@ data class HomeState(
                 ModuleCard(kind, enabled, status)
             }
 
-    /** The app scanner's card follows its own setting, not the filter. */
+    /**
+     * The app scanner's card follows its own setting, not the filter. «Activo» only once it backs the claim
+     * ([AppsModuleState.protects], GAN-M3): switched on before that, «Aún no disponible».
+     */
     private fun antivirusCard(): ModuleCard =
         ModuleCard(
             ModuleKind.Antivirus,
             apps.enabled,
-            if (!failed && apps.enabled) ModuleStatus.Active else ModuleStatus.NotActive,
+            when {
+                failed || !apps.enabled -> ModuleStatus.NotActive
+                apps.protects -> ModuleStatus.Active
+                else -> ModuleStatus.NotReady
+            },
         )
 
     /** The files card follows its own setting (Task 19 concern 1: never the watch mode). */

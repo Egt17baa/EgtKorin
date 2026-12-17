@@ -235,6 +235,35 @@ class HomeStateTest {
         assertEquals(Shield.Partial(emptySet(), setOf(MALWARE), AppsGap.OFF), both.shield)
     }
 
+    /**
+     * General audit A-I2: an app that could not be analysed (FAILED, including every app failing at once for want of a
+     * hash list or of the engine) was never compared with the list: the first scan does not back the claim.
+     */
+    @Test
+    fun an_app_that_could_not_be_analysed_never_backs_protected() {
+        val failing = PROTECTING.copy(failed = 1)
+
+        val expected = Shield.Partial(emptySet(), emptySet(), AppsGap.SOME_UNSCANNED)
+        assertEquals(expected, state(filtering, apps = failing).shield)
+        assertFalse(failing.protects)
+    }
+
+    /** GAN-M3 / A-M3: the Antivirus card says «Activo» only once the app scanner backs the claim. */
+    @Test
+    fun antivirus_card_is_active_only_once_the_first_scan_is_done_without_failures() {
+        fun card(apps: AppsModuleState): ModuleCard {
+            val home = state(filtering, apps = apps)
+            return home.modules.first { it.kind == ModuleKind.Antivirus }
+        }
+
+        assertEquals(ModuleStatus.Active, card(PROTECTING).status)
+        for (apps in listOf(PROTECTING.copy(initialDone = false), PROTECTING.copy(failed = 2))) {
+            val c = card(apps)
+            assertTrue(c.enabled)
+            assertEquals(apps.toString(), ModuleStatus.NotReady, c.status)
+        }
+    }
+
     @Test
     fun shield_threat_when_known_malware() {
         val found = PROTECTING.copy(knownMalware = 2)

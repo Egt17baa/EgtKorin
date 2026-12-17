@@ -63,8 +63,12 @@ data class AppsModuleState(
                 else -> AppScanPhase.DONE
             }
 
-    /** The app scanner backs «Estás protegido»: on, its first scan done, and its state readable. */
-    val protects: Boolean get() = enabled && initialDone && !unreadable
+    /**
+     * The app scanner backs «Estás protegido»: on, its first scan done, no app it could not analyse (a FAILED row was
+     * never compared with the list, general audit A-I2: `NO_HASH_LIST` and `ENGINE_UNAVAILABLE` included), and its
+     * state readable.
+     */
+    val protects: Boolean get() = enabled && initialDone && failed == 0 && !unreadable
 }
 
 /** Where [appsModule] reads from (the app graph's flows; tests pass their own). */

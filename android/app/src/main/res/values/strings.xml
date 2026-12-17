@@ -196,6 +196,7 @@
     <string name="apps_shield_apps_off">App antivirus is off</string>
     <string name="apps_shield_first_scan_pending">The first app scan has not finished</string>
     <string name="apps_shield_first_scan_paused">The first app scan is paused</string>
+    <string name="apps_shield_some_unscanned">There are apps EgtKorin could not analyse</string>
     <string name="apps_shield_open_list">View the apps</string>
     <string name="apps_root_suspected">Your phone appears to be rooted (%1$s)</string>
     <string name="apps_root_signal_su_binary">an su file is present</string>

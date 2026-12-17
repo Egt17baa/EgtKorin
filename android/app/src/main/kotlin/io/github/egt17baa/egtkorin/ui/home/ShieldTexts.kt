@@ -124,6 +124,7 @@ private fun appsGapText(gap: AppsGap): Int =
         AppsGap.OFF -> R.string.apps_shield_apps_off
         AppsGap.FIRST_SCAN_PENDING -> R.string.apps_shield_first_scan_pending
         AppsGap.FIRST_SCAN_PAUSED -> R.string.apps_shield_first_scan_paused
+        AppsGap.SOME_UNSCANNED -> R.string.apps_shield_some_unscanned
     }
 
 @Composable
