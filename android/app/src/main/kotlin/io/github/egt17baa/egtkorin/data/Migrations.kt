@@ -93,9 +93,9 @@ val MIGRATION_3_4: Migration =
  * a restored file nor repeats an alert already posted. The app results' `firstInstallTime` (audit I2), null for every
  * existing row: such a row is of an install not known, so its app is scanned again once and its mark is carried. The
  * restored files' `reason` (audit I4), told from the result row of that path and hash (known match, only when matched
- * with a list older than the restore, review F-M2; or risk), else null, and their identity (AND-P12), null: such a restore cannot be told apart from another file and keeps its exemption.
- * The file results' APK risk, reasons and trackers (audit verdict seam I2): none for every existing row, which is read
- * again once (above) and gets them then.
+ * with a list older than the restore, review F-M2; or risk), else null, and their identity (AND-P12), null: such a
+ * restore cannot be told apart from another file and keeps its exemption. The file results' APK risk, reasons and
+ * trackers (audit verdict seam I2): none for every existing row, which is read again once (above) and gets them then.
  */
 val MIGRATION_4_5: Migration =
     object : Migration(4, 5) {
