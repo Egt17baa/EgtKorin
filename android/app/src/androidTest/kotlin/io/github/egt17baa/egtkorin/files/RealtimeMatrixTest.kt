@@ -18,6 +18,8 @@ import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.filter.E2e
@@ -47,6 +49,7 @@ import org.junit.Test
 import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -55,8 +58,12 @@ import java.util.concurrent.CopyOnWriteArrayList
  * **another app** (`e2e-writer.apk`, [E2eWriter]; the shell only where CI must act while the app is dead). «Tiempo
  * real» may be claimed on an Android version only when every row of its column passes.
  *
- * Every row asserts two things: (1) the file is **offered or analysed** within the row's bound (its `file_scan_results`
- * row is written, or, when the installed list knows EICAR, its quarantine row: [seenAt]); and (2) the module's state is
+ * Every row asserts two things: (1) the file is **analysed whole** within the row's bound: a `COMPLETE`
+ * `file_scan_results` row whose SHA-256 and size are those of the bytes written, or, when the installed list knows
+ * EICAR, a quarantine row with that SHA-256 ([seenAt]; a failed, partial or truncated analysis is never seen). The
+ * app's queue reads only the signed lists, so the test cannot give it EICAR without a production change: «in the
+ * quarantine» (§12.2) is proven by `FileScanEndToEndTest` on the same images, and here by the hash (controller
+ * ruling on review I-2, for the director). (2) the module's state is
  * **truthful**. The claim checked is the one the user sees, [Claim]: the Files tab's watch line says «Tiempo real»
  * (read from `MainActivity`'s own `HomeViewModel`, through the same predicate the tab draws: REALTIME and not
  * delayed). The claim must be shown before the arrival (the claim under test); a file missed while it was shown the
@@ -258,25 +265,31 @@ class RealtimeMatrixTest {
             val checkFrom = SystemClock.elapsedRealtime() + BURST_GRACE_MS
             val expected = BURST + 1
             val last = File(dir, "f-last.com")
+            val names = (0 until BURST).map { "f-%05d.txt".format(Locale.ROOT, it) } + last.name
+            val expectedBy = names.associateWith { expectedOf(File(dir, it)) }
             var reached = 0
+            var whole = 0
             var breach: String? = null
             E2e.waitUntil(
                 "$expected files of the burst seen",
                 BURST_BOUND_MS,
                 BURST_POLL_MS,
-                { "reached $reached of $expected; claims ${claims.trail()}" },
+                { "analysed whole $whole, reached $reached of $expected; claims ${claims.trail()}" },
             ) {
                 // Read in this order: a file moving from the queue to its row is counted twice, never missed.
                 val claim = claimNow()
                 val inQueue = graph.fileQueue.waiting.value
                 val rows = runBlocking { graph.db.fileScans().under(dir.path) }
-                reached = rows.size + (if (held(last) != null) 1 else 0)
+                val lastHeld = if (held(last) != null) 1 else 0
+                reached = rows.size + lastHeld
+                whole = rows.count { r -> expectedBy[File(r.path).name]?.let { complete(r, it) } == true } +
+                    (if (seenAt(last) != null && lastHeld == 1) 1 else 0)
                 val outside = expected - reached - inQueue
                 val dropped = claim.shown && outside > 0 && SystemClock.elapsedRealtime() >= checkFrom
                 if (breach == null && dropped) {
                     breach = "«Tiempo real» shown with $outside files neither analysed nor queued"
                 }
-                reached >= expected
+                whole >= expected
             }
             val caughtUp = SystemClock.elapsedRealtime()
             done(System.currentTimeMillis() - start)
@@ -393,7 +406,8 @@ class RealtimeMatrixTest {
             val backAfter = args.getString(SERVICE_SECONDS_ARGUMENT)
             note("service=$service after_s=$backAfter seen_ms=${seen?.minus(writtenMs)}")
             assertEquals("FileWatchService came back (CI read it before this run)", "running", service)
-            assertNotNull("${file.name}, written while the app was dead or booting, was never analysed", seen)
+            val state = describe(file)
+            assertNotNull("${file.name}, written while the app was dead or booting, not analysed whole: $state", seen)
             val ms = checkNotNull(seen) - writtenMs
             assertTrue("${file.name} analysed $ms ms after its write, bound $boundMs ms", ms in 0..boundMs)
             done(ms)
@@ -442,8 +456,8 @@ class RealtimeMatrixTest {
                 val claimed = log.all().all { it.shown }
                 val prefix = if (claimed) "INVARIANT 1: «Tiempo real» shown throughout while " else ""
                 fail(
-                    "$prefix${missing.map { it.path }} not offered nor analysed within $boundMs ms; " +
-                        "claims ${log.trail()}",
+                    "$prefix${missing.map { it.path }} not analysed whole within $boundMs ms " +
+                        "(${missing.joinToString("; ", transform = ::describe)}); claims ${log.trail()}",
                 )
             }
             awaitClaim(true, boundMs, log)
@@ -529,6 +543,10 @@ class RealtimeMatrixTest {
         }
         runBlocking { graph.settings.update { it.copy(realtimeWatch = true) } }
         awaitOwner(WatchOwner.SERVICE)
+        // Without a verified hash list no analysis is complete: no row could be «seen» (review I-2).
+        E2e.waitUntil("a verified hash list installed (the bundled snapshot)", STEP_TIMEOUT_MS) {
+            home().value.files.hashListInstalled
+        }
         awaitClaim(true, STEP_TIMEOUT_MS, null)
         awaitQuiet()
     }
@@ -599,10 +617,49 @@ class RealtimeMatrixTest {
 
     // ---- what was seen ----
 
-    /** When [file] was analysed (its row's `scannedAtMs`) or moved (its quarantine row's `addedMs`); null: neither. */
+    /**
+     * When [file] was analysed whole (a `COMPLETE` row with the SHA-256 and the size of the bytes written: its
+     * `scannedAtMs`) or moved (a quarantine row with that SHA-256: its `addedMs`); null otherwise. A failed, partial,
+     * only hashed or truncated analysis is never «seen» (review I-2).
+     */
     private fun seenAt(file: File): Long? {
+        val want = expectedOf(file)
         val row = runBlocking { graph.db.fileScans().get(file.path) }
-        return row?.scannedAtMs ?: held(file)?.addedMs
+        if (row != null && complete(row, want)) return row.scannedAtMs
+        return held(file)?.takeIf { it.sha256 == want.sha256 && it.size == want.size }?.addedMs
+    }
+
+    /** The SHA-256 and the size of what the other app wrote into [file]. */
+    private data class Expected(
+        val sha256: String,
+        val size: Long,
+    )
+
+    private fun expectedOf(file: File): Expected {
+        val bytes = E2eWriter.bytesOf(file)
+        return Expected(E2eSamples.sha256Of(bytes), bytes.size.toLong())
+    }
+
+    private fun complete(
+        row: FileScanResultEntity,
+        want: Expected,
+    ): Boolean = row.status == FileStatus.COMPLETE && row.sha256 == want.sha256 && row.size == want.size
+
+    /** What the database holds for [file], for a failure's message. */
+    private fun describe(file: File): String {
+        val row = runBlocking { graph.db.fileScans().get(file.path) }
+        val what =
+            when {
+                row != null -> {
+                    "row ${row.status} ${row.verdict} sha=${row.sha256?.take(SHA_SHOWN)} size=${row.size} " +
+                        "issues=${row.issues}"
+                }
+
+                else -> {
+                    held(file)?.let { "held sha=${it.sha256.take(SHA_SHOWN)}" } ?: "no row"
+                }
+            }
+        return "${file.name}: $what"
     }
 
     private fun held(file: File): QuarantineEntity? =
@@ -797,6 +854,7 @@ class RealtimeMatrixTest {
         const val SETTLE_MS = 3_000L
         const val POLL_MS = 250L
         const val DELETE_CHUNK = 500
+        const val SHA_SHOWN = 12
 
         /** A row stamped before the arrival is an older one (the wall clock may step by a few ms between reads). */
         const val CLOCK_SLACK_MS = 1_000L

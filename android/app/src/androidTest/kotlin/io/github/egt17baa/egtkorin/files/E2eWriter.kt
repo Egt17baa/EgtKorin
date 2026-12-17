@@ -117,6 +117,19 @@ class E2eWriter(
 
     companion object {
         const val PACKAGE = "io.github.egt17baa.e2ewriter"
+
+        /**
+         * The bytes the writer puts in [file], as `WriterProvider.content` makes them: EICAR for a `.com` name (every
+         * arrival of the matrix, the shell's fallback and the test's own server too), else its line of text (the
+         * burst's `.txt` files).
+         */
+        fun bytesOf(file: File): ByteArray =
+            if (file.name.endsWith(".com")) {
+                E2eSamples.eicar()
+            } else {
+                "EgtKorin e2e writer ${file.name}\n".toByteArray(Charsets.UTF_8)
+            }
+
         private val AUTHORITY_URI: Uri = Uri.parse("content://$PACKAGE")
     }
 }
