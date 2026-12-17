@@ -69,6 +69,8 @@ import java.nio.file.Paths
  *   [FileScanRules.MOVE_RETRIES] times at the same hash ([FileScanRules.moveRetryDue]); after that it waits for the
  *   user's «Reintentar» ([moveByUser]) or for its content to change. It stays a known match (the shield stays red)
  *   until it is moved, or gone (the recovery scan forgets it). The same reason is never alerted twice; another one is.
+ *   A move that throws (review F-M3) is left pending and counted the same way; after [FileScanRules.MOVE_RETRIES]
+ *   throws at the same hash it is a failed move ([MoveFailure.OTHER]), alerted.
  * - **Per file** [B3]: open ⇒ [FileScanEngine.hash] ⇒ its HASHED row **stored** (known match or unscanned, the name
  *   rule's findings and the hash step's issues, so a name rule that did not run is kept as `engine_unavailable`) ⇒
  *   [FileScanEngine.analyze] ⇒ [FileVerdicts.decide] ⇒ the final row ⇒ for a known match whose path and hash were not
@@ -640,7 +642,11 @@ class FileScanQueue(
             }
 
             null -> {
-                Unit // Left pending: the next pass (or the recovery) tries again.
+                // Review F-M3: a throw (not a failure the quarantine could name) is left pending and counted at this
+                // content; once the count reaches MOVE_RETRIES it is a failed move, alerted, never pending for ever.
+                val n = row.shortReads
+                if (n < FileScanRules.MOVE_RETRIES) store(row.copy(shortReads = n + 1), alert = false)
+                if (n >= FileScanRules.MOVE_RETRIES) storeFailed(row, MoveFailure.OTHER, newContent, failedBefore)
             }
         }
         count(pass, row)

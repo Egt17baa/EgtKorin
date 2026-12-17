@@ -90,6 +90,9 @@ class FileScanQueueTest {
     private var publishAnswer = Published.POSTED
     private var nextId = 0
 
+    /** Set: the quarantine's id source throws, outside the move's own settling (review F-M3). */
+    private var idsThrow = false
+
     @Before
     fun setUp() {
         shared = tmp.newFolder("storage")
@@ -275,7 +278,10 @@ class FileScanQueueTest {
             hashesListAt = { listAt },
             sharedRoots = { listOf(shared) },
             clock = { NOW },
-            ids = { "id${++nextId}" },
+            ids = {
+                check(!idsThrow) { "unexpected" }
+                "id${++nextId}"
+            },
             restoredSuffix = { "restaurado" },
         )
 
@@ -675,6 +681,32 @@ class FileScanQueueTest {
         assertFalse(f.exists())
         assertEquals(QuarantineReason.KNOWN_MALWARE, quarantined().single().reason)
         assertNull(row(f))
+    }
+
+    /**
+     * Review F-M3: a move that throws (not a failure the quarantine could name: a bug, a recovery that always throws)
+     * is tried again, but not for ever without a word: after [FileScanRules.MOVE_RETRIES] more throws at the same
+     * content it is a failed move (OTHER), alerted, and no longer tried on its own.
+     */
+    @Test
+    fun a_move_that_keeps_throwing_is_alerted_after_a_bounded_number_of_tries() {
+        val f = knownMalware("Download/evil.apk")
+        idsThrow = true
+        scan(f)
+        assertNull("one throw: pending, not alerted yet", row(f)?.moveFailure)
+        assertTrue(published.isEmpty())
+
+        idlePassesLater(FileScanRules.MOVE_RETRIES + 3)
+
+        assertTrue(f.exists())
+        assertEquals(MoveFailure.OTHER, row(f)?.moveFailure)
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals(listOf(MoveFailure.OTHER), published.map { it.first?.moveFailure })
+        assertEquals(
+            "tried ${FileScanRules.MOVE_RETRIES + 1} times in all, then no more on its own",
+            FileScanRules.MOVE_RETRIES + 1,
+            engine.hashes.count { it == f.path },
+        )
     }
 
     @Test
