@@ -507,10 +507,14 @@ class RealtimeMatrixTest {
         result: String,
         row: Row,
     ) {
-        E2e.log(
+        val line =
             "$TEST row=$number result=$result name=$name sdk=${Build.VERSION.SDK_INT} triggers=$triggers " +
-                "ms=${row.ms} bound=${row.boundMs} claims=${row.claims?.trail() ?: "-"} ${row.notes.joinToString(" ")}",
-        )
+                "ms=${row.ms} bound=${row.boundMs} claims=${row.claims?.trail() ?: "-"} ${row.notes.joinToString(" ")}"
+        E2e.log(line)
+        // Review m3: also in the app's own files, which CI reads with run-as after the runs (a long run can push the
+        // line out of logcat). One line per row run; the table takes the last.
+        val rows = File(context.filesDir, ROWS_FILE).also { it.parentFile?.mkdirs() }
+        rows.appendText(line.replace('\n', ' ') + "\n")
     }
 
     // ---- the watch ----
@@ -858,6 +862,9 @@ class RealtimeMatrixTest {
         const val POLL_MS = 250L
         const val DELETE_CHUNK = 500
         const val SHA_SHOWN = 12
+
+        /** The rows' lines, under the app's `filesDir` (scripts/realtime_matrix.sh reads it with run-as). */
+        const val ROWS_FILE = "realtime-matrix/rows.txt"
 
         /** A row stamped before the arrival is an older one (the wall clock may step by a few ms between reads). */
         const val CLOCK_SLACK_MS = 1_000L

@@ -188,6 +188,9 @@ else
   fi
 fi
 
+# The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
+{ adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
+  | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
 # The table: one line per row; the verdict from the run with both triggers, the trigger from the runs with one.
 names=(
   "" "direct write into Download" "temporary name, then rename" "DownloadManager download (loopback server)"
