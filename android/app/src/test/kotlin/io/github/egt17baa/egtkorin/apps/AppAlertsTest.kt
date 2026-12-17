@@ -176,6 +176,30 @@ class AppAlertsTest {
         assertEquals("app_alerts", alertOf("com.a")!!.channelId)
     }
 
+    /**
+     * General audit A-I6: Android drops a notification past its per-app limit without telling the caller. An alert
+     * that is not among the active notifications after posting is not marked as posted: it stays pending, and the
+     * next sweep posts it again.
+     */
+    @Test
+    fun alert_the_system_did_not_show_is_not_marked_posted() {
+        val dropping =
+            object : AlertPort by port {
+                override fun notify(
+                    tag: String?,
+                    id: Int,
+                    notification: Notification,
+                ) {
+                    calls += "dropped $tag $id"
+                }
+            }
+        val refused = AppAlerts(context, dropping)
+
+        assertEquals(Published.NOTHING, refused.publish(malware("com.a"), false))
+        assertEquals(Published.POSTED, alerts.publish(malware("com.a"), false))
+        assertNotNull(alertOf("com.a"))
+    }
+
     @Test
     fun channel_is_high_and_private_on_the_lock_screen() {
         val channel = manager.getNotificationChannel(AppAlerts.CHANNEL)

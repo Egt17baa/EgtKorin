@@ -132,7 +132,7 @@ class AppAlerts internal constructor(
                     is AlertAction.Post -> {
                         if (canPost()) {
                             post(row, AlertKind.valueOf(action.kind), quiet)
-                            Published.POSTED
+                            shown(row.packageName)
                         } else {
                             Published.NOT_PERMITTED
                         }
@@ -140,6 +140,21 @@ class AppAlerts internal constructor(
                 }
         }
         return done
+    }
+
+    /**
+     * POSTED only when [packageName]'s alert is among the active notifications (general audit A-I6): Android drops a
+     * notification past its per-app limit without telling the caller, and a mark stored for an alert nobody saw would
+     * never be posted again. The system may list it a moment after `notify`, so it is asked a few times, at most
+     * [CONFIRM_TRIES] × [CONFIRM_WAIT_MS]. Not listed: NOTHING, no mark, and the next sweep posts it again.
+     */
+    private fun shown(packageName: String): Published {
+        repeat(CONFIRM_TRIES) { i ->
+            if (port.active().any { it.tag == packageName && it.id == ID_BASE }) return Published.POSTED
+            if (i < CONFIRM_TRIES - 1) Thread.sleep(CONFIRM_WAIT_MS)
+        }
+        safeLog("app alert: not shown by the system, left pending")
+        return Published.NOTHING
     }
 
     /** Before [packageName]'s row is deleted: cancels its alert. */
@@ -287,6 +302,8 @@ class AppAlerts internal constructor(
         const val ID_BASE = 0x200000
         const val SUMMARY_ID = ID_BASE + 1
         const val GROUP_HIGH = "app_alerts_high"
+        private const val CONFIRM_TRIES = 5
+        private const val CONFIRM_WAIT_MS = 60L
 
         /** The [AlertPort] over the system's [NotificationManager]. */
         internal fun managerPort(context: Context): AlertPort {

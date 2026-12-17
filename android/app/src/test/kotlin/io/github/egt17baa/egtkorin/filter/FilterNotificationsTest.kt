@@ -82,6 +82,37 @@ class FilterNotificationsTest {
         assertTrue(text, text.length < 400)
     }
 
+    /**
+     * General audit A-I6: a flood of distinct blocked domains (300) never leaves more than [FilterNotifications.MAX_LIVE_DANGER]
+     * live danger alerts plus one summary, far below Android's 50 per app, so the app and file alerts keep room. Only
+     * the first of a burst sounds; the summary is silent and says how many were blocked, with a bounded count.
+     */
+    @Test
+    fun `a flood of danger alerts collapses into a bounded group with one summary`() {
+        repeat(300) { i -> notifications.danger("d$i.example", FilterCategory.PHISHING, null) }
+
+        val live = manager.activeNotifications.map { it.notification }
+        val alerts = live.filter { it.channelId == FilterNotifications.CHANNEL_ALERTS }
+        val (summaries, singles) = alerts.partition { it.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
+        assertTrue("${singles.size} live alerts", singles.size <= FilterNotifications.MAX_LIVE_DANGER)
+        assertEquals(1, summaries.size)
+        assertTrue(alerts.all { it.group == FilterNotifications.GROUP_DANGER })
+        // The newest domains stay; the oldest went first.
+        val texts = singles.map { it.extras.getCharSequence(Notification.EXTRA_TEXT).toString() }
+        assertTrue(texts.any { it.contains("d299.example") })
+        assertFalse(texts.any { it.contains("d0.example") })
+        val summary = summaries.single()
+        assertEquals(Notification.GROUP_ALERT_CHILDREN, summary.groupAlertBehavior)
+        assertTrue(
+            summary.extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                .toString()
+                .contains("99+"),
+        )
+        // Only the first one of the burst may sound: every later child alerts through the (silent) summary.
+        assertTrue(singles.all { it.groupAlertBehavior == Notification.GROUP_ALERT_SUMMARY })
+    }
+
     @Test
     fun `the lock screen shows the private version of both channels`() {
         for (id in listOf(FilterNotifications.CHANNEL_STATUS, FilterNotifications.CHANNEL_ALERTS)) {
@@ -111,7 +142,8 @@ class FilterNotificationsTest {
         notifications.danger("AaAa", FilterCategory.PHISHING, null)
         notifications.danger("BBBB", FilterCategory.PHISHING, null)
 
-        assertEquals(2, posted().size)
+        // Two alerts, and the group's summary (A-I6).
+        assertEquals(2, posted().count { it.flags and Notification.FLAG_GROUP_SUMMARY == 0 })
     }
 
     /**

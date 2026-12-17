@@ -54,6 +54,7 @@
     <string name="danger_title_malware">Web bloqueada: figura en una lista de malware conocido</string>
     <string name="danger_text">Bloqueada porque figura en una lista de EgtKorin: %1$s</string>
     <string name="danger_from_app">%1$s (app: %2$s)</string>
+    <string name="danger_summary">Webs bloqueadas porque figuran en una lista de EgtKorin: %1$s</string>
 
     <!-- Controles de la protección, registro, excepciones y ajustes (Plan 4, tarea 10). -->
     <string name="shield_off">Protección desactivada</string>

@@ -8,8 +8,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.graphics.drawable.Icon
+import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.text.DisplayText
@@ -177,12 +179,47 @@ class FilterNotifications(
         // Allowing a dangerous domain needs the phone unlocked: the system asks for it (setAuthenticationRequired).
         val allowIntent = NotificationActionReceiver.allow(ctx, domain, id)
         val allow = action(R.string.action_allow_domain, allowIntent, authenticationRequired = true)
-        val n =
+        // A flood of blocks must not use up Android's 50 notifications per app (general audit A-I6): at most
+        // MAX_LIVE_DANGER live alerts in one group, the oldest cancelled first, under one silent summary.
+        val live = liveDangers()
+        live.dropLast(MAX_LIVE_DANGER - 1).forEach { manager?.cancel(it.id) }
+        if (live.isEmpty()) burst = 0
+        burst++
+        val builder =
             alertBuilder(text)
                 .setContentTitle(ctx.getString(title))
                 .addAction(allow)
-                .build()
-        manager?.notify(id, n)
+                .setGroup(GROUP_DANGER)
+        // Only the first alert of a burst sounds; the app alerts keep their own sound.
+        if (live.isNotEmpty()) builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        manager?.notify(id, builder.build())
+        if (burst >= 2) manager?.notify(ID_DANGER_SUMMARY, dangerSummary(burst))
+    }
+
+    /** The live danger alerts (not the summary), oldest first; none when the list cannot be read. */
+    @Suppress("TooGenericExceptionCaught") // An unreadable list only means nothing is cancelled now.
+    private fun liveDangers(): List<StatusBarNotification> =
+        try {
+            manager
+                ?.activeNotifications
+                .orEmpty()
+                .filter { it.notification.group == GROUP_DANGER && it.id != ID_DANGER_SUMMARY }
+                .sortedBy { it.postTime }
+        } catch (e: RuntimeException) {
+            safeLog("danger alerts: active list unreadable", e)
+            emptyList()
+        }
+
+    /** The group's summary: how many sites were blocked in this burst, at most «99+»; silent. */
+    private fun dangerSummary(count: Int): Notification {
+        val shown = if (count > MAX_SUMMARY_COUNT) "$MAX_SUMMARY_COUNT+" else count.toString()
+        return alertBuilder(ctx.getString(R.string.danger_summary, shown))
+            .setContentTitle(ctx.getString(R.string.app_name))
+            .setGroup(GROUP_DANGER)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .setOnlyAlertOnce(true)
+            .build()
     }
 
     fun cancel(id: Int) {
@@ -293,6 +330,17 @@ class FilterNotifications(
         const val PAUSE_15_MIN_MS = 15L * 60 * 1000
         const val PAUSE_1_H_MS = 60L * 60 * 1000
         const val DANGER_ID_BASE = 0x1000
+
+        /** The danger alerts' group and its summary's id (below [DANGER_ID_BASE]; 3 is the app scan's progress). */
+        const val GROUP_DANGER = "filter_danger"
+        const val ID_DANGER_SUMMARY = 4
+
+        /** The most danger alerts live at once; a new one cancels the oldest. */
+        const val MAX_LIVE_DANGER = 5
+        private const val MAX_SUMMARY_COUNT = 99
+
+        /** Danger alerts posted since none was live, for the summary (one per process). */
+        @Volatile private var burst = 0
 
         /**
          * One per process, shared by every [FilterNotifications] instance. Its counter starts at a random
