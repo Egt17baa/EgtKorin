@@ -344,6 +344,33 @@ class RealtimeMatrixTest {
         }
 
     /**
+     * Row 11b (director decisions 7 §15.3): a messaging folder that did not exist is made while «Tiempo real» is
+     * shown, and a file is written into it at once. Row 11 makes its folders before the watch starts; a folder made
+     * after the start is this row. Each file must be analysed whole (exact SHA-256 and size) within [ROW_BOUND_MS],
+     * with the claim truthful throughout ([Row.arrive]), and the watch's offer trace must name the trigger that saw it
+     * (`trace=` on the row's line). A red row goes to the director, not into a change of the watch (§15.3).
+     */
+    @Test
+    fun row11b_messaging_folder_made_while_watching() =
+        row(11, "messaging_folder_made_late", ROW_BOUND_MS, suffix = "b") {
+            // The first folder of each path that an app would make: it must not be there before the row.
+            val roots = MESSAGING.map { writer.file(appRoot(it)) }
+            val there = roots.filter { it.exists() }
+            assertTrue("precondition: messaging folders already there before the row: $there", there.isEmpty())
+            startWatch()
+            val files =
+                arrive {
+                    MESSAGING.map { relative ->
+                        val dir = prepareFolder(relative)
+                        writeMessaging(File(dir, "${unique(11)}.com"))
+                    }
+                }
+            val byPath = offers().groupBy({ it.second }, { it.first })
+            val untraced = files.filter { byPath[it.path].isNullOrEmpty() }
+            assertTrue("no `watch offer:` trace names the trigger of ${untraced.map { it.path }}", untraced.isEmpty())
+        }
+
+    /**
      * Row 12: [InotifyProbe] — every folder the coverage lists as watched reads watched on the kernel; negative
      * controls: a folder outside the watch, a folder past the depth of `Download`, and `Download` once real time is
      * off, all read not watched.
@@ -470,7 +497,7 @@ class RealtimeMatrixTest {
          * The arrival: [action] makes the files arrive and returns them. Each must be seen within [boundMs] of the
          * action's start, and the watch must read REALTIME again within the bound.
          */
-        fun arrive(action: () -> List<File>) {
+        fun arrive(action: () -> List<File>): List<File> {
             val before = claimNow()
             assertTrue("«Tiempo real» shown before the arrival: $before", before.shown)
             val log = recordClaims()
@@ -488,21 +515,24 @@ class RealtimeMatrixTest {
                 )
             }
             awaitClaim(true, boundMs, log)
+            return files
         }
 
         fun recordClaims(): ClaimLog = ClaimLog().also { claims = it }
     }
 
     /**
-     * Runs row [number]: logs its line, pass or fail (a measurement run logs `seen` or `missed` and never fails);
-     * the failure goes on to JUnit with the same reason.
+     * Runs row [number] (with [suffix]: row 11b): logs its line, pass or fail (a measurement run logs `seen` or
+     * `missed` and never fails); the failure goes on to JUnit with the same reason.
      */
     private fun row(
         number: Int,
         name: String,
         boundMs: Long,
+        suffix: String = "",
         body: Row.() -> Unit,
     ) {
+        val label = "$number$suffix"
         assumeTrue("the run without a phase", phase() == null || number == 9 || number == 10)
         assertTrue("e2e-writer.apk is installed (CI, scripts/build_e2e_target.sh)", writer.installed())
         val row = Row(boundMs)
@@ -513,29 +543,29 @@ class RealtimeMatrixTest {
             } catch (e: AssertionError) {
                 row.note("reason=${e.message?.lineSequence()?.firstOrNull()}")
                 if (!measuring) {
-                    log(number, name, "fail", row)
+                    log(label, name, "fail", row)
                     throw e
                 }
                 "missed"
             } catch (e: IllegalStateException) {
                 row.note("reason=$e")
                 if (!measuring) {
-                    log(number, name, "fail", row)
+                    log(label, name, "fail", row)
                     throw e
                 }
                 "missed"
             }
-        log(number, name, result, row)
+        log(label, name, result, row)
     }
 
     private fun log(
-        number: Int,
+        label: String,
         name: String,
         result: String,
         row: Row,
     ) {
         val line =
-            "$TEST row=$number result=$result name=$name sdk=${Build.VERSION.SDK_INT} triggers=$triggers " +
+            "$TEST row=$label result=$result name=$name sdk=${Build.VERSION.SDK_INT} triggers=$triggers " +
                 "ms=${row.ms} bound=${row.boundMs} claims=${row.claims?.trail() ?: "-"} ${row.notes.joinToString(" ")}"
         E2e.log(line)
         // Review m3: also in the app's own files, which CI reads with run-as after the runs (a long run can push the
@@ -751,6 +781,14 @@ class RealtimeMatrixTest {
         return dir
     }
 
+    /** The first folder of [relative] that its app makes: `Telegram`, or `Android/media/org.telegram.messenger`. */
+    private fun appRoot(relative: String): String =
+        if (relative.startsWith(ANDROID_MEDIA)) {
+            ANDROID_MEDIA + relative.removePrefix(ANDROID_MEDIA).substringBefore('/')
+        } else {
+            relative.substringBefore('/')
+        }
+
     /**
      * EICAR into [file] in a messaging folder: by the writer, or by the shell when the writer may not write there
      * (another app's `Android/media` folder): the row is about the watch, not about who may write where.
@@ -933,6 +971,8 @@ class RealtimeMatrixTest {
          * The messaging folders of §12.3: the four of `WatchedFolders.UNVERIFIED` and WhatsApp Business's. Watching a
          * folder that exists claims nothing about any app (§12.3); these are where the device list expects them.
          */
+        const val ANDROID_MEDIA = "Android/media/"
+
         val MESSAGING =
             listOf(
                 "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents",

@@ -1126,7 +1126,10 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   descarga real de `DownloadManager` desde un `ServerSocket` de la propia prueba (`LoopbackHttpServer`, 127.0.0.1),
   inserción en MediaStore, carpeta nueva con ficheros a profundidad 1 y 2, carpeta movida dentro, carpeta borrada y
   vuelta a crear, ráfaga de 5000 ficheros, servicio matado y vuelto a arrancar, reinicio del sistema, carpetas de
-  WhatsApp, WhatsApp Business y Telegram, e `InotifyProbe` con control negativo. «La otra app» es `e2e-writer.apk`
+  WhatsApp, WhatsApp Business y Telegram, e `InotifyProbe` con control negativo; y la fila 11b (decisiones 7 §15.3):
+  con «Tiempo real» en pantalla, una carpeta de mensajería que no existía se crea y se escribe en ella al momento, y
+  la traza `watch offer:` debe nombrar el disparador que vio cada fichero (una 11b roja va al director).
+  «La otra app» es `e2e-writer.apk`
   (paquete `io.github.egt17baa.e2ewriter`, de `android/e2e-writer`, construido por `scripts/build_e2e_target.sh`): un
   proveedor sin interfaz con «Acceso a todos los archivos» que escribe como lo haría otra app; solo lo pueden llamar
   EgtKorin y el shell. Cada fila exige dos cosas: el fichero se ve dentro de su tope (una fila COMPLETA de análisis

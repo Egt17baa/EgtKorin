@@ -101,14 +101,15 @@ wait_until_ms() {
 }
 
 # (1) The verdict: both triggers, as shipped.
-run "rows 1-8, 11, 12 (both triggers)" -e e2eMatrixTriggers both -e class "$cls"
+run "rows 1-8, 11, 11b, 12 (both triggers)" -e e2eMatrixTriggers both -e class "$cls"
 # (2) Which trigger sees each arrival (measurement).
 single="$cls#row01_direct_write_into_download,$cls#row02_temporary_name_then_rename"
 single="$single,$cls#row03_download_manager_download,$cls#row04_media_store_insert_by_another_app"
 single="$single,$cls#row05_mkdir_then_file_depth_1_and_2,$cls#row06_folder_moved_in"
 single="$single,$cls#row07_folder_deleted_and_recreated,$cls#row11_messaging_folders"
-run "rows 1-7, 11 (FileObserver alone)" -e e2eMatrixTriggers file-observer -e class "$single"
-run "rows 1-7, 11 (MediaStore alone)" -e e2eMatrixTriggers media-store -e class "$single"
+single="$single,$cls#row11b_messaging_folder_made_while_watching"
+run "rows 1-7, 11, 11b (FileObserver alone)" -e e2eMatrixTriggers file-observer -e class "$single"
+run "rows 1-7, 11, 11b (MediaStore alone)" -e e2eMatrixTriggers media-store -e class "$single"
 
 # (3) Row 9: the watch service killed, a file while it is down, the service back.
 run "row 9, prepare" -e e2eMatrixPhase kill-prepare -e class "$cls#row09_prepare"
@@ -204,15 +205,19 @@ fi
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
-names=(
-  "" "direct write into Download" "temporary name, then rename" "DownloadManager download (loopback server)"
-  "MediaStore insert by another app" "mkdir + file at depth 1 and 2" "folder moved in" "folder deleted and recreated"
-  "burst of 5 000 files" "watch service killed and restarted" "after a reboot" "messaging folders"
-  "InotifyProbe with negative control"
+rows=(1 2 3 4 5 6 7 8 9 10 11 11b 12)
+declare -A names=(
+  [1]="direct write into Download" [2]="temporary name, then rename"
+  [3]="DownloadManager download (loopback server)" [4]="MediaStore insert by another app"
+  [5]="mkdir + file at depth 1 and 2" [6]="folder moved in" [7]="folder deleted and recreated"
+  [8]="burst of 5 000 files" [9]="watch service killed and restarted" [10]="after a reboot"
+  [11]="messaging folders (made before the watch starts)"
+  [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
 )
-pending=(
-  "" "" "" "" "" "" "" "" "until the watch lane's merge (F-1: a debouncer overflow leaves the claim up)" "" ""
-  "until the watch lane's round 3 (§12.3: messaging folders watched)" ""
+declare -A pending=(
+  [8]="until the watch lane's merge (F-1: a debouncer overflow leaves the claim up)"
+  [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
+  [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
 )
 field() { grep -oE "(^| )$1=[^ ]*" <<<"$2" | head -n 1 | cut -d= -f2-; }
 table="$out/realtime-matrix.md"
@@ -222,7 +227,7 @@ green=1
   echo
   echo "| Row | Arrival | Result | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
   echo "|---|---|---|---|---|---|---|---|---|"
-  for n in $(seq 1 12); do
+  for n in "${rows[@]}"; do
     line="$({ grep -E "row=$n result=(pass|fail|owed) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
     result="$(field result "$line")"
     [ -n "$result" ] || result="not run"
@@ -239,7 +244,7 @@ green=1
     shown="$result"
     [ -n "$reason" ] && shown="$result: ${reason//|/\\|}"
     echo "| $n | ${names[$n]} | $shown | $(field ms "$line") | $(field bound "$line") | $(field trace "$line") | $trig |" \
-      "$(field claims "$line") | ${pending[$n]} |"
+      "$(field claims "$line") | ${pending[$n]:-} |"
   done
   echo
   if [ -s "$junit_file" ]; then
