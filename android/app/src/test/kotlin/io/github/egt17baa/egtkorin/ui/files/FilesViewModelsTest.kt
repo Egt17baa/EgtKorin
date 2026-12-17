@@ -79,6 +79,18 @@ class FilesViewModelsTest {
             vm.close()
         }
 
+    /** Review NA-1: a row keeps an APK level only as a complete «Sin coincidencias»; every other pair has none. */
+    @Test
+    fun only_a_complete_no_match_row_keeps_an_apk_level() {
+        for (v in FileVerdict.entries) {
+            for (s in FileStatus.entries) {
+                val stored = storedRow("/sdcard/t.apk", v, s).copy(apkRisk = "LOW", apkReasons = listOf("OVERLAY"))
+                val expected = "LOW".takeIf { v == FileVerdict.NO_MATCH && s == FileStatus.COMPLETE }
+                assertEquals("$v $s", expected, fileRow(stored).apkRisk)
+            }
+        }
+    }
+
     /** Review S-I4: a «Sin coincidencias» APK with risk reasons is listed, never only counted. */
     @Test
     fun an_apk_with_risk_reasons_is_listed_not_counted() =

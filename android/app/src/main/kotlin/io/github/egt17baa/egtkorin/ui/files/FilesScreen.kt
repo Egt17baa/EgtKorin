@@ -55,15 +55,7 @@ private fun FileListRow(
     onClick: () -> Unit,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
-    val level = row.apkRisk?.let(FileTexts::apkRiskText)
-    val verdict =
-        if (level != null) {
-            stringResource(R.string.files_detail_apk_title, stringResource(level))
-        } else {
-            stringResource(FileTexts.verdictTitle(row.verdict, row.status))
-        }
-    val details = listOf(verdict, row.folder).filter { it.isNotEmpty() }
-    val description = (listOf(row.name) + details).joinToString(". ")
+    val (line, description) = fileRowTexts(row)
     Column(
         Modifier
             .fillMaxWidth()
@@ -81,6 +73,26 @@ private fun FileListRow(
             },
     ) {
         Text(row.name, color = text, style = MaterialTheme.typography.titleMedium)
-        Text(details.joinToString(" · "), color = text, style = MaterialTheme.typography.bodyMedium)
+        Text(line, color = text, style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+/** What a file's list row shows ([line]: its verdict and folder) and what TalkBack says of it ([description]). */
+internal data class FileRowTexts(
+    val line: String,
+    val description: String,
+)
+
+/** The list row's texts of [row]: the verdict's title, or an APK's level where [FileRow.apkRisk] is set. */
+@Composable
+internal fun fileRowTexts(row: FileRow): FileRowTexts {
+    val level = row.apkRisk?.let(FileTexts::apkRiskText)
+    val verdict =
+        if (level != null) {
+            stringResource(R.string.files_detail_apk_title, stringResource(level))
+        } else {
+            stringResource(FileTexts.verdictTitle(row.verdict, row.status))
+        }
+    val details = listOf(verdict, row.folder).filter { it.isNotEmpty() }
+    return FileRowTexts(details.joinToString(" · "), (listOf(row.name) + details).joinToString(". "))
 }

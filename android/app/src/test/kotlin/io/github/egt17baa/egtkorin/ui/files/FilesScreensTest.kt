@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +26,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
@@ -324,6 +327,47 @@ class FilesScreensTest {
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(node)
         rule.onNode(node).performClick()
         assertEquals(listOf("/sdcard/Download/tool.apk"), calls)
+    }
+
+    /**
+     * Review NA-1 (decisions-7 §6.1): only a complete «Sin coincidencias» APK shows its level in the list. Every other
+     * verdict and status of an APK with risk reasons keeps its verdict's title, on the visible line and in the TalkBack
+     * text: a known match (moved or not) never reads «Riesgo bajo», a partial analysis stays «Análisis parcial». The
+     * table runs over every value of both enums, so a new value is covered (or fails) by itself.
+     */
+    @Test
+    fun only_a_complete_no_match_apk_shows_its_level_in_the_list() {
+        val apkLine = "APK sin instalar: Riesgo bajo"
+        val stored =
+            FileVerdict.entries.flatMap { v ->
+                FileStatus.entries.map { s -> storedRow("/sdcard/Download/${v}_$s.apk", v, s) }
+            } + storedRow("/sdcard/Download/not_moved.apk", FileVerdict.KNOWN_MALWARE, moveFailure = MoveFailure.OTHER)
+        val rows = stored.map { fileRow(it.copy(apkRisk = "LOW", apkReasons = listOf("OVERLAY"))) }
+        val texts = mutableMapOf<String, FileRowTexts>()
+        rule.setContent {
+            AuroraTheme {
+                rows.forEach { texts[it.path] = fileRowTexts(it) }
+                FilesScreen(FilesListState(loaded = true, rows = rows), FilesListActions())
+            }
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        for (row in rows) {
+            val shown = texts.getValue(row.path)
+            val apk = row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE
+            val title = if (apk) apkLine else context.getString(FileTexts.verdictTitle(row.verdict, row.status))
+            assertEquals(row.path, "$title · Download", shown.line)
+            assertEquals(row.path, "${row.name}. $title. Download", shown.description)
+            assertEquals(row.path, apk, apkLine in shown.description)
+            val node = hasContentDescription(shown.description)
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(node)
+            rule.onNode(node).assertExists()
+        }
+        val known = context.getString(R.string.files_verdict_known_match)
+        for (path in rows.filter { it.verdict == FileVerdict.KNOWN_MALWARE }.map { it.path }) {
+            assertTrue(path, texts.getValue(path).line.startsWith(known))
+        }
+        val partial = context.getString(R.string.files_verdict_partial)
+        assertTrue(texts.getValue("/sdcard/Download/NO_MATCH_PARTIAL.apk").line.startsWith(partial))
     }
 
     @Test

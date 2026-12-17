@@ -34,7 +34,8 @@ data class FileRow(
     val status: FileStatus,
     /**
      * A «Sin coincidencias» APK's risk level (`RiskLevel` name) when its rules found reasons (review S-I4): such a row
-     * is listed, with its level, so that its sheet can be reached. Null otherwise.
+     * is listed, with its level, so that its sheet can be reached. Null for every other verdict and status (review
+     * NA-1): a known match, a risk, an unscanned file or a partial analysis keeps its verdict's title.
      */
     val apkRisk: String? = null,
 )
@@ -47,7 +48,10 @@ fun fileRow(row: FileScanResultEntity): FileRow =
         folder = FileTexts.folderOf(row.path).orEmpty(),
         verdict = row.verdict,
         status = row.status,
-        apkRisk = row.apkRisk?.takeIf { row.apkReasons.isNotEmpty() },
+        apkRisk =
+            row.apkRisk?.takeIf {
+                row.apkReasons.isNotEmpty() && row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE
+            },
     )
 
 /**
