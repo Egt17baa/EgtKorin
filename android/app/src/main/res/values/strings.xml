@@ -210,6 +210,7 @@
     <string name="apps_shield_some_unscanned">There are apps EgtKorin could not analyse</string>
     <string name="apps_shield_no_hash_list">No verified known-malware list is installed to compare the apps with</string>
     <string name="apps_shield_not_rematched">Some apps have not yet been compared with the installed known-malware list</string>
+    <string name="apps_shield_notifications_off">App alerts are turned off: you would not be alerted to a risk found in an app</string>
     <string name="apps_shield_open_list">View the apps</string>
     <string name="apps_root_suspected">Your phone appears to be rooted (%1$s)</string>
     <string name="apps_root_signal_su_binary">an su file is present</string>

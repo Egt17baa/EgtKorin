@@ -99,4 +99,5 @@ internal class FakeAppsSources(
 internal const val LIST_AT = 1_700_000_000L
 
 /** A module that protects: on, first scan done, nothing found, a verified hash list installed. */
-internal val PROTECTING = AppsModuleState(enabled = true, initialDone = true, hashListAt = LIST_AT)
+internal val PROTECTING =
+    AppsModuleState(enabled = true, initialDone = true, hashListAt = LIST_AT, notificationsAllowed = true)

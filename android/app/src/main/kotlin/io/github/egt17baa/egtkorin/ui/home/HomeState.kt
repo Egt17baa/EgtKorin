@@ -79,9 +79,18 @@ enum class ListsGap {
 
 /**
  * Why the app scanner does not back «Estás protegido» yet. [SOME_UNSCANNED]: some app could not be analysed (FAILED),
- * so it was never compared with the list (general audit A-I2).
+ * so it was never compared with the list (general audit A-I2), or its level is undetermined (decisions-7 §9.2).
+ * [NOTIFICATIONS_OFF]: an app alert cannot be shown, or that is not known yet (decisions-7 §8, R-90).
  */
-enum class AppsGap { OFF, FIRST_SCAN_PENDING, FIRST_SCAN_PAUSED, SOME_UNSCANNED, NO_HASH_LIST, NOT_REMATCHED }
+enum class AppsGap {
+    OFF,
+    FIRST_SCAN_PENDING,
+    FIRST_SCAN_PAUSED,
+    SOME_UNSCANNED,
+    NO_HASH_LIST,
+    NOT_REMATCHED,
+    NOTIFICATIONS_OFF,
+}
 
 /** What the shield says. Only [Protected] says «Estás protegido». */
 sealed interface Shield {
@@ -283,7 +292,10 @@ data class HomeState(
             ListsAgeState.CLOCK -> ListsGap.CLOCK
         }
 
-    /** Null when the app scanner backs «Estás protegido» ([AppsModuleState.protects]). */
+    /**
+     * Null when the app scanner backs «Estás protegido» ([AppsModuleState.protects]); what is left last is the alerts:
+     * off, or not read yet (decisions-7 §8, R-90).
+     */
     private fun appsGap(): AppsGap? =
         when {
             apps.protects -> null
@@ -292,7 +304,8 @@ data class HomeState(
             !apps.initialDone -> AppsGap.FIRST_SCAN_PENDING
             apps.failed > 0 -> AppsGap.SOME_UNSCANNED
             apps.listGap == AppsListGap.NO_HASH_LIST -> AppsGap.NO_HASH_LIST
-            else -> AppsGap.NOT_REMATCHED
+            apps.listGap == AppsListGap.NOT_REMATCHED -> AppsGap.NOT_REMATCHED
+            else -> AppsGap.NOTIFICATIONS_OFF
         }
 
     /**

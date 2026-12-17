@@ -53,8 +53,11 @@ data class AppsModuleState(
      * since. Read as it is, never compared with another time (decisions D5-M8, D6).
      */
     val trackerStepStopped: Boolean = false,
-    /** An alert would be shown now (`AppAlerts.canPost`: the permission and the «Avisos de apps» channel). */
-    val notificationsAllowed: Boolean = true,
+    /**
+     * An alert would be shown now (`AppAlerts.canPost`: the permission and the «Avisos de apps» channel). False until
+     * it is read (decisions-7 §8, R-90): an unread state is not «allowed», and it is a gap ([protects]).
+     */
+    val notificationsAllowed: Boolean = false,
     /** The cursor, the rows or the trust list could not be read (logged, retried): nothing is claimed. */
     val unreadable: Boolean = false,
     /**
@@ -86,11 +89,13 @@ data class AppsModuleState(
 
     /**
      * The app scanner backs «Estás protegido»: on, its first scan done, no app it could not analyse (a FAILED row was
-     * never compared with the list, general audit A-I2: `NO_HASH_LIST` and `ENGINE_UNAVAILABLE` included), and its
-     * state readable.
+     * never compared with the list, general audit A-I2: `NO_HASH_LIST` and `ENGINE_UNAVAILABLE` included), its
+     * state readable, and an app alert can be shown (R-90: with alerts off, or not read yet, a match reaches no one).
      */
     val protects: Boolean
-        get() = enabled && initialDone && failed == 0 && !unreadable && hashListRead && listGap == null
+        get() =
+            enabled && initialDone && failed == 0 && !unreadable && hashListRead && listGap == null &&
+                notificationsAllowed
 
     /**
      * Review S-I2: no verified hash list ([AppsListGap.NO_HASH_LIST]), or a row not yet matched with the list installed

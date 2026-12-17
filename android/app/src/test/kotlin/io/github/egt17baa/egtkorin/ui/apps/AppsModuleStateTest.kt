@@ -73,6 +73,19 @@ class AppsModuleStateTest {
             assertEquals(ScanProgress(running = true, done = 1, total = 3, current = "x"), seen.last().progress)
         }
 
+    /**
+     * Decisions-7 §8 (R-90): before the notification state is read it is not «allowed»; with alerts off an app that
+     * matches known malware reaches no one, so the module backs no claim (as for files, review m1).
+     */
+    @Test
+    fun unread_notification_state_is_a_gap() {
+        val unread = PROTECTING.copy(notificationsAllowed = AppsModuleState().notificationsAllowed)
+        assertFalse(AppsModuleState().notificationsAllowed)
+        assertFalse(unread.protects)
+        assertFalse(PROTECTING.copy(notificationsAllowed = false).protects)
+        assertTrue(PROTECTING.protects)
+    }
+
     @Test
     fun protects_only_when_on_first_scan_done_and_readable() {
         assertTrue(PROTECTING.protects)
