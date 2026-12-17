@@ -128,7 +128,8 @@ class RecoveryScan(
     /**
      * Forgets the rows under [root] not [seen] in the walk whose absence is established **now** (review I2): the
      * folders are listed again here, never taken from the walk's listings, since a file may have arrived (and the queue
-     * written its row) after its folder was walked. A row scanned since [startedAt] is never forgotten either.
+     * written its row) after its folder was walked. A row scanned since [startedAt] is never forgotten either, unless
+     * stamped by a clock far ahead ([Absence.stampedBefore], audit K-2).
      */
     private suspend fun forget(
         root: WatchedRoot,
@@ -140,7 +141,7 @@ class RecoveryScan(
         val gone =
             results
                 .under(root.dir.path)
-                .filter { it.path !in seen && it.scannedAtMs < startedAt }
+                .filter { it.path !in seen && Absence.stampedBefore(it.scannedAtMs, startedAt) }
                 .map { it.path }
                 .filter { Absence.established(File(it), access, fresh, root.dir) }
         // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
@@ -172,6 +173,19 @@ class RecoveryScan(
  * there (a deleted folder takes its files with it). Anything that cannot be read is «not established».
  */
 object Absence {
+    /**
+     * Whether a row stamped [scannedAtMs] may be forgotten by a run started at [startedAt]: stamped before it, or more
+     * than [AHEAD_MS] after it (audit K-2: written while the clock was far ahead, its time is unknown, and its file's
+     * absence is still to be established). A row stamped during the run is kept.
+     */
+    fun stampedBefore(
+        scannedAtMs: Long,
+        startedAt: Long,
+    ): Boolean = scannedAtMs < startedAt || scannedAtMs - startedAt > AHEAD_MS
+
+    /** One day: a stamp further ahead of a run's start is of a clock set wrong, not of the run. */
+    const val AHEAD_MS = 24L * 60 * 60 * 1000
+
     fun established(
         path: File,
         access: StorageAccess,

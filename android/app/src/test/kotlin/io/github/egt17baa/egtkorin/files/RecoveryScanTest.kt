@@ -99,6 +99,19 @@ class RecoveryScanTest {
 
     private fun row(f: File) = results.rows.value[f.path]
 
+    /** Audit K-2: a row stamped by a clock a year ahead has an unknown time; its file gone, it is forgotten. */
+    @Test
+    fun recovery_forgets_a_row_stamped_by_a_clock_far_ahead() {
+        val gone = file("gone.pdf").also { stored(it) }
+        val row = row(gone)!!
+        val ahead = row.copy(scannedAtMs = System.currentTimeMillis() + YEAR_MS)
+        results.rows.value = results.rows.value + (gone.path to ahead)
+        gone.delete()
+
+        assertEquals(1, run().forgotten)
+        assertNull(row(gone))
+    }
+
     @Test
     fun recovery_queues_new_changed_and_old_dated_files() {
         val fresh = file("new.pdf")
@@ -300,5 +313,6 @@ class RecoveryScanTest {
         const val LIST_AT = 1_700_000_000L
         const val DATE_MS = 1_600_000_000_000L
         const val SETTLE_MS = 20L
+        const val YEAR_MS = 365L * 24 * 3_600_000
     }
 }

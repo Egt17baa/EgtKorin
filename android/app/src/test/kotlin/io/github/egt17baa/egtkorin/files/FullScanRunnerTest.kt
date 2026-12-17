@@ -328,6 +328,25 @@ class FullScanRunnerTest {
         assertEquals(writes, cursor.writes.size)
     }
 
+    /**
+     * Audit K-2: a row stamped while the clock was a year ahead is of an unknown time once the clock is set right; its
+     * file gone, it is forgotten. A row stamped during the pass (a moment ahead of its start) still is not.
+     */
+    @Test
+    fun full_pass_forgets_a_row_stamped_by_a_clock_far_ahead() {
+        file("keep.txt")
+        val ahead = gone("ahead.txt").copy(scannedAtMs = NOW + YEAR_MS)
+        val during = gone("during.txt").copy(scannedAtMs = NOW + MINUTE_MS)
+        stored(ahead, during)
+
+        val outcome = runBlocking { runner().run(FullScanKind.WEEKLY) }
+
+        assertTrue(outcome.completed)
+        assertEquals(1, outcome.forgotten)
+        assertTrue(during.path in results.rows.value)
+        assertFalse(ahead.path in results.rows.value)
+    }
+
     @Test
     fun full_pass_forgets_rows_of_gone_files() {
         file("keep.txt")
@@ -466,6 +485,8 @@ class FullScanRunnerTest {
         const val NOW = 1_700_000_000_000L
         const val LIST_AT = 1_700_000_000L
         const val HOUR_MS = 3_600_000L
+        const val MINUTE_MS = 60_000L
+        const val YEAR_MS = 365 * 24 * HOUR_MS
         const val VERSION = 7
         val MACRO = FileFinding("office_macro", "word/vbaProject.bin")
     }

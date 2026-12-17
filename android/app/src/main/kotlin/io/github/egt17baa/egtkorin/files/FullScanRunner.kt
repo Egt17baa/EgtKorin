@@ -169,7 +169,7 @@ class FullScanRunner(
             val gone =
                 results
                     .under(root.path)
-                    .filter { it.scannedAtMs < startedAt && !walker.excludes(it.path) }
+                    .filter { Absence.stampedBefore(it.scannedAtMs, startedAt) && !walker.excludes(it.path) }
                     .map { it.path }
                     .filter { Absence.established(File(it), access, fresh, root) }
             // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
