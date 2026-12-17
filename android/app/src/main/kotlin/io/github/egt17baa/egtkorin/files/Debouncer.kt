@@ -29,11 +29,11 @@ object FileStamps {
 
 /**
  * The watch's debouncing (spec Plan 5b §5.4, «Antirrebote»): a file [touch]ed by a watcher is handed to [emit] once it
- * has had [quietMs] without events **and** two reads of its [stamp], [quietMs] apart, agree; every event starts its
- * wait again. So a file that is closed and opened again, or written in place with pauses (another app's writes may
- * raise no event through FUSE), is analysed once, when it is stable. A file that is gone or cannot be read ([stamp]
- * null) is dropped: the recovery scan and the periodic check find it if it comes back. Each file waits on its own, in
- * [scope]; [stamp] and [emit] are contained (logged).
+ * has had [quietMs] without events **and** two reads of its [stamp] ([FileIdentity]: device, inode, size, mtime and
+ * ctime), [quietMs] apart, agree; every event starts its wait again. So a file that is closed and opened again, or
+ * written in place with pauses (another app's writes may raise no event through FUSE), is analysed once, when it is
+ * stable. A file that is gone or cannot be read ([stamp] null) is dropped: the recovery scan and the periodic check
+ * find it if it comes back. Each file waits on its own, in [scope]; [stamp] and [emit] are contained (logged).
  */
 class Debouncer(
     private val scope: CoroutineScope,
@@ -65,7 +65,8 @@ class Debouncer(
         while (true) {
             delay(quietMs)
             val now = read(file) ?: return
-            if (now.size == before.size && now.mtimeMs == before.mtimeMs) break
+            // The whole identity (re-triage AND-P): a new ctime or inode at the same size and date is a change.
+            if (now == before) break
             before = now
         }
         contained("emit") { emit(file) }

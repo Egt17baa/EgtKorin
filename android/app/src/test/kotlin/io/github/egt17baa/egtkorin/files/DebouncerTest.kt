@@ -51,6 +51,34 @@ class DebouncerTest {
         assertTrue(offered.single().first >= 11_000)
     }
 
+    /**
+     * Re-triage AND-P (Debouncer): two reads agree only with the same identity ([FileIdentity]: device, inode, size,
+     * mtime and ctime). A file written again at the same size with its date set back (only ctime moves), or replaced
+     * by another file (another inode), between the two reads is not stable yet.
+     */
+    @Test
+    fun a_new_ctime_or_inode_between_the_reads_is_not_stable() {
+        val scope = TestScope()
+        val offered = mutableListOf<Long>()
+        var id = FileIdentity(dev = 1, ino = 1, size = 5, mtimeMs = 1, mtimeNs = 1_000_000, ctimeNs = 10)
+        val debouncer =
+            Debouncer(scope, stamp = { id }, emit = { offered += scope.testScheduler.currentTime })
+
+        debouncer.touch(File(download, "same.apk"))
+        // First read at t = 3 s; between it and the second (t = 6 s), only ctime changes.
+        scope.advanceTimeBy(4_000)
+        id = id.copy(ctimeNs = 20)
+        // Between the second and the third (t = 9 s), the inode changes.
+        scope.advanceTimeBy(3_000)
+        id = id.copy(ino = 2)
+        scope.advanceTimeBy(3_000)
+        assertTrue("emitted while it was still changing: $offered", offered.isEmpty())
+        scope.advanceUntilIdle()
+
+        assertEquals(1, offered.size)
+        assertTrue(offered.single() >= 12_000)
+    }
+
     @Test
     fun debouncer_drops_a_file_that_went_away() {
         val scope = TestScope()
