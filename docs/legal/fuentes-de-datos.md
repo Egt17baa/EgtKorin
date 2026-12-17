@@ -1035,9 +1035,9 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   `scripts/test_data_files.py` (`EchapVictimSafetyGate`): «abierta» hace fallar el test en `main` y en un pull
   request a `main`; «cerrada» lo deja pasar. Si no está la línea, o está reformulada, el test falla en todas
   partes. El commit de cierre del plan C1 (ii) cambia «abierta» por «cerrada» y quita la condición de la lista.)
-- **Condiciones abiertas** (cada una con su dueño; la revisión final de la Tarea 29 del Plan 5b copia esta lista al
-  fichero de pendientes del plan, `docs/superpowers/plans/…-pendientes-plan-5b.md`, que crea esa revisión: aún no
-  existe):
+- **Condiciones abiertas** (cada una con su dueño; la lista está copiada, una a una, en el fichero de
+  pendientes del Plan 5b, `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`, y
+  `scripts/test_docs_lists.py` comprueba que cada condición está allí):
   - (f) el aviso legal futuro lleva la salvedad sobre datos de terceros — plan que redacte el aviso legal.
   - (g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 (§4.3).
   - Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada Echap —
