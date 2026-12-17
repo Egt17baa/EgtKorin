@@ -28,8 +28,23 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Why the file module, switched on, does not back «Estás protegido» yet (spec Plan 5b §5.10, «Huecos»). */
-enum class FilesGap { NO_ACCESS, FIRST_FULL_SCAN_PENDING }
+/**
+ * Why the file module, switched on, does not back «Estás protegido» yet (spec Plan 5b §5.10, «Huecos»; item 15 of the
+ * final wave for the last three).
+ */
+enum class FilesGap {
+    NO_ACCESS,
+    FIRST_FULL_SCAN_PENDING,
+
+    /** No verified `hashes` list is installed: no file can be compared with the known-malware list. */
+    NO_HASH_LIST,
+
+    /** The analyzer stopped answering on the last pass, or a stored file says it could not run. */
+    ANALYZER_NOT_ANSWERING,
+
+    /** Some file is only hashed (its analysis was cut) or could not be analysed. */
+    SOME_UNANALYSED,
+}
 
 /**
  * The file antimalware as the UI sees it (spec Plan 5b §5.8, §5.10). The default is the fail-safe one: off, without
@@ -99,13 +114,21 @@ data class FilesModuleState(
      * «off» is not known, and an [unreadable] module makes the shield Unknown (review I1), never the Plan 5a one.
      */
     val settingRead: Boolean = true,
+    /** A verified generation with a `hashes` list is installed; false when there is none and when unreadable. */
+    val hashListInstalled: Boolean = false,
+    /** Rows only hashed (`HASHED`): their analysis was cut and is taken again by a later pass. */
+    val hashed: Int = 0,
+    /** Rows whose analysis says the engine or the analyzer could not run, or that no hash list was there. */
+    val unanswered: Int = 0,
 ) {
     /**
      * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
      * pass that went through everything done, and its state readable. The 15-minute check is protection too, so a
-     * [WatchMode.STOPPED] real-time watch does not lower it.
+     * [WatchMode.STOPPED] real-time watch does not lower it. Item 15 (CI I4): also a verified hash list installed, the
+     * analyzer answering, and no file left only hashed or not analysed ([analysisGap]).
      */
-    val protects: Boolean get() = enabled && access && !accessUnknown && initialFullDone && !unreadable
+    val protects: Boolean
+        get() = enabled && access && !accessUnknown && initialFullDone && !unreadable && analysisGap == null
 
     /** Only with the module on: off is not a gap (the user's decision, 2026-12-10). */
     val gap: FilesGap?
@@ -114,6 +137,16 @@ data class FilesModuleState(
                 !enabled || protects -> null
                 !access -> FilesGap.NO_ACCESS
                 !initialFullDone -> FilesGap.FIRST_FULL_SCAN_PENDING
+                else -> analysisGap
+            }
+
+    /** What keeps the files' analysis from backing the claim, whatever the access and the first pass. */
+    private val analysisGap: FilesGap?
+        get() =
+            when {
+                !hashListInstalled -> FilesGap.NO_HASH_LIST
+                analyzerUnstable || unanswered > 0 -> FilesGap.ANALYZER_NOT_ANSWERING
+                hashed > 0 || unscanned > 0 -> FilesGap.SOME_UNANALYSED
                 else -> null
             }
 
@@ -165,6 +198,9 @@ fun filesGapText(gap: FilesGap): Int =
     when (gap) {
         FilesGap.NO_ACCESS -> R.string.files_gap_no_access
         FilesGap.FIRST_FULL_SCAN_PENDING -> R.string.files_gap_first_full_pending
+        FilesGap.NO_HASH_LIST -> R.string.files_gap_no_hash_list
+        FilesGap.ANALYZER_NOT_ANSWERING -> R.string.files_gap_analyzer
+        FilesGap.SOME_UNANALYSED -> R.string.files_gap_some_unanalysed
     }
 
 /**
@@ -213,6 +249,8 @@ class FilesSources(
     val progress: Flow<FileScanProgress> = flowOf(FileScanProgress.IDLE),
     val fullRunning: Flow<Boolean> = flowOf(false),
     val analyzerUnstable: Flow<Boolean> = flowOf(false),
+    /** A verified generation with a `hashes` list is installed, again after every lists switch. */
+    val hashList: Flow<Boolean> = flowOf(false),
     /** `FileAlerts.canPost`: a Binder call, never on the main thread. */
     val canPost: () -> Boolean = { true },
 )
@@ -251,6 +289,14 @@ fun filesModule(
             sources.analyzerUnstable
                 .catch { emit(false) }
                 .collect { u -> state.update { it.copy(analyzerUnstable = u) } }
+        }
+        launch {
+            // A list that cannot be read is not installed (fail-safe), retried with backoff.
+            sources.hashList
+                .retryWithBackoff { e ->
+                    log("files module: hash list unreadable", e)
+                    state.update { it.copy(hashListInstalled = false) }
+                }.collect { installed -> state.update { it.copy(hashListInstalled = installed) } }
         }
         launch {
             refresh.onStart { emit(Unit) }.collect {
@@ -362,6 +408,8 @@ private fun stored(
             threats = rows.count { r -> r.verdict == FileVerdict.KNOWN_MALWARE },
             risks = rows.count { r -> r.verdict == FileVerdict.RISK },
             unscanned = rows.count { r -> r.verdict == FileVerdict.UNSCANNED },
+            hashed = rows.count { r -> r.status == FileStatus.HASHED },
+            unanswered = rows.count { r -> r.issues.any(UNANSWERED::contains) },
             partial = noMatch.count { r -> r.status != FileStatus.COMPLETE },
             noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },
             quarantine = quarantine,
@@ -384,3 +432,6 @@ private inline fun <T> contained(
         log("files module: $what unreadable", e)
         null
     }
+
+/** The issues that say the analysis got no answer: from the engine, the analyzer, or a hash list to compare with. */
+private val UNANSWERED = setOf("engine_unavailable", "analyzer_unavailable", "no_hash_list")

@@ -388,6 +388,9 @@
     <string name="files_card_first_full_pending">The first full scan is still pending</string>
     <string name="files_gap_no_access">Without the “All files access” permission there is no file watching or full file scan</string>
     <string name="files_gap_first_full_pending">The first full file scan has not finished</string>
+    <string name="files_gap_no_hash_list">No verified known-malware list is installed to compare the files with</string>
+    <string name="files_gap_analyzer">The file analyser did not answer during the last scan</string>
+    <string name="files_gap_some_unanalysed">There are files EgtKorin could not fully analyse</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Real-time watching of Downloads stopped; the check of Downloads every 15 minutes is still running</string>
     <string name="files_access_unknown">EgtKorin could not read whether it has the “All files access” permission; it will try again.</string>

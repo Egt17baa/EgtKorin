@@ -389,6 +389,9 @@
     <string name="files_card_first_full_pending">Falta el primer análisis completo</string>
     <string name="files_gap_no_access">Sin el permiso «Acceso a todos los archivos» no hay vigilancia ni análisis completo de archivos</string>
     <string name="files_gap_first_full_pending">El primer análisis completo de archivos no ha terminado</string>
+    <string name="files_gap_no_hash_list">No hay instalada una lista verificada de malware conocido con la que comparar los archivos</string>
+    <string name="files_gap_analyzer">El analizador de archivos no ha respondido en el último análisis</string>
+    <string name="files_gap_some_unanalysed">Hay archivos que EgtKorin no ha podido analizar del todo</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Vigilancia de Descargas en tiempo real detenida; la revisión de Descargas cada 15 minutos sigue activa</string>
     <string name="files_access_unknown">EgtKorin no pudo leer si tiene el permiso «Acceso a todos los archivos»; se vuelve a intentar.</string>

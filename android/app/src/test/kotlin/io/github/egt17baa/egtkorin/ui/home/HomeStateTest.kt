@@ -435,6 +435,26 @@ class HomeStateTest {
         assertEquals(Shield.Protected, state(filtering, files = held).shield)
     }
 
+    /** Item 15: the files card says «Activo» only once the module backs the claim. */
+    @Test
+    fun files_card_is_active_only_when_the_module_protects() {
+        fun card(files: FilesModuleState): ModuleCard {
+            val home = state(filtering, files = files)
+            return home.modules.single { it.kind == ModuleKind.Files }
+        }
+
+        assertEquals(ModuleStatus.Active, card(FILES_PROTECTING).status)
+        val notYet =
+            listOf(
+                FILES_PROTECTING.copy(initialFullDone = false),
+                FILES_PROTECTING.copy(access = false),
+                FILES_PROTECTING.copy(hashListInstalled = false),
+                FILES_PROTECTING.copy(analyzerUnstable = true),
+                FILES_PROTECTING.copy(hashed = 1),
+            )
+        for (files in notYet) assertEquals(files.toString(), ModuleStatus.NotReady, card(files).status)
+    }
+
     // Item 6: unknown access, or an unreadable state, with the module on is never «Estás protegido».
     @Test
     fun unknown_files_state_is_unknown_never_protected() {

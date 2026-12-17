@@ -540,6 +540,8 @@ class AppGraph(
             progress = fileQueue.progress,
             fullRunning = FileScanScheduler.fullRunning(appContext),
             analyzerUnstable = fileQueue.analyzerUnstable,
+            // Read again after every lists switch (the bundled install too); a failed read is retried as not installed.
+            hashList = listsUpdater.installs.map { hashesListAt() != null },
             canPost = fileAlerts::canPost,
         )
 

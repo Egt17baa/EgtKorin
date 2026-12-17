@@ -65,7 +65,13 @@ internal fun storedRow(
 
 /** A module that backs «Estás protegido»: on, with access, its first full scan done, watched in real time. */
 internal val FILES_PROTECTING =
-    FilesModuleState(enabled = true, access = true, watch = WatchMode.REALTIME, initialFullDone = true)
+    FilesModuleState(
+        enabled = true,
+        access = true,
+        watch = WatchMode.REALTIME,
+        initialFullDone = true,
+        hashListInstalled = true,
+    )
 
 /** The home shield with the Plan 5a parts protecting, and [files] as given. */
 internal fun homeShield(files: FilesModuleState): Shield =
@@ -90,6 +96,8 @@ class FilesModuleStateTest {
     private val quarantine = MutableStateFlow(QuarantineUsage.EMPTY)
     private val watch = MutableStateFlow(WatchMode.REALTIME)
     private val reason = MutableStateFlow<String?>(null)
+    private val hashList = MutableStateFlow(true)
+    private val unstable = MutableStateFlow(false)
     private val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val log = RecordingLog()
     private var checks = 0
@@ -100,6 +108,7 @@ class FilesModuleStateTest {
         settingsFlow: Flow<Settings> = settings,
         accessFlow: Flow<Boolean?> = access,
         watchFlow: Flow<WatchMode> = watch,
+        hashListFlow: Flow<Boolean> = hashList,
     ) = FilesSources(
         settings = settingsFlow,
         access = accessFlow,
@@ -112,7 +121,8 @@ class FilesModuleStateTest {
         coverage = MutableStateFlow(WatchCoverage(listOf(File("/storage/emulated/0/Download")), emptyList())),
         progress = MutableStateFlow(FileScanProgress.IDLE),
         fullRunning = MutableStateFlow(false),
-        analyzerUnstable = MutableStateFlow(false),
+        analyzerUnstable = unstable,
+        hashList = hashListFlow,
         canPost = { canPost },
     )
 
@@ -133,6 +143,67 @@ class FilesModuleStateTest {
         assertFalse(FILES_PROTECTING.copy(accessUnknown = true).protects)
         assertFalse("the default is the fail-safe state", FilesModuleState().protects)
     }
+
+    /**
+     * Item 15 (CI I4): the module backs the claim only with a verified hash list installed, the analyzer answering on
+     * the last pass, and no file left only hashed or not analysed.
+     */
+    @Test
+    fun protects_needs_the_hash_list_the_analyzer_and_every_file_analysed() {
+        val gaps =
+            mapOf(
+                FILES_PROTECTING.copy(hashListInstalled = false) to FilesGap.NO_HASH_LIST,
+                FILES_PROTECTING.copy(analyzerUnstable = true) to FilesGap.ANALYZER_NOT_ANSWERING,
+                FILES_PROTECTING.copy(unanswered = 1) to FilesGap.ANALYZER_NOT_ANSWERING,
+                FILES_PROTECTING.copy(unscanned = 1) to FilesGap.SOME_UNANALYSED,
+                FILES_PROTECTING.copy(hashed = 1) to FilesGap.SOME_UNANALYSED,
+            )
+        for ((files, gap) in gaps) {
+            assertFalse(files.toString(), files.protects)
+            assertEquals(files.toString(), gap, files.gap)
+            assertEquals(Shield.Partial(emptySet(), emptySet(), filesGap = gap), homeShield(files))
+        }
+    }
+
+    @Test
+    fun the_module_reads_the_hash_list_the_analyzer_and_the_rows_that_were_not_analysed() =
+        runTest {
+            val seen = follow()
+            assertTrue(seen.last().protects)
+
+            hashList.value = false
+            runCurrent()
+            assertEquals(FilesGap.NO_HASH_LIST, seen.last().gap)
+            hashList.value = true
+
+            unstable.value = true
+            runCurrent()
+            assertEquals(FilesGap.ANALYZER_NOT_ANSWERING, seen.last().gap)
+            unstable.value = false
+
+            val noEngine = storedRow("/a", status = FileStatus.PARTIAL).copy(issues = listOf("engine_unavailable"))
+            rows.value = listOf(noEngine)
+            runCurrent()
+            assertEquals(1, seen.last().unanswered)
+            assertEquals(FilesGap.ANALYZER_NOT_ANSWERING, seen.last().gap)
+
+            rows.value = listOf(storedRow("/b", status = FileStatus.HASHED))
+            runCurrent()
+            assertEquals(1, seen.last().hashed)
+            assertEquals(FilesGap.SOME_UNANALYSED, seen.last().gap)
+
+            rows.value = listOf(storedRow("/c"), storedRow("/d", status = FileStatus.PARTIAL))
+            runCurrent()
+            assertTrue("a partial analysis that answered is not a gap", seen.last().protects)
+        }
+
+    @Test
+    fun a_hash_list_that_cannot_be_read_is_not_installed() =
+        runTest {
+            val seen = follow(sources(hashListFlow = flow { throw IOException("disk") }))
+            assertFalse(seen.last().hashListInstalled)
+            assertFalse(seen.last().protects)
+        }
 
     @Test
     fun gap_only_with_the_module_on() {

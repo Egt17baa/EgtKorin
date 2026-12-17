@@ -300,12 +300,19 @@ data class HomeState(
             },
         )
 
-    /** The files card follows its own setting (Task 19 concern 1: never the watch mode). */
+    /**
+     * The files card follows its own setting (Task 19 concern 1: never the watch mode). «Activo» only once the module
+     * backs the claim ([FilesModuleState.protects], item 15): switched on before that, «Aún no disponible».
+     */
     private fun filesCard(): ModuleCard =
         ModuleCard(
             ModuleKind.Files,
             files.enabled,
-            if (!failed && files.enabled) ModuleStatus.Active else ModuleStatus.NotActive,
+            when {
+                failed || !files.enabled -> ModuleStatus.NotActive
+                files.protects -> ModuleStatus.Active
+                else -> ModuleStatus.NotReady
+            },
         )
 }
 
