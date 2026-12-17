@@ -346,8 +346,9 @@ Orden obligatorio:
    una con su licencia, y enlazan `NOTICE` y `docs/legal/fuentes-de-datos.md` en la rama `main` del
    repositorio; si la release ya existe con otras notas, se actualizan.
 2. Subir cada fichero de lista que no exista ya con ese nombre (el nombre lleva su hash: nunca se
-   sobrescribe un fichero). Un fichero ya presente solo se conserva si su `state` es `uploaded` y su
-   tamaño coincide; si no, se borra y se vuelve a subir. Después se adjunta `NOTICE` como asset
+   sobrescribe un fichero). Un fichero ya presente solo se conserva si su `state` es `uploaded`, su
+   tamaño coincide y, descargado, su SHA-256 es el del fichero local (auditoría general M2); si no, o si no
+   se puede descargar, se borra y se vuelve a subir. Después se adjunta `NOTICE` como asset
    `NOTICE.txt` (atribución para quien descargue solo la release); se sustituye solo si su contenido
    cambia. Si algo falla aquí, el manifiesto publicado no se toca.
 3. Borrar `manifest.sig` antiguo y subir el nuevo; después borrar `manifest.json` antiguo y subir el
@@ -366,7 +367,7 @@ Orden obligatorio:
    duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
 
 Si una subida reintentada responde 422 (`already_exists`), se vuelve a listar y se da por buena si
-existe un asset del mismo nombre, `uploaded` y del mismo tamaño. Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan
+existe un asset del mismo nombre, `uploaded`, del mismo tamaño y con el mismo SHA-256. Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan
 errores de red y 5xx (3 intentos, con espera creciente); un 4xx falla de inmediato. Cualquier fallo
 termina con una línea `error: …` en stderr y código 1.
 

@@ -313,8 +313,15 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
         by_name.setdefault(a["name"], []).append(a)
     prev = previous_files(api, assets, lambda m: print(m, file=sys.stderr)) if api else set()
 
-    def intact(a, size):
-        return a.get("state") == "uploaded" and a.get("size") == size
+    def intact(a, data):
+        """An uploaded asset of the right size whose bytes hash to `data`'s sha256 (audit M2: never name and size
+        alone). An asset that cannot be downloaded is not intact (it is replaced)."""
+        if a.get("state") != "uploaded" or a.get("size") != len(data):
+            return False
+        try:
+            return hashlib.sha256(api.download_asset(a["id"])).digest() == hashlib.sha256(data).digest()
+        except PublishError:
+            return False
 
     def upload(name, data):
         out("%supload %s" % (verb, name))
@@ -324,7 +331,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
             api.upload_asset(rid, name, data)
         except ApiError as e:
             # A retried upload whose first attempt really landed answers 422 already_exists.
-            if e.status != 422 or not any(intact(a, len(data)) for a in api.list_assets(rid) if a["name"] == name):
+            if e.status != 422 or not any(intact(a, data) for a in api.list_assets(rid) if a["name"] == name):
                 raise
 
     def delete(name):
@@ -334,14 +341,14 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
                 api.delete_asset(a["id"])
 
     for name in sorted(new_names):  # step 2: list files carry their hash, never overwritten
-        if any(intact(a, len(files[name])) for a in by_name.get(name, [])):
+        if any(intact(a, files[name]) for a in by_name.get(name, [])):
             out("keep %s (already published)" % name)
         else:
             delete(name)  # a partial or wrong-size leftover with the same name
             upload(name, files[name])
     # NOTICE.txt: replaced only when its bytes differ (attribution for release-only downloaders).
     old_notice = by_name.get(NOTICE_ASSET, [])
-    if len(old_notice) == 1 and intact(old_notice[0], len(notice)) and api.download_asset(old_notice[0]["id"]) == notice:
+    if len(old_notice) == 1 and intact(old_notice[0], notice):
         out("keep %s (unchanged)" % NOTICE_ASSET)
     else:
         delete(NOTICE_ASSET)

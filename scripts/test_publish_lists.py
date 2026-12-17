@@ -279,6 +279,33 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(api.ops()[:2], [("delete", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "ads-aaaaaaaaaaaaaaaa.kfl")])
             self.assertEqual(api.store["ads-aaaaaaaaaaaaaaaa.kfl"], b"AAA")
 
+    def test_same_size_other_content_existing_asset_is_replaced(self):
+        # Audit M2: an asset is kept only when its sha256 matches, not by name and size alone.
+        api = FakeApi({"ads-aaaaaaaaaaaaaaaa.kfl": b"ZZZ"})
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual(api.ops()[:2], [("delete", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "ads-aaaaaaaaaaaaaaaa.kfl")])
+        self.assertEqual(api.store["ads-aaaaaaaaaaaaaaaa.kfl"], b"AAA")
+
+    def test_matching_existing_asset_is_kept_after_a_hash_check(self):
+        api = FakeApi({"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"})
+        code, out, _ = self.go(api)
+        self.assertEqual(code, 0)
+        self.assertIn("keep ads-aaaaaaaaaaaaaaaa.kfl (already published)", out)
+        aid = next(a["id"] for a in api.assets if a["name"] == "ads-aaaaaaaaaaaaaaaa.kfl")
+        self.assertIn(("download", aid), api.calls)
+        self.assertNotIn(("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), api.calls)
+
+    def test_unreadable_existing_asset_is_replaced(self):
+        class A(FakeApi):
+            def download_asset(self, aid):
+                if any(a["id"] == aid and a["name"].endswith(".kfl") for a in self.assets):
+                    raise pl.ApiError("GET: HTTP status 500")
+                return super().download_asset(aid)
+
+        api = A({"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"})
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertIn(("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), api.calls)
+
     def test_upload_422_after_landed_retry_counts_as_success(self):
         api = FakeApi(fail_after="malware-bbbbbbbbbbbbbbbb.khs")
         self.assertEqual(self.go(api)[0], 0)
