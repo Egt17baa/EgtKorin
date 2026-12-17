@@ -347,6 +347,44 @@ class FilesScreensTest {
         assertEquals(0, count("Reintentar"))
     }
 
+    /**
+     * Audit verdict seam I2 (spec §5.3): an APK file's medium or low risk is seen on its sheet, with the reasons and
+     * trackers, and its note never says the rules saw nothing (they did).
+     */
+    @Test
+    fun detail_shows_an_apk_files_risk_reasons_and_trackers() {
+        val apk =
+            storedRow("/sdcard/Download/app.apk").copy(
+                apkRisk = "MEDIUM",
+                apkReasons = listOf("OVERLAY", "UNKNOWN_SOURCE"),
+                apkTrackers = listOf("com.example.ads"),
+            )
+        rule.setContent { AuroraTheme { FileDetailScreen(FileDetailState(path = apk.path, loaded = true, row = apk)) } }
+
+        lazy("Sin coincidencias")
+        lazy("APK sin instalar: Riesgo medio")
+        lazy("• Puede mostrarse encima de otras apps")
+        lazy("• Es un archivo APK sin instalar: EgtKorin no puede saber de qué tienda procede")
+        lazy("• com.example.ads")
+        lazy(
+            "EgtKorin ha encontrado el código de estos SDK dentro del APK. " +
+                "Eso no indica qué datos enviaría la app, ni si enviaría alguno. No cambian el nivel de riesgo.",
+        )
+        assertEquals(
+            "the rules flagged this APK: the «nothing flagged» note is false",
+            0,
+            count(
+                "EgtKorin no ha encontrado este archivo en su lista de malware conocido " +
+                    "ni ha visto en él nada que sus reglas señalen. Eso no garantiza nada sobre el archivo.",
+            ),
+        )
+        lazy(
+            "EgtKorin no ha encontrado este archivo en su lista de malware conocido. Es un APK: abajo están los " +
+                "motivos que sus reglas señalan según lo que declara. Es una estimación: no indica que el archivo " +
+                "cause ningún daño y no garantiza nada sobre él.",
+        )
+    }
+
     @Test
     fun restore_match_needs_confirmation() {
         showQuarantine(QuarantineScreenState(loaded = true, items = listOf(item(QuarantineReason.KNOWN_MALWARE))))

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.apps.TrackerInfo
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
@@ -36,6 +37,8 @@ class FileDetailSources(
      * failed) and the file still has that hash.
      */
     val moveByUser: suspend (path: String, sha256: String) -> MoveResult?,
+    /** `trackerSignatures.entries()`, the names of an APK file's trackers: may throw (the ids are shown then). */
+    val trackers: () -> Map<String, TrackerInfo> = { emptyMap() },
 )
 
 /** What «Mover a cuarentena» did. */
@@ -60,6 +63,8 @@ data class FileDetailState(
     /** A move is in flight: its button is disabled. */
     val moving: Boolean = false,
     val outcome: FileMoveOutcome? = null,
+    /** The tracker names of an APK file's trackers; null while not read, or unreadable (the ids are shown). */
+    val trackers: Map<String, TrackerInfo>? = null,
 ) {
     /** «Mover a cuarentena» only for a risk with a hash (spec §5.8; a match is moved by EgtKorin itself). */
     val canMove: Boolean get() = row?.verdict == FileVerdict.RISK && row.sha256 != null
@@ -117,8 +122,24 @@ class FileDetailViewModel(
                         mutableState.update {
                             if (it.path == path) it.copy(loaded = true, row = row, unreadable = false) else it
                         }
+                        if (row?.apkTrackers?.isNotEmpty() == true && state.value.trackers == null) readTrackers(path)
                     }
             }
+    }
+
+    /** The tracker names, once: a failure is logged and the ids are shown. */
+    @Suppress("TooGenericExceptionCaught") // The tracker document is optional: its ids stand in.
+    private fun readTrackers(path: String) {
+        val names =
+            try {
+                sources.trackers()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("file details: tracker names unreadable", e)
+                return
+            }
+        mutableState.update { if (it.path == path) it.copy(trackers = names) else it }
     }
 
     /** «Mover a cuarentena» of the risk shown, or «Reintentar» of the failed match shown: only on a tap here. */

@@ -575,6 +575,17 @@ class FileScanQueue(
             issues = decision.issues,
             entries = outcome.analysis?.entries?.size ?: 0,
             scannedAtMs = clock(),
+            apkRisk = outcome.apkRisk?.level?.name,
+            apkReasons =
+                outcome.apkRisk
+                    ?.reasons
+                    .orEmpty()
+                    .map { it.name },
+            apkTrackers =
+                outcome.analysis
+                    ?.apk
+                    ?.trackers
+                    .orEmpty(),
         )
     }
 

@@ -106,7 +106,12 @@ private fun Verdict(
         Text(FileTexts.shownName(result.name), color = text, style = MaterialTheme.typography.titleLarge)
         val title = stringResource(FileTexts.verdictTitle(verdict, status))
         Text(title, color = text, style = MaterialTheme.typography.titleMedium)
-        FileTexts.verdictNote(verdict, status)?.let { Text(stringResource(it), color = text, style = body) }
+        val apkReasons =
+            result.scan
+                ?.apkRisk
+                ?.reasons
+                ?.isNotEmpty() == true
+        FileTexts.verdictNote(verdict, status, apkReasons)?.let { Text(stringResource(it), color = text, style = body) }
         result.scan?.hash?.let { hash ->
             hash.sha256?.let {
                 val size = Formatter.formatFileSize(LocalContext.current, hash.size)
@@ -129,6 +134,15 @@ private fun Details(
     val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
     if (decision != null && decision.findings.isNotEmpty()) {
         Section(stringResource(R.string.files_detail_reasons), decision.findings.map { findingLine(it.code, it.path) })
+    }
+    result.scan?.let { scan ->
+        val risk = scan.apkRisk
+        val trackers =
+            scan.analysis
+                ?.apk
+                ?.trackers
+                .orEmpty()
+        ApkSections(risk?.level?.name, risk?.reasons.orEmpty().map { it.name }, trackers, null)
     }
     if (decision != null && decision.issues.isNotEmpty()) {
         val hashOnly = FileTexts.hashOnly(decision.issues)

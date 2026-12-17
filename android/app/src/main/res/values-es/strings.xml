@@ -281,6 +281,7 @@
     <string name="files_risk_note">Las reglas de EgtKorin han encontrado algo en este archivo que merece atención. Es una estimación: no indica que el archivo cause ningún daño.</string>
     <string name="files_verdict_no_match">Sin coincidencias</string>
     <string name="files_no_match_note">EgtKorin no ha encontrado este archivo en su lista de malware conocido ni ha visto en él nada que sus reglas señalen. Eso no garantiza nada sobre el archivo.</string>
+    <string name="files_no_match_apk_note">EgtKorin no ha encontrado este archivo en su lista de malware conocido. Es un APK: abajo están los motivos que sus reglas señalan según lo que declara. Es una estimación: no indica que el archivo cause ningún daño y no garantiza nada sobre él.</string>
     <string name="files_verdict_partial">Análisis parcial</string>
     <string name="files_verdict_unscanned">No se pudo analizar</string>
     <string name="files_hash_only_format">Este formato solo se compara por su hash</string>
@@ -434,6 +435,8 @@
     <string name="files_detail_list">Lista de hashes del: %1$s</string>
     <string name="files_detail_no_list">No había lista de hashes disponible.</string>
     <string name="files_detail_reasons">Motivos</string>
+    <string name="files_detail_apk_title">APK sin instalar: %1$s</string>
+    <string name="files_detail_apk_trackers_note">EgtKorin ha encontrado el código de estos SDK dentro del APK. Eso no indica qué datos enviaría la app, ni si enviaría alguno. No cambian el nivel de riesgo.</string>
     <string name="files_detail_not_seen">Lo que no se pudo ver</string>
     <string name="files_detail_not_found">Este archivo no tiene resultado. Puede que se haya movido o borrado.</string>
     <string name="files_detail_moved">El archivo está ahora en la cuarentena.</string>

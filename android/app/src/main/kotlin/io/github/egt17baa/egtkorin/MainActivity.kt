@@ -124,7 +124,11 @@ class MainActivity :
     private val files by viewModels<FilesViewModel> { FilesViewModel.factory { graph.db.fileScans().observeAll() } }
     private val fileDetail by viewModels<FileDetailViewModel> {
         FileDetailViewModel.factory {
-            FileDetailSources({ graph.db.fileScans().observe(it) }, graph.fileQueue::moveByUser)
+            FileDetailSources(
+                { graph.db.fileScans().observe(it) },
+                graph.fileQueue::moveByUser,
+                graph.trackerSignatures::entries,
+            )
         }
     }
     private val quarantine by viewModels<QuarantineViewModel> {

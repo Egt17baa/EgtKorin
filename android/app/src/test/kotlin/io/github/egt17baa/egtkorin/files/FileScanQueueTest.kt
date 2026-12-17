@@ -4,6 +4,9 @@ package io.github.egt17baa.egtkorin.files
 
 import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.apps.Published
+import io.github.egt17baa.egtkorin.apps.Risk
+import io.github.egt17baa.egtkorin.apps.RiskLevel
+import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
@@ -190,6 +193,7 @@ class FileScanQueueTest {
                 Answer.Container -> FileScanOutcome(hash, analysis(entries = 2), null, emptyList(), null)
                 Answer.PartlyUnreadable -> FileScanOutcome(hash, partlyUnreadable(), null, emptyList(), null)
                 is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null)
+                is Answer.Apk -> FileScanOutcome(hash, apkAnalysis(answer.trackers), null, emptyList(), answer.risk)
             }
         }
 
@@ -219,6 +223,12 @@ class FileScanQueueTest {
         data class Fails(
             val issue: String,
         ) : Answer
+
+        /** A top-level APK, its trackers and its risk as `RiskScorer.scoreApkFile` gives it. */
+        data class Apk(
+            val risk: Risk,
+            val trackers: List<String>,
+        ) : Answer
     }
 
     private fun analysis(
@@ -234,6 +244,16 @@ class FileScanQueueTest {
     )
 
     private fun partlyUnreadable() = analysis(entries = 2, unreadable = true)
+
+    private fun apkAnalysis(trackers: List<String>) =
+        ParsedAnalysis(
+            format = "apk",
+            findings = emptyList(),
+            entries = emptyList(),
+            apk =
+                ParsedApk("x.y", listOf("android.permission.SYSTEM_ALERT_WINDOW"), false, false, false, true, trackers),
+            issues = emptyList(),
+        )
 
     private val settingsRepo =
         object : SettingsRepository {
@@ -1599,6 +1619,35 @@ class FileScanQueueTest {
 
         assertEquals(2, engine.hashes.count { it == f.path })
         assertEquals(1, published.size)
+    }
+
+    /**
+     * Audit verdict seam I2 (spec §5.3: «medio o bajo solo se ven en la ficha»): an APK file's medium or low risk, its
+     * reasons and its trackers are stored with its row; it stays «Sin coincidencias» (only a high risk is a risk).
+     */
+    @Test
+    fun an_apk_files_medium_risk_reasons_and_trackers_are_stored() {
+        val f = file("Download/app.apk")
+        val risk = Risk(RiskLevel.MEDIUM, "M3", listOf(RiskReason.OVERLAY, RiskReason.UNKNOWN_SOURCE))
+        engine.script["app.apk"] = mutableListOf(Answer.Apk(risk, listOf("com.example.ads")))
+
+        scan(f)
+
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertEquals("MEDIUM", row(f)?.apkRisk)
+        assertEquals(listOf("OVERLAY", "UNKNOWN_SOURCE"), row(f)?.apkReasons)
+        assertEquals(listOf("com.example.ads"), row(f)?.apkTrackers)
+        assertTrue("a medium risk is never alerted: $published", published.isEmpty())
+    }
+
+    /** Seam I2: a file that is not an APK has none of them. */
+    @Test
+    fun a_file_that_is_not_an_apk_has_no_apk_risk() {
+        val f = file("Download/a.pdf")
+        scan(f)
+        assertNull(row(f)?.apkRisk)
+        assertTrue(row(f)!!.apkReasons.isEmpty() && row(f)!!.apkTrackers.isEmpty())
     }
 
     @Test

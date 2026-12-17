@@ -68,6 +68,14 @@ data class FileScanResultEntity(
     val ino: Long? = null,
     val mtimeNs: Long? = null,
     val ctimeNs: Long? = null,
+    /**
+     * A top-level APK's risk as the app scorer gives it (audit verdict seam I2, spec §5.3: medium or low are seen only
+     * on the file's sheet): the `RiskLevel` name, null for a file that is not an APK or was not analysed;
+     * [apkReasons] the `RiskReason` names it found, [apkTrackers] the tracker ids of its code.
+     */
+    val apkRisk: String? = null,
+    val apkReasons: List<String> = emptyList(),
+    val apkTrackers: List<String> = emptyList(),
 )
 
 /** Where a quarantined file came from: a path EgtKorin found, or a document the user picked or shared (no folder). */

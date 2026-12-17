@@ -3,10 +3,12 @@
 package io.github.egt17baa.egtkorin.ui.files
 
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.files.ApkFileFacts
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.text.DisplayText
 import java.io.File
@@ -36,15 +38,36 @@ object FileTexts {
         }
 
     private val PARTIAL = R.string.files_verdict_partial
+    private val NO_MATCH_APK = R.string.files_no_match_apk_note
 
-    /** The sentence under the verdict, if it has one. */
+    /** The level of an APK file's risk (a `RiskLevel` name), as the app texts say it; null for an unknown name. */
+    fun apkRiskText(level: String): Int? =
+        when (level) {
+            "HIGH" -> R.string.apps_risk_high
+            "MEDIUM" -> R.string.apps_risk_medium
+            "LOW" -> R.string.apps_risk_low
+            else -> null
+        }
+
+    /** The text of an APK file's reason (a `RiskReason` name, [ApkFileFacts.reasonText]); null for an unknown one. */
+    fun apkReasonText(name: String): Int? {
+        val reason = RiskReason.entries.firstOrNull { it.name == name } ?: return null
+        return ApkFileFacts.reasonText(reason)
+    }
+
+    /**
+     * The sentence under the verdict, if it has one. [apkReasons]: the APK scorer found reasons in the file (audit
+     * verdict seam I2): «Sin coincidencias» then never says that its rules saw nothing.
+     */
     fun verdictNote(
         verdict: FileVerdict,
         status: FileStatus,
+        apkReasons: Boolean = false,
     ): Int? =
         when {
             verdict == FileVerdict.KNOWN_MALWARE -> R.string.files_known_match_sentence
             verdict == FileVerdict.RISK -> R.string.files_risk_note
+            verdict == FileVerdict.NO_MATCH && status == FileStatus.COMPLETE && apkReasons -> NO_MATCH_APK
             verdict == FileVerdict.NO_MATCH && status == FileStatus.COMPLETE -> R.string.files_no_match_note
             else -> null
         }

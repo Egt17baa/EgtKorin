@@ -12,6 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.TrackerInfo
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
@@ -19,6 +20,7 @@ import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.apps.trackerLine
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -41,7 +43,7 @@ fun FileDetailScreen(
             }
 
             row != null -> {
-                item { Details(row) }
+                item { Details(row, state.trackers) }
             }
 
             state.loaded && state.outcome !is FileMoveOutcome.Moved -> {
@@ -62,7 +64,10 @@ fun FileDetailScreen(
 }
 
 @Composable
-private fun Details(row: FileScanResultEntity) {
+private fun Details(
+    row: FileScanResultEntity,
+    trackers: Map<String, TrackerInfo>?,
+) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
     GlassCard(level = GlassLevel.Medium) {
@@ -72,13 +77,16 @@ private fun Details(row: FileScanResultEntity) {
             color = text,
             style = MaterialTheme.typography.titleMedium,
         )
-        FileTexts.verdictNote(row.verdict, row.status)?.let { Text(stringResource(it), color = text, style = body) }
+        FileTexts
+            .verdictNote(row.verdict, row.status, apkReasons = row.apkReasons.isNotEmpty())
+            ?.let { Text(stringResource(it), color = text, style = body) }
         row.moveFailure?.let { Text(stringResource(FileTexts.moveFailureText(it)), color = text, style = body) }
         detailLines(row).forEach { Text(it, color = text, style = body) }
     }
     if (row.findings.isNotEmpty()) {
         Section(stringResource(R.string.files_detail_reasons), row.findings.map { findingLine(it.code, it.path) })
     }
+    ApkSections(row.apkRisk, row.apkReasons, row.apkTrackers, trackers)
     if (row.issues.isNotEmpty()) {
         // «Este formato solo se compara por su hash» stands for its own issue code (spec §5.8).
         val hashOnly = FileTexts.hashOnly(row.issues)
@@ -119,6 +127,7 @@ internal fun issueLine(code: String): String = FileTexts.issueText(code)?.let { 
 internal fun Section(
     title: String,
     lines: List<String>,
+    note: String? = null,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     GlassCard {
@@ -129,6 +138,30 @@ internal fun Section(
             modifier = Modifier.semantics { heading() },
         )
         lines.forEach { Text("• $it", color = text, style = MaterialTheme.typography.bodyMedium) }
+        note?.let { Text(it, color = text, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+/**
+ * An APK file's risk (spec §5.3: medium or low are seen only here; audit verdict seam I2): its level and reasons, as
+ * the app texts say them, and the SDKs found in its code with their note. Nothing for a file that is not an APK.
+ */
+@Composable
+internal fun ApkSections(
+    level: String?,
+    reasons: List<String>,
+    trackers: List<String>,
+    names: Map<String, TrackerInfo>?,
+) {
+    val title = level?.let(FileTexts::apkRiskText) ?: return
+    val lines = reasons.map { name -> FileTexts.apkReasonText(name)?.let { stringResource(it) } ?: name }
+    Section(stringResource(R.string.files_detail_apk_title, stringResource(title)), lines)
+    if (trackers.isNotEmpty()) {
+        Section(
+            stringResource(R.string.apps_trackers_title),
+            trackers.map { trackerLine(it, names?.get(it)) },
+            stringResource(R.string.files_detail_apk_trackers_note),
+        )
     }
 }
 

@@ -281,6 +281,7 @@
     <string name="files_risk_note">EgtKorin\'s rules found something in this file that deserves attention. It is an estimate: it does not mean that the file causes any harm.</string>
     <string name="files_verdict_no_match">No matches</string>
     <string name="files_no_match_note">EgtKorin did not find this file in its known-malware list and saw nothing in it that its rules flag. That guarantees nothing about the file.</string>
+    <string name="files_no_match_apk_note">EgtKorin did not find this file in its known-malware list. It is an APK: the reasons its rules point out, from what it declares, are below. It is an estimate: it does not mean that the file causes any harm, and it guarantees nothing about it.</string>
     <string name="files_verdict_partial">Partial analysis</string>
     <string name="files_verdict_unscanned">Could not be analysed</string>
     <string name="files_hash_only_format">This format is only compared by its hash</string>
@@ -433,6 +434,8 @@
     <string name="files_detail_list">Hash list of: %1$s</string>
     <string name="files_detail_no_list">No hash list was available.</string>
     <string name="files_detail_reasons">Reasons</string>
+    <string name="files_detail_apk_title">Uninstalled APK: %1$s</string>
+    <string name="files_detail_apk_trackers_note">EgtKorin found the code of these SDKs inside the APK. That does not say what data the app would send, or whether it would send any. They do not change the risk level.</string>
     <string name="files_detail_not_seen">What could not be examined</string>
     <string name="files_detail_not_found">This file has no result. It may have been moved or deleted.</string>
     <string name="files_detail_moved">The file is now in the quarantine.</string>

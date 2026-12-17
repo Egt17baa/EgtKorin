@@ -304,6 +304,8 @@ class FileStringsTest {
                 "files_honest_limit",
                 "files_access_explainer",
                 "files_no_match_note",
+                // Seam I2: the same «not in the known-malware list» of a «Sin coincidencias» APK.
+                "files_no_match_apk_note",
                 "files_module_title",
                 "quarantine_confirm_restore_match",
                 "quarantine_confirm_restore_match_picked",
