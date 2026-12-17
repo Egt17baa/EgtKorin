@@ -28,7 +28,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModelTest {
-    private val now = 1_800_000_000_000L
+    private var now = 1_800_000_000_000L
     private val controls = FakeFilterControls()
     private val settings = MutableStateFlow(Settings())
     private val listsChanged = MutableStateFlow<Any?>(null)
@@ -186,6 +186,33 @@ class HomeViewModelTest {
             testScheduler.advanceUntilIdle()
             assertFalse(vm.state.value.listsStale)
             assertEquals(installedAt, vm.state.value.listsInstalledAtUnix)
+            vm.close()
+        }
+
+    /**
+     * Review S-m3: while the screen is visible the clock is read again every minute, so a home screen kept open across
+     * the 7-day mark stops saying the lists are current; hidden, it is not read.
+     */
+    @Test
+    fun `the clock ticks every minute while the screen is visible`() =
+        runTest {
+            installedAt = (now - 7 * DAY_MS + 30_000) / 1000
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.listsStale)
+
+            vm.visible(true)
+            now += 60_000
+            testScheduler.advanceTimeBy(60_001)
+            testScheduler.runCurrent()
+            assertTrue("a minute later the lists are old", vm.state.value.listsStale)
+            assertEquals(now, vm.state.value.nowMs)
+
+            vm.visible(false)
+            val seen = vm.state.value.nowMs
+            now += 60_000
+            testScheduler.advanceTimeBy(120_000)
+            assertEquals("hidden: not read", seen, vm.state.value.nowMs)
             vm.close()
         }
 

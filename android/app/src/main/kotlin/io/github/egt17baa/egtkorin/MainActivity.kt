@@ -12,6 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import io.github.egt17baa.egtkorin.apps.AlertRequestHandler
 import io.github.egt17baa.egtkorin.apps.AppIntents
@@ -188,6 +190,14 @@ class MainActivity :
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         graph.startListsMaintenance()
+        // Review S-m3: the home screen reads the clock again every minute while it is visible.
+        lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                override fun onResume(owner: LifecycleOwner) = home.visible(true)
+
+                override fun onPause(owner: LifecycleOwner) = home.visible(false)
+            },
+        )
         protection =
             ProtectionSwitch(
                 this,

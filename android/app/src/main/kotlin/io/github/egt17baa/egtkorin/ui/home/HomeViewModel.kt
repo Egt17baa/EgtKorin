@@ -25,8 +25,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,6 +81,7 @@ class HomeViewModel(
     private val mutableState =
         MutableStateFlow(HomeState(listsRead = false, files = FilesModuleState(settingRead = false)))
     private val refreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private var ticker: Job? = null
     val state: StateFlow<HomeState> = mutableState.asStateFlow()
     private val controls =
         AppScanControls(scope, sources.appScan.setEnabled, sources.appScan.pause, sources.appScan.resume, log)
@@ -217,6 +220,25 @@ class HomeViewModel(
         refreshes.tryEmit(Unit)
     }
 
+    /**
+     * The screen became visible ([shown]) or hidden. While visible the clock is read again every minute (review S-m3),
+     * so the lists' age, and the shield with it, never rests on a time read when the screen was opened.
+     */
+    fun visible(shown: Boolean) {
+        ticker?.cancel()
+        ticker =
+            if (!shown) {
+                null
+            } else {
+                scope.launch {
+                    while (true) {
+                        delay(CLOCK_TICK_MS)
+                        mutableState.update { it.copy(nowMs = sources.clock()) }
+                    }
+                }
+            }
+    }
+
     private fun checkEngine() {
         var engine: EngineStatus = EngineStatus.Unavailable
         try {
@@ -275,6 +297,9 @@ private fun engineStatus(
             EngineStatus.Unavailable
         }
     }
+
+/** How often the clock is read again while the home screen is visible (review S-m3). */
+private const val CLOCK_TICK_MS = 60_000L
 
 /** The installed lists' date; a failed disk read is logged and means "unknown". */
 @Suppress("TooGenericExceptionCaught")
