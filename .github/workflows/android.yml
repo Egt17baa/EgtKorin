@@ -539,8 +539,9 @@ jobs:
     # report its required check as passed. Here it fails at the restore step.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # The manual foreground stress (Task 6d) runs the worker class 50 times: about an hour on API 37.
-    timeout-minutes: ${{ inputs.foreground_stress && 300 || 90 }}
+    # The manual foreground stress (Task 6d) runs the worker class 50 times: about an hour on API 37. The real-time
+    # matrix (R15, its own emulator boot after the smoke test) adds up to about 45 minutes: 90 became 150.
+    timeout-minutes: ${{ inputs.foreground_stress && 300 || 150 }}
     strategy:
       fail-fast: false
       matrix:
@@ -626,10 +627,12 @@ jobs:
           cargo "+$RUST_VERSION" install cargo-ndk --locked \
             --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
       - name: build debug APK and instrumented test APK
+        id: apks
         run: cd android && ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest
       # Plan 5a Task 16: the fabricated target of AppScanEndToEndTest (pinned SDK, throwaway key). It is installed
       # on the emulator only; it never enters the app's APK.
       - name: build e2e target APK
+        id: e2e_apks
         run: scripts/build_e2e_target.sh "$HOME/android-sdk" "$RUNNER_TEMP/e2e-target"
       # The emulator action runs each script line on its own, so the smoke test
       # lives in one bash file. am instrument exits 0 even when a test fails:
@@ -1671,6 +1674,33 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           script: bash ${{ runner.temp }}/smoke.sh
+      # Director decisions 7 §12.2, close item R15 (owner: «Has todo lo posible para que esté protegido "en tiempo
+      # real"»): the real-time proof matrix, twelve ways a file arrives, each written by another app (e2e-writer.apk),
+      # on a fresh boot of the same image with a clean install, so that nothing the smoke test left (its
+      # force-realtime flag, its settings and rows) counts. It runs even when the smoke test failed, so the table is always there. scripts/realtime_matrix.sh
+      # writes the table (row × pass/fail, ms, the trigger that sees each arrival alone) to the job summary and to
+      # the artifact below, and fails the job unless every row passed: «Tiempo real» is claimed on a version only on
+      # a green column. Row 11 waits for the watch lane's round 3 (§12.3) and is red until it merges.
+      - name: real-time proof matrix (API ${{ matrix.api-level }}, ${{ matrix.target }}, R15)
+        id: realtime_matrix
+        if: ${{ !cancelled() && steps.apks.outcome == 'success' && steps.e2e_apks.outcome == 'success' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: bash scripts/realtime_matrix.sh android/app/build/outputs/apk ${{ runner.temp }}/e2e-target ${{ runner.temp }}/realtime-matrix
+      - name: upload real-time matrix table
+        if: ${{ !cancelled() && steps.realtime_matrix.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: realtime-matrix-${{ matrix.api-level }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/realtime-matrix
+          if-no-files-found: warn
+          retention-days: 30
 
   # "prueba" APK (docs/android.md, "APK de prueba"): the release build type
   # (R8, not debuggable) under its own application id and name, so it can
