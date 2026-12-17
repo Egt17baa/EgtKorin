@@ -625,7 +625,7 @@ revise y se añada aquí con su motivo.
 | `WAKE_LOCK` | WorkManager | Mantener la CPU despierta mientras corre el trabajo de actualización de listas y el del análisis de apps. |
 | `QUERY_ALL_PACKAGES` | app | Antivirus de apps (Plan 5a): en Android 11+ es la única forma de ver todas las apps instaladas para analizarlas (y los gestores de root de `RootSignals`). La APK se publica solo en GitHub, no en Google Play, cuya política restringe este permiso. La lista de apps, sus hashes y los resultados **no salen del móvil** (spec Plan 5a §3); la política de privacidad lo dirá (Plan 6). |
 | `REQUEST_DELETE_PACKAGES` | app | «Desinstalar» en la ficha de una app (Plan 5a, tarea 12; desde la Tarea 29, nunca desde un aviso): con targetSdk ≥ 28, `ACTION_DELETE` no abre nada sin él. Solo permite abrir el diálogo de desinstalación del sistema; nada se desinstala sin que el usuario lo confirme ahí. |
-| `MANAGE_EXTERNAL_STORAGE` | app | «Acceso a todos los archivos» del antimalware de archivos (Plan 5b, spec §5.9; tarea 21): vigilar Descargas (y las carpetas de mensajería cuya ruta fije una fuente primaria: hoy ninguna), el análisis completo y mover a la cuarentena (y devolver lo que se restaura). El módulo llega apagado; el permiso se pide solo después de que el usuario lo encienda, con `files_access_explainer` delante (dictamen 2026-12-11, C3), en la pantalla del sistema `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` resuelta a una app del sistema (CRY-017). Sin él solo quedan «Analizar archivo» y «Compartir con EgtKorin». Se lee al abrir la app, al arrancar cada servicio y en cada pasada (`StorageAccessMonitor`); retirado, se para la vigilancia sin notificación. Android 14+ (2026-12-11): **no** se piden `READ_`/`WRITE_EXTERNAL_STORAGE` (ni con `maxSdkVersion="29"`) ni se declara `requestLegacyExternalStorage`; lo fijan `ManifestTest` y `test_check_apk_manifest.py`. `tools:ignore="ScopedStorage"`: la APK no va a Google Play. Ningún archivo, nombre ni resultado sale del móvil. |
+| `MANAGE_EXTERNAL_STORAGE` | app | «Acceso a todos los archivos» del antimalware de archivos (Plan 5b, spec §5.9; tarea 21): vigilar Descargas (y las carpetas de documentos de mensajería de `WatchedFolders.MESSAGING` que existan), el análisis completo y mover a la cuarentena (y devolver lo que se restaura). El módulo llega apagado; el permiso se pide solo después de que el usuario lo encienda, con `files_access_explainer` delante (dictamen 2026-12-11, C3), en la pantalla del sistema `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` resuelta a una app del sistema (CRY-017). Sin él solo quedan «Analizar archivo» y «Compartir con EgtKorin». Se lee al abrir la app, al arrancar cada servicio y en cada pasada (`StorageAccessMonitor`); retirado, se para la vigilancia sin notificación. Android 14+ (2026-12-11): **no** se piden `READ_`/`WRITE_EXTERNAL_STORAGE` (ni con `maxSdkVersion="29"`) ni se declara `requestLegacyExternalStorage`; lo fijan `ManifestTest` y `test_check_apk_manifest.py`. `tools:ignore="ScopedStorage"`: la APK no va a Google Play. Ningún archivo, nombre ni resultado sale del móvil. |
 | `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
 
 El mismo script exige `android:allowBackup="false"` y que ningún componente (actividad, servicio, receptor,
@@ -1173,8 +1173,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   de permitidos (§14, I4; §15): **34, 35, 36 y 37**, porque `FileObserver` vio la escritura de otra app en `Download`
   en cada ejecución medida de cada imagen (de 6,0 a 6,5 s). Cualquier otro SDK, también los futuros, tiene «Revisión
   cada 15 minutos». «Tiempo real» se promete solo para las carpetas que vigila el `FileObserver`: `Download` y dos
-  niveles debajo (`WatchedFolders`; ninguna carpeta de mensajería tiene hoy fuente primaria, así que ninguna se vigila
-  y la notificación de la vigilancia dice solo «Descargas»). MediaStore es la vía de respaldo y aquí solo se mide.
+  niveles debajo, y las carpetas de `WatchedFolders.MESSAGING` que existan (decisiones del director 7 §12.3; se
+  vigilan por su ruta, sin prometer nada de ninguna app; la notificación de la vigilancia dice solo «Descargas»). MediaStore es la vía de respaldo y aquí solo se mide.
   Además de los tres emuladores obligatorios, dos jobs, `emulator (35, google_apis)` y `emulator (36, google_apis)`,
   corren las dos pruebas de disparadores con la comprobación de fallos (nombres de check nuevos, fuera del conjunto
   obligatorio de `main`); desde §15 la de `FileObserver` también es aserción dura en ellos. **Ninguna versión se da
@@ -2155,17 +2155,20 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     restauración escribe (`NOT_MOVED`, `RISK`, tarea 15) son nombres de `FileAlertKind` (prueba).
 - **Vigilancia** (tarea 18; spec Plan 5b §5.4, §5.6; `files/WatchedFolders`, `FileWatcher`, `DownloadsObserver`,
   `Debouncer`, `RecoveryScan`). Las piezas existen y están probadas; arrancarlas en el servicio es de la tarea 19.
-  - **Qué se vigila:** `Download` del almacenamiento principal, dos niveles de subcarpetas. De la mensajería, solo las
-    rutas con fuente primaria; hoy **ninguna** aparte de `Download`. Fuentes leídas el 2026-12-11:
+  - **Qué se vigila:** `Download` del almacenamiento principal, dos niveles de subcarpetas, y estas carpetas cuando
+    existen, sin subcarpetas (`WatchedFolders.MESSAGING`; decisiones del director 7 §12.3): se vigilan por su ruta,
+    como cualquier carpeta que existe, y ningún texto promete nada sobre dónde guarda una app (la pantalla lista las
+    carpetas vigiladas por su ruta). Fuentes leídas el 2026-12-11:
     - Telegram (DrKLO/Telegram, commit `4a0740d`, `MediaController.saveFile`): desde Android 11 guarda lo que
       descarga en su carpeta de `Android/data` (ilegible para otras apps); «Guardar en descargas» lo copia a
       `Download/Telegram`, que `Download` ya cubre. Su carpeta pública de `Android/media` solo tiene imágenes y vídeo.
     - Signal (signalapp/Signal-Android, commit `ad9eb06`, `SaveAttachmentUtil`): «Guardar» deja los documentos en
       `Download/Signal`, ya cubierto.
-    - WhatsApp: sin código ni documentación pública de sus carpetas. **Lista manual** (no se vigilan; las cubre la
-      pasada semanal; `WatchedFolders.UNVERIFIED`): `Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents`,
-      `WhatsApp/Media/WhatsApp Documents`, `Telegram/Telegram Documents` y
-      `Android/media/org.telegram.messenger/Telegram/Telegram Documents`.
+    - Sin fuente primaria (se vigilan si existen; la **lista manual** conserva una fila para confirmar dónde guardan
+      las apps reales): `Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents`,
+      `WhatsApp/Media/WhatsApp Documents`, `Telegram/Telegram Documents`,
+      `Android/media/org.telegram.messenger/Telegram/Telegram Documents` y
+      `Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Documents`.
   - **`FileWatcher`:** un `FileObserver` por carpeta (`CLOSE_WRITE`, `MOVED_TO`, `CREATE`; `CREATE` y `MOVED_TO` de
     una carpeta la añaden dentro de la profundidad, y los archivos de una carpeta movida dentro se pasan a la cola).
     Como mucho 64 carpetas: el resto, y las que el sistema no deja vigilar, van a `WatchCoverage.overflow` (revisión

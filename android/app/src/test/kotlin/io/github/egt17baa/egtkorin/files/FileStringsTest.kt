@@ -181,8 +181,16 @@ class FileStringsTest {
         assertEquals("Activado: Descargas cada 15 minutos", fileStrings("values-es")["files_card_periodic"])
         assertEquals("On: Downloads in real time", fileStrings("values")["files_card_realtime"])
         assertEquals("On: Downloads every 15 minutes", fileStrings("values")["files_card_periodic"])
-        assertTrue("solo cubre la carpeta Descargas" in fileStrings("values-es").getValue("files_honest_limit"))
-        assertTrue("only covers the Downloads folder" in fileStrings("values").getValue("files_honest_limit"))
+        // Director decisions-7 §12.3: the messaging folders are watched when they exist, named by no app.
+        assertTrue(
+            "solo cubre la carpeta Descargas y, si existen en el móvil, unas pocas carpetas de documentos de " +
+                "mensajería;" in
+                fileStrings("values-es").getValue("files_honest_limit"),
+        )
+        assertTrue(
+            "only covers the Downloads folder and, if they exist on the phone, a few messaging document folders;" in
+                fileStrings("values").getValue("files_honest_limit"),
+        )
     }
 
     @Test
