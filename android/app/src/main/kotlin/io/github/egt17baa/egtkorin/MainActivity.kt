@@ -111,6 +111,7 @@ class MainActivity :
             allowed = { graph.db.allowedDomains().all() },
             add = { graph.filter.allow(it) },
             remove = { graph.db.allowedDomains().remove(it) },
+            blockLog = { graph.db.blockEvents().recent(LogViewModel.MAX_ITEMS) },
         )
     }
     private val settings by viewModels<SettingsViewModel> {

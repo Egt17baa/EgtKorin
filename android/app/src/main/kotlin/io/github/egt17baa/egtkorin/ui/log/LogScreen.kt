@@ -117,7 +117,11 @@ private fun LogRow(
     GlassCard {
         Text(domain, color = text, style = MaterialTheme.typography.titleMedium)
         Text(meta, color = text, style = MaterialTheme.typography.bodyMedium)
-        if (item.allowed) {
+        if (item.category in NOT_ALLOWABLE) {
+            // An exception covers ads and trackers only (engine review I5): no button, and never «Permitido».
+            val why = stringResource(R.string.danger_not_allowable)
+            Text(why, color = text, style = MaterialTheme.typography.bodyMedium)
+        } else if (item.allowed) {
             Text(stringResource(R.string.log_allowed), color = text, style = MaterialTheme.typography.labelLarge)
         } else {
             val description = stringResource(R.string.allow_domain_description, domain)
@@ -140,3 +144,6 @@ private fun LogRow(
         }
     }
 }
+
+/** Blocks an exception cannot let through: an exception covers ads and trackers only (engine review I5). */
+private val NOT_ALLOWABLE = setOf(FilterCategory.PHISHING, FilterCategory.MALWARE)

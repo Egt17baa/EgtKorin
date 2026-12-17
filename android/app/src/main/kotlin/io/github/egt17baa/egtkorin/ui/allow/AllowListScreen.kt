@@ -51,7 +51,7 @@ fun AllowListScreen(
         when {
             state.failed -> item { NoticeCard(stringResource(R.string.load_failed)) }
             !state.loading && state.domains.isEmpty() -> item { NoticeCard(stringResource(R.string.allow_empty)) }
-            else -> items(state.domains, key = { it }) { DomainRow(it, actions.onRemove) }
+            else -> items(state.domains, key = { it }) { DomainRow(it, it in state.notApplying, actions.onRemove) }
         }
     }
 }
@@ -92,6 +92,7 @@ private fun AddDomain(onAdd: (String) -> Unit) {
 @Composable
 private fun DomainRow(
     domain: String,
+    notApplying: Boolean,
     onRemove: (String) -> Unit,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
@@ -106,6 +107,9 @@ private fun DomainRow(
                 Text(stringResource(R.string.action_remove), color = text)
             }
         }
+        // Never «allowed» (engine review I5): an exception covers ads and trackers only.
+        val applies = if (notApplying) R.string.allow_not_applying else R.string.allow_may_not_apply
+        Text(stringResource(applies), color = text, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

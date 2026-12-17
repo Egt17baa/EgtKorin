@@ -2,9 +2,11 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.log
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -28,7 +30,7 @@ class LogScreenTest {
         LogState(
             items =
                 listOf(
-                    LogItem(2, "evil.example", FilterCategory.PHISHING, null, 0, allowed = false),
+                    LogItem(2, "ads.example", FilterCategory.ADS, null, 0, allowed = false),
                     LogItem(1, "ok.example", FilterCategory.ADS, "Browser", 0, allowed = true),
                 ),
             loading = false,
@@ -40,12 +42,12 @@ class LogScreenTest {
         rule.setContent { AuroraTheme { LogScreen(state, actions = LogActions(onAllow = { allowed = it })) } }
 
         rule
-            .onNode(hasContentDescription("Permitir este dominio: evil.example"))
+            .onNode(hasContentDescription("Permitir este dominio: ads.example"))
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
 
-        assertEquals("evil.example", allowed)
+        assertEquals("ads.example", allowed)
         rule.onNodeWithText("Permitido").assertExists()
         rule.onNodeWithText("App desconocida", substring = true).assertExists()
     }
@@ -95,5 +97,27 @@ class LogScreenTest {
     fun `an empty log has nothing to clear`() {
         rule.setContent { AuroraTheme { LogScreen(LogState(loading = false)) } }
         rule.onNodeWithText("Borrar registro").assertDoesNotExist()
+    }
+
+    /**
+     * Engine review I5: a phishing or malware block has no «Permitir este dominio», and never reads «Permitido» even
+     * when the domain is among the exceptions (they cover ads and trackers only); it says it cannot be allowed here.
+     */
+    @Test
+    fun `a danger block cannot be allowed from the log`() {
+        val danger =
+            LogState(
+                items =
+                    listOf(
+                        LogItem(2, "evil.example", FilterCategory.PHISHING, null, 0, allowed = false),
+                        LogItem(1, "worse.example", FilterCategory.MALWARE, null, 0, allowed = true),
+                    ),
+                loading = false,
+            )
+        rule.setContent { AuroraTheme { LogScreen(danger) } }
+
+        rule.onNode(hasContentDescription("Permitir este dominio", substring = true)).assertDoesNotExist()
+        rule.onNodeWithText("Permitido").assertDoesNotExist()
+        rule.onAllNodesWithText("No se puede permitir desde aquí", substring = true).assertCountEquals(2)
     }
 }

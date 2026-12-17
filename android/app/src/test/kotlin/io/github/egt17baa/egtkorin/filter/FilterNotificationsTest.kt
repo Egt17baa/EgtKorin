@@ -79,7 +79,8 @@ class FilterNotificationsTest {
         assertFalse(text, text.contains('\n') || text.contains('\u202E') || text.any { it.isISOControl() })
         assertTrue(text, text.contains("x Falso positivo"))
         assertFalse(text, text.contains("y".repeat(40)))
-        assertTrue(text, text.length < 400)
+        // Bounded: the cleaned label and domain, and the fixed sentence that it cannot be allowed from here.
+        assertTrue(text, text.length < 500)
     }
 
     /**
@@ -121,15 +122,11 @@ class FilterNotificationsTest {
     }
 
     @Test
-    fun `pausing and allowing need authentication, resuming does not`() {
+    fun `pausing needs authentication, resuming does not`() {
         val active = notifications.status(FilterState.Active(emptySet()), bypass = false)
         assertEquals(Notification.VISIBILITY_PRIVATE, active.visibility)
         assertEquals(3, active.actions.size)
         assertTrue(active.actions.all { it.isAuthenticationRequired })
-
-        notifications.danger("evil.example", FilterCategory.MALWARE, null)
-        val alert = posted().single()
-        assertTrue(alert.actions.single().isAuthenticationRequired)
 
         val paused = notifications.status(FilterState.Paused(Long.MAX_VALUE), bypass = false)
         assertFalse(paused.actions.single().isAuthenticationRequired)
@@ -244,4 +241,20 @@ class FilterNotificationsTest {
             .map { it.notification }
             .filter { it.group == FilterNotifications.GROUP_DANGER }
             .filter { it.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
+
+    /**
+     * Engine review I5: an exception covers ads and trackers only, so a phishing or malware alert offers no
+     * «Permitir este dominio»; it says plainly that the domain cannot be allowed from here.
+     */
+    @Test
+    fun `a danger alert offers no allow action and says it cannot be allowed from here`() {
+        for (category in listOf(FilterCategory.PHISHING, FilterCategory.MALWARE)) {
+            manager.cancelAll()
+            notifications.danger("evil.example", category, null)
+
+            val alert = dangerChildren().single()
+            assertTrue(alert.actions == null || alert.actions.isEmpty())
+            assertTrue(alert.text(), alert.text().contains("can't be allowed from here"))
+        }
+    }
 }

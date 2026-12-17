@@ -54,6 +54,7 @@
     <string name="danger_title_malware">Web bloqueada: figura en una lista de malware conocido</string>
     <string name="danger_text">Bloqueada porque figura en una lista de EgtKorin: %1$s</string>
     <string name="danger_from_app">%1$s (app: %2$s)</string>
+    <string name="danger_not_allowable">No se puede permitir desde aquí: está en una lista de phishing o malware.</string>
     <string name="danger_summary">Webs bloqueadas porque figuran en una lista de EgtKorin: %1$s</string>
 
     <!-- Controles de la protección, registro, excepciones y ajustes (Plan 4, tarea 10). -->
@@ -96,7 +97,9 @@
     <string name="log_allowed">Permitido</string>
     <string name="allow_domain_description">Permitir este dominio: %1$s</string>
     <string name="load_failed">No se pudieron leer los datos.</string>
-    <string name="allow_hint">Dominios que nunca se bloquean (ni sus subdominios).</string>
+    <string name="allow_hint">Dominios que no se bloquean como anuncios ni rastreadores (ni sus subdominios). Una excepción no deja pasar un dominio de phishing o malware.</string>
+    <string name="allow_not_applying">No se aplica: el dominio está en una lista de malware o phishing.</string>
+    <string name="allow_may_not_apply">Puede no aplicarse: solo cubre anuncios y rastreadores.</string>
     <string name="allow_input">Dominio</string>
     <string name="action_add">Añadir</string>
     <string name="action_remove">Quitar</string>

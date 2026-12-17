@@ -248,10 +248,10 @@ class FilterNotifications internal constructor(
             if (category == FilterCategory.PHISHING) R.string.danger_title_phishing else R.string.danger_title_malware
         // Shown cleaned (general audit A-I4): neither the label nor the domain adds lines or controls to the alert.
         val what = ctx.getString(R.string.danger_text, DisplayText.domain(domain))
-        val text = DisplayText.label(appLabel)?.let { ctx.getString(R.string.danger_from_app, what, it) } ?: what
-        // Allowing a dangerous domain needs the phone unlocked: the system asks for it (setAuthenticationRequired).
-        val allowIntent = NotificationActionReceiver.allow(ctx, domain, id)
-        val allow = action(R.string.action_allow_domain, allowIntent, authenticationRequired = true)
+        val blocked = DisplayText.label(appLabel)?.let { ctx.getString(R.string.danger_from_app, what, it) } ?: what
+        // No «Permitir este dominio» (engine review I5): an exception covers ads and trackers only, so it would not
+        // let this domain through; the alert says so instead of offering it.
+        val text = blocked + " " + ctx.getString(R.string.danger_not_allowable)
         // A flood of blocks must not use up Android's 50 notifications per app (general audit A-I6): at most
         // MAX_LIVE_DANGER live alerts in one group, the oldest cancelled first, under one silent summary. The count
         // is this process's own record (review andc I2), never only the system's list, which may lag.
@@ -260,7 +260,6 @@ class FilterNotifications internal constructor(
         val builder =
             alertBuilder(text)
                 .setContentTitle(ctx.getString(title))
-                .addAction(allow)
                 .setGroup(GROUP_DANGER)
         // Only a few alerts sound in a burst; the rest join the group silently. The app alerts keep their own sound.
         if (!admission.headsUp) builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
