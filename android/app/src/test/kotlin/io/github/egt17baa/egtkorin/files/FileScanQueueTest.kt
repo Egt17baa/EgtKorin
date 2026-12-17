@@ -82,6 +82,9 @@ class FileScanQueueTest {
     private lateinit var restored: FakeRestoredFileDao
     private lateinit var results: FakeFileScanDao
     private lateinit var engine: FakeEngine
+
+    /** The entry hashes of containers (route S); null: rows only, as before version 6. */
+    private var fileRows: FakeFileRows? = null
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
     private var granted = true
     private var listAt: Long? = LIST_AT
@@ -130,6 +133,12 @@ class FileScanQueueTest {
 
         /** How many more calls of [knownHashes] fail (null: nothing can be said). */
         var knownFailures = 0
+
+        /** A call of [knownHashes] asking for one of these fails (null), whatever [knownFailures] says. */
+        val knownFailsOn = mutableSetOf<String>()
+
+        /** How many hashes each call of [knownHashes] asked for, in order. */
+        val knownAsked = Collections.synchronizedList(mutableListOf<Int>())
 
         /** Per file name, in order: what each analysis of it answers (the last one repeats). */
         val script = mutableMapOf<String, MutableList<Answer>>()
@@ -201,16 +210,30 @@ class FileScanQueueTest {
             return when (answer) {
                 Answer.Clean -> FileScanOutcome(hash, analysis(), null, emptyList(), null)
                 Answer.Risky -> FileScanOutcome(hash, analysis(listOf(MACRO)), null, emptyList(), null)
-                Answer.Container -> FileScanOutcome(hash, analysis(entries = 2), null, emptyList(), null)
+                Answer.Container -> container(hash, analysis(entries = 2))
+
+                is Answer.ContainerOf -> container(hash, analysis(entries = answer.entries, issues = answer.issues))
                 Answer.PartlyUnreadable -> FileScanOutcome(hash, partlyUnreadable(), null, emptyList(), null)
                 is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null)
                 is Answer.Apk -> FileScanOutcome(hash, apkAnalysis(answer.trackers), null, emptyList(), answer.risk)
             }
         }
 
+        /** A container's outcome: its entries matched with the list here, as the real engine does. */
+        private fun container(
+            hash: FileHash,
+            analysis: ParsedAnalysis,
+        ): FileScanOutcome {
+            val knownEntries =
+                if (hashesLoaded) analysis.entries.filter { it.second in known }.map { it.first } else emptyList()
+            return FileScanOutcome(hash, analysis, null, knownEntries, null)
+        }
+
         override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? {
+            knownAsked += sha256s.size
             val fails = knownFailures > 0
             if (fails) knownFailures--
+            if (sha256s.any { it in knownFailsOn }) return null
             return if (fails || !hashesLoaded) null else sha256s.map { it in known }
         }
 
@@ -227,6 +250,12 @@ class FileScanQueueTest {
         data object Risky : Answer
 
         data object Container : Answer
+
+        /** A container of [entries] entries (`%064x` of 1..n), with [issues] (none: a complete analysis). */
+        data class ContainerOf(
+            val entries: Int,
+            val issues: List<String> = emptyList(),
+        ) : Answer
 
         /** A container hashed whole with an entry the analyzer cannot read (encrypted, unsupported). */
         data object PartlyUnreadable : Answer
@@ -246,13 +275,17 @@ class FileScanQueueTest {
         findings: List<FileFinding> = emptyList(),
         entries: Int = 0,
         unreadable: Boolean = false,
+        issues: List<String> = emptyList(),
     ) = ParsedAnalysis(
         format = if (entries > 0) "zip" else "other",
         findings = findings,
-        entries = (1..entries).map { "e$it" to "%064x".format(it) },
+        entries = (1..entries).map { "e$it" to entryHash(it) },
         apk = null,
-        issues = if (unreadable) listOf("unreadable") else emptyList(),
+        issues = if (unreadable) listOf("unreadable") else issues,
     )
+
+    /** The hash of a scripted container's entry [i]. */
+    private fun entryHash(i: Int): String = "%064x".format(i)
 
     private fun partlyUnreadable() = analysis(entries = 2, unreadable = true)
 
@@ -304,6 +337,7 @@ class FileScanQueueTest {
     ) = FileScanQueue(
         engine = engine,
         results = results,
+        rows = fileRows ?: FileRows.rowsOnly(results),
         quarantine = quarantine(),
         restored = restored,
         alerts = alerts,
@@ -1690,6 +1724,187 @@ class FileScanQueueTest {
         engine.opens.clear()
         assertEquals(0, runBlocking { queue().rematchStored() })
         assertTrue(engine.opens.isEmpty())
+    }
+
+    // --- N-2 route S (decisions-7 §6.3): a new list matched with a container's stored entries, without a read ---
+
+    /** A container scanned with [answer] while the list of [LIST_AT] is installed, then a new list comes. */
+    private fun containerThenNewList(
+        rel: String,
+        answer: Answer = Answer.Container,
+    ): File {
+        val f = file(rel)
+        engine.script[f.name] = mutableListOf(answer)
+        scan(f)
+        listAt = LIST_AT + 1
+        engine.opens.clear()
+        engine.hashes.clear()
+        engine.analyses.clear()
+        return f
+    }
+
+    @Test
+    fun route_s_a_container_with_stored_entries_is_stamped_by_a_new_list_without_a_read() {
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Documents/a.zip")
+        assertNotNull("a complete analysis stores its entries", fileRows!!.storedFor(f.path, sha(f)))
+
+        runBlocking { queue().rematchStored() }
+
+        assertTrue("the container was read: ${engine.opens}", engine.opens.isEmpty())
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertNotNull("the stamp is an update: the list stays", fileRows!!.storedFor(f.path, sha(f)))
+        // Compared with the list of now: the next pass skips it as unchanged.
+        scan(f)
+        assertTrue(engine.analyses.isEmpty())
+    }
+
+    @Test
+    fun route_s_an_entry_the_new_list_knows_rescans_the_container_and_moves_it() {
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Documents/a.zip")
+        engine.known += entryHash(2)
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals("hashed and analysed again before any move", listOf(f.path), engine.hashes)
+        assertFalse(f.exists())
+        assertEquals(QuarantineReason.KNOWN_MALWARE, quarantined().single().reason)
+        assertNull(row(f))
+    }
+
+    @Test
+    fun route_s_a_container_without_stored_entries_is_never_stamped_without_a_read() {
+        // Rows only (no entry table): the container is not stamped by the match; it is offered for a read at once.
+        val f = containerThenNewList("Documents/a.zip")
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals("offered for a read", listOf(f.path), engine.hashes)
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+
+        // The read cannot happen (the file is not there now): the row stays on the old list, a gap (NOT_REMATCHED).
+        listAt = LIST_AT
+        val g = containerThenNewList("Documents/b.zip")
+        check(g.delete())
+        runBlocking { queue().rematchStored() }
+        assertEquals(LIST_AT, row(g)?.hashesListAtUnix)
+        assertTrue(engine.opens.toString(), g.path in engine.opens)
+    }
+
+    @Test
+    fun route_s_an_incomplete_entry_list_is_not_stored_and_the_container_is_read() {
+        fileRows = FakeFileRows(results)
+        for ((i, issue) in listOf("result_limit", "time_limit", "a_code_this_app_does_not_know").withIndex()) {
+            listAt = LIST_AT
+            val f = containerThenNewList("Documents/c$i.zip", Answer.ContainerOf(2, listOf(issue)))
+            assertNull(issue, fileRows!!.storedFor(f.path, sha(f)))
+            val g = file("Documents/gone$i.zip")
+            engine.script[g.name] = mutableListOf(Answer.ContainerOf(2, listOf(issue)))
+            listAt = LIST_AT
+            scan(g)
+            check(g.delete())
+            listAt = LIST_AT + 1
+            engine.hashes.clear()
+
+            runBlocking { queue().rematchStored() }
+
+            assertTrue(issue, f.path in engine.hashes)
+            assertEquals("never stamped without a read: $issue", LIST_AT, row(g)?.hashesListAtUnix)
+        }
+    }
+
+    @Test
+    fun route_s_a_declared_limit_container_is_stamped_without_a_read_and_stays_partial() {
+        // An APK with a `.gz` asset (decisions-7 §5.2 b2): every entry hashed, the `.gz` only by its hash.
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Download/app.apk", Answer.ContainerOf(3, listOf("hash_only_format")))
+
+        runBlocking { queue().rematchStored() }
+
+        assertTrue(engine.opens.isEmpty())
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+        assertEquals(FileStatus.PARTIAL, row(f)?.status)
+        assertEquals(listOf("hash_only_format"), row(f)?.issues)
+    }
+
+    @Test
+    fun route_s_entries_not_matched_leave_the_container_unstamped_and_offered_for_a_read() {
+        fileRows = FakeFileRows(results)
+        val f = file("Documents/a.zip")
+        val g = file("Documents/b.zip")
+        listOf(f, g).forEach { engine.script[it.name] = mutableListOf(Answer.Container) }
+        scan(f, g)
+        listAt = LIST_AT + 1
+        check(g.delete())
+        engine.knownFailsOn += entryHash(1)
+        engine.hashes.clear()
+
+        runBlocking { queue().rematchStored() }
+
+        assertTrue(f.path in engine.hashes)
+        assertEquals("never stamped on a match that could not run", LIST_AT, row(g)?.hashesListAtUnix)
+    }
+
+    /**
+     * F7 / R-19 (decisions-7 §6.5): archives of 3 000, 5 000 and 9 000 entries analysed complete. Up to the cap the
+     * entries are stored (96 000 bytes) and the new list needs no read; over it nothing is stored and the file is
+     * read, never stamped without one.
+     */
+    @Test
+    fun route_s_f7_3000_entries_are_rematched_and_5000_or_9000_are_read() {
+        fileRows = FakeFileRows(results)
+        val files = listOf(3_000, 5_000, 9_000).associateWith { n -> file("Download/a$n.zip") }
+        files.forEach { (n, f) -> engine.script[f.name] = mutableListOf(Answer.ContainerOf(n)) }
+        scan(*files.values.toTypedArray())
+        assertEquals(3_000L * 32, fileRows!!.bytes())
+        listAt = LIST_AT + 1
+        engine.hashes.clear()
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals(listOf(files.getValue(5_000).path, files.getValue(9_000).path), engine.hashes.sorted())
+        assertTrue(files.values.all { row(it)?.hashesListAtUnix == LIST_AT + 1 })
+    }
+
+    /** Concern 1 of step 0: a row written again with the analysis it had (review F-I3) keeps its entry list. */
+    @Test
+    fun route_s_a_container_kept_after_an_unsteady_read_keeps_its_entries() {
+        fileRows = FakeFileRows(results)
+        val f = file("Documents/a.zip")
+        engine.script[f.name] = mutableListOf(Answer.Container)
+        scan(f)
+        engine.identityAfter = { FakeQuarantineFs.identityOf(it)?.let { id -> id.copy(ctimeNs = id.ctimeNs!! + 1) } }
+        version += 1
+        now += MINUTE_MS
+        scan(f)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertNotNull("kept row lost its entries", fileRows!!.storedFor(f.path, sha(f)))
+
+        engine.identityAfter = null
+        version -= 1
+        listAt = LIST_AT + 1
+        engine.opens.clear()
+        runBlocking { queue().rematchStored() }
+        assertTrue(engine.opens.isEmpty())
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+    }
+
+    /** Every write of a known match's row keeps the list of its analysis; HASHED (step 1) never keeps one. */
+    @Test
+    fun route_s_step_one_drops_the_list_and_the_final_row_stores_it_again() {
+        fileRows = FakeFileRows(results)
+        val f = file("Documents/a.zip")
+        engine.script[f.name] = mutableListOf(Answer.Container)
+        scan(f)
+        val inAnalysis = CompletableDeferred<Boolean>()
+        engine.during[f.name] = { inAnalysis.complete(fileRows!!.storedFor(f.path, sha(f)) == null) }
+        version += 1
+        scan(f)
+        assertTrue("the HASHED row kept an old list", runBlocking { inAnalysis.await() })
+        assertNotNull(fileRows!!.storedFor(f.path, sha(f)))
     }
 
     // --- «Mover a cuarentena» of a risk [S21] ---

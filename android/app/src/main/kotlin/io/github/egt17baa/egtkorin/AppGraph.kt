@@ -59,6 +59,7 @@ import io.github.egt17baa.egtkorin.files.FileIdentities
 import io.github.egt17baa.egtkorin.files.FileMoveAction
 import io.github.egt17baa.egtkorin.files.FileMoveRequest
 import io.github.egt17baa.egtkorin.files.FileOffers
+import io.github.egt17baa.egtkorin.files.FileRows
 import io.github.egt17baa.egtkorin.files.FileScanEngine
 import io.github.egt17baa.egtkorin.files.FileScanQueue
 import io.github.egt17baa.egtkorin.files.FileScanScheduler
@@ -395,6 +396,8 @@ class AppGraph(
             privateDirs = ::ownFolders,
             sweeper = alertSweeper,
             emulated = ::onEmulatedVolume,
+            // Route S (decisions-7 §6.3): a container's entry hashes kept with its row, for a new list's match.
+            rows = FileRows.of(db.fileEntryHashes()),
         )
     }
 

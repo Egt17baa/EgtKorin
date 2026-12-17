@@ -17,7 +17,8 @@ abstract class FileEntryHashesDao {
     /**
      * Stores the entry hashes of the container at [path] whose content hashes to [sha256]. Call it only with the
      * **complete** list: the analysis reported every entry (no `result_limit`, no cut walk). Stored only while the
-     * result row of [path] exists, is [FileStatus.COMPLETE] and has that [sha256], and only if every hash is a SHA-256
+     * result row of [path] exists with that [sha256] and says its list is complete ([EntryHashes.storable]: complete,
+     * or a declared limit alone), and only if every hash is a SHA-256
      * in hex and there are at most [EntryHashes.MAX_HASHES] distinct ones; an empty list is a container with no entry.
      * True if stored. A refusal also deletes any list stored for [path] before, so an old list never stands in for
      * this one.
@@ -29,12 +30,27 @@ abstract class FileEntryHashesDao {
         entryHashes: Collection<String>,
     ): Boolean {
         val packed = EntryHashes.pack(entryHashes)
-        if (packed == null || !completeRow(path, sha256)) {
+        if (packed == null || rowOf(path, sha256)?.let(EntryHashes::storable) != true) {
             delete(path)
             return false
         }
         insert(FileEntryHashesEntity(path, sha256, packed.size / EntryHashes.HASH_BYTES, packed))
         return true
+    }
+
+    /**
+     * Writes [row] (replacing the path's row, which drops any list stored for it) and, in the same transaction, stores
+     * [entryHashes] for it as [storeComplete] does; null stores none. The only way the file scan queue writes a row
+     * (lane D step 0, concern 1): a row is never left with a list of another analysis. True if a list was stored.
+     */
+    @Transaction
+    open suspend fun writeRow(
+        row: FileScanResultEntity,
+        entryHashes: Collection<String>?,
+    ): Boolean {
+        upsertRow(row)
+        val sha = row.sha256
+        return if (entryHashes != null && sha != null) storeComplete(row.path, sha, entryHashes) else false
     }
 
     /**
@@ -66,15 +82,15 @@ abstract class FileEntryHashesDao {
         sha256: String,
     ): ByteArray?
 
-    @Query(
-        "SELECT EXISTS(SELECT 1 FROM file_scan_results WHERE path = :path AND sha256 = :sha256 " +
-            "AND status = 'COMPLETE')",
-    )
-    protected abstract suspend fun completeRow(
+    @Query("SELECT * FROM file_scan_results WHERE path = :path AND sha256 = :sha256")
+    protected abstract suspend fun rowOf(
         path: String,
         sha256: String,
-    ): Boolean
+    ): FileScanResultEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun insert(e: FileEntryHashesEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun upsertRow(r: FileScanResultEntity)
 }

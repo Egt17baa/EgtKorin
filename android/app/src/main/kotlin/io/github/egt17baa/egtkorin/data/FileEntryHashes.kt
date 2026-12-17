@@ -45,6 +45,22 @@ data class EntryHashesUsage(
     val bytes: Long,
 )
 
+/**
+ * The one issue of a **declared limit** (decisions-7 §5.2 b2, amended ruling m6): the file's whole hash was computed
+ * and compared, and the only thing not done is what the spec's «No objetivos» says the product never does: open this
+ * format.
+ */
+const val HASH_ONLY_FORMAT = "hash_only_format"
+
+/** The two classes of «not fully read» of a stored row (decisions-7 §5.2 b2). */
+object FileLimits {
+    /**
+     * Whether [issues] is a declared limit and nothing else: not empty, and every code is [HASH_ONLY_FORMAT]. Any
+     * other code, a code this app does not know included, is a failure.
+     */
+    fun declaredOnly(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it == HASH_ONLY_FORMAT }
+}
+
 /** The packed form of [FileEntryHashesEntity.hashes]. */
 object EntryHashes {
     /** Bytes of one SHA-256. */
@@ -76,6 +92,25 @@ object EntryHashes {
             }
         }
     }
+
+    /**
+     * Whether [row]'s analysis reported **every** entry, so its entry hashes may be stored (route S): a hash, and
+     * either [FileStatus.COMPLETE] with no issue, or [FileStatus.PARTIAL] with a declared limit alone
+     * ([FileLimits.declaredOnly]: an entry of a format only hashed is still hashed and listed). Anything else (a cut
+     * walk, `result_limit`, a time or size limit, no list to match, an unknown code) is not.
+     */
+    fun storable(row: FileScanResultEntity): Boolean =
+        row.sha256 != null &&
+            when (row.status) {
+                FileStatus.COMPLETE -> row.issues.isEmpty()
+                FileStatus.PARTIAL -> FileLimits.declaredOnly(row.issues)
+                FileStatus.FAILED, FileStatus.HASHED -> false
+            }
+
+    /** [hash] (32 bytes) as 64 lowercase hex digits, the form the engine matches. */
+    fun hex(hash: ByteArray): String = hash.joinToString("") { "%02x".format(it.toInt() and BYTE_MASK) }
+
+    private const val BYTE_MASK = 0xFF
 
     /** [packed] as its hashes, in order; null if it is not whole hashes or holds more than [MAX_HASHES]. */
     fun unpack(packed: ByteArray): List<ByteArray>? {
