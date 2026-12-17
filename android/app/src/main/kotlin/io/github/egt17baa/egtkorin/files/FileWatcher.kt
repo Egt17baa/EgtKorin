@@ -61,6 +61,7 @@ class FileWatcher(
     private val liveState = MutableStateFlow(WatchCoverage(emptyList(), emptyList()))
 
     /** The events of the current [BURST_WINDOW_NS] window ([counted]). */
+    private val burstLock = Any()
     private var burstStart = Long.MIN_VALUE
     private var burstEvents = 0
 
@@ -127,7 +128,8 @@ class FileWatcher(
     // a folder that comes before a watched one ([rank]) takes its slot, and that one goes to the overflow (audit C-3).
     // Any failure of the factory (a folder gone meanwhile, the system's limit of watches, a watch the system did not
     // start) sends the folder to the overflow, tried again at the next refresh, and left meanwhile to the recovery
-    // scans and the 15-minute check.
+    // scans and the 15-minute check. The factory (the system call and its check) and the ranks (a listing each) run
+    // outside [lock], so the events of the folders already watched are never held by them (review m4).
     @Suppress("ReturnCount", "TooGenericExceptionCaught")
     private fun add(
         root: WatchedRoot,
@@ -136,46 +138,75 @@ class FileWatcher(
         replace: Boolean,
         rank: Int = rank(dir),
     ) {
-        synchronized(lock) {
-            val old = if (replace) watched.remove(dir) else null
-            old?.let { contained("stop") { it.stop() } }
-            if (dir in watched) return
-            overflow.remove(dir)
-            if (watched.size >= WatchedFolders.MAX_DIRS && !evictFor(rank)) {
-                overflowed(dir)
+        val old = synchronized(lock) { if (replace) watched.remove(dir) else null }
+        old?.let { contained("stop") { it.stop() } }
+        val full =
+            synchronized(lock) {
+                if (dir in watched) return
+                overflow.remove(dir)
+                watched.size >= WatchedFolders.MAX_DIRS
+            }
+        val victim = if (full) victimFor(rank) else null
+        if (full && victim == null) {
+            synchronized(lock) { overflowed(dir) }
+            return
+        }
+        val observer =
+            try {
+                observerFactory(dir) { event, name ->
+                    contained("event") { onEvent(root, dir, depth, event, name) }
+                }
+            } catch (e: RuntimeException) {
+                safeLog("file watch: a folder could not be watched", e)
+                if (isFolder(dir)) synchronized(lock) { overflowed(dir) }
                 return
             }
-            val observer =
-                try {
-                    observerFactory(dir) { event, name ->
-                        contained("event") { onEvent(root, dir, depth, event, name) }
-                    }
-                } catch (e: RuntimeException) {
-                    safeLog("file watch: a folder could not be watched", e)
-                    if (isFolder(dir)) overflowed(dir)
-                    return
-                }
-            watched[dir] = observer
-        }
+        val unused = synchronized(lock) { commit(dir, observer, victim) }
+        unused.forEach { contained("stop") { it.stop() } }
     }
 
-    /** Under [lock]: frees the slot of the last watched folder that comes after [rank]; false when none does. */
-    private fun evictFor(rank: Int): Boolean {
-        val victim =
-            if (rank >= RANK_EMPTY) {
-                null
-            } else {
-                watched.keys
-                    .map { it to rank(it) }
-                    .filter { it.second > rank }
-                    .maxByOrNull { it.second }
-                    ?.first
+    /**
+     * Under [lock]: [observer] watches [dir], in [victim]'s slot when the watch is full. Returns the observers to stop:
+     * [victim]'s, or [observer] itself when another add won the folder or the slot meanwhile.
+     */
+    private fun commit(
+        dir: File,
+        observer: Stoppable,
+        victim: File?,
+    ): List<Stoppable> {
+        val unused = mutableListOf<Stoppable>()
+        val slot = watched.size < WatchedFolders.MAX_DIRS || (victim != null && victim in watched)
+        when {
+            dir in watched -> {
+                unused += observer
             }
-        victim?.let { v ->
-            watched.remove(v)?.let { contained("stop") { it.stop() } }
-            overflowed(v)
+
+            !slot -> {
+                overflowed(dir)
+                unused += observer
+            }
+
+            else -> {
+                if (watched.size >= WatchedFolders.MAX_DIRS && victim != null) {
+                    watched.remove(victim)?.let(unused::add)
+                    overflowed(victim)
+                }
+                watched[dir] = observer
+                overflow.remove(dir)
+            }
         }
-        return victim != null
+        return unused
+    }
+
+    /** The last watched folder that comes after [rank]; null when none does. Ranked outside [lock] (review m4). */
+    private fun victimFor(rank: Int): File? {
+        if (rank >= RANK_EMPTY) return null
+        val now = synchronized(lock) { watched.keys.toList() }
+        return now
+            .map { it to rank(it) }
+            .filter { it.second > rank }
+            .maxByOrNull { it.second }
+            ?.first
     }
 
     /** Under [lock]: [dir] is left out of the watch; at most [MAX_OVERFLOW] are listed (review m3). */
@@ -246,7 +277,7 @@ class FileWatcher(
     private fun counted() {
         val now = nanos()
         val burst =
-            synchronized(lock) {
+            synchronized(burstLock) {
                 if (burstStart == Long.MIN_VALUE || now - burstStart > BURST_WINDOW_NS) {
                     burstStart = now
                     burstEvents = 0

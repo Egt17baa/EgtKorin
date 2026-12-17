@@ -22,6 +22,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Task 18: the watchers of Downloads, their debouncing, and the MediaStore trigger (spec Plan 5b §5.4). */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -431,6 +434,42 @@ class FileWatcherTest {
 
         assertEquals(FileWatcher.MAX_OVERFLOW, coverage.overflow.size)
         assertTrue(!coverage.complete)
+    }
+
+    /**
+     * Review m4: starting a watch (the system call and its check) runs outside the watch's lock, so the events of the
+     * folders already watched are not held while it is slow.
+     */
+    @Test
+    fun a_slow_watch_start_does_not_hold_other_folders_events() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slow = File(download, "slow")
+        val slowFactory: (File, (Int, String?) -> Unit) -> Stoppable = { dir, callback ->
+            if (dir == slow) {
+                entered.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            factory(dir, callback)
+        }
+        val offered = Collections.synchronizedList(mutableListOf<File>())
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), slowFactory, { offered += it }, StorageAccess { granted })
+        w.start()
+        slow.mkdir()
+        val refresher = Thread { w.refresh() }.apply { start() }
+        assertTrue(entered.await(10, TimeUnit.SECONDS))
+
+        val f = File(download, "a.pdf").apply { writeText("pdf") }
+        val eventThread = Thread { event(download, FileObserver.CLOSE_WRITE, f.name) }.apply { start() }
+        eventThread.join(2_000)
+        val handled = !eventThread.isAlive
+        release.countDown()
+        refresher.join()
+        eventThread.join()
+
+        assertTrue("the event waited for the slow watch start", handled)
+        assertEquals(listOf(f), offered.toList())
+        assertTrue(slow in w.live.value.watched)
     }
 
     /** Audit C-3: the inotify watches of the process are read from `/proc/self/fdinfo` by inode. */
