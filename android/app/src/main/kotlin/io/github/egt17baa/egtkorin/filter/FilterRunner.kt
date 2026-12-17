@@ -444,10 +444,11 @@ class FilterRunner(
 
     /**
      * Publishes [state]. On the first publication after a start or a restart ([afterStart]) it waits until Android
-     * routes the other apps' DNS into the tunnel ([FilterHost.vpnNetworkReady]), at most [VPN_WAIT_MS] after the
-     * first attempt: "protected" is never shown before it is true (M3). A reload while that wait is pending replaces
-     * the state it will publish; a reload with no wait pending publishes at once, whatever [FilterHost.vpnNetworkReady]
-     * says: the route was already there, and Android need not report it again (N4).
+     * routes the other apps' DNS into the tunnel ([FilterHost.vpnNetworkReady]), checked again at each tick for at most
+     * [VPN_CONFIRM_MS] ([publishWaiting]): "protected" is never shown before it is true (M3, general audit A-M1). A
+     * reload while that wait is pending replaces the state it will publish; a reload with no wait pending publishes at
+     * once, whatever [FilterHost.vpnNetworkReady] says: the route was already there, and Android need not report it
+     * again (N4).
      */
     private fun publishWhenRouted(
         state: FilterState,
@@ -463,13 +464,21 @@ class FilterRunner(
         publishWaiting()
     }
 
+    /**
+     * Publishes the held state once Android reports the VPN network. Without it the state stays Starting, never Active
+     * (general audit A-M1: an unconfirmed route is not protection): the tick checks again, and past [VPN_CONFIRM_MS]
+     * the start counts as failed, so the restart path shows Retrying, then Fallback or Error.
+     */
     private fun publishWaiting() {
         val state = waiting ?: return
-        val routed = host.vpnNetworkReady()
-        if (!routed && clock() - waitingSince < VPN_WAIT_MS) return
-        if (!routed) safeLog("no VPN network reported within $VPN_WAIT_MS ms: showing ${state::class.simpleName}")
-        waiting = null
-        status.publish(this, state)
+        if (host.vpnNetworkReady()) {
+            waiting = null
+            status.publish(this, state)
+        } else if (clock() - waitingSince >= VPN_CONFIRM_MS) {
+            safeLog("no VPN network reported within $VPN_CONFIRM_MS ms: the start counts as failed")
+            waiting = null
+            onFilterFailure()
+        }
     }
 
     private fun endExpiredPause() {
@@ -641,15 +650,17 @@ class FilterRunner(
             null
         }
 
-    private companion object {
-        const val STATUS_RUNNING = 0
-        const val NOT_STARTED = 0L
-        const val ENGINE_UNAVAILABLE = ENGINE_UNAVAILABLE_REASON
-        const val RELOAD_FIRST_RETRY_MS = 1_000L
-        const val RELOAD_MAX_RETRY_MS = 60_000L
-        const val DEFERRED_FIRST_RETRY_MS = 2_000L
-        const val VPN_WAIT_MS = 2_000L
-        const val INPUTS_WAIT_MS = 30_000L
+    companion object {
+        private const val STATUS_RUNNING = 0
+        private const val NOT_STARTED = 0L
+        private const val ENGINE_UNAVAILABLE = ENGINE_UNAVAILABLE_REASON
+        private const val RELOAD_FIRST_RETRY_MS = 1_000L
+        private const val RELOAD_MAX_RETRY_MS = 60_000L
+        private const val DEFERRED_FIRST_RETRY_MS = 2_000L
+
+        /** How long a start waits for Android to report the VPN network before it counts as failed. */
+        const val VPN_CONFIRM_MS = 30_000L
+        private const val INPUTS_WAIT_MS = 30_000L
     }
 }
 
