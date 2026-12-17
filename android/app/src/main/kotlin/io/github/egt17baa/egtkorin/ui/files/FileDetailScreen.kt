@@ -30,7 +30,8 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 /**
  * A file's details (spec Plan 5b §5.8): the verdict and its sentence, the reasons in plain words, the clean name with
  * its folder, the size, the full SHA-256 (legal opinion C1), the dates of the analysis and of the list, and what could
- * not be seen; «Mover a cuarentena» for a risk, «Ver en la cuarentena». The honest limit is on the same screen (C2).
+ * not be seen; «Mover a cuarentena» for a risk, «Reintentar» for a known match whose move failed (final review I1),
+ * «Ver en la cuarentena». The honest limit is on the same screen (C2).
  */
 @Composable
 fun FileDetailScreen(
@@ -53,7 +54,12 @@ fun FileDetailScreen(
             }
         }
         state.outcome?.let { outcome -> item { MessageCard(outcomeText(outcome), actions.onDismiss) } }
-        if (row != null && state.canMove) item { MoveButton(!state.moving, actions.onMove) }
+        if (row != null && state.canMove) {
+            item { MoveButton(stringResource(R.string.files_alert_quarantine), !state.moving, actions.onMove) }
+        }
+        if (row != null && state.canRetry) {
+            item { MoveButton(stringResource(R.string.files_action_retry_move), !state.moving, actions.onMove) }
+        }
         val moved = (state.outcome as? FileMoveOutcome.Moved)?.id
         item { LinkCard(stringResource(R.string.files_action_view_quarantine)) { actions.onOpenQuarantine(moved) } }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
@@ -133,6 +139,7 @@ internal fun Section(
 
 @Composable
 private fun MoveButton(
+    label: String,
     enabled: Boolean,
     onMove: () -> Unit,
 ) {
@@ -144,7 +151,7 @@ private fun MoveButton(
             modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
         ) {
             Text(
-                stringResource(R.string.files_alert_quarantine),
+                label,
                 color = buttonLabelColor(color, enabled),
                 style = MaterialTheme.typography.labelLarge,
             )

@@ -131,7 +131,7 @@ class FilesViewModelsTest {
         }
 
     @Test
-    fun detail_move_failure_says_why_and_a_match_is_never_moved_by_hand() =
+    fun detail_move_failure_says_why_and_a_pending_match_is_never_moved_by_hand() =
         runTest {
             val risk = storedRow("/sdcard/Download/d.pdf", FileVerdict.RISK, sha256 = sha)
             val vm = detail(risk, MoveResult.NotMoved(MoveFailure.NO_SPACE), testScheduler)
@@ -142,16 +142,42 @@ class FilesViewModelsTest {
             assertEquals(FileMoveOutcome.NotMoved(MoveFailure.NO_SPACE), vm.state.value.outcome)
             vm.close()
 
+            // A known match whose move is pending (no failure) is EgtKorin's to move: no button, no call.
             calls.clear()
             val match = storedRow("/sdcard/Download/e.apk", FileVerdict.KNOWN_MALWARE, sha256 = sha)
             val other = detail(match, scheduler = testScheduler)
             other.show(match.path)
             testScheduler.advanceUntilIdle()
             assertFalse(other.state.value.canMove)
+            assertFalse(other.state.value.canRetry)
             other.move()
             testScheduler.advanceUntilIdle()
             assertTrue(calls.isEmpty())
             other.close()
+        }
+
+    // Final review I1: a known match whose move failed has «Reintentar», which calls the same checked move.
+    @Test
+    fun detail_failed_move_of_a_match_can_be_retried() =
+        runTest {
+            for (failure in listOf(MoveFailure.NO_SPACE, MoveFailure.SD_READ_ONLY, MoveFailure.OTHER)) {
+                calls.clear()
+                val match =
+                    storedRow("/sdcard/Download/e.apk", FileVerdict.KNOWN_MALWARE, sha256 = sha)
+                        .copy(moveFailure = failure)
+                val vm = detail(match, MoveResult.NotMoved(failure), testScheduler)
+                vm.show(match.path)
+                testScheduler.advanceUntilIdle()
+                assertFalse(vm.state.value.canMove)
+                assertTrue(vm.state.value.canRetry)
+                assertTrue("nothing moves before the tap", calls.isEmpty())
+
+                vm.move()
+                testScheduler.advanceUntilIdle()
+                assertEquals(listOf("move:${match.path}:$sha"), calls)
+                assertEquals(FileMoveOutcome.NotMoved(failure), vm.state.value.outcome)
+                vm.close()
+            }
         }
 
     private fun quarantine(

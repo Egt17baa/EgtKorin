@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.files.RestoreResult
@@ -323,6 +324,27 @@ class FilesScreensTest {
         lazy("Mover a cuarentena").assertHeightIsAtLeast(48.dp).performClick()
         lazy("Ver en la cuarentena", substring = true).performClick()
         assertEquals(listOf("move", "open:null"), calls)
+    }
+
+    @Test
+    fun detail_retry_button_only_for_a_match_whose_move_failed() {
+        val failed =
+            storedRow("/sdcard/Download/e.apk", FileVerdict.KNOWN_MALWARE, sha256 = sha)
+                .copy(moveFailure = MoveFailure.NO_SPACE)
+        val state = mutableStateOf(FileDetailState(path = failed.path, loaded = true, row = failed))
+        rule.setContent {
+            AuroraTheme { FileDetailScreen(state.value, FileDetailActions(onMove = { calls += "retry" })) }
+        }
+
+        lazy("No queda espacio en el móvil para moverlo. El archivo sigue donde estaba.")
+        assertEquals("a match is never offered «Mover a cuarentena»", 0, count("Mover a cuarentena"))
+        lazy("Reintentar").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("retry"), calls)
+
+        // A pending move (no failure yet) offers nothing: EgtKorin moves it itself.
+        state.value = state.value.copy(row = failed.copy(moveFailure = null))
+        rule.waitForIdle()
+        assertEquals(0, count("Reintentar"))
     }
 
     @Test

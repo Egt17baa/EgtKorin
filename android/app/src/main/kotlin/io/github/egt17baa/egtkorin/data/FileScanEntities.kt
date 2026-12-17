@@ -52,7 +52,9 @@ data class FileScanResultEntity(
     val alertedKind: String?,
     /**
      * How many reads in a row of this size and date could not hash the whole file (a short read, Tasks 27+28 round 4):
-     * such a row is read again with a growing wait, and no more once the count reaches the queue's cap. 0 for any
+     * such a row is read again with a growing wait, and no more once the count reaches the queue's cap. For a known
+     * match (which always has a hash, so the two counts never meet), how many moves of this content failed in a row:
+     * the queue tries again on its own while it is at most `FileScanRules.MOVE_RETRIES` (final review I1). 0 for any
      * other row. Version 4.
      */
     @ColumnInfo(defaultValue = "0") val shortReads: Int = 0,

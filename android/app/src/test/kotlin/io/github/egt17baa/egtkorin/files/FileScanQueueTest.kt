@@ -506,11 +506,170 @@ class FileScanQueueTest {
         assertEquals(MoveFailure.NO_SPACE, row(f)?.moveFailure)
         assertEquals(MoveFailure.NO_SPACE, published.single().first?.moveFailure)
         assertEquals("NOT_MOVED", row(f)?.alertedKind)
-        // Not retried on its own while unchanged: the user was told why.
-        engine.analyses.clear()
+        // Final review I1: a failed move is tried again (bounded, see the tests below), never alerted twice for the
+        // same reason: the user was told why.
         scan(f)
-        assertTrue(engine.analyses.isEmpty())
+        assertEquals(2, engine.hashes.count { it == f.path })
+        assertEquals(MoveFailure.NO_SPACE, row(f)?.moveFailure)
         assertEquals(1, published.size)
+    }
+
+    // --- A failed move of a known match is tried again (final review I1) ---
+
+    /** Passes about nothing else, a minute apart: what the 15-minute check does when no file changed. */
+    private fun idlePassesLater(n: Int) =
+        repeat(n) {
+            now += MINUTE_MS
+            runBlocking { queue().scanPaths(emptyList(), ScanCause.PERIODIC) }
+        }
+
+    /** [f] fails its move for [failure]; once [fix] clears the cause, the next pass moves it on its own. */
+    private fun failedMoveIsRetried(
+        f: File,
+        failure: MoveFailure,
+        fix: () -> Unit,
+    ) {
+        scan(f)
+        assertTrue(f.exists())
+        assertEquals(failure, row(f)?.moveFailure)
+        assertEquals("NOT_MOVED", row(f)?.alertedKind)
+
+        // Still failing: tried again at the next pass, the shield stays red (the row is still a known match).
+        idlePassesLater(1)
+        assertTrue(f.exists())
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals(failure, row(f)?.moveFailure)
+        assertEquals("the same reason is not alerted again", 1, published.size)
+
+        fix()
+        idlePassesLater(1)
+        assertFalse("the file was not moved once the cause was gone", f.exists())
+        assertNull(row(f))
+        val q = quarantined().single()
+        assertEquals(QuarantineReason.KNOWN_MALWARE, q.reason)
+        assertEquals(QuarantineState.HELD, q.state)
+        assertEquals("the moved alert replaces the not-moved one", q.id, published.last().second?.id)
+    }
+
+    @Test
+    fun failed_move_for_no_space_is_retried() {
+        val f = knownMalware("Download/evil.apk")
+        fs.free = 0
+        failedMoveIsRetried(f, MoveFailure.NO_SPACE) { fs.free = Long.MAX_VALUE }
+    }
+
+    @Test
+    fun failed_move_for_read_only_storage_is_retried() {
+        val f = knownMalware("Download/evil.apk")
+        fs.deleteFailures[f.path] = FsFailure.READ_ONLY
+        failedMoveIsRetried(f, MoveFailure.SD_READ_ONLY) { fs.deleteFailures.clear() }
+    }
+
+    @Test
+    fun failed_move_for_an_io_error_is_retried() {
+        val f = knownMalware("Download/evil.apk")
+        fs.copyFailure = FsFailure.OTHER
+        failedMoveIsRetried(f, MoveFailure.OTHER) { fs.copyFailure = null }
+    }
+
+    @Test
+    fun failed_move_for_no_permission_is_retried() {
+        val f = knownMalware("Download/evil.apk")
+        fs.deleteFailures[f.path] = FsFailure.NO_PERMISSION
+        failedMoveIsRetried(f, MoveFailure.NO_PERMISSION) { fs.deleteFailures.clear() }
+    }
+
+    @Test
+    fun failed_move_is_retried_on_its_own_a_bounded_number_of_times() {
+        val f = knownMalware("Download/evil.apk")
+        fs.free = 0
+        scan(f)
+        val first = engine.hashes.count { it == f.path }
+
+        // Not before a minute: passes that follow each other never loop on it.
+        runBlocking { queue().scanPaths(emptyList(), ScanCause.PERIODIC) }
+        assertEquals(first, engine.hashes.count { it == f.path })
+
+        idlePassesLater(FileScanRules.MOVE_RETRIES + 3)
+        assertEquals(
+            "tried again on its own exactly ${FileScanRules.MOVE_RETRIES} times",
+            first + FileScanRules.MOVE_RETRIES,
+            engine.hashes.count { it == f.path },
+        )
+        assertTrue(f.exists())
+        assertEquals(MoveFailure.NO_SPACE, row(f)?.moveFailure)
+        assertEquals(1, published.size)
+
+        // The user's «Reintentar» still works once the bound is reached.
+        fs.free = Long.MAX_VALUE
+        val moved = runBlocking { queue().moveByUser(f.path, sha(f)) }
+        assertTrue(moved.toString(), moved is MoveResult.Moved)
+        assertFalse(f.exists())
+        assertEquals(QuarantineReason.KNOWN_MALWARE, quarantined().single().reason)
+        assertNull(row(f))
+    }
+
+    @Test
+    fun failed_move_with_another_reason_is_alerted_again() {
+        val f = knownMalware("Download/evil.apk")
+        fs.free = 0
+        scan(f)
+        fs.free = Long.MAX_VALUE
+        fs.copyFailure = FsFailure.OTHER
+
+        idlePassesLater(1)
+
+        assertEquals(MoveFailure.OTHER, row(f)?.moveFailure)
+        assertEquals(listOf(MoveFailure.NO_SPACE, MoveFailure.OTHER), published.map { it.first?.moveFailure })
+    }
+
+    @Test
+    fun failed_move_of_a_changed_file_starts_its_count_again() {
+        val f = knownMalware("Download/evil.apk")
+        fs.free = 0
+        scan(f)
+        idlePassesLater(FileScanRules.MOVE_RETRIES)
+        assertEquals(FileScanRules.MOVE_RETRIES + 1, row(f)?.shortReads)
+
+        // Another known content at the same path: its own failed moves, its own retries.
+        f.writeText("MALWARE again")
+        engine.known += sha(f)
+        scan(f)
+        assertEquals(1, row(f)?.shortReads)
+    }
+
+    @Test
+    fun user_retry_moves_only_a_known_match_whose_move_failed() {
+        val f = knownMalware("Download/evil.apk")
+        fs.free = 0
+        scan(f)
+        val q = queue()
+
+        // Another hash than the stored one, or a file changed since: nothing moves.
+        assertNull(runBlocking { q.moveByUser(f.path, "00".repeat(32)) })
+        // Still no space: not moved, and said why.
+        val again = runBlocking { q.moveByUser(f.path, sha(f)) }
+        assertEquals(MoveResult.NotMoved(MoveFailure.NO_SPACE), again)
+        assertTrue(f.exists())
+
+        // A pending move (no failure yet) is the queue's, never the user's.
+        val stored = row(f)!!
+        results.rows.value += f.path to stored.copy(moveFailure = null)
+        fs.free = Long.MAX_VALUE
+        assertNull(runBlocking { q.moveByUser(f.path, sha(f)) })
+        assertTrue(f.exists())
+
+        // A path and hash the user restored: never moved again by EgtKorin.
+        results.rows.value += f.path to stored
+        restored.rows[f.path] = RestoredFileEntity(f.path, sha(f), NOW)
+        assertNull(runBlocking { q.moveByUser(f.path, sha(f)) })
+        assertTrue(f.exists())
+        restored.rows.remove(f.path)
+
+        val moved = runBlocking { q.moveByUser(f.path, sha(f)) }
+        assertTrue(moved.toString(), moved is MoveResult.Moved)
+        assertFalse(f.exists())
+        assertEquals(QuarantineReason.KNOWN_MALWARE, quarantined().single().reason)
     }
 
     @Test

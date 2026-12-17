@@ -338,6 +338,7 @@
     <string name="files_alert_delete">Borrar</string>
     <string name="files_alert_details">Ver detalles</string>
     <string name="files_alert_quarantine">Mover a cuarentena</string>
+    <string name="files_action_retry_move">Reintentar</string>
     <!-- Archivos: por qué no se pudo mover (siempre con motivo; el archivo sigue en su sitio). -->
     <string name="files_not_moved_sd_read_only">La tarjeta SD no deja escribir en ella. El archivo sigue donde estaba.</string>
     <string name="files_not_moved_no_permission">Falta el permiso «Acceso a todos los archivos». El archivo sigue donde estaba.</string>

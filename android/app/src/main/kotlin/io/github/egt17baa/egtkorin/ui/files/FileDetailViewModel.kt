@@ -31,7 +31,10 @@ import kotlinx.coroutines.launch
 class FileDetailSources(
     /** The stored row of a path (Room): may throw. */
     val row: (String) -> Flow<FileScanResultEntity?>,
-    /** `FileScanQueue.moveByUser` [S21]: moved only if the row is still that risk and the file still has that hash. */
+    /**
+     * `FileScanQueue.moveByUser` [S21]: moved only if the row is still that risk (or that known match whose move
+     * failed) and the file still has that hash.
+     */
     val moveByUser: suspend (path: String, sha256: String) -> MoveResult?,
 )
 
@@ -60,6 +63,17 @@ data class FileDetailState(
 ) {
     /** «Mover a cuarentena» only for a risk with a hash (spec §5.8; a match is moved by EgtKorin itself). */
     val canMove: Boolean get() = row?.verdict == FileVerdict.RISK && row.sha256 != null
+
+    /**
+     * «Reintentar» for a known match whose move failed for a reason that may pass (final review I1): the same checked
+     * move as [canMove]'s, with the reason of a match. Never for a pending move (EgtKorin is moving it).
+     */
+    val canRetry: Boolean
+        get() =
+            row?.verdict == FileVerdict.KNOWN_MALWARE &&
+                row.sha256 != null &&
+                row.moveFailure != null &&
+                row.moveFailure != MoveFailure.PROVIDER_REFUSED_DELETE
 }
 
 class FileDetailActions(
@@ -107,13 +121,13 @@ class FileDetailViewModel(
             }
     }
 
-    /** «Mover a cuarentena» of the risk shown: only on a tap in this screen. */
+    /** «Mover a cuarentena» of the risk shown, or «Reintentar» of the failed match shown: only on a tap here. */
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Whatever fails is «not moved», shown; no row, no move.
     fun move() {
         val current = state.value
         val row = current.row ?: return
         val sha = row.sha256 ?: return
-        if (!current.canMove || current.moving) return
+        if (!(current.canMove || current.canRetry) || current.moving) return
         mutableState.update { it.copy(moving = true, outcome = null) }
         scope.launch {
             val outcome =
