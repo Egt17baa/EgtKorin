@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SHA = "a" * 64
 REPO = "o/r"
 TOKEN = "ghp_SENTINEL-GATE-1234"
+MAIN_SHA = "c" * 64
 
 
 def gate_text(items):
@@ -43,8 +44,10 @@ def run(conclusion="success", status="completed", event="push", branch="main", h
 
 
 class FakeApi:
-    def __init__(self, compare="behind", runs=None, fail=None):
+    def __init__(self, compare="behind", runs=None, fail=None, main_ref=None):
         self.compare = compare
+        self.main_ref = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": MAIN_SHA}} \
+            if main_ref is None else main_ref
         self.runs = runs if runs is not None else {w: [run()] for w in rg.REQUIRED_WORKFLOWS}
         self.fail = fail or set()
         self.paths = []
@@ -54,6 +57,8 @@ class FakeApi:
         for f in self.fail:
             if f in path:
                 raise rg.GateError("GET %s: HTTP status 500" % path)
+        if path == "/git/ref/heads/main":
+            return self.main_ref
         if "/compare/" in path:
             return {"status": self.compare}
         for w, runs in self.runs.items():
@@ -146,10 +151,20 @@ class AncestryTest(unittest.TestCase):
     def test_api_error_fails(self):
         self.assertTrue(rg.check_ancestry(FakeApi(fail={"/compare/"}), SHA))
 
-    def test_compare_is_against_main(self):
+    def test_compare_is_against_main_resolved_to_a_sha(self):
+        # Review m1: a tag called `main` must not make the base ambiguous; main is resolved to a SHA first.
         api = FakeApi()
-        rg.check_ancestry(api, SHA)
-        self.assertIn("/compare/main...%s" % SHA, api.paths[0])
+        self.assertEqual(rg.check_ancestry(api, SHA), [])
+        self.assertEqual(api.paths[0], "/git/ref/heads/main")
+        self.assertEqual(api.paths[1], "/compare/%s...%s" % (MAIN_SHA, SHA))
+
+    def test_unusable_main_ref_fails(self):
+        for ref in ({"object": {"type": "commit", "sha": "main"}}, {"object": {"type": "tag", "sha": MAIN_SHA}},
+                    {"object": {"type": "commit", "sha": "C" * 64}}, {"object": None}, [], {}):
+            api = FakeApi(main_ref=ref)
+            self.assertTrue(rg.check_ancestry(api, SHA), ref)
+            self.assertFalse(any("/compare/" in p for p in api.paths), ref)
+        self.assertTrue(rg.check_ancestry(FakeApi(fail={"/git/ref/"}), SHA))
 
 
 class CiTest(unittest.TestCase):

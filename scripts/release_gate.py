@@ -4,7 +4,8 @@
 """Release gate for a v* tag (used by .github/workflows/release.yml before anything is signed; audit I5).
 
 A tagged commit may be signed and published only if ALL of these hold; anything unknown fails:
-(a) the commit is reachable from main: GitHub's compare main...SHA says "behind" or "identical";
+(a) the commit is reachable from main: refs/heads/main resolves to a commit SHA M, and GitHub's compare M...SHA
+    says "behind" or "identical";
 (b) every workflow in REQUIRED_WORKFLOWS (android.yml, core.yml) has, for that exact head SHA, a completed
     `push` run on branch main of this repository (head_repository.full_name) that concluded "success" (a
     pull_request, fork or tag run is never evidence), no run that is not completed yet, and no completed run with
@@ -138,14 +139,24 @@ def check_verification_metadata(text):
 
 
 def check_ancestry(api, sha):
-    """`api.get(path)` answers GET /repos/<repo><path>."""
+    """`api.get(path)` answers GET /repos/<repo><path>. main is resolved to a commit SHA first (refs/heads/main), so a
+    tag or other ref called `main` cannot stand in for the branch, then compare <main SHA>...<sha>."""
     try:
-        doc = api.get("/compare/%s...%s" % (MAIN, sha))
+        ref = api.get("/git/ref/heads/%s" % MAIN)
+    except GateError as e:
+        return ["cannot resolve branch %s: %s" % (MAIN, e)]
+    obj = ref.get("object") if isinstance(ref, dict) else None
+    main_sha = obj.get("sha") if isinstance(obj, dict) else None
+    if not isinstance(obj, dict) or obj.get("type") != "commit" or not isinstance(main_sha, str) \
+            or not SHA_RE.match(main_sha):
+        return ["branch %s did not resolve to a commit SHA (%r)" % (MAIN, obj)]
+    try:
+        doc = api.get("/compare/%s...%s" % (main_sha, sha))
     except GateError as e:
         return ["cannot tell whether %s is on %s: %s" % (sha, MAIN, e)]
     status = doc.get("status") if isinstance(doc, dict) else None
     if status not in ("behind", "identical"):
-        return ["commit %s is not reachable from %s (compare status: %r)" % (sha, MAIN, status)]
+        return ["commit %s is not reachable from %s %s (compare status: %r)" % (sha, MAIN, main_sha, status)]
     return []
 
 
