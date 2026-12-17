@@ -10,7 +10,8 @@ UnixDatagram, embedded HTTP/WebSocket servers (NanoHTTPD, HttpServer, WebSocketS
 *ApplicationEngine), *DatagramChannel, Bluetooth listenUsing*, NsdManager registerService, `.listen(` and
 libc::listen, a Kotlin/Java DatagramSocket with any argument but 0 (DatagramSocket(null).bind, a port
 variable), a Rust UdpSocket::bind to a fixed port or whose bound variable is not `.connect(`ed within the
-next lines, and a Kotlin/Java registerReceiver( call without RECEIVER_NOT_EXPORTED. Comments and the
+next lines, an alias of DatagramSocket or UdpSocket (`import ... as`, `use ... as`, a type alias, a
+`::DatagramSocket` reference: audit M6), and a Kotlin/Java registerReceiver( call without RECEIVER_NOT_EXPORTED. Comments and the
 contents of string/char literals are ignored. A reviewed per-line exception is
 `// no-listener-ok: <reason>` (reason required) on the same line. Exit 0 if clean, 1 otherwise (findings
 on stderr). Standard library only.
@@ -34,6 +35,10 @@ DATAGRAM = re.compile(r"\bDatagramSocket\s*\(\s*([^)]*?)\s*\)")
 RUST_BIND = re.compile(r"\bUdpSocket::bind\b")
 FIXED_PORT = re.compile(r"""(?::\s*0*[1-9]\d*\s*["']|,\s*0*[1-9]\d*\s*\)|:\s*0*[1-9]\d*\b)""")
 REGISTER_RECEIVER = re.compile(r"\bregisterReceiver\s*\(")
+# Audit M6: a name the DatagramSocket / UdpSocket checks would not see (import or type alias, constructor
+# reference). The aliased type is a finding itself; use the real name.
+KT_ALIAS = re.compile(r"\bDatagramSocket\s+as\b|\btypealias\s+\w+\s*=\s*[\w.]*\bDatagramSocket\b|::\s*DatagramSocket\b")
+RUST_ALIAS = re.compile(r"\bUdpSocket\s+as\b|\btype\s+\w+\s*(?:<[^>]*>)?\s*=\s*[\w:]*\bUdpSocket\b")
 
 
 def strip_comments(text, rust=False):
@@ -164,6 +169,9 @@ def scan_text(text, rust, name="<text>"):
             problems.append("%s opens a listening socket" % m.group(1))
         if LISTEN_CALL.search(line):
             problems.append("listen( call: a listening socket")
+        alias = (RUST_ALIAS if rust else KT_ALIAS).search(line)
+        if alias:
+            problems.append("%s: an alias hides the socket from this check (use the real name)" % alias.group(0).strip())
         if not rust:
             for m in DATAGRAM.finditer(line):
                 if m.group(1) not in ("", "0"):
