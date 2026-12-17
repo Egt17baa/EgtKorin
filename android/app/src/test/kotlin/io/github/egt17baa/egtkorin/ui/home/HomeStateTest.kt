@@ -435,6 +435,14 @@ class HomeStateTest {
         assertEquals(Shield.Partial(emptySet(), emptySet(), null, FilesGap.NO_ACCESS), s.shield)
     }
 
+    /** Ruling m6: a file analysed only in part keeps the shield partial and the Files card not «Activo». */
+    @Test
+    fun a_partial_analysis_is_partial() {
+        val s = state(filtering, files = FILES_PROTECTING.copy(partial = 1))
+        assertEquals(Shield.Partial(emptySet(), emptySet(), null, FilesGap.SOME_UNANALYSED), s.shield)
+        assertEquals(ModuleStatus.NotReady, s.modules.single { it.kind == ModuleKind.Files }.status)
+    }
+
     @Test
     fun first_full_pending_is_partial() {
         val s = state(filtering, files = FILES_PROTECTING.copy(initialFullDone = false))

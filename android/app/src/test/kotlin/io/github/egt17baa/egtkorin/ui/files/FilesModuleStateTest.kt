@@ -196,7 +196,12 @@ class FilesModuleStateTest {
 
             rows.value = listOf(storedRow("/c"), storedRow("/d", status = FileStatus.PARTIAL))
             runCurrent()
-            assertTrue("a partial analysis that answered is not a gap", seen.last().protects)
+            // Ruling m6 (owner's invariant): a partial analysis is not a complete one; it keeps the module partial.
+            assertFalse("a partial analysis never backs the claim", seen.last().protects)
+            assertEquals(FilesGap.SOME_UNANALYSED, seen.last().gap)
+            rows.value = listOf(storedRow("/c"), storedRow("/d"))
+            runCurrent()
+            assertTrue("analysed complete again: no gap", seen.last().protects)
 
             // Review S-I2: a new list; the rows were matched with the earlier one until their rematch runs.
             hashList.value = 1_700_000_001

@@ -133,7 +133,7 @@ data class FilesModuleState(
      * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
      * pass that went through everything done, and its state readable. The 15-minute check is protection too, so a
      * [WatchMode.STOPPED] real-time watch does not lower it. Item 15 (CI I4): also a verified hash list installed, the
-     * analyzer answering, and no file left only hashed or not analysed ([analysisGap]).
+     * analyzer answering, and no file left only hashed, not analysed or analysed in part ([analysisGap], ruling m6).
      */
     val protects: Boolean
         get() = enabled && access && !accessUnknown && initialFullDone && !unreadable && analysisGap == null
@@ -148,14 +148,18 @@ data class FilesModuleState(
                 else -> analysisGap
             }
 
-    /** What keeps the files' analysis from backing the claim, whatever the access and the first pass. */
+    /**
+     * What keeps the files' analysis from backing the claim, whatever the access and the first pass. Ruling m6: a
+     * partial analysis (a time or size limit, an encrypted or broken archive) keeps the module partial until the file
+     * is analysed complete or gone; it is never acknowledged away.
+     */
     private val analysisGap: FilesGap?
         get() =
             when {
                 hashListAt == null -> FilesGap.NO_HASH_LIST
                 rowListTimes.any { it != hashListAt } -> FilesGap.NOT_REMATCHED
                 analyzerUnstable || unanswered > 0 -> FilesGap.ANALYZER_NOT_ANSWERING
-                hashed > 0 || unscanned > 0 -> FilesGap.SOME_UNANALYSED
+                hashed > 0 || unscanned > 0 || partial > 0 -> FilesGap.SOME_UNANALYSED
                 else -> null
             }
 
