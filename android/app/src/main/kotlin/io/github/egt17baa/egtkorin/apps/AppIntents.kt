@@ -27,6 +27,7 @@ object AppIntents {
     const val ACTION_APP_DETAILS = "io.github.egt17baa.egtkorin.apps.DETAILS"
     const val ACTION_APP_UNINSTALL = "io.github.egt17baa.egtkorin.apps.UNINSTALL"
     const val EXTRA_PACKAGE = "io.github.egt17baa.egtkorin.apps.PACKAGE"
+    const val EXTRA_ALERT_TOKEN = "io.github.egt17baa.egtkorin.apps.ALERT_TOKEN"
 
     private const val MAX_PACKAGE_NAME = 255
     private const val ACTIVITY_FLAGS =
@@ -74,11 +75,15 @@ object AppIntents {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-    /** «Ver detalles» and the alert's tap: `MainActivity` asked to show [packageName]'s details. */
+    /**
+     * «Ver detalles» and the alert's tap: `MainActivity` asked to show [packageName]'s details. [token] is the alert's
+     * ([EXTRA_ALERT_TOKEN]): opening it confirms that the alert was shown (re-review andc N1).
+     */
     fun openDetails(
         context: Context,
         packageName: String,
-    ): PendingIntent = activity(context, ACTION_APP_DETAILS, packageName)
+        token: String? = null,
+    ): PendingIntent = activity(context, ACTION_APP_DETAILS, packageName, token)
 
     /**
      * Null unless [intent] is one of ours, well formed, and not relaunched from the recents list. Well formed: one of
@@ -94,7 +99,7 @@ object AppIntents {
                 isPackageName(name) &&
                 intent.dataString == "$PACKAGE_SCHEME:$name" &&
                 intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
-        return if (wellFormed) AlertRequest(name) else null
+        return if (wellFormed) AlertRequest(name, intent?.let(::tokenExtra)) else null
     }
 
     /**
@@ -105,7 +110,11 @@ object AppIntents {
         context: Context,
         action: String,
         packageName: String,
-    ): PendingIntent = alertActivity(context, action, packageUri(packageName)) { putExtra(EXTRA_PACKAGE, packageName) }
+        token: String?,
+    ): PendingIntent =
+        alertActivity(context, action, packageUri(packageName)) {
+            putExtra(EXTRA_PACKAGE, packageName).apply { token?.let { putExtra(EXTRA_ALERT_TOKEN, it) } }
+        }
 
     /**
      * An alert's request to `MainActivity` (the app alerts' and, Plan 5b Task 17, the file alerts'): explicit,
@@ -137,6 +146,16 @@ private const val PACKAGE_SCHEME = "package"
 
 private fun packageUri(packageName: String): Uri = Uri.fromParts(PACKAGE_SCHEME, packageName, null)
 
+/** The alert token of [intent], bounded; null when absent or unreadable. */
+@Suppress("TooGenericExceptionCaught") // As [packageExtra].
+private fun tokenExtra(intent: Intent): String? =
+    try {
+        intent.getStringExtra(AppIntents.EXTRA_ALERT_TOKEN)?.takeIf { it.length <= PendingAlerts.MAX_TOKEN }
+    } catch (e: RuntimeException) {
+        safeLog("app alert: unreadable intent extras", e)
+        null
+    }
+
 /** Extras from another app may not unparcel (`BadParcelableException` and the like); such an intent is no request. */
 @Suppress("TooGenericExceptionCaught") // BadParcelableException and other unparcelling failures.
 private fun packageExtra(intent: Intent): String? =
@@ -147,9 +166,13 @@ private fun packageExtra(intent: Intent): String? =
         null
     }
 
-/** What an alert asked `MainActivity` for: [packageName]'s details. Never an uninstall (Task 29, legal opinion C1). */
+/**
+ * What an alert asked `MainActivity` for: [packageName]'s details. Never an uninstall (Task 29, legal opinion C1).
+ * [token]: the alert's, if it carried one (it only confirms that alert as shown; a wrong one changes nothing).
+ */
 data class AlertRequest(
     val packageName: String,
+    val token: String? = null,
 )
 
 /** The app whose details an alert asked for. Task 13 collects [pending], navigates and calls [consume]. */

@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
@@ -21,6 +22,8 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -193,7 +196,7 @@ class AppAlertsTest {
                     calls += "dropped $tag $id"
                 }
             }
-        val refused = AppAlerts(context, dropping)
+        val refused = AppAlerts(context, dropping, confirmations)
 
         assertEquals(Published.NOTHING, refused.publish(malware("com.a"), false))
         assertEquals(Published.POSTED, alerts.publish(malware("com.a"), false))
@@ -218,7 +221,7 @@ class AppAlertsTest {
                 }
             }
 
-        assertEquals(Published.NOTHING, AppAlerts(context, dropping).publish(malware("com.a"), false))
+        assertEquals(Published.NOTHING, AppAlerts(context, dropping, confirmations).publish(malware("com.a"), false))
     }
 
     /**
@@ -236,13 +239,120 @@ class AppAlertsTest {
                     return if (lagging) all.filter { it.id != AppAlerts.ID_BASE } else all
                 }
             }
-        val slow = AppAlerts(context, late)
+        val slow = AppAlerts(context, late, confirmations)
 
         assertEquals(Published.NOTHING, slow.publish(malware("com.a"), false))
         lagging = false
 
         assertEquals(Published.POSTED, slow.publish(malware("com.a"), false))
         assertEquals(1, calls.count { it == "notify com.a ${AppAlerts.ID_BASE}" })
+    }
+
+    /** An [AlertPort] over [port] whose active list hides the app alerts while [lagging] says so. */
+    private inner class LaggingPort(
+        var lagging: Boolean = true,
+    ) : AlertPort by port {
+        override fun active(): List<StatusBarNotification> {
+            val all = port.active()
+            return if (lagging) all.filter { it.id != AppAlerts.ID_BASE } else all
+        }
+    }
+
+    /** A scope whose delayed confirmations run only when the test advances it. */
+    private val confirmations = TestScope()
+
+    private fun notifies(name: String) = calls.count { it == "notify $name ${AppAlerts.ID_BASE}" }
+
+    /**
+     * Re-review andc N1: the user dismisses the alert before it is confirmed (the active list lagged). Its delete
+     * intent records it as seen, so the next publish confirms it and never posts it again as if it had been dropped.
+     */
+    @Test
+    fun an_alert_dismissed_before_confirmation_is_not_posted_again() {
+        val late = LaggingPort()
+        val slow = AppAlerts(context, late, confirmations)
+        assertEquals(Published.NOTHING, slow.publish(malware("com.a"), false))
+        val shown = alertOf("com.a")!!
+        assertNotNull("the alert records a dismissal", shown.deleteIntent)
+
+        shown.deleteIntent.send()
+        shadowOf(Looper.getMainLooper()).idle()
+        manager.cancel("com.a", AppAlerts.ID_BASE) // the user swiped it away
+        late.lagging = false
+
+        assertEquals(Published.POSTED, slow.publish(malware("com.a"), false))
+        assertEquals(1, notifies("com.a"))
+    }
+
+    /** Re-review andc N1: opening the alert (its tap reaches `MainActivity` with the token) confirms it too. */
+    @Test
+    fun an_alert_opened_before_confirmation_is_not_posted_again() {
+        val late = LaggingPort()
+        val slow = AppAlerts(context, late, confirmations)
+        slow.publish(malware("com.a"), false)
+        val tap = shadowOf(alertOf("com.a")!!.contentIntent).savedIntent
+
+        val request = AppIntents.requestOf(tap)!!
+        PendingAlerts.confirmShown(context, request.packageName, request.token!!)
+        manager.cancel("com.a", AppAlerts.ID_BASE) // auto-cancelled by the tap
+        late.lagging = false
+
+        assertEquals(Published.POSTED, slow.publish(malware("com.a"), false))
+        assertEquals(1, notifies("com.a"))
+        // A token that is not the alert's confirms nothing.
+        PendingAlerts.confirmShown(context, "com.b", "KNOWN_MALWARE:forged")
+        assertNull(PendingAlerts(context).get("com.b"))
+    }
+
+    /**
+     * Re-review andc N1: the confirmation runs off the scan's path, a moment later. Once confirmed, a later dismissal
+     * is not taken for a drop: the next publish posts nothing.
+     */
+    @Test
+    fun a_late_listed_alert_is_confirmed_off_the_scan_path() {
+        val late = LaggingPort()
+        val slow = AppAlerts(context, late, confirmations)
+        assertEquals(Published.NOTHING, slow.publish(malware("com.a"), false))
+
+        late.lagging = false
+        confirmations.advanceUntilIdle()
+        manager.cancel("com.a", AppAlerts.ID_BASE) // tapped: auto-cancel removes it, no delete intent
+
+        assertEquals(Published.POSTED, slow.publish(malware("com.a"), false))
+        assertEquals(1, notifies("com.a"))
+    }
+
+    /** Re-review andc N1: while the list lags, posting again updates the live alert without a second sound. */
+    @Test
+    fun posting_again_while_the_list_lags_does_not_sound_twice() {
+        val slow = AppAlerts(context, LaggingPort(), confirmations)
+
+        slow.publish(malware("com.a"), false)
+        slow.publish(malware("com.a"), false)
+
+        val again = alertOf("com.a")!!
+        assertEquals(2, notifies("com.a"))
+        assertTrue("only alerts once", again.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, again.groupAlertBehavior)
+    }
+
+    /**
+     * Re-review andc N1: the record of an unconfirmed alert outlives the process. After a restart, an alert that is
+     * still up is confirmed without posting; one that is gone is posted once more, silently.
+     */
+    @Test
+    fun after_a_restart_a_pending_alert_is_confirmed_or_posted_once_silently() {
+        AppAlerts(context, LaggingPort(), confirmations).publish(malware("com.a"), false)
+        AppAlerts(context, LaggingPort(), confirmations).publish(malware("com.b"), false)
+        manager.cancel("com.b", AppAlerts.ID_BASE) // dropped, or dismissed while the process was gone
+
+        val restarted = AppAlerts(context, port, confirmations)
+
+        assertEquals(Published.POSTED, restarted.publish(malware("com.a"), false))
+        assertEquals("still up: not posted again", 1, notifies("com.a"))
+        assertEquals(Published.POSTED, restarted.publish(malware("com.b"), false))
+        assertEquals("gone: posted once more", 2, notifies("com.b"))
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, alertOf("com.b")!!.groupAlertBehavior)
     }
 
     @Test
