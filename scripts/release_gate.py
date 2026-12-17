@@ -12,8 +12,8 @@ A tagged commit may be signed and published only if ALL of these hold; anything 
     any conclusion other than success, cancelled or skipped (a failed run is never outweighed by a green one);
 (c) the gate file (docs/release-gate.toml) lists every id of REQUIRED_IDS (the «obligatorio antes de la primera
     v*» items of the parked lists), every item has `closed = true` and a non-empty `evidence`, and no id repeats;
-(d) android/gradle/verification-metadata.xml says <verify-signatures>true</verify-signatures> exactly once
-    (Final M6 of Plan 3, DEP-001).
+(d) android/gradle/verification-metadata.xml, parsed as XML, has exactly one configuration/verify-signatures and
+    it says true (Final M6 of Plan 3, DEP-001).
 Any API error, non-200 status, malformed or truncated answer is a failure. Reads GITHUB_TOKEN from the
 environment; the token is never printed. Exit 0 when every check passes, 1 otherwise (every problem is
 printed as an ::error:: line). Standard library only.
@@ -27,6 +27,7 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -130,11 +131,27 @@ def check_gate(items):
     return errors
 
 
+def _local(tag):
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else None
+
+
 def check_verification_metadata(text):
-    found = re.findall(r"<verify-signatures>\s*(\w+)\s*</verify-signatures>", text)
-    if found != ["true"]:
-        return ["%s: verify-signatures must be true exactly once (found %s; Final M6 / DEP-001)"
-                % (DEFAULT_METADATA, found or "nothing")]
+    """configuration/verify-signatures of the parsed Gradle file must be exactly one element saying `true`.
+
+    Parsed with xml.etree (a commented-out element or one elsewhere in the tree does not count; review m2). The file
+    is the repository's own, read from the tagged commit."""
+    problem = "%s: verify-signatures must be true exactly once under configuration (Final M6 / DEP-001)" % DEFAULT_METADATA
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as e:
+        return ["%s: not valid XML (%s)" % (DEFAULT_METADATA, e)]
+    if _local(root.tag) != "verification-metadata":
+        return [problem + "; the root is not verification-metadata"]
+    configs = [c for c in root if _local(c.tag) == "configuration"]
+    values = [v for c in configs for v in c if _local(v.tag) == "verify-signatures"]
+    if len(configs) != 1 or len(values) != 1 or (values[0].text or "").strip() != "true":
+        found = [(v.text or "").strip() for v in values]
+        return [problem + " (found %s)" % (found or "nothing")]
     return []
 
 

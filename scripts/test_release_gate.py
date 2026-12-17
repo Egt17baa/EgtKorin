@@ -35,7 +35,16 @@ def all_closed():
     return [{"id": i, "what": "w", "closed": True, "evidence": "commit x"} for i in rg.REQUIRED_IDS]
 
 
-GOOD_METADATA = "<configuration>\n<verify-metadata>true</verify-metadata>\n<verify-signatures>true</verify-signatures>\n"
+NS = "https://schema.gradle.org/dependency-verification"
+
+
+def metadata(signatures="<verify-signatures>true</verify-signatures>", extra=""):
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<verification-metadata xmlns="%s">\n   <configuration>\n'
+            '      <verify-metadata>true</verify-metadata>\n      %s\n   </configuration>\n%s'
+            '   <components/>\n</verification-metadata>\n' % (NS, signatures, extra))
+
+
+GOOD_METADATA = metadata()
 
 
 def run(conclusion="success", status="completed", event="push", branch="main", head_repo=REPO):
@@ -126,11 +135,23 @@ class MetadataTest(unittest.TestCase):
         self.assertEqual(rg.check_verification_metadata(GOOD_METADATA), [])
 
     def test_false_fails(self):
-        self.assertTrue(rg.check_verification_metadata(GOOD_METADATA.replace("true</verify-s", "false</verify-s")))
+        self.assertTrue(rg.check_verification_metadata(metadata("<verify-signatures>false</verify-signatures>")))
 
     def test_absent_or_twice_fails(self):
-        self.assertTrue(rg.check_verification_metadata("<configuration/>"))
-        self.assertTrue(rg.check_verification_metadata(GOOD_METADATA + "<verify-signatures>false</verify-signatures>"))
+        self.assertTrue(rg.check_verification_metadata(metadata("")))
+        self.assertTrue(rg.check_verification_metadata(
+            metadata("<verify-signatures>true</verify-signatures><verify-signatures>false</verify-signatures>")))
+
+    def test_comment_or_misplaced_element_does_not_count(self):
+        # Review m2: only configuration/verify-signatures of the parsed document counts.
+        self.assertTrue(rg.check_verification_metadata(metadata("<!-- <verify-signatures>true</verify-signatures> -->")))
+        self.assertTrue(rg.check_verification_metadata(
+            metadata("", extra="   <components><verify-signatures>true</verify-signatures></components>\n")))
+
+    def test_malformed_or_foreign_xml_fails(self):
+        for text in ("<configuration><verify-signatures>true</verify-signatures>", "not xml", "",
+                     "<other><configuration><verify-signatures>true</verify-signatures></configuration></other>"):
+            self.assertTrue(rg.check_verification_metadata(text), text)
 
     def test_repository_metadata_is_checked(self):
         # Today verify-signatures is false (DEP-001): the gate must say so.
