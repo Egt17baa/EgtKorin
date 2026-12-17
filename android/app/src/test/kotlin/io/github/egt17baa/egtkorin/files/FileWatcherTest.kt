@@ -273,6 +273,92 @@ class FileWatcherTest {
         assertTrue(observers.isEmpty())
     }
 
+    /**
+     * Audit C-3: an app that fills the 64 slots with empty folders cannot blind the real ones. `Download` and the
+     * messaging folders that save into it (Telegram, Signal) come first, then folders with something in them; empty
+     * ones last.
+     */
+    @Test
+    fun known_and_used_folders_come_before_empty_ones() {
+        val junk = (1..70).map { File(download, "A%02d".format(it)).apply { mkdir() } }
+        val telegram = File(download, "Telegram").apply { mkdir() }
+        val used = File(download, "Z").apply { mkdir() }
+        File(used, "doc.pdf").writeText("pdf")
+        val w = watcher({})
+
+        val coverage = w.start()
+
+        assertEquals(download, coverage.watched.first())
+        assertTrue(telegram in coverage.watched)
+        assertTrue(used in coverage.watched)
+        assertEquals(WatchedFolders.MAX_DIRS, coverage.watched.size)
+        assertTrue(coverage.overflow.all { it in junk })
+    }
+
+    /** Audit C-3: a messaging folder created once the slots are full takes the slot of an empty folder. */
+    @Test
+    fun known_folder_created_when_full_evicts_an_empty_one() {
+        (1..70).forEach { File(download, "A%02d".format(it)).mkdir() }
+        val w = watcher({})
+        w.start()
+
+        val signal = File(download, "Signal").apply { mkdir() }
+        event(download, FileObserver.CREATE, "Signal")
+
+        assertTrue(signal in w.live.value.watched)
+        assertEquals(WatchedFolders.MAX_DIRS, w.live.value.watched.size)
+        assertEquals(70 - (WatchedFolders.MAX_DIRS - 1) + 1, w.live.value.overflow.size)
+    }
+
+    /** Audit C-3: a folder in the overflow that gets a file is watched at the next refresh, before an empty one. */
+    @Test
+    fun overflow_folder_in_use_is_watched_at_the_next_refresh() {
+        val junk = (1..70).map { File(download, "A%02d".format(it)).apply { mkdir() } }
+        val w = watcher({})
+        w.start()
+        val late = junk.last()
+        assertTrue(late in w.live.value.overflow)
+
+        File(late, "payload.apk").writeText("apk")
+        w.refresh()
+
+        assertTrue(late in w.live.value.watched)
+        assertEquals(WatchedFolders.MAX_DIRS, w.live.value.watched.size)
+    }
+
+    /** Audit C-3: a folder whose watch did not start (the factory says so) is in the overflow, never listed watched. */
+    @Test
+    fun watch_that_did_not_start_is_overflow() {
+        val a = File(download, "a").apply { mkdir() }
+        val failing: (File, (Int, String?) -> Unit) -> Stoppable = { dir, callback ->
+            check(dir != a) { "not watching" }
+            factory(dir, callback)
+        }
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted })
+
+        val coverage = w.start()
+
+        assertEquals(listOf(download), coverage.watched)
+        assertEquals(listOf(a), coverage.overflow)
+    }
+
+    /** Audit C-3: the inotify watches of the process are read from `/proc/self/fdinfo` by inode. */
+    @Test
+    fun inotify_fdinfo_names_the_watched_inodes() {
+        val info =
+            """
+            pos: 0
+            flags: 02004000
+            mnt_id: 15
+            ino: 1057
+            inotify wd:2 ino:1a2b sdev:fd00011 mask:fce ignored_mask:0 fhandle-bytes:8 fhandle-type:1 f_handle:2b1a
+            inotify wd:1 ino:ff sdev:fd00011 mask:fce ignored_mask:0 fhandle-bytes:8 fhandle-type:1 f_handle:ff00
+            """.trimIndent()
+
+        assertEquals(setOf(0x1a2bL, 0xffL), InotifyProbe.watchedInodes(info))
+        assertEquals(emptySet<Long>(), InotifyProbe.watchedInodes("pos:\t0\nflags:\t02\n"))
+    }
+
     @Test
     fun no_access_watches_nothing() {
         granted = false

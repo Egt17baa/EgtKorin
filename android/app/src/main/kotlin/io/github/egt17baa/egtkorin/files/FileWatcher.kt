@@ -69,22 +69,29 @@ class FileWatcher(
     }
 
     /**
-     * Watches what is not watched yet: a root back after it was lost, a folder created while nothing saw it. A root
-     * that is not a folder now is missing (its old watches end). Without access nothing changes.
+     * Watches what is not watched yet: a root back after it was lost, a folder created while nothing saw it, a folder
+     * in the overflow that now comes before a watched one ([rank], audit C-3), a watch that failed. A root that is not
+     * a folder now is missing (its old watches end). Without access nothing changes.
      */
     fun refresh() {
         if (!granted()) return
         // A watched folder that is no longer there lost its watch, whether or not its end was seen.
         val watchedNow = synchronized(lock) { watched.keys.toList() }
         watchedNow.filterNot(::isFolder).forEach { lost(it, publish = false) }
+        val candidates = mutableListOf<Triple<WatchedRoot, File, Int>>()
         for (root in roots) {
             if (!isFolder(root.dir)) {
                 lost(root.dir, publish = false)
                 continue
             }
             synchronized(lock) { missing.remove(root.dir) }
-            for ((dir, depth) in walk(root)) add(root, dir, depth, replace = false)
+            for ((dir, depth) in walk(root)) candidates += Triple(root, dir, depth)
         }
+        // The roots, the known messaging folders and the folders in use first: empty ones cannot take their slots.
+        candidates
+            .map { it to rank(it.second) }
+            .sortedBy { it.second }
+            .forEach { (c, r) -> add(c.first, c.second, c.third, replace = false, rank = r) }
         publish()
     }
 
@@ -107,21 +114,25 @@ class FileWatcher(
         publish()
     }
 
-    // Already watched (unless [replace]), over the limit, or refused by the system: each its own end. Any failure of
-    // the factory (a folder gone meanwhile, the system's limit of watches) sends the folder to the 15-minute check.
+    // Already watched (unless [replace]), over the limit, or refused by the system: each its own end. Over the limit,
+    // a folder that comes before a watched one ([rank]) takes its slot, and that one goes to the overflow (audit C-3).
+    // Any failure of the factory (a folder gone meanwhile, the system's limit of watches, a watch the system did not
+    // start) sends the folder to the overflow, tried again at the next refresh, and left meanwhile to the recovery
+    // scans and the 15-minute check.
     @Suppress("ReturnCount", "TooGenericExceptionCaught")
     private fun add(
         root: WatchedRoot,
         dir: File,
         depth: Int,
         replace: Boolean,
+        rank: Int = rank(dir),
     ) {
         synchronized(lock) {
             val old = if (replace) watched.remove(dir) else null
             old?.let { contained("stop") { it.stop() } }
-            if (dir in watched || (!replace && dir in overflow)) return
+            if (dir in watched) return
             overflow.remove(dir)
-            if (watched.size >= WatchedFolders.MAX_DIRS) {
+            if (watched.size >= WatchedFolders.MAX_DIRS && !evictFor(rank)) {
                 overflow += dir
                 return
             }
@@ -138,6 +149,46 @@ class FileWatcher(
             watched[dir] = observer
         }
     }
+
+    /** Under [lock]: frees the slot of the last watched folder that comes after [rank]; false when none does. */
+    private fun evictFor(rank: Int): Boolean {
+        val victim =
+            if (rank >= RANK_EMPTY) {
+                null
+            } else {
+                watched.keys
+                    .map { it to rank(it) }
+                    .filter { it.second > rank }
+                    .maxByOrNull { it.second }
+                    ?.first
+            }
+        victim?.let { v ->
+            watched.remove(v)?.let { contained("stop") { it.stop() } }
+            overflow += v
+        }
+        return victim != null
+    }
+
+    /**
+     * Which folders take the slots first (audit C-3): a root, then a known messaging folder that saves into
+     * `Download` ([WatchedFolders.KNOWN_SUBFOLDERS]) or one inside it, then a folder with something in it, then an
+     * empty one ([RANK_EMPTY]).
+     */
+    private fun rank(dir: File): Int =
+        when {
+            roots.any { it.dir == dir } -> RANK_ROOT
+            known(dir) -> RANK_KNOWN
+            dir.list()?.isNotEmpty() == true -> RANK_IN_USE
+            else -> RANK_EMPTY
+        }
+
+    private fun known(dir: File): Boolean =
+        roots.any { root ->
+            WatchedFolders.KNOWN_SUBFOLDERS.any { name ->
+                val k = File(root.dir, name)
+                dir == k || dir.path.startsWith(k.path + "/")
+            }
+        }
 
     private fun onEvent(
         root: WatchedRoot,
@@ -252,6 +303,11 @@ class FileWatcher(
     }
 
     internal companion object {
+        private const val RANK_ROOT = 0
+        private const val RANK_KNOWN = 1
+        private const val RANK_IN_USE = 2
+        private const val RANK_EMPTY = 3
+
         /** The most files of a folder moved in that are handed on one by one (audit D-2). */
         const val MAX_HAND_ON = 512
 
@@ -293,6 +349,10 @@ class FileWatcher(
                     ) = callback(event, path)
                 }
             observer.startWatching()
+            // `startWatching` does not throw when the system refuses the watch (audit C-3): checked by its effect.
+            val started = InotifyProbe.watching(dir)
+            if (!started) observer.stopWatching()
+            check(started) { "file watch: the system did not start the watch" }
             return Stoppable { observer.stopWatching() }
         }
     }

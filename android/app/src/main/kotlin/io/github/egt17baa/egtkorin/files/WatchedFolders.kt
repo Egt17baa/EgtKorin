@@ -31,6 +31,12 @@ object WatchedFolders {
 
     private const val DOWNLOADS = "Download"
 
+    /**
+     * The folders under `Download` that the messaging apps with a primary source save into (Telegram, Signal; see
+     * above): over [MAX_DIRS], they are watched before any other subfolder (audit C-3).
+     */
+    val KNOWN_SUBFOLDERS: List<String> = listOf("Telegram", "Signal")
+
     /** Messaging folders with a primary source, relative to the primary storage (depth 0). None today, see above. */
     private val MESSAGING: List<String> = emptyList()
 
