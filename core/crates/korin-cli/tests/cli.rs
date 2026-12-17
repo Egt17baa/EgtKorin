@@ -1059,6 +1059,18 @@ fn list_emptied_by_never_block_fails_with_2() {
 
 /// Writes a valid previous manifest with the given `generated_at` and lists
 /// `(kind, size)`.
+/// A previous build's source lines for a fixture with the one source `dl`
+/// (review I4: `--previous` needs `--previous-sources`); returns the two
+/// arguments.
+fn prev_sources(f: &BuildFixture) -> [String; 2] {
+    let path = f.dir.join("previous-build.out");
+    std::fs::write(&path, "source dl entries=1 skipped=0\n").unwrap();
+    [
+        "--previous-sources".into(),
+        path.to_string_lossy().into_owned(),
+    ]
+}
+
 fn previous_manifest(f: &BuildFixture, generated_at: &str, lists: &[(&str, u64)]) -> String {
     let lists: Vec<serde_json::Value> = lists
         .iter()
@@ -1079,26 +1091,28 @@ fn previous_manifest(f: &BuildFixture, generated_at: &str, lists: &[(&str, u64)]
 fn shrink_below_ratio_fails_with_2() {
     let mut f = BuildFixture::new("shrink");
     f.source("dl", "ads", "domains", "a.example\nb.example\n");
+    let ps = prev_sources(&f);
     // New ads list: 36 + 2 * 8 = 52 bytes.
     let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 105)]);
-    let res = f.run(&["--previous", &prev]);
+    let res = f.run(&["--previous", &prev, &ps[0], &ps[1]]);
     assert_eq!(res.status.code(), Some(2), "{res:?}");
     assert!(String::from_utf8_lossy(&res.stderr).contains("ads"));
     assert!(!f.out().join("manifest.json").exists());
 
     // Exactly half is allowed; a lower --min-ratio allows more shrinkage.
     let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 104)]);
-    assert_ok(&f.run(&["--previous", &prev]));
+    assert_ok(&f.run(&["--previous", &prev, &ps[0], &ps[1]]));
     let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 500)]);
-    assert_ok(&f.run(&["--previous", &prev, "--min-ratio", "0.1"]));
+    assert_ok(&f.run(&["--previous", &prev, &ps[0], &ps[1], "--min-ratio", "0.1"]));
 }
 
 #[test]
 fn kind_missing_from_new_build_fails_with_2() {
     let mut f = BuildFixture::new("missing-kind");
     f.source("dl", "ads", "domains", "a.example\n");
+    let ps = prev_sources(&f);
     let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 44), ("trackers", 44)]);
-    let res = f.run(&["--previous", &prev]);
+    let res = f.run(&["--previous", &prev, &ps[0], &ps[1]]);
     assert_eq!(res.status.code(), Some(2), "{res:?}");
     assert!(String::from_utf8_lossy(&res.stderr).contains("trackers"));
 }
@@ -1107,26 +1121,28 @@ fn kind_missing_from_new_build_fails_with_2() {
 fn not_newer_than_previous_fails_with_2() {
     let mut f = BuildFixture::new("rollback");
     f.source("dl", "ads", "domains", "a.example\n");
+    let ps = prev_sources(&f);
     for prev_at in [GEN_AT, "2026-12-05T00:00:00Z"] {
         let prev = previous_manifest(&f, prev_at, &[("ads", 44)]);
-        let res = f.run(&["--previous", &prev]);
+        let res = f.run(&["--previous", &prev, &ps[0], &ps[1]]);
         assert_eq!(res.status.code(), Some(2), "{prev_at}: {res:?}");
     }
     let prev = previous_manifest(&f, "2026-12-04T04:40:59Z", &[("ads", 44)]);
-    assert_ok(&f.run(&["--previous", &prev]));
+    assert_ok(&f.run(&["--previous", &prev, &ps[0], &ps[1]]));
 }
 
 #[test]
 fn invalid_previous_manifest_fails_with_1() {
     let mut f = BuildFixture::new("bad-prev");
     f.source("dl", "ads", "domains", "a.example\n");
+    let ps = prev_sources(&f);
     let path = f.dir.join("previous.json");
     std::fs::write(
         &path,
         r#"{"format":1,"generated_at":"yesterday","lists":[]}"#,
     )
     .unwrap();
-    let res = f.run(&["--previous", path.to_str().unwrap()]);
+    let res = f.run(&["--previous", path.to_str().unwrap(), &ps[0], &ps[1]]);
     assert_eq!(res.status.code(), Some(1), "{res:?}");
 }
 
@@ -2250,8 +2266,10 @@ fn real_hashes_allow_file_is_valid() {
 const GEN_AT_NEXT: &str = "2026-12-05T04:41:00Z";
 
 /// Copies the first build (`out`) to `prev/`, the published state the next
-/// build reads, and returns `(manifest, dir)`.
-fn publish_first(f: &BuildFixture) -> (PathBuf, PathBuf) {
+/// build reads, keeps its stdout (`stdout`) for `--previous-sources`, and
+/// returns `(manifest, dir)`.
+fn publish_first(f: &BuildFixture, stdout: &str) -> (PathBuf, PathBuf) {
+    std::fs::write(f.dir.join("prev-build.out"), stdout).unwrap();
     let prev = f.dir.join("prev");
     let _ = std::fs::remove_dir_all(&prev);
     std::fs::create_dir_all(&prev).unwrap();
@@ -2279,6 +2297,8 @@ fn build_next(
             manifest.to_str().unwrap(),
             "--previous-dir",
             dir.to_str().unwrap(),
+            "--previous-sources",
+            f.dir.join("prev-build.out").to_str().unwrap(),
         ],
     );
     let stdout = assert_ok(&res);
@@ -2306,9 +2326,9 @@ fn next_manifest(f: &BuildFixture) -> korin_core::manifest::Manifest {
 #[test]
 fn unchanged_list_keeps_file_name_and_bytes() {
     let f = stable_fixture("stable-same");
-    assert_ok(&f.run(&[]));
+    let first_out = assert_ok(&f.run(&[]));
     let first = f.manifest();
-    let (m, dir) = publish_first(&f);
+    let (m, dir) = publish_first(&f, &first_out);
     let (_, stderr) = build_next(&f, &m, &dir);
     let next = next_manifest(&f);
     for id in ["ads", "trackers", "hashes"] {
@@ -2327,9 +2347,9 @@ fn unchanged_list_keeps_file_name_and_bytes() {
 #[test]
 fn changed_list_gets_new_name() {
     let mut f = stable_fixture("stable-changed");
-    assert_ok(&f.run(&[]));
+    let first_out = assert_ok(&f.run(&[]));
     let first = f.manifest();
-    let (m, dir) = publish_first(&f);
+    let (m, dir) = publish_first(&f, &first_out);
     // One more ads entry; trackers unchanged.
     f.sources.clear();
     f.source(
@@ -2357,9 +2377,9 @@ fn changed_list_gets_new_name() {
 #[test]
 fn previous_dir_with_tampered_file_is_rejected() {
     let f = stable_fixture("stable-tampered");
-    assert_ok(&f.run(&[]));
+    let first_out = assert_ok(&f.run(&[]));
     let first = f.manifest();
-    let (m, dir) = publish_first(&f);
+    let (m, dir) = publish_first(&f, &first_out);
     let (ads, _) = list_file(&first, "ads");
     let (trackers, _) = list_file(&first, "trackers");
     // Tampered ads (same size, one value byte flipped) and missing trackers.
@@ -2402,8 +2422,8 @@ fn previous_with_foreign_file_names_is_not_reused() {
     // A previous manifest whose `file` is not <kind>-<16 hex>.kfl is ignored for
     // reuse (the build still succeeds and draws a new key).
     let f = stable_fixture("stable-foreign");
-    assert_ok(&f.run(&[]));
-    let (_, dir) = publish_first(&f);
+    let first_out = assert_ok(&f.run(&[]));
+    let (_, dir) = publish_first(&f, &first_out);
     let first = f.manifest();
     let (ads, sha) = list_file(&first, "ads");
     let size = std::fs::metadata(dir.join(&ads)).unwrap().len();
@@ -2455,6 +2475,71 @@ fn source_collapse_against_previous_fails_with_2() {
     // A source new since the previous build is not compared.
     f.source("new", "malware", "domains", &domains("new", 3));
     assert_ok(&f.run(&["--previous-sources", &prev, "--source-min-ratio", "0.4"]));
+}
+
+/// Review I4: with `--previous`, `--previous-sources` is required, and a
+/// file that is missing, empty, unparsable or lacks a source the previous
+/// manifest lists (matched by URL) fails closed: the shrink check is never
+/// silently off.
+#[test]
+fn previous_without_its_source_counts_fails_closed() {
+    let mut f = BuildFixture::new("prev-sources-required");
+    f.source("big", "malware", "domains", &domains("big", 100))
+        .source("stalker", "malware", "domains", &domains("st", 50));
+    let first = assert_ok(&f.run(&[]));
+    let (m, _) = publish_first(&f, &first);
+    let m = m.to_str().unwrap().to_owned();
+    let next = ["--generated-at", GEN_AT_NEXT, "--previous", m.as_str()];
+    let run = |extra: &[&str]| {
+        let mut args = next.to_vec();
+        args.extend_from_slice(extra);
+        let out2 = f.dir.join("out2");
+        let _ = std::fs::remove_dir_all(&out2);
+        f.run_into(&out2, &args)
+    };
+    // No --previous-sources: usage error.
+    let res = run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("--previous-sources"));
+    // Missing file.
+    let missing = f.dir.join("nope.out");
+    let res = run(&["--previous-sources", missing.to_str().unwrap()]);
+    assert_ne!(res.status.code(), Some(0), "{res:?}");
+    // Empty, or no source lines.
+    for text in ["", "list malware entries=150\n"] {
+        let p = f.dir.join("empty.out");
+        std::fs::write(&p, text).unwrap();
+        let res = run(&["--previous-sources", p.to_str().unwrap()]);
+        assert_eq!(res.status.code(), Some(2), "{text:?}: {res:?}");
+    }
+    // Unparsable.
+    let p = f.dir.join("bad.out");
+    std::fs::write(&p, "source big entries=many skipped=0\n").unwrap();
+    assert_ne!(
+        run(&["--previous-sources", p.to_str().unwrap()])
+            .status
+            .code(),
+        Some(0)
+    );
+    // A source the previous manifest lists is missing from the file.
+    let p = f.dir.join("partial.out");
+    let only_big: String = first
+        .lines()
+        .filter(|l| l.starts_with("source big "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&p, only_big).unwrap();
+    let res = run(&["--previous-sources", p.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("stalker"));
+    // The whole previous stdout passes, and the collapse is then caught.
+    let p = f.dir.join("whole.out");
+    std::fs::write(&p, &first).unwrap();
+    assert_ok(&run(&["--previous-sources", p.to_str().unwrap()]));
+    std::fs::write(f.dir.join("downloads").join("stalker"), domains("st", 1)).unwrap();
+    let res = run(&["--previous-sources", p.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("stalker"));
 }
 
 /// I1: a floor for every published source (`--source-min-entries`).

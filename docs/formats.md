@@ -219,8 +219,8 @@ las anteriores. Una caída de varios días de una fuente congela así todas las 
 ```
 korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> \
   --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
-  [--previous <manifest.json> [--previous-dir <dir>]] [--min-ratio <0..1, por defecto 0.5>] \
-  [--hashes-allow <file>] [--previous-sources <build.out>] \
+  [--previous <manifest.json> --previous-sources <build.out> [--previous-dir <dir>]] \
+  [--min-ratio <0..1, por defecto 0.5>] [--hashes-allow <file>] \
   [--source-min-ratio <0..1, por defecto 0.5>] [--source-min-entries <n, por defecto 1>] \
   [--max-excluded-ratio <0..1, por defecto 0.2>] [--max-skipped-ratio <0..1, por defecto 0.5>]
 ```
@@ -231,8 +231,13 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     `source <id> entries=<n> skipped=<m>`; las demás se ignoran; una línea `source` mal formada o un
     `id` repetido es error 1). Cada fuente que estaba debe conservar al menos `--source-min-ratio` ×
     sus entradas válidas de entonces; una fuente nueva no se compara y una quitada de `sources.json`
-    es un cambio revisado. Para que sirva, el flujo de publicación debe guardar la salida de cada
-    compilación publicada y pasarla a la siguiente.
+    es un cambio revisado. **Obligatorio con `--previous`** (revisión del motor I4; sin él, error 1):
+    el flujo de publicación guarda la salida de cada compilación publicada y la pasa a la siguiente.
+    Falla con 2 un fichero sin ninguna línea `source` (vacío o truncado) y uno al que le falta la línea
+    de una fuente que el manifiesto de `--previous` nombra (por su `url`) y que `sources.json` aún
+    tiene; uno ausente o ilegible, con 1. Así la comparación por fuente nunca queda apagada en
+    silencio: con un recuento anterior se usa siempre la proporción, y `--source-min-entries` solo
+    es el suelo de una fuente nueva o de la primera compilación.
   - `--source-min-entries`: mínimo de entradas válidas de cada fuente publicada.
   - `--max-excluded-ratio`: las exclusiones (`exclude`) quitan como mucho esa parte de las entradas de
     una fuente. Además, una fuente excluida que nombra un sufijo de una sola etiqueta (`||com^`, también
@@ -338,8 +343,8 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
-| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources`, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
+| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
 
 ## Publicación
 

@@ -246,6 +246,13 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
     if vals[9].is_some() && vals[6].is_none() {
         return Err(usage("--previous-dir needs --previous".into()));
     }
+    // Review I4: a build against a published state compares every source
+    // with its previous count; without them the check would be off.
+    if vals[6].is_some() && vals[10].is_none() {
+        return Err(usage(
+            "--previous needs --previous-sources (the previous build's stdout)".into(),
+        ));
+    }
     Ok(BuildArgs {
         sources: req(0)?.into(),
         downloads: req(1)?.into(),
@@ -1180,6 +1187,32 @@ pub fn fuzz_parsers(data: &[u8]) {
     }
 }
 
+/// Review I4: the previous build's source lines have a line for every
+/// upstream source of the previous manifest that
+/// `sources.json` still has (matched by URL; one removed since is a
+/// reviewed change, and `EgtKorin`'s own lists have no line). A wrong,
+/// truncated or empty file would otherwise turn the shrink check off.
+fn check_previous_sources_cover(
+    previous: &HashMap<String, usize>,
+    manifest: &Manifest,
+    specs: &[SourceSpec],
+) -> Result<(), BuildError> {
+    for info in manifest.lists.iter().flat_map(|l| &l.sources) {
+        if info.url.starts_with(OWN_URL_PREFIX) {
+            continue;
+        }
+        if let Some(spec) = specs.iter().find(|s| s.url == info.url)
+            && !previous.contains_key(&spec.id)
+        {
+            return Err(BuildError::Safety(format!(
+                "source {} ({}) is in the previous manifest but has no line in --previous-sources",
+                spec.id, spec.url
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// CI audit I1: every source of the previous build keeps at least
 /// `min_ratio` of its valid entries. A source new since then is not
 /// compared; one removed from `sources.json` is a reviewed change.
@@ -1280,6 +1313,15 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         .transpose()?;
     let (mut inputs, source_reports) = collect_inputs(&sources, &a.downloads, &a.own, a.bounds)?;
     if let Some(prev) = &previous_sources {
+        if prev.is_empty() {
+            return Err(BuildError::Safety(
+                "--previous-sources has no source lines: refusing to build without the per-source check"
+                    .into(),
+            ));
+        }
+        if let Some(manifest) = &previous {
+            check_previous_sources_cover(prev, manifest, &sources.sources)?;
+        }
         check_previous_sources(prev, &source_reports, a.bounds.min_ratio)?;
     }
     let previous_files = match (&previous, &a.previous_dir) {
