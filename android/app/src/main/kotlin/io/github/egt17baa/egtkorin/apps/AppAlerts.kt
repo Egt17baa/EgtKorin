@@ -179,7 +179,9 @@ class AppAlerts internal constructor(
         val token = if (shown) null else post(row, kind, quiet, again = waiting != null)
         val live = token == null || isLive(name, token)
         if (live) {
-            pending.remove(name)
+            // Only this alert's record goes: one a concurrent post stored meanwhile stays (re-review andc m1).
+            val settled = token ?: waiting?.token
+            if (settled != null) pending.settle(name, settled) else pending.remove(name)
         } else if (token != null) {
             pending.put(name, PendingAlert(token, confirmed = false))
             confirmLater(name, token)

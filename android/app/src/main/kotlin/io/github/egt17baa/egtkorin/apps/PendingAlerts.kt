@@ -16,30 +16,38 @@ internal data class PendingAlert(
  * The app alerts posted and not yet marked (re-review andc N1), one per package, kept on disk so that a process death
  * does not make an alert that is still up, or one the user already saw, look dropped. An entry is [confirmed] when the
  * alert was listed a moment after posting, or when the user tapped or dismissed it ([confirm]); it goes when the alert
- * is marked or retired. At most one entry per installed app.
+ * is marked or retired. At most one entry per installed app. Every access holds one process-wide lock.
  */
-internal class PendingAlerts(
-    context: Context,
+internal class PendingAlerts internal constructor(
+    private val prefs: SharedPreferences,
 ) {
-    private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE))
 
-    fun get(packageName: String): PendingAlert? {
-        val stored = prefs.getString(packageName, null) ?: return null
-        val token = stored.substringAfter(SEPARATOR, "")
-        return if (token.isEmpty()) null else PendingAlert(token, stored.startsWith(CONFIRMED + SEPARATOR))
-    }
+    fun get(packageName: String): PendingAlert? =
+        synchronized(LOCK) {
+            val stored = prefs.getString(packageName, null)
+            val token = stored?.substringAfter(SEPARATOR, "").orEmpty()
+            if (token.isEmpty()) null else PendingAlert(token, stored!!.startsWith(CONFIRMED + SEPARATOR))
+        }
 
     fun put(
         packageName: String,
         alert: PendingAlert,
     ) {
         val state = if (alert.confirmed) CONFIRMED else WAITING
-        prefs.edit().putString(packageName, state + SEPARATOR + alert.token).commit()
+        synchronized(LOCK) { prefs.edit().putString(packageName, state + SEPARATOR + alert.token).commit() }
     }
 
     fun remove(packageName: String) {
-        if (prefs.contains(packageName)) prefs.edit().remove(packageName).commit()
+        synchronized(LOCK) { if (prefs.contains(packageName)) prefs.edit().remove(packageName).commit() }
+    }
+
+    /** Removes [packageName]'s record only while it is still [token]'s: a newer post's record stays. */
+    fun settle(
+        packageName: String,
+        token: String,
+    ) {
+        synchronized(LOCK) { if (get(packageName)?.token == token) prefs.edit().remove(packageName).commit() }
     }
 
     /** [packageName]'s alert [token] was shown (listed, tapped or dismissed); another token changes nothing. */
@@ -47,11 +55,19 @@ internal class PendingAlerts(
         packageName: String,
         token: String,
     ) {
-        val pending = get(packageName) ?: return
-        if (pending.token == token && !pending.confirmed) put(packageName, pending.copy(confirmed = true))
+        synchronized(LOCK) {
+            val pending = get(packageName)
+            if (pending?.token == token && !pending.confirmed) put(packageName, pending.copy(confirmed = true))
+        }
     }
 
     companion object {
+        /**
+         * Every read-modify-write of the records, process-wide (re-review andc m1): the instances share one file, and
+         * a confirmation (main thread, or the confirm coroutine) must not write back a record a new post replaced.
+         */
+        private val LOCK = Any()
+
         /**
          * The user tapped or dismissed [packageName]'s alert [token] (from an intent: both are checked). Storage that
          * cannot be written only leaves the alert pending.
