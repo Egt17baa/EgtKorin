@@ -74,7 +74,7 @@
     <string name="alerts_hidden">Danger alerts are hidden because notifications are not allowed.</string>
     <string name="action_allow_notifications">Allow notifications</string>
     <string name="lists_date">Lists from %1$s</string>
-    <string name="lists_stale">The lists are more than 7 days old. They update by themselves when online; you can also update them in Settings.</string>
+    <string name="lists_stale">The lists are more than 7 days old. You can try to update them in Settings.</string>
     <string name="shield_lists_stale">The threat lists are more than 7 days old</string>
     <string name="shield_lists_age_unknown">The date of the threat lists could not be read</string>
     <string name="shield_lists_clock">The phone’s date looks wrong: the age of the threat lists cannot be known</string>

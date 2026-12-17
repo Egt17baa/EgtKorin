@@ -51,6 +51,21 @@ class ProcessWordingTest {
         }
     }
 
+    /**
+     * Review S-m4 (CI I4): lists more than 7 days old may be old because publication is halted; the line promises no
+     * update by itself, it only says where one can be tried.
+     */
+    @Test
+    fun the_old_lists_line_promises_no_update() {
+        val promise = Regex("""solas|by themselves|con conexión|when online""", RegexOption.IGNORE_CASE)
+        for (dir in listOf("values", "values-es")) {
+            for (name in listOf("lists_stale", "shield_lists_stale")) {
+                val text = checkNotNull(strings(dir)[name]) { "$dir: no $name" }
+                assertTrue("$dir/$name: $text", promise.find(text) == null)
+            }
+        }
+    }
+
     @Test
     fun update_status_texts_are_true_while_the_vpn_keeps_the_app_running() {
         for (dir in listOf("values", "values-es")) {

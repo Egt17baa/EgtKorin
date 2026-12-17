@@ -74,7 +74,7 @@
     <string name="alerts_hidden">Los avisos de peligro están ocultos porque las notificaciones no están permitidas.</string>
     <string name="action_allow_notifications">Permitir notificaciones</string>
     <string name="lists_date">Listas del %1$s</string>
-    <string name="lists_stale">Las listas tienen más de 7 días. Se actualizan solas con conexión; también puedes actualizarlas en Ajustes.</string>
+    <string name="lists_stale">Las listas tienen más de 7 días. Puedes intentar actualizarlas en Ajustes.</string>
     <string name="shield_lists_stale">Las listas de amenazas tienen más de 7 días</string>
     <string name="shield_lists_age_unknown">No se ha podido leer la fecha de las listas de amenazas</string>
     <string name="shield_lists_clock">La fecha del móvil parece incorrecta: no se puede saber la edad de las listas de amenazas</string>
