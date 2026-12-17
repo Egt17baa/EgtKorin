@@ -16,6 +16,7 @@ const RES_XML_RESOURCE_MAP: u16 = 0x0180;
 /// CDATA.
 const RES_XML_FIRST_NODE: u16 = 0x0100;
 const RES_XML_LAST_NODE: u16 = 0x0104;
+const RES_XML_END_NAMESPACE: u16 = 0x0101;
 const UTF8_FLAG: u32 = 0x100;
 const TYPE_STRING: u8 = 0x03;
 /// `TypedValue.TYPE_NULL` (`@null`, or no data).
@@ -100,9 +101,11 @@ fn u32_at(b: &[u8], off: usize) -> Option<u32> {
 struct StringPool<'a> {
     chunk: &'a [u8],
     count: u32,
+    style_count: u32,
     utf8: bool,
     offsets_start: usize,
     strings_start: usize,
+    styles_start: usize,
 }
 
 impl<'a> StringPool<'a> {
@@ -116,9 +119,69 @@ impl<'a> StringPool<'a> {
         Some(StringPool {
             chunk,
             count,
+            style_count: u32_at(chunk, 12)?,
             utf8: flags & UTF8_FLAG != 0,
             offsets_start: header_size,
             strings_start,
+            styles_start: usize::try_from(u32_at(chunk, 24)?).ok()?,
+        })
+    }
+
+    /// Whether `idx` names a string of this pool.
+    fn has(&self, idx: u32) -> bool {
+        idx < self.count
+    }
+
+    /// Review S1 (fix round 5): whether every string is in the exact form
+    /// aapt2 writes, so that this parser and Android read the same text.
+    /// The offsets end where the string data starts; the string data ends
+    /// where the styles start (or at the end of the chunk without styles);
+    /// each string lies inside it, with minimal lengths, its terminator at
+    /// its declared length and no NUL before it; UTF-8 is strict (no
+    /// overlong form, no surrogate) with a UTF-16 length that matches;
+    /// UTF-16 is at an even offset with no lone surrogate. Strings may not
+    /// overlap: the bytes checked never exceed the string data, so the
+    /// check is linear in the chunk.
+    fn canonical(&self) -> bool {
+        let Some(idx_end) = (self.count as usize)
+            .checked_add(self.style_count as usize)
+            .and_then(|n| n.checked_mul(4))
+            .and_then(|n| n.checked_add(self.offsets_start))
+        else {
+            return false;
+        };
+        if self.count == 0 {
+            return self.style_count == 0;
+        }
+        let end = if self.style_count == 0 {
+            if self.styles_start != 0 {
+                return false;
+            }
+            self.chunk.len()
+        } else {
+            self.styles_start
+        };
+        if self.strings_start != idx_end || end <= self.strings_start || end > self.chunk.len() {
+            return false;
+        }
+        let data = &self.chunk[self.strings_start..end];
+        let mut budget = data.len();
+        (0..self.count).all(|i| {
+            let Some(rel) = u32_at(self.chunk, self.offsets_start + 4 * i as usize)
+                .and_then(|r| usize::try_from(r).ok())
+            else {
+                return false;
+            };
+            let used = if self.utf8 {
+                canonical_utf8(data, rel)
+            } else {
+                canonical_utf16(data, rel)
+            };
+            used.is_some_and(|n| {
+                let fits = n <= budget;
+                budget = budget.saturating_sub(n);
+                fits
+            })
         })
     }
 
@@ -218,6 +281,85 @@ impl<'a> StringPool<'a> {
                         .all(|(&[lo, hi], &w)| lo == w && hi == 0)
             })
         }
+    }
+}
+
+/// A length prefix of a UTF-8 pool string in its minimal form: one byte up
+/// to 0x7f, else two with the high bit set. Value and bytes used.
+fn canonical_len8(data: &[u8], pos: usize) -> Option<(usize, usize)> {
+    let b0 = *data.get(pos)?;
+    if b0 & 0x80 == 0 {
+        return Some((usize::from(b0), 1));
+    }
+    let n = (usize::from(b0 & 0x7f) << 8) | usize::from(*data.get(pos.checked_add(1)?)?);
+    (n > 0x7f).then_some((n, 2))
+}
+
+/// The bytes the canonical UTF-8 string at `pos` of `data` takes, from its
+/// lengths to its terminator; `None` when it is not canonical.
+fn canonical_utf8(data: &[u8], pos: usize) -> Option<usize> {
+    let (units, n1) = canonical_len8(data, pos)?;
+    let (len, n2) = canonical_len8(data, pos.checked_add(n1)?)?;
+    let start = pos.checked_add(n1 + n2)?;
+    let bytes = data.get(start..start.checked_add(len)?)?;
+    let text = std::str::from_utf8(bytes).ok()?;
+    (data.get(start + len) == Some(&0)
+        && !bytes.contains(&0)
+        && text.encode_utf16().count() == units)
+        .then_some(n1 + n2 + len + 1)
+}
+
+/// The bytes the canonical UTF-16 string at `pos` of `data` takes; `None`
+/// when it is not canonical.
+fn canonical_utf16(data: &[u8], pos: usize) -> Option<usize> {
+    if !pos.is_multiple_of(2) {
+        return None;
+    }
+    let first = usize::from(u16_at(data, pos)?);
+    let (len, n) = if first & 0x8000 == 0 {
+        (first, 2)
+    } else {
+        let len = ((first & 0x7fff) << 16) | usize::from(u16_at(data, pos.checked_add(2)?)?);
+        if len <= 0x7fff {
+            return None;
+        }
+        (len, 4)
+    };
+    let start = pos.checked_add(n)?;
+    let bytes = data.get(start..start.checked_add(len.checked_mul(2)?)?)?;
+    let units = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c));
+    let whole = char::decode_utf16(units).all(|c| c.is_ok_and(|c| c != '\0'));
+    (whole && u16_at(data, start + 2 * len) == Some(0)).then_some(n + 2 * len + 2)
+}
+
+/// Review S1: whether every string a node names is in the pool: an
+/// element's namespace and name and each attribute's namespace, name, raw
+/// value and string value; a namespace node's prefix and URI. A missing
+/// namespace or raw value (`NO_VALUE`) is allowed where Android allows it.
+fn references_ok(ty: u16, chunk: &[u8], hs: usize, pool: &StringPool<'_>) -> bool {
+    let opt = |i: u32| i == NO_VALUE || pool.has(i);
+    let at = |o: usize| hs.checked_add(o).and_then(|o| u32_at(chunk, o));
+    match ty {
+        RES_XML_START_ELEMENT => {
+            at(0).is_some_and(opt)
+                && at(4).is_some_and(|i| pool.has(i))
+                && attributes(chunk, hs).is_some_and(|mut attrs| {
+                    attrs.all(|a| {
+                        opt(a.ns)
+                            && pool.has(a.name)
+                            && opt(a.raw)
+                            && (a.data_type != TYPE_STRING || pool.has(a.data))
+                    })
+                })
+        }
+        RES_XML_FIRST_NODE | RES_XML_END_NAMESPACE => {
+            at(0).is_some_and(opt) && at(4).is_some_and(|i| pool.has(i))
+        }
+        _ => true,
     }
 }
 
@@ -1143,6 +1285,9 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     let mut pos = file_header;
     let mut clean = true;
     let mut layout = Layout::new(file_header);
+    // Review S1: a string not in aapt2's form, or a node naming a string
+    // the pool does not have.
+    let mut divergent = false;
 
     while pos < total {
         let (Some(ty), Some(hs), Some(sz)) =
@@ -1167,6 +1312,11 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             break;
         }
         layout.chunk(ty, hs);
+        if let Some(p) = pool.as_ref()
+            && !references_ok(ty, chunk, hs, p)
+        {
+            divergent = true;
+        }
         if dec.exhausted() {
             info.truncated = true;
             break; // stop collecting, keep what was found
@@ -1175,6 +1325,11 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             RES_STRING_POOL => {
                 if pool.is_none() {
                     pool = StringPool::parse(chunk, hs);
+                    // Review S1: strings not in aapt2's form may read
+                    // otherwise on the device.
+                    if !pool.as_ref().is_some_and(StringPool::canonical) {
+                        divergent = true;
+                    }
                 }
             }
             RES_XML_RESOURCE_MAP => res_map = chunk.get(hs..),
@@ -1208,9 +1363,16 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
         return None;
     }
     // A malformed chunk stopped the walk: whatever followed it was never seen.
-    info.truncated |= !clean || !layout.canonical();
+    // Where Android may read other strings or ids than this parse (review
+    // N1, S1), even a launcher found here may not be there: unknown.
+    let divergent = divergent || !layout.canonical();
+    info.truncated |= !clean || divergent;
     app.apply(&mut info);
-    info.launcher = comp.launcher(info.truncated);
+    info.launcher = if divergent {
+        None
+    } else {
+        comp.launcher(info.truncated)
+    };
     Some(info)
 }
 

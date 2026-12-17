@@ -7,8 +7,11 @@ use proptest::prelude::*;
 mod axml_writer;
 use axml_writer::{
     A, ANDROID_PERMISSION_RES_ID, El, Spec, app_manifest, assemble, build, build_manifest,
-    build_tree, chunks, el, enabled, enabled_ref, name, permission, resource_map,
+    build_tree, chunks, el, enabled, enabled_ref, name, permission, record, resource_map,
+    with_raw_string,
 };
+#[path = "support/aapt2_fixtures.rs"]
+mod aapt2_fixtures;
 
 fn expected() -> ManifestInfo {
     ManifestInfo {
@@ -1580,4 +1583,187 @@ fn non_canonical_chunk_layout_is_truncated() {
             assert!(i.truncated && i.launcher != Some(false), "{what}: {i:?}");
         }
     }
+}
+
+/// A UTF-8 record whose two lengths say `n` and whose bytes are `bytes`
+/// (no terminator added).
+fn utf8_raw(n: usize, bytes: &[u8]) -> Vec<u8> {
+    assert!(n < 0x80);
+    let mut r = vec![n as u8, n as u8];
+    r.extend_from_slice(bytes);
+    r
+}
+
+/// Review S1 (fix round 5): a manifest string is read only in the exact
+/// form aapt2 writes; any other form leaves the manifest truncated, never
+/// a wrong fact as complete. Probes A–E of the review.
+#[test]
+fn non_canonical_strings_are_truncated() {
+    let svc = |perm: &'static str| {
+        root(vec![el(
+            "application",
+            vec![],
+            vec![el("service", vec![name("x.S"), permission(perm)], vec![])],
+        )])
+    };
+    let check = |what: &str, f: &[u8]| {
+        let i = parse_axml(f).unwrap();
+        assert!(i.truncated && i.launcher.is_none(), "{what}: {i:?}");
+    };
+    let bind = format!("{ACCESSIBILITY}\0x");
+    // A: the service permission with a NUL inside its declared bytes.
+    let base = build_tree(true, &svc(ACCESSIBILITY));
+    let mut rec = utf8_raw(bind.len(), bind.as_bytes());
+    rec.push(0);
+    check("A", &with_raw_string(&base, ACCESSIBILITY, 0, &rec));
+    // B: the tag `service\0x`.
+    let mut rec = utf8_raw(9, b"service\0x");
+    rec.push(0);
+    check("B", &with_raw_string(&base, "service", 0, &rec));
+    // C: UTF-16, the tag `service` at an odd offset.
+    let base16 = build_tree(false, &svc(ACCESSIBILITY));
+    let mut rec = vec![0x00, 0x80, 0x07, 0x00];
+    for u in "service".encode_utf16() {
+        rec.extend_from_slice(&u.to_le_bytes());
+    }
+    rec.extend_from_slice(&[0; 4000]);
+    check("C", &with_raw_string(&base16, "service", 1, &rec));
+    // C2: the same bytes at an even offset are a long form for a short
+    // string, which aapt2 does not write either.
+    check("C2", &with_raw_string(&base16, "service", 2, &rec));
+    // D: a uses-permission with a NUL inside.
+    let sms = "android.permission.SEND_SMS";
+    let base = build_tree(
+        true,
+        &root(vec![el("uses-permission", vec![name(sms)], vec![])]),
+    );
+    let mut rec = utf8_raw(sms.len() + 2, format!("{sms}\0x").as_bytes());
+    rec.push(0);
+    check("D", &with_raw_string(&base, sms, 0, &rec));
+    // E: the action MAIN with no NUL at its declared length.
+    let base = build_tree(
+        true,
+        &root(vec![el(
+            "application",
+            vec![],
+            vec![activity("activity", vec![filter(MAIN, LAUNCHER)])],
+        )]),
+    );
+    let mut rec = utf8_raw(MAIN.len(), MAIN.as_bytes());
+    rec.extend_from_slice(b"x.HIDDEN\0");
+    check("E", &with_raw_string(&base, MAIN, 0, &rec));
+    // More shapes, in both encodings where they apply.
+    let base = build_tree(true, &svc(ACCESSIBILITY));
+    // Overlong UTF-8 (`a` as C1 A1) in the tag.
+    let mut rec = utf8_raw(7, b"serv\xc1\xa1ce");
+    rec[1] = 8;
+    rec.push(0);
+    check("overlong", &with_raw_string(&base, "service", 0, &rec));
+    // A surrogate written in UTF-8 (CESU), and a char count that does not
+    // match the bytes.
+    let mut rec = utf8_raw(9, b"service\xed\xa0\x80");
+    rec[1] = 10;
+    rec.push(0);
+    check("cesu", &with_raw_string(&base, "service", 0, &rec));
+    let mut rec = record(true, "service");
+    rec[0] = 6;
+    check("char count", &with_raw_string(&base, "service", 0, &rec));
+    // A length in the two-byte form for a short string.
+    let mut rec = vec![0x80, 7, 7];
+    rec.extend_from_slice(b"service\0");
+    check("long length", &with_raw_string(&base, "service", 0, &rec));
+    // A string that runs past the pool.
+    let rec = utf8_raw(100, b"service\0");
+    check("past the pool", &with_raw_string(&base, "service", 0, &rec));
+    // UTF-16: a NUL unit inside, no NUL at the end, a lone surrogate.
+    for (what, units) in [
+        ("utf16 nul", &[0x73u16, 0, 0x65][..]),
+        ("utf16 lone surrogate", &[0x73, 0xd800, 0x65][..]),
+    ] {
+        let mut rec = Vec::new();
+        rec.extend_from_slice(&(units.len() as u16).to_le_bytes());
+        for u in units {
+            rec.extend_from_slice(&u.to_le_bytes());
+        }
+        rec.extend_from_slice(&[0, 0]);
+        check(what, &with_raw_string(&base16, "service", 0, &rec));
+    }
+    let mut rec = record(false, "service");
+    let n = rec.len();
+    rec[n - 2] = b'x';
+    check(
+        "utf16 no end",
+        &with_raw_string(&base16, "service", 0, &rec),
+    );
+}
+
+/// Review S1: an element or attribute that names a string the pool does
+/// not have, and a pool whose header does not match its strings, leave the
+/// manifest truncated.
+#[test]
+fn string_references_and_pool_geometry_are_checked() {
+    for utf8 in [false, true] {
+        let base = build_tree(
+            utf8,
+            &root(vec![el(
+                "application",
+                vec![],
+                vec![el(
+                    "service",
+                    vec![name("x.S"), permission(ACCESSIBILITY)],
+                    vec![],
+                )],
+            )]),
+        );
+        let control = parse_axml(&base).unwrap();
+        assert!(control.accessibility_service && !control.truncated);
+        let cs = chunks(&base);
+        let count = u32::from_le_bytes(cs[0][8..12].try_into().unwrap());
+        // The first attribute of the last start element: its raw value,
+        // its typed string, its name and its namespace out of range.
+        let last = cs.iter().rposition(|c| c[0..2] == [0x02, 0x01]).unwrap();
+        for at in [16 + 20 + 4, 16 + 20 + 8, 16 + 20 + 16, 16 + 4, 16 + 20] {
+            let mut c = cs.clone();
+            c[last][at..at + 4].copy_from_slice(&(count + 3).to_le_bytes());
+            let i = parse_axml(&assemble(&c)).unwrap();
+            assert!(i.truncated && i.launcher.is_none(), "{utf8} {at}: {i:?}");
+        }
+        // A namespace node naming a missing string.
+        let mut c = cs.clone();
+        c[2][20..24].copy_from_slice(&(count + 3).to_le_bytes());
+        let i = parse_axml(&assemble(&c)).unwrap();
+        assert!(i.truncated, "{utf8} namespace: {i:?}");
+        // A style count with no style section, and strings that start
+        // before the end of the offsets.
+        let mut c = cs.clone();
+        c[0][12..16].copy_from_slice(&1u32.to_le_bytes());
+        let i = parse_axml(&assemble(&c)).unwrap();
+        assert!(i.truncated, "{utf8} styles: {i:?}");
+        let mut c = cs.clone();
+        let start = u32::from_le_bytes(c[0][20..24].try_into().unwrap());
+        c[0][20..24].copy_from_slice(&(start - 4).to_le_bytes());
+        let i = parse_axml(&assemble(&c)).unwrap();
+        assert!(i.truncated, "{utf8} strings start: {i:?}");
+    }
+}
+
+/// Review S1: what aapt2 itself writes stays complete, with every fact.
+#[test]
+fn aapt2_output_is_complete() {
+    for m in [
+        &aapt2_fixtures::MANIFEST[..],
+        &aapt2_fixtures::MANIFEST_DEBUG[..],
+    ] {
+        let i = parse_axml(m).unwrap();
+        assert!(!i.truncated, "{i:?}");
+        assert_eq!(i.package.as_deref(), Some("com.example.fixture"));
+        assert_eq!(
+            i.permissions,
+            ["android.permission.INTERNET", "android.permission.SEND_SMS"]
+        );
+        assert!(i.accessibility_service && i.device_admin && !i.notification_listener);
+        assert_eq!(i.launcher, Some(true));
+    }
+    let i = parse_axml(&aapt2_fixtures::RES_XML_UTF8).unwrap();
+    assert!(!i.truncated, "{i:?}");
 }

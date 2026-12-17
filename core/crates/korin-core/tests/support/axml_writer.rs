@@ -437,3 +437,100 @@ pub fn resource_map(header: u16, ids: &[u32]) -> Vec<u8> {
     }
     rm
 }
+
+/// The strings of the writer's own pool chunk (canonical, as written by
+/// [`build_tree`]), and whether it is UTF-8.
+pub fn pool_strings(pool: &[u8]) -> (bool, Vec<String>) {
+    let u32_at = |at: usize| u32::from_le_bytes(pool[at..at + 4].try_into().unwrap()) as usize;
+    let (count, utf8, start) = (u32_at(8), u32_at(16) & 0x100 != 0, u32_at(20));
+    let strings = (0..count)
+        .map(|i| {
+            let pos = start + u32_at(28 + 4 * i);
+            if utf8 {
+                let skip = |p: usize| if pool[p] & 0x80 != 0 { 2 } else { 1 };
+                let p = pos + skip(pos);
+                let len = if pool[p] & 0x80 != 0 {
+                    (usize::from(pool[p] & 0x7f) << 8) | usize::from(pool[p + 1])
+                } else {
+                    usize::from(pool[p])
+                };
+                let d = p + skip(p);
+                String::from_utf8(pool[d..d + len].to_vec()).unwrap()
+            } else {
+                let len = usize::from(u16::from_le_bytes([pool[pos], pool[pos + 1]]));
+                let units: Vec<u16> = (0..len)
+                    .map(|k| u16::from_le_bytes([pool[pos + 2 + 2 * k], pool[pos + 3 + 2 * k]]))
+                    .collect();
+                String::from_utf16(&units).unwrap()
+            }
+        })
+        .collect();
+    (utf8, strings)
+}
+
+/// A string record as aapt2 writes it: its lengths, its data and a NUL.
+pub fn record(utf8: bool, s: &str) -> Vec<u8> {
+    let mut r = Vec::new();
+    if utf8 {
+        varint8(&mut r, s.encode_utf16().count());
+        varint8(&mut r, s.len());
+        r.extend_from_slice(s.as_bytes());
+        r.push(0);
+    } else {
+        let units: Vec<u16> = s.encode_utf16().collect();
+        p16(&mut r, units.len() as u16);
+        for u in units {
+            p16(&mut r, u);
+        }
+        p16(&mut r, 0);
+    }
+    r
+}
+
+/// A string pool chunk from raw string data and the offsets of its
+/// strings in it (the data is padded to 4 bytes).
+pub fn raw_pool(utf8: bool, data: &[u8], offsets: &[u32]) -> Vec<u8> {
+    let mut data = data.to_vec();
+    while !data.len().is_multiple_of(4) {
+        data.push(0);
+    }
+    let strings_start = 28 + offsets.len() * 4;
+    let mut c = Vec::new();
+    p16(&mut c, 0x0001);
+    p16(&mut c, 28);
+    p32(&mut c, (strings_start + data.len()) as u32);
+    p32(&mut c, offsets.len() as u32);
+    p32(&mut c, 0);
+    p32(&mut c, if utf8 { 0x100 } else { 0 });
+    p32(&mut c, strings_start as u32);
+    p32(&mut c, 0);
+    for o in offsets {
+        p32(&mut c, *o);
+    }
+    c.extend_from_slice(&data);
+    c
+}
+
+/// `file` with string `target` of its pool written as the raw `rec`
+/// (after `pad` bytes of padding), every other string as aapt2 writes it.
+pub fn with_raw_string(file: &[u8], target: &str, pad: usize, rec: &[u8]) -> Vec<u8> {
+    let mut cs = chunks(file);
+    let (utf8, strings) = pool_strings(&cs[0]);
+    // Every other string first, as aapt2 lays them out; the target last,
+    // so that its padding moves no other string.
+    let mut data = Vec::new();
+    let mut offsets = vec![0; strings.len()];
+    for (i, s) in strings.iter().enumerate().filter(|(_, s)| *s != target) {
+        offsets[i] = data.len() as u32;
+        data.extend(record(utf8, s));
+    }
+    let i = strings
+        .iter()
+        .position(|s| s == target)
+        .expect("target in the pool");
+    data.resize(data.len() + pad, 0x41);
+    offsets[i] = data.len() as u32;
+    data.extend_from_slice(rec);
+    cs[0] = raw_pool(utf8, &data, &offsets);
+    assemble(&cs)
+}

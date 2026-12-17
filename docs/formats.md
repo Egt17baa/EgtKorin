@@ -844,6 +844,21 @@ queda `truncated`: cabecera de archivo de 8 bytes, un solo *pool* y como primer 
 como mucho un mapa de recursos justo detrás (cabecera de 8), y después solo nodos XML (0x0100 a 0x0104)
 con cabecera de 16. Así, un segundo *pool* o mapa, uno que llega tras los nodos, un tipo de trozo
 desconocido o una cabecera de otro tamaño no pueden ocultar un permiso, un paquete ni un lanzador.
+Las cadenas siguen la misma regla (revisión S1 de la ronda 5): una cadena del *pool* solo se lee en la
+forma exacta en que la escribe aapt2. Si no, el manifiesto queda `truncated` y `launcher` es `null`
+(aunque se haya visto un lanzador). Se exige lo siguiente:
+- los desplazamientos acaban donde empiezan las cadenas, y las cadenas acaban donde empiezan los estilos
+  (o al final del trozo si no hay estilos);
+- cada cadena está dentro de esa zona, con sus longitudes en la forma mínima, el terminador justo en la
+  longitud declarada y ningún NUL antes;
+- en UTF-8, codificación estricta (sin formas largas ni sustitutos) y una longitud UTF-16 que coincide;
+- en UTF-16, un desplazamiento par y ningún sustituto suelto;
+- entre todas las cadenas no ocupan más bytes que la zona de cadenas.
+
+También queda `truncated` todo nodo que nombre una cadena que el *pool* no tiene: el espacio de nombres
+o el nombre de un elemento; el espacio de nombres, el nombre, el valor crudo o el valor de cadena de un
+atributo; el prefijo o la URI de un espacio de nombres. Lo que escribe aapt2 (probado con 9.5.3, *pools*
+UTF-16 y UTF-8 con texto no ASCII) sigue completo.
 Para el lanzador, el `name` de
 `action` y `category` se lee como lo lee Android en un `intent-filter`
 (`getAttributeValue(ANDROID, "name")`; revisión de la Tarea 10, I8): el **primer** atributo con espacio
