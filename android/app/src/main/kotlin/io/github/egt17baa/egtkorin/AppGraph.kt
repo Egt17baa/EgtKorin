@@ -489,6 +489,7 @@ class AppGraph(
                 ),
             queue = fileQueue,
             results = db.fileScans(),
+            restored = db.restoredFiles(),
             access = StorageAccess { storageAccess.check() },
             cursor = fullScanCursor,
             clock = fileClock,
@@ -551,6 +552,7 @@ class AppGraph(
         RecoveryScan(
             roots = ::watchRoots,
             results = db.fileScans(),
+            restored = db.restoredFiles(),
             queue = offers,
             access = StorageAccess { storageAccess.check() },
             hashesListAt = ::hashesListAt,

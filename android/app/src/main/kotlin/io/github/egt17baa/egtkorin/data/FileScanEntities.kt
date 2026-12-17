@@ -110,6 +110,9 @@ data class QuarantineEntity(
  * [reason]: the quarantine reason of the row restored (audit I4): only a restored known match exempts a known match
  * at that path and hash; a file restored as a risk the user accepted is moved and alerted like any other once it is a
  * known match. Null for a restore of version 4 whose reason could not be told: it exempts no known match.
+ * [dev], [ino], [size], [mtimeNs] and [ctimeNs]: the restored file's identity once written (AND-P12): the exemption
+ * holds only while that same file is at [path]; another file there (deleted and dropped again) ends it. Null when
+ * not read (a restore of version 4, a `stat` that failed): the file cannot be told apart, the exemption stays.
  */
 @Entity(tableName = "restored_files")
 data class RestoredFileEntity(
@@ -117,4 +120,9 @@ data class RestoredFileEntity(
     val sha256: String,
     val restoredMs: Long,
     val reason: QuarantineReason? = null,
+    val dev: Long? = null,
+    val ino: Long? = null,
+    val size: Long? = null,
+    val mtimeNs: Long? = null,
+    val ctimeNs: Long? = null,
 )

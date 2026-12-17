@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.data.FileScanDao
+import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -54,6 +55,8 @@ class FullScanRunner(
     private val walker: FullScanWalker,
     private val queue: FileScanQueue,
     private val results: FileScanDao,
+    /** The user's restores: one goes with the row of its file once that file's absence is established (audit M1). */
+    private val restored: RestoredFileDao,
     private val access: StorageAccess,
     private val cursor: FullScanCursorStore,
     private val clock: () -> Long,
@@ -172,6 +175,7 @@ class FullScanRunner(
             // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
             if (gone.isNotEmpty() && Absence.granted(access)) {
                 results.delete(gone)
+                restored.delete(gone)
                 forgotten += gone.size
             }
         }

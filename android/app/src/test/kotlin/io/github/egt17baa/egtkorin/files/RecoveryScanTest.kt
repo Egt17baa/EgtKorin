@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -26,6 +27,7 @@ class RecoveryScanTest {
 
     private lateinit var download: File
     private val results = FakeFileScanDao(Cutter())
+    private val restored = FakeRestoredFileDao(Cutter())
     private val offered = mutableListOf<String>()
     private var accepts = true
     private var grants = ArrayDeque<Boolean>()
@@ -46,6 +48,7 @@ class RecoveryScanTest {
         RecoveryScan(
             roots = { roots },
             results = results,
+            restored = restored,
             queue = { path -> accepts.also { if (it) offered += path }.also { onOffer(path) } },
             access = access,
             stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
@@ -189,6 +192,8 @@ class RecoveryScanTest {
         val renamed = file("old-name.pdf").also { stored(it) }
         val folder = file("dir/inside.pdf").also { stored(it) }
         val kept = file("kept.pdf").also { stored(it) }
+        // Audit M1: the restores of the files whose absence is established go with their rows; the others stay.
+        listOf(gone, kept).forEach { restored.rows[it.path] = RestoredFileEntity(it.path, "a".repeat(64), 1) }
         gone.delete()
         val newName = File(download, "new-name.pdf")
         renamed.renameTo(newName)
@@ -201,6 +206,8 @@ class RecoveryScanTest {
         assertNull(row(renamed))
         assertNull(row(folder))
         assertNotNull(row(kept))
+        assertNull(restored.rows[gone.path])
+        assertNotNull(restored.rows[kept.path])
         assertEquals(3, result.forgotten)
         assertEquals(listOf(newName.path), offered)
     }

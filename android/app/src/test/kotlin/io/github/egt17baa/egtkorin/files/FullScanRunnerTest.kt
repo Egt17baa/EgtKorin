@@ -9,6 +9,7 @@ import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
@@ -140,9 +141,10 @@ class FullScanRunnerTest {
             }
         }
 
+    private val restored = FakeRestoredFileDao(Cutter())
+
     private fun queue(): FileScanQueue {
         val cutter = Cutter()
-        val restored = FakeRestoredFileDao(cutter)
         return FileScanQueue(
             engine = engine,
             results = results,
@@ -174,7 +176,7 @@ class FullScanRunnerTest {
         walker: FullScanWalker = walker(),
         listDir: (File) -> List<String>? = { it.list()?.toList() },
         batch: Int = 2,
-    ) = FullScanRunner(walker, queue(), results, StorageAccess { granted }, cursor, { now }, listDir, batch)
+    ) = FullScanRunner(walker, queue(), results, restored, StorageAccess { granted }, cursor, { now }, listDir, batch)
 
     private fun walker(
         maxFiles: Int = 200_000,
@@ -337,8 +339,14 @@ class FullScanRunnerTest {
             gone("Android/data/com.other/gone.bin"),
             row(outside),
         )
+        // Audit M1: a restore of a file whose absence is established goes with its row; another stays.
+        val restore = { p: String -> runBlocking { restored.put(RestoredFileEntity(p, "a".repeat(64), 1)) } }
+        restore("${root.path}/gone.txt")
+        restore("${root.path}/keep.txt")
         val outcome = runBlocking { runner().run(FullScanKind.WEEKLY) }
         assertTrue(outcome.completed)
+        assertNull(restored.rows["${root.path}/gone.txt"])
+        assertTrue("${root.path}/keep.txt" in restored.rows)
         assertEquals(3, outcome.forgotten)
         assertEquals(
             setOf("keep.txt", "dir/kept.txt", "Android/data/com.other/gone.bin").map { "${root.path}/$it" }.toSet() +

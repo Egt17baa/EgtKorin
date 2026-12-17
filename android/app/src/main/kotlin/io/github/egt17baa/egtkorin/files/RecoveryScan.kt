@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import java.io.File
@@ -38,6 +39,8 @@ fun interface FileOffers {
 class RecoveryScan(
     private val roots: () -> List<WatchedRoot>,
     private val results: FileScanDao,
+    /** The user's restores: one goes with the row of its file once that file's absence is established (audit M1). */
+    private val restored: RestoredFileDao,
     private val queue: FileOffers,
     private val access: StorageAccess,
     private val stamp: (File) -> FileIdentity? = FileStamps::read,
@@ -136,6 +139,7 @@ class RecoveryScan(
         // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
         if (gone.isEmpty() || !Absence.granted(access)) return 0
         results.delete(gone)
+        restored.delete(gone)
         return gone.size
     }
 

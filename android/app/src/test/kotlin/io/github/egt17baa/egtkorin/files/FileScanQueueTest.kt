@@ -471,6 +471,33 @@ class FileScanQueueTest {
         assertTrue(engine.analyses.isEmpty())
     }
 
+    /**
+     * AND-P12: the exemption of a restore holds only while the restored file is there. Deleted, then the same bytes
+     * dropped again at its path (another inode and ctime): the mark goes and the known match is moved.
+     */
+    @Test
+    fun a_restored_file_deleted_and_dropped_again_is_moved() {
+        val f = knownMalware("Download/evil.apk")
+        val id = FakeQuarantineFs.identityOf(f)!!
+        restored.rows[f.path] =
+            RestoredFileEntity(f.path, sha(f), NOW, QuarantineReason.KNOWN_MALWARE)
+                .copy(dev = id.dev, ino = id.ino, size = id.size, mtimeNs = id.mtimeNs, ctimeNs = id.ctimeNs)
+        scan(f)
+        assertTrue("the restored file itself stays", f.exists())
+        val bytes = f.readBytes()
+        check(f.delete())
+        Thread.sleep(SETTLE_MS)
+        val again = File(f.parentFile, "again.tmp").apply { writeBytes(bytes) }
+        check(again.renameTo(f))
+        now += MINUTE_MS
+
+        scan(f)
+
+        assertFalse(f.exists())
+        assertEquals(1, quarantined().size)
+        assertNull(restored.rows[f.path])
+    }
+
     @Test
     fun restored_path_with_another_hash_is_moved() {
         val f = knownMalware("Download/evil.apk")

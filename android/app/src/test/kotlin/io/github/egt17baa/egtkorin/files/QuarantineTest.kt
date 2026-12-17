@@ -555,6 +555,33 @@ class QuarantineTest {
             val rec = restored.get(f.path)!!
             assertEquals(sha(CONTENT), rec.sha256)
             assertEquals(NOW, rec.restoredMs)
+            // AND-P12: bound to the restored file, its whole identity.
+            val stamp = FakeQuarantineFs.identityOf(f)!!
+            assertEquals(QuarantineReason.KNOWN_MALWARE, rec.reason)
+            assertEquals(
+                listOf(stamp.dev, stamp.ino, stamp.size, stamp.mtimeNs, stamp.ctimeNs),
+                listOf(rec.dev, rec.ino, rec.size, rec.mtimeNs, rec.ctimeNs),
+            )
+        }
+
+    /**
+     * Audit M2 and §4: the result row of a restore never carries a made-up stamp (no `stat`: size and mtime -1) and no
+     * identity (the file was just written: it is read again once, never skipped by a stamp taken in its racy window).
+     */
+    @Test
+    fun `restored_row_without_a_stat_has_no_made_up_stamp`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            // The restored file's hash is checked, then its `stat` fails.
+            fs.afterHash = { if (it == f) fs.unstatable += f.path }
+            assertEquals(RestoreResult.Restored(f.path), quarantine().restore(id))
+            val row = results.get(f.path)!!
+            assertEquals(-1L, row.size)
+            assertEquals(-1L, row.mtimeMs)
+            assertNull(row.dev)
+            assertNull(row.ctimeNs)
+            assertNull(restored.get(f.path)!!.dev)
         }
 
     @Test
@@ -576,6 +603,7 @@ class QuarantineTest {
             assertEquals(FileStatus.COMPLETE, m.status)
             assertEquals(stamp.size, m.size)
             assertEquals(stamp.mtimeMs, m.mtimeMs)
+            assertNull("read again once: never skipped by the stamp of a file just written", m.ctimeNs)
             assertEquals(sha(CONTENT), m.sha256)
             assertEquals(ANALYZER_VERSION, m.analyzerVersion)
             assertEquals(LIST_AT, m.hashesListAtUnix)

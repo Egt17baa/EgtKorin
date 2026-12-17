@@ -516,6 +516,7 @@ class FileScanQueue(
         val readStart = wallMs()
         val listAt = readListAt()
         val hash = engine.hash(file)
+        dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
         val another = FileIdentities.anotherFile(previous, file.identity)
         // Off an emulated volume the file is always hashed again; the same content needs no new analysis (CRY-024).
@@ -814,6 +815,19 @@ class FileScanQueue(
     private suspend fun retryMove(row: FileScanResultEntity): Boolean {
         if (!FileScanRules.moveRetryDue(row)) return false
         return !restoredAs(row.path, row.sha256)
+    }
+
+    /**
+     * AND-P12: a restore exempts only the file it wrote. Another file at [path] (deleted, then dropped again: another
+     * inode or ctime than the restored one's, [FileIdentities.anotherFile]) ends it: the restore goes. A restore whose
+     * identity was not read cannot be told apart and stays.
+     */
+    private suspend fun dropStaleRestore(
+        path: String,
+        now: FileIdentity?,
+    ) {
+        val back = restored.get(path) ?: return
+        if (FileIdentities.anotherFile(listOf(back.dev, back.ino, back.ctimeNs), now)) restored.delete(path)
     }
 
     /**

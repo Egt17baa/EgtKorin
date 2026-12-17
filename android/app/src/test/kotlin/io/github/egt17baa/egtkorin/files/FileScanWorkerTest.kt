@@ -71,6 +71,7 @@ class FileScanWorkerTest {
                 RecoveryScan(
                     roots = { listOf(WatchedRoot(download, 2)) },
                     results = FakeFileScanDao(Cutter()),
+                    restored = FakeRestoredFileDao(Cutter()),
                     queue = offers,
                     access = access,
                     stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },

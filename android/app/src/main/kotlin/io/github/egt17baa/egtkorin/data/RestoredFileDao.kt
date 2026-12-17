@@ -18,4 +18,8 @@ interface RestoredFileDao {
 
     @Query("DELETE FROM restored_files WHERE path = :path")
     suspend fun delete(path: String)
+
+    /** Forgets the restores of [paths] (files whose absence was established, audit M1) and no other. */
+    @Query("DELETE FROM restored_files WHERE path IN (:paths)")
+    suspend fun delete(paths: List<String>)
 }

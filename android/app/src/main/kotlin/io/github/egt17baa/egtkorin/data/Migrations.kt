@@ -92,7 +92,8 @@ val MIGRATION_3_4: Migration =
  * every row is kept as it was: a restored path stays restored and an alert mark stays, so the read again neither moves
  * a restored file nor repeats an alert already posted. The app results' `firstInstallTime` (audit I2), null for every
  * existing row: such a row is of an install not known, so its app is scanned again once and its mark is carried. The
- * restored files' `reason` (audit I4), told from the result row of that path and hash (known match or risk), else null.
+ * restored files' `reason` (audit I4), told from the result row of that path and hash (known match or risk), else null,
+ * and their identity (AND-P12), null: such a restore cannot be told apart from another file and keeps its exemption.
  */
 val MIGRATION_4_5: Migration =
     object : Migration(4, 5) {
@@ -102,6 +103,9 @@ val MIGRATION_4_5: Migration =
             }
             db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `firstInstallTime` INTEGER")
             db.execSQL("ALTER TABLE `restored_files` ADD COLUMN `reason` TEXT")
+            for (column in listOf("dev", "ino", "size", "mtimeNs", "ctimeNs")) {
+                db.execSQL("ALTER TABLE `restored_files` ADD COLUMN `$column` INTEGER")
+            }
             // The reason of a version-4 restore, from the result row the restore wrote at that path and hash: a known
             // match or a risk. No such row: unknown (null), which exempts no known match.
             db.execSQL(

@@ -121,6 +121,12 @@ class FakeQuarantineFs(
     /** Runs before [createExclusive] creates its file: another writer can take the name here. */
     var beforeCreate: (File) -> Unit = {}
 
+    /** Runs after [hash] read a file. */
+    var afterHash: (File) -> Unit = {}
+
+    /** Paths whose [identity] cannot be read (a `stat` that fails). */
+    val unstatable = mutableSetOf<String>()
+
     /** Runs before [identity] reads what a path names: the file can change in place here. */
     var beforeIdentity: (File) -> Unit = {}
 
@@ -163,7 +169,7 @@ class FakeQuarantineFs(
 
     override fun identity(path: File): FileIdentity? {
         beforeIdentity(path)
-        val id = identityOf(path)
+        val id = if (path.path in unstatable) null else identityOf(path)
         cutter.step("identity")
         return id
     }
@@ -217,7 +223,7 @@ class FakeQuarantineFs(
     }
 
     override fun hash(f: File): String? {
-        val h = AndroidQuarantineFs.sha256Of(f)
+        val h = AndroidQuarantineFs.sha256Of(f).also { afterHash(f) }
         cutter.step("hash")
         return h
     }
@@ -300,6 +306,10 @@ class FakeRestoredFileDao(
 
     override suspend fun delete(path: String) {
         rows.remove(path)
+    }
+
+    override suspend fun delete(paths: List<String>) {
+        paths.forEach { rows.remove(it) }
     }
 }
 

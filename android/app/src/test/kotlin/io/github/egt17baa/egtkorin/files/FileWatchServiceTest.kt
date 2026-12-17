@@ -210,6 +210,7 @@ class FileWatchServiceTest {
     ) = RecoveryScan(
         roots = { listOf(WatchedRoot(download, 2)) },
         results = FakeFileScanDao(Cutter()),
+        restored = FakeRestoredFileDao(Cutter()),
         queue = offers,
         access = access,
         stamp = ::stampOf,

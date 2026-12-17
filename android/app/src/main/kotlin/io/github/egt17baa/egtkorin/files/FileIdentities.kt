@@ -74,8 +74,13 @@ object FileIdentities {
     fun anotherFile(
         row: FileScanResultEntity?,
         now: FileIdentity?,
+    ): Boolean = anotherFile(listOf(row?.dev, row?.ino, row?.ctimeNs), now)
+
+    /** [anotherFile] for a stored device, inode and ctime, in this order ([stored]). */
+    fun anotherFile(
+        stored: List<Long?>,
+        now: FileIdentity?,
     ): Boolean {
-        val stored = listOf(row?.dev, row?.ino, row?.ctimeNs)
         if (now == null || stored.any { it == null }) return false
         return stored != listOf(now.dev, now.ino, now.ctimeNs)
     }

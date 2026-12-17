@@ -613,8 +613,22 @@ class Quarantine(
         target: File,
         verified: Boolean,
     ) {
-        restored.put(RestoredFileEntity(target.path, row.sha256, clock(), row.reason))
-        if (verified || sameHash(fs.hash(target), row.sha256)) results.upsert(restoredResult(row, target))
+        // AND-P12: the restore is bound to the file it wrote; its result row carries no identity (M2, see there).
+        val id = fs.identity(target)
+        restored.put(
+            RestoredFileEntity(
+                path = target.path,
+                sha256 = row.sha256,
+                restoredMs = clock(),
+                reason = row.reason,
+                dev = id?.dev,
+                ino = id?.ino,
+                size = id?.size,
+                mtimeNs = id?.mtimeNs,
+                ctimeNs = id?.ctimeNs,
+            ),
+        )
+        if (verified || sameHash(fs.hash(target), row.sha256)) results.upsert(restoredResult(row, target, id))
         try {
             fs.delete(stored(row))
         } catch (e: IOException) {
@@ -626,20 +640,22 @@ class Quarantine(
     }
 
     /**
-     * The result row of a restored path [S10]: the verdict the reason gives, the restored file's stamp, the current
-     * analyzer and list, and the mark of the alert it would merit, so nothing is posted for it (Task 17's ledger also
-     * skips paths in `restored_files`). `entries = 0`: the queue does not scan it again for a new list.
+     * The result row of a restored path [S10]: the verdict the reason gives, the restored file's size and mtime
+     * ([stamp]; -1 when unread, never a made-up value: audit M2), the current analyzer and list, and the mark of the
+     * alert it would merit, so nothing is posted for it (Task 17's ledger also skips paths in `restored_files`).
+     * `entries = 0`: the queue does not scan it again for a new list. No identity: the file was just written, within
+     * the racy window of any later read (CRY-024), so the queue reads it once more (and the restore exempts it).
      */
     private fun restoredResult(
         row: QuarantineEntity,
         target: File,
+        stamp: FileIdentity?,
     ): FileScanResultEntity {
-        val stamp = fs.identity(target)
         val match = row.reason == QuarantineReason.KNOWN_MALWARE
         return FileScanResultEntity(
             path = target.path,
-            size = stamp?.size ?: row.size,
-            mtimeMs = stamp?.mtimeMs ?: 0L,
+            size = stamp?.size ?: -1L,
+            mtimeMs = stamp?.mtimeMs ?: -1L,
             sha256 = row.sha256,
             verdict = if (match) FileVerdict.KNOWN_MALWARE else FileVerdict.RISK,
             status = FileStatus.COMPLETE,
