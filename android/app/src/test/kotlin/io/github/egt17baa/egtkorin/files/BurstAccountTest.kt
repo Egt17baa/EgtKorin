@@ -96,6 +96,7 @@ class BurstAccountTest {
         }
 
         assertNotNull("one file lost, the queue quiet, «Tiempo real» shown", account.breach)
+        assertTrue(account.breach!!, "holder=none" in account.breach!!)
     }
 
     /**
@@ -158,6 +159,27 @@ class BurstAccountTest {
         }
 
         assertNull(account.breach)
+    }
+
+    /**
+     * Re-review 2 m2: a drain batch waits for the queue's lock behind another call (the 15-minute check, 300 paths)
+     * whose `total - done` falls as it works: the batch is outside, and the breach (fail-closed) says who held the
+     * queue, so it can be told apart from a loss.
+     */
+    @Test
+    fun a_breach_under_another_call_names_the_holder() {
+        val account = account()
+        var t = CHECK_FROM_MS
+        val reached = EXPECTED - DRAIN_BATCH
+        for (done in RETRY_TOTAL - DRAIN_BATCH until RETRY_TOTAL) {
+            account.poll(BurstPoll(t, true, 0, running = true, done = done, total = RETRY_TOTAL, reached = reached))
+            t += SECOND
+        }
+
+        val breach = checkNotNull(account.breach)
+        assertTrue(breach, "running=true" in breach)
+        assertTrue(breach, "done/total=" in breach && "/$RETRY_TOTAL" in breach)
+        assertTrue(breach, "holder=other-call" in breach)
     }
 
     /** A breach needs the claim: files outside while the Files tab says the watch is behind are no breach. */

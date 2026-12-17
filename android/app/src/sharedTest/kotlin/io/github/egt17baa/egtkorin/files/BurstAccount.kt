@@ -77,11 +77,26 @@ class BurstAccount(
         val outside = if (quiet) expected - p.reached else expected - p.reached - p.waiting - inHand
         lastOutside = outside
         if (p.claimShown && outside > 0 && p.atMs >= checkFromMs) {
-            suspect(p, outside, "quiet=$quiet waiting=${p.waiting} in_hand=$inHand reached=${p.reached}")
+            val seen =
+                "quiet=$quiet waiting=${p.waiting} in_hand=$inHand reached=${p.reached} " +
+                    "running=${p.running} done/total=${p.done}/${p.total} holder=${holder(p)}"
+            suspect(p, outside, seen)
         } else {
             suspect = null
         }
     }
+
+    /**
+     * Who holds the queue at [p] (re-review 2 m2): `drain-batch` (a list of at most [drainBatch]), `other-call` (a
+     * longer list: the 15-minute check, a recovery or the retry of stored rows; a drain batch may be waiting behind it
+     * for the queue's lock, out of `waiting` and not yet in hand), or `none`.
+     */
+    private fun holder(p: BurstPoll): String =
+        when {
+            !p.running -> "none"
+            p.total > drainBatch -> "other-call"
+            else -> "drain-batch"
+        }
 
     /** Files outside with the claim shown at [p]: a breach once that has lasted [persistMs] without falling. */
     private fun suspect(
