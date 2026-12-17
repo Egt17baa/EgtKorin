@@ -119,10 +119,11 @@ fn pool_eq(pool: &[u8], hs: usize, idx: usize, want: &[u8]) -> bool {
 }
 
 /// Whether a `service`, `receiver` or `application` (whose permission
-/// its components inherit, review N1) the parser reads has an
-/// `android:permission` (by resource id, or named `permission` without
-/// one) whose type is not a plain value: a reference, an attribute or an
-/// unknown type, which only the device resolves (review I1). Walks the
+/// its components inherit, review N1) the parser reads has an attribute
+/// that could be `android:permission` (its resource id, or the name
+/// `permission` in any namespace) whose type is not a plain value (a
+/// reference, an attribute or an unknown type, which only the device
+/// resolves; review I1), or several such attributes (review R1). Walks the
 /// chunks as `parse_axml` does: the first string pool that parses, the
 /// latest resource map; elements it cannot read are left to the F1 check.
 fn has_referenced_component_permission(data: &[u8]) -> bool {
@@ -164,20 +165,26 @@ fn has_referenced_component_permission(data: &[u8]) -> bool {
                     )
                     && size >= 20
                 {
+                    let mut found = 0;
                     for i in 0..count {
                         let a = hs + start + i * size;
                         let (Some(an), Some(&t)) = (u32_at(chunk, a + 4), chunk.get(a + 15)) else {
                             break;
                         };
                         let id = map.and_then(|m| u32_at(m, an.checked_mul(4)?));
-                        let is_perm = match id {
-                            Some(id) if id != 0 => id == 0x0101_0006,
-                            _ => pool_eq(p, phs, an, b"permission"),
-                        };
+                        // Review R1: by resource id, or by name in any
+                        // namespace with any id.
+                        let is_perm = id == Some(0x0101_0006) || pool_eq(p, phs, an, b"permission");
                         let plain = matches!(t, 0x00 | 0x03..=0x06 | 0x10..=0x1f);
                         if is_perm && !plain {
                             return true;
                         }
+                        found += usize::from(is_perm);
+                    }
+                    // Several attributes that could be the permission are
+                    // ambiguous.
+                    if found > 1 {
+                        return true;
                     }
                 }
             }

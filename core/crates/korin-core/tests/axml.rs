@@ -285,8 +285,8 @@ fn service_with_bind_accessibility_detected() {
         assert!(!i.accessibility_service);
     }
     // The permission named by a resource id alone (blank attribute name) is
-    // what Android reads; a `permission` attribute outside the android
-    // namespace with another resource id is not.
+    // what Android reads; a `permission` attribute with another resource id
+    // counts too (review R1: worst case, never less than Android).
     let blank = el(
         "service",
         vec![(A::Android("", 0x0101_0006), ACCESSIBILITY)],
@@ -301,7 +301,7 @@ fn service_with_bind_accessibility_detected() {
         let i = parse_axml(&app_manifest(utf8, vec![blank.clone()])).unwrap();
         assert!(i.accessibility_service);
         let i = parse_axml(&app_manifest(utf8, vec![other_id.clone()])).unwrap();
-        assert!(!i.accessibility_service);
+        assert!(i.accessibility_service);
     }
 }
 
@@ -1362,8 +1362,9 @@ fn component_permission_reference_is_truncated() {
     }
 }
 
-/// Review N1: a service or receiver with no `android:permission` (or
-/// `@null`) takes the `<application>`'s, as Android does
+/// Review N1, R1: the `<application>`'s permission counts for every service
+/// or receiver (a worst-case union), as Android gives it to one with no
+/// `android:permission` (or `@null`)
 /// (`permission != null ? permission : pkg.getPermission()`). One that is a
 /// reference or unreadable leaves the manifest truncated.
 #[test]
@@ -1398,18 +1399,25 @@ fn component_inherits_the_application_permission() {
                 assert!(got[check], "{perm} {kind} utf8 {utf8}: {i:?}");
                 assert!(!i.truncated);
             }
-            // A permission of its own wins, as on the device.
+            // Review R1 (worst-case union): the application's permission
+            // counts for every component, even one with its own, which
+            // Android may not read (attribute order, resource ids).
             let own = el(kind, vec![name("x.C"), permission("x.OTHER")], vec![]);
             let i = parse_axml(&build_tree(utf8, &app(permission(perm), vec![own]))).unwrap();
-            assert!(!i.accessibility_service && !i.notification_listener && !i.device_admin);
+            let got = [
+                i.accessibility_service,
+                i.notification_listener,
+                i.device_admin,
+            ];
+            assert!(got[check], "own {perm} {kind} utf8 {utf8}: {i:?}");
         }
-        // Not inherited by a component outside the application.
+        // And for a component anywhere in the manifest.
         let outside = root(vec![
             el("application", vec![permission(ACCESSIBILITY)], vec![]),
             bare("service"),
         ]);
         let i = parse_axml(&build_tree(utf8, &outside)).unwrap();
-        assert!(!i.accessibility_service);
+        assert!(i.accessibility_service);
         // An application permission only the device resolves.
         let r = app(
             (A::Ref("permission", ANDROID_PERMISSION_RES_ID), "@string/p"),
@@ -1418,5 +1426,74 @@ fn component_inherits_the_application_permission() {
         let i = parse_axml(&build_tree(utf8, &r)).unwrap();
         assert!(i.truncated, "{i:?}");
         assert_eq!(i.launcher, None);
+    }
+}
+
+/// Review R1: the shapes that hid an application's BIND permission. Each
+/// reports the capability; an ambiguous one (a second `<application>`
+/// with a permission, several permission attributes) is also truncated.
+#[test]
+fn application_permission_is_never_hidden() {
+    let svc = |attrs: Vec<(A, &'static str)>| {
+        let mut a = vec![name("x.S")];
+        a.extend(attrs);
+        el("service", a, vec![])
+    };
+    let app = |children: Vec<El>| el("application", vec![permission(ACCESSIBILITY)], children);
+    for utf8 in [false, true] {
+        let parse = |r: &El| parse_axml(&build_tree(utf8, r)).unwrap();
+        // 1. A decoy application first, under a tag Android skips.
+        for wrapper in ["foo", "uses-sdk"] {
+            let r = root(vec![
+                tag(wrapper, vec![el("application", vec![], vec![])]),
+                app(vec![svc(vec![])]),
+            ]);
+            let i = parse(&r);
+            assert!(i.accessibility_service, "{wrapper}: {i:?}");
+        }
+        // A decoy with a permission of its own: which one Android takes is
+        // ambiguous here.
+        let r = root(vec![
+            tag(
+                "foo",
+                vec![el("application", vec![permission("x.DECOY")], vec![])],
+            ),
+            app(vec![svc(vec![])]),
+        ]);
+        let i = parse(&r);
+        assert!(i.accessibility_service && i.truncated, "{i:?}");
+        // 2. A permission attribute Android does not read on the component.
+        for decoy in [
+            (A::Plain("permission"), "x.OTHER"),
+            (A::Android("permission", 0), "x.OTHER"),
+        ] {
+            let i = parse(&root(vec![app(vec![svc(vec![decoy.clone()])])]));
+            assert!(i.accessibility_service, "{decoy:?}: {i:?}");
+        }
+        // ... or before the real one on the application.
+        let r = root(vec![el(
+            "application",
+            vec![
+                (A::Plain("permission"), "x.OTHER"),
+                permission(ACCESSIBILITY),
+            ],
+            vec![svc(vec![])],
+        )]);
+        let i = parse(&r);
+        assert!(i.accessibility_service && i.truncated, "{i:?}");
+        // 3. Several permission attributes: @null first, then a string.
+        let i = parse(&root(vec![app(vec![svc(vec![
+            (A::Null("permission", ANDROID_PERMISSION_RES_ID), ""),
+            (A::Plain("permission"), "x.OTHER"),
+        ])])]));
+        assert!(i.accessibility_service && i.truncated, "{i:?}");
+        // A component permission named only by a no-namespace attribute
+        // counts too.
+        let i = parse(&root(vec![el(
+            "application",
+            vec![],
+            vec![svc(vec![(A::Plain("permission"), ACCESSIBILITY)])],
+        )]));
+        assert!(i.accessibility_service, "{i:?}");
     }
 }

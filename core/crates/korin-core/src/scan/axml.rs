@@ -680,14 +680,13 @@ fn attributes(chunk: &[u8], ext: usize) -> Option<impl Iterator<Item = Attr> + '
     }))
 }
 
-/// `android:permission`, the attribute Android reads by its resource id; an
-/// attribute without one counts when it is named `permission` (more than
-/// Android reads, never less).
+/// An attribute that could be `android:permission` (review R1, worst
+/// case): its resource id, or its name `permission` in any namespace and
+/// with any resource id. Android reads only the first; this counts them
+/// all, never less.
 fn is_permission_attr(pool: &StringPool<'_>, res_map: Option<&[u8]>, a: &Attr) -> bool {
-    match res_id(res_map, a.name) {
-        Some(id) if id != 0 => id == ANDROID_PERMISSION_RES_ID,
-        _ => pool.eq_ascii(a.name, b"permission"),
-    }
+    res_id(res_map, a.name) == Some(ANDROID_PERMISSION_RES_ID)
+        || pool.eq_ascii(a.name, b"permission")
 }
 
 /// Whether a component is enabled for Android.
@@ -738,13 +737,15 @@ fn is_android_name_attr(pool: &StringPool<'_>, a: &Attr) -> bool {
     pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"name")
 }
 
-/// The facts of a `service`, `receiver` or `application` start element. Attributes that
-/// cannot be read, a permission value that cannot be read, or one that is not
-/// a plain string (review I1: a reference only the device resolves), leave the
-/// manifest truncated (audit F1): the capability may be there. An
-/// `application` start element records its permission for the components
-/// inside it that have none (review N1).
-#[allow(clippy::too_many_arguments)]
+/// The facts of a `service`, `receiver` or `application` start element.
+/// Attributes that cannot be read, a permission value that cannot be read,
+/// or one that is not a plain string (review I1: a reference only the
+/// device resolves), leave the manifest truncated (audit F1): the
+/// capability may be there. Several attributes that could be the
+/// permission are ambiguous (which one Android reads depends on their
+/// order and resource ids) and truncate too. An application's permission
+/// strings go to [`AppPermission`], a worst-case union applied to every
+/// service and receiver once the manifest is walked (review N1, R1).
 fn handle_component(
     kind: Kind,
     chunk: &[u8],
@@ -753,78 +754,101 @@ fn handle_component(
     res_map: Option<&[u8]>,
     info: &mut ManifestInfo,
     app: &mut AppPermission,
-    depth: usize,
 ) -> Option<()> {
     let Some(attrs) = attributes(chunk, ext) else {
         info.truncated = true;
         return None;
     };
-    // Whether a permission attribute Android may read as null (absent, or
-    // `@null`), so that the application's applies, and one it reads as a
-    // value (more than Android reads with several, never less).
-    let mut null = true;
-    let mut values = Vec::new();
+    let mut found = 0usize;
+    let mut bind = Bind::default();
     for a in attrs {
         if !is_permission_attr(pool, res_map, &a) {
             continue;
         }
+        found += 1;
         match permission_value(pool, &a) {
-            PermissionValue::Null => {}
-            PermissionValue::Number => null = false,
-            PermissionValue::String(v) => {
-                null = false;
-                values.push(v);
-            }
-            PermissionValue::Unknown => {
-                // Review I1: a reference only the device resolves, or a
-                // string that cannot be read: the capability may be there.
-                info.truncated = true;
-                null = false;
-            }
+            PermissionValue::Null | PermissionValue::Number => {}
+            PermissionValue::String(v) => bind.add(pool, v),
+            // Review I1: a reference only the device resolves, or a string
+            // that cannot be read: the capability may be there.
+            PermissionValue::Unknown => info.truncated = true,
         }
+    }
+    if found > 1 {
+        info.truncated = true;
     }
     match kind {
         Kind::Application => {
-            // Review N1: only the application Android takes (the first)
-            // gives its permission to the components inside it.
-            if !app.seen {
-                app.seen = true;
-                app.open = Some(depth);
-                app.permission = values.first().copied();
-            }
+            app.applications = app.applications.saturating_add(1);
+            app.with_permission |= found > 0;
+            app.bind.merge(bind);
         }
-        Kind::Service | Kind::Receiver => {
-            // Review N1: `permission != null ? permission :
-            // pkg.getPermission()` (ParsedServiceUtils, ParsedActivityUtils).
-            if null
-                && app.open.is_some()
-                && let Some(v) = app.permission
-            {
-                values.push(v);
-            }
-            for v in values {
-                if kind == Kind::Service {
-                    info.accessibility_service |= pool.eq_ascii(v, BIND_ACCESSIBILITY);
-                    info.notification_listener |= pool.eq_ascii(v, BIND_LISTENER);
-                } else {
-                    info.device_admin |= pool.eq_ascii(v, BIND_DEVICE_ADMIN);
-                }
-            }
+        Kind::Service => {
+            app.service = true;
+            info.accessibility_service |= bind.accessibility;
+            info.notification_listener |= bind.listener;
+        }
+        Kind::Receiver => {
+            app.receiver = true;
+            info.device_admin |= bind.device_admin;
         }
         Kind::Manifest | Kind::Permission => {}
     }
     Some(())
 }
 
-/// The `android:permission` of the first `<application>` while it is open
-/// (review N1): what a component without its own inherits.
+/// The BIND permissions a set of permission strings names.
+#[derive(Default, Clone, Copy)]
+struct Bind {
+    accessibility: bool,
+    listener: bool,
+    device_admin: bool,
+}
+
+impl Bind {
+    fn add(&mut self, pool: &StringPool<'_>, v: u32) {
+        self.accessibility |= pool.eq_ascii(v, BIND_ACCESSIBILITY);
+        self.listener |= pool.eq_ascii(v, BIND_LISTENER);
+        self.device_admin |= pool.eq_ascii(v, BIND_DEVICE_ADMIN);
+    }
+
+    fn merge(&mut self, o: Bind) {
+        self.accessibility |= o.accessibility;
+        self.listener |= o.listener;
+        self.device_admin |= o.device_admin;
+    }
+}
+
+/// What every `<application>` in the manifest gives its components
+/// (review N1, R1). Android gives the permission of the one it takes to
+/// each service or receiver without its own; which one it takes, and
+/// whether a component's own is read, depends on the tree and attribute
+/// order. So the BIND permissions of any application count for every
+/// service and receiver (a false capability is acceptable, a missed one
+/// is not), and a second application where one has a permission is
+/// ambiguous: truncated.
 #[derive(Default)]
 struct AppPermission {
-    seen: bool,
-    /// Depth of the open first application.
-    open: Option<usize>,
-    /// Its permission string, when it has one Android reads as a string.
-    permission: Option<u32>,
+    applications: usize,
+    with_permission: bool,
+    bind: Bind,
+    service: bool,
+    receiver: bool,
+}
+
+impl AppPermission {
+    fn apply(&self, info: &mut ManifestInfo) {
+        if self.service {
+            info.accessibility_service |= self.bind.accessibility;
+            info.notification_listener |= self.bind.listener;
+        }
+        if self.receiver {
+            info.device_admin |= self.bind.device_admin;
+        }
+        if self.applications > 1 && self.with_permission {
+            info.truncated = true;
+        }
+    }
 }
 
 /// An `android:permission` value as Android reads it
@@ -988,7 +1012,7 @@ fn handle_start(
     }
     let kind = element_kind(pool, name_idx)?;
     if !matches!(kind, Kind::Manifest | Kind::Permission) {
-        return handle_component(kind, chunk, ext, pool, res_map, info, app, comp.depth);
+        return handle_component(kind, chunk, ext, pool, res_map, info, app);
     }
     let Some(attrs) = attributes(chunk, ext) else {
         // Audit F1: its package or permission may be there.
@@ -1117,12 +1141,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
                     info.truncated = true;
                 }
             }
-            RES_XML_END_ELEMENT if hs >= 16 => {
-                if app.open == Some(comp.depth) {
-                    app.open = None;
-                }
-                comp.end();
-            }
+            RES_XML_END_ELEMENT if hs >= 16 => comp.end(),
             // An element node too short to read: what it holds is unknown.
             RES_XML_START_ELEMENT | RES_XML_END_ELEMENT => info.truncated = true,
             _ => {}
@@ -1136,6 +1155,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     }
     // A malformed chunk stopped the walk: whatever followed it was never seen.
     info.truncated |= !clean;
+    app.apply(&mut info);
     info.launcher = comp.launcher(info.truncated);
     Some(info)
 }
