@@ -617,6 +617,36 @@ class FilterRunnerTest {
         assertEquals(FilterState.Active(emptySet()), status.state.value)
     }
 
+    /**
+     * General audit A-M2: Android reports the VPN network lost while the service lives. The published state is
+     * lowered to Starting at once and confirmed again; never left Active on a network that is gone.
+     */
+    @Test
+    fun `a_lost_vpn_network_lowers_the_state - Starting until it is back`() {
+        runner.apply(inputs())
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+
+        host.vpnReady = false
+        runner.onVpnNetworkLost()
+        assertEquals(FilterState.Starting, status.state.value)
+
+        host.vpnReady = true
+        runner.onVpnNetwork()
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+    }
+
+    @Test
+    fun `a_lost_vpn_network_that_never_comes_back_ends_in_a_failure`() {
+        runner.apply(inputs())
+        host.vpnReady = false
+        runner.onVpnNetworkLost()
+
+        clock.now += FilterRunner.VPN_CONFIRM_MS
+        runner.tick()
+
+        assertEquals(FilterState.Retrying, status.state.value)
+    }
+
     @Test
     fun `a_reload_while_waiting - the newest state is the one published`() {
         host.vpnReady = false

@@ -199,6 +199,21 @@ class FilterRunner(
         if (!finished) publishWaiting()
     }
 
+    /**
+     * Android reported this app's VPN network lost (general audit A-M2): a published Active or Paused is lowered to
+     * Starting and held until the network is reported again, within [VPN_CONFIRM_MS] ([publishWaiting]).
+     */
+    fun onVpnNetworkLost() {
+        val filtering = !finished && handle != 0L && !passthrough
+        val shown = status.state.value
+        val published = shown is FilterState.Active || shown is FilterState.Paused
+        if (!filtering || waiting != null || !published) return
+        waitingSince = clock()
+        waiting = shown
+        status.publish(this, FilterState.Starting)
+        publishWaiting()
+    }
+
     /** Stops everything and closes the tunnel. Idempotent. */
     fun stop() = finish(if (status.state.value is FilterState.Error) null else FilterState.Off)
 

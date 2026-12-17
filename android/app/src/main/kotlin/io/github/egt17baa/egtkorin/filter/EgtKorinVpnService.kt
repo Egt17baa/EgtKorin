@@ -79,7 +79,13 @@ class EgtKorinVpnService :
         notifications = FilterNotifications(this)
         val cm = getSystemService(ConnectivityManager::class.java)
         monitor = PrivateDnsMonitor(cm)
-        vpnNetwork = VpnNetworkWatch(cm, Process.myUid()) { scope.launch { runner.onVpnNetwork() } }
+        vpnNetwork =
+            VpnNetworkWatch(
+                cm,
+                Process.myUid(),
+                onReady = { scope.launch { runner.onVpnNetwork() } },
+                onLost = { scope.launch { runner.onVpnNetworkLost() } },
+            )
         // The lists are read again before every restart: a switch the listener missed is not lost (I3 b).
         val lists = { graph.listsStore.active() }
         // Lists the filter used are kept on a restart that finds none installed only if they still verify (N6).

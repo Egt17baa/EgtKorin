@@ -14,12 +14,14 @@ import android.os.Process
  * cannot confirm within `FilterRunner.VPN_CONFIRM_MS` counts as failed (general audit A-M1). A VPN network whose
  * owner is known (`NetworkCapabilities.getOwnerUid`) must be this app's ([ownUid]); one whose owner is not reported
  * is accepted, since the only VPN of this user that can be up while the tunnel is open is this one (Android runs one
- * VPN per user; a second one revokes ours). [onReady] runs on a binder thread and must only post work.
+ * VPN per user; a second one revokes ours). [onReady], and [onLost] when the last such network is lost, run on a
+ * binder thread and must only post work.
  */
 class VpnNetworkWatch(
     private val connectivity: ConnectivityManager?,
     private val ownUid: Int,
     private val onReady: () -> Unit,
+    private val onLost: () -> Unit = {},
 ) {
     @Volatile
     var ready = false
@@ -45,10 +47,15 @@ class VpnNetworkWatch(
             }
 
             override fun onLost(network: Network) {
-                synchronized(vpns) {
-                    vpns.remove(network)
-                    ready = vpns.isNotEmpty()
-                }
+                val gone =
+                    synchronized(vpns) {
+                        vpns.remove(network)
+                        val before = ready
+                        ready = vpns.isNotEmpty()
+                        before && !ready
+                    }
+                // The runner lowers the published state (general audit A-M2): Active must not outlive the network.
+                if (gone) survive("vpn network callback") { onLost() }
             }
         }
 
