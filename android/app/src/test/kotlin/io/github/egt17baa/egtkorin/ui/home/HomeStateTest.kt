@@ -15,6 +15,7 @@ import io.github.egt17baa.egtkorin.settings.FilterCategory.PHISHING
 import io.github.egt17baa.egtkorin.settings.FilterCategory.TRACKERS
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.DAY_MS
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
 import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
 import io.github.egt17baa.egtkorin.ui.files.FILES_PROTECTING
@@ -38,6 +39,8 @@ class HomeStateTest {
         files: FilesModuleState = FilesModuleState(),
     ) = HomeState(
         engine = EngineStatus.Ready("1"),
+        listsInstalledAtUnix = (NOW - DAY_MS) / 1000,
+        nowMs = NOW,
         checking = false,
         filter = filter,
         privateDnsBypass = bypass,
@@ -53,6 +56,10 @@ class HomeStateTest {
     )
 
     private val filtering = FilterState.Active(emptySet())
+
+    private companion object {
+        const val NOW = 1_800_000_000_000L
+    }
 
     @Test
     fun `shield_protected_only_when_dangerous_categories_on - ads and trackers do not matter`() {
@@ -181,6 +188,24 @@ class HomeStateTest {
         assertTrue(base.copy(listsInstalledAtUnix = (now - 8 * DAY_MS) / 1000).listsStale)
         assertFalse(base.copy(listsInstalledAtUnix = (now - 6 * DAY_MS) / 1000).listsStale)
         assertFalse(base.copy(listsInstalledAtUnix = null).listsStale)
+    }
+
+    /** General audit A-I1: lists older than 7 days, or of an unknown date, never back «Protección activa». */
+    @Test
+    fun `stale or undated lists make the shield partial, never protected`() {
+        val stale = state(filtering).copy(listsInstalledAtUnix = (NOW - 8 * DAY_MS) / 1000)
+        assertEquals(Shield.Partial(emptySet(), emptySet(), lists = ListsGap.STALE), stale.shield)
+
+        val undated = state(filtering).copy(listsInstalledAtUnix = null)
+        assertEquals(Shield.Partial(emptySet(), emptySet(), lists = ListsGap.UNKNOWN_AGE), undated.shield)
+        assertTrue(ListsAge.isStale(null, NOW))
+
+        // Lists not installed at all: «se están preparando» already says it; no date line on top.
+        val none = state(FilterState.Active(setOf(PHISHING, MALWARE))).copy(listsInstalledAtUnix = null)
+        assertEquals(Shield.Partial(emptySet(), setOf(PHISHING, MALWARE)), none.shield)
+
+        // Control: six days old is still current.
+        assertEquals(Shield.Protected, state(filtering).copy(listsInstalledAtUnix = (NOW - 6 * DAY_MS) / 1000).shield)
     }
 
     @Test

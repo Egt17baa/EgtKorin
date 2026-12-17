@@ -6,6 +6,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.lists.UpdateFailure
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.settings.Upstream
+import io.github.egt17baa.egtkorin.ui.ListsAgeState
 
 /** The user-facing text of every update failure (exhaustive: a new value does not compile without one). */
 fun updateFailureText(f: UpdateFailure): Int =
@@ -22,11 +23,25 @@ fun updateFailureText(f: UpdateFailure): Int =
         UpdateFailure.ENGINE_UNAVAILABLE -> R.string.engine_not_available
     }
 
-fun updateResultText(r: UpdateResult): Int =
+/**
+ * The last update's result. «Ya estaban al día» only for lists known to be at most 7 days old ([age]); otherwise it
+ * says that the update brought no newer lists, and that the installed ones are old or of an unknown date (A-I1).
+ */
+fun updateResultText(
+    r: UpdateResult,
+    age: ListsAgeState,
+): Int =
     when (r) {
-        UpdateResult.UpToDate -> R.string.update_up_to_date
+        UpdateResult.UpToDate -> upToDateText(age)
         is UpdateResult.Updated -> R.string.update_updated
         is UpdateResult.Failed -> updateFailureText(r.reason)
+    }
+
+private fun upToDateText(age: ListsAgeState): Int =
+    when (age) {
+        ListsAgeState.CURRENT -> R.string.update_up_to_date
+        ListsAgeState.OLD -> R.string.update_no_newer_old
+        ListsAgeState.UNKNOWN -> R.string.update_no_newer_unknown_age
     }
 
 fun upstreamText(u: Upstream): Int =

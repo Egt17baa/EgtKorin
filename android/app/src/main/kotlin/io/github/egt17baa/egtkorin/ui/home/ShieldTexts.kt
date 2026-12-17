@@ -99,6 +99,9 @@ private fun partialDetails(
         shield.notReady.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.shield_detail_not_ready, names(it)) },
         shield.apps?.let { stringResource(appsGapText(it)) },
         shield.filesGap?.let { stringResource(filesGapText(it)) },
+        shield.lists?.let {
+            stringResource(if (it == ListsGap.STALE) R.string.shield_lists_stale else R.string.shield_lists_age_unknown)
+        },
     ) + filesIncompleteDetails(shield.filesGap, files)
 
 /**

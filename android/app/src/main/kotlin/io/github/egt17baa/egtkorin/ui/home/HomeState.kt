@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
+import io.github.egt17baa.egtkorin.ui.ListsAgeState
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import io.github.egt17baa.egtkorin.ui.files.FilesGap
@@ -54,6 +55,15 @@ data class ModuleCard(
     val status: ModuleStatus,
 )
 
+/** Why the installed lists do not back «Estás protegido» (general audit A-I1). */
+enum class ListsGap {
+    /** More than 7 days old. */
+    STALE,
+
+    /** Their date could not be read. */
+    UNKNOWN_AGE,
+}
+
 /** Why the app scanner does not back «Estás protegido» yet. */
 enum class AppsGap { OFF, FIRST_SCAN_PENDING, FIRST_SCAN_PAUSED }
 
@@ -95,13 +105,15 @@ sealed interface Shield {
 
     /**
      * Filtering, but phishing or malware is switched off ([disabled]) or has no list yet ([notReady]), or the app
-     * scanner does not back the claim yet ([apps]), or the file module, switched on, does not yet ([filesGap]).
+     * scanner does not back the claim yet ([apps]), or the file module, switched on, does not yet ([filesGap]), or the
+     * lists are old or of an unknown date ([lists]).
      */
     data class Partial(
         val disabled: Set<FilterCategory>,
         val notReady: Set<FilterCategory>,
         val apps: AppsGap? = null,
         val filesGap: FilesGap? = null,
+        val lists: ListsGap? = null,
     ) : Shield
 
     /** Strict private DNS: Android sends DNS elsewhere and the filter sees nothing. */
@@ -178,7 +190,8 @@ data class HomeState(
     /** Files that match and are still in place, counted only with the file module on. */
     private val fileThreats: Int get() = if (files.enabled) files.threats else 0
 
-    val listsStale: Boolean get() = ListsAge.isStale(listsInstalledAtUnix, nowMs)
+    /** The «más de 7 días» line under the shield: only for a date that was read ([listsGap] says the rest). */
+    val listsStale: Boolean get() = ListsAge.state(listsInstalledAtUnix, nowMs) == ListsAgeState.OLD
 
     val shield: Shield
         get() =
@@ -214,20 +227,33 @@ data class HomeState(
         val dangerous = missing intersect DANGEROUS
         val gap = appsGap()
         val filesGap = files.gap
+        val lists = listsGap(dangerous)
         return when {
             privateDnsBypass -> {
                 Shield.PrivateDns
             }
 
-            dangerous.isEmpty() && gap == null && filesGap == null -> {
+            dangerous.isEmpty() && gap == null && filesGap == null && lists == null -> {
                 Shield.Protected
             }
 
             else -> {
-                Shield.Partial(dangerous - settings.categories, dangerous intersect settings.categories, gap, filesGap)
+                val off = dangerous - settings.categories
+                Shield.Partial(off, dangerous intersect settings.categories, gap, filesGap, lists)
             }
         }
     }
+
+    /**
+     * Lists older than 7 days, or of a date that could not be read, never back «Estás protegido» (A-I1). With a
+     * dangerous category missing its list, «se están preparando» already says what there is to say: no date line.
+     */
+    private fun listsGap(dangerous: Set<FilterCategory>): ListsGap? =
+        when (ListsAge.state(listsInstalledAtUnix, nowMs)) {
+            ListsAgeState.CURRENT -> null
+            ListsAgeState.OLD -> ListsGap.STALE
+            ListsAgeState.UNKNOWN -> ListsGap.UNKNOWN_AGE.takeIf { dangerous.isEmpty() }
+        }
 
     /** Null when the app scanner backs «Estás protegido» ([AppsModuleState.protects]). */
     private fun appsGap(): AppsGap? =

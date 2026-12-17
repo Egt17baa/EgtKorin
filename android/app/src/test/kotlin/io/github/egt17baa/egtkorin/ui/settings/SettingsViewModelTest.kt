@@ -2,11 +2,13 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.settings
 
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.lists.UpdateFailure
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.ui.DAY_MS
+import io.github.egt17baa.egtkorin.ui.ListsAgeState
 import io.github.egt17baa.egtkorin.ui.MemorySettings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -151,9 +153,16 @@ class SettingsViewModelTest {
     fun `every update result has its own text`() {
         val failures = UpdateFailure.entries.map { updateFailureText(it) }
         assertEquals(UpdateFailure.entries.size, failures.toSet().size)
-        val all = failures + updateResultText(UpdateResult.UpToDate) + updateResultText(UpdateResult.Updated(1))
+        val all =
+            failures +
+                updateResultText(UpdateResult.UpToDate, ListsAgeState.CURRENT) +
+                updateResultText(UpdateResult.Updated(1), ListsAgeState.CURRENT) +
+                updateResultText(UpdateResult.UpToDate, ListsAgeState.OLD) +
+                updateResultText(UpdateResult.UpToDate, ListsAgeState.UNKNOWN)
         assertEquals(all.size, all.toSet().size)
+        // A-I1: «ya estaban al día» only for lists known to be current.
+        assertEquals(R.string.update_up_to_date, updateResultText(UpdateResult.UpToDate, ListsAgeState.CURRENT))
         val skew = UpdateFailure.CLOCK_SKEW
-        assertEquals(updateFailureText(skew), updateResultText(UpdateResult.Failed(skew)))
+        assertEquals(updateFailureText(skew), updateResultText(UpdateResult.Failed(skew), ListsAgeState.OLD))
     }
 }

@@ -127,7 +127,7 @@ private fun ListsLines(state: SettingsState) {
         if (last == null) {
             stringResource(R.string.settings_no_update)
         } else {
-            val result = stringResource(updateResultText(last.second))
+            val result = stringResource(updateResultText(last.second, state.listsAge))
             stringResource(R.string.settings_last_update, Formats.dateTime(last.first), result)
         }
     Text(lastLine, color = text, style = style)

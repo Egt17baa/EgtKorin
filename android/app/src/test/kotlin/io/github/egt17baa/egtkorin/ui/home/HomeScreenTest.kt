@@ -64,6 +64,8 @@ class HomeScreenTest {
         settings =
             Settings(filterEnabled = filter != FilterState.Off, categories = categories, appScanEnabled = apps.enabled),
         apps = apps,
+        listsInstalledAtUnix = 1_700_000_000,
+        nowMs = 1_700_000_000_000,
     )
 
     private fun showApps(
@@ -189,6 +191,9 @@ class HomeScreenTest {
         val now = 1_800_000_000_000L
         show(state().copy(nowMs = now, listsInstalledAtUnix = now / 1000 - 8 * 24 * 3600))
         rule.onNodeWithText("Las listas tienen más de 7 días", substring = true).performScrollTo().assertExists()
+        // A-I1: the shield is partial and says why.
+        rule.onNodeWithText("Protección parcial").assertExists()
+        rule.onNodeWithText("Las listas de amenazas tienen más de 7 días").assertExists()
     }
 
     @Test

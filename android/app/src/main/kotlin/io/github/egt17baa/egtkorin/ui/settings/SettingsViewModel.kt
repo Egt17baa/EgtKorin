@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.ui.ListsAge
+import io.github.egt17baa.egtkorin.ui.ListsAgeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -56,7 +57,10 @@ data class SettingsState(
     /** Something failed (logged); the screen shows a notice. */
     val failed: Boolean = false,
 ) {
-    val listsStale: Boolean get() = ListsAge.isStale(listsInstalledAtUnix, nowMs)
+    /** The «más de 7 días» line: only for a date that was read (an unknown one is said by [listsAge]). */
+    val listsStale: Boolean get() = ListsAge.state(listsInstalledAtUnix, nowMs) == ListsAgeState.OLD
+
+    val listsAge: ListsAgeState get() = ListsAge.state(listsInstalledAtUnix, nowMs)
 }
 
 /**

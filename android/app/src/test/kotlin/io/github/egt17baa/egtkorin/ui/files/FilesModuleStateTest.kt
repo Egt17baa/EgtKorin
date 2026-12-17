@@ -77,6 +77,8 @@ internal fun homeShield(files: FilesModuleState): Shield =
         settings = Settings(filterEnabled = true, appScanEnabled = true),
         apps = PROTECTING,
         files = files,
+        listsInstalledAtUnix = 1_700_000_000,
+        nowMs = 1_700_000_000_000,
     ).shield
 
 @OptIn(ExperimentalCoroutinesApi::class)
