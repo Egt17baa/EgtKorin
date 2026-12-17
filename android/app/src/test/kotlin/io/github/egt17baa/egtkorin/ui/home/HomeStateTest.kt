@@ -453,12 +453,23 @@ class HomeStateTest {
         assertEquals(Shield.Partial(emptySet(), emptySet(), null, FilesGap.NO_ACCESS), s.shield)
     }
 
-    /** Ruling m6: a file analysed only in part keeps the shield partial and the Files card not «Activo». */
+    /**
+     * Ruling m6 as amended (decisions-7 §5.2 b2): a file whose partial analysis is a failure keeps the shield partial
+     * and the Files card not «Activo»; a declared limit alone (counted in `partial`, not in `partialFailures`) does
+     * not.
+     */
     @Test
     fun a_partial_analysis_is_partial() {
-        val s = state(filtering, files = FILES_PROTECTING.copy(partial = 1))
+        val s = state(filtering, files = FILES_PROTECTING.copy(partial = 1, partialFailures = 1))
         assertEquals(Shield.Partial(emptySet(), emptySet(), null, FilesGap.SOME_UNANALYSED), s.shield)
         assertEquals(ModuleStatus.NotReady, s.modules.single { it.kind == ModuleKind.Files }.status)
+
+        val declared = state(filtering, files = FILES_PROTECTING.copy(partial = 1))
+        assertEquals(Shield.Protected, declared.shield)
+        assertEquals(
+            state(filtering, files = FILES_PROTECTING).modules.single { it.kind == ModuleKind.Files }.status,
+            declared.modules.single { it.kind == ModuleKind.Files }.status,
+        )
     }
 
     /** Audit C-6: with file alerts not shown, a risk found in a file reaches no one; the module backs no claim. */

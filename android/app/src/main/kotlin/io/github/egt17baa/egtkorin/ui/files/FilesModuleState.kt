@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.files
 
 import android.os.Build
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -104,6 +105,12 @@ data class FilesModuleState(
     val accessUnknown: Boolean = false,
     /** Rows with no match whose analysis is incomplete (listed as «Análisis parcial», never «Sin coincidencias»). */
     val partial: Int = 0,
+    /**
+     * Of [partial], the rows whose incompleteness is a **failure** (decisions-7 §5.2 b2): every issue but a declared
+     * limit alone ([FileLimits.declaredOnly], `hash_only_format`), an unknown code and a partial row without any issue
+     * included. Only these hold the module; a declared limit is still listed and counted in [partial].
+     */
+    val partialFailures: Int = 0,
     /** Rows with no match and a complete analysis: only counted, never listed. */
     val noMatch: Int = 0,
     /** Folders under the watched ones left to the 15-minute check (over the 64 folders a watch may hold). */
@@ -223,9 +230,11 @@ data class FilesModuleState(
             }
 
     /**
-     * What keeps the files' analysis from backing the claim, whatever the access and the first pass. Ruling m6: a
-     * partial analysis (a time or size limit, an encrypted or broken archive) keeps the module partial until the file
-     * is analysed complete or gone; it is never acknowledged away.
+     * What keeps the files' analysis from backing the claim, whatever the access and the first pass. Ruling m6 as
+     * amended (decisions-7 §5.2 b2): a partial analysis that is a failure (a time or size limit, an encrypted or
+     * broken archive, any code this app does not know) keeps the module partial until the file is analysed complete
+     * or gone; it is never acknowledged away. A declared limit alone (`hash_only_format`) does not: the file stays
+     * «Análisis parcial», counted in [partial].
      */
     private val analysisGap: FilesGap?
         get() =
@@ -233,7 +242,7 @@ data class FilesModuleState(
                 hashListAt == null -> FilesGap.NO_HASH_LIST
                 rowListTimes.any { it != hashListAt } -> FilesGap.NOT_REMATCHED
                 analyzerUnstable || unanswered > 0 -> FilesGap.ANALYZER_NOT_ANSWERING
-                hashed > 0 || unscanned > 0 || partial > 0 || unanalysed > 0 -> FilesGap.SOME_UNANALYSED
+                hashed > 0 || unscanned > 0 || partialFailures > 0 || unanalysed > 0 -> FilesGap.SOME_UNANALYSED
                 else -> null
             }
 
@@ -553,6 +562,8 @@ private fun stored(
             unanswered = rows.count { r -> ANALYZER_UNAVAILABLE in r.issues },
             unanalysed = rows.count { r -> r.issues.any(UNANALYSED::contains) },
             partial = noMatch.count { r -> r.status != FileStatus.COMPLETE },
+            partialFailures =
+                noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
             noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },
             quarantine = quarantine,
         )
