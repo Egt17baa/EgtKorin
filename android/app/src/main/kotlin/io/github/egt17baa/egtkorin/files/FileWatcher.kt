@@ -97,6 +97,13 @@ class FileWatcher(
     private var cleanAtMs: Long? = null
     private var commits = 0L
 
+    /**
+     * Under [lock]: when (by [elapsedMs]) the last walk started, clean or not, and whether a re-walk was asked for by
+     * a publish that found the bound passed ([publish], review NR3-4) and has not started yet.
+     */
+    private var walkedAtMs: Long? = null
+    private var rewalkAsked = false
+
     /** The events of the current [BURST_WINDOW_NS] window ([counted]). */
     private val burstLock = Any()
     private var burstStart = Long.MIN_VALUE
@@ -130,6 +137,8 @@ class FileWatcher(
         val (dropsBefore, commitsBefore) =
             synchronized(lock) {
                 walks++
+                walkedAtMs = startedMs
+                rewalkAsked = false
                 drops to commits
             }
         var walked = false
@@ -275,15 +284,27 @@ class FileWatcher(
         drops++
     }
 
-    fun coverage(): WatchCoverage =
+    fun coverage(): WatchCoverage = synchronized(lock) { coverageLocked() }
+
+    /** Under [lock]: the coverage as it reads now. */
+    private fun coverageLocked(): WatchCoverage =
+        WatchCoverage(
+            watched.keys.toList(),
+            overflow.toList(),
+            missing.toList(),
+            unlisted = dropped || walks > 0,
+            stale = stale(),
+        )
+
+    /**
+     * Whether the host's backstop should re-walk now: no walk known, or the last one started [periodMs] ago or more
+     * (or ahead of the monotonic clock). Read every minute by the host (review NR3-4).
+     */
+    fun rewalkDue(periodMs: Long = REWALK_PERIOD_MS): Boolean =
         synchronized(lock) {
-            WatchCoverage(
-                watched.keys.toList(),
-                overflow.toList(),
-                missing.toList(),
-                unlisted = dropped || walks > 0,
-                stale = stale(),
-            )
+            val at = walkedAtMs ?: return@synchronized true
+            val now = elapsedMs()
+            now < at || now - at >= periodMs
         }
 
     /** Under [lock]: no clean re-walk known, or one older than two periods (or ahead of the monotonic clock). */
@@ -302,6 +323,8 @@ class FileWatcher(
                     overflow.clear()
                     missing.clear()
                     cleanAtMs = null
+                    walkedAtMs = null
+                    rewalkAsked = false
                 }
             }
         all.forEach { contained("stop") { it.stop() } }
@@ -538,8 +561,29 @@ class FileWatcher(
         return if (files.size > left) -1 else left - files.size
     }
 
+    /**
+     * Publishes the coverage as it reads now. Review NR3-4 (director decisions-7 §15.5): a publish that finds no walk
+     * started within two periods (a phone asleep for hours: the monotonic clock counts the sleep) publishes it stale,
+     * never complete, and asks for a re-walk at once ([handOff]), once: the stale state lasts one re-walk. A walk that
+     * ran and was not clean asks for none here (no loop): the host's tick re-walks it every period.
+     */
     private fun publish() {
-        liveState.value = coverage()
+        val (now, ask) =
+            synchronized(lock) {
+                val c = coverageLocked()
+                val ask = c.stale && overdue() && !rewalkAsked
+                if (ask) rewalkAsked = true
+                c to ask
+            }
+        liveState.value = now
+        if (ask) contained("re-walk") { handOff { contained("re-walk") { refresh() } } }
+    }
+
+    /** Under [lock]: a walk started in this run, and none for more than two periods (or one ahead of the clock). */
+    private fun overdue(): Boolean {
+        val at = walkedAtMs ?: return false
+        val now = elapsedMs()
+        return now < at || now - at > 2 * REWALK_PERIOD_MS
     }
 
     /**

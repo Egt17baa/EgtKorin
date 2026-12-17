@@ -64,12 +64,16 @@ class FileWatchHost(
                     recoverWhileAsked()
                 }
         }
-        // The watcher's own backstop (director decisions-7 §11): every period it re-walks its folders, then publishes
-        // the coverage as it reads now, so a re-walk that is not clean for two periods shows (never «Tiempo real»).
+        // The watcher's own backstop (director decisions-7 §11, §15.5): a tick every minute of awake time re-walks the
+        // folders once a period passed since the last walk (by the monotonic clock, which counts deep sleep: the first
+        // tick after a night asleep re-walks before it publishes), then publishes the coverage as it reads now, so a
+        // re-walk that is not clean for two periods shows (never «Tiempo real»).
         scope.launch {
             while (true) {
-                delay(rewalkMs)
-                contained("watch re-walk") { watcher.refresh() }
+                delay(minOf(TICK_MS, rewalkMs))
+                if (contained("watch age") { watcher.rewalkDue(rewalkMs) } != false) {
+                    contained("watch re-walk") { watcher.refresh() }
+                }
                 contained("watch publish") { watcher.republish() }
             }
         }
@@ -207,6 +211,9 @@ class FileWatchHost(
         const val CAUSE_DEBOUNCE = "debounce-overflow"
         const val CAUSE_BACKOFF = "backoff"
         const val CAUSE_OTHER = "other"
+
+        /** The backstop's tick (review NR3-4): what a stale coverage can last after waking when nothing publishes. */
+        const val TICK_MS = 60_000L
 
         /** How long after a request the recovery scan runs: a download raises many MediaStore changes. */
         const val RECOVERY_QUIET_MS = 3_000L

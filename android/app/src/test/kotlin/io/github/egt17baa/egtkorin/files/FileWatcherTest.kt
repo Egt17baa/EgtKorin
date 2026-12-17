@@ -141,12 +141,15 @@ class FileWatcherTest {
     @Test
     fun no_clean_re_walk_for_two_periods_is_not_complete() {
         var now = 1_000L
+        // Held: the publish past the bound asks for a re-walk (review NR3-4), run here by the last refresh.
+        val later = ArrayDeque<() -> Unit>()
         val w =
             FileWatcher(
                 listOf(WatchedRoot(download, 2)),
                 factory,
                 {},
                 StorageAccess { granted },
+                handOff = { later += it },
                 elapsedMs = { now },
             )
         w.start()
