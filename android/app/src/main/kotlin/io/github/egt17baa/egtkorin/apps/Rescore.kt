@@ -10,7 +10,10 @@ private const val RANK_LOW = 0
 private const val RANK_MEDIUM = 1
 private const val RANK_HIGH = 2
 
-/** Only these verdicts enter the hold, stored and new: never KNOWN_MALWARE, UNSCANNED or NOT_RATED. */
+/**
+ * Only these verdicts enter the hold as stored ones: never KNOWN_MALWARE, UNSCANNED or NOT_RATED. A new one may also be
+ * undetermined (NOT_RATED on a full analysis, [keepsOverUndetermined]).
+ */
 private val RATED_VERDICTS = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW)
 
 /** Statuses a re-score keeps as they are: an incomplete analysis is never completed by re-scoring. */
@@ -110,9 +113,23 @@ private fun holds(
     facts: AppFacts,
 ): Boolean =
     stored.verdict in RATED_VERDICTS &&
-        verdict in RATED_VERDICTS &&
-        rank(verdict) <= rank(stored.verdict) &&
+        (notHigher(stored, verdict) || keepsOverUndetermined(stored, verdict)) &&
         stored.reasons.any { it !in reasons && factUnknown(it, facts) }
+
+/** A rated [verdict] of the same or a lower level than [stored]'s. */
+private fun notHigher(
+    stored: AppScanResultEntity,
+    verdict: AppVerdict,
+): Boolean = verdict in RATED_VERDICTS && rank(verdict) <= rank(stored.verdict)
+
+/**
+ * Decisions-7 §9.2 ruling 3: a new undetermined verdict (NOT_RATED: [holds] only sees full analyses) never lowers a
+ * stored HIGH or MEDIUM. A stored LOW is not kept as a level over it: not knowing never stands as a low risk.
+ */
+private fun keepsOverUndetermined(
+    stored: AppScanResultEntity,
+    verdict: AppVerdict,
+): Boolean = verdict == AppVerdict.NOT_RATED && stored.verdict != AppVerdict.LOW
 
 /** The fact [reason] rests on is unknown in [facts]; a reason that rests on no such fact never is. */
 private fun factUnknown(

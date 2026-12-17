@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
 import io.github.egt17baa.egtkorin.apps.ScanProgress
 import io.github.egt17baa.egtkorin.apps.isTrusted
+import io.github.egt17baa.egtkorin.apps.undetermined
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
@@ -39,11 +40,12 @@ data class AppsModuleState(
     /** The `FULL` work is RUNNING (not merely enqueued for a retry). */
     val fullRunning: Boolean = false,
     val progress: ScanProgress = ScanProgress.IDLE,
-    /** Rows not FAILED. */
+    /** Rows not FAILED and not undetermined. */
     val scanned: Int = 0,
     val knownMalware: Int = 0,
     /** High-risk rows the user does not trust. */
     val high: Int = 0,
+    /** FAILED rows, and those whose level is undetermined (decisions-7 §9.2). */
     val failed: Int = 0,
     val root: Set<RootSignal> = emptySet(),
     /**
@@ -187,7 +189,8 @@ private fun stored(
 ): (AppsModuleState) -> AppsModuleState {
     val trustBy = trust.associateBy { it.packageName }
     val standing = rows.map { AlertPolicy.standing(it, isTrusted(it, trustBy[it.packageName])) }
-    val failed = rows.count { it.status == ScanStatus.FAILED }
+    // Decisions-7 §9.2: an app with no level because a fact could not be read counts as not analysed.
+    val failed = rows.count { it.status == ScanStatus.FAILED || undetermined(it) }
     return {
         it.copy(
             enabled = settings.appScanEnabled,

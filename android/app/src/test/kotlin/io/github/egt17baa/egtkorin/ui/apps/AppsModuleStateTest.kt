@@ -195,6 +195,30 @@ class AppsModuleStateTest {
         }
 
     /**
+     * Decisions-7 §9.2 ruling 2: an app whose level is undetermined counts exactly as an app that could not be
+     * analysed: not among the scanned, among the failed, and the module does not back «Estás protegido». The rows
+     * stored before this rule as a LOW with an unknown mark count the same way.
+     */
+    @Test
+    fun undetermined_rows_count_as_not_analysed() =
+        runTest {
+            val marks = listOf("?ACCESSIBILITY_ACTIVE")
+            fake.rows.value =
+                listOf(
+                    scanRow("com.a", AppVerdict.NOT_RATED, ScanStatus.PARTIAL, reasons = marks)
+                        .copy(fullAnalysis = true),
+                    scanRow("com.b", AppVerdict.LOW, ScanStatus.PARTIAL, reasons = marks),
+                    scanRow("com.c", AppVerdict.LOW),
+                    scanRow("com.d", AppVerdict.HIGH, ScanStatus.PARTIAL, reasons = listOf("SMS") + marks),
+                )
+            val seen = follow()
+
+            assertEquals(2, seen.last().failed)
+            assertEquals(2, seen.last().scanned)
+            assertFalse(seen.last().protects)
+        }
+
+    /**
      * Review S-m2: until the hash list is read, nothing is claimed and no «no hash list» is said: the list is pending.
      * A failed read is read as no list (fail-safe), not as pending.
      */

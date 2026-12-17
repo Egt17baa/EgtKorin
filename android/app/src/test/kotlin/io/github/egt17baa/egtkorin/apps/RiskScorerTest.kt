@@ -390,4 +390,87 @@ class RiskScorerTest {
         assertEquals(listOf(ACCESSIBILITY_ACTIVE), unknownFacts(stored))
         assertEquals(listOf(SMS, UNKNOWN_SOURCE), AlertPolicy.highReasons(stored))
     }
+
+    /**
+     * Decisions-7 §9.2 ruling 1: the scorer scores twice, each unknown fact absent and present. For each of the six
+     * facts, a case where its presence raises the level is undetermined (no level), and a case where it does not keeps
+     * the level, complete. The overlay is one of the six: an unread AppOps answer is not a known «asks for it».
+     */
+    @Test
+    fun installed_two_scores_differ_for_each_unknown_fact_is_undetermined() {
+        val raising =
+            mapOf(
+                "accessibility" to
+                    facts(
+                        accessibilityEnabled = null,
+                        declaresAccessibilityService = true,
+                        overlayAllowed = true,
+                        granted = setOf(SEND_SMS),
+                    ),
+                "admin" to facts(deviceAdminActive = null, declaresDeviceAdmin = true),
+                "listener" to
+                    facts(
+                        notificationListenerEnabled = null,
+                        declaresNotificationListener = true,
+                        granted = setOf(READ_SMS),
+                    ),
+                "overlay" to facts(overlayAllowed = null, requested = setOf(SYSTEM_ALERT_WINDOW), origin = sideloaded),
+                "launcher" to
+                    facts(hiddenFromLauncher = null, origin = sideloaded, requested = setOf(REQUEST_INSTALL_PACKAGES)),
+                "source" to
+                    facts(deviceAdminActive = true, declaresDeviceAdmin = true, origin = InstallOrigin.UNREADABLE),
+            )
+        raising.forEach { (name, f) ->
+            val risk = RiskScorer.scoreInstalled(f)
+            assertTrue(name, risk.undetermined)
+            assertTrue(name, risk.unknown.isNotEmpty())
+            risk.unknown.forEach { assertFalse(name, it in risk.reasons) }
+        }
+        val standing =
+            mapOf(
+                "accessibility" to facts(accessibilityEnabled = null, declaresAccessibilityService = true),
+                "admin" to
+                    facts(
+                        deviceAdminActive = null,
+                        declaresDeviceAdmin = true,
+                        accessibilityEnabled = true,
+                        overlayAllowed = true,
+                        granted = setOf(SEND_SMS),
+                    ),
+                "listener" to facts(notificationListenerEnabled = null, declaresNotificationListener = true),
+                "overlay" to facts(overlayAllowed = null, requested = setOf(SYSTEM_ALERT_WINDOW)),
+                "launcher" to facts(hiddenFromLauncher = null),
+                "source" to facts(origin = InstallOrigin.UNREADABLE),
+            )
+        standing.forEach { (name, f) ->
+            val risk = RiskScorer.scoreInstalled(f)
+            assertFalse(name, risk.undetermined)
+            assertTrue(name, risk.unknown.isEmpty())
+            assertEquals(name, RiskScorer.score(f), risk)
+        }
+    }
+
+    /**
+     * Decisions-7 §9.2 [lead]: a store's package name that cannot be checked (its flags unreadable, no pinned signer)
+     * is UNREADABLE, and no longer silences the rules that need an unknown source: H3's app is undetermined, never LOW.
+     * One that names a store which is not installed (a dropper that removed itself) is no system app: UNKNOWN, accused.
+     */
+    @Test
+    fun installed_store_name_that_cannot_be_checked_leaves_the_level_undetermined() {
+        val unchecked = InstallSource("com.android.vending", "com.android.vending", null, installerIsSystem = null)
+        assertEquals(InstallOrigin.UNREADABLE, KnownStores.originOf(unchecked))
+        val dropper =
+            facts(
+                origin = KnownStores.originOf(unchecked),
+                hiddenFromLauncher = true,
+                requested = setOf(REQUEST_INSTALL_PACKAGES),
+            )
+        val risk = RiskScorer.scoreInstalled(dropper)
+        assertTrue(risk.undetermined)
+        assertEquals(listOf(UNKNOWN_SOURCE), risk.unknown)
+
+        val gone = unchecked.copy(installerIsSystem = false)
+        assertEquals(InstallOrigin.UNKNOWN, KnownStores.originOf(gone))
+        assertEquals(RiskLevel.HIGH, RiskScorer.scoreInstalled(dropper.copy(origin = KnownStores.originOf(gone))).level)
+    }
 }

@@ -8,7 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
 import io.github.egt17baa.egtkorin.apps.isTrusted
-import io.github.egt17baa.egtkorin.apps.unknownFacts
+import io.github.egt17baa.egtkorin.apps.undetermined
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -40,8 +40,8 @@ data class AppRow(
     val trusted: Boolean,
     val system: Boolean,
     /**
-     * A LOW whose analysis could not read a fact that would raise it (general audit A-I3): shown as «Riesgo sin
-     * determinar», never as «Riesgo bajo».
+     * No level, because the analysis could not read a fact that would change it (general audit A-I3, decisions-7
+     * §9.2, [io.github.egt17baa.egtkorin.apps.undetermined]): shown as «Riesgo sin determinar», never as a level.
      */
     val undetermined: Boolean = false,
 )
@@ -69,7 +69,7 @@ private val ORDER =
 private fun sortRank(row: AppRow): Int = ORDER.indexOf(if (row.undetermined) AppVerdict.UNSCANNED else gravity(row))
 
 /**
- * KNOWN_MALWARE, HIGH, UNSCANNED (and FAILED, and an undetermined LOW), MEDIUM, LOW, NOT_RATED; then by label, then by
+ * KNOWN_MALWARE, HIGH, UNSCANNED (and FAILED, and an undetermined app), MEDIUM, LOW, NOT_RATED; then by label, then by
  * package.
  */
 fun sortRows(rows: List<AppRow>): List<AppRow> =
@@ -109,7 +109,7 @@ fun appRow(
         trackers = row.trackers.size,
         trusted = row.verdict != AppVerdict.KNOWN_MALWARE && isTrusted(row, trust),
         system = row.system,
-        undetermined = row.verdict == AppVerdict.LOW && unknownFacts(row.reasons).isNotEmpty(),
+        undetermined = undetermined(row),
     )
 
 data class AppListState(

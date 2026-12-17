@@ -136,7 +136,7 @@ internal fun verdictTitle(row: AppRow): Int =
         }
 
         AppVerdict.NOT_RATED -> {
-            R.string.apps_verdict_not_rated
+            if (row.undetermined) R.string.apps_risk_undetermined else R.string.apps_verdict_not_rated
         }
 
         AppVerdict.UNSCANNED -> {
