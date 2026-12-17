@@ -51,7 +51,6 @@ Copiadas una a una de `docs/legal/fuentes-de-datos.md`, ficha `echap-stalkerware
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
 | CI-P01 | `android.md:1254`, línea de 133 caracteres (hay 225 de más de 120 y ninguna regla de longitud) | T5 | Plan 6 (pasada de estilo de docs) |
-| CI-P02 | `formats.md:1443` dice «`minSdk` 26» para el `.so` de Android; es 34 | T6e, CI m1 | Plan 6 (lote de docs) |
 | CI-P03 | Ancla de la regex de `minSdk` en `check_apk_cert.py` (hoy falla cerrado) | firma m1 | Plan 6 |
 | CI-P04 | Redacción de la documentación de la compilación de prueba | 7b m4 | Plan 6 (lote de docs) |
 | CI-P05 | `check_notice_covers` en `release.yml` y la prueba (= P6-01) | 7c m2 | Plan 6 |
@@ -68,8 +67,6 @@ Copiadas una a una de `docs/legal/fuentes-de-datos.md`, ficha `echap-stalkerware
 | CI-P16 | DEP-5b-03: el árbol de `cargo-about` no se audita (solo compilación; salida comprobada por diff) | DEP-5b-03 | Plan 6 (límites conocidos de `android.md`) |
 | CI-P17 | Legal M11: plantilla de issue y «te indicaremos» (= P6-02) | CI m6 | Plan 6 |
 | CI-P18 | Decisión del titular antes de fusionar a `main`: la puerta de Echap bloquea toda la publicación programada de listas desde `main` (adenda §5, desviación 6; confirmación C.2 de §18 pendiente) | CI, «declinado» | Plan (ii) |
-| CI-N1 | `android.md:1333-1335`: la fila de la API 35 dice «sin imagen», pero existe el job `emulator (35, google_apis)` (solo los disparadores de la vigilancia, no `tapOptions`) | CI m2 | Plan 6 (lote de docs) |
-| CI-N2 | `android.md:697`: la frase «Protección activa» compara dos cadenas idénticas | CI m3 | Plan 6 (lote de docs) |
 | CI-N3 | SDK 35 y 36 prometen «Tiempo real» pero sus checks no son obligatorios (= P6-04) | CI m9 | Plan 6 |
 | CI-N4 | `check_notice_covers.py:19` solo mira las fuentes `CC-BY-4.0` de la instantánea que se envía; BSD-2 y MIT solo desde `data/sources.json` | CI m10 | Plan 6 |
 | CI-N5 | `core.yml:158-162` fija `cargo +1.100.1`, la versión de la toolchain está en tres sitios | CI m12 | Plan 6 |

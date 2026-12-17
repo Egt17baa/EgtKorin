@@ -80,7 +80,7 @@ EXPECTED_IDS = (
     # decisions 6 §19.2
     ["P6-0%d" % n for n in range(1, 8)] + ["5C-01", "5C-02", "II-01", "II-02", "LEG-01"]
     # CI table: the CAN-WAIT and MUST rows with a home, and the new minors parked from the review
-    + ["CI-P%02d" % n for n in range(1, 19)] + ["CI-N%d" % n for n in range(1, 6)]
+    + ["CI-P%02d" % n for n in range(1, 19) if n != 2] + ["CI-N%d" % n for n in range(3, 6)]
     # core table: every CAN-WAIT row (the numbers are the table's own rows)
     + ["CORE-P%02d" % n for n in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 20, 21, 22, 24, 25, 26, 27, 28, 30)]
     + ["CORE-N1", "CORE-N2"]

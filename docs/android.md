@@ -694,7 +694,7 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   `rememberSaveable` y `BackHandler`); navigation-compose no es dependencia y cuatro pantallas no lo justifican.
   Inicio; «Red» lleva a Registro de bloqueos y Excepciones; «Avanzado» y la cabecera, a Ajustes; «Apps» sigue en
   «Próximamente» (Plan 5).
-- **Escudo**: «Protección activa» (hasta la Tarea 29, «Protección activa»; dictamen de la revisión final, I1) solo con el filtro `Active` sin phishing ni malware en `missing` y sin DNS privado
+- **Escudo**: «Protección activa» (hasta la Tarea 29, «Estás protegido»; dictamen de la revisión final, I1) solo con el filtro `Active` sin phishing ni malware en `missing` y sin DNS privado
   estricto. Si falta phishing o malware distingue «Desactivado por ti» (no está en los ajustes) de «Aún no
   disponible» (está activado pero sin lista instalada). Anuncios y rastreadores no cambian el escudo. `Fallback`,
   `Error` y `Error("engine unavailable")` usan los textos fijados por la spec; sin bucle de reintentos: basta con
@@ -1339,7 +1339,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
 - **Toque en un aviso en API 34 y 35** (revisión final, T16 menor 1): `AppScanEndToEndTest.tapOptions()` tiene una
   rama para API 34 y 35. Desde 2026-12-11 la matriz de la CI es 34, 37.0 y 37.2, así que la rama de la API 34 se
-  ejecuta en la CI; la API 35 sigue sin imagen.
+  ejecuta en la CI; la API 35 tiene el job `emulator (35, google_apis)` (solo medición: los dos disparadores de
+  `WatchEndToEndTest`, no `tapOptions`), así que esa rama no se ejecuta allí.
 - **Permiso de notificaciones** (siempre aplica en Android 14+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
   la pestaña Apps cambia según la respuesta.

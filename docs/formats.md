@@ -1440,7 +1440,7 @@ compilar (`compile_error!`) si cualquier configuración lo cambia a `abort`. El 
 `bad signature`, `file hash does not match manifest`). Si ya hay una excepción Java pendiente (p.
 ej. `OutOfMemoryError`), se deja esa.
 
-Las `.so` de Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `minSdk` 26) se enlazan con
+Las `.so` de Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `minSdk` 34) se enlazan con
 `-z max-page-size=16384` (`core/.cargo/config.toml`): todos los segmentos `LOAD` tienen alineación
 `0x4000` (páginas de 16 KB). Cargo lee esa configuración desde el directorio actual y una variable
 `RUSTFLAGS` la sustituye: compilar desde `core/` y sin `RUSTFLAGS`. La feature `jvm-test` (prueba en
