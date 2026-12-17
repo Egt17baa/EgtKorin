@@ -20,6 +20,8 @@ use zip::{CompressionMethod, ZipWriter};
 mod axml_writer;
 #[path = "support/dex.rs"]
 mod dex;
+#[path = "support/zip_lookalikes.rs"]
+mod zip_lookalikes;
 use axml_writer::{A, app_manifest, build_tree, el, name, permission};
 
 const MIB: usize = 1024 * 1024;
@@ -2389,5 +2391,150 @@ fn pdf_offset_header_and_escaped_names_found() {
                 .findings
                 .is_empty()
         );
+    }
+}
+
+// ------------------------------------------- director ruling b1 (§5.2)
+
+/// Noise with no `P`, so it holds no ZIP signature of its own.
+fn noise_without_p(n: usize, seed: u8) -> Vec<u8> {
+    let mut v = noise(n + n / 8);
+    for b in &mut v {
+        *b ^= seed;
+    }
+    v.retain(|&b| b != b'P');
+    v.truncate(n);
+    v
+}
+
+/// Whether the file is read whole: no issue in `analyze_file`, and
+/// `scan_bytes` not incomplete.
+fn read_whole(f: &[u8]) -> bool {
+    let hashes = known(&[]);
+    let t = trackers();
+    analyze(f).issues.is_empty() && !scan_bytes("f.so", f, &scan_ctx(&hashes, &t)).incomplete
+}
+
+/// Acceptance (1): the four byte patterns of the project's own
+/// `libkorin_jni.so` that passed the old test are no ZIP: a library made
+/// of them reads complete, at the top level and nested in an APK-like ZIP.
+#[test]
+fn zip_lookalikes_in_machine_code_stay_complete() {
+    for (i, w) in zip_lookalikes::WINDOWS.iter().enumerate() {
+        let mut f = noise_without_p(5000, i as u8);
+        f.extend_from_slice(w);
+        f.extend_from_slice(&noise_without_p(70 * 1024, 0x5a));
+        assert!(read_whole(&f), "window {i}: {:?}", analyze(&f).issues);
+        let apk = stored(&[("lib/x86_64/libkorin_jni.so", &f)]);
+        assert!(analyze(&apk).issues.is_empty(), "nested window {i}");
+    }
+    let mut all = noise_without_p(1000, 8);
+    for w in zip_lookalikes::WINDOWS {
+        all.extend_from_slice(w);
+        all.extend_from_slice(&noise_without_p(300, 7));
+    }
+    all.extend_from_slice(&noise_without_p(70 * 1024, 9));
+    assert!(read_whole(&all), "{:?}", analyze(&all).issues);
+}
+
+/// Acceptance (2) besides the earlier M5 tests: a ZIP written as a stream
+/// (data descriptors, sizes 0 in the local headers), stored or deflated,
+/// hidden between junk with more than 64 KiB after it, is still found.
+#[test]
+fn hidden_streamed_zip_is_still_found() {
+    for method in [CompressionMethod::Stored, CompressionMethod::Deflated] {
+        let mut w = ZipWriter::new_stream(Vec::new());
+        let opts = SimpleFileOptions::default().compression_method(method);
+        w.start_file("payload.apk", opts).unwrap();
+        w.write_all(&noise(5000)).unwrap();
+        let z = w.finish().unwrap().into_inner();
+        let mut f = noise_without_p(3000, 1);
+        f.extend_from_slice(&z);
+        f.extend_from_slice(&noise_without_p(70 * 1024, 2));
+        assert!(has(&analyze(&f), "unreadable"), "{method:?}");
+        assert!(!read_whole(&f));
+        // Only the first entry's header, its data and its signed
+        // descriptor, then junk: the descriptor whose size matches says ZIP.
+        let first = &z[..z.windows(4).position(|w| w == b"PK\x01\x02").unwrap()];
+        let mut f = noise_without_p(3000, 3);
+        f.extend_from_slice(first);
+        f.extend_from_slice(&noise_without_p(70 * 1024, 4));
+        assert!(has(&analyze(&f), "unreadable"), "first entry {method:?}");
+    }
+}
+
+/// Acceptance (5): many headers that look like a streamed entry, none with
+/// a descriptor, cost a bounded search: on the clock it ends as
+/// `time_limit`, and without one it is never complete.
+#[test]
+fn many_descriptor_searches_end_bounded_never_clean() {
+    let mut f = noise_without_p(1000, 4);
+    let mut header = b"PK\x03\x04\x14\x00\x08\x00\x08\x00".to_vec();
+    header.extend_from_slice(&[0; 16]);
+    header.extend_from_slice(&5u16.to_le_bytes());
+    header.extend_from_slice(&0u16.to_le_bytes());
+    header.extend_from_slice(b"a.txt");
+    for _ in 0..3000 {
+        f.extend_from_slice(&header);
+        f.extend_from_slice(&noise_without_p(64, 5));
+    }
+    f.extend_from_slice(&noise_without_p(70 * 1024, 6));
+    let a = analyze(&f);
+    assert!(!a.issues.is_empty(), "no clock: {:?}", a.issues);
+    let a = analyze_with(&f, &FileLimits::default(), &Counter::after(2));
+    assert!(has(&a, "time_limit"), "{:?}", a.issues);
+    let hashes = known(&[]);
+    let t = trackers();
+    assert!(scan_bytes("f.bin", &f, &scan_ctx(&hashes, &t)).incomplete);
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
+    /// Acceptance (3): junk, then a ZIP written by the `zip` crate, then
+    /// more than 66 KiB of junk (so its end record is not found) is never
+    /// read whole.
+    #[test]
+    fn zip_between_junk_is_always_flagged(
+        head in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..2000),
+        tail_extra in 1usize..4096,
+        seed in proptest::prelude::any::<u8>(),
+        files in proptest::collection::vec(
+            ("[a-z]{1,12}(/[a-z]{1,8})?\\.[a-z]{1,4}", proptest::collection::vec(proptest::prelude::any::<u8>(), 0..3000)),
+            1..4,
+        ),
+        deflate in proptest::prelude::any::<bool>(),
+        stream in proptest::prelude::any::<bool>(),
+    ) {
+        let method = if deflate { CompressionMethod::Deflated } else { CompressionMethod::Stored };
+        let opts = SimpleFileOptions::default().compression_method(method);
+        let z = if stream {
+            let mut w = ZipWriter::new_stream(Vec::new());
+            for (i, (n, d)) in files.iter().enumerate() {
+                w.start_file(format!("{i}{n}"), opts).unwrap();
+                w.write_all(d).unwrap();
+            }
+            w.finish().unwrap().into_inner()
+        } else {
+            let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+            for (i, (n, d)) in files.iter().enumerate() {
+                w.start_file(format!("{i}{n}"), opts).unwrap();
+                w.write_all(d).unwrap();
+            }
+            w.finish().unwrap().into_inner()
+        };
+        let mut f = head;
+        f.extend_from_slice(&z);
+        // Past the 66 KiB the end record is looked for in: with less, the ZIP
+        // is found by its end record and walked.
+        let mut tail = noise(66 * 1024 + tail_extra);
+        for b in &mut tail {
+            *b ^= seed;
+        }
+        f.extend_from_slice(&tail);
+        let hashes = known(&[]);
+        let t = trackers();
+        let a = analyze(&f);
+        proptest::prop_assert!(!a.issues.is_empty(), "{:?} {} {:02x?}", a.format, f.len(), &f[..16]);
+        proptest::prop_assert!(scan_bytes("f.bin", &f, &scan_ctx(&hashes, &t)).incomplete);
     }
 }

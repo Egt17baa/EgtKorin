@@ -1254,15 +1254,246 @@ fn plausible_local_header(b: &[u8]) -> bool {
         && (1..=4096).contains(&u16_at(26))
 }
 
-/// Whether `bytes` hold a plausible local file header anywhere (audit M5):
-/// for bytes that are not walked as a ZIP, a ZIP some reader may still open
-/// (by its local headers) that was not read.
+/// Director ruling b1 (decisions-7 §5.2): random access to the bytes the
+/// audit M5 search looks at, to confirm a candidate local header.
+trait LookAt {
+    fn len(&self) -> u64;
+    /// Reads up to `buf.len()` bytes at `off`; fewer only at the end.
+    fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<usize, WalkIssue>;
+    /// Checked before each block of a descriptor search.
+    fn expired(&self) -> bool;
+}
+
+impl LookAt for &[u8] {
+    fn len(&self) -> u64 {
+        <[u8]>::len(self) as u64
+    }
+
+    fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<usize, WalkIssue> {
+        let from = usize::try_from(off).map_or(<[u8]>::len(self), |o| o.min(<[u8]>::len(self)));
+        let n = buf.len().min(<[u8]>::len(self) - from);
+        buf[..n].copy_from_slice(&self[from..from + n]);
+        Ok(n)
+    }
+
+    fn expired(&self) -> bool {
+        false
+    }
+}
+
+struct ReaderAt<'a, R: Read + Seek + ?Sized> {
+    r: &'a mut R,
+    len: u64,
+    deadline: &'a dyn Deadline,
+}
+
+impl<R: Read + Seek + ?Sized> LookAt for ReaderAt<'_, R> {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<usize, WalkIssue> {
+        if off >= self.len {
+            return Ok(0);
+        }
+        let want = buf
+            .len()
+            .min(usize::try_from(self.len - off).unwrap_or(usize::MAX));
+        self.r
+            .seek(SeekFrom::Start(off))
+            .map_err(|_| WalkIssue::Unreadable)?;
+        let mut got = 0;
+        while got < want {
+            match self.r.read(&mut buf[got..want]) {
+                Ok(0) => return Err(WalkIssue::Unreadable),
+                Ok(n) => got += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return Err(WalkIssue::Unreadable),
+            }
+        }
+        Ok(got)
+    }
+
+    fn expired(&self) -> bool {
+        self.deadline.expired()
+    }
+}
+
+/// Signatures of the records that may follow an entry's data: another local
+/// header, a data descriptor, a directory record, the end records (ZIP64
+/// too), a digital signature or archive extra data.
+const NEXT_RECORDS: [[u8; 2]; 8] = [
+    [3, 4],
+    [7, 8],
+    [1, 2],
+    [5, 6],
+    [6, 6],
+    [6, 7],
+    [5, 5],
+    [6, 8],
+];
+
+/// Whether a ZIP record starts at `off`, or the bytes end there.
+fn record_or_end(src: &mut dyn LookAt, off: u64) -> Result<bool, WalkIssue> {
+    if off == src.len() {
+        return Ok(true);
+    }
+    let mut sig = [0u8; 4];
+    Ok(src.read_at(off, &mut sig)? == 4
+        && sig.starts_with(b"PK")
+        && NEXT_RECORDS.contains(&[sig[2], sig[3]]))
+}
+
+/// Bytes a descriptor search may still look at in one M5 search, shared by
+/// every candidate (director ruling b1, acceptance 5). When it runs out the
+/// candidate counts as a ZIP: undecided is never "no ZIP".
+struct SearchBudget(u64);
+
+/// Director ruling b1: whether the plausible local header at `at` is the
+/// start of an entry a ZIP reader could read, not bytes that look like one
+/// (x86-64 code comparing against `PK\3\4`). Its name is there and is a
+/// name (no NUL or other control byte), and where its own sizes say its
+/// data ends comes a ZIP record or the end of the bytes.
+///
+/// With the data-descriptor flag (bit 3) the sizes in the header may be 0:
+/// a streaming writer (`java.util.zip.ZipOutputStream`, the `zip` crate's
+/// stream writer, Info-ZIP to a pipe) writes them in the descriptor after
+/// the data. The descriptor is then searched for: at some offset `p` past
+/// the data start `d`, either `PK\7\8` with a compressed size of `p - d`
+/// (4 or 8 bytes), which a streaming reader takes as the entry's end, or
+/// the same descriptor without its optional signature followed by a ZIP
+/// record or the end. A writer's output always passes:
+/// APPNOTE 4.3.9 puts the descriptor right after the compressed data, so
+/// its compressed size is exactly `p - d`, and after it comes the next
+/// entry's local header, the central directory or, cut short, the end.
+/// The search is bounded by `budget` and by the clock.
+fn confirms_local_header(
+    src: &mut dyn LookAt,
+    at: u64,
+    budget: &mut SearchBudget,
+) -> Result<bool, WalkIssue> {
+    let mut h = [0u8; LFH_LEN as usize];
+    if src.read_at(at, &mut h)? < h.len() {
+        return Ok(false);
+    }
+    let field = |o: usize, n: usize| -> u64 {
+        h[o..o + n]
+            .iter()
+            .rev()
+            .fold(0, |v, &b| (v << 8) | u64::from(b))
+    };
+    let (flags, name_len, extra_len) = (field(6, 2), field(26, 2), field(28, 2));
+    let mut name = vec![0u8; name_len as usize];
+    if src.read_at(at + LFH_LEN, &mut name)? < name.len()
+        || name.iter().any(|&b| b < 0x20 || b == 0x7f)
+    {
+        return Ok(false);
+    }
+    let data = at + LFH_LEN + name_len + extra_len;
+    let mut size = field(18, 4);
+    if size == 0xFFFF_FFFF {
+        // ZIP64: the sizes are in the extra field (original, then
+        // compressed). Without them the entry's end is not known here.
+        let mut extra = vec![0u8; extra_len as usize];
+        if src.read_at(at + LFH_LEN + name_len, &mut extra)? < extra.len() {
+            return Ok(false);
+        }
+        let mut i = 0;
+        let mut found = None;
+        while let (Some(id), Some(n)) = (le_u16(&extra, i), le_u16(&extra, i + 2)) {
+            if id == 1 && n >= 16 {
+                found = le_u64(&extra, i + 12);
+                break;
+            }
+            i += 4 + n as usize;
+        }
+        match found {
+            Some(n) => size = n,
+            None => return Ok(true),
+        }
+    }
+    let descriptor = flags & 8 != 0;
+    if !(descriptor && size == 0) {
+        let Some(next) = data.checked_add(size) else {
+            return Ok(false);
+        };
+        if record_or_end(src, next)? {
+            return Ok(true);
+        }
+        // An unsigned descriptor (CRC and two sizes of 4 or 8 bytes).
+        return Ok(descriptor && (record_or_end(src, next + 12)? || record_or_end(src, next + 20)?));
+    }
+    find_descriptor(src, data, budget)
+}
+
+/// The descriptor search of [`confirms_local_header`] from the data start
+/// `data`, block by block.
+fn find_descriptor(
+    src: &mut dyn LookAt,
+    data: u64,
+    budget: &mut SearchBudget,
+) -> Result<bool, WalkIssue> {
+    const SLACK: usize = 24;
+    let mut buf = vec![0u8; READ_BLOCK as usize + SLACK];
+    let mut block = data;
+    while block < src.len() {
+        if src.expired() {
+            return Err(WalkIssue::TimeLimit);
+        }
+        let n = src.read_at(block, &mut buf)?;
+        let b = &buf[..n];
+        let span = n.min(READ_BLOCK as usize);
+        if budget.0 < span as u64 {
+            return Ok(true);
+        }
+        budget.0 -= span as u64;
+        for i in 0..span {
+            let p = block + i as u64;
+            let dist = p - data;
+            let signed = b.get(i..i + 4) == Some(DESCRIPTOR_MAGIC);
+            if signed && (le_u32(b, i + 8) == Some(dist) || le_u64(b, i + 8) == Some(dist)) {
+                return Ok(true);
+            }
+            let off = if signed { i + 4 } else { i };
+            // CRC, then the compressed size in 4 or 8 bytes.
+            if le_u32(b, off + 4) == Some(dist)
+                && record_or_end(src, p + off as u64 - i as u64 + 12)?
+            {
+                return Ok(true);
+            }
+            if le_u64(b, off + 4) == Some(dist)
+                && record_or_end(src, p + off as u64 - i as u64 + 20)?
+            {
+                return Ok(true);
+            }
+        }
+        block += span as u64;
+    }
+    Ok(false)
+}
+
+/// A new search budget: eight times the bytes plus 1 MiB.
+fn search_budget(len: u64) -> SearchBudget {
+    SearchBudget(len.saturating_mul(8).saturating_add(1 << 20))
+}
+
+/// Whether `bytes` hold a local file header anywhere (audit M5): for bytes
+/// that are not walked as a ZIP, a ZIP some reader may still open (by its
+/// local headers) that was not read. A candidate counts only when
+/// [`confirms_local_header`] confirms it (director ruling b1).
 pub(crate) fn contains_local_header(bytes: &[u8]) -> bool {
-    (0..bytes.len()).any(|i| bytes[i] == b'P' && plausible_local_header(&bytes[i..]))
+    let mut budget = search_budget(bytes.len() as u64);
+    let mut src = bytes;
+    (0..bytes.len()).any(|i| {
+        bytes[i] == b'P'
+            && plausible_local_header(&bytes[i..])
+            && confirms_local_header(&mut src, i as u64, &mut budget).unwrap_or(true)
+    })
 }
 
 /// [`contains_local_header`] on the `len` bytes of `r`, read in blocks of
-/// [`READ_BLOCK`] with `deadline` checked before each. A read error is
+/// [`READ_BLOCK`] with `deadline` checked before each (and before each
+/// block of a descriptor search). A read error is
 /// [`WalkIssue::Unreadable`], the deadline [`WalkIssue::TimeLimit`].
 pub(crate) fn reader_contains_local_header<R: Read + Seek + ?Sized>(
     r: &mut R,
@@ -1271,33 +1502,46 @@ pub(crate) fn reader_contains_local_header<R: Read + Seek + ?Sized>(
 ) -> Result<bool, WalkIssue> {
     // Bytes carried to the next block, so a header split by its edge is seen.
     let keep = LFH_LEN as usize - 1;
-    r.seek(SeekFrom::Start(0))
-        .map_err(|_| WalkIssue::Unreadable)?;
+    let mut budget = search_budget(len);
     let mut buf: Vec<u8> = Vec::with_capacity(READ_BLOCK as usize + keep);
-    let mut left = len;
+    // Offset of `buf[0]`, and of the next byte to read.
+    let mut base = 0u64;
+    let mut next = 0u64;
     loop {
         if deadline.expired() {
             return Err(WalkIssue::TimeLimit);
         }
+        r.seek(SeekFrom::Start(next))
+            .map_err(|_| WalkIssue::Unreadable)?;
         let n = (&mut *r)
-            .take(READ_BLOCK.min(left))
+            .take(READ_BLOCK.min(len - next))
             .read_to_end(&mut buf)
             .map_err(|_| WalkIssue::Unreadable)?;
-        left -= n as u64;
-        let end = left == 0 || n == 0;
+        next += n as u64;
+        let end = next == len || n == 0;
         // Positions before `decided` have every byte a header needs.
         let decided = if end {
             buf.len()
         } else {
             buf.len().saturating_sub(keep)
         };
-        if (0..decided).any(|i| buf[i] == b'P' && plausible_local_header(&buf[i..])) {
-            return Ok(true);
+        for i in 0..decided {
+            if buf[i] == b'P' && plausible_local_header(&buf[i..]) {
+                let mut src = ReaderAt {
+                    r: &mut *r,
+                    len,
+                    deadline,
+                };
+                if confirms_local_header(&mut src, base + i as u64, &mut budget)? {
+                    return Ok(true);
+                }
+            }
         }
         if end {
             return Ok(false);
         }
         buf.drain(..decided);
+        base += decided as u64;
     }
 }
 

@@ -809,6 +809,38 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   no se recorre, pero algún lector lo puede abrir por sus cabeceras locales, así que da `unreadable`
   (auditoría M5). Lo mismo vale para una entrada que no se recorre como ZIP, y `korin scan` marca
   `incomplete`. Se lee en bloques de 64 KiB con el plazo comprobado antes de cada uno.
+  Una cabecera verosímil solo cuenta si además lo confirma lo que la rodea (decisión del director
+  b1, decisions-7 §5.2). Antes de esto, el código máquina que compara con `0x04034b50` (cuatro casos
+  en la propia `libkorin_jni.so` x86-64) dejaba como no analizados el APK del proyecto y su biblioteca.
+  La confirmación pide dos cosas:
+  - su nombre está entero en los bytes y es un nombre: sin NUL ni otros bytes de control;
+  - donde sus propios tamaños dicen que acaban sus datos hay un registro de ZIP (`PK` con 3/4, 7/8,
+    1/2, 5/6, 6/6, 6/7, 5/5 o 6/8) o el final de los bytes. Con tamaños ZIP64, se toman los del campo
+    extra; si no están, la cabecera cuenta como ZIP.
+
+  Con el indicador de descriptor (bit 3) y tamaño 0, como escribe un escritor en flujo
+  (`ZipOutputStream` de Java, el `zip` de Rust, Info-ZIP a una tubería), el descriptor se busca tras
+  los datos. Vale de dos formas:
+  - `PK\x07\x08` con un tamaño comprimido (de 4 u 8 bytes) igual a la distancia desde el inicio de los
+    datos, que un lector en flujo toma como el fin de la entrada;
+  - el mismo descriptor sin firma, seguido de un registro o del final.
+
+  La salida de un escritor siempre lo cumple: APPNOTE 4.3.9 pone el descriptor justo detrás de los
+  datos comprimidos. La búsqueda comparte un presupuesto de 8 veces el tamaño más 1 MiB y comprueba el
+  plazo en cada bloque. Si se agota el presupuesto, la cabecera cuenta como ZIP (nunca «limpio»); si se
+  acaba el plazo, da `time_limit`.
+
+  **Límite declarado**: ya no se marca un ZIP sin registro de fin al final cuya primera entrada
+  confirmable falte. Por ejemplo, entradas sin descriptor cortadas antes del final de sus datos, o una
+  sola entrada sin directorio seguida de otros datos (en ese caso, nada sigue a sus datos donde sus
+  tamaños dicen). Android no abre eso como ZIP:
+  - `java.util.zip.ZipFile` necesita el registro de fin (AOSP `libcore/ojluni/.../ZipFile.java`, y
+    `libziparchive` `zip_archive.cc`, que lo busca en los últimos 64 KiB + 22 bytes);
+  - `ZipInputStream` solo lee cabeceras locales seguidas desde el principio del flujo (`readLOC`
+    devuelve `null` si los primeros 4 bytes no son `LOCSIG`).
+
+  Lo que deja de marcarse solo lo abre una herramienta que busca firmas en datos arbitrarios
+  (*carving*).
 
 **APK de primer nivel.** `apk` lleva `package`, `permissions`, `accessibility_service` (un `service`
 cuyo `android:permission` es `BIND_ACCESSIBILITY_SERVICE`), `notification_listener`
