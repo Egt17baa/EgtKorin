@@ -47,38 +47,60 @@ object FileIntents {
     const val EXTRA_ID = "io.github.egt17baa.egtkorin.files.ID"
     const val EXTRA_SHA256 = "io.github.egt17baa.egtkorin.files.SHA256"
 
+    /** The alert was swiped away: a broadcast to [FileActionReceiver] that only reports it as seen (I-2). */
+    const val ACTION_ALERT_SEEN = "io.github.egt17baa.egtkorin.files.SEEN"
+
+    /** The token of the alert an intent came from (`FileAlerts`): only that posted alert is reported as seen. */
+    const val EXTRA_POST = "io.github.egt17baa.egtkorin.files.POST"
+
     private const val SCHEME = "egtkorin-file"
     private const val MAX_PATH = 4096
     private const val PENDING_FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private val SHA256 = Regex("^[0-9a-fA-F]{64}$")
+    private val TOKEN = Regex("^[A-Z_]{1,16}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+    /** The intents an alert sends when the user taps it, one of its actions, or swipes it away. */
+    private val ALERT_ACTIONS =
+        setOf(
+            ACTION_FILE_DETAILS,
+            ACTION_QUARANTINE_RESTORE,
+            ACTION_QUARANTINE_DELETE,
+            ACTION_QUARANTINE_DETAILS,
+            ACTION_MOVE,
+            ACTION_ALERT_SEEN,
+        )
 
     /** «Ver detalles» and the tap of a file row's alert: the file's sheet, if its row is still stored. */
     fun details(
         context: Context,
         path: String,
+        post: String? = null,
     ): PendingIntent {
         val tag = FileAlerts.pathTag(path)
-        return activity(context, ACTION_FILE_DETAILS, tag) { putExtra(EXTRA_PATH, encode(path)) }
+        return activity(context, ACTION_FILE_DETAILS, tag) { putExtra(EXTRA_PATH, encode(path)).posted(post) }
     }
 
     /** «Restaurar»: the quarantine on [id]; the restore itself needs a tap in the app [N15]. */
     fun restore(
         context: Context,
         id: String,
-    ): PendingIntent = quarantine(context, ACTION_QUARANTINE_RESTORE, id)
+        post: String? = null,
+    ): PendingIntent = quarantine(context, ACTION_QUARANTINE_RESTORE, id, post)
 
     /** «Borrar»: the quarantine on [id]; deleting always asks for confirmation in the app [N15]. */
     fun delete(
         context: Context,
         id: String,
-    ): PendingIntent = quarantine(context, ACTION_QUARANTINE_DELETE, id)
+        post: String? = null,
+    ): PendingIntent = quarantine(context, ACTION_QUARANTINE_DELETE, id, post)
 
     /** «Ver detalles» and the tap of a moved file's alert: the quarantine on [id]. */
     fun quarantineDetails(
         context: Context,
         id: String,
-    ): PendingIntent = quarantine(context, ACTION_QUARANTINE_DETAILS, id)
+        post: String? = null,
+    ): PendingIntent = quarantine(context, ACTION_QUARANTINE_DETAILS, id, post)
 
     /**
      * «Mover a cuarentena» of a risk: a broadcast to [FileActionReceiver] with the path and the hash the alert was
@@ -88,6 +110,7 @@ object FileIntents {
         context: Context,
         path: String,
         sha256: String,
+        post: String? = null,
     ): PendingIntent {
         val intent =
             Intent(context, FileActionReceiver::class.java)
@@ -95,6 +118,21 @@ object FileIntents {
                 .setData(dataOf(FileAlerts.pathTag(path)))
                 .putExtra(EXTRA_PATH, encode(path))
                 .putExtra(EXTRA_SHA256, sha256)
+                .posted(post)
+        return PendingIntent.getBroadcast(context, 0, intent, PENDING_FLAGS)
+    }
+
+    /** The delete intent of the alert of [tag] posted with token [post]: [FileActionReceiver] reports it as seen. */
+    fun seen(
+        context: Context,
+        tag: String,
+        post: String,
+    ): PendingIntent {
+        val intent =
+            Intent(context, FileActionReceiver::class.java)
+                .setAction(ACTION_ALERT_SEEN)
+                .setData(dataOf(tag))
+                .posted(post)
         return PendingIntent.getBroadcast(context, 0, intent, PENDING_FLAGS)
     }
 
@@ -130,6 +168,21 @@ object FileIntents {
         return FileMoveRequest(path, sha)
     }
 
+    /**
+     * The alert (tag, token) that [intent] came from, when it is one of an alert's intents with a well-formed token:
+     * the user tapped it, used an action or swiped it away (I-2). Another app cannot know a token, so a forged intent
+     * settles nothing (`FileAlerts.seen` needs the token of the alert posted).
+     */
+    @Suppress("ReturnCount") // One exit per part of the intent that is not well formed.
+    fun seenOf(intent: Intent?): Pair<String, String>? {
+        if (intent == null || intent.action !in ALERT_ACTIONS) return null
+        val data = intent.data?.takeIf { it.scheme == SCHEME } ?: return null
+        val tag = data.schemeSpecificPart?.takeIf { FileAlerts.isTag(it) } ?: return null
+        return stringExtra(intent, EXTRA_POST)?.takeIf { TOKEN.matches(it) }?.let { tag to it }
+    }
+
+    private fun Intent.posted(post: String?): Intent = if (post == null) this else putExtra(EXTRA_POST, post)
+
     private fun detailsOf(intent: Intent): FileAlertRequest? = pathOf(intent)?.let { FileAlertRequest.Details(it) }
 
     /** The absolute path of [EXTRA_PATH], only when the intent's `data` is its tag. */
@@ -145,7 +198,8 @@ object FileIntents {
         context: Context,
         action: String,
         id: String,
-    ): PendingIntent = activity(context, action, FileAlerts.quarantineTag(id)) { putExtra(EXTRA_ID, id) }
+        post: String?,
+    ): PendingIntent = activity(context, action, FileAlerts.quarantineTag(id)) { putExtra(EXTRA_ID, id).posted(post) }
 
     private fun activity(
         context: Context,

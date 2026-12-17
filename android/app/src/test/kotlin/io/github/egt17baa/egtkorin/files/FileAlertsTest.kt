@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
@@ -26,6 +27,8 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -508,6 +511,124 @@ class FileAlertsTest {
         assertNotNull(pathAlert("$DOWNLOAD/n.apk"))
         assertEquals("$FLOOD files with risk", summary()!!.title())
         assertFalse(calls.toString(), calls.any { it.startsWith("dropped") })
+    }
+
+    /** A port whose list leaves out the file alerts while [lag] says so, as Android a moment after `notify`. */
+    private fun lagging(lag: () -> Boolean): AlertPort =
+        object : AlertPort by port {
+            override fun active(): List<StatusBarNotification> {
+                val all = port.active()
+                return if (lag()) all.filter { it.id != FileAlerts.ID } else all
+            }
+        }
+
+    private fun notifies(tag: String): Int = calls.count { it == "notify $tag ${FileAlerts.ID}" }
+
+    /** What Android does with the intent an alert sends: the receiver or the activity reports it as seen. */
+    private fun send(
+        alerts: FileAlerts,
+        intent: PendingIntent?,
+    ) {
+        assertNotNull("no intent to send", intent)
+        val sent = shadowOf(intent).savedIntent
+        val seen = FileIntents.seenOf(sent)
+        assertNotNull("not read as seen: $sent", seen)
+        alerts.seen(seen!!.first, seen.second)
+    }
+
+    /**
+     * I-2: Android lists an alert a moment after `notify`. One the user swiped away before that is seen (its delete
+     * intent), and the next publish does not post it again.
+     */
+    @Test
+    fun an_alert_dismissed_before_it_was_listed_is_not_posted_again() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+        val shown = pathAlert(path)!!
+        manager.cancel(tag, FileAlerts.ID)
+        send(slow, shown.deleteIntent)
+        lag = false
+
+        assertEquals(Published.POSTED, slow.publish(notMoved(path), null))
+        assertEquals(1, notifies(tag))
+    }
+
+    /** I-2: a tap on the alert (auto-cancelled) or on one of its actions also counts as seen. */
+    @Test
+    fun an_alert_tapped_or_acted_on_before_it_was_listed_is_not_posted_again() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/r.pdf"
+        val moved = FileAlerts.quarantineTag(ID_1)
+        val risky = FileAlerts.pathTag(path)
+
+        assertEquals(Published.NOTHING, slow.publish(null, held()))
+        assertEquals(Published.NOTHING, slow.publish(risk(path), null))
+        val heldShown = heldAlert(ID_1)!!
+        val riskShown = pathAlert(path)!!
+        manager.cancel(moved, FileAlerts.ID)
+        manager.cancel(risky, FileAlerts.ID)
+        send(slow, heldShown.contentIntent)
+        send(slow, riskShown.actions.first().actionIntent)
+        lag = false
+
+        assertEquals(Published.POSTED, slow.publish(null, held()))
+        assertEquals(Published.POSTED, slow.publish(risk(path), null))
+        assertEquals(1, notifies(moved))
+        assertEquals(1, notifies(risky))
+    }
+
+    /** I-2: «seen» needs the token of the alert posted: a forged or old one settles nothing. */
+    @Test
+    fun a_seen_with_another_token_does_not_settle_the_alert() {
+        val slow = FileAlerts(context, lagging { true })
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+        manager.cancel(tag, FileAlerts.ID)
+
+        slow.seen(tag, "NOT_MOVED:00000000-0000-0000-0000-000000000000")
+        slow.seen(FileAlerts.pathTag("$DOWNLOAD/other.apk"), "NOT_MOVED:x")
+
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+        assertEquals(2, notifies(tag))
+    }
+
+    /**
+     * I-2: off the queue's path, the alert is looked for again a moment after `notify`. Listed then, a later tap that
+     * removed it (no intent reaches the app) does not make the next publish post it again.
+     */
+    @Test
+    fun an_alert_listed_a_moment_later_is_confirmed_off_the_scan_path() =
+        runTest {
+            var lag = true
+            val slow = FileAlerts(context, lagging { lag }, backgroundScope)
+            val path = "$DOWNLOAD/n.apk"
+            val tag = FileAlerts.pathTag(path)
+
+            assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+            lag = false
+            advanceTimeBy(5_000)
+            manager.cancel(tag, FileAlerts.ID)
+
+            assertEquals(Published.POSTED, slow.publish(notMoved(path), null))
+            assertEquals(1, notifies(tag))
+        }
+
+    /** I-2: an alert updated in place never sounds again. */
+    @Test
+    fun row_and_held_alerts_alert_only_once() {
+        alerts.publish(notMoved("$DOWNLOAD/n.apk"), null)
+        alerts.publish(risk("$DOWNLOAD/r.pdf"), null)
+        alerts.publish(null, held())
+
+        for (n in listOf(pathAlert("$DOWNLOAD/n.apk")!!, pathAlert("$DOWNLOAD/r.pdf")!!, heldAlert(ID_1)!!)) {
+            assertTrue(n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        }
     }
 
     @Test

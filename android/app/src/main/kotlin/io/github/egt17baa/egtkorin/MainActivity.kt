@@ -234,6 +234,7 @@ class MainActivity :
     /** An alert's request, if [intent] is one (anyone can send this exported activity intents). */
     private fun handleAlert(intent: Intent?) {
         AppIntents.requestOf(intent)?.let(alertRequests::handle)
+        FileIntents.seenOf(intent)?.let { (tag, token) -> graph.fileAlerts.seen(tag, token) }
         FileIntents.requestOf(intent)?.let { request -> lifecycleScope.launch { fileRequests.handle(request) } }
     }
 
