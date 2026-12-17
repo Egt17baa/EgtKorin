@@ -113,6 +113,9 @@
     <string name="upstream_quad9">Quad9</string>
     <string name="upstream_cloudflare">Cloudflare</string>
     <string name="upstream_operator">Carrier (your network’s DNS)</string>
+    <string name="filter_limits_title">What the filter does not cover</string>
+    <string name="filter_limits">The filter only sees the DNS queries that Android sends through the system. It does not filter apps or browsers that use their own encrypted DNS (such as the «secure DNS» of some browsers), apps that query a fixed DNS server directly, or DNS queries over TCP.</string>
+    <string name="filter_limits_private_dns">While the filter is on, Android sends DNS queries to EgtKorin instead of using «Private DNS: Automatic», and EgtKorin forwards them unencrypted to the outgoing DNS you choose here.</string>
     <string name="settings_updates">List updates</string>
     <string name="settings_wifi_only">Update only on Wi-Fi</string>
     <string name="action_update_now">Update now</string>

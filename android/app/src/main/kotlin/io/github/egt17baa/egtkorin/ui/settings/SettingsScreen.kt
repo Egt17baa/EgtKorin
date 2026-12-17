@@ -46,6 +46,7 @@ fun SettingsScreen(
         if (state.failed) item { NoticeCard(stringResource(R.string.settings_failed)) }
         item { UpstreamCard(state, actions.onUpstream) }
         item { UpdatesCard(state, actions) }
+        item { FilterLimits() }
         item { LinkCard(stringResource(R.string.licenses_open), onClick = actions.onLicenses) }
     }
 }
@@ -76,6 +77,21 @@ private fun UpstreamCard(
         if (state.upstream == Upstream.OPERATOR && state.operatorFallback) {
             Text(stringResource(R.string.operator_fallback), color = text, style = MaterialTheme.typography.bodyMedium)
         }
+    }
+}
+
+/**
+ * What the DNS filter does not cover, and what turning it on changes (general audit A-I7; spec v1 §8.3 and plan 4's
+ * DNS over TCP), in the filter's settings, with the outgoing DNS the queries go to.
+ */
+@Composable
+private fun FilterLimits() {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    val style = MaterialTheme.typography.bodyMedium
+    GlassCard {
+        SectionTitle(stringResource(R.string.filter_limits_title))
+        Text(stringResource(R.string.filter_limits), color = text, style = style)
+        Text(stringResource(R.string.filter_limits_private_dns), color = text, style = style)
     }
 }
 
