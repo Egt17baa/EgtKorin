@@ -2173,8 +2173,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **`RecoveryScan`:** recorre las carpetas vigiladas con su profundidad y ofrece a la cola (`FileOffers`, que
     `FileScanQueue` implementa) cada archivo sin fila o con otro tamaño o fecha (también una fecha antigua), y cada
     contenedor comparado con otra lista `hashes` que la de ahora (cubre la nota de la tarea 16 cuando se le pasa
-    `hashesListAt`, que conecta la tarea 19). Cuenta solo lo que la cola aceptó. Lo restaurado no se reanaliza: su
-    fila lleva el `FileStamp` del archivo restaurado [S10].
+    `hashesListAt`, que conecta la tarea 19). Cuenta solo lo que la cola aceptó. Lo restaurado se ofrece y se lee una
+    vez más: su fila no lleva identidad (el archivo se acaba de escribir) y la restauración lo exime [S10].
   - **Olvidar solo con ausencia establecida [S22]** (`Absence.established`): acceso concedido antes y después de
     listar, ruta bajo una raíz que se lista y una carpeta padre listada que no tiene el nombre (sin distinguir
     mayúsculas). Una carpeta que no se lista pregunta a la de arriba (hasta la raíz) si sigue ahí: una carpeta borrada
@@ -2185,6 +2185,12 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   - **Restauración a medias (tarea 15, M-e):** si `restored.put` falla dos veces, la ruta restaurada falta de
     `restored_files` hasta el siguiente arranque; mientras una fila `RESTORING` o `DELETING` la nombre
     (`Quarantine.restoreTargets`), la cola no la analiza, así que nunca la vuelve a mover a cuarentena.
+  - **Limitación conocida: restaurar en una tarjeta SD o un USB (revisión F-M1, aceptada).** Fuera del volumen
+    emulado, el dispositivo y el inodo de un archivo pueden cambiar al reiniciar o al volver a montar la tarjeta. La
+    exención de una coincidencia restaurada va ligada a esa identidad, así que tras un reinicio un archivo restaurado
+    en la tarjeta puede volver a moverse a cuarentena, y un riesgo o un movimiento fallido de la tarjeta puede avisarse
+    otra vez en el análisis completo. Es el lado seguro (nada se borra y se puede restaurar de nuevo), pero una
+    restauración en la tarjeta no dura más allá de un reinicio.
 - **Vigilancia de archivos (tarea 19, spec §5.4, §5.7):** `WatchCoordinator` (`graph.fileWatch`, en su propio
   despachador serie) decide quién vigila con `WatchPlan.owner`: módulo apagado o sin acceso ⇒ nadie; interruptor de
   tiempo real apagado o versión que no está en la lista de permitidos medida por la CI
