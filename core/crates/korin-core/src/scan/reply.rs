@@ -51,7 +51,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// one is truncated, and the old Qualcomm boot image layout is recognised.
 /// Fix round 5: so is one with a string not in aapt2's exact form or a
 /// node naming a missing string, and then (or with an odd layout) its
-/// launcher is unknown.
+/// launcher is unknown. Director ruling b1: a stray ZIP local header in
+/// other data counts only when its name and the record after its data
+/// confirm it.
 pub const ANALYZER_VERSION: u32 = 3;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
