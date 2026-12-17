@@ -230,6 +230,30 @@ class EventPumpTest {
             assertEquals(listOf("bad.example"), alerts.map { it.first })
         }
 
+    /** Review andc M1: an ads flood that used up the minute's rows never keeps a danger block out of the log. */
+    @Test
+    fun `danger_rows_are_never_dropped_by_the_minute_budget`() =
+        runBlocking {
+            val pump = pump()
+            var poll = 0
+            while (dao.inserted.flatten().size < EventPump.MAX_ROWS_PER_MINUTE) {
+                native.events =
+                    eventsJson(
+                        *Array(EventPump.MAX_EVENTS) { i ->
+                            eventJson("d$poll-$i.ads.example", "ads", src = "10.111.222.2:${1024 + i}")
+                        },
+                    )
+                pump.pump(1, clock.now)
+                poll++
+            }
+            native.events = eventsJson(eventJson("bad.example", "phishing"), eventJson("worse.example", "malware"))
+            pump.pump(1, clock.now)
+
+            val stored = dao.inserted.flatten().map { it.domain }
+            assertTrue("bad.example" in stored)
+            assertTrue("worse.example" in stored)
+        }
+
     @Test
     fun `danger_notification_rate_limited_per_domain - one alert per domain every ten minutes`() =
         runBlocking {

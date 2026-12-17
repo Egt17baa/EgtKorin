@@ -83,8 +83,8 @@ fun interface DangerNotifier {
  *
  * A flood is bounded (general audit A-I5): the owner of a query is looked up once per distinct sender in a poll, at
  * most [MAX_LOOKUPS] times; the same domain, category and app is stored at most once every [COALESCE_MS]; at most
- * [MAX_ROWS_PER_MINUTE] rows are stored a minute; and the table is cut to [MAX_ROWS] after each batch. Only the log
- * is bounded so: every danger still goes to [gate].
+ * [MAX_ROWS_PER_MINUTE] ads and tracker rows are stored a minute (a danger row is never dropped by it); and the table
+ * is cut to [MAX_ROWS] after each batch. Only the log is bounded so: every danger still goes to [gate].
  */
 class EventPump(
     private val native: KorinNativeApi,
@@ -153,7 +153,10 @@ class EventPump(
         return who ?: (null to null)
     }
 
-    /** Whether [e] is stored: not a repeat within [COALESCE_MS], and within this minute's [MAX_ROWS_PER_MINUTE]. */
+    /**
+     * Whether [e] is stored: not a repeat within [COALESCE_MS], and within this minute's [MAX_ROWS_PER_MINUTE] unless
+     * it is a danger (phishing, malware), which the budget never drops; [MAX_ROWS] still bounds the table.
+     */
     private fun stores(
         e: Event,
         uid: Int?,
@@ -166,7 +169,8 @@ class EventPump(
             rowsThisMinute = 0
         }
         val repeat = last != null && nowMs - last in 0 until COALESCE_MS
-        val stored = !repeat && rowsThisMinute < MAX_ROWS_PER_MINUTE
+        // A phishing or malware block is never dropped by the budget (review andc M1): an ads flood cannot hide it.
+        val stored = !repeat && (e.category in DANGERS || rowsThisMinute < MAX_ROWS_PER_MINUTE)
         if (stored) {
             rowsThisMinute++
             lastStored[key] = nowMs
