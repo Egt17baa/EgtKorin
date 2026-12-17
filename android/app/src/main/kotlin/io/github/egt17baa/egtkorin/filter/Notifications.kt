@@ -315,6 +315,25 @@ class FilterNotifications internal constructor(
         if (admission.burst >= 2) manager?.notify(ID_DANGER_SUMMARY, dangerSummary(admission.burst))
     }
 
+    /**
+     * Replaces the danger alert [id], whose «Permitir este dominio» was tapped (an alert posted before the upgrade:
+     * re-review andc N3), with one that says [domain] cannot be allowed from here. No action, no new sound, and never a
+     * silent dismissal that would look like the domain had been allowed.
+     */
+    fun notAllowable(
+        id: Int,
+        domain: String?,
+    ) {
+        val reason = ctx.getString(R.string.danger_not_allowable)
+        val text = domain?.let { ctx.getString(R.string.danger_text, DisplayText.domain(it)) + " " + reason } ?: reason
+        val builder =
+            alertBuilder(text)
+                .setContentTitle(ctx.getString(R.string.app_name))
+                .setGroup(GROUP_DANGER)
+                .setOnlyAlertOnce(true)
+        manager?.notify(id, builder.build())
+    }
+
     /** The live danger alerts (not the summary), oldest first; none when the list cannot be read. */
     @Suppress("TooGenericExceptionCaught") // An unreadable list only means nothing is cancelled now.
     private fun liveDangers(): List<Int> =

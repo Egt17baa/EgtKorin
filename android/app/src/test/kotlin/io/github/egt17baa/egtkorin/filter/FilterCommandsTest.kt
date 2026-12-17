@@ -36,7 +36,7 @@ class FilterCommandsTest {
     }
 
     @Test
-    fun `allow_action_adds_domain_and_reloads - the notification action stores it and the filter reloads it`() =
+    fun `allow_adds_domain_and_reloads - an added exception reaches the running filter in place`() =
         runBlocking {
             val native = FakeFilterNative()
             val runner = FilterRunner(native, FakeHost(), FilterStatus(), clock).also { it.claim() }
@@ -44,15 +44,28 @@ class FilterCommandsTest {
             val follow = launch { runner.follow(inputs) }
             until { native.starts.isNotEmpty() }
 
-            val dismiss = handleAction(NotificationActionReceiver.ACTION_ALLOW, 0, "Bad.Example.", commands)
+            assertEquals(AllowResult.ADDED, commands.allow("Bad.Example."))
             until { native.updates.isNotEmpty() }
 
-            assertTrue(dismiss)
             assertEquals(listOf("bad.example"), dao.rows.value.map { it.domain })
             val sent = (native.lastConfig()["allow"] as List<*>).map { (it as Map<*, *>)["domain"] }
             assertEquals(listOf("github.com", "bad.example"), sent)
             assertEquals(1, native.starts.size) // reloaded in place, the tunnel is not cut
             follow.cancel()
+        }
+
+    /**
+     * Re-review andc N3: «Permitir este dominio» now comes only from a danger alert posted before the upgrade, and
+     * every danger alert was phishing or malware, which an exception (ads and trackers only) never lets through. The
+     * action adds nothing and does not dismiss the alert: the receiver replaces it with «No se puede permitir».
+     */
+    @Test
+    fun `allow_action_from_an_old_danger_alert_adds_nothing`() =
+        runBlocking {
+            val dismiss = handleAction(NotificationActionReceiver.ACTION_ALLOW, 0, "bad.example", commands)
+
+            assertFalse(dismiss)
+            assertTrue(dao.rows.value.isEmpty())
         }
 
     @Test

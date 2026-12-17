@@ -31,7 +31,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 app.graph.filter.launch { commands ->
                     try {
                         val dismiss = handleAction(action, duration, domain, commands)
-                        if (dismiss) FilterNotifications(app).cancel(notificationId)
+                        val notifications = FilterNotifications(app)
+                        // An old danger alert's «Permitir» (re-review andc N3): it says why instead of vanishing.
+                        if (action == ACTION_ALLOW) notifications.notAllowable(notificationId, domain)
+                        if (dismiss) notifications.cancel(notificationId)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -110,10 +113,12 @@ class NotificationActionReceiver : BroadcastReceiver() {
 }
 
 /**
- * Carries out one notification action with [commands]. Returns true when the alert that offered it
- * should be dismissed (a domain was allowed). «Permitir este dominio» only arrives with the phone unlocked: the
- * action is built with `setAuthenticationRequired` (CRY-009).
+ * Carries out one notification action with [commands]. Returns true when the alert that offered it should be
+ * dismissed: none does now. «Permitir este dominio» only comes from a danger alert posted before the upgrade, and
+ * every danger alert is phishing or malware, which an exception (ads and trackers only) never lets through: it adds
+ * nothing (re-review andc N3), and the receiver says so on the alert. [domain] is that alert's, for the record only.
  */
+@Suppress("UnusedParameter") // [domain]: kept for the actions' one signature; ALLOW no longer stores it.
 internal suspend fun handleAction(
     action: String,
     durationMs: Long,
@@ -137,7 +142,8 @@ internal suspend fun handleAction(
         }
 
         NotificationActionReceiver.ACTION_ALLOW -> {
-            domain != null && commands.allow(domain) == AllowResult.ADDED
+            safeLog("notification action: allow from an old danger alert refused")
+            false
         }
 
         else -> {

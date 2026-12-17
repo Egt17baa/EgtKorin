@@ -285,4 +285,20 @@ class FilterNotificationsTest {
         assertTrue("${live.size} live alerts", live.size <= FilterNotifications.MAX_LIVE_DANGER)
         assertTrue(live.any { it.text().contains("b4.example") })
     }
+
+    /**
+     * Re-review andc N3: an old danger alert's «Permitir» replaces that alert with one that says the domain cannot be
+     * allowed from here, with no action: it is never dismissed silently, as if the domain had been allowed.
+     */
+    @Test
+    fun `an old allow action leaves an alert that says it cannot be allowed`() {
+        notifications.notAllowable(0x1234, "evil\u202E.example")
+
+        val alert = shadowOf(manager).getNotification(0x1234)
+        assertNotNull(alert)
+        assertTrue(alert.text(), alert.text().contains("can't be allowed from here"))
+        assertTrue(alert.text(), alert.text().contains("evil.example"))
+        assertTrue(alert.actions == null || alert.actions.isEmpty())
+        assertEquals(Notification.VISIBILITY_PRIVATE, alert.visibility)
+    }
 }
