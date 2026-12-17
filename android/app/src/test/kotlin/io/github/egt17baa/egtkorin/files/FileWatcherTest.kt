@@ -727,6 +727,27 @@ class FileWatcherTest {
         assertEquals(1, recoveries)
     }
 
+    /**
+     * Director decisions-7 §12.3: the second trigger listens to the whole external Files collection, not only the
+     * downloads: a change to any file (a document a messaging app saved, an image) asks for a recovery scan.
+     */
+    @Test
+    fun a_change_anywhere_in_the_files_collection_asks_for_a_recovery() {
+        val resolver = RuntimeEnvironment.getApplication().contentResolver
+        var recoveries = 0
+        val observer = DownloadsObserver(resolver, Handler(Looper.getMainLooper())) { recoveries++ }
+        observer.register()
+
+        resolver.notifyChange(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, 42), null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, recoveries)
+
+        observer.unregister()
+        resolver.notifyChange(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, 43), null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, recoveries)
+    }
+
     @Test
     fun observer_callback_exceptions_are_contained() {
         // A watcher's callback that fails is logged; the next event still arrives.

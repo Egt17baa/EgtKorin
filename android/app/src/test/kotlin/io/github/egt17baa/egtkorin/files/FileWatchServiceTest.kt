@@ -12,17 +12,19 @@ import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.provider.MediaStore
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.TestWorkManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -152,7 +154,7 @@ class FileWatchServiceTest {
             val offered = mutableListOf<String>()
             var accepts = true
             var prepared = 0
-            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val scope = hostScope()
             val access = StorageAccess { true }
             val host =
                 FileWatchHost.create(
@@ -216,7 +218,7 @@ class FileWatchServiceTest {
             val observers = mutableMapOf<File, (Int, String?) -> Unit>()
             val offered = mutableListOf<String>()
             var accepts = true
-            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val scope = hostScope()
             val access = StorageAccess { true }
             val host =
                 FileWatchHost.create(
@@ -269,7 +271,7 @@ class FileWatchServiceTest {
             val observers = mutableMapOf<File, (Int, String?) -> Unit>()
             var accepts = false
             var runs = 0
-            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val scope = hostScope()
             val access = StorageAccess { true }
             val host =
                 FileWatchHost.create(
@@ -335,7 +337,7 @@ class FileWatchServiceTest {
             val observers = mutableMapOf<File, (Int, String?) -> Unit>()
             val offered = mutableListOf<String>()
             var granted = true
-            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val scope = hostScope()
             val access = StorageAccess { granted }
             val host =
                 FileWatchHost.create(
@@ -378,6 +380,63 @@ class FileWatchServiceTest {
             host.stop()
             scope.cancel()
         }
+
+    /**
+     * Director decisions-7 §12.3: a MediaStore change in the Files collection asks for the recovery of every watched
+     * root: a file saved into a messaging folder that raised no inotify event is offered.
+     */
+    @Test
+    fun a_files_collection_change_recovers_every_watched_root() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val docs = tmp.newFolder("WhatsApp", "Media", "WhatsApp Documents")
+            val roots = listOf(WatchedRoot(download, 2), WatchedRoot(docs, 0))
+            val offered = mutableListOf<String>()
+            val scope = hostScope()
+            val access = StorageAccess { true }
+            val host =
+                FileWatchHost.create(
+                    roots = roots,
+                    access = access,
+                    queue = { path -> true.also { offered += path } },
+                    recovery = { offers ->
+                        RecoveryScan(
+                            roots = { roots },
+                            results = FakeFileScanDao(Cutter()),
+                            restored = FakeRestoredFileDao(Cutter()),
+                            queue = offers,
+                            access = access,
+                            stamp = ::stampOf,
+                        )
+                    },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { _, _ -> Stoppable {} },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                )
+            host.start()
+            advanceTimeBy(QUIET_MS * 5)
+            runCurrent()
+            val saved = File(docs, "invoice.apk").apply { writeText("saved with no inotify event") }
+
+            app.contentResolver.notifyChange(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, 7), null)
+            shadowOf(Looper.getMainLooper()).idle()
+            advanceTimeBy(QUIET_MS * 5)
+            runCurrent()
+
+            assertTrue("$offered", saved.path in offered)
+            host.stop()
+            scope.cancel()
+        }
+
+    /**
+     * The hosts' scope, in the test's background: the host's own re-walk never ends by itself, so a test that fails
+     * before `stop` must not wait for it.
+     */
+    private fun TestScope.hostScope(): CoroutineScope =
+        CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job]))
 
     private fun stampOf(f: File): FileIdentity? = if (f.isFile) FakeQuarantineFs.identityOf(f) else null
 

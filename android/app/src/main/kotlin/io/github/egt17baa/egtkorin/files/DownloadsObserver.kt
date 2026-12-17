@@ -10,10 +10,11 @@ import android.provider.MediaStore
 import io.github.egt17baa.egtkorin.safeLog
 
 /**
- * The second trigger of the watch (spec Plan 5b §5.4): a change in the MediaStore's downloads (a browser or a download
- * manager that writes through the provider, which `FileObserver` may not see) calls [onChange], which asks for a
- * recovery scan of `Download`. The change itself is not trusted for a path: the recovery scan lists the folders.
- * [register] and [unregister] can be called more than once; [onChange] is contained (logged).
+ * The second trigger of the watch (spec Plan 5b §5.4): a change in the MediaStore's downloads or anywhere in its
+ * external Files collection (director decisions-7 §12.3: a browser, a download manager or a messaging app that writes
+ * through the provider, which `FileObserver` may not see) calls [onChange], which asks for a recovery scan of every
+ * watched root. The change itself is not trusted for a path: the recovery scan lists the folders. [register] and
+ * [unregister] can be called more than once; [onChange] is contained (logged).
  */
 class DownloadsObserver(
     private val resolver: ContentResolver,
@@ -41,6 +42,7 @@ class DownloadsObserver(
     fun register() {
         if (registered) return
         resolver.registerContentObserver(MediaStore.Downloads.EXTERNAL_CONTENT_URI, true, observer)
+        resolver.registerContentObserver(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), true, observer)
         registered = true
     }
 

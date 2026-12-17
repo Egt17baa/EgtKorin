@@ -2185,8 +2185,10 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la
     revisión de 15 min. Una carpeta vigilada por primera vez en un recorrido pide una revisión de recuperación, que
     ofrece los archivos escritos antes de su vigilancia.
-  - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` (con descendientes); un
-    cambio pide una revisión de recuperación (nunca se fía de la ruta del aviso).
+  - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` y de toda la colección
+    `MediaStore.Files` externa (con descendientes; decisiones del director 7 §12.3); un cambio pide una revisión de
+    recuperación de todas las carpetas vigiladas (nunca se fía de la ruta del aviso; las peticiones se agrupan como
+    antes). Coste por medir en un móvil (cada foto nueva también despierta una revisión de recuperación).
   - **Antirrebote:** un archivo se entrega cuando lleva 3 s sin eventos y dos lecturas de `FileStamp` (`stat`:
     tamaño y `st_mtim` en ms; solo archivos regulares) separadas 3 s coinciden; cada evento reinicia su espera. Un
     archivo que desaparece o no se puede leer se descarta (lo recogen la revisión de recuperación o la de 15 min).
