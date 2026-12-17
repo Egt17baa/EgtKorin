@@ -323,6 +323,62 @@ class FileWatchServiceTest {
             scope.cancel()
         }
 
+    /**
+     * Director decisions-7 §11 (backstop): while the host runs, it re-walks its folders every 15 minutes by itself: a
+     * folder that slipped in (no event) is watched within one period and its file is offered; a host whose re-walks
+     * are not clean for two periods does not read complete.
+     */
+    @Test
+    fun the_host_re_walks_by_itself_and_its_age_bounds_complete() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+            val offered = mutableListOf<String>()
+            var granted = true
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val access = StorageAccess { granted }
+            val host =
+                FileWatchHost.create(
+                    roots = listOf(WatchedRoot(download, 2)),
+                    access = access,
+                    queue = { path -> true.also { offered += path } },
+                    recovery = { offers -> recoveryOver(download, offers, StorageAccess { true }) },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { dir, onEvent ->
+                        observers[dir] = onEvent
+                        Stoppable { observers.remove(dir) }
+                    },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                    elapsedMs = { testScheduler.currentTime },
+                )
+            host.start()
+            runCurrent()
+            val seen = mutableListOf<WatchCoverage>()
+            val following = scope.launch { host.changes.collect { seen += it } }
+            runCurrent()
+            assertTrue(seen.last().complete)
+
+            val slipped = File(download, "slipped").apply { mkdir() }
+            val inside = File(slipped, "payload.apk").apply { writeText("written before any watch") }
+            advanceTimeBy(FileWatcher.REWALK_PERIOD_MS + QUIET_MS * 5)
+            runCurrent()
+            assertTrue("watched within one period: ${observers.keys}", slipped in observers.keys)
+            assertTrue(inside.path in offered)
+            assertTrue(seen.last().complete)
+
+            // No clean re-walk (access unreadable for the watcher) for over two periods: not complete.
+            granted = false
+            advanceTimeBy(FileWatcher.REWALK_PERIOD_MS * 3)
+            runCurrent()
+            assertFalse("no clean re-walk for two periods", seen.last().complete)
+            following.cancel()
+            host.stop()
+            scope.cancel()
+        }
+
     private fun stampOf(f: File): FileIdentity? = if (f.isFile) FakeQuarantineFs.identityOf(f) else null
 
     private fun recoveryOver(

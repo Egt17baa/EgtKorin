@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.os.FileObserver
+import android.os.SystemClock
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,9 +30,15 @@ data class WatchCoverage(
      * folder could not be listed, or a walk in progress. Cleared only when a full re-walk ends with nothing dropped.
      */
     val unlisted: Boolean = false,
+    /**
+     * No clean full re-walk within two [FileWatcher.REWALK_PERIOD_MS] by the monotonic clock, or none known (director
+     * decisions-7 §11): a hole nobody knows of is bounded too.
+     */
+    val stale: Boolean = false,
 ) {
     /** Everything the watch should cover is watched: only then is it «Tiempo real». */
-    val complete: Boolean get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty() && !unlisted
+    val complete: Boolean
+        get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty() && !unlisted && !stale
 }
 
 /**
@@ -61,6 +68,7 @@ class FileWatcher(
     private val maxDirs: Int = WatchedFolders.MAX_DIRS,
     private val maxOverflow: Int = MAX_OVERFLOW,
     private val listDir: (File) -> List<File>? = { d -> d.listFiles()?.toList() },
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val lock = Any()
     private val watched = LinkedHashMap<File, Stoppable>()
@@ -76,6 +84,10 @@ class FileWatcher(
     private var drops = 0L
     private var walks = 0
 
+    /** Under [lock]: when (by [elapsedMs]) the last clean full re-walk started, and the watches committed so far. */
+    private var cleanAtMs: Long? = null
+    private var commits = 0L
+
     /** The events of the current [BURST_WINDOW_NS] window ([counted]). */
     private val burstLock = Any()
     private var burstStart = Long.MIN_VALUE
@@ -87,7 +99,8 @@ class FileWatcher(
     /** Starts the watch (a running one is stopped first) and says what it covers. */
     fun start(): WatchCoverage {
         stop()
-        if (granted()) refresh()
+        // The host's recovery scan at start reads every folder's files: the first walk asks for none.
+        if (granted()) refresh(askRecovery = false)
         return coverage()
     }
 
@@ -96,25 +109,39 @@ class FileWatcher(
      * in the overflow that now comes before a watched one ([rank], audit C-3), a watch that failed. A root that is not
      * a folder now is missing (its old watches end). Without access nothing changes.
      */
-    fun refresh() {
+    fun refresh() = refresh(askRecovery = true)
+
+    /**
+     * A watch committed by this walk is of a folder nothing watched: the files written into it before were seen by no
+     * event, so a recovery scan is asked for ([askRecovery], director decisions-7 §11).
+     */
+    private fun refresh(askRecovery: Boolean) {
         if (!granted()) return
-        val dropsBefore =
+        val startedMs = elapsedMs()
+        val (dropsBefore, commitsBefore) =
             synchronized(lock) {
                 walks++
-                drops
+                drops to commits
             }
         var walked = false
+        val added: Boolean
         try {
             walkAll()
             walked = true
         } finally {
-            synchronized(lock) {
-                walks--
-                // Review N1 (director decisions-7 §8): cleared only by a full re-walk that dropped nothing.
-                if (walked && drops == dropsBefore) dropped = false
-            }
+            added =
+                synchronized(lock) {
+                    walks--
+                    // Review N1 (director decisions-7 §8): cleared only by a full re-walk that dropped nothing.
+                    if (walked && drops == dropsBefore) {
+                        dropped = false
+                        cleanAtMs = maxOf(cleanAtMs ?: startedMs, startedMs)
+                    }
+                    commits != commitsBefore
+                }
         }
         publish()
+        if (askRecovery && added) contained("overflow") { onOverflow() }
     }
 
     private fun walkAll() {
@@ -216,8 +243,16 @@ class FileWatcher(
                 overflow.toList(),
                 missing.toList(),
                 unlisted = dropped || walks > 0,
+                stale = stale(),
             )
         }
+
+    /** Under [lock]: no clean re-walk known, or one older than two periods (or ahead of the monotonic clock). */
+    private fun stale(): Boolean {
+        val at = cleanAtMs ?: return true
+        val now = elapsedMs()
+        return now < at || now - at > 2 * REWALK_PERIOD_MS
+    }
 
     /** Stops every observer. */
     fun stop() {
@@ -227,6 +262,7 @@ class FileWatcher(
                     watched.clear()
                     overflow.clear()
                     missing.clear()
+                    cleanAtMs = null
                 }
             }
         all.forEach { contained("stop") { it.stop() } }
@@ -305,6 +341,7 @@ class FileWatcher(
                 }
                 watched[dir] = observer
                 overflow.remove(dir)
+                commits++
             }
         }
         return unused
@@ -465,6 +502,9 @@ class FileWatcher(
         liveState.value = coverage()
     }
 
+    /** Publishes the coverage as it reads now (its age included): the host's own re-walk calls it every period. */
+    fun republish() = publish()
+
     private fun isFolder(f: File): Boolean = f.isDirectory && !Files.isSymbolicLink(f.toPath())
 
     @Suppress("TooGenericExceptionCaught") // An unreadable app op is no access.
@@ -503,6 +543,9 @@ class FileWatcher(
         /** Events in one window that make a burst (Android queues 16 384 events before it drops them). */
         const val BURST_EVENTS = 4_096
         const val BURST_WINDOW_NS = 1_000_000_000L
+
+        /** How often the host re-walks the folders by itself (director decisions-7 §11). */
+        const val REWALK_PERIOD_MS = 15 * 60_000L
 
         /** The folders of [root], breadth first, with their depth: the root, then down to its depth. No links. */
         fun walk(

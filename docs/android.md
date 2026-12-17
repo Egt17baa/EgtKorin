@@ -2177,6 +2177,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     hasta que un recorrido completo no pierda nada, y se pide una revisión de recuperación. **Límite declarado:** un
     desbordamiento sin esa ráfaga (el hilo de los observadores parado que se pone al día despacio) no se ve (lista
     manual).
+    Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas
+    cada 15 min por sí misma (`FileWatchHost`), y «completa» exige además un recorrido limpio empezado hace como mucho
+    30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la
+    revisión de 15 min. Una carpeta vigilada por primera vez en un recorrido pide una revisión de recuperación, que
+    ofrece los archivos escritos antes de su vigilancia.
   - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` (con descendientes); un
     cambio pide una revisión de recuperación (nunca se fía de la ruta del aviso).
   - **Antirrebote:** un archivo se entrega cuando lleva 3 s sin eventos y dos lecturas de `FileStamp` (`stat`:

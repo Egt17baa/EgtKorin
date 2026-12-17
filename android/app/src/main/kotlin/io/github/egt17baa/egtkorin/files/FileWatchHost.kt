@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import android.content.ContentResolver
 import android.os.Handler
+import android.os.SystemClock
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,7 @@ class FileWatchHost(
     private val scope: CoroutineScope,
     private val prepare: suspend () -> Unit = {},
     private val recoveryQuietMs: Long = RECOVERY_QUIET_MS,
+    private val rewalkMs: Long = FileWatcher.REWALK_PERIOD_MS,
 ) : WatchRun {
     private val lock = Any()
     private var recovering: Job? = null
@@ -53,6 +55,15 @@ class FileWatchHost(
                     contained("prepare") { prepare() }
                     recoverWhileAsked()
                 }
+        }
+        // The watcher's own backstop (director decisions-7 §11): every period it re-walks its folders, then publishes
+        // the coverage as it reads now, so a re-walk that is not clean for two periods shows (never «Tiempo real»).
+        scope.launch {
+            while (true) {
+                delay(rewalkMs)
+                contained("watch re-walk") { watcher.refresh() }
+                contained("watch publish") { watcher.republish() }
+            }
         }
         return coverage
     }
@@ -171,6 +182,7 @@ class FileWatchHost(
             quietMs: Long = RECOVERY_QUIET_MS,
             fileObserver: Boolean = true,
             mediaStore: Boolean = true,
+            elapsedMs: () -> Long = SystemClock::elapsedRealtime,
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
@@ -187,6 +199,7 @@ class FileWatchHost(
                     access,
                     handOff = { block -> scope.launch { block() } },
                     onOverflow = { host.requestRecovery() },
+                    elapsedMs = elapsedMs,
                 )
             val observer = DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery() }
             host = FileWatchHost(watcher, observer, debouncer, recovery(queue), queue, scope, prepare, quietMs)

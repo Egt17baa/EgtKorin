@@ -134,6 +134,64 @@ class FileWatcherTest {
         assertTrue(w.live.value.complete)
     }
 
+    /**
+     * Director decisions-7 §11 (backstop): «complete» needs a clean full re-walk at most two periods old by the
+     * monotonic clock; older ⇒ not complete, until a clean re-walk.
+     */
+    @Test
+    fun no_clean_re_walk_for_two_periods_is_not_complete() {
+        var now = 1_000L
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                elapsedMs = { now },
+            )
+        w.start()
+        assertTrue(w.live.value.complete)
+
+        now += 2 * FileWatcher.REWALK_PERIOD_MS
+        w.republish()
+        assertTrue("two periods old is still fresh", w.live.value.complete)
+
+        now += 1
+        w.republish()
+        assertTrue("older than two periods must not be complete", !w.live.value.complete)
+        assertTrue(!w.coverage().complete)
+
+        w.refresh()
+        assertTrue(w.live.value.complete)
+    }
+
+    /**
+     * Director decisions-7 §11 (backstop): a folder that slipped in without an event is watched by the next refresh,
+     * and a recovery scan is asked for, which hands on the files written into it before its watch.
+     */
+    @Test
+    fun a_folder_that_slipped_in_is_watched_by_a_refresh_with_a_recovery() {
+        var overflows = 0
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                onOverflow = { overflows++ },
+            )
+        w.start()
+        assertEquals("the first walk asks for nothing (the host recovers at start)", 0, overflows)
+        val slipped = File(download, "slipped").apply { mkdir() }
+
+        w.refresh()
+
+        assertTrue(slipped in w.live.value.watched)
+        assertEquals(1, overflows)
+        w.refresh()
+        assertEquals("nothing new, nothing asked", 1, overflows)
+    }
+
     @Test
     fun new_subdirectory_watched_up_to_depth_2() {
         val w = watcher({})
