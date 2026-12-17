@@ -16,8 +16,8 @@ A run that does not publish builds without --previous. Prints "previous" or "non
 ::error:: line on stderr (exit 1). State "nosources" is a release with a verified manifest but no usable build.out.
 
 `stamp`: writes build.out (the `korin lists build` report, first line `manifest-sha256 <hex>` of the manifest it
-built). `sources`: checks the published build.out against the verified previous manifest and writes its `source`
-lines for --previous-sources (exit 0), or prints why it is unusable (exit 3: the run treats it as "nosources";
+built). `sources`: checks the published build.out against the verified previous manifest and writes its header line
+and `source` lines for --previous-sources (exit 0; korin checks the header against the sha256 of --previous), or prints why it is unusable (exit 3: the run treats it as "nosources";
 a missing or mismatched build.out never silently drops the per-source shrink check). Only the literal "true" is
 true. Standard library only.
 """
@@ -86,8 +86,8 @@ def stamp(report, manifest_bytes):
 
 
 def check_sources(text, manifest_bytes):
-    """(source lines for --previous-sources, None), or (None, reason) when build.out is missing, larger than
-    MAX_BUILD_OUT, not stamped with this manifest's sha256, has a malformed `source` line or none at all."""
+    """(the --previous-sources file: the manifest-sha256 line, then the source lines; None), or (None, reason)
+    when build.out is missing, larger than MAX_BUILD_OUT, not stamped with this manifest's sha256, has a malformed `source` line or none at all."""
     if text is None:
         return None, "build.out is missing"
     if len(text.encode("utf-8")) > MAX_BUILD_OUT or "\r" in text:
@@ -102,7 +102,8 @@ def check_sources(text, manifest_bytes):
     bad = [l for l in sources if not SOURCE_LINE.fullmatch(l)]
     if bad:
         return None, "build.out has a malformed source line: %r" % bad[0][:80]
-    return "".join(l + "\n" for l in sources), None
+    # korin (--previous-sources) wants this header first and compares it with the sha256 of --previous.
+    return want + "\n" + "".join(l + "\n" for l in sources), None
 
 
 def build_exit_message(rc):

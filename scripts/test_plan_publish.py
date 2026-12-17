@@ -100,7 +100,9 @@ class SourcesTest(unittest.TestCase):
         self.assertTrue(out.startswith("manifest-sha256 %s\n" % hashlib.sha256(MANIFEST).hexdigest()))
         lines, reason = pp.check_sources(out, MANIFEST)
         self.assertIsNone(reason)
-        self.assertEqual(lines, "source a entries=3 skipped=0\nsource b entries=10 skipped=1\n")
+        # Round 5: korin (eng3 70d7ce9) wants the header first, equal to the sha256 of --previous.
+        self.assertEqual(lines, "manifest-sha256 %s\nsource a entries=3 skipped=0\nsource b entries=10 skipped=1\n"
+                         % hashlib.sha256(MANIFEST).hexdigest())
 
     def test_stamp_refuses_what_check_sources_would_reject(self):
         # Re-review 3 n1: fail before signing, not at publish.
@@ -214,7 +216,10 @@ class CliTest(unittest.TestCase):
             code, out, _ = self.run_main(["sources", "--build-out", str(d / "build.out"),
                                           "--manifest", str(d / "manifest.json"), "--out", str(d / "src")])
             self.assertEqual(code, 0)
-            self.assertEqual((d / "src").read_text(encoding="utf-8").count("source "), 2)
+            src = (d / "src").read_text(encoding="utf-8")
+            self.assertEqual(src.count("source "), 2)
+            # Round 5: first line exactly `manifest-sha256 <64 lowercase hex>` of the manifest bytes given.
+            self.assertEqual(src.split("\n")[0], "manifest-sha256 " + hashlib.sha256(MANIFEST).hexdigest())
             code, out, _ = self.run_main(["sources", "--build-out", str(d / "absent"),
                                           "--manifest", str(d / "manifest.json"), "--out", str(d / "src2")])
             self.assertEqual(code, 3)

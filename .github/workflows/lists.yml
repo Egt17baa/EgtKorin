@@ -194,6 +194,8 @@ jobs:
           python3 -I scripts/plan_publish.py sources --build-out "$prev/build.out" --manifest "$prev/manifest.json" \
             --out "$prev/sources.txt" > "$RUNNER_TEMP/sources.msg" || rc=$?
           case "$rc" in
+            # sources.txt = the manifest-sha256 line, then the source lines. korin compares that line with the
+            # sha256 of --previous, which is this same $prev/manifest.json (downloaded once, never rewritten).
             0) echo "PREVIOUS_SOURCES=$prev/sources.txt" >> "$GITHUB_ENV" ;;
             3) echo "build.out unusable: $(cat "$RUNNER_TEMP/sources.msg")"; decide nosources
                echo "::error::unexpected baseline decision for nosources"; exit 1 ;;

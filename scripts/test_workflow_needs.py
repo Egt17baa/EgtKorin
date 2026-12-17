@@ -94,6 +94,11 @@ class ListsPerSourceCheck(unittest.TestCase):
         self.assertIn("plan_publish.py build-exit", build)
         # The korin build must not be piped through tee: its exit code (2 = safety check, 1 = usage) decides.
         self.assertNotIn('| tee "$RUNNER_TEMP/build.out"', build)
+        # Round 5: korin hashes --previous and compares it with the sources header, so the file passed as
+        # --previous is the very file the header was checked against (one download, one path).
+        self.assertIn('--manifest "$prev/manifest.json"', build)
+        self.assertIn('echo "PREVIOUS=$prev/manifest.json"', build)
+        self.assertEqual(build.count("-p manifest.json"), 1)
         # Re-review 3 n2: build.out is only downloaded when the release says it is at most 1 MiB.
         self.assertIn('a.get("size", 1 << 30) <= 1048576', build)
         publish = "\n".join(job_block("lists.yml", "publish"))
