@@ -76,10 +76,13 @@ def baseline(state, event, publish, bootstrap):
 
 
 def stamp(report, manifest_bytes):
-    """build.out for a build: the manifest's sha256 line, then the report. ValueError if no `source` line."""
-    if not any(SOURCE_LINE.fullmatch(l) for l in report.split("\n")):
-        raise ValueError("the korin lists build report has no source line")
-    return "%s%s\n%s" % (HEADER, hashlib.sha256(manifest_bytes).hexdigest(), report)
+    """build.out for a build: the manifest's sha256 line, then the report. ValueError if the result is not one
+    check_sources accepts (no `source` line, a malformed one, too large, CR): fail before signing, not at publish."""
+    out = "%s%s\n%s" % (HEADER, hashlib.sha256(manifest_bytes).hexdigest(), report)
+    reason = check_sources(out, manifest_bytes)[1]
+    if reason is not None:
+        raise ValueError("the korin lists build report is not a usable build.out: %s" % reason)
+    return out
 
 
 def check_sources(text, manifest_bytes):

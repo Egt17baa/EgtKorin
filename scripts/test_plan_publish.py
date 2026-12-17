@@ -102,6 +102,13 @@ class SourcesTest(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual(lines, "source a entries=3 skipped=0\nsource b entries=10 skipped=1\n")
 
+    def test_stamp_refuses_what_check_sources_would_reject(self):
+        # Re-review 3 n1: fail before signing, not at publish.
+        with self.assertRaises(ValueError):
+            pp.stamp(REPORT + "source b entries=x skipped=0\n", MANIFEST)
+        with self.assertRaises(ValueError):
+            pp.stamp(REPORT + "\r\n", MANIFEST)
+
     def test_stamp_refuses_a_report_without_source_lines(self):
         with self.assertRaises(ValueError):
             pp.stamp("list ads entries=3\n", MANIFEST)
