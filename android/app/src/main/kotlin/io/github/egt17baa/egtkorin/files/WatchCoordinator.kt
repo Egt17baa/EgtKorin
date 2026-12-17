@@ -75,7 +75,8 @@ class WatchCoordinator(
     private val onFilterStuck: () -> Unit = {},
     private val stuckAfterMs: Long = STUCK_AFTER_MS,
 ) {
-    private val modeState = MutableStateFlow(WatchMode.PERIODIC)
+    // Nothing decided yet: the 15-minute check is not known to be enqueued (CRY-025).
+    private val modeState = MutableStateFlow(WatchMode.UNSCHEDULED)
     private val reasonState = MutableStateFlow<String?>(null)
     private val ownerState = MutableStateFlow<WatchOwner?>(null)
     private val serviceWantedState = MutableStateFlow<Boolean?>(null)
@@ -258,10 +259,17 @@ class WatchCoordinator(
             when {
                 runHolder != null -> WatchMode.REALTIME
                 stopped -> WatchMode.STOPPED
-                else -> WatchMode.PERIODIC
+                else -> withoutWatcher()
             }
         reasonState.value = if (stopped) refused else null
     }
+
+    /**
+     * No watcher runs: [WatchMode.PERIODIC] only while `files-periodic` is known to be enqueued (the last write
+     * succeeded), else [WatchMode.UNSCHEDULED] (CRY-025, final review m3: «cada 15 minutos» is never claimed for a
+     * check whose enqueue failed; the next evaluation writes it again).
+     */
+    private fun withoutWatcher(): WatchMode = if (periodicOn == true) WatchMode.PERIODIC else WatchMode.UNSCHEDULED
 
     /** `files-periodic` on whenever the module is on with access (spec §5.4, the safety net); written on a change. */
     private fun followPeriodic(wanted: Boolean) {
@@ -292,7 +300,7 @@ class WatchCoordinator(
         runHolder = null
         coverageState.value = NO_COVERAGE
         filterHostingState.value = false
-        if (modeState.value == WatchMode.REALTIME) modeState.value = WatchMode.PERIODIC
+        if (modeState.value == WatchMode.REALTIME) modeState.value = withoutWatcher()
     }
 
     private fun requestService() {

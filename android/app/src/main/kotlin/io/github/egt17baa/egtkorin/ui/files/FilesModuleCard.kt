@@ -174,12 +174,16 @@ private fun AccessAndWatch(
     }
 }
 
-/** What the watch does now; a stopped one names what still works [S14] and, only if it is Android, the cause. */
+/**
+ * What the watch does now; a stopped one names what still works [S14] and, only if it is Android, the cause. With no
+ * watcher and the 15-minute check not known to be enqueued ([WatchMode.UNSCHEDULED], CRY-025) nothing more is claimed.
+ */
 fun watchText(files: FilesModuleState): Int =
     when (files.watch) {
         WatchMode.REALTIME -> R.string.files_watch_realtime
         WatchMode.PERIODIC -> R.string.files_watch_periodic
         WatchMode.STOPPED -> watchStoppedText(files.watchStoppedReason)
+        WatchMode.UNSCHEDULED -> R.string.files_watch_stopped
     }
 
 @Composable

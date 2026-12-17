@@ -133,7 +133,8 @@ data class FilesModuleState(
 /**
  * The module card's line (`files_card_*`): an unreadable state first (nothing claimed), then the settings and the
  * access, then the first full scan, then the watch (Task 19 concern 1, Task 22 [S14]). Never «Tiempo real» without
- * [WatchMode.REALTIME].
+ * [WatchMode.REALTIME], nor «cada 15 minutos» without [WatchMode.PERIODIC] or [WatchMode.STOPPED] (CRY-025: an
+ * [WatchMode.UNSCHEDULED] watch claims nothing more than the stop).
  */
 fun filesCardText(files: FilesModuleState): Int =
     when {
@@ -144,6 +145,7 @@ fun filesCardText(files: FilesModuleState): Int =
         !files.initialFullDone -> R.string.files_card_first_full_pending
         files.watch == WatchMode.REALTIME -> R.string.files_card_realtime
         files.watch == WatchMode.PERIODIC -> R.string.files_card_periodic
+        files.watch == WatchMode.UNSCHEDULED -> R.string.files_watch_stopped
         else -> watchStoppedText(files.watchStoppedReason)
     }
 

@@ -252,9 +252,47 @@ class WatchCoordinatorTest {
         watch(periodic = failing) { f ->
             f.coordinator.serviceRefused(WatchCoordinator.START_REFUSED)
             runCurrent()
-            assertEquals(WatchMode.PERIODIC, f.coordinator.mode.value)
+            // CRY-025 (final review m3): nor PERIODIC, which would claim the check every 15 minutes.
+            assertEquals(WatchMode.UNSCHEDULED, f.coordinator.mode.value)
+            assertNull(f.coordinator.stoppedReason.value)
         }
         work.cancelAllWork().result.get()
+    }
+
+    /** A periodic check whose enqueue fails until [works] (WorkManager not there, its database full). */
+    private class FlakyPeriodic : PeriodicCheck {
+        var works = false
+
+        override fun enable() = check(works) { "WorkManager not initialised" }
+
+        override fun disable() = Unit
+    }
+
+    // CRY-025 (final review m3): «cada 15 minutos» only once the 15-minute check is known to be enqueued.
+    @Test
+    fun periodic_mode_only_with_the_check_enqueued() {
+        val flaky = FlakyPeriodic()
+        watch(settings = Settings(filesEnabled = true, realtimeWatch = false), periodic = flaky) { f ->
+            val c = f.coordinator
+            assertEquals(WatchOwner.PERIODIC_ONLY, c.owner.value)
+            assertEquals(WatchMode.UNSCHEDULED, c.mode.value)
+
+            flaky.works = true
+            c.reevaluate()
+            runCurrent()
+            assertEquals(WatchMode.PERIODIC, c.mode.value)
+        }
+        // A real-time run that ends while the check is not enqueued does not fall back to PERIODIC either.
+        watch(periodic = FlakyPeriodic()) { f ->
+            val c = f.coordinator
+            c.filterAttached(Any())
+            runCurrent()
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+            f.granted = false
+            c.reevaluate()
+            runCurrent()
+            assertEquals(WatchMode.UNSCHEDULED, c.mode.value)
+        }
     }
 
     @Test

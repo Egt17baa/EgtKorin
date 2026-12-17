@@ -166,6 +166,16 @@ class FilesModuleStateTest {
         )
     }
 
+    // CRY-025 (final review m3): no «cada 15 minutos» unless the 15-minute check is known to be enqueued.
+    @Test
+    fun unscheduled_watch_never_claims_the_15_minute_check() {
+        for (reason in listOf(null, WatchCoordinator.START_REFUSED)) {
+            val unscheduled = FILES_PROTECTING.copy(watch = WatchMode.UNSCHEDULED, watchStoppedReason = reason)
+            assertEquals(R.string.files_watch_stopped, filesCardText(unscheduled))
+            assertEquals(R.string.files_watch_stopped, watchText(unscheduled))
+        }
+    }
+
     // Task 12 m6: «por Android» only when Android refused the start; any other stop names no cause.
     @Test
     fun stopped_watch_names_its_cause_only_when_android_refused() {
