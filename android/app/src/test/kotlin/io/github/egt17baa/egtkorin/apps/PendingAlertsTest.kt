@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.apps
 import android.content.Context
 import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -63,6 +64,27 @@ class PendingAlertsTest {
         posting.join()
 
         assertEquals(PendingAlert("T2", confirmed = false), alerts.get("com.a"))
+    }
+
+    /** Review I1: a record that storage refuses to drop is an error, never a silent «dropped». */
+    @Test
+    fun a_drop_that_storage_refuses_throws() {
+        val refusing =
+            object : SharedPreferences by stored {
+                override fun edit(): SharedPreferences.Editor =
+                    object : SharedPreferences.Editor by stored.edit() {
+                        // The removal is never handed to the store, and the commit says so.
+                        override fun remove(key: String?): SharedPreferences.Editor = this
+
+                        override fun commit(): Boolean = false
+                    }
+            }
+        PendingAlerts(stored).put("com.a", PendingAlert("T1", confirmed = true))
+
+        assertThrows(IllegalStateException::class.java) { PendingAlerts(refusing).drop("com.a") }
+        PendingAlerts(stored).drop("com.a")
+        assertEquals(null, PendingAlerts(stored).get("com.a"))
+        PendingAlerts(refusing).drop("com.b") // nothing to drop: no write, no error
     }
 
     private companion object {

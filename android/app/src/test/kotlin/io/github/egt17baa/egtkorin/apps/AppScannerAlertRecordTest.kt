@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -114,6 +115,75 @@ class AppScannerAlertRecordTest : AppScannerFixture() {
             assertNotNull(alertOf("a"))
         }
 
+    /** The match of `a` was alerted, confirmed and opened, then left the list: its row is LOW with no mark. */
+    private suspend fun matchedThenDelisted(s: AppScanner) {
+        apps.install(appFacts("a"))
+        engine.malware += HASH_A
+        s.scanPackages(listOf("a"))
+        shownThenOpened("a")
+        engine.malware -= HASH_A
+        hashesAt = 200
+        s.rematchHashes()
+        assertEquals(AppVerdict.LOW, results.rows.getValue("a").verdict)
+        assertNull(results.rows.getValue("a").alertedKind)
+    }
+
+    /**
+     * Review I1: the process dies right after the new verdict is stored, before it is alerted (`after-verdict-write`).
+     * The next start's sweep posts it: the record of the earlier alert went before the row was written.
+     */
+    @Test
+    fun a_death_after_the_row_write_is_alerted_by_the_next_start_sweep() =
+        runTest {
+            matchedThenDelisted(scanner(this))
+
+            engine.malware += HASH_A
+            hashesAt = 300
+            results.afterUpsert = { throw ProcessDied() }
+            val died = runCatching { scanner(this).rematchHashes() }
+            assertTrue(died.exceptionOrNull() is ProcessDied)
+            assertEquals(AppVerdict.KNOWN_MALWARE, results.rows.getValue("a").verdict)
+            assertEquals("not alerted before the death", listOf("a"), notified)
+
+            // The next start: a new process sweeps.
+            results.afterUpsert = {}
+            val restarted = AppAlerts(context, port, confirmations)
+            AlertSweeper(listOf(AppAlertLedger(results, trusted, restarted)), port, restarted::canPost)
+                .sweep(SweepReason.APP_START)
+
+            assertEquals("the sweep posts the new match", listOf("a", "a"), notified)
+            assertNotNull(alertOf("a"))
+        }
+
+    /**
+     * Review I1: a record that cannot be dropped must not win. The write stores nothing (as a row that cannot be
+     * written), so the next pass derives the new alert again and posts it.
+     */
+    @Test
+    fun a_record_that_cannot_be_dropped_stores_no_verdict_and_the_next_pass_alerts() =
+        runTest {
+            matchedThenDelisted(scanner(this))
+            var failing = true
+            sink =
+                object : AppAlertSink by appAlerts {
+                    override fun newAlertMerited(packageName: String) {
+                        if (failing) error("storage refused the drop")
+                        appAlerts.newAlertMerited(packageName)
+                    }
+                }
+
+            engine.malware += HASH_A
+            hashesAt = 300
+            val s = scanner(this)
+            assertTrue(runCatching { s.rematchHashes() }.isFailure)
+            assertEquals("nothing stored", AppVerdict.LOW, results.rows.getValue("a").verdict)
+            assertEquals(listOf("a"), notified)
+
+            failing = false
+            assertEquals(1, s.rematchHashes())
+            assertEquals("the next pass alerts", listOf("a", "a"), notified)
+        }
+
     @Test
     fun another_install_of_a_matched_app_alerts_afresh() =
         runTest {
@@ -149,4 +219,10 @@ class AppScannerAlertRecordTest : AppScannerFixture() {
             assertEquals("KNOWN_MALWARE", results.rows.getValue("a").alertedKind)
             assertNull(PendingAlerts(context).get("a"))
         }
+
+    private class ProcessDied : RuntimeException("killed")
+
+    private companion object {
+        val HASH_A = hashOf("/data/app/a/base.apk")
+    }
 }

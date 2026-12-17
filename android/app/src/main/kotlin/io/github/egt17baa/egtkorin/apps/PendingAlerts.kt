@@ -53,6 +53,18 @@ internal class PendingAlerts internal constructor(
         synchronized(LOCK) { if (prefs.contains(packageName)) prefs.edit().remove(packageName).commit() }
     }
 
+    /**
+     * Removes [packageName]'s record, or throws [IllegalStateException] when storage does not take the removal (it
+     * would come back after a restart): a caller that must not go on with the record in place learns of it.
+     */
+    fun drop(packageName: String) {
+        synchronized(LOCK) {
+            if (prefs.contains(packageName)) {
+                check(prefs.edit().remove(packageName).commit()) { "app alert record not dropped" }
+            }
+        }
+    }
+
     /** Removes [packageName]'s record only while it is still [token]'s: a newer post's record stays. */
     fun settle(
         packageName: String,

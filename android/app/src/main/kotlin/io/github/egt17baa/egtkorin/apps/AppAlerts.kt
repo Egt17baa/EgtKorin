@@ -246,14 +246,12 @@ class AppAlerts internal constructor(
 
     /**
      * A write found a new alert merited for [packageName]: the record of an earlier alert (confirmed or not) is
-     * dropped, so the publish that follows posts this one, sounding, instead of taking it as shown. Without it, an
+     * dropped, so the publish of the new row posts this one, sounding, instead of taking it as shown. Without it, an
      * earlier alert of the same kind and evidence that was confirmed and is gone (the match left the list and came
-     * back, or another install of the same APK) silenced the new one: an alert lost (invariant 1). No notification
-     * call.
+     * back, or another install of the same APK) silenced the new one: an alert lost (invariant 1). Not contained:
+     * throws when the record cannot be dropped, so the caller stores nothing. No notification call.
      */
-    override fun newAlertMerited(packageName: String) {
-        contained("record") { pending.remove(packageName) }
-    }
+    override fun newAlertMerited(packageName: String) = pending.drop(packageName)
 
     /** Before [packageName]'s row is deleted: cancels its alert. */
     override fun retire(packageName: String) = cancel(packageName)

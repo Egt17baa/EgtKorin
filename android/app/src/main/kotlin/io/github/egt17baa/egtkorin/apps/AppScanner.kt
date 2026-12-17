@@ -50,9 +50,9 @@ fun interface AppAlertSink {
     fun retire(packageName: String) {}
 
     /**
-     * Told before [publish] when the row just written merits a new alert ([AlertPolicy.decide]: a first match, a new
-     * known hash, a changed signer, another install): whatever was recorded of an earlier alert of [packageName] stands
-     * for that earlier alert only, never for this one.
+     * Told before a row that merits a new alert ([AlertPolicy.decide]: a first match, a new known hash, a changed
+     * signer, another install) is stored: whatever was recorded of an earlier alert of [packageName] stands for that
+     * earlier alert only, never for this one. It throws when it cannot forget it; the row is then not stored.
      */
     fun newAlertMerited(packageName: String) {}
 }
@@ -807,11 +807,13 @@ class AppScanner(
     // ---- Room and the alert sink ----
 
     /**
-     * Writes [row] and its alert, in this order (spec Plan 5b §5.2 point 3): (1) the row, with the mark
-     * [AlertPolicy.carriedMark] gives (a new alert merited clears it; nothing else touches it); (2) the sink publishes
-     * what the stored row asks for; (3) the mark of what was published (null when retired). Without permission (3) is
-     * not written, so the sweep posts it later; if the process dies between (1) and (3), the sweep posts it at the next
-     * start. A failing sink is logged and the queue goes on. The trust is read first; once the write starts it runs to
+     * Writes [row] and its alert, in this order (spec Plan 5b §5.2 point 3): (0) a new alert merited, the sink forgets
+     * the record of an earlier one ([AppAlertSink.newAlertMerited]; failing, nothing is written and the call throws);
+     * (1) the row, with the mark [AlertPolicy.carriedMark] gives (a new alert merited clears it; nothing else touches
+     * it); (2) the sink publishes what the stored row asks for; (3) the mark of what was published (null when
+     * retired). Without permission (3) is not written, so the sweep posts it later; if the process dies between (1)
+     * and (3), the sweep posts it at the next start. A failing publish is logged and the queue goes on. The trust is
+     * read first; once the write starts it runs to
      * the end even if the call is cancelled, alone with the sweeps, and the mark it carries is the stored one of now.
      */
     private suspend fun write(
@@ -829,16 +831,16 @@ class AppScanner(
                         ?.copy(alertedKind = results.get(previous.packageName)?.alertedKind)
                 val merited = AlertPolicy.decide(before, row, isTrusted) != null
                 val marked = row.copy(alertedKind = AlertPolicy.carriedMark(before, row, isTrusted))
+                // Before the row (review I1): once it is stored, a death or a failure here would leave the sweep an
+                // earlier alert's record to take the new one for. A drop that fails stores nothing: the next pass
+                // derives the new alert again, as after a row that could not be written.
+                if (merited) alerts.newAlertMerited(marked.packageName)
                 results.upsert(marked)
                 // Emulator tests only (debug build): a death here leaves a verdict stored but not alerted.
                 TestHooks.point("after-verdict-write")
                 val action = AlertPolicy.action(marked, isTrusted)
                 val published =
-                    tellAlerts("app scan: alert failed", Published.NOTHING) {
-                        // A new alert is posted as one, even if an earlier one of the same evidence was shown.
-                        if (merited) alerts.newAlertMerited(marked.packageName)
-                        alerts.publish(marked, isTrusted)
-                    }
+                    tellAlerts("app scan: alert failed", Published.NOTHING) { alerts.publish(marked, isTrusted) }
                 when {
                     published == Published.POSTED && action is AlertAction.Post -> {
                         results.setAlerted(marked.packageName, action.kind)
