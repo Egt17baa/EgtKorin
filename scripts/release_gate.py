@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""Release gate for a v* tag (used by .github/workflows/release.yml before anything is signed; audit I5).
+
+A tagged commit may be signed and published only if ALL of these hold; anything unknown fails:
+(a) the commit is reachable from main: GitHub's compare main...SHA says "behind" or "identical";
+(b) every workflow in REQUIRED_WORKFLOWS (android.yml, core.yml) has, for that exact head SHA, at least one
+    completed run that concluded "success", and no completed run with any conclusion other than success,
+    cancelled or skipped (a failed run is never outweighed by a green re-run of another event);
+(c) the gate file (docs/release-gate.toml) lists every id of REQUIRED_IDS (the «obligatorio antes de la primera
+    v*» items of the parked lists), every item has `closed = true` and a non-empty `evidence`, and no id repeats;
+(d) android/gradle/verification-metadata.xml says <verify-signatures>true</verify-signatures> exactly once
+    (Final M6 of Plan 3, DEP-001).
+Any API error, non-200 status, malformed or truncated answer is a failure. Reads GITHUB_TOKEN from the
+environment; the token is never printed. Exit 0 when every check passes, 1 otherwise (every problem is
+printed as an ::error:: line). Standard library only.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_GATE = "docs/release-gate.toml"
+DEFAULT_METADATA = "android/gradle/verification-metadata.xml"
+API_BASE = "https://api.github.com"
+TIMEOUT = 60
+USER_AGENT = "EgtKorin-release-gate"
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+MAIN = "main"
+REQUIRED_WORKFLOWS = ("android.yml", "core.yml")
+# Conclusions that neither prove nor disprove the commit; every other non-success conclusion fails.
+IGNORED_CONCLUSIONS = frozenset({"cancelled", "skipped"})
+# The «obligatorio antes de la primera v*» items. Removing one from the gate file fails the gate; a new one is
+# added both here and in the gate file.
+REQUIRED_IDS = (
+    "DEP-001",      # verify-signatures=false (= DEP-12-02, DEP-5a-04, general audit A-M8)
+    "CRY-002",      # tag ancestor of main; required reviewer in `release` when there is more than one person
+    "FINAL3-M6",    # release fails while verify-signatures is false
+    "FINAL3-M4",    # aapt2 permission and manifest checks on the release APK
+    "CRY-004",      # bundled snapshot anchored and named in the release notes
+    "PLAN3-NOTICES",  # third-party notices in the app
+    "PLAN3-PRIVACY",  # privacy policy
+    "CRY-011",      # CODEOWNERS for keys, check_apk_cert and workflows; multi-key snapshot fetch
+    "CRY-013",      # clear-text DNS and private DNS text (general audit A-I7)
+    "PLAN4-M9",     # Room schema export and migrations
+    "PLAN4-I6",     # the R8 APK has run on a device (general audit A-M9)
+    "P6-01",        # check_notice_covers and legal asset comparison on the released APK
+    "P6-03",        # a release.yml dry run before the first tag (= plan-4 «Registro (7)», CI-P09)
+    "P6-05",        # no release from a commit before Task 7c once Echap is published
+    "P6-06",        # the manual device checklist of docs/android.md
+)
+
+
+class GateError(Exception):
+    """A check could not be completed. The message never holds the token."""
+
+
+class HttpApi:
+    """GET-only client for /repos/<repo><path>: any non-200 status, network error or invalid JSON raises GateError."""
+
+    def __init__(self, token, repo, api_base=API_BASE):
+        self._token = token
+        self._prefix = "%s/repos/%s" % (api_base, repo)
+
+    def get(self, path):
+        req = urllib.request.Request(self._prefix + path, method="GET")
+        req.add_header("Authorization", "Bearer " + self._token)
+        req.add_header("Accept", "application/vnd.github+json")
+        req.add_header("User-Agent", USER_AGENT)
+        req.add_header("X-GitHub-Api-Version", "2022-11-28")
+        label = "GET %s" % urllib.parse.urlsplit(path).path
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                status, body = resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            raise GateError("%s: HTTP status %d" % (label, e.code)) from None
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise GateError("%s: network error (%s)" % (label, type(e).__name__)) from None
+        if status != 200:
+            raise GateError("%s: HTTP status %d" % (label, status))
+        try:
+            return json.loads(body)
+        except ValueError:
+            raise GateError("%s: invalid JSON" % label) from None
+
+
+def parse_gate(text):
+    """The [[item]] tables of the gate file. Raises GateError if it is not valid TOML of that shape."""
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise GateError("gate file is not valid TOML: %s" % e) from None
+    items = doc.get("item", [])
+    if set(doc) - {"item"} or not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        raise GateError("gate file must hold only [[item]] tables")
+    return items
+
+
+def check_gate(items):
+    """Problems of the parsed gate file (empty list: every required item is present and closed with evidence)."""
+    errors = []
+    seen = set()
+    for it in items:
+        ident = it.get("id")
+        if not isinstance(ident, str) or not ident:
+            errors.append("gate item without an id")
+            continue
+        if ident in seen:
+            errors.append("gate item %s: duplicate id" % ident)
+        seen.add(ident)
+        evidence = it.get("evidence")
+        if it.get("closed") is not True:
+            errors.append("gate item %s is not closed: %s" % (ident, it.get("what", "")))
+        elif not isinstance(evidence, str) or not evidence.strip():
+            errors.append("gate item %s is closed without evidence" % ident)
+    for ident in REQUIRED_IDS:
+        if ident not in seen:
+            errors.append("gate item %s is missing from the gate file" % ident)
+    return errors
+
+
+def check_verification_metadata(text):
+    found = re.findall(r"<verify-signatures>\s*(\w+)\s*</verify-signatures>", text)
+    if found != ["true"]:
+        return ["%s: verify-signatures must be true exactly once (found %s; Final M6 / DEP-001)"
+                % (DEFAULT_METADATA, found or "nothing")]
+    return []
+
+
+def check_ancestry(api, sha):
+    """`api.get(path)` answers GET /repos/<repo><path>."""
+    try:
+        doc = api.get("/compare/%s...%s" % (MAIN, sha))
+    except GateError as e:
+        return ["cannot tell whether %s is on %s: %s" % (sha, MAIN, e)]
+    status = doc.get("status") if isinstance(doc, dict) else None
+    if status not in ("behind", "identical"):
+        return ["commit %s is not reachable from %s (compare status: %r)" % (sha, MAIN, status)]
+    return []
+
+
+def check_ci(api, sha):
+    errors = []
+    for wf in REQUIRED_WORKFLOWS:
+        path = "/actions/workflows/%s/runs?head_sha=%s&status=completed&per_page=100" % (wf, sha)
+        try:
+            doc = api.get(path)
+        except GateError as e:
+            errors.append("cannot read the %s runs of %s: %s" % (wf, sha, e))
+            continue
+        runs = doc.get("workflow_runs") if isinstance(doc, dict) else None
+        total = doc.get("total_count") if isinstance(doc, dict) else None
+        if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
+            errors.append("%s: malformed workflow runs answer" % wf)
+            continue
+        if not isinstance(total, int) or total != len(runs):
+            errors.append("%s: the runs listing is incomplete (%r of %r); refusing" % (wf, len(runs), total))
+            continue
+        mine = [r for r in runs if r.get("head_sha") == sha and r.get("status") == "completed"]
+        bad = [r for r in mine if r.get("conclusion") != "success" and r.get("conclusion") not in IGNORED_CONCLUSIONS]
+        if bad:
+            errors.append("%s has a run on %s that concluded %s (%s)"
+                          % (wf, sha, bad[0].get("conclusion"), bad[0].get("html_url", "")))
+        elif not any(r.get("conclusion") == "success" for r in mine):
+            errors.append("%s has no successful completed run on %s" % (wf, sha))
+    return errors
+
+
+def main(argv=None, api=None, environ=None):
+    environ = os.environ if environ is None else environ
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--gate", default=str(ROOT / DEFAULT_GATE))
+    parser.add_argument("--metadata", default=str(ROOT / DEFAULT_METADATA))
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit:
+        return 1
+    if not REPO_RE.match(args.repo) or not SHA_RE.match(args.sha):
+        print("::error::invalid --repo or --sha", file=sys.stderr)
+        return 1
+    if api is None:
+        token = environ.get("GITHUB_TOKEN", "")
+        if not token:
+            print("::error::GITHUB_TOKEN is not set", file=sys.stderr)
+            return 1
+        api = HttpApi(token, args.repo)
+    errors = []
+    try:
+        errors += check_gate(parse_gate(Path(args.gate).read_text(encoding="utf-8")))
+    except (OSError, UnicodeDecodeError, GateError) as e:
+        errors.append("cannot read the gate file %s: %s" % (args.gate, e))
+    try:
+        errors += check_verification_metadata(Path(args.metadata).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as e:
+        errors.append("cannot read %s: %s" % (args.metadata, e))
+    errors += check_ancestry(api, args.sha)
+    errors += check_ci(api, args.sha)
+    for e in errors:
+        print("::error::" + e, file=sys.stderr)
+    if errors:
+        print("release gate: %d problem(s); nothing may be signed or published" % len(errors), file=sys.stderr)
+        return 1
+    print("release gate: ok for %s" % args.sha)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

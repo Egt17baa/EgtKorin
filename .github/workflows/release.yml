@@ -4,6 +4,10 @@
 # checks the certificate fingerprint against the release certificate (hard-coded in
 # scripts/check_apk_cert.py and published in README.md) and publishes a GitHub release vX.Y.Z.
 #
+# Before `sign`, the `gate` job (scripts/release_gate.py, audit I5) refuses a tag whose commit is not on main,
+# whose android.yml/core.yml runs did not conclude success, while any item of docs/release-gate.toml is open,
+# or while Gradle's verify-signatures is false.
+#
 # Modes (decided by the `build` job, output `mode`):
 # - release: a pushed tag v*, or a manual run with dry_run=false started on a v* tag. Only then do
 #   `sign` (the ONLY job that references the APK_* secrets, held in the `release` environment,
@@ -190,6 +194,38 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Release gate (audit I5), before anything is signed: the tagged commit must be reachable from main,
+  # android.yml and core.yml must have concluded success on this exact SHA, every «obligatorio antes de la
+  # primera v*» item of docs/release-gate.toml must be closed with evidence, and verify-signatures must be
+  # true (Final M6). Any API error fails (scripts/release_gate.py). In dry-run mode it runs too, so the script
+  # is exercised, but its result does not stop the dry run. Read-only token, no secret.
+  gate:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: release gate
+        continue-on-error: ${{ needs.build.outputs.mode != 'release' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 -I scripts/release_gate.py --repo "$REPO" --sha "$SHA"
+
   # The ONLY job with the APK_* secrets, and it runs only in release mode. Toolchain: the runner's
   # JDK 21 and the pinned build-tools zip (no sdkmanager, no NDK). The keystore exists in
   # $RUNNER_TEMP (umask 077) only between the two steps that write and delete it; passwords reach
@@ -197,7 +233,7 @@ jobs:
   # The APK_* secrets live only in the GitHub environment `release`, whose deployment rule admits
   # v* tags alone: even an edited copy of this file on a branch cannot read them.
   sign:
-    needs: build
+    needs: [build, gate]
     if: needs.build.outputs.mode == 'release'
     environment: release
     runs-on: ubuntu-latest
@@ -497,7 +533,7 @@ jobs:
   # The only job with a write token. It receives no secret and only runs in release mode, after the
   # signed APK passed verify-signed. The tag must still name the commit that was built.
   publish:
-    needs: [build, sign, verify-signed]
+    needs: [build, gate, sign, verify-signed]
     if: needs.build.outputs.mode == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
