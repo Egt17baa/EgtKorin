@@ -100,7 +100,13 @@ private fun partialDetails(
         shield.apps?.let { stringResource(appsGapText(it)) },
         shield.filesGap?.let { stringResource(filesGapText(it)) },
         shield.lists?.let {
-            stringResource(if (it == ListsGap.STALE) R.string.shield_lists_stale else R.string.shield_lists_age_unknown)
+            stringResource(
+                when (it) {
+                    ListsGap.STALE -> R.string.shield_lists_stale
+                    ListsGap.UNKNOWN_AGE -> R.string.shield_lists_age_unknown
+                    ListsGap.CLOCK -> R.string.shield_lists_clock
+                },
+            )
         },
     ) + filesIncompleteDetails(shield.filesGap, files)
 

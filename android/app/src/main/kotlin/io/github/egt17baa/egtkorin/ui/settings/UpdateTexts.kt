@@ -42,6 +42,7 @@ private fun upToDateText(age: ListsAgeState): Int =
         ListsAgeState.CURRENT -> R.string.update_up_to_date
         ListsAgeState.OLD -> R.string.update_no_newer_old
         ListsAgeState.UNKNOWN -> R.string.update_no_newer_unknown_age
+        ListsAgeState.CLOCK -> R.string.update_no_newer_clock
     }
 
 fun upstreamText(u: Upstream): Int =

@@ -12,20 +12,29 @@ enum class ListsAgeState {
 
     /** The date could not be read (or no lists are installed): never taken as current. */
     UNKNOWN,
+
+    /**
+     * Dated more than 48 h after the phone's clock (review S-I1: a clock set back, which also refuses every newer list
+     * as CLOCK_SKEW): their age cannot be known, never current.
+     */
+    CLOCK,
 }
 
 /** Age of the installed lists (spec Plan 4 §8: warn when they are older than 7 days). */
 object ListsAge {
     const val STALE_AFTER_SECONDS = 7L * 24 * 60 * 60
 
+    /** How far after the clock a list may be dated: the bound `ListsUpdater` refuses newer lists by (CLOCK_SKEW). */
+    const val MAX_FUTURE_SECONDS = 48L * 60 * 60
+
     /**
-     * Lists generated at [installedAtUnix] (seconds) are stale at [nowMs]. Unknown (null) is stale too: an age that
-     * cannot be read is never taken as current (general audit A-I1).
+     * Lists generated at [installedAtUnix] (seconds) are stale at [nowMs]. Unknown (null), or dated after the clock
+     * ([ListsAgeState.CLOCK]), is stale too: an age that cannot be known is never taken as current (A-I1, S-I1).
      */
     fun isStale(
         installedAtUnix: Long?,
         nowMs: Long,
-    ): Boolean = installedAtUnix == null || nowMs / MILLIS - installedAtUnix > STALE_AFTER_SECONDS
+    ): Boolean = state(installedAtUnix, nowMs) != ListsAgeState.CURRENT
 
     /** [isStale] split into its two cases. */
     fun state(
@@ -34,7 +43,8 @@ object ListsAge {
     ): ListsAgeState =
         when {
             installedAtUnix == null -> ListsAgeState.UNKNOWN
-            isStale(installedAtUnix, nowMs) -> ListsAgeState.OLD
+            installedAtUnix - nowMs / MILLIS > MAX_FUTURE_SECONDS -> ListsAgeState.CLOCK
+            nowMs / MILLIS - installedAtUnix > STALE_AFTER_SECONDS -> ListsAgeState.OLD
             else -> ListsAgeState.CURRENT
         }
 

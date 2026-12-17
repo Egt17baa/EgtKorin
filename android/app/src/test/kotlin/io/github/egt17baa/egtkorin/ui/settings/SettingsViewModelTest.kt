@@ -158,7 +158,8 @@ class SettingsViewModelTest {
                 updateResultText(UpdateResult.UpToDate, ListsAgeState.CURRENT) +
                 updateResultText(UpdateResult.Updated(1), ListsAgeState.CURRENT) +
                 updateResultText(UpdateResult.UpToDate, ListsAgeState.OLD) +
-                updateResultText(UpdateResult.UpToDate, ListsAgeState.UNKNOWN)
+                updateResultText(UpdateResult.UpToDate, ListsAgeState.UNKNOWN) +
+                updateResultText(UpdateResult.UpToDate, ListsAgeState.CLOCK)
         assertEquals(all.size, all.toSet().size)
         // A-I1: «ya estaban al día» only for lists known to be current.
         assertEquals(R.string.update_up_to_date, updateResultText(UpdateResult.UpToDate, ListsAgeState.CURRENT))

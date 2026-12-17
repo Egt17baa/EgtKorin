@@ -208,6 +208,20 @@ class HomeStateTest {
         assertEquals(Shield.Protected, state(filtering).copy(listsInstalledAtUnix = (NOW - 6 * DAY_MS) / 1000).shield)
     }
 
+    /**
+     * Review S-I1: lists dated more than 48 h after the phone's clock (a clock set back: every newer list is refused
+     * as CLOCK_SKEW) have no age that can be known: never current, and the shield says the clock looks wrong.
+     */
+    @Test
+    fun `lists dated after the clock make the shield partial and blame the clock`() {
+        val ahead = state(filtering).copy(listsInstalledAtUnix = NOW / 1000 + 30 * DAY_MS / 1000)
+        assertEquals(Shield.Partial(emptySet(), emptySet(), lists = ListsGap.CLOCK), ahead.shield)
+        assertTrue(ListsAge.isStale(ahead.listsInstalledAtUnix, NOW))
+        // Within 48 h ahead (clocks differ a little): still current.
+        val near = state(filtering).copy(listsInstalledAtUnix = NOW / 1000 + 3_600)
+        assertEquals(Shield.Protected, near.shield)
+    }
+
     @Test
     fun `a restart wait is Retrying - unfiltered, never protected, no module active`() {
         val home = state(FilterState.Retrying)

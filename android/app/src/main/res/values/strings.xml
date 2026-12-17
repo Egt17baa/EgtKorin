@@ -77,6 +77,7 @@
     <string name="lists_stale">The lists are more than 7 days old. They update by themselves when online; you can also update them in Settings.</string>
     <string name="shield_lists_stale">The threat lists are more than 7 days old</string>
     <string name="shield_lists_age_unknown">The date of the threat lists could not be read</string>
+    <string name="shield_lists_clock">The phone’s date looks wrong: the age of the threat lists cannot be known</string>
     <string name="lists_not_installed">The lists are still being prepared.</string>
     <string name="state_failed">The protection status could not be read.</string>
     <string name="module_status_not_ready">Not available yet</string>
@@ -123,6 +124,7 @@
     <string name="update_up_to_date">The lists were already up to date</string>
     <string name="update_no_newer_old">The update brought no newer lists. The installed ones are more than 7 days old.</string>
     <string name="update_no_newer_unknown_age">The update brought no newer lists, and the date of the installed ones could not be read.</string>
+    <string name="update_no_newer_clock">The update brought no newer lists. The phone’s date looks wrong: check the date and time.</string>
     <string name="update_updated">Lists updated</string>
     <string name="update_failed_network">Could not download (no connection or server error)</string>
     <string name="update_failed_certificate">The download server presented a certificate the app does not trust (eMudhra/emSign certificates are always refused); the previous lists are kept</string>

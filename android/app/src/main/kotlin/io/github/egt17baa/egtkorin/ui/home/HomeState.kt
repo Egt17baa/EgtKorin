@@ -62,6 +62,9 @@ enum class ListsGap {
 
     /** Their date could not be read. */
     UNKNOWN_AGE,
+
+    /** Dated after the phone's clock: the clock looks wrong (review S-I1). */
+    CLOCK,
 }
 
 /**
@@ -256,6 +259,7 @@ data class HomeState(
             ListsAgeState.CURRENT -> null
             ListsAgeState.OLD -> ListsGap.STALE
             ListsAgeState.UNKNOWN -> ListsGap.UNKNOWN_AGE.takeIf { dangerous.isEmpty() }
+            ListsAgeState.CLOCK -> ListsGap.CLOCK
         }
 
     /** Null when the app scanner backs «Estás protegido» ([AppsModuleState.protects]). */
