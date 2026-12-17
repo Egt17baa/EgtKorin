@@ -17,8 +17,9 @@ object Verdicts {
      * failed; a [failure], no [scan], no hash list, no file, or a file without a hash or with an issue ⇒ UNSCANNED;
      * not [fullAnalysis] ⇒ NOT_RATED; no [risk] ⇒ UNSCANNED; otherwise the level of [risk].
      *
-     * The status: FAILED with UNSCANNED; otherwise [completeness]: PARTIAL when the tracker phase stopped short or, for
-     * KNOWN_MALWARE, when a file lacks its hash or has an issue or a [failure] was given; otherwise COMPLETE. The queue
+     * The status: FAILED with UNSCANNED; otherwise [completeness]: PARTIAL when the tracker phase stopped short, when
+     * [risk] has an unknown fact (not for KNOWN_MALWARE) or, for KNOWN_MALWARE, when a file lacks its hash or has an
+     * issue or a [failure] was given; otherwise COMPLETE. The queue
      * stores a fully analysed app as HASHED until its tracker step ends (Plan 5b, [ScanRows.scanned]).
      */
     fun decide(
@@ -35,7 +36,10 @@ object Verdicts {
                 !fullAnalysis -> AppVerdict.NOT_RATED
                 else -> risk?.level?.let(::verdictOf) ?: AppVerdict.UNSCANNED
             }
-        val status = if (verdict == AppVerdict.UNSCANNED) ScanStatus.FAILED else completeness(scan, failure)
+        // A hash match does not rest on the score: an unknown risk fact leaves it whole.
+        val factsUnknown = verdict != AppVerdict.KNOWN_MALWARE && risk?.unknown.orEmpty().isNotEmpty()
+        val status =
+            if (verdict == AppVerdict.UNSCANNED) ScanStatus.FAILED else completeness(scan, failure, factsUnknown)
         return status to verdict
     }
 
@@ -43,13 +47,16 @@ object Verdicts {
      * The status of an analysis whose verdict stands (not UNSCANNED): PARTIAL when the tracker phase stopped short
      * ([NativeScan.trackerIssues]) or not every file was hashed without an issue (or a [failure] was given), otherwise
      * COMPLETE. The tracker step (Plan 5b step 2) sets a HASHED row's status with it, and never its verdict.
+     * [factsUnknown]: a risk fact that could raise the level is unknown (general audit A-I3), so PARTIAL as well.
      */
     fun completeness(
         scan: NativeScan?,
         failure: ScanFailure?,
+        factsUnknown: Boolean = false,
     ): ScanStatus {
         val whole = failure == null && hashedEveryFile(scan)
-        return if (scan?.trackerIssues.orEmpty().isNotEmpty() || !whole) ScanStatus.PARTIAL else ScanStatus.COMPLETE
+        val short = scan?.trackerIssues.orEmpty().isNotEmpty() || !whole || factsUnknown
+        return if (short) ScanStatus.PARTIAL else ScanStatus.COMPLETE
     }
 
     /** A hash list was used and every file, at least one, was hashed without an issue. */

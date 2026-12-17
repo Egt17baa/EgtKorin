@@ -144,4 +144,20 @@ class VerdictsTest {
             assertTrue(verdict != AppVerdict.UNSCANNED)
         }
     }
+
+    /**
+     * General audit A-I3: a fact that could raise the level and is unknown makes the analysis PARTIAL, never COMPLETE;
+     * the verdict from the known facts stands (a HIGH still alerts). A hash match does not rest on the score.
+     */
+    @Test
+    fun `unknown_risk_fact_is_partial - never a complete rating`() {
+        val unknown = low.copy(unknown = listOf(RiskReason.ACCESSIBILITY_ACTIVE))
+        assertEquals(ScanStatus.PARTIAL to AppVerdict.LOW, Verdicts.decide(scan(ok()), unknown, null, true))
+        val highUnknown = high.copy(unknown = listOf(RiskReason.UNKNOWN_SOURCE))
+        assertEquals(ScanStatus.PARTIAL to AppVerdict.HIGH, Verdicts.decide(scan(ok()), highUnknown, null, true))
+        val known = scan(ok(known = true))
+        assertEquals(ScanStatus.COMPLETE to AppVerdict.KNOWN_MALWARE, Verdicts.decide(known, unknown, null, true))
+        assertEquals(ScanStatus.PARTIAL, Verdicts.completeness(scan(ok()), null, factsUnknown = true))
+        assertEquals(ScanStatus.COMPLETE, Verdicts.completeness(scan(ok()), null, factsUnknown = false))
+    }
 }

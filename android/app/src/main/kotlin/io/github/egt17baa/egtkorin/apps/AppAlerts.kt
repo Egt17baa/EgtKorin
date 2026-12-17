@@ -8,12 +8,19 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.graphics.drawable.Icon
+import android.os.Bundle
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The notification calls of [AppAlerts], a seam for the tests; the real one is [AppAlerts.managerPort]. */
@@ -50,6 +57,7 @@ internal interface AlertPort {
 class AppAlerts internal constructor(
     context: Context,
     private val port: AlertPort,
+    private val confirmScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : AppAlertSink {
     constructor(context: Context) : this(context, managerPort(context))
 
@@ -61,6 +69,9 @@ class AppAlerts internal constructor(
      */
     private val runSounded = ThreadLocal<AtomicBoolean?>()
     private val channelReady = AtomicBoolean(false)
+
+    /** Per package, the alert posted but not marked yet ([postOrConfirm]); on disk, so it outlives the process. */
+    private val pending = PendingAlerts(context)
 
     /** Creates (or renames) the channel; Android keeps the user's own changes to it. */
     fun createChannel() {
@@ -131,8 +142,7 @@ class AppAlerts internal constructor(
 
                     is AlertAction.Post -> {
                         if (canPost()) {
-                            post(row, AlertKind.valueOf(action.kind), quiet)
-                            Published.POSTED
+                            postOrConfirm(row, AlertKind.valueOf(action.kind), quiet)
                         } else {
                             Published.NOT_PERMITTED
                         }
@@ -142,27 +152,131 @@ class AppAlerts internal constructor(
         return done
     }
 
+    /**
+     * POSTED only when the alert is among the active notifications (general audit A-I6): Android drops a notification
+     * past its per-app limit without telling the caller, and a mark stored for an alert nobody saw would never be
+     * posted again. Only the alert posted for this kind counts, by its [EXTRA_POST] token (review andc M3).
+     *
+     * The check on the scan's path never waits (review andc M4). The system may list an alert a moment after
+     * `notify`: one not listed yet is kept in [pending], on disk, NOTHING is returned (no mark), and [confirmLater]
+     * looks again off the scan's path (re-review andc N1). The user tapping or dismissing it confirms it too. The next
+     * publish of the same kind (a sweep, a rescan, after a restart too) then:
+     * - pending and confirmed, or listed now: POSTED, nothing posted again (a dismissed alert is not a dropped one);
+     * - pending, neither: posted once more, silently ([post] `again`): it may have sounded already; a known-malware
+     *   alert sounds again, at most [MAX_SOUNDING_REPOSTS] times (re-review andc m3);
+     * - nothing pending, but this kind's alert is up (a mark lost to a restart): POSTED, nothing posted.
+     * Every app alert only alerts once: posting it again while it is up never sounds.
+     */
+    private fun postOrConfirm(
+        row: AppScanResultEntity,
+        kind: AlertKind,
+        quiet: Boolean,
+    ): Published {
+        val name = row.packageName
+        // Kind and evidence (re-review andc m2): an alert up, or confirmed, for older evidence stands for nothing new.
+        val prefix = kind.name + TOKEN_SEPARATOR + AlertPolicy.evidence(row, kind) + TOKEN_SEPARATOR
+        val waiting = pending.get(name)?.takeIf { it.token.startsWith(prefix) }
+        val shown =
+            if (waiting != null) waiting.confirmed || isLive(name, waiting.token) else liveOfKind(name, prefix)
+        if (shown) {
+            // Only this alert's record goes: one a concurrent post stored meanwhile stays (re-review andc m1).
+            if (waiting != null) pending.settle(name, waiting.token) else pending.remove(name)
+            return Published.POSTED
+        }
+        val token = prefix + UUID.randomUUID()
+        // Posted again, never confirmed: silent, except a known-malware alert, which sounds a bounded number of times
+        // (re-review andc m3, invariant 1): a gone one was most likely never seen. While up, it only alerts once.
+        val sounds = waiting == null || (kind == AlertKind.KNOWN_MALWARE && waiting.repeats < MAX_SOUNDING_REPOSTS)
+        val repeats = (waiting?.repeats ?: 0) + if (waiting != null && sounds) 1 else 0
+        // Recorded before `notify` (re-review andc m4): an alert that went out is never without its record, whatever
+        // fails or dies after it; one that did not go out is only posted again.
+        pending.put(name, PendingAlert(token, confirmed = false, repeats = repeats))
+        post(row, kind, quiet, token, again = !sounds)
+        val live = listedNow(name, token)
+        if (live) {
+            pending.settle(name, token)
+        } else {
+            confirmLater(name, token)
+            safeLog("app alert: not listed by the system yet, left pending")
+        }
+        return if (live) Published.POSTED else Published.NOTHING
+    }
+
+    /** Whether [token] is listed now; a list that cannot be read is «not yet» (the record stays pending). */
+    private fun listedNow(
+        packageName: String,
+        token: String,
+    ): Boolean {
+        var listed = false
+        contained("listed") { listed = isLive(packageName, token) }
+        return listed
+    }
+
+    /** Looks for [token] again a few times, off the scan's path; listed, it is confirmed ([PendingAlerts.confirm]). */
+    private fun confirmLater(
+        packageName: String,
+        token: String,
+    ) {
+        confirmScope.launch {
+            for (wait in CONFIRM_DELAYS_MS) {
+                delay(wait)
+                var listed = false
+                contained("confirm") { listed = isLive(packageName, token) }
+                if (listed) {
+                    contained("confirm") { pending.confirm(packageName, token) }
+                    break
+                }
+            }
+        }
+    }
+
+    private fun liveOfKind(
+        packageName: String,
+        prefix: String,
+    ): Boolean =
+        port.active().any {
+            it.tag == packageName && it.id == ID_BASE && it.postToken()?.startsWith(prefix) == true
+        }
+
+    private fun isLive(
+        packageName: String,
+        token: String,
+    ): Boolean = port.active().any { it.tag == packageName && it.id == ID_BASE && it.postToken() == token }
+
     /** Before [packageName]'s row is deleted: cancels its alert. */
     override fun retire(packageName: String) = cancel(packageName)
 
     /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
     private fun cancelNow(packageName: String) {
+        pending.remove(packageName)
         port.cancel(packageName, ID_BASE)
         contained("summary") { updateSummary(packageName, nowHigh = false) }
     }
 
     private fun StatusBarNotification.isHighRisk(): Boolean = notification.group == GROUP_HIGH
 
+    private fun StatusBarNotification.postToken(): String? = notification.extras?.getString(EXTRA_POST)
+
+    /**
+     * Posts [row]'s alert of [kind] with [token] ([EXTRA_POST]): its kind, evidence and a fresh id. The tap and
+     * the delete intent carry the token, so that the user seeing it confirms it. [again]: an alert posted before and
+     * never confirmed, posted once more silently (re-review andc N1).
+     */
     private fun post(
         row: AppScanResultEntity,
         kind: AlertKind,
         quiet: Boolean,
+        token: String,
+        again: Boolean,
     ) {
         if (!channelReady.get()) contained("channel") { createChannel() }
         val name = row.packageName
         val label = AlertPolicy.label(row.label, name)
-        val details = AppIntents.openDetails(ctx, name)
-        val builder = base(details).setAutoCancel(true)
+        val details = AppIntents.openDetails(ctx, name, token)
+        val builder =
+            base(details)
+                .setAutoCancel(true)
+                .setDeleteIntent(AppAlertSeenReceiver.deleteIntent(ctx, name, token))
         when (kind) {
             AlertKind.KNOWN_MALWARE -> {
                 builder
@@ -184,7 +298,14 @@ class AppAlerts internal constructor(
                 }
             }
         }
+        if (again) {
+            // Silent, as the support library's `setSilent` does it: a child that alerts through a summary that
+            // never alerts. A known-malware alert, in no group, gets a group of its own for this.
+            if (kind == AlertKind.KNOWN_MALWARE) builder.setGroup(GROUP_SILENT)
+            builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        }
         builder.addAction(action(R.string.apps_alert_details, details))
+        builder.addExtras(Bundle().apply { putString(EXTRA_POST, token) })
         port.notify(name, ID_BASE, builder.build())
         // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
         contained("summary") { updateSummary(name, nowHigh = kind == AlertKind.HIGH_RISK) }
@@ -232,11 +353,15 @@ class AppAlerts internal constructor(
             .setOnlyAlertOnce(true)
             .build()
 
-    /** What every alert has: channel, icon, tap, private on the lock screen with the generic public version. */
+    /**
+     * What every alert has: channel, icon, tap, private on the lock screen with the generic public version, and it
+     * alerts only once: posting it again while it is up never sounds (re-review andc N1).
+     */
     private fun base(tap: PendingIntent): Notification.Builder =
         Notification
             .Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
+            .setOnlyAlertOnce(true)
             .setContentIntent(tap)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion())
@@ -287,6 +412,19 @@ class AppAlerts internal constructor(
         const val ID_BASE = 0x200000
         const val SUMMARY_ID = ID_BASE + 1
         const val GROUP_HIGH = "app_alerts_high"
+
+        /** The group of a known-malware alert posted again silently (it has no summary, so it never alerts). */
+        private const val GROUP_SILENT = "app_alerts_silent"
+
+        /** The extra that tells one posted alert from another of the same app: its kind, evidence and a fresh id. */
+        private const val EXTRA_POST = "io.github.egt17baa.egtkorin.alert_post"
+        private const val TOKEN_SEPARATOR = ":"
+
+        /** How many times a never-confirmed, gone known-malware alert is posted again sounding (re-review andc m3). */
+        internal const val MAX_SOUNDING_REPOSTS = 3
+
+        /** When [confirmLater] looks again after posting: within about 3 s in all. */
+        private val CONFIRM_DELAYS_MS = listOf(100L, 300L, 800L, 2_000L)
 
         /** The [AlertPort] over the system's [NotificationManager]. */
         internal fun managerPort(context: Context): AlertPort {

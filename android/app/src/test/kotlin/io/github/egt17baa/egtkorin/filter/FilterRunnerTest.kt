@@ -581,18 +581,70 @@ class FilterRunnerTest {
         assertEquals(FilterState.Active(emptySet()), status.state.value)
     }
 
+    /**
+     * General audit A-M1 (re-judged under the owner's invariant): a VPN network Android never reports is not a
+     * protected one. Past 2 s the state stays Starting (never Active), the runner keeps checking, and once
+     * [FilterRunner.VPN_CONFIRM_MS] pass without it the start counts as failed: the restart path takes over
+     * (Retrying, then Fallback or Error), never Active.
+     */
     @Test
-    fun `active_waits_at_most_2_s - then it is published anyway`() {
+    fun `an_unconfirmed_vpn_network_is_never_active - Starting, then a failure`() {
         host.vpnReady = false
         runner.apply(inputs())
 
-        clock.now += 1_999
+        clock.now += 3_000
         runner.tick()
         assertEquals(FilterState.Starting, status.state.value)
-        clock.now += 1
+        clock.now += FilterRunner.VPN_CONFIRM_MS
         runner.tick()
 
+        assertTrue(status.state.value !is FilterState.Active)
+        assertEquals(FilterState.Retrying, status.state.value)
+        assertEquals(1, native.stops.size) // the unconfirmed start was stopped, to be restarted
+    }
+
+    @Test
+    fun `a_late_vpn_network_still_publishes - within the confirmation bound`() {
+        host.vpnReady = false
+        runner.apply(inputs())
+        clock.now += 10_000
+        runner.tick()
+        assertEquals(FilterState.Starting, status.state.value)
+
+        host.vpnReady = true
+        runner.onVpnNetwork()
+
         assertEquals(FilterState.Active(emptySet()), status.state.value)
+    }
+
+    /**
+     * General audit A-M2: Android reports the VPN network lost while the service lives. The published state is
+     * lowered to Starting at once and confirmed again; never left Active on a network that is gone.
+     */
+    @Test
+    fun `a_lost_vpn_network_lowers_the_state - Starting until it is back`() {
+        runner.apply(inputs())
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+
+        host.vpnReady = false
+        runner.onVpnNetworkLost()
+        assertEquals(FilterState.Starting, status.state.value)
+
+        host.vpnReady = true
+        runner.onVpnNetwork()
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
+    }
+
+    @Test
+    fun `a_lost_vpn_network_that_never_comes_back_ends_in_a_failure`() {
+        runner.apply(inputs())
+        host.vpnReady = false
+        runner.onVpnNetworkLost()
+
+        clock.now += FilterRunner.VPN_CONFIRM_MS
+        runner.tick()
+
+        assertEquals(FilterState.Retrying, status.state.value)
     }
 
     @Test

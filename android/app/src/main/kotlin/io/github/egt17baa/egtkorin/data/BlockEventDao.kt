@@ -21,6 +21,16 @@ interface BlockEventDao {
     @Query("SELECT * FROM block_events ORDER BY timeMs DESC, id DESC LIMIT :limit")
     fun recent(limit: Int): Flow<List<BlockEventEntity>>
 
+    /**
+     * Keeps the [keep] newest events (by id, the order they were stored in) and deletes the rest, oldest first; returns
+     * how many went (general audit A-I5: the log has a row cap, not only an age limit).
+     */
+    @Query(
+        "DELETE FROM block_events WHERE id <= " +
+            "(SELECT id FROM block_events ORDER BY id DESC LIMIT 1 OFFSET :keep)",
+    )
+    suspend fun trimTo(keep: Int): Int
+
     /** Deletes the events strictly older than [cutoffMs] and returns how many went. */
     @Query("DELETE FROM block_events WHERE timeMs < :cutoffMs")
     suspend fun deleteOlderThan(cutoffMs: Long): Int

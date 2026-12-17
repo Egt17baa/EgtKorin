@@ -24,6 +24,7 @@ import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import io.github.egt17baa.egtkorin.lists.readBounded
 import io.github.egt17baa.egtkorin.lists.stillVerifies
 import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.text.DisplayText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -78,7 +79,13 @@ class EgtKorinVpnService :
         notifications = FilterNotifications(this)
         val cm = getSystemService(ConnectivityManager::class.java)
         monitor = PrivateDnsMonitor(cm)
-        vpnNetwork = VpnNetworkWatch(cm, Process.myUid()) { scope.launch { runner.onVpnNetwork() } }
+        vpnNetwork =
+            VpnNetworkWatch(
+                cm,
+                Process.myUid(),
+                onReady = { scope.launch { runner.onVpnNetwork() } },
+                onLost = { scope.launch { runner.onVpnNetworkLost() } },
+            )
         // The lists are read again before every restart: a switch the listener missed is not lost (I3 b).
         val lists = { graph.listsStore.active() }
         // Lists the filter used are kept on a restart that finds none installed only if they still verify (N6).
@@ -269,7 +276,10 @@ class EgtKorinVpnService :
     private fun neverBlock(): List<String> =
         contained("never-block list") {
             val bytes = assets.open(NEVER_BLOCK_ASSET).use { readBounded(it, EngineConfig.MAX_NEVER_BLOCK_BYTES) }
-            EngineConfig.parseNeverBlock(bytes.toString(Charsets.UTF_8))
+            val names = EngineConfig.parseNeverBlock(bytes.toString(Charsets.UTF_8))
+            val left = names.distinct().size - EngineConfig.reserved(names).size
+            if (left > 0) safeLog("never-block list over its reserve: $left names left out", null)
+            names
         }.orEmpty()
 
     private fun enterForeground() {
@@ -394,7 +404,8 @@ class EgtKorinVpnService :
             val pkg = pm.getPackagesForUid(uid)?.firstOrNull() ?: return null
             return try {
                 val info = pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
-                pm.getApplicationLabel(info).toString()
+                // Text the app's author chose (general audit A-I4): cleaned, the package name when nothing is left.
+                DisplayText.clean(pm.getApplicationLabel(info).toString(), pkg)
             } catch (_: PackageManager.NameNotFoundException) {
                 pkg
             }

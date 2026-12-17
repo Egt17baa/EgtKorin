@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
 import io.github.egt17baa.egtkorin.apps.isTrusted
+import io.github.egt17baa.egtkorin.apps.unknownFacts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -38,6 +39,11 @@ data class AppRow(
     val trackers: Int,
     val trusted: Boolean,
     val system: Boolean,
+    /**
+     * A LOW whose analysis could not read a fact that would raise it (general audit A-I3): shown as «Riesgo sin
+     * determinar», never as «Riesgo bajo».
+     */
+    val undetermined: Boolean = false,
 )
 
 /** What a row's place and title are read from: a failed analysis is not rated, whatever was stored before. */
@@ -56,10 +62,19 @@ private val ORDER =
         AppVerdict.NOT_RATED,
     )
 
-/** KNOWN_MALWARE, HIGH, UNSCANNED (and FAILED), MEDIUM, LOW, NOT_RATED; then by label, then by package. */
+/**
+ * Where [row] sorts: by [gravity], except that «Riesgo sin determinar» ([AppRow.undetermined]) sorts with UNSCANNED,
+ * above MEDIUM and LOW (review andc M6): an app whose risk could not be told is not listed among the low ones.
+ */
+private fun sortRank(row: AppRow): Int = ORDER.indexOf(if (row.undetermined) AppVerdict.UNSCANNED else gravity(row))
+
+/**
+ * KNOWN_MALWARE, HIGH, UNSCANNED (and FAILED, and an undetermined LOW), MEDIUM, LOW, NOT_RATED; then by label, then by
+ * package.
+ */
 fun sortRows(rows: List<AppRow>): List<AppRow> =
     rows.sortedWith(
-        compareBy<AppRow> { ORDER.indexOf(gravity(it)) }
+        compareBy<AppRow> { sortRank(it) }
             .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
             .thenBy { it.packageName },
     )
@@ -94,6 +109,7 @@ fun appRow(
         trackers = row.trackers.size,
         trusted = row.verdict != AppVerdict.KNOWN_MALWARE && isTrusted(row, trust),
         system = row.system,
+        undetermined = row.verdict == AppVerdict.LOW && unknownFacts(row.reasons).isNotEmpty(),
     )
 
 data class AppListState(

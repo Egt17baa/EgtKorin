@@ -700,7 +700,9 @@ class AppScanner(
                 is TrackerOutcome.Failed -> emptyList<String>() to listOf(outcome.issue)
             }
         val scan = storedScan(hashed).copy(trackers = found, trackerIssues = issues)
-        val status = Verdicts.completeness(scan, hashed.failure)
+        // A risk fact that step 1 could not read keeps the row PARTIAL (general audit A-I3).
+        val factsUnknown = hashed.verdict != AppVerdict.KNOWN_MALWARE && unknownFacts(hashed.reasons).isNotEmpty()
+        val status = Verdicts.completeness(scan, hashed.failure, factsUnknown)
         // Only these columns: the verdict and its alert were settled by step 1 (no alert is told again).
         results.setTrackers(AppTrackerColumns(hashed.packageName, found, issues, status))
         countAnalyzerFailure(batch, outcome)

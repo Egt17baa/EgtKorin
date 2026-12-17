@@ -3,11 +3,13 @@
 package io.github.egt17baa.egtkorin.ui.allow
 
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
+import io.github.egt17baa.egtkorin.filter.AllowEntry
 import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.filter.EngineConfig
 import io.github.egt17baa.egtkorin.ui.FakeFilterControls
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -108,7 +110,11 @@ class AllowListViewModelTest {
         val names = EngineConfig.parseNeverBlock(repoFile("data/never-block.txt").readText())
 
         assertTrue(names.size <= EngineConfig.MAX_ALLOW - AllowListPolicy.MAX_ENTRIES)
-        assertTrue(AllowListPolicy.bytes(names) <= EngineConfig.MAX_ALLOW_BYTES - AllowListPolicy.MAX_BYTES)
+        // As the engine receives them: one object with all four categories each, and a comma.
+        val bytes = names.sumOf { AllowEntry.neverBlock(it).json().length + 1 }
+        assertTrue(bytes <= EngineConfig.MAX_ALLOW_BYTES - AllowListPolicy.MAX_BYTES)
+        // Nothing of the shipped file is left out by the hard reserve (andc N4).
+        assertEquals(names.distinct(), EngineConfig.reserved(names))
     }
 
     @Test
@@ -138,6 +144,34 @@ class AllowListViewModelTest {
 
             assertEquals(AllowMessage.Full, vm.state.value.message)
             assertTrue(controls.allowed.value.isEmpty())
+            vm.close()
+        }
+
+    /**
+     * Engine review I5: an exception covers ads and trackers only. One whose domain (or a subdomain of it) the log
+     * shows blocked as phishing or malware is marked as not applying; a log that changes is followed.
+     */
+    @Test
+    fun `an exception under a phishing or malware block is marked as not applying`() =
+        runTest {
+            controls.allowed.value =
+                listOf("example.com", "other.example", "ample.com").map { AllowedDomainEntity(it, 1) }
+            val blocked = MutableStateFlow(setOf("login.example.com"))
+            val vm =
+                AllowListViewModel(
+                    controls.allowed,
+                    controls::allow,
+                    { removeFake(it) },
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                    dangerBlocked = blocked,
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(setOf("example.com"), vm.state.value.notApplying)
+            blocked.value = setOf("other.example")
+            testScheduler.advanceUntilIdle()
+            assertEquals(setOf("other.example"), vm.state.value.notApplying)
             vm.close()
         }
 }

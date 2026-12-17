@@ -17,6 +17,7 @@ import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,6 +73,35 @@ class SettingsScreenTest {
         rule.setContent { AuroraTheme { SettingsScreen(state) } }
         rule.onNodeWithText("Tu operador no ofrece DNS utilizable; usando Quad9").assertExists()
         rule.onNodeWithText("Comprueba la fecha y hora del móvil", substring = true).performScrollTo().assertExists()
+    }
+
+    /**
+     * General audit A-I7 (spec v1 §8.3, plan 4 design): the app says what the DNS filter does not cover (an app's own
+     * encrypted DNS, a fixed resolver, DNS over TCP) and that turning it on replaces «DNS privado: Automático», next to
+     * the choice of the outgoing DNS.
+     */
+    @Test
+    fun `the filter's limits are stated where the outgoing DNS is chosen`() {
+        rule.setContent { AuroraTheme { SettingsScreen(SettingsState()) } }
+
+        // A LazyColumn item below the fold: scroll the list to it first.
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Lo que el filtro no cubre"))
+        rule.onNodeWithText("Lo que el filtro no cubre").assertExists()
+        rule.onNodeWithText("propio DNS cifrado", substring = true).assertExists()
+        rule.onNodeWithText("servidor DNS fijo", substring = true).assertExists()
+        rule.onNodeWithText("por TCP", substring = true).assertExists()
+        rule.onNodeWithText("«DNS privado: Automático»", substring = true).assertExists()
+    }
+
+    /** A-I7: the limits are in English and Spanish (Gradle runs unit tests in the module directory, android/app). */
+    @Test
+    fun `the filter's limits exist in both languages`() {
+        for (dir in listOf("values", "values-es")) {
+            val xml = java.io.File("src/main/res/$dir/strings.xml").readText()
+            for (name in listOf("filter_limits_title", "filter_limits", "filter_limits_private_dns")) {
+                assertTrue("$dir lacks $name", xml.contains("<string name=\"$name\">"))
+            }
+        }
     }
 
     @Test

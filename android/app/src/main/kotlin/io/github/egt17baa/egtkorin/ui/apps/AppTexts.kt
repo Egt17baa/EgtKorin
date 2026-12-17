@@ -132,7 +132,7 @@ internal fun verdictTitle(row: AppRow): Int =
         }
 
         AppVerdict.LOW -> {
-            R.string.apps_risk_low
+            if (row.undetermined) R.string.apps_risk_undetermined else R.string.apps_risk_low
         }
 
         AppVerdict.NOT_RATED -> {

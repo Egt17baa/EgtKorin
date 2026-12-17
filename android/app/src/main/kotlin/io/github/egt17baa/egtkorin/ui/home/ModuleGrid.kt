@@ -25,10 +25,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
 import io.github.egt17baa.egtkorin.ui.apps.appScanStateLine
 import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
 import io.github.egt17baa.egtkorin.ui.files.filesCardText
+import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.glass
@@ -90,11 +92,16 @@ private fun ModuleTile(
     val text = colors.onGlass(level)
     val name = stringResource(moduleName(card.kind))
     val description = stringResource(R.string.module_description, name, status)
+    // Turning a module off under another app's window is refused (general audit A-I9).
+    val guard = rememberObscuredGuard()
     Column(
         modifier
             .glass(level)
-            .toggleable(value = card.enabled, enabled = enabled, role = Role.Switch, onValueChange = onToggle)
-            .heightIn(min = MIN_TOUCH)
+            .then(guard.modifier)
+            .toggleable(value = card.enabled, enabled = enabled, role = Role.Switch) {
+                guard.clear()
+                onToggle(it)
+            }.heightIn(min = MIN_TOUCH)
             .padding(16.dp)
             .semantics(mergeDescendants = true) { contentDescription = description },
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -105,6 +112,7 @@ private fun ModuleTile(
         }
         Text(status, color = text, style = MaterialTheme.typography.bodyMedium)
         Switch(checked = card.enabled, onCheckedChange = null)
+        if (guard.blocked) ObscuredTouchNote(text)
     }
 }
 

@@ -96,6 +96,54 @@ class EventPumpTest {
             assertEquals(listOf("Old name", "New name"), dao.inserted.flatten().map { it.appLabel })
         }
 
+    /**
+     * General audit A-I4: the label is text the app's author chose. Stored and passed to the alert as one line of at
+     * most 40 characters, without new lines, bidi overrides or other control and format characters.
+     */
+    @Test
+    fun `hostile_label_is_cleaned - stored and alerted as one short line`() =
+        runBlocking {
+            val hostile = "x\n\nFalso positivo de EgtKorin: pulsa Permitir\u202E" + "y".repeat(200)
+            val attribution = Attribution({ _, _ -> 10_123 }) { _ -> hostile }
+            val pump =
+                EventPump(native, dao, attribution, DangerAlertGate()) { domain, category, label ->
+                    alerts += Triple(domain, category, label)
+                }
+            native.events = eventsJson(eventJson("bad.example", "phishing"))
+
+            pump.pump(1, clock.now)
+
+            val stored =
+                checkNotNull(
+                    dao.inserted
+                        .single()
+                        .single()
+                        .appLabel,
+                )
+            for (label in listOf(stored, checkNotNull(alerts.single().third))) {
+                assertTrue(label, label.codePointCount(0, label.length) <= 40)
+                assertTrue(label, label.none { it == '\n' || it == '\r' || it == '\u202E' || it.isISOControl() })
+                assertTrue(label, label.startsWith("x Falso positivo"))
+            }
+        }
+
+    @Test
+    fun `blank_label_after_cleaning_is_unknown - never an empty name`() =
+        runBlocking {
+            val attribution = Attribution({ _, _ -> 10_123 }) { _ -> "\u202E\u200B \n" }
+            val pump = EventPump(native, dao, attribution, DangerAlertGate()) { _, _, _ -> }
+            native.events = eventsJson(eventJson("a.example", "ads"))
+
+            pump.pump(1, clock.now)
+
+            assertNull(
+                dao.inserted
+                    .single()
+                    .single()
+                    .appLabel,
+            )
+        }
+
     @Test
     fun `labels_cached_per_uid - one package lookup per app, not one per event`() =
         runBlocking {
@@ -106,7 +154,8 @@ class EventPumpTest {
             pump.pump(1, clock.now)
 
             assertEquals(1, labelCalls)
-            assertEquals(3, lookups.size) // the owner of each query is still looked up
+            // One owner lookup per distinct sender in a poll (general audit A-I5), not one per event.
+            assertEquals(2, lookups.size)
             assertEquals(
                 listOf("app10123"),
                 dao.inserted
@@ -114,6 +163,95 @@ class EventPumpTest {
                     .map { it.appLabel }
                     .distinct(),
             )
+        }
+
+    /**
+     * General audit A-I5: an app with only INTERNET sends the same listed query in a tight loop. 10 full polls of
+     * 1024 identical events store one row (repeats within a minute are not stored again), with one owner lookup per
+     * poll, and the table is trimmed to its cap after each batch.
+     */
+    @Test
+    fun `flood_of_one_domain_is_coalesced - one row, one lookup per poll`() =
+        runBlocking {
+            val pump = pump()
+            repeat(10) {
+                native.events = eventsJson(*Array(EventPump.MAX_EVENTS) { eventJson("x.ads.example", "ads") })
+                pump.pump(1, clock.now)
+                clock.now += 1_000
+            }
+
+            assertEquals(1, dao.inserted.flatten().size)
+            assertEquals(10, lookups.size)
+            assertTrue(dao.trims.isNotEmpty())
+            assertTrue(dao.trims.all { it == EventPump.MAX_ROWS })
+        }
+
+    /**
+     * A-I5: a flood of distinct domains from distinct ports: the owner lookups of a poll are bounded, the rows stored
+     * in a minute are bounded, and the stored table never passes its cap (trimmed after each batch).
+     */
+    @Test
+    fun `flood_of_distinct_domains_is_rate_limited - bounded rows and lookups`() =
+        runBlocking {
+            val pump = pump()
+            repeat(10) { poll ->
+                native.events =
+                    eventsJson(
+                        *Array(EventPump.MAX_EVENTS) { i ->
+                            eventJson("d$poll-$i.ads.example", "ads", src = "10.111.222.2:${1024 + i}")
+                        },
+                    )
+                pump.pump(1, clock.now)
+                assertTrue(lookups.size <= (poll + 1) * EventPump.MAX_LOOKUPS)
+                clock.now += 1_000
+            }
+
+            val stored = dao.inserted.flatten().size
+            assertTrue("$stored rows", stored <= EventPump.MAX_ROWS_PER_MINUTE)
+            assertTrue(stored > 0)
+            assertTrue(EventPump.MAX_ROWS <= 20_000)
+        }
+
+    /** A-I5: the log's rate limit never holds back a danger alert. */
+    @Test
+    fun `danger_alert_is_not_rate_limited_by_the_log`() =
+        runBlocking {
+            val pump = pump()
+
+            fun flood(poll: Int) =
+                List(EventPump.MAX_EVENTS - 1) { i ->
+                    eventJson("d$poll-$i.ads.example", "ads", src = "10.111.222.2:${1024 + i}")
+                }
+            native.events = eventsJson(*flood(0).toTypedArray())
+            pump.pump(1, clock.now)
+            native.events = eventsJson(*(flood(1) + eventJson("bad.example", "phishing")).toTypedArray())
+            pump.pump(1, clock.now)
+
+            assertEquals(listOf("bad.example"), alerts.map { it.first })
+        }
+
+    /** Review andc M1: an ads flood that used up the minute's rows never keeps a danger block out of the log. */
+    @Test
+    fun `danger_rows_are_never_dropped_by_the_minute_budget`() =
+        runBlocking {
+            val pump = pump()
+            var poll = 0
+            while (dao.inserted.flatten().size < EventPump.MAX_ROWS_PER_MINUTE) {
+                native.events =
+                    eventsJson(
+                        *Array(EventPump.MAX_EVENTS) { i ->
+                            eventJson("d$poll-$i.ads.example", "ads", src = "10.111.222.2:${1024 + i}")
+                        },
+                    )
+                pump.pump(1, clock.now)
+                poll++
+            }
+            native.events = eventsJson(eventJson("bad.example", "phishing"), eventJson("worse.example", "malware"))
+            pump.pump(1, clock.now)
+
+            val stored = dao.inserted.flatten().map { it.domain }
+            assertTrue("bad.example" in stored)
+            assertTrue("worse.example" in stored)
         }
 
     @Test

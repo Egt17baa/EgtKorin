@@ -52,10 +52,11 @@ abstract class AllowedDomainDao {
     }
 
     /**
-     * How many exceptions there are, and the bytes their names take in the engine's JSON `allow` array: each name
-     * plus 3 (two quotes and a comma; names are ASCII), as `AllowListPolicy.cost`.
+     * How many exceptions there are, and the bytes they take in the engine's JSON `allow` array: each name plus 46
+     * (its object `{"domain":…,"categories":["ads","trackers"]}` and a comma; names are ASCII), as
+     * `AllowListPolicy.cost` (`JSON_OVERHEAD`).
      */
-    @Query("SELECT COUNT(*) AS entries, COALESCE(SUM(LENGTH(domain) + 3), 0) AS bytes FROM allowed_domains")
+    @Query("SELECT COUNT(*) AS entries, COALESCE(SUM(LENGTH(domain) + 46), 0) AS bytes FROM allowed_domains")
     abstract suspend fun usage(): AllowListUsage
 
     @Query("SELECT EXISTS(SELECT 1 FROM allowed_domains WHERE domain = :domain)")

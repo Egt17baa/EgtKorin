@@ -7,10 +7,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
+import io.github.egt17baa.egtkorin.data.BlockEventEntity
 import io.github.egt17baa.egtkorin.data.DomainNames
 import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.filter.AllowResult
 import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.settings.FilterCategory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -23,6 +25,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -32,6 +37,11 @@ data class AllowListState(
     /** Reading the exceptions failed (logged). */
     val failed: Boolean = false,
     val message: AllowMessage? = null,
+    /**
+     * Exceptions that do not apply (engine review I5): the log shows the domain, or a subdomain of it, blocked as
+     * phishing or malware, which an exception (ads and trackers only) never lets through. The others may not apply.
+     */
+    val notApplying: Set<String> = emptySet(),
 )
 
 /**
@@ -44,6 +54,8 @@ class AllowListViewModel(
     private val removeDomain: suspend (String) -> Unit,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String, Throwable?) -> Unit = ::safeLog,
+    /** Domains the log shows blocked as phishing or malware ([dangerDomains]); unreadable, none is known. */
+    dangerBlocked: Flow<Set<String>> = flowOf(emptySet()),
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("allow list failed", e) })
@@ -52,13 +64,22 @@ class AllowListViewModel(
 
     init {
         scope.launch {
-            allowed
+            val blocked =
+                dangerBlocked.catch { e ->
+                    // Without the log nothing is marked as not applying; every exception still says it may not.
+                    log("allow list: block log unreadable", e)
+                    emit(emptySet())
+                }
+            combine(allowed, blocked) { list, danger -> list to danger }
                 .catch { e ->
                     log("allow list unreadable", e)
                     mutableState.update { it.copy(loading = false, failed = true) }
-                }.collect { list ->
+                }.collect { (list, danger) ->
                     val domains = list.map { it.domain }
-                    mutableState.update { it.copy(domains = domains, loading = false, failed = false) }
+                    val notApplying = domains.filter { d -> danger.any { it == d || it.endsWith(".$d") } }.toSet()
+                    mutableState.update {
+                        it.copy(domains = domains, loading = false, failed = false, notApplying = notApplying)
+                    }
                 }
         }
     }
@@ -117,7 +138,17 @@ class AllowListViewModel(
             allowed: () -> Flow<List<AllowedDomainEntity>>,
             add: suspend (String) -> AllowResult,
             remove: suspend (String) -> Unit,
-        ): ViewModelProvider.Factory = viewModelFactory { initializer { AllowListViewModel(allowed(), add, remove) } }
+            blockLog: () -> Flow<List<BlockEventEntity>>,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { AllowListViewModel(allowed(), add, remove, dangerBlocked = dangerDomains(blockLog())) }
+            }
+
+        /** The domains [events] shows blocked as phishing or malware: what an exception cannot let through. */
+        fun dangerDomains(events: Flow<List<BlockEventEntity>>): Flow<Set<String>> =
+            events.map { list -> list.filter { it.category in DANGERS }.map { it.domain }.toSet() }
+
+        private val DANGERS = setOf(FilterCategory.PHISHING, FilterCategory.MALWARE)
     }
 }
 

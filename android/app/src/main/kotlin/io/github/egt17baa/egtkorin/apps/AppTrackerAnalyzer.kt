@@ -81,12 +81,18 @@ interface AppTrackerAnalyzer {
     fun release()
 }
 
-/** What names a file's bytes: its device and inode, size and modification time (seconds). */
+/**
+ * What names a file's bytes: its device and inode, size, modification time (seconds) and, to the nanosecond, its
+ * modification and status-change times ([modifiedNs], [changedNs]; engine M4): a write in place, on the same inode,
+ * changes them even within one second.
+ */
 data class FileIdentity(
     val device: Long,
     val inode: Long,
     val size: Long,
     val modifiedSec: Long,
+    val modifiedNs: Long = 0,
+    val changedNs: Long = 0,
 )
 
 /** Reads [FileIdentity]s; null when it cannot be read. A seam: Robolectric has no `stat`. */
@@ -105,11 +111,17 @@ internal object OsFileIdentities : FileIdentities {
     @Suppress("TooGenericExceptionCaught") // Any failure is "not the same file" (fails closed).
     private inline fun read(stat: () -> StructStat): FileIdentity? =
         try {
-            stat().let { FileIdentity(it.st_dev, it.st_ino, it.st_size, it.st_mtime) }
+            stat().let {
+                val modifiedNs = it.st_mtim.tv_sec * NANOS + it.st_mtim.tv_nsec
+                val changedNs = it.st_ctim.tv_sec * NANOS + it.st_ctim.tv_nsec
+                FileIdentity(it.st_dev, it.st_ino, it.st_size, it.st_mtime, modifiedNs, changedNs)
+            }
         } catch (e: Exception) {
             safeLog("app scan: file identity unreadable", e)
             null
         }
+
+    private const val NANOS = 1_000_000_000L
 }
 
 /**
@@ -120,11 +132,14 @@ internal object OsFileIdentities : FileIdentities {
  * that names a tracker id not in [trackerIds] (the app's own signatures). The DEX read is subtracted from the budget
  * (never below 0); the time spent is measured by the budget's clock.
  *
- * **One open file for both steps** (TOCTOU between the hash, read by path, and the trackers, read by descriptor): the
- * queue opens the files before step 1 and keeps them open until step 2 ends. Before the first call, every path must
- * still name the file its descriptor holds (device, inode, size, modification time); the open descriptor pins its
- * inode, so no other file can take its number meanwhile. Otherwise the APK changed between the steps, the step is
- * [TrackerIssue.UNREADABLE] and nothing is called (an updated app is analysed again in full by the next pass).
+ * **One open file for both steps** (TOCTOU between the hash, read by path, and the trackers, read by descriptor;
+ * engine M4): the queue opens the files before step 1 and keeps them open until step 2 ends, and [open] records each
+ * descriptor's [FileIdentity] then. Before the first call, every path must still name the file its descriptor holds,
+ * and the descriptor must still show the identity it had when opened (a write in place keeps the inode but changes
+ * the size or the nanosecond times); the open descriptor pins its inode, so no other file can take its number
+ * meanwhile. Otherwise the APK changed between the steps, the step is [TrackerIssue.UNREADABLE] and nothing is called
+ * (an updated app is analysed again in full by the next pass). The same check after the last call: a file that
+ * changed while the analyzer read it gives no trackers, only [TrackerIssue.UNREADABLE].
  *
  * The caller closes the files ([AppFiles.close]), on every outcome.
  */
@@ -148,11 +163,11 @@ class IsolatedTrackerAnalyzer internal constructor(
         val opened = mutableListOf<ParcelFileDescriptor>()
         return try {
             paths.forEach { opened += opener(it) }
-            OpenedApks(paths, opened)
+            OpenedApks(paths, opened, opened.map(identities::ofDescriptor))
         } catch (e: Exception) {
             safeLog("app scan: APK not opened for the tracker step", e)
-            OpenedApks(paths, opened).close()
-            OpenedApks(paths, null)
+            OpenedApks(paths, opened, emptyList()).close()
+            OpenedApks(paths, null, emptyList())
         }
     }
 
@@ -164,7 +179,7 @@ class IsolatedTrackerAnalyzer internal constructor(
         val apks = files as? OpenedApks
         val fds = apks?.fds
         if (apks == null || fds.isNullOrEmpty() || apks.closed) return TrackerOutcome.Failed(TrackerIssue.UNREADABLE)
-        if (!sameFiles(apks.paths, fds)) return TrackerOutcome.Failed(TrackerIssue.UNREADABLE)
+        if (!sameFiles(apks, fds)) return TrackerOutcome.Failed(TrackerIssue.UNREADABLE)
         val known = signatureIds() ?: return TrackerOutcome.Failed(TrackerIssue.INVALID_REPLY)
         val found = sortedSetOf<String>()
         val issues = linkedSetOf<String>()
@@ -185,6 +200,8 @@ class IsolatedTrackerAnalyzer internal constructor(
             found += reply.trackers
             issues += reply.issues
         }
+        // A file that changed while it was read: its trackers are not this APK's (engine M4).
+        if (!sameFiles(apks, fds)) return TrackerOutcome.Failed(TrackerIssue.UNREADABLE)
         return TrackerOutcome.Done(found.toList(), issues.toList())
     }
 
@@ -203,15 +220,18 @@ class IsolatedTrackerAnalyzer internal constructor(
             AnalyzerOutcome.Unavailable -> Parsed.Refused(TrackerIssue.ANALYZER_UNAVAILABLE)
         }
 
-    /** Every path still names the file its descriptor holds; an identity that cannot be read is not the same. */
+    /**
+     * Every descriptor still shows the identity it had when opened, and its path still names it; an identity that
+     * cannot be read is not the same.
+     */
     private fun sameFiles(
-        paths: List<String>,
+        apks: OpenedApks,
         fds: List<ParcelFileDescriptor>,
     ): Boolean {
         val same =
-            paths.zip(fds).all { (path, fd) ->
-                val held = identities.ofDescriptor(fd)
-                held != null && held == identities.ofPath(path)
+            fds.indices.all { i ->
+                val held = identities.ofDescriptor(fds[i])
+                held != null && held == apks.openedAs.getOrNull(i) && held == identities.ofPath(apks.paths[i])
             }
         if (!same) safeLog("app scan: an APK changed between the hash and the tracker step")
         return same
@@ -292,10 +312,14 @@ class IsolatedTrackerAnalyzer internal constructor(
         return list.map { it as? String ?: throw JsonException(what) }
     }
 
-    /** The descriptors of [paths] (null: one could not be opened, and none is held). */
+    /**
+     * The descriptors of [paths] (null: one could not be opened, and none is held), and each one's identity when it
+     * was opened ([openedAs]; null where it could not be read, which no later identity matches).
+     */
     private class OpenedApks(
         val paths: List<String>,
         val fds: List<ParcelFileDescriptor>?,
+        val openedAs: List<FileIdentity?>,
     ) : AppFiles {
         private val done = AtomicBoolean(false)
 

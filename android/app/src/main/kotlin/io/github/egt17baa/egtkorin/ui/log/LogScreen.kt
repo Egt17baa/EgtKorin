@@ -21,14 +21,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.text.DisplayText
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.SubScreen
 import io.github.egt17baa.egtkorin.ui.allow.messageText
 import io.github.egt17baa.egtkorin.ui.categoryText
+import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -71,9 +74,19 @@ private fun CategoryFilter(
 
 @Composable
 private fun ClearLog(onClear: () -> Unit) {
-    OutlinedButton(onClick = onClear, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
-        Text(stringResource(R.string.action_clear_log), color = LocalAuroraColors.current.onBase)
+    val color = LocalAuroraColors.current.onBase
+    // Erasing what was blocked: refused under another app's window (review andc M5).
+    val guard = rememberObscuredGuard()
+    OutlinedButton(
+        onClick = {
+            guard.clear()
+            onClear()
+        },
+        modifier = guard.modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+    ) {
+        Text(stringResource(R.string.action_clear_log), color = color)
     }
+    if (guard.blocked) ObscuredTouchNote(color)
 }
 
 @Composable
@@ -96,26 +109,41 @@ private fun LogRow(
     onAllow: (String) -> Unit,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
-    val app = item.appLabel ?: stringResource(R.string.log_unknown_app)
+    // Rows stored before the labels were cleaned may hold raw text: both are cleaned for showing (general audit A-I4).
+    val app = DisplayText.label(item.appLabel) ?: stringResource(R.string.log_unknown_app)
+    val domain = DisplayText.domain(item.domain)
     val category = stringResource(categoryText(item.category))
     val meta = stringResource(R.string.log_item_meta, category, app, Formats.dateTime(item.timeMs))
     GlassCard {
-        Text(item.domain, color = text, style = MaterialTheme.typography.titleMedium)
+        Text(domain, color = text, style = MaterialTheme.typography.titleMedium)
         Text(meta, color = text, style = MaterialTheme.typography.bodyMedium)
-        if (item.allowed) {
+        if (item.category in NOT_ALLOWABLE) {
+            // An exception covers ads and trackers only (engine review I5): no button, and never «Permitido».
+            val why = stringResource(R.string.danger_not_allowable)
+            Text(why, color = text, style = MaterialTheme.typography.bodyMedium)
+        } else if (item.allowed) {
             Text(stringResource(R.string.log_allowed), color = text, style = MaterialTheme.typography.labelLarge)
         } else {
-            val description = stringResource(R.string.allow_domain_description, item.domain)
+            val description = stringResource(R.string.allow_domain_description, domain)
+            // Allowing a blocked domain under another app's window is refused (general audit A-I9).
+            val guard = rememberObscuredGuard()
             OutlinedButton(
-                onClick = { onAllow(item.domain) },
+                onClick = {
+                    guard.clear()
+                    onAllow(item.domain)
+                },
                 modifier =
-                    Modifier
+                    guard.modifier
                         .fillMaxWidth()
                         .heightIn(min = MIN_TOUCH)
                         .semantics { contentDescription = description },
             ) {
                 Text(stringResource(R.string.action_allow_domain), color = text)
             }
+            if (guard.blocked) ObscuredTouchNote(text)
         }
     }
 }
+
+/** Blocks an exception cannot let through: an exception covers ads and trackers only (engine review I5). */
+private val NOT_ALLOWABLE = setOf(FilterCategory.PHISHING, FilterCategory.MALWARE)

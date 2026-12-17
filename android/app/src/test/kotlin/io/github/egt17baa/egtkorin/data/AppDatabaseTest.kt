@@ -3,6 +3,8 @@
 package io.github.egt17baa.egtkorin.data
 
 import androidx.room.Room
+import io.github.egt17baa.egtkorin.filter.AllowEntry
+import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -72,6 +74,20 @@ class AppDatabaseTest {
                     .map { it.domain },
             )
             assertEquals(7L * 24 * 60 * 60 * 1000, BLOCK_EVENT_RETENTION_MS)
+        }
+
+    /** General audit A-I5: the block log has a row cap; the oldest rows go first. */
+    @Test
+    fun `trim_to - keeps the newest rows only`() =
+        runBlocking {
+            db.blockEvents().insertAll((1..50L).map { event(it, "d$it.example") })
+
+            assertEquals(0, db.blockEvents().trimTo(100))
+            assertEquals(40, db.blockEvents().trimTo(10))
+
+            val left = db.blockEvents().recent(100).first()
+            assertEquals((50L downTo 41L).toList(), left.map { it.timeMs })
+            assertEquals(0, db.blockEvents().trimTo(10))
         }
 
     @Test
@@ -154,7 +170,10 @@ class AppDatabaseTest {
             assertEquals(AllowListUsage(0, 0), dao.usage())
             dao.add(AllowedDomainEntity("a.example", addedMs = 1))
             dao.add(AllowedDomainEntity("bb.example", addedMs = 1))
-            assertEquals(AllowListUsage(2, "a.example".length + "bb.example".length + 6L), dao.usage())
+            // The bytes of two user entries as the engine's object JSON (AllowListPolicy.cost), counted in SQL.
+            val bytes = AllowListPolicy.cost("a.example") + AllowListPolicy.cost("bb.example")
+            assertEquals(AllowListUsage(2, bytes.toLong()), dao.usage())
+            assertEquals(AllowEntry.user("a.example").json().length + 1, AllowListPolicy.cost("a.example"))
 
             val seen = mutableListOf<Pair<AllowListUsage, String>>()
             val refuse = { u: AllowListUsage, name: String ->

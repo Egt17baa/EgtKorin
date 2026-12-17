@@ -2,8 +2,12 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.apps
 
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.ui.apps.appRow
+import io.github.egt17baa.egtkorin.ui.apps.verdictTitle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -58,6 +62,7 @@ class AppScannerRescoreTest : AppScannerFixture() {
     @Test
     fun rescore_holds_a_downgrade_caused_by_an_unknown_fact() =
         runTest {
+            answer = policyAnswer()
             apps.install(appFacts("a", accessibility = true))
             val s = scanner(this)
             s.scanPackages(listOf("a"))
@@ -65,10 +70,12 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertEquals(AppVerdict.HIGH, high.verdict)
             apps.install(appFacts("a", accessibility = null))
 
-            assertEquals(0, s.rescore())
+            // Review andc I1: the verdict and its reasons are kept, the unknown fact is marked and the row is PARTIAL.
+            assertEquals(1, s.rescore())
 
-            assertEquals(high, results.rows.getValue("a"))
-            assertEquals(1, alerts.size)
+            assertHeld(high, results.rows.getValue("a"), RiskReason.ACCESSIBILITY_ACTIVE)
+            assertEquals("the kept alert is not posted again", AlertAction.None, actionNow("a"))
+            assertEquals(0, s.rescore())
         }
 
     @Test
@@ -106,8 +113,7 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertEquals(updated.joinToString("\n"), r.pathsKey)
             assertEquals(listOf(hashOf(updated.single())), r.files.map { it.sha256 })
             assertEquals(now, r.scannedAtMs)
-            assertEquals(ScanStatus.COMPLETE, r.status)
-            assertEquals(high.verdict to high.reasons, r.verdict to r.reasons)
+            assertHeld(high, r, RiskReason.ACCESSIBILITY_ACTIVE)
         }
 
     @Test
@@ -158,7 +164,7 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertEquals(2, engine.scans.size)
             val r = results.rows.getValue("a")
             assertEquals(now, r.scannedAtMs)
-            assertEquals(high.verdict to high.reasons, r.verdict to r.reasons)
+            assertHeld(high, r, RiskReason.ACCESSIBILITY_ACTIVE)
         }
 
     @Test
@@ -195,6 +201,8 @@ class AppScannerRescoreTest : AppScannerFixture() {
     @Test
     fun rescore_after_a_held_same_level_change_still_holds_the_later_downgrade() =
         runTest {
+            answer = policyAnswer()
+
             // HIGH by H1, with H3's signals (hidden, installs apps, unknown source) behind it.
             fun facts(
                 accessibility: Boolean,
@@ -217,11 +225,13 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertEquals(high, results.rows.getValue("a"))
 
             // ...so the later downgrade (accessibility off, H3 still unknown) still sees the reason it would lose.
+            // (Review andc I1: the unknown fact that could raise it again is marked, and the row is PARTIAL.)
             apps.install(facts(accessibility = false, hidden = null))
-            assertEquals(0, s.rescore())
+            assertEquals(1, s.rescore())
 
-            assertEquals(high, results.rows.getValue("a"))
-            assertEquals(1, alerts.size)
+            assertHeld(high, results.rows.getValue("a"), RiskReason.HIDDEN_FROM_LAUNCHER)
+            assertEquals("the kept alert is not posted again", AlertAction.None, actionNow("a"))
+            assertEquals(0, s.rescore())
         }
 
     @Test
@@ -381,9 +391,16 @@ class AppScannerRescoreTest : AppScannerFixture() {
             before.forEach { (name, r) -> assertTrue(name, r.verdict in setOf(AppVerdict.HIGH, AppVerdict.MEDIUM)) }
             cases.forEach { (name, facts) -> apps.install(facts(appFacts(name), null)) }
 
-            assertEquals(0, s.rescore())
+            s.rescore()
 
-            before.forEach { (name, r) -> assertEquals(name, r, results.rows.getValue(name)) }
+            // Review andc I1: each verdict and its reasons are kept; a row with an unknown fact marked is PARTIAL.
+            before.forEach { (name, r) ->
+                val now = results.rows.getValue(name)
+                assertEquals(name, r.verdict to r.reasons, now.verdict to verdictReasons(now))
+                val partial = unknownFacts(now.reasons).isNotEmpty()
+                assertEquals(name, if (partial) ScanStatus.PARTIAL else r.status, now.status)
+            }
+            assertEquals(0, s.rescore())
         }
 
     @Test
@@ -481,5 +498,47 @@ class AppScannerRescoreTest : AppScannerFixture() {
 
     private companion object {
         val INSTALLS = SensitivePermission.REQUEST_INSTALL_PACKAGES
+    }
+
+    /**
+     * Review andc I1 (the exact trace): a stored COMPLETE LOW whose only reason is ACCESSIBILITY_ACTIVE. The app then
+     * gets the overlay and SMS, and the accessibility read fails: the known facts are LOW, the unknown fact would make
+     * it H1. The hold keeps the stored verdict, but the row carries the unknown mark and is no longer COMPLETE.
+     */
+    @Test
+    fun rescore_hold_keeps_the_unknown_mark_and_is_not_complete() =
+        runTest {
+            val quiet = appFacts("a", accessibility = true).copy(requested = emptySet(), granted = emptySet())
+            apps.install(quiet.copy(overlayAllowed = false))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            val low = results.rows.getValue("a")
+            assertEquals(ScanStatus.COMPLETE to AppVerdict.LOW, low.status to low.verdict)
+            assertEquals(listOf("ACCESSIBILITY_ACTIVE"), low.reasons)
+
+            apps.install(appFacts("a", accessibility = null))
+            s.rescore()
+
+            val r = results.rows.getValue("a")
+            assertTrue(r.status != ScanStatus.COMPLETE)
+            assertEquals(listOf(RiskReason.ACCESSIBILITY_ACTIVE), unknownFacts(r.reasons))
+            assertEquals("the stored verdict is kept", AppVerdict.LOW, r.verdict)
+            assertTrue(verdictTitle(appRow(r, null)) != R.string.apps_risk_low)
+            assertEquals("the second re-score writes nothing", 0, s.rescore())
+        }
+
+    private fun actionNow(name: String): AlertAction = AlertPolicy.action(results.rows.getValue(name), trusted = false)
+
+    private fun verdictReasons(r: AppScanResultEntity): List<String> = r.reasons.filterNot { it.startsWith("?") }
+
+    /** [now] kept [stored]'s verdict and reasons, marks [unknown] as unknown, and is not complete (review andc I1). */
+    private fun assertHeld(
+        stored: AppScanResultEntity,
+        now: AppScanResultEntity,
+        vararg unknown: RiskReason,
+    ) {
+        assertEquals(stored.verdict to stored.reasons, now.verdict to verdictReasons(now))
+        assertEquals(unknown.toList(), unknownFacts(now.reasons))
+        assertEquals(ScanStatus.PARTIAL, now.status)
     }
 }

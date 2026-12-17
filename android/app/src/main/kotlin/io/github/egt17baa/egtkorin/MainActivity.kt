@@ -18,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import io.github.egt17baa.egtkorin.apps.AlertRequestHandler
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
+import io.github.egt17baa.egtkorin.apps.PendingAlerts
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.files.FileIntents
 import io.github.egt17baa.egtkorin.files.FileRequestHandler
@@ -113,6 +114,7 @@ class MainActivity :
             allowed = { graph.db.allowedDomains().all() },
             add = { graph.filter.allow(it) },
             remove = { graph.db.allowedDomains().remove(it) },
+            blockLog = { graph.db.blockEvents().recent(LogViewModel.MAX_ITEMS) },
         )
     }
     private val settings by viewModels<SettingsViewModel> {
@@ -243,7 +245,11 @@ class MainActivity :
 
     /** An alert's request, if [intent] is one (anyone can send this exported activity intents). */
     private fun handleAlert(intent: Intent?) {
-        AppIntents.requestOf(intent)?.let(alertRequests::handle)
+        AppIntents.requestOf(intent)?.let { request ->
+            // The user opened the alert: it was shown, never to be posted again as if dropped (re-review andc N1).
+            request.token?.let { PendingAlerts.confirmShown(this, request.packageName, it) }
+            alertRequests.handle(request)
+        }
         FileIntents.requestOf(intent)?.let { request -> lifecycleScope.launch { fileRequests.handle(request) } }
     }
 

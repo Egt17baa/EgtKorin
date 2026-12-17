@@ -54,6 +54,8 @@
     <string name="danger_title_malware">Web bloqueada: figura en una lista de malware conocido</string>
     <string name="danger_text">Bloqueada porque figura en una lista de EgtKorin: %1$s</string>
     <string name="danger_from_app">%1$s (app: %2$s)</string>
+    <string name="danger_not_allowable">No se puede permitir desde aquí: está en una lista de phishing o malware.</string>
+    <string name="danger_summary">Webs bloqueadas porque figuran en una lista de EgtKorin: %1$s</string>
 
     <!-- Controles de la protección, registro, excepciones y ajustes (Plan 4, tarea 10). -->
     <string name="shield_off">Protección desactivada</string>
@@ -99,7 +101,9 @@
     <string name="log_allowed">Permitido</string>
     <string name="allow_domain_description">Permitir este dominio: %1$s</string>
     <string name="load_failed">No se pudieron leer los datos.</string>
-    <string name="allow_hint">Dominios que nunca se bloquean (ni sus subdominios).</string>
+    <string name="allow_hint">Dominios que no se bloquean como anuncios ni rastreadores (ni sus subdominios). Una excepción no deja pasar un dominio de phishing o malware.</string>
+    <string name="allow_not_applying">No se aplica: el dominio está en una lista de malware o phishing.</string>
+    <string name="allow_may_not_apply">Puede no aplicarse: solo cubre anuncios y rastreadores.</string>
     <string name="allow_input">Dominio</string>
     <string name="action_add">Añadir</string>
     <string name="action_remove">Quitar</string>
@@ -116,6 +120,9 @@
     <string name="upstream_quad9">Quad9</string>
     <string name="upstream_cloudflare">Cloudflare</string>
     <string name="upstream_operator">Operador (el DNS de tu red)</string>
+    <string name="filter_limits_title">Lo que el filtro no cubre</string>
+    <string name="filter_limits">El filtro solo ve las consultas DNS que Android envía por el sistema. No filtra las apps ni los navegadores que usan su propio DNS cifrado (como el «DNS seguro» de algunos navegadores), las que consultan directamente un servidor DNS fijo ni las consultas DNS por TCP.</string>
+    <string name="filter_limits_private_dns">Con el filtro activado, Android envía las consultas DNS a EgtKorin en lugar de usar «DNS privado: Automático», y EgtKorin las reenvía sin cifrar al DNS de salida que elijas aquí.</string>
     <string name="settings_updates">Actualización de listas</string>
     <string name="settings_wifi_only">Actualizar solo con Wi-Fi</string>
     <string name="action_update_now">Actualizar ahora</string>
@@ -142,6 +149,7 @@
     <string name="apps_risk_high">Riesgo alto</string>
     <string name="apps_risk_medium">Riesgo medio</string>
     <string name="apps_risk_low">Riesgo bajo</string>
+    <string name="apps_risk_undetermined">Riesgo sin determinar</string>
     <string name="apps_reason_accessibility_active">Puede leer lo que aparece en pantalla y pulsar por ti (accesibilidad)</string>
     <string name="apps_reason_device_admin_active">Es administradora del dispositivo: según lo que declare, puede bloquear el móvil o borrar sus datos, y hay que retirarla antes de desinstalarla</string>
     <string name="apps_reason_notification_access_active">Puede leer tus notificaciones, también los códigos que llegan por ellas</string>
@@ -214,6 +222,7 @@
     <string name="apps_verdict_failed">No se pudo analizar: %1$s</string>
     <string name="apps_status_partial">Análisis incompleto: %1$s</string>
     <string name="apps_partial_trackers">no se pudo revisar todo el código de la app en busca de rastreadores</string>
+    <string name="apps_partial_facts">no se pudieron leer algunos datos de la app que deciden su nivel de riesgo</string>
     <string name="apps_failure_engine_unavailable">el motor de análisis no está disponible</string>
     <string name="apps_failure_no_hash_list">aún no hay una lista de muestras con la que comparar</string>
     <string name="apps_failure_package_unreadable">no se pudieron leer los datos de la app</string>

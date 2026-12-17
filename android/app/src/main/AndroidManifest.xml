@@ -130,6 +130,11 @@
             android:name=".filter.NotificationActionReceiver"
             android:exported="false" />
 
+        <!-- An app alert dismissed by the user (re-review andc N1): this app's own immutable delete intents only. -->
+        <receiver
+            android:name=".apps.AppAlertSeenReceiver"
+            android:exported="false" />
+
         <!-- «Mover a cuarentena» on a file risk alert (Plan 5b §5.7, Task 17): this app's own immutable pending intents
              only; it hands the stored risk to the file queue, which checks it again [S21]. -->
         <receiver

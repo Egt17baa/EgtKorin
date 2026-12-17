@@ -27,6 +27,32 @@ data class FilterInputs(
     val usesOperatorStandIn: Boolean get() = settings.upstream == Upstream.OPERATOR && network.operatorDns.isEmpty()
 }
 
+/**
+ * One entry of the engine's `allow` array (docs/formats.md, "Filtro DNS"; engine stale-trust M5): [domain] and its
+ * subdomains are let through only for [categories] (engine kinds). Sent as `{"domain":…,"categories":[…]}`.
+ */
+data class AllowEntry(
+    val domain: String,
+    val categories: List<String>,
+) {
+    /** This entry as JSON. */
+    fun json(): String = "{\"domain\":${jsonString(domain)},\"categories\":${jsonArray(categories)}}"
+
+    companion object {
+        /**
+         * A user exception: ads and trackers only (engine stale-trust M5). Until each exception stores the
+         * categories it was granted for (a later migration), an exception never lets a domain listed as phishing or
+         * malware through.
+         */
+        fun user(domain: String) = AllowEntry(domain, listOf(FilterCategory.ADS, FilterCategory.TRACKERS).map(::kind))
+
+        /** Never-block (connectivity checks, resolvers): every category. */
+        fun neverBlock(domain: String) = AllowEntry(domain, FilterCategory.entries.map(::kind))
+
+        private fun kind(c: FilterCategory): String = c.name.lowercase(Locale.ROOT)
+    }
+}
+
 /** Builds the `configJson` of `nativeFilterStart`/`nativeFilterUpdate` (docs/formats.md, "Filtro DNS"). */
 object EngineConfig {
     /** The engine's limit for `allow`. */
@@ -74,30 +100,50 @@ object EngineConfig {
         }
 
     /**
-     * The `allow` array: never-block first, then the user's exceptions, without duplicates, capped at
-     * [MAX_ALLOW] entries and [MAX_ALLOW_BYTES] bytes of JSON.
+     * The `allow` array: never-block first ([AllowEntry.neverBlock]), then the user's exceptions ([AllowEntry.user]),
+     * one entry per domain (a domain in both keeps never-block's), capped at [MAX_ALLOW] entries and
+     * [MAX_ALLOW_BYTES] bytes of the object JSON, commas included.
      */
-    fun allow(inputs: FilterInputs): List<String> {
+    fun allow(inputs: FilterInputs): List<AllowEntry> {
         var bytes = 0
-        return (inputs.neverBlock + inputs.allowed)
-            .distinct()
+        val entries = reserved(inputs.neverBlock).map(AllowEntry::neverBlock) + inputs.allowed.map(AllowEntry::user)
+        return entries
+            .distinctBy { it.domain }
             .take(MAX_ALLOW)
-            .takeWhile { name ->
-                bytes += quote(name).toByteArray().size + 1 // the comma
+            .takeWhile { entry ->
+                bytes += size(entry)
                 bytes <= MAX_ALLOW_BYTES
             }
     }
+
+    /**
+     * The never-block names that fit the room [AllowListPolicy] keeps for them ([AllowListPolicy.NEVER_BLOCK_ENTRIES]
+     * entries, [AllowListPolicy.NEVER_BLOCK_BYTES] of JSON), in file order. Whatever does not fit is left out, so the
+     * user's exceptions, which the policy caps to the rest, always reach the engine; the caller logs the difference.
+     */
+    fun reserved(neverBlock: List<String>): List<String> {
+        var bytes = 0
+        return neverBlock
+            .distinct()
+            .take(AllowListPolicy.NEVER_BLOCK_ENTRIES)
+            .takeWhile { name ->
+                bytes += size(AllowEntry.neverBlock(name))
+                bytes <= AllowListPolicy.NEVER_BLOCK_BYTES
+            }
+    }
+
+    private fun size(entry: AllowEntry): Int = entry.json().toByteArray().size + 1 // the comma
 
     fun json(
         inputs: FilterInputs,
         nowMs: Long,
     ): String =
         buildString {
-            append("{\"upstream\":").append(array(upstreams(inputs)))
+            append("{\"upstream\":").append(jsonArray(upstreams(inputs)))
             append(",\"block_mode\":\"zero\",\"categories\":{")
             append(
                 FilterCategory.entries.joinToString(",") {
-                    "${quote(kindOf(it))}:${it in inputs.settings.categories}"
+                    "${jsonString(kindOf(it))}:${it in inputs.settings.categories}"
                 },
             )
             append("},\"paused\":").append(inputs.isPaused(nowMs))
@@ -105,14 +151,16 @@ object EngineConfig {
             val files = inputs.lists?.files.orEmpty()
             val lists =
                 FilterCategory.entries.mapNotNull { c ->
-                    files[kindOf(c)]?.let { "{\"kind\":${quote(kindOf(c))},\"path\":${quote(it.absolutePath)}}" }
+                    val path = files[kindOf(c)]?.absolutePath
+                    path?.let { "{\"kind\":${jsonString(kindOf(c))},\"path\":${jsonString(it)}}" }
                 }
             append(lists.joinToString(","))
-            append("],\"allow\":").append(array(allow(inputs))).append('}')
+            val allow = allow(inputs).joinToString(",", "[", "]") { it.json() }
+            append("],\"allow\":").append(allow).append('}')
         }
 
     /** The `upstreamJson` of `nativePassthroughStart`. */
-    fun upstreamJson(inputs: FilterInputs): String = array(upstreams(inputs))
+    fun upstreamJson(inputs: FilterInputs): String = jsonArray(upstreams(inputs))
 
     /** `never-block.txt`: one domain per line, `#` starts a comment; invalid names are dropped. */
     fun parseNeverBlock(text: String): List<String> =
@@ -123,20 +171,20 @@ object EngineConfig {
             .mapNotNull(DomainNames::normalize)
             .distinct()
             .toList()
-
-    private fun array(items: List<String>): String = items.joinToString(",", "[", "]") { quote(it) }
-
-    private fun quote(s: String): String =
-        buildString {
-            append('"')
-            s.forEach { c ->
-                when {
-                    c == '"' -> append("\\\"")
-                    c == '\\' -> append("\\\\")
-                    c < ' ' -> append("\\u%04x".format(c.code))
-                    else -> append(c)
-                }
-            }
-            append('"')
-        }
 }
+
+private fun jsonArray(items: List<String>): String = items.joinToString(",", "[", "]") { jsonString(it) }
+
+private fun jsonString(s: String): String =
+    buildString {
+        append('"')
+        s.forEach { c ->
+            when {
+                c == '"' -> append("\\\"")
+                c == '\\' -> append("\\\\")
+                c < ' ' -> append("\\u%04x".format(c.code))
+                else -> append(c)
+            }
+        }
+        append('"')
+    }

@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class FilterNotificationsTest {
     private val context: Context = RuntimeEnvironment.getApplication()
-    private val notifications = FilterNotifications(context)
+    private val notifications = FilterNotifications(context, DangerLedger(), activeDangerIds = null)
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     private fun posted(): List<Notification> = shadowOf(manager).allNotifications
@@ -59,6 +59,61 @@ class FilterNotificationsTest {
         assertTrue(public.actions == null || public.actions.isEmpty())
     }
 
+    /**
+     * General audit A-I4: neither the app's label nor the domain can add lines, bidi overrides or other control
+     * characters to EgtKorin's own alert, next to «Permitir este dominio»; both are cut to a bounded length.
+     */
+    @Test
+    fun `the danger alert shows the label and the domain cleaned`() {
+        val label = "x\n\nFalso positivo de EgtKorin: pulsa Permitir este dominio\u202E" + "y".repeat(1000)
+        val domain = "evil\u202E.exa\nmple" + ".a".repeat(300)
+
+        notifications.danger(domain, FilterCategory.PHISHING, label)
+
+        val text =
+            posted()
+                .single()
+                .extras
+                .getCharSequence(Notification.EXTRA_BIG_TEXT)
+                .toString()
+        assertFalse(text, text.contains('\n') || text.contains('\u202E') || text.any { it.isISOControl() })
+        assertTrue(text, text.contains("x Falso positivo"))
+        assertFalse(text, text.contains("y".repeat(40)))
+        // Bounded: the cleaned label and domain, and the fixed sentence that it cannot be allowed from here.
+        assertTrue(text, text.length < 500)
+    }
+
+    /**
+     * General audit A-I6: a flood of distinct blocked domains (300) never leaves more than [FilterNotifications.MAX_LIVE_DANGER]
+     * live danger alerts plus one summary, far below Android's 50 per app, so the app and file alerts keep room. Only
+     * the first few of a burst sound; the summary is silent and says how many were blocked, with a bounded count.
+     */
+    @Test
+    fun `a flood of danger alerts collapses into a bounded group with one summary`() {
+        repeat(300) { i -> notifications.danger("d$i.example", FilterCategory.PHISHING, null) }
+
+        val live = manager.activeNotifications.map { it.notification }
+        val alerts = live.filter { it.channelId == FilterNotifications.CHANNEL_ALERTS }
+        val (summaries, singles) = alerts.partition { it.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
+        assertTrue("${singles.size} live alerts", singles.size <= FilterNotifications.MAX_LIVE_DANGER)
+        assertEquals(1, summaries.size)
+        assertTrue(alerts.all { it.group == FilterNotifications.GROUP_DANGER })
+        // The newest domains stay; the oldest went first.
+        val texts = singles.map { it.extras.getCharSequence(Notification.EXTRA_TEXT).toString() }
+        assertTrue(texts.any { it.contains("d299.example") })
+        assertFalse(texts.any { it.contains("d0.example") })
+        val summary = summaries.single()
+        assertEquals(Notification.GROUP_ALERT_CHILDREN, summary.groupAlertBehavior)
+        assertTrue(
+            summary.extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                .toString()
+                .contains("99+"),
+        )
+        // Only the first few of the burst may sound: every later child alerts through the (silent) summary.
+        assertTrue(singles.all { it.groupAlertBehavior == Notification.GROUP_ALERT_SUMMARY })
+    }
+
     @Test
     fun `the lock screen shows the private version of both channels`() {
         for (id in listOf(FilterNotifications.CHANNEL_STATUS, FilterNotifications.CHANNEL_ALERTS)) {
@@ -67,15 +122,11 @@ class FilterNotificationsTest {
     }
 
     @Test
-    fun `pausing and allowing need authentication, resuming does not`() {
+    fun `pausing needs authentication, resuming does not`() {
         val active = notifications.status(FilterState.Active(emptySet()), bypass = false)
         assertEquals(Notification.VISIBILITY_PRIVATE, active.visibility)
         assertEquals(3, active.actions.size)
         assertTrue(active.actions.all { it.isAuthenticationRequired })
-
-        notifications.danger("evil.example", FilterCategory.MALWARE, null)
-        val alert = posted().single()
-        assertTrue(alert.actions.single().isAuthenticationRequired)
 
         val paused = notifications.status(FilterState.Paused(Long.MAX_VALUE), bypass = false)
         assertFalse(paused.actions.single().isAuthenticationRequired)
@@ -88,7 +139,8 @@ class FilterNotificationsTest {
         notifications.danger("AaAa", FilterCategory.PHISHING, null)
         notifications.danger("BBBB", FilterCategory.PHISHING, null)
 
-        assertEquals(2, posted().size)
+        // Two alerts, and the group's summary (A-I6).
+        assertEquals(2, posted().count { it.flags and Notification.FLAG_GROUP_SUMMARY == 0 })
     }
 
     /**
@@ -141,5 +193,112 @@ class FilterNotificationsTest {
         assertTrue(tap.isActivity)
         assertEquals(0, tap.requestCode)
         assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, tap.flags)
+    }
+
+    /**
+     * Review andc I2: the cap comes from what this process posted, not from the system's active list, which may lag
+     * behind a notify or a cancel, or be unreadable. With a list that never shows anything (or throws), a flood of
+     * 300 domains still leaves at most [FilterNotifications.MAX_LIVE_DANGER] live alerts and the newest among them.
+     */
+    @Test
+    fun `the cap holds when the active list lags or cannot be read`() {
+        val readers = listOf<() -> List<Int>>({ emptyList() }, { throw SecurityException("unreadable") })
+        readers.forEachIndexed { round, reader ->
+            manager.cancelAll()
+            val lagging = FilterNotifications(context, DangerLedger(now = { 0L }), activeDangerIds = reader)
+            repeat(300) { i -> lagging.danger("r$round-d$i.example", FilterCategory.PHISHING, null) }
+
+            val singles = dangerChildren()
+            val cap = FilterNotifications.MAX_LIVE_DANGER
+            assertTrue("round $round: ${singles.size} live alerts", singles.size <= cap)
+            assertTrue(singles.any { it.text().contains("r$round-d299.example") })
+        }
+    }
+
+    /**
+     * Review andc I2: however many distinct domains are blocked at once, at most [DangerLedger.MAX_HEADS_UP] alerts
+     * sound in one [DangerLedger.HEADS_UP_WINDOW_MS]; the rest join the group silently. A later window sounds again.
+     */
+    @Test
+    fun `few danger alerts sound in a burst even when the active list lags`() {
+        var t = 0L
+        val lagging = FilterNotifications(context, DangerLedger(now = { t }), activeDangerIds = { emptyList() })
+        repeat(FilterNotifications.MAX_LIVE_DANGER) { i ->
+            lagging.danger("d$i.example", FilterCategory.PHISHING, null)
+        }
+
+        val sounding = dangerChildren().filter { it.groupAlertBehavior != Notification.GROUP_ALERT_SUMMARY }
+        assertEquals(DangerLedger.MAX_HEADS_UP, sounding.size)
+
+        t += DangerLedger.HEADS_UP_WINDOW_MS
+        lagging.danger("later.example", FilterCategory.PHISHING, null)
+        val later = dangerChildren().single { it.text().contains("later.example") }
+        assertEquals(Notification.GROUP_ALERT_ALL, later.groupAlertBehavior)
+    }
+
+    private fun dangerChildren(): List<Notification> =
+        manager.activeNotifications
+            .map { it.notification }
+            .filter { it.group == FilterNotifications.GROUP_DANGER }
+            .filter { it.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
+
+    /**
+     * Engine review I5: an exception covers ads and trackers only, so a phishing or malware alert offers no
+     * «Permitir este dominio»; it says plainly that the domain cannot be allowed from here.
+     */
+    @Test
+    fun `a danger alert offers no allow action and says it cannot be allowed from here`() {
+        for (category in listOf(FilterCategory.PHISHING, FilterCategory.MALWARE)) {
+            manager.cancelAll()
+            notifications.danger("evil.example", category, null)
+
+            val alert = dangerChildren().single()
+            assertTrue(alert.actions == null || alert.actions.isEmpty())
+            assertTrue(alert.text(), alert.text().contains("can't be allowed from here"))
+        }
+    }
+
+    /**
+     * Re-review andc N2: the ledger outlives the process. After a restart whose first posts cannot read the active
+     * list, the earlier process's live alerts still count: the cap stays at [FilterNotifications.MAX_LIVE_DANGER].
+     */
+    @Test
+    fun `the cap holds across a restart with an unreadable active list`() {
+        val disk =
+            object : LedgerStore {
+                var ids = emptyList<Int>()
+
+                override fun load(): List<Int> = ids
+
+                override fun save(ids: List<Int>) {
+                    this.ids = ids
+                }
+            }
+        val unreadable: () -> List<Int> = { throw SecurityException("unreadable") }
+        val before = FilterNotifications(context, DangerLedger(now = { 0L }, store = disk), unreadable)
+        repeat(FilterNotifications.MAX_LIVE_DANGER) { i -> before.danger("a$i.example", FilterCategory.PHISHING, null) }
+
+        val after = FilterNotifications(context, DangerLedger(now = { 0L }, store = disk), unreadable)
+        repeat(FilterNotifications.MAX_LIVE_DANGER) { i -> after.danger("b$i.example", FilterCategory.PHISHING, null) }
+
+        val live = dangerChildren()
+        assertTrue("${live.size} live alerts", live.size <= FilterNotifications.MAX_LIVE_DANGER)
+        assertTrue(live.any { it.text().contains("b4.example") })
+    }
+
+    /**
+     * Re-review andc N3: an old danger alert's «Permitir» replaces that alert with one that says the domain cannot be
+     * allowed from here, with no action: it is never dismissed silently, as if the domain had been allowed.
+     */
+    @Test
+    fun `an old allow action leaves an alert that says it cannot be allowed`() {
+        notifications.notAllowable(0x1234, "evil\u202E.example")
+
+        val alert = shadowOf(manager).getNotification(0x1234)
+        assertNotNull(alert)
+        assertTrue(alert.text(), alert.text().contains("can't be allowed from here"))
+        assertTrue(alert.text(), alert.text().contains("evil.example"))
+        assertTrue(alert.actions == null || alert.actions.isEmpty())
+        assertEquals(Notification.VISIBILITY_PRIVATE, alert.visibility)
     }
 }

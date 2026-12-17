@@ -11,6 +11,9 @@ import java.lang.Character.UnicodeScript
 object DisplayText {
     private const val ELLIPSIS = "…"
 
+    /** The longest DNS name (RFC 1035): a longer shown domain is cut. */
+    private const val DOMAIN_MAX = 253
+
     /**
      * Control and format characters (bidi overrides and isolates, zero-width marks) are removed, whitespace becomes
      * one space, the result is one line of at most [max] characters (code points; a longer one ends in «…»), and a
@@ -26,6 +29,18 @@ object DisplayText {
         val end = clean.offsetByCodePoints(0, max - 1)
         return clean.substring(0, end).trimEnd() + ELLIPSIS
     }
+
+    /**
+     * An app's label as an alert or a log shows it (general audit A-I4): [clean] with its 40 characters; null when
+     * [label] is null or nothing of it is left, so the caller says «app desconocida» instead of an empty name.
+     */
+    fun label(label: String?): String? = label?.let { clean(it, "") }?.ifBlank { null }
+
+    /**
+     * A blocked domain as an alert or a log shows it (general audit A-I4): [clean], at most [DOMAIN_MAX] characters
+     * (a DNS name's own limit). Only for showing it: the allow action keeps the domain as the filter gave it.
+     */
+    fun domain(domain: String): String = clean(domain, "?", DOMAIN_MAX)
 
     /**
      * True when one word (split at whitespace) has letters of more than one alphabet: the scripts of its code points,

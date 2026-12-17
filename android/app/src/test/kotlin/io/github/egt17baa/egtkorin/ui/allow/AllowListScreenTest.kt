@@ -2,13 +2,18 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.allow
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -32,9 +37,9 @@ class AllowListScreenTest {
         val actions = AllowListActions(onRemove = { removed = it })
         rule.setContent { AuroraTheme { AllowListScreen(state, actions = actions) } }
 
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Quitar b.example"))
         rule
             .onNode(hasContentDescription("Quitar b.example"))
-            .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
 
@@ -61,5 +66,22 @@ class AllowListScreenTest {
         val state = AllowListState(loading = false, message = AllowMessage.Full)
         rule.setContent { AuroraTheme { AllowListScreen(state) } }
         rule.onNodeWithText("La lista de excepciones está llena; quita alguna antes de añadir otra.").assertExists()
+    }
+
+    /**
+     * Engine review I5: an exception never claims to let a phishing or malware domain through. One under a recorded
+     * phishing or malware block does not apply; the others may not apply (they cover ads and trackers only).
+     */
+    @Test
+    fun `exceptions say whether they apply`() {
+        val domains = listOf("a.example", "b.example")
+        val state = AllowListState(domains = domains, loading = false, notApplying = setOf("a.example"))
+        rule.setContent { AuroraTheme { AllowListScreen(state) } }
+
+        val list = rule.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasText("No se aplica", substring = true))
+        rule.onAllNodesWithText("No se aplica", substring = true).assertCountEquals(1)
+        list.performScrollToNode(hasText("Puede no aplicarse", substring = true))
+        rule.onAllNodesWithText("Puede no aplicarse", substring = true).assertCountEquals(1)
     }
 }

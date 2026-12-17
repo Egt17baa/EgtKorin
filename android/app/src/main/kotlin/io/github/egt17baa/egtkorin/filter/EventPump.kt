@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.lists.JsonException
 import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.text.DisplayText
 import kotlinx.coroutines.CancellationException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -54,9 +55,10 @@ class Attribution(
         labels.clear()
     }
 
+    /** The app's label, cleaned ([DisplayText.label], general audit A-I4): it is text the app's author chose. */
     private fun labelOf(uid: Int): String? {
         if (labels.containsKey(uid)) return labels[uid]
-        return label(uid).also { labels[uid] = it }
+        return DisplayText.label(label(uid)).also { labels[uid] = it }
     }
 
     private companion object {
@@ -78,6 +80,11 @@ fun interface DangerNotifier {
  * Collects block events from the native filter about once a second (spec Plan 4 §6.3): at most
  * [MAX_EVENTS] per poll, stored in one Room batch, danger alerts through [gate], and a purge of events
  * older than 7 days once a day. Every failure is logged and contained: the pump never stops the filter.
+ *
+ * A flood is bounded (general audit A-I5): the owner of a query is looked up once per distinct sender in a poll, at
+ * most [MAX_LOOKUPS] times; the same domain, category and app is stored at most once every [COALESCE_MS]; at most
+ * [MAX_ROWS_PER_MINUTE] ads and tracker rows are stored a minute (a danger row is never dropped by it); and the table
+ * is cut to [MAX_ROWS] after each batch. Only the log is bounded so: every danger still goes to [gate].
  */
 class EventPump(
     private val native: KorinNativeApi,
@@ -87,6 +94,14 @@ class EventPump(
     private val notifier: DangerNotifier,
 ) {
     private var lastPurgeMs = Long.MIN_VALUE
+
+    /** When each (domain, category, app) was last stored: at most [MAX_COALESCED] remembered, oldest dropped. */
+    private val lastStored =
+        object : LinkedHashMap<StoredKey, Long>(MAX_COALESCED, LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<StoredKey, Long>?) = size > MAX_COALESCED
+        }
+    private var minuteStartMs = Long.MIN_VALUE
+    private var rowsThisMinute = 0
 
     /**
      * A package was installed, updated or removed: the next event of each UID looks its label up again. Call it on
@@ -105,15 +120,69 @@ class EventPump(
         if (handle == 0L) return
         val events = contained("poll") { parse(native.nativeFilterPollEvents(handle, MAX_EVENTS)) }.orEmpty()
         if (events.isEmpty()) return
-        val entities = events.map { e -> contained("attribution") { e.toEntity() } ?: e.toEntity(null to null) }
-        contained("store") { dao.insertAll(entities) }
-        // Only phishing and malware are dangers; ads and trackers are blocked silently.
-        val dangers = entities.filter { it.category in DANGERS }
-        for (e in dangers) {
+        val owners = HashMap<Pair<String, String>, Pair<Int?, String?>>()
+        val attributed = events.map { e -> e to ownerOf(e, owners) }
+        val entities = attributed.filter { (e, who) -> stores(e, who.first, nowMs) }.map { (e, who) -> e.toEntity(who) }
+        if (entities.isNotEmpty()) {
+            contained("store") { dao.insertAll(entities) }
+            contained("trim") { dao.trimTo(MAX_ROWS) }
+        }
+        // Only phishing and malware are dangers; ads and trackers are blocked silently. Never bounded by the log.
+        for ((e, who) in attributed.filter { (e, _) -> e.category in DANGERS }) {
             if (!gate.shouldNotify(e.domain, nowMs)) continue
-            contained("alert") { notifier.danger(e.domain, e.category, e.appLabel) }
+            contained("alert") { notifier.danger(e.domain, e.category, who.second) }
         }
     }
+
+    /** The owner of [e]: one lookup per distinct sender in a poll ([owners]), at most [MAX_LOOKUPS]; then unknown. */
+    private fun ownerOf(
+        e: Event,
+        owners: MutableMap<Pair<String, String>, Pair<Int?, String?>>,
+    ): Pair<Int?, String?> {
+        val key = e.src to e.dst
+        val known = owners[key]
+        return when {
+            known != null -> known
+            owners.size >= MAX_LOOKUPS -> null to null
+            else -> lookUp(e).also { owners[key] = it }
+        }
+    }
+
+    private fun lookUp(e: Event): Pair<Int?, String?> {
+        val who = contained("attribution") { attribution.of(e.src, e.dst) }
+        return who ?: (null to null)
+    }
+
+    /**
+     * Whether [e] is stored: not a repeat within [COALESCE_MS], and within this minute's [MAX_ROWS_PER_MINUTE] unless
+     * it is a danger (phishing, malware), which the budget never drops; [MAX_ROWS] still bounds the table.
+     */
+    private fun stores(
+        e: Event,
+        uid: Int?,
+        nowMs: Long,
+    ): Boolean {
+        val key = StoredKey(e.domain, e.category, uid)
+        val last = lastStored[key]
+        if (minuteStartMs == Long.MIN_VALUE || nowMs - minuteStartMs !in 0 until MINUTE_MS) {
+            minuteStartMs = nowMs
+            rowsThisMinute = 0
+        }
+        val repeat = last != null && nowMs - last in 0 until COALESCE_MS
+        // A phishing or malware block is never dropped by the budget (review andc M1): an ads flood cannot hide it.
+        val stored = !repeat && (e.category in DANGERS || rowsThisMinute < MAX_ROWS_PER_MINUTE)
+        if (stored) {
+            rowsThisMinute++
+            lastStored[key] = nowMs
+        }
+        return stored
+    }
+
+    private data class StoredKey(
+        val domain: String,
+        val category: FilterCategory,
+        val uid: Int?,
+    )
 
     private suspend fun purgeIfDue(nowMs: Long) {
         if (lastPurgeMs != Long.MIN_VALUE && nowMs - lastPurgeMs in 0 until PURGE_EVERY_MS) return
@@ -129,7 +198,7 @@ class EventPump(
         val dst: String,
     )
 
-    private fun Event.toEntity(who: Pair<Int?, String?> = attribution.of(src, dst)) =
+    private fun Event.toEntity(who: Pair<Int?, String?>) =
         BlockEventEntity(
             timeMs = timeMs,
             domain = domain,
@@ -176,6 +245,21 @@ class EventPump(
         /** Events per poll: the engine's queue capacity, so one poll a second drains it. */
         const val MAX_EVENTS = 1024
         const val PURGE_EVERY_MS = 24L * 60 * 60 * 1000
+
+        /** The most rows the block log keeps (about 2 MB); the oldest go first. */
+        const val MAX_ROWS = 20_000
+
+        /** The most rows stored in one minute, whatever the flood. */
+        const val MAX_ROWS_PER_MINUTE = 600
+
+        /** The most owner lookups (binder calls) in one poll. */
+        const val MAX_LOOKUPS = 32
+
+        /** The same domain, category and app is stored at most once in this time. */
+        const val COALESCE_MS = 60_000L
+        private const val MINUTE_MS = 60_000L
+        private const val MAX_COALESCED = 1024
+        private const val LOAD_FACTOR = 0.75f
         private val DANGERS = setOf(FilterCategory.PHISHING, FilterCategory.MALWARE)
     }
 }

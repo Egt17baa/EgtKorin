@@ -10,13 +10,21 @@ package io.github.egt17baa.egtkorin.filter
  * too, only to word their message.
  */
 object AllowListPolicy {
-    private const val NEVER_BLOCK_ENTRIES = 256
-    private const val NEVER_BLOCK_BYTES = 96 * 1024 // 64 KiB file read limit, plus JSON quotes and commas
+    /**
+     * The room kept for never-block: entries, and bytes of their object JSON. A hard cap, not an estimate: a file
+     * of short names fits 64 KiB but takes far more JSON, so [EngineConfig.allow] sends never-block only within
+     * this room and the service logs what it leaves out (the repository file fits; tested).
+     */
+    const val NEVER_BLOCK_ENTRIES = 256
+    const val NEVER_BLOCK_BYTES = 96 * 1024
 
     const val MAX_ENTRIES = EngineConfig.MAX_ALLOW - NEVER_BLOCK_ENTRIES
     const val MAX_BYTES = EngineConfig.MAX_ALLOW_BYTES - NEVER_BLOCK_BYTES
 
-    /** JSON bytes [domains] take in the `allow` array: the name, two quotes and a comma each (names are ASCII). */
+    /**
+     * JSON bytes [domains] take in the `allow` array as user exceptions: each one's object
+     * (`AllowEntry.user`) and a comma (names are ASCII).
+     */
     fun bytes(domains: Collection<String>): Int = domains.sumOf { cost(it) }
 
     /** [domain] (normalized) may join [current]: it is already there, or both caps still hold with it. */
@@ -35,7 +43,11 @@ object AllowListPolicy {
     /** What one name adds; `AllowedDomainDao.usage` computes the same sum in SQL. */
     fun cost(domain: String): Int = domain.length + JSON_OVERHEAD
 
-    const val JSON_OVERHEAD = 3
+    /**
+     * The bytes of a user exception's JSON besides its name: `{"domain":"","categories":["ads","trackers"]}` and a
+     * comma (engine stale-trust M5). `AllowedDomainDao.usage` repeats the number; a test pins both to the JSON.
+     */
+    const val JSON_OVERHEAD = 46
 }
 
 /** Outcome of adding an exception. */

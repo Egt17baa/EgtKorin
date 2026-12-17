@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.Route
+import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.glass
@@ -121,11 +123,17 @@ private fun ProtectionToggle(
     onToggle: (Boolean) -> Unit,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    // A tap under another app's window is refused (general audit A-I9): turning protection off is what it would want.
+    val guard = rememberObscuredGuard()
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = MIN_TOUCH)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onToggle),
+            .then(guard.modifier)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch) {
+                guard.clear()
+                onToggle(it)
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -136,6 +144,7 @@ private fun ProtectionToggle(
         )
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
+    if (guard.blocked) ObscuredTouchNote(text)
 }
 
 @Composable
@@ -165,9 +174,18 @@ private fun PauseButton(
     label: Int,
     onClick: () -> Unit,
 ) {
-    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
-        Text(stringResource(label), color = LocalAuroraColors.current.onGlass(GlassLevel.Medium))
+    val guard = rememberObscuredGuard()
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    OutlinedButton(
+        onClick = {
+            guard.clear()
+            onClick()
+        },
+        modifier = guard.modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+    ) {
+        Text(stringResource(label), color = text)
     }
+    if (guard.blocked) ObscuredTouchNote(text)
 }
 
 @Composable

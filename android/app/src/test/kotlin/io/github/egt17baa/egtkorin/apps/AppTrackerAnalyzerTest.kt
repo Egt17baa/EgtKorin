@@ -309,6 +309,59 @@ class AppTrackerAnalyzerTest : AppScannerFixture() {
         assertEquals(TrackerOutcome.Failed(TrackerIssue.UNREADABLE), analyze(step, paths))
     }
 
+    /** Both [paths]' file and its open descriptor now show [changed] (a write in place, on the same inode). */
+    private fun writeInPlace(
+        paths: List<String>,
+        index: Int,
+        changed: (FileIdentity) -> FileIdentity,
+    ) {
+        val path = paths[index]
+        val now = changed(identities.getValue(path))
+        identities[path] = now
+        synchronized(pathOf) { pathOf.filterValues { it == path }.keys }.forEach { heldIdentity[it] = now }
+    }
+
+    /**
+     * Engine M4: a write in place between the hash and the tracker step keeps the inode, and the path and the open
+     * descriptor agree with each other; the identity taken when the file was opened (before the hash) no longer
+     * matches, so the step is unreadable and nothing is called. A change only in the status-change time counts too.
+     */
+    @Test
+    fun a_file_written_in_place_after_it_was_opened_is_unreadable_without_a_call() {
+        val changes =
+            listOf<(FileIdentity) -> FileIdentity>(
+                { it.copy(size = it.size + 1) },
+                { it.copy(modifiedNs = it.modifiedNs + 1) },
+                { it.copy(changedNs = it.changedNs + 1) },
+            )
+        for (change in changes) {
+            val analyzer = FakeAnalyzer { reply() }
+            val step = step(analyzer)
+            val paths = apks(2)
+            val files = step.open(paths)
+            writeInPlace(paths, 1, change)
+
+            val outcome = files.use { runBlocking { step.analyze(it, AppBudget(clock = { 0L })) } }
+
+            assertEquals(TrackerOutcome.Failed(TrackerIssue.UNREADABLE), outcome)
+            assertTrue(analyzer.calls.isEmpty())
+        }
+    }
+
+    /** Engine M4: a file that changes while the analyzer reads it gives no trackers: the step is unreadable. */
+    @Test
+    fun a_file_written_during_the_analysis_is_unreadable() {
+        val paths = apks(2)
+        val analyzer =
+            FakeAnalyzer {
+                writeInPlace(paths, 0) { id -> id.copy(changedNs = id.changedNs + 1) }
+                reply(trackers = listOf("ads"))
+            }
+
+        assertEquals(TrackerOutcome.Failed(TrackerIssue.UNREADABLE), analyze(step(analyzer), paths))
+        assertEquals(1, analyzer.calls.size)
+    }
+
     @Test
     fun the_same_files_reach_the_analyzer() {
         val analyzer = FakeAnalyzer { reply() }

@@ -21,6 +21,7 @@ import io.github.egt17baa.egtkorin.apps.AlertPolicy
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.apps.reasonText
+import io.github.egt17baa.egtkorin.apps.unknownFacts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -116,14 +117,16 @@ private fun VerdictCard(
                     .mapNotNull { reasonText(it) }
                     .forEach { Body(stringResource(it), GlassLevel.Medium) }
                 // Legal opinion M3: only a level (high, medium, low) needs saying what it is.
-                if (gravity(appRow(row, null)) in LEVELS) {
+                val shown = appRow(row, null)
+                if (gravity(shown) in LEVELS && !shown.undetermined) {
                     Body(stringResource(R.string.apps_detail_risk_note), GlassLevel.Medium)
                 }
             }
         }
         if (incomplete(row.status)) {
-            val motive = row.failure?.let { failureText(it) } ?: R.string.apps_partial_trackers
-            Body(stringResource(R.string.apps_status_partial, stringResource(motive)), GlassLevel.Medium)
+            partialMotives(row).forEach { motive ->
+                Body(stringResource(R.string.apps_status_partial, stringResource(motive)), GlassLevel.Medium)
+            }
         }
         if (state.trusted) {
             Body(stringResource(R.string.apps_list_trusted), GlassLevel.Medium)
@@ -303,3 +306,19 @@ private val UNKNOWN_TEXT =
         AppCapability.NOTIFICATION_ACCESS to R.string.apps_capability_unknown_notification_access,
         AppCapability.DEVICE_ADMIN to R.string.apps_capability_unknown_device_admin,
     )
+
+/**
+ * Why an incomplete analysis is incomplete: the failure, when there is one; otherwise the unknown risk facts (general
+ * audit A-I3) and the tracker step (its issues, or not run yet), each that applies; the tracker step when nothing
+ * else does.
+ */
+internal fun partialMotives(row: AppScanResultEntity): List<Int> {
+    row.failure?.let { return listOf(failureText(it)) }
+    val facts = unknownFacts(row.reasons).isNotEmpty()
+    return buildList {
+        if (facts) add(R.string.apps_partial_facts)
+        if (!facts || row.trackerIssues.isNotEmpty() || row.status == ScanStatus.HASHED) {
+            add(R.string.apps_partial_trackers)
+        }
+    }
+}

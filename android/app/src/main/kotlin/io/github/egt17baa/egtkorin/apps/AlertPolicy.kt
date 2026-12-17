@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.apps
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.text.DisplayText
+import java.security.MessageDigest
 
 /** What an app's alert says: a hash match with the known-malware list, or a high risk score. */
 enum class AlertKind { KNOWN_MALWARE, HIGH_RISK }
@@ -18,6 +19,7 @@ enum class AlertKind { KNOWN_MALWARE, HIGH_RISK }
  */
 object AlertPolicy {
     private const val MAX_REASONS = 2
+    private const val EVIDENCE_BYTES = 8
 
     /** What [current] merits now, whatever came before. Only the verdict and [trusted] are read. */
     fun standing(
@@ -92,6 +94,24 @@ object AlertPolicy {
         label: String,
         packageName: String,
     ): String = DisplayText.clean(label, packageName)
+
+    /**
+     * A short digest of what [row]'s alert of [kind] stands on (re-review andc m2): the known hashes for a match, the
+     * signer and the stored reasons for a high risk. An alert stands only for the evidence it was posted for; new
+     * evidence is a new alert.
+     */
+    fun evidence(
+        row: AppScanResultEntity,
+        kind: AlertKind,
+    ): String {
+        val basis =
+            when (kind) {
+                AlertKind.KNOWN_MALWARE -> knownHashes(row).sorted().joinToString(",")
+                AlertKind.HIGH_RISK -> row.signingDigest.orEmpty() + "/" + row.reasons.joinToString(",")
+            }
+        val digest = MessageDigest.getInstance("SHA-256").digest(basis.toByteArray(Charsets.UTF_8))
+        return digest.take(EVIDENCE_BYTES).joinToString("") { "%02x".format(it) }
+    }
 
     /** The first two stored reasons that are still [RiskReason] names, in their stored order. */
     fun highReasons(reasons: List<String>): List<RiskReason> =
