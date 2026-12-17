@@ -14,6 +14,11 @@ const RES_XML_END_ELEMENT: u16 = 0x0103;
 const RES_XML_RESOURCE_MAP: u16 = 0x0180;
 const UTF8_FLAG: u32 = 0x100;
 const TYPE_STRING: u8 = 0x03;
+/// `TypedValue.TYPE_NULL` (`@null`, or no data).
+const TYPE_NULL: u8 = 0x00;
+/// `TYPE_FLOAT`, `TYPE_DIMENSION`, `TYPE_FRACTION`: plain numbers.
+const TYPE_FLOAT: u8 = 0x04;
+const TYPE_FRACTION: u8 = 0x06;
 const NO_VALUE: u32 = 0xFFFF_FFFF;
 const ANDROID_NAME_RES_ID: u32 = 0x0101_0003;
 const ANDROID_PERMISSION_RES_ID: u32 = 0x0101_0006;
@@ -732,7 +737,8 @@ fn is_android_name_attr(pool: &StringPool<'_>, a: &Attr) -> bool {
 }
 
 /// The facts of a `service` or `receiver` start element. Attributes that
-/// cannot be read, or a permission value that cannot be read, leave the
+/// cannot be read, a permission value that cannot be read, or one that is not
+/// a plain string (review I1: a reference only the device resolves), leave the
 /// manifest truncated (audit F1): the capability may be there.
 fn handle_component(
     kind: Kind,
@@ -749,10 +755,25 @@ fn handle_component(
                 return None;
             };
             for a in attrs {
-                let Some(v) = a.value else { continue };
                 if !is_permission_attr(pool, res_map, &a) {
                     continue;
                 }
+                let v = match a.data_type {
+                    TYPE_STRING => a.data,
+                    // Android reads the typed value (`getNonConfigurationString`):
+                    // null, or a number coerced to a string, is never a
+                    // permission name; the raw string is not what it reads.
+                    TYPE_NULL | TYPE_FLOAT..=TYPE_FRACTION | TYPE_FIRST_INT..=TYPE_LAST_INT => {
+                        continue;
+                    }
+                    // Review I1: a reference or attribute (`@string/p`,
+                    // which `obtainAttributes` resolves on the device) or an
+                    // unknown type may name a BIND permission.
+                    _ => {
+                        info.truncated = true;
+                        continue;
+                    }
+                };
                 if pool.is_empty_str(v).is_none() {
                     info.truncated = true;
                     continue;

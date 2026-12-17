@@ -62,6 +62,129 @@ fn has_unreadable_attributes(data: &[u8]) -> bool {
     false
 }
 
+/// Whether string `idx` of the pool chunk `pool` (header size `hs`) is the
+/// ASCII `want`, read as `StringPool::eq_ascii` reads it.
+fn pool_eq(pool: &[u8], hs: usize, idx: usize, want: &[u8]) -> bool {
+    let utf8 = u32_at(pool, 16).is_some_and(|f| f & 0x100 != 0);
+    let (Some(count), Some(start)) = (u32_at(pool, 8), u32_at(pool, 20)) else {
+        return false;
+    };
+    if idx >= count {
+        return false;
+    }
+    let Some(pos) = idx
+        .checked_mul(4)
+        .and_then(|o| hs.checked_add(o))
+        .and_then(|o| u32_at(pool, o))
+        .and_then(|rel| start.checked_add(rel))
+    else {
+        return false;
+    };
+    if utf8 {
+        let skip = |p: usize| -> Option<(usize, usize)> {
+            let b0 = *pool.get(p)?;
+            if b0 & 0x80 != 0 {
+                let b1 = *pool.get(p + 1)?;
+                Some(((usize::from(b0 & 0x7f) << 8) | usize::from(b1), 2))
+            } else {
+                Some((usize::from(b0), 1))
+            }
+        };
+        let Some((_, n1)) = skip(pos) else {
+            return false;
+        };
+        let Some((len, n2)) = skip(pos + n1) else {
+            return false;
+        };
+        let data = pos + n1 + n2;
+        len == want.len() && pool.get(data..data + len) == Some(want)
+    } else {
+        let Some(first) = u16_at(pool, pos) else {
+            return false;
+        };
+        let (len, data) = if first & 0x8000 != 0 {
+            let Some(second) = u16_at(pool, pos + 2) else {
+                return false;
+            };
+            (((first & 0x7fff) << 16) | second, pos + 4)
+        } else {
+            (first, pos + 2)
+        };
+        len == want.len()
+            && want
+                .iter()
+                .enumerate()
+                .all(|(i, &w)| u16_at(pool, data + 2 * i) == Some(usize::from(w)))
+    }
+}
+
+/// Whether a `service` or `receiver` the parser reads has an
+/// `android:permission` (by resource id, or named `permission` without
+/// one) whose type is not a plain value: a reference, an attribute or an
+/// unknown type, which only the device resolves (review I1). Walks the
+/// chunks as `parse_axml` does: the first string pool that parses, the
+/// latest resource map; elements it cannot read are left to the F1 check.
+fn has_referenced_component_permission(data: &[u8]) -> bool {
+    let (Some(header), Some(total)) = (u16_at(data, 2), u32_at(data, 4)) else {
+        return false;
+    };
+    let total = total.min(data.len());
+    let mut pool: Option<(&[u8], usize)> = None;
+    let mut map: Option<&[u8]> = None;
+    let mut pos = header;
+    while pos < total {
+        let (Some(ty), Some(hs), Some(sz)) = (
+            u16_at(data, pos),
+            u16_at(data, pos + 2),
+            u32_at(data, pos + 4),
+        ) else {
+            return false;
+        };
+        let Some(end) = pos.checked_add(sz).filter(|&e| sz >= 8 && e <= total) else {
+            return false;
+        };
+        let chunk = &data[pos..end];
+        if hs < 8 || hs > chunk.len() {
+            return false;
+        }
+        match ty {
+            0x0001 if pool.is_none() && hs >= 28 => pool = Some((chunk, hs)),
+            0x0180 => map = chunk.get(hs..),
+            0x0102 if hs >= 16 => {
+                if let Some((p, phs)) = pool
+                    && let Some(name) = u32_at(chunk, hs + 4)
+                    && (pool_eq(p, phs, name, b"service") || pool_eq(p, phs, name, b"receiver"))
+                    && let (Some(start), Some(size), Some(count)) = (
+                        u16_at(chunk, hs + 8),
+                        u16_at(chunk, hs + 10),
+                        u16_at(chunk, hs + 12),
+                    )
+                    && size >= 20
+                {
+                    for i in 0..count {
+                        let a = hs + start + i * size;
+                        let (Some(an), Some(&t)) = (u32_at(chunk, a + 4), chunk.get(a + 15)) else {
+                            break;
+                        };
+                        let id = map.and_then(|m| u32_at(m, an.checked_mul(4)?));
+                        let is_perm = match id {
+                            Some(id) if id != 0 => id == 0x0101_0006,
+                            _ => pool_eq(p, phs, an, b"permission"),
+                        };
+                        let plain = matches!(t, 0x00 | 0x03..=0x06 | 0x10..=0x1f);
+                        if is_perm && !plain {
+                            return true;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        pos = end;
+    }
+    false
+}
+
 fuzz_target!(|data: &[u8]| {
     if let Some(info) = korin_core::scan::parse_axml(data) {
         // "No launcher" is said only of a manifest read whole. The launcher
@@ -74,6 +197,12 @@ fuzz_target!(|data: &[u8]| {
         // Audit F1: attributes that cannot be read never give a manifest
         // read whole (and so never "no launcher").
         if has_unreadable_attributes(data) {
+            assert!(info.truncated, "{info:?}");
+            assert_ne!(info.launcher, Some(false));
+        }
+        // Review I1: a component permission only the device resolves
+        // leaves the manifest truncated.
+        if has_referenced_component_permission(data) {
             assert!(info.truncated, "{info:?}");
             assert_ne!(info.launcher, Some(false));
         }

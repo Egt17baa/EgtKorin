@@ -6,8 +6,8 @@ use proptest::prelude::*;
 #[path = "support/axml_writer.rs"]
 mod axml_writer;
 use axml_writer::{
-    A, El, Spec, app_manifest, build, build_manifest, build_tree, el, enabled, enabled_ref, name,
-    permission,
+    A, ANDROID_PERMISSION_RES_ID, El, Spec, app_manifest, build, build_manifest, build_tree, el,
+    enabled, enabled_ref, name, permission,
 };
 
 fn expected() -> ManifestInfo {
@@ -1335,5 +1335,29 @@ fn undecoded_permission_value_is_truncated() {
         let i = parse_axml(&build(&s)).expect("valid");
         assert_eq!(i.permissions, ["android.permission.INTERNET"]);
         assert!(i.truncated, "utf8 {utf8}: {i:?}");
+    }
+}
+
+/// Review I1: Android resolves a reference in a component's
+/// `android:permission` (`getNonConfigurationString` after
+/// `obtainAttributes`), so `@string/p` may be a BIND permission. A value
+/// that is not a plain string leaves the manifest truncated, never a
+/// component read without one.
+#[test]
+fn component_permission_reference_is_truncated() {
+    for kind in ["service", "receiver"] {
+        let c = el(
+            kind,
+            vec![
+                name("x.C"),
+                (A::Ref("permission", ANDROID_PERMISSION_RES_ID), "@string/p"),
+            ],
+            vec![],
+        );
+        for i in parsed(vec![c.clone()]) {
+            assert!(i.truncated, "{kind}: {i:?}");
+            assert_eq!(i.launcher, None);
+            assert!(!i.accessibility_service && !i.device_admin);
+        }
     }
 }

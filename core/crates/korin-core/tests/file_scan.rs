@@ -1906,6 +1906,27 @@ fn apk_with_unreadable_component_attributes_is_partial() {
     assert!(scan_bytes("a.apk", &file, &scan_ctx(&hashes, &t)).incomplete);
 }
 
+/// Review I1: a service's `android:permission` given as a resource
+/// reference (`@string/p`, resolved only on the device) leaves the APK
+/// partial with the `manifest` issue.
+#[test]
+fn apk_with_referenced_component_permission_is_partial() {
+    let manifest = app_manifest(
+        false,
+        vec![el(
+            "service",
+            vec![
+                name("x.S"),
+                (A::Ref("permission", 0x0101_0006), "@string/p"),
+            ],
+            vec![],
+        )],
+    );
+    let a = analyze(&apk(&manifest, &[]));
+    assert!(has(&a, "manifest"), "{:?}", a.issues);
+    assert_eq!(a.apk.unwrap().launcher, None);
+}
+
 /// Audit F2 (seam I1): a RAR, 7z, gzip, tar or OLE2 inside a ZIP, an APK or
 /// an Office document is only hashed, as at the top level: the analysis is
 /// partial with `hash_only_format`, never complete. `scan_bytes` says
