@@ -621,7 +621,7 @@ proptest! {
         bytes in prop_oneof![
             prop::collection::vec(any::<u8>(), 0..512),
             (any::<usize>(), any::<u8>()).prop_map(|(at, b)| {
-                let mut v = br#"{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":["ratio"],"dex_bytes":3}"#.to_vec();
+                let mut v = br#"{"v":1,"kind":"app","analyzer":3,"trackers":["fake"],"issues":["ratio"],"dex_bytes":3}"#.to_vec();
                 let i = at % v.len();
                 v[i] = b;
                 v

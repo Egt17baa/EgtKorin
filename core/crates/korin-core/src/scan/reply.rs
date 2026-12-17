@@ -34,7 +34,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 ///
 /// 2 (Plan 5b Task 29, Rust audit I2): a file reply over 256 KiB shortens
 /// paths and keeps likely-executable entries before dropping any.
-pub const ANALYZER_VERSION: u32 = 2;
+///
+/// 3 (Plan 5b final wave, engine audit F1–F4 and minors): unreadable AXML
+/// attributes, nested hash-only formats, overlong DEX descriptors, local
+/// headers outside a parsed ZIP and unread name parts leave the result
+/// partial; PDF header within 1024 bytes and `#xx` name escapes are read.
+pub const ANALYZER_VERSION: u32 = 3;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
 /// Most tracker ids in an app reply.
@@ -265,7 +270,7 @@ pub fn check_reply_len(len: usize) -> Result<(), ReplyError> {
 }
 
 /// The reply of the tracker step (`nativeAnalyzeAppFds`): compact JSON
-/// `{"v":1,"kind":"app","analyzer":2,"trackers":[…],"issues":[…],"dex_bytes":n}`.
+/// `{"v":1,"kind":"app","analyzer":3,"trackers":[…],"issues":[…],"dex_bytes":n}`.
 pub fn encode_app_reply(t: &AppTrackers) -> Vec<u8> {
     let issues: Vec<&str> = t.issues.iter().map(|i| i.code()).collect();
     app_json(&t.trackers, &issues, t.dex_bytes_read).into_bytes()
@@ -350,7 +355,7 @@ fn json_len(value: &impl Serialize) -> usize {
 const RESULT_LIMIT: &str = "result_limit";
 
 /// The reply of the analysis of one file (`nativeAnalyzeFileFd`): compact
-/// JSON `{"v":1,"kind":"file","analyzer":2,"format":…,"findings":[…],
+/// JSON `{"v":1,"kind":"file","analyzer":3,"format":…,"findings":[…],
 /// "entries":[…],"apk":…,"issues":[…]}`, never over [`MAX_REPLY_BYTES`],
 /// always one that [`parse_reply`] accepts.
 ///

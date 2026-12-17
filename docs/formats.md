@@ -1281,17 +1281,20 @@ no da veredicto ni calcula el hash del archivo entero.
 Dos versiones, cuya única copia está en Rust:
 
 - `PROTOCOL_VERSION = 1`: la forma de la respuesta y del contrato AIDL del proceso aislado.
-- `ANALYZER_VERSION = 2`: las reglas y los límites del analizador. **Se sube con cada cambio que
+- `ANALYZER_VERSION = 3`: las reglas y los límites del analizador. **Se sube con cada cambio que
   pueda alterar un resultado**, para que la app vuelva a analizar lo que vio un analizador anterior.
   La app la lee con `nativeAnalyzerVersion()` [N8]. El 2 (Tarea 29, auditoría Rust I2): una respuesta de
   archivo de más de 256 KiB acorta rutas y conserva primero las entradas marcadas y ejecutables antes de
-  quitar ninguna.
+  quitar ninguna. El 3 (oleada final del Plan 5b, auditoría del motor F1–F4 y menores): atributos AXML
+  ilegibles, formatos solo-hash anidados, descriptores DEX de más de 4096 bytes, cabeceras locales fuera
+  de un ZIP analizado y partes del nombre sin leer dejan el resultado parcial; se lee la cabecera PDF en
+  los primeros 1024 bytes y los escapes `#xx` de los nombres PDF.
 
 Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en
 este orden:
 
 ```json
-{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
+{"v":1,"kind":"app","analyzer":3,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
 ```
 
 | Campo | Significado |
@@ -1307,7 +1310,7 @@ Respuesta de un archivo (`kind` `file`, la de `nativeAnalyzeFileFd`; Plan 5b, Ta
 compacto, con los campos en este orden:
 
 ```json
-{"v":1,"kind":"file","analyzer":2,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
+{"v":1,"kind":"file","analyzer":3,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
  "entries":[{"path":"a.zip!/b","sha256":"<64 hex>"}],"apk":{"package":"com.example","permissions":["…"],
  "accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":null,"trackers":["fake"]},
  "issues":["launcher_unknown"]}
