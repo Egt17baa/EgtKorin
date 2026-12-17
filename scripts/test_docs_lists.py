@@ -99,6 +99,9 @@ EXPECTED_IDS = (
     + ["GCO-M%d" % n for n in range(1, 7)]
     # review of the final-wave CI lane (review-ci-lane.md): its parked minor
     + ["RCI-M7"]
+    # reviews of the final-wave engine and Android C lanes (review-engine.md m1-m7 and its accepted limit,
+    # review-andc.md M7): section 8 of the file
+    + ["REN-M%d" % n for n in range(1, 8)] + ["REN-L1", "RAC-M7"]
 )
 # Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
 FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")

@@ -220,3 +220,30 @@ GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del controla
 | GCO-M5 | Minor — `core/crates/korin-core/src/scan/file.rs:552-566`, `archive.rs:1229-1270`: ZIP con prefijo y más de 64 KiB de cola queda `Other` completo | general-audit-core M5 | FIX-IN-5B (final wave) (carril del motor) |
 | GCO-M6 | Minor — `core/fuzz/fuzz_targets/*`: faltan objetivos para `TrackerDb::from_json`, `scan::hash_file` por tubería (`app.rs:291-321`) y `korin-cli build` (`build.rs:359-650`), y el invariante de `axml` sobre `truncated` (con CORE-P26) | general-audit-core M6 | Plan 6 (fuzz) |
 | RCI-M7 | Minor — `scripts/check_notice_covers.py:105-107`: el texto de licencia se busca en cualquier parte de `NOTICE`, así que un solo texto MIT (o BSD, ISC) cubre a todas las fuentes de esa licencia, no el que acompaña a cada una; el copyright de cada fuente solo lo fija `test_data_files` | review-ci-lane.md m7 (revisión de la ola final, carril de CI) | Plan 6 (con P6-01) |
+
+## 8. Revisiones de la ola final: motor y Android C
+
+Cada Minor de `review-engine.md` (= REN, carril del motor, rama `eng3`) que no se corrige en la ola final, su
+límite aceptado, y el M7 de `review-andc.md` (= RAC, carril Android C); en
+`.superpowers/sdd/2026-12-10-plan-5b-antimalware-de-archivos/`. Los Important de esas dos revisiones los corrige su
+carril (`final-wave-engine-report.md` «Fix round 1»; el cableado de `--previous-sources` en `lists.yml` es de este
+carril). Las líneas son las de la revisión, en la rama `eng3` (las rutas del motor, relativas a
+`core/crates/korin-core/src/` salvo que digan otra cosa; las de Android, relativas a
+`android/app/src/main/kotlin/io/github/egt17baa/egtkorin/`).
+
+**Límite aceptado del motor (REN-L1):** brotli, un flujo zlib sin envoltorio y DMG no tienen firma reconocible al
+principio del fichero (DMG solo tiene un bloque final), así que el motor no puede saber que son contenedores: quedan
+como «otro» (`Other`) y solo se calcula su hash. Lo documenta `docs/formats.md` en la rama del motor. Un APK dentro de
+uno de ellos no se ve; no se presenta como «analizado por dentro».
+
+| Id | Qué | Origen | Casa |
+|---|---|---|---|
+| REN-M1 | Minor — `scan/rules.rs:104-106` (`is_pad`): no recorta otros caracteres invisibles (U+00AD, U+034F, U+115F, U+1160, U+180E, U+200C, U+200D, U+2061–U+2064, U+3164, U+FFA0, selectores de variante), así que `factura.pdf\u{3164}.apk` no se marca; tampoco extensiones de documento con homoglifos (`.рdf` con р cirílica). Arreglo: recortar `General_Category = Cf` y los rellenos Hangul; valorar plegar confusables en `DOC_EXTS` | review-engine.md m1 | Plan 6 (endurecimiento del motor) |
+| REN-M2 | Minor — `core/crates/korin-cli/src/main.rs:604-609`: `korin scan` sale con 1 (alguna ruta con riesgo) aunque otra sea `Incomplete`; el JSON lo lleva y `docs/formats.md:909` lo dice. Falta decirlo en el `USAGE` | review-engine.md m2 | Plan 6 (endurecimiento del motor) |
+| REN-M3 | Minor — `scan/archive.rs:1531`: la búsqueda de cabeceras locales en entradas anidadas no comprueba el plazo (la del nivel superior sí, `archive.rs:1270-1302`); es lineal y la acota el presupuesto de 512 MiB del recorrido | review-engine.md m3 | Plan 6 (endurecimiento del motor) |
+| REN-M4 | Minor — `core/crates/korin-cli/src/build.rs:824-833, 869-878`: los valores por defecto `--max-excluded-ratio 0.2` y `--max-skipped-ratio 0.5` no se han probado con las descargas actuales (miembros de los archivos de ESET y Talos, adblock de infinitytec). Si son demasiado estrictos, `lists.yml` deja de publicar (fallo seguro, pero las listas envejecen). Un sufijo público de dos etiquetas (`co.uk`) aún puede quitar hasta un 20 % de una fuente | review-engine.md m4 | titular: ensayo de `lists.yml` (`dry_run`) con el motor fusionado, antes de la primera publicación con `bootstrap` (docs/claves.md §1.11) |
+| REN-M5 | Minor — `core/fuzz/fuzz_targets/zip_walk.rs` y `axml.rs`: las comprobaciones Clean/Incomplete de `zip_walk` repiten `verdict_of` y no comprueban por sí solas que una entrada anidada de solo hash o con cabeceras locales dé `incomplete`; `axml` solo mira la geometría de atributos, no nombres ilegibles (`scan/axml.rs:908-912`) ni permisos que no son cadena | review-engine.md m5 | Plan 6 (fuzz, con GCO-M6) |
+| REN-M6 | Minor — `core/crates/korin-core/src/tunnel/events.rs:60-69`: `EventQueue::push` con la cola llena hace `position` más `VecDeque::remove`, O(1024) por evento; acotado y suficiente al ritmo de 1 Hz | review-engine.md m6 | Plan 6 (endurecimiento del motor) |
+| REN-M7 | Minor — pruebas de `android/` cambiadas en `b835df7` (respuestas falsas con la versión de una sola constante): no se compilaron (sin SDK) | review-engine.md m7 | titular: la PR a `main` espera a que `android.yml` las compile y pasen |
+| REN-L1 | Límite aceptado — `scan/file.rs` (`sniff`): brotli, zlib sin envoltorio y DMG quedan «otro» (párrafo de arriba) | review-engine.md / final-wave-engine-report.md «Remaining» | Plan 6 (endurecimiento del motor; solo si aparece una forma fiable de reconocerlos) |
+| RAC-M7 | Minor — `ui/settings/SettingsScreen.kt:49,88`: el texto de CRY-013 (DNS de salida en claro y «DNS privado: Automático») está solo en Ajustes; falta en el primer arranque del filtro, como pide A-I7. Los textos nuevos necesitan al abogado. La primera `v*` sigue bloqueada por `CRY-013` en `docs/release-gate.toml` hasta que esté | review-andc.md M7 | Plan 6 (texto del primer arranque, con CRY-013) |
