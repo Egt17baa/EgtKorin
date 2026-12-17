@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -51,6 +52,9 @@ class Debouncer(
         val restarts: Int,
     ) {
         var job: Job? = null
+
+        /** An event came once the wait no longer restarts (review m2): the file waits again after its hand-on. */
+        var dirty = false
     }
 
     private val waiting = HashMap<File, Wait>()
@@ -69,7 +73,8 @@ class Debouncer(
                 val previous = waiting[file]
                 when {
                     previous != null && previous.restarts >= MAX_RESTARTS -> {
-                        false // its wait goes on and ends within its own bound
+                        previous.dirty = true // its wait goes on, ends within its bound, then waits again
+                        false
                     }
 
                     previous == null && waiting.size >= maxWaiting -> {
@@ -98,7 +103,12 @@ class Debouncer(
                 try {
                     settle(file)
                 } finally {
-                    synchronized(waiting) { if (waiting[file] === wait) waiting.remove(file) }
+                    synchronized(waiting) {
+                        if (waiting[file] === wait) {
+                            waiting.remove(file)
+                            if (wait.dirty && scope.isActive) start(file, Wait(0))
+                        }
+                    }
                 }
             }
     }

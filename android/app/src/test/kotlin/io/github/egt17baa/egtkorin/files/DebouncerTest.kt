@@ -147,6 +147,37 @@ class DebouncerTest {
         assertTrue("first emitted at ${offered.first()} ms", offered.first() <= Debouncer.MAX_WAIT_MS)
     }
 
+    /**
+     * Review m2: an event that arrives once a wait is capped is not lost: the file waits again after its hand-on, so
+     * the content written last is handed on too.
+     */
+    @Test
+    fun an_event_after_the_restart_cap_is_handed_on_again() {
+        val scope = TestScope()
+        var size = 1L
+        val offered = mutableListOf<Long>()
+        lateinit var debouncer: Debouncer
+        val f = File(download, "x.apk")
+        debouncer =
+            Debouncer(
+                scope,
+                stamp = { FileIdentity(1, 1, size, 1) },
+                emit = {
+                    offered += size
+                    if (offered.size == 1) {
+                        // Written again while it is handed on: the event reaches a wait that no longer restarts.
+                        size++
+                        debouncer.touch(f)
+                    }
+                },
+            )
+
+        repeat(Debouncer.MAX_RESTARTS + 2) { debouncer.touch(f) }
+        scope.advanceUntilIdle()
+
+        assertEquals(listOf(1L, 2L), offered)
+    }
+
     /** Audit D-2 (a) and C-5: past the cap a file is not kept waiting; a recovery scan is asked for instead. */
     @Test
     fun past_the_cap_files_are_left_to_a_recovery() {
