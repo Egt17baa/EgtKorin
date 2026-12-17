@@ -1440,8 +1440,19 @@ fn confirms_local_header(
         if record_or_end(src, next)? {
             return Ok(true);
         }
-        // An unsigned descriptor (CRC and two sizes of 4 or 8 bytes).
-        return Ok(descriptor && (record_or_end(src, next + 12)? || record_or_end(src, next + 20)?));
+        // An unsigned descriptor (CRC and two sizes of 4 or 8 bytes). Past
+        // `u64::MAX` (review 6 m1) nothing follows: not confirmed here.
+        if !descriptor {
+            return Ok(false);
+        }
+        for skip in [12, 20] {
+            if let Some(at) = next.checked_add(skip)
+                && record_or_end(src, at)?
+            {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
     }
     find_descriptor(src, data, budget)
 }

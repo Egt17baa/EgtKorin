@@ -2578,3 +2578,30 @@ fn name_reads_are_charged_to_the_budget() {
     let nested = stored(&[("f.bin", &f)]);
     assert!(has(&analyze(&nested), "unreadable"), "in-memory path");
 }
+
+/// Review 6 m1: a ZIP64 size that puts the entry's end just below
+/// `u64::MAX`, with the data-descriptor flag: the offsets after it would
+/// overflow. Not confirmed by that branch, and no panic, on both paths.
+fn zip64_size_near_the_end_of_u64() -> Vec<u8> {
+    let mut f = noise_without_p(1000, 13);
+    let at = f.len() as u64;
+    f.extend_from_slice(&lfh(8, u32::MAX, 5, 20));
+    f.extend_from_slice(b"a.txt");
+    let data = at + 30 + 5 + 20;
+    f.extend_from_slice(&1u16.to_le_bytes());
+    f.extend_from_slice(&16u16.to_le_bytes());
+    f.extend_from_slice(&0u64.to_le_bytes());
+    f.extend_from_slice(&(u64::MAX - data - 3).to_le_bytes());
+    f.extend_from_slice(&noise_without_p(70 * 1024, 14));
+    f
+}
+
+#[test]
+fn zip64_size_near_the_end_of_u64_does_not_overflow() {
+    let f = zip64_size_near_the_end_of_u64();
+    assert!(analyze(&f).issues.is_empty());
+    let hashes = known(&[]);
+    let t = trackers();
+    assert!(!scan_bytes("f.bin", &f, &scan_ctx(&hashes, &t)).incomplete);
+    assert!(analyze(&stored(&[("f.bin", &f)])).issues.is_empty());
+}
