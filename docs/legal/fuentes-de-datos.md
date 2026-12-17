@@ -1029,6 +1029,12 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   `license: "CC-BY-4.0"`; y `id: "echap-stalkerware-domains"`, `kind: "malware"`,
   `format: "domains"`, `url` la de `generated/hosts`, `archive: null`, `auth: null`,
   `license: "CC-BY-4.0"`. Ambas con `legal: "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"`.
+- Seguridad de las víctimas: abierta
+  (Línea marcador, con este formato exacto: un guion, un espacio y `Seguridad de las víctimas: abierta` o
+  `Seguridad de las víctimas: cerrada`, sola en su línea y una sola vez en esta ficha. La lee
+  `scripts/test_data_files.py` (`EchapVictimSafetyGate`): «abierta» hace fallar el test en `main` y en un pull
+  request a `main`; «cerrada» lo deja pasar. Si no está la línea, o está reformulada, el test falla en todas
+  partes. El commit de cierre del plan C1 (ii) cambia «abierta» por «cerrada» y quita la condición de la lista.)
 - **Condiciones abiertas** (cada una con su dueño; la revisión final de la Tarea 29 del Plan 5b copia esta lista al
   fichero de pendientes del plan, `docs/superpowers/plans/…-pendientes-plan-5b.md`, que crea esa revisión: aún no
   existe):

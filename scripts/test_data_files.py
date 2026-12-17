@@ -312,8 +312,26 @@ def echap_open_conditions():
     return [flat(i).strip() for i in re.split(r"\n(?=  +- )", open_list.strip("\n"))]
 
 
+# The explicit marker in a fixed line of the Echap card: «- Seguridad de las víctimas: abierta» or «...: cerrada».
+# Neither found (or both, or a reworded line) is an error, never «closed» (final review of Plan 5b, CI I1).
+VICTIM_MARKER = re.compile(r"^- Seguridad de las víctimas: (abierta|cerrada)[ \t]*$", re.M)
+VICTIM_MARKER_ANY = re.compile(r"^- Seguridad de las víctimas\b.*$", re.M)
+
+
+def victim_safety_state(card):
+    """«abierta» or «cerrada», read from the marker line of the card text; AssertionError when there is not exactly
+    one valid marker line."""
+    valid = VICTIM_MARKER.findall(card)
+    anything = VICTIM_MARKER_ANY.findall(card)
+    if len(valid) != 1 or len(anything) != 1:
+        raise AssertionError(
+            "the Echap card must have exactly one line «- Seguridad de las víctimas: abierta» or "
+            f"«- Seguridad de las víctimas: cerrada» (found {anything!r}); the gate does not guess")
+    return valid[0]
+
+
 def echap_victim_safety_open():
-    return any(flat(VICTIM_SAFETY) in item for item in echap_open_conditions())
+    return victim_safety_state(legal_section("### echap-stalkerware-hashes")) == "abierta"
 
 
 def targets_main(env):
@@ -338,8 +356,10 @@ class EchapVictimSafetyGate(unittest.TestCase):
 
     def test_condition_is_listed_with_its_owner(self):
         items = [i for i in echap_open_conditions() if flat(VICTIM_SAFETY) in i]
-        if not items:
+        if not echap_victim_safety_open():
+            self.assertEqual([], items, "marked «cerrada» but the open condition is still listed")
             return  # Closed by plan C1 (ii): nothing left to pin.
+        self.assertEqual(1, len(items), "marked «abierta» but the open condition is not listed")
         item = items[0]
         for part in ("2026-12-12-revision-final-plan-5b.md", "I3", "§18", "C1 (ii)", "Dueño:", "commit de cierre",
                      "EchapVictimSafetyGate", "pull request a `main`"):
@@ -361,6 +381,23 @@ class EchapVictimSafetyGate(unittest.TestCase):
             self.assertIsNone(victim_safety_gate(env, True), env)
         self.assertFalse(targets_main({"GITHUB_REF": "refs/heads/mainline"}))
         self.assertFalse(targets_main({"GITHUB_REF": "refs/tags/main"}))
+
+    def test_marker_self_test(self):
+        card = "### x\n- Fuente: y\n{}\n- **Condiciones abiertas**\n"
+        self.assertEqual("abierta", victim_safety_state(card.format("- Seguridad de las víctimas: abierta")))
+        self.assertEqual("cerrada", victim_safety_state(card.format("- Seguridad de las víctimas: cerrada")))
+        for bad in ("- Seguridad de las víctimas: pendiente",           # reworded value
+                    "- Seguridad de las víctimas — abierta",            # reworded line
+                    "Seguridad de las víctimas: abierta",               # no list dash
+                    "- Seguridad de víctimas de *stalkerware*: abierta",  # the old item wording
+                    "- Seguridad de las víctimas: abierta\n- Seguridad de las víctimas: cerrada",  # both
+                    ""):                                                  # missing
+            with self.assertRaises(AssertionError, msg=bad):
+                victim_safety_state(card.format(bad))
+        # A broken marker fails the real gate on any branch, not only on main.
+        for env in ({}, {"GITHUB_REF": "refs/heads/main"}):
+            with self.assertRaises(AssertionError):
+                victim_safety_gate(env, victim_safety_state(card.format("- reworded")) == "abierta")
 
     def test_run_as_main_or_pr_to_main_fails_while_open(self):
         # The real card, through the test runner, with the environment of a run on main and of a pull request to it.
