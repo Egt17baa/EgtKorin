@@ -30,7 +30,9 @@ import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -58,7 +60,10 @@ fun AllowListScreen(
 private fun AddDomain(onAdd: (String) -> Unit) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     var input by rememberSaveable { mutableStateOf("") }
+    // Adding an exception lets a domain through the filter: refused under another app's window (review andc I3).
+    val guard = rememberObscuredGuard()
     val submit = {
+        guard.clear()
         onAdd(input)
         input = ""
     }
@@ -76,10 +81,11 @@ private fun AddDomain(onAdd: (String) -> Unit) {
         Button(
             onClick = submit,
             enabled = input.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+            modifier = guard.modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
         ) {
             Text(stringResource(R.string.action_add))
         }
+        if (guard.blocked) ObscuredTouchNote(text)
     }
 }
 

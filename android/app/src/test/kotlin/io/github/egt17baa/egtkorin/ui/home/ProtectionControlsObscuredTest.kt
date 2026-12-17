@@ -8,13 +8,18 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.allow.AllowListActions
+import io.github.egt17baa.egtkorin.ui.allow.AllowListScreen
+import io.github.egt17baa.egtkorin.ui.allow.AllowListState
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsActions
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsState
@@ -120,5 +125,19 @@ class ProtectionControlsObscuredTest {
         }
 
         checkGuarded({ rule.onNode(isToggleable() and hasText("Antivirus de apps")) }) { changed }
+    }
+
+    /** Review andc I3: «Añadir» lets a domain through the filter, so it ignores obscured touches too. */
+    @Test
+    fun `adding an allowed domain ignores obscured touches`() {
+        val added = mutableListOf<String>()
+        val actions = AllowListActions(onAdd = { added += it })
+        rule.setContent {
+            AuroraTheme { AllowListScreen(AllowListState(loading = false), actions = actions) }
+        }
+        rule.onNode(hasSetTextAction()).performTextInput("ads.example")
+
+        checkGuarded({ rule.onNode(hasText("Añadir") and hasClickAction()) }) { added.size }
+        assertEquals(listOf("ads.example"), added)
     }
 }
