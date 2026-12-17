@@ -200,6 +200,27 @@ class AppAlertsTest {
         assertNotNull(alertOf("com.a"))
     }
 
+    /**
+     * Review andc M3: a live alert of another kind (the superseded HIGH_RISK one) does not confirm a KNOWN_MALWARE
+     * alert the system dropped: only the alert just posted counts as shown.
+     */
+    @Test
+    fun a_live_alert_of_another_kind_does_not_confirm_a_dropped_one() {
+        assertEquals(Published.POSTED, postHigh("com.a"))
+        val dropping =
+            object : AlertPort by port {
+                override fun notify(
+                    tag: String?,
+                    id: Int,
+                    notification: Notification,
+                ) {
+                    calls += "dropped $tag $id"
+                }
+            }
+
+        assertEquals(Published.NOTHING, AppAlerts(context, dropping).publish(malware("com.a"), false))
+    }
+
     @Test
     fun channel_is_high_and_private_on_the_lock_screen() {
         val channel = manager.getNotificationChannel(AppAlerts.CHANNEL)

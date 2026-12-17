@@ -8,12 +8,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.graphics.drawable.Icon
+import android.os.Bundle
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The notification calls of [AppAlerts], a seam for the tests; the real one is [AppAlerts.managerPort]. */
@@ -131,8 +133,8 @@ class AppAlerts internal constructor(
 
                     is AlertAction.Post -> {
                         if (canPost()) {
-                            post(row, AlertKind.valueOf(action.kind), quiet)
-                            shown(row.packageName)
+                            val token = post(row, AlertKind.valueOf(action.kind), quiet)
+                            shown(row.packageName, token)
                         } else {
                             Published.NOT_PERMITTED
                         }
@@ -146,11 +148,17 @@ class AppAlerts internal constructor(
      * POSTED only when [packageName]'s alert is among the active notifications (general audit A-I6): Android drops a
      * notification past its per-app limit without telling the caller, and a mark stored for an alert nobody saw would
      * never be posted again. The system may list it a moment after `notify`, so it is asked a few times, at most
-     * [CONFIRM_TRIES] × [CONFIRM_WAIT_MS]. Not listed: NOTHING, no mark, and the next sweep posts it again.
+     * [CONFIRM_TRIES] × [CONFIRM_WAIT_MS]. Not listed: NOTHING, no mark, and the next sweep posts it again. Only the
+     * alert just posted counts, by its [EXTRA_POST] [token] (review andc M3): an earlier one of the same app (a
+     * superseded HIGH_RISK under a dropped KNOWN_MALWARE) never confirms it.
      */
-    private fun shown(packageName: String): Published {
+    private fun shown(
+        packageName: String,
+        token: String,
+    ): Published {
         repeat(CONFIRM_TRIES) { i ->
-            if (port.active().any { it.tag == packageName && it.id == ID_BASE }) return Published.POSTED
+            val live = port.active().any { it.tag == packageName && it.id == ID_BASE && it.postToken() == token }
+            if (live) return Published.POSTED
             if (i < CONFIRM_TRIES - 1) Thread.sleep(CONFIRM_WAIT_MS)
         }
         safeLog("app alert: not shown by the system, left pending")
@@ -168,11 +176,14 @@ class AppAlerts internal constructor(
 
     private fun StatusBarNotification.isHighRisk(): Boolean = notification.group == GROUP_HIGH
 
+    private fun StatusBarNotification.postToken(): String? = notification.extras?.getString(EXTRA_POST)
+
+    /** Posts [row]'s alert of [kind]; returns the token it carries ([EXTRA_POST]): its kind and a fresh id. */
     private fun post(
         row: AppScanResultEntity,
         kind: AlertKind,
         quiet: Boolean,
-    ) {
+    ): String {
         if (!channelReady.get()) contained("channel") { createChannel() }
         val name = row.packageName
         val label = AlertPolicy.label(row.label, name)
@@ -200,9 +211,12 @@ class AppAlerts internal constructor(
             }
         }
         builder.addAction(action(R.string.apps_alert_details, details))
+        val token = kind.name + ":" + UUID.randomUUID()
+        builder.addExtras(Bundle().apply { putString(EXTRA_POST, token) })
         port.notify(name, ID_BASE, builder.build())
         // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
         contained("summary") { updateSummary(name, nowHigh = kind == AlertKind.HIGH_RISK) }
+        return token
     }
 
     /**
@@ -302,6 +316,9 @@ class AppAlerts internal constructor(
         const val ID_BASE = 0x200000
         const val SUMMARY_ID = ID_BASE + 1
         const val GROUP_HIGH = "app_alerts_high"
+
+        /** The extra that tells one posted alert from another of the same app: its kind and a fresh id. */
+        private const val EXTRA_POST = "io.github.egt17baa.egtkorin.alert_post"
         private const val CONFIRM_TRIES = 5
         private const val CONFIRM_WAIT_MS = 60L
 
