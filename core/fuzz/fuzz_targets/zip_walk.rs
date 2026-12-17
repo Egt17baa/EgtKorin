@@ -141,5 +141,14 @@ fuzz_target!(|data: &[u8]| {
         .iter()
         .any(|f| matches!(f, Finding::KnownMalware { .. }));
     assert_eq!(r.verdict == Verdict::Malware, malware);
-    assert_eq!(r.verdict == Verdict::Clean, r.findings.is_empty());
+    // Clean only for a complete read with no finding (audit F4): an
+    // incomplete read without findings is Incomplete, never Clean.
+    assert_eq!(
+        r.verdict == Verdict::Clean,
+        r.findings.is_empty() && !r.incomplete
+    );
+    assert_eq!(
+        r.verdict == Verdict::Incomplete,
+        r.findings.is_empty() && r.incomplete
+    );
 });

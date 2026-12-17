@@ -8,8 +8,10 @@
 //! Open XML document, and a ZIP behind other data, found by its end record)
 //! is walked with [`walk_zip_reader`] and the rules of `scan::rules` are
 //! applied to every entry under **all** its names. The formats without a
-//! reader of their own (RAR, 7z, gzip, tar, OLE2) are only hashed, by the
-//! app. A top-level APK also gives the facts of its manifest and the
+//! reader of their own (RAR, 7z, gzip, tar, OLE2, and every other
+//! container recognised but not opened, review I2, N4; the set of
+//! recognised containers is not closed: see docs/formats.md) are only hashed, by the
+//! app, at the top level and as entries (`hash_only_format` either way). A top-level APK also gives the facts of its manifest and the
 //! trackers of its DEX files (the tracker step of `scan::app`).
 //!
 //! It never computes the hash of the whole file, never invents a hash (an
@@ -24,13 +26,14 @@ use std::time::{Duration, Instant};
 
 use super::app::{AppLimits, ScanIssue, file_trackers};
 use super::archive::{
-    Deadline, Limits, TopLevel, WalkIssue, reader_has_end_record, walk_zip_reader,
+    Deadline, Limits, TopLevel, WalkIssue, reader_contains_local_header, reader_has_end_record,
+    walk_zip_reader,
 };
 use super::axml::{ManifestInfo, parse_axml};
 use super::names::has_direction_controls;
 use super::rules::{
-    ExecKind, MAX_FINDINGS, ends_with_ci, exec_kind, has_double_extension, is_delim, is_native_lib,
-    is_pe, pdf_has_javascript,
+    ExecKind, MAX_FINDINGS, PDF_NAME_RAW, ends_with_ci, exec_kind, has_double_extension,
+    is_native_lib, is_pdf, is_pe, pdf_has_javascript, pdf_name_is_javascript,
 };
 use super::trackers::TrackerDb;
 use crate::hashset::Sha256;
@@ -40,9 +43,10 @@ const MIB: u64 = 1024 * 1024;
 const HEAD_LEN: u64 = 4096;
 /// Bytes of a PDF read between two deadline checks.
 const PDF_BLOCK: u64 = 64 * 1024;
-/// The longest PDF keyword searched: the bytes carried from one block to
-/// the next, so a keyword split by a block boundary is found.
-const PDF_KEEP: usize = b"/JavaScript".len();
+/// The longest raw name the JavaScript rule reads (with `#xx` escapes, and
+/// the byte that ends it): the bytes carried from one block to the next, so
+/// a name split by a block boundary is found.
+const PDF_KEEP: usize = PDF_NAME_RAW + 1;
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 const EMPTY_ZIP_MAGIC: &[u8] = b"PK\x05\x06";
 
@@ -195,7 +199,8 @@ impl FindingCode {
 pub enum FileIssue {
     /// Larger than [`FileLimits::max_structure_bytes`]: nothing was read.
     StructureTooLarge,
-    /// RAR, 7z, gzip, tar or OLE2: only its hash counts.
+    /// RAR, 7z, gzip, tar or OLE2, the file itself or an entry at any
+    /// depth: only its hash counts, its contents were not read.
     HashOnlyFormat,
     Depth,
     Entries,
@@ -531,14 +536,11 @@ impl Analysis {
             return;
         }
         self.format = sniff(&head);
-        if matches!(
-            self.format,
-            FileFormat::Rar
-                | FileFormat::SevenZip
-                | FileFormat::Gzip
-                | FileFormat::Tar
-                | FileFormat::Ole2
-        ) {
+        // Review I2: a container this engine does not open is only hashed
+        // too, though its format stays `other`.
+        let hash_only =
+            self.format.is_hash_only() || is_unopened_container(&head) || has_volume_marker(src);
+        if hash_only {
             self.issue(FileIssue::HashOnlyFormat);
         }
         if self.format == FileFormat::Pdf {
@@ -566,6 +568,14 @@ impl Analysis {
             };
         if zip {
             self.walk(src, trackers, limits, clock);
+        } else if !hash_only {
+            // Audit M5: a ZIP the walk does not find (its end record is not
+            // in the last 64 KiB) may still open by its local headers.
+            match reader_contains_local_header(src, src.len, clock) {
+                Ok(true) => self.issue(FileIssue::Unreadable),
+                Ok(false) => {}
+                Err(issue) => self.issue(FileIssue::of_walk(issue)),
+            }
         }
     }
 
@@ -582,6 +592,9 @@ impl Analysis {
         let mut office = false;
         // Paths of the nested archives that hold a manifest.
         let mut apk_parents: HashSet<String> = HashSet::new();
+        // Audit F2: an entry in a format without a reader of its own was
+        // only hashed, as it is at the top level.
+        let mut hash_only = false;
         let mut walk = walk_zip_reader(
             src,
             "",
@@ -605,6 +618,7 @@ impl Analysis {
                     apk_parents.insert(e.path[..parent].to_string());
                 }
                 office |= top && names.any(|n| n == "[Content_Types].xml");
+                hash_only |= is_hash_only(content);
                 // Rust M1: the name rules apply to every name of the entry.
                 let exec = exec_kind(content);
                 seen.push(Seen {
@@ -622,6 +636,9 @@ impl Analysis {
         );
         for &issue in &walk.issues {
             self.issue(FileIssue::of_walk(issue));
+        }
+        if hash_only {
+            self.issue(FileIssue::HashOnlyFormat);
         }
         let is_apk = manifest_seen > 0;
         // A ZIP with a top-level manifest is an APK whatever comes before it
@@ -768,6 +785,376 @@ fn internal(path: &str) -> &str {
     path.strip_prefix("!/").unwrap_or(path)
 }
 
+impl FileFormat {
+    /// RAR, 7z, gzip, tar or OLE2: formats without a reader here, whose
+    /// contents are never read (only their hash counts).
+    pub fn is_hash_only(self) -> bool {
+        matches!(
+            self,
+            FileFormat::Rar
+                | FileFormat::SevenZip
+                | FileFormat::Gzip
+                | FileFormat::Tar
+                | FileFormat::Ole2
+        )
+    }
+}
+
+/// Whether `bytes` (a whole file or entry) are in a format that is only
+/// hashed: one of [`FileFormat::is_hash_only`], or another archive,
+/// compressed stream or disk image this engine recognises but does not open
+/// ([`is_unopened_container`], [`volume_marker_at`]; review I2).
+pub(crate) fn is_hash_only(bytes: &[u8]) -> bool {
+    // Review R2: the head checks see the same first bytes as at the top
+    // level (`HEAD_LEN`), so the file analysis and `korin scan` decide alike.
+    let head = &bytes[..bytes.len().min(HEAD_LEN as usize)];
+    sniff(bytes).is_hash_only()
+        || is_unopened_container(head)
+        || VOLUME_MARKER_OFFSETS
+            .iter()
+            .any(|&at| volume_marker_at(bytes.get(at..).unwrap_or_default()))
+        || bytes
+            .len()
+            .checked_sub(512)
+            .is_some_and(|at| is_image_trailer(&bytes[at..]))
+}
+
+/// Leading magics of archives, compressed streams and packages that this
+/// engine does not open (review I2), long or binary enough that text does
+/// not start with them. Shorter or ASCII magics are checked with their
+/// headers in [`is_unopened_container`] (review N3).
+const UNOPENED_MAGICS: [&[u8]; 19] = [
+    b"\xfd7zXZ\x00",         // xz
+    b"\x28\xb5\x2f\xfd",     // zstd frame
+    b"\x04\x22\x4d\x18",     // lz4 frame
+    b"\x02\x21\x4c\x18",     // lz4 legacy frame
+    b"\x1f\xa0",             // SCO compress (LZH)
+    b"\x1f\x1e",             // pack
+    b"MSCF\x00\x00\x00\x00", // Microsoft CAB
+    b"ISc(",                 // InstallShield CAB
+    b"!<arch>\n",            // ar, deb
+    b"!<thin>\n",            // thin ar
+    b"\xed\xab\xee\xdb",     // RPM
+    b"MSWIM\x00\x00\x00",    // WIM
+    b"ANDROID BACKUP\n",     // adb backup (a compressed tar)
+    b"RE~^",                 // RAR before 1.5
+    // Review N4.
+    b"\x89LZO\x00\r\n\x1a\n",  // lzop
+    b"\xff\x06\x00\x00sNaPpY", // snappy framed
+    b"vhdxfile",               // VHDX
+    b"-rom1fs-",               // romfs
+    b"VNDRBOOT",               // Android vendor boot image
+];
+
+/// Whether `head` starts like a container this engine does not open: one
+/// of [`UNOPENED_MAGICS`], or one whose magic is short or plain ASCII and
+/// is checked with its header (review N3), so that text starting with the
+/// same letters stays complete.
+fn is_unopened_container(head: &[u8]) -> bool {
+    UNOPENED_MAGICS.iter().any(|m| head.starts_with(m))
+        || is_bzip2(head)
+        || is_lzip(head)
+        || is_xar(head)
+        || is_compress(head)
+        || is_lzma_alone(head)
+        || is_cpio(head)
+        || is_arj(head)
+        || is_lha(head)
+        || is_squashfs(head)
+        || head.get(7..14) == Some(b"**ACE**")
+        || is_v7_tar(head)
+        || is_image_or_package(head)
+}
+
+/// Review N4: archives, disk and file-system images and Android images
+/// whose signature needs a field next to it, or sits past the start
+/// (within the 4 KiB head): ZPAQ, Zoo, ARC, StuffIt (1.5 to 4 and 5), qcow2, a dynamic VHD
+/// (its footer copy at 0), VMDK sparse extents, ext2/3/4, EROFS and F2FS
+/// superblocks, cramfs, Android sparse, boot and OTA payload images, zstd
+/// skippable frames.
+fn is_image_or_package(h: &[u8]) -> bool {
+    let u32_be = |at: usize| {
+        h.get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    (h.starts_with(b"zPQ") && matches!(h.get(3), Some(1 | 2)) && h.get(4) == Some(&1))
+        || (h.starts_with(b"ZOO ") && u32_le(h, 20) == Some(0xFDC4_A7DC))
+        || is_arc(h)
+        || (h.starts_with(b"SIT!") && h.get(10..14) == Some(b"rLau"))
+        || (h.starts_with(b"QFI\xfb") && u32_be(4).is_some_and(|v| (1..=3).contains(&v)))
+        || (h.starts_with(b"conectix") && u32_be(12) == Some(0x0001_0000))
+        || (h.starts_with(b"KDMV") && u32_le(h, 4).is_some_and(|v| (1..=3).contains(&v)))
+        || (u16_le(h, 0x438) == Some(0xEF53) && u32_le(h, 0x418).is_some_and(|v| v <= 6))
+        || u32_le(h, 1024) == Some(0xE0F5_E1E2)
+        || u32_le(h, 1024) == Some(0xF2F5_2010)
+        || ((u32_le(h, 0) == Some(0x28CD_3D45) || u32_be(0) == Some(0x28CD_3D45))
+            && h.get(16..32) == Some(b"Compressed ROMFS"))
+        || (u32_le(h, 0) == Some(0xED26_FF3A) && u16_le(h, 4) == Some(1))
+        || is_stuffit5(h)
+        || is_boot_image(h)
+        || (h.starts_with(b"CrAU") && h.get(4..12).is_some_and(|v| v[..7] == [0; 7] && v[7] <= 2))
+        || u32_le(h, 0).is_some_and(|m| m & 0xFFFF_FFF0 == 0x184D_2A50)
+}
+
+/// StuffIt 5 (review R3): the whole signature line, its year as four
+/// digits, then a binary header (a byte that text does not hold, as the
+/// NULs of its sizes) within the next 16 bytes.
+fn is_stuffit5(h: &[u8]) -> bool {
+    const TAIL: &[u8] = b" Aladdin Systems, Inc., http://www.aladdinsys.com/StuffIt/\r\n";
+    h.starts_with(b"StuffIt (c)1997-")
+        && h.get(16..20)
+            .is_some_and(|y| y.iter().all(u8::is_ascii_digit))
+        && h.get(20..20 + TAIL.len()) == Some(TAIL)
+        && h.get(82..98).is_some_and(|b| {
+            b.iter()
+                .any(|&c| c < 0x09 || ((0x0e..0x20).contains(&c) && c != 0x1b) || c == 0x7f)
+        })
+}
+
+/// Android boot image (review R3, N2): `ANDROID!`, a kernel size, and
+/// either the v0–2 layout, a page size that is a power of two from 2 to
+/// 64 KiB at 36, whatever is at 40 (the header version from v1, `dt_size`
+/// in older Qualcomm images), or the v3–4 layout, a header version 3 or 4
+/// at 40 with a header size from 1580 to 4096 at 20 and the reserved
+/// words before 40 zero (so bytes 36..40 are zero and the two do not
+/// overlap).
+fn is_boot_image(h: &[u8]) -> bool {
+    if !h.starts_with(b"ANDROID!") || u32_le(h, 8).is_none_or(|k| k == 0) {
+        return false;
+    }
+    let paged = u32_le(h, 36).is_some_and(|p| p.is_power_of_two() && (2048..=65_536).contains(&p));
+    let v3 = matches!(u32_le(h, 40), Some(3 | 4))
+        && u32_le(h, 20).is_some_and(|n| (1580..=4096).contains(&n))
+        && h.get(24..40).is_some_and(|r| r.iter().all(|&b| b == 0));
+    paged || v3
+}
+
+/// ARC: 0x1A, a method from 1 to 20, and a NUL-terminated 8.3 name in the
+/// 13-byte name field.
+fn is_arc(h: &[u8]) -> bool {
+    h.first() == Some(&0x1a)
+        && h.get(1).is_some_and(|m| (1..=20).contains(m))
+        && h.get(2..15).is_some_and(|n| {
+            n.iter()
+                .position(|&b| b == 0)
+                .is_some_and(|end| end > 0 && n[..end].iter().all(|b| b.is_ascii_graphic()))
+        })
+}
+
+/// Whether the last 512 bytes of a file are a trailer of an image this
+/// engine does not open (review N4): a fixed VHD footer (`conectix`, also
+/// the older 511-byte footer) or a DMG `koly` block (version 4, 512 bytes).
+fn is_image_trailer(t: &[u8]) -> bool {
+    let be32 = |at: usize| {
+        t.get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let vhd = |at: usize| {
+        t.get(at..at + 8) == Some(b"conectix") && t.get(at + 12..at + 16) == Some(&[0, 1, 0, 0][..])
+    };
+    vhd(0) || vhd(1) || (t.starts_with(b"koly") && be32(4) == Some(4) && be32(8) == Some(512))
+}
+
+fn u16_le(b: &[u8], at: usize) -> Option<u16> {
+    b.get(at..at.checked_add(2)?)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn u16_be(b: &[u8], at: usize) -> Option<u16> {
+    b.get(at..at.checked_add(2)?)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+}
+
+fn u32_le(b: &[u8], at: usize) -> Option<u32> {
+    b.get(at..at.checked_add(4)?)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// bzip2: `BZh`, a block size digit, then the magic of a block or of the
+/// end of stream.
+fn is_bzip2(h: &[u8]) -> bool {
+    h.starts_with(b"BZh")
+        && h.get(3).is_some_and(|d| (b'1'..=b'9').contains(d))
+        && matches!(h.get(4..10), Some(b"1AY&SY" | b"\x17rE8P\x90"))
+}
+
+/// lzip: `LZIP`, version 0 or 1, a dictionary size byte.
+fn is_lzip(h: &[u8]) -> bool {
+    h.starts_with(b"LZIP") && matches!(h.get(4), Some(0 | 1)) && h.len() >= 6
+}
+
+/// xar: `xar!`, a header size of 28 or more, version 1.
+fn is_xar(h: &[u8]) -> bool {
+    h.starts_with(b"xar!") && u16_be(h, 4).is_some_and(|n| n >= 28) && u16_be(h, 6) == Some(1)
+}
+
+/// Unix compress (`.Z`): a valid maximum code width.
+fn is_compress(h: &[u8]) -> bool {
+    h.starts_with(b"\x1f\x9d") && h.get(2).is_some_and(|b| (9..=16).contains(&(b & 0x1f)))
+}
+
+/// lzma alone: default properties and a power-of-two dictionary.
+fn is_lzma_alone(h: &[u8]) -> bool {
+    h.first() == Some(&0x5d)
+        && h.len() >= 13
+        && u32_le(h, 1).is_some_and(|d| d >= 1 << 12 && d.is_power_of_two())
+}
+
+/// cpio: the ASCII forms with every header field in hex (newc, crc) or
+/// octal (odc); the binary form with a file mode and a NUL-terminated name.
+fn is_cpio(h: &[u8]) -> bool {
+    let all =
+        |r: std::ops::Range<usize>, ok: fn(&u8) -> bool| h.get(r).is_some_and(|f| f.iter().all(ok));
+    if h.starts_with(b"070701") || h.starts_with(b"070702") {
+        return all(6..110, u8::is_ascii_hexdigit);
+    }
+    if h.starts_with(b"070707") {
+        return all(6..76, |b| (b'0'..=b'7').contains(b));
+    }
+    let read: fn(&[u8], usize) -> Option<u16> = match h.get(..2) {
+        Some(b"\xc7\x71") => u16_le,
+        Some(b"\x71\xc7") => u16_be,
+        _ => return false,
+    };
+    let (Some(mode), Some(namesize)) = (read(h, 6), read(h, 20)) else {
+        return false;
+    };
+    let kind = u32::from(mode) & 0o170_000;
+    let name = usize::from(namesize);
+    [
+        0o100_000, 0o040_000, 0o120_000, 0o020_000, 0o060_000, 0o010_000, 0o140_000,
+    ]
+    .contains(&kind)
+        && name >= 2
+        // A name that ends past a full head (review R2) counts when no NUL
+        // ends it early within the head; a shorter file cannot hold it.
+        && match h.get(26..).unwrap_or_default().get(..name) {
+            Some(n) => n[name - 1] == 0 && !n[..name - 1].contains(&0),
+            None => h.len() >= HEAD_LEN as usize && !h[26..].contains(&0),
+        }
+}
+
+/// ARJ: its magic and a header size it allows.
+fn is_arj(h: &[u8]) -> bool {
+    h.starts_with(b"\x60\xea") && u16_le(h, 2).is_some_and(|n| (1..=2600).contains(&n))
+}
+
+/// LHA/LZH: a method `-lh?-`/`-lz?-` at 2 with a header it reads: level 0
+/// or 1 with its byte checksum, or level 2 with a plausible header size.
+fn is_lha(h: &[u8]) -> bool {
+    let Some(m) = h.get(2..7) else {
+        return false;
+    };
+    let method = m.starts_with(b"-l")
+        && matches!(m[2], b'h' | b'z')
+        && matches!(m[3], b'0'..=b'7' | b'd' | b's')
+        && m[4] == b'-';
+    if !method {
+        return false;
+    }
+    match h.get(20) {
+        Some(0 | 1) => {
+            let size = usize::from(h[0]);
+            size >= 22
+                && h.get(2..2 + size)
+                    .is_some_and(|body| body.iter().fold(0u8, |a, &b| a.wrapping_add(b)) == h[1])
+        }
+        Some(2) => u16_le(h, 0).is_some_and(|n| (26..=4096).contains(&n)),
+        _ => false,
+    }
+}
+
+/// SquashFS: `hsqs` (little-endian) or `sqsh` (big-endian) with a major
+/// version from 1 to 4 and a minor of 0 or 1.
+fn is_squashfs(h: &[u8]) -> bool {
+    let read: fn(&[u8], usize) -> Option<u16> = match h.get(..4) {
+        Some(b"hsqs") => u16_le,
+        Some(b"sqsh") => u16_be,
+        _ => return false,
+    };
+    read(h, 28).is_some_and(|v| (1..=4).contains(&v)) && read(h, 30).is_some_and(|v| v <= 1)
+}
+
+/// Whether the first 512 bytes are a tar header whose checksum (octal, at
+/// 148, computed with that field as spaces) matches, as `tar` checks it;
+/// the name must not be empty (an all-zero block is the end marker).
+fn is_v7_tar(head: &[u8]) -> bool {
+    let Some(h) = head.get(..512) else {
+        return false;
+    };
+    if h[0] == 0 {
+        return false;
+    }
+    // At most 8 octal digits: fits in u32 with room to spare.
+    let mut digits = 0;
+    let mut want: u32 = 0;
+    for &b in h[148..156].iter().skip_while(|&&b| b == b' ') {
+        if !(b'0'..=b'7').contains(&b) {
+            break;
+        }
+        want = want * 8 + u32::from(b - b'0');
+        digits += 1;
+    }
+    if digits == 0 {
+        return false;
+    }
+    let unsigned: u32 = h
+        .iter()
+        .enumerate()
+        .map(|(i, &b)| {
+            if (148..156).contains(&i) {
+                32
+            } else {
+                u32::from(b)
+            }
+        })
+        .sum();
+    let signed: i32 = h
+        .iter()
+        .enumerate()
+        .map(|(i, &b)| {
+            if (148..156).contains(&i) {
+                32
+            } else {
+                i32::from(b.cast_signed())
+            }
+        })
+        .sum();
+    want == unsigned || i32::try_from(want).is_ok_and(|w| w == signed)
+}
+
+/// Offsets of the volume descriptors of an ISO 9660 or UDF image (sectors
+/// 16, 17 and 18 of 2048 bytes, after the identifier's type byte).
+const VOLUME_MARKER_OFFSETS: [usize; 3] = [0x8001, 0x8801, 0x9001];
+
+/// Whether `at` (the bytes at one of [`VOLUME_MARKER_OFFSETS`]) starts with
+/// an ISO 9660 or UDF volume identifier.
+fn volume_marker_at(at: &[u8]) -> bool {
+    [&b"CD001"[..], b"BEA01", b"NSR02", b"NSR03"]
+        .iter()
+        .any(|m| at.starts_with(m))
+}
+
+/// Whether the file has an ISO 9660 or UDF volume identifier past the head
+/// ([`VOLUME_MARKER_OFFSETS`]), or an image trailer in its last 512 bytes
+/// ([`is_image_trailer`]). Five bytes read at each offset; a read error is
+/// taken as none (the rest of the analysis reads the file again).
+fn has_volume_marker<R: Read + Seek + ?Sized>(src: &mut Window<'_, R>) -> bool {
+    let len = src.len;
+    let mut read_at = |at: u64, n: u64| {
+        let mut buf = Vec::new();
+        (src.seek(SeekFrom::Start(at)).is_ok() && (&mut *src).take(n).read_to_end(&mut buf).is_ok())
+            .then_some(buf)
+    };
+    VOLUME_MARKER_OFFSETS
+        .iter()
+        .any(|&at| read_at(at as u64, 5).is_some_and(|id| volume_marker_at(&id)))
+        || len
+            .checked_sub(512)
+            .and_then(|at| read_at(at, 512))
+            .is_some_and(|t| is_image_trailer(&t))
+}
+
 /// The format told by the first bytes of a file.
 fn sniff(head: &[u8]) -> FileFormat {
     if head.starts_with(ZIP_MAGIC) || head.starts_with(EMPTY_ZIP_MAGIC) {
@@ -788,6 +1175,10 @@ fn sniff(head: &[u8]) -> FileFormat {
         FileFormat::Tar
     } else if head.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
         FileFormat::Ole2
+    } else if is_pdf(head) {
+        // Audit M1: readers take a `%PDF-` header within the first 1024
+        // bytes.
+        FileFormat::Pdf
     } else {
         FileFormat::Other
     }
@@ -821,12 +1212,7 @@ fn pdf_stream_has_javascript<R: Read + Seek + ?Sized>(
         } else {
             buf.len().saturating_sub(PDF_KEEP)
         };
-        let hit = (0..decided).any(|i| {
-            buf[i] == b'/'
-                && (buf[i..].starts_with(b"/JavaScript")
-                    || (buf[i..].starts_with(b"/JS")
-                        && buf.get(i + 3).is_none_or(|&b| is_delim(b))))
-        });
+        let hit = (0..decided).any(|i| buf[i] == b'/' && pdf_name_is_javascript(&buf[i..]));
         if hit {
             return Ok(true);
         }

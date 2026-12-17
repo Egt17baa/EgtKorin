@@ -5,7 +5,7 @@
 use korin_core::manifest::{ListKind, SourceInfo, generate_keypair, sign_manifest};
 use std::os::fd::OwnedFd;
 
-use korin_core::dns::{BlockMode, Category};
+use korin_core::dns::{AllowEntry, BlockMode, Category};
 use korin_core::scan::reply::{
     ANALYZER_VERSION, AppReply, MAX_REPLY_BYTES, PROTOCOL_VERSION, Reply, ReplyError, ReplyKind,
     parse_reply,
@@ -403,7 +403,14 @@ fn config_example_is_parsed() {
     assert_eq!(spec.lists[0].category, Category::Ads);
     assert_eq!(spec.lists[0].path, std::path::Path::new("/data/ads.kfl"));
     assert_eq!(spec.lists[1].category, Category::Malware);
-    assert_eq!(spec.allow, vec!["example.com".to_owned()]);
+    // A plain name is granted for trackers and ads only.
+    assert_eq!(
+        spec.allow,
+        vec![AllowEntry::new(
+            "example.com",
+            &[Category::Trackers, Category::Ads]
+        )]
+    );
 
     let mut zero = full_config();
     zero["block_mode"] = "zero".into();
@@ -1041,7 +1048,7 @@ fn analyze_app_fds_reply_parses() {
     assert_eq!(
         text,
         format!(
-            r#"{{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":[],"dex_bytes":{dex_len}}}"#
+            r#"{{"v":1,"kind":"app","analyzer":3,"trackers":["fake"],"issues":[],"dex_bytes":{dex_len}}}"#
         )
     );
     assert_eq!(
@@ -1095,7 +1102,7 @@ fn test_hooks_absent_without_feature() {
 fn analyzer_version_getter_equals_const() {
     assert_eq!(i64::from(analyzer_version()), i64::from(ANALYZER_VERSION));
     assert_eq!(PROTOCOL_VERSION, 1);
-    assert_eq!(ANALYZER_VERSION, 2);
+    assert_eq!(ANALYZER_VERSION, 3);
 }
 
 // ---------------------------------------------------------------------------
@@ -1107,7 +1114,7 @@ fn app_reply(fields: &[(&str, &str)]) -> Vec<u8> {
     let mut all: Vec<(String, String)> = [
         ("v", "1"),
         ("kind", r#""app""#),
-        ("analyzer", "2"),
+        ("analyzer", "3"),
         ("trackers", r#"["fake","other-2"]"#),
         ("issues", r#"["not_zip"]"#),
         ("dex_bytes", "10"),
@@ -1144,7 +1151,7 @@ fn parse_accepts_a_valid_reply() {
     );
     // Canonical: whitespace and field order are not kept.
     let spaced = br#" { "dex_bytes" : 10 , "issues":["not_zip"], "trackers":["fake","other-2"],
-        "analyzer":2, "kind":"app", "v":1 } "#;
+        "analyzer":3, "kind":"app", "v":1 } "#;
     assert_eq!(
         parse_analysis(spaced, "app"),
         Ok(String::from_utf8(app_reply(&[])).expect("utf-8"))
@@ -1160,7 +1167,7 @@ fn parse_rejects_unknown_field() {
         "{e}"
     );
     // A missing field, a repeated one, a wrong type.
-    let e = parse_err(br#"{"v":1,"kind":"app","analyzer":2,"trackers":[],"issues":[]}"#);
+    let e = parse_err(br#"{"v":1,"kind":"app","analyzer":3,"trackers":[],"issues":[]}"#);
     assert!(e.contains("missing field `dex_bytes`"), "{e}");
     let mut twice = app_reply(&[]);
     twice.pop();
@@ -1224,8 +1231,9 @@ fn parse_rejects_wrong_kind() {
 
 #[test]
 fn parse_rejects_wrong_analyzer_version() {
-    // "1": a reply of the analyzer before Task 29 (Rust audit I2).
-    for v in ["0", "1", "3", "4294967295"] {
+    // "1": a reply of the analyzer before Task 29 (Rust audit I2); "2": one
+    // before the final wave's fail-closed rules (engine audit F1–F4).
+    for v in ["0", "1", "2", "4", "4294967295"] {
         assert_eq!(
             parse_err(&app_reply(&[("analyzer", v)])),
             "analyzer version mismatch"
@@ -2007,7 +2015,7 @@ fn every_api_error_has_its_kind() {
             Argument,
             "unknown scan handle",
         ),
-        (e(name_findings(&"a".repeat(1025))), Limit, "name too long"),
+        (e(name_findings(&"a".repeat(4097))), Limit, "name too long"),
     ];
     let failures: Vec<String> = table
         .iter()
@@ -2041,7 +2049,7 @@ fn file_reply(fields: &[(&str, &str)]) -> Vec<u8> {
     let mut all: Vec<(String, String)> = [
         ("v", "1"),
         ("kind", r#""file""#),
-        ("analyzer", "2"),
+        ("analyzer", "3"),
         ("format", r#""apk""#),
         ("findings", r#"[{"code":"embedded_executable","path":"a.zip!/b"},{"code":"double_extension","path":""}]"#),
         ("entries", entries.as_str()),
@@ -2243,7 +2251,7 @@ fn analyze_fd_of_pipe_is_unreadable() {
     let reply = analyze_file_fd(id, reader.as_fd(), FILE_BUDGET_MS).expect("analyze");
     assert_eq!(
         String::from_utf8(reply.clone()).expect("utf-8"),
-        r#"{"v":1,"kind":"file","analyzer":2,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
+        r#"{"v":1,"kind":"file","analyzer":3,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
     );
     let Ok(Reply::File(r)) = parse_reply(&reply, ReplyKind::File) else {
         panic!("{}", String::from_utf8_lossy(&reply));
@@ -2286,18 +2294,27 @@ fn name_findings_bits() {
     assert_eq!(name_findings("factura\u{202E}fdp.apk"), Ok(2));
     assert_eq!(name_findings("a\u{2066}.pdf.exe"), Ok(3));
     assert_eq!(name_findings(""), Ok(0));
-    // Only the first 255 bytes are read (spec 5b §5.3).
+    // The whole name is read (audit F3): an extension past byte 255 counts,
+    // and so does padding before it (CORE-P25).
     let late = format!("{}.pdf.apk", "a".repeat(300));
-    assert_eq!(name_findings(&late), Ok(0));
+    assert_eq!(name_findings(&late), Ok(1));
+    assert_eq!(name_findings("factura.pdf\u{2003}.apk"), Ok(1));
+    let late = format!("{}\u{202E}gpj.exe", "a".repeat(1000));
+    assert_eq!(name_findings(&late), Ok(2));
 }
 
 #[test]
 fn name_too_long_is_limit() {
     use korin_jni::api::ErrorKind;
-    assert_eq!(MAX_NAME_UNITS, 1024);
+    // Review I3: names up to 4096 units reach the rule whole; Android cuts
+    // a longer one to its tail and calls the result partial.
+    assert_eq!(MAX_NAME_UNITS, 4096);
     assert_eq!(name_findings(&"a".repeat(MAX_NAME_UNITS)), Ok(0));
-    // UTF-16 units, not bytes: 1024 three-byte chars are 1024 units.
+    // UTF-16 units, not bytes: 4096 three-byte chars are 4096 units.
     assert_eq!(name_findings(&"\u{2066}".repeat(MAX_NAME_UNITS)), Ok(2));
+    // The longest names the app sends are read whole.
+    let wide = format!("{}.pdf.apk", "\u{FFFD}".repeat(MAX_NAME_UNITS - 8));
+    assert_eq!(name_findings(&wide), Ok(1));
     let e = name_findings(&"a".repeat(MAX_NAME_UNITS + 1)).unwrap_err();
     assert_eq!(e, "name too long");
     assert_eq!(e.kind, ErrorKind::Limit);
@@ -2706,11 +2723,11 @@ fn parse_file_rejects_unknown_code() {
         assert!(e.starts_with("invalid reply JSON: "), "{k}={v}: {e}");
     }
     let e = parse_file_err(
-        br#"{"v":1,"kind":"file","analyzer":2,"findings":[],"entries":[],"apk":null,"issues":[]}"#,
+        br#"{"v":1,"kind":"file","analyzer":3,"findings":[],"entries":[],"apk":null,"issues":[]}"#,
     );
     assert!(e.contains("missing field `format`"), "{e}");
     let e = parse_file_err(
-        br#"{"v":1,"kind":"file","analyzer":2,"format":"zip","findings":[],"entries":[],"issues":[]}"#,
+        br#"{"v":1,"kind":"file","analyzer":3,"format":"zip","findings":[],"entries":[],"issues":[]}"#,
     );
     assert!(e.contains("missing field `apk`"), "{e}");
     // An app reply may not carry file fields.
@@ -2772,4 +2789,37 @@ fn parse_file_rejects_10001_entries() {
     );
     let e = parse_file_err(&file_reply(&[("apk", &apk)]));
     assert!(e.contains("more than 256 elements"), "{e}");
+}
+
+/// Audit stale-trust M5: an `allow` entry may name the categories it was
+/// granted for; a plain name is granted for trackers and ads only. Unknown
+/// fields or kinds, and more than four categories, are refused.
+#[test]
+fn allow_entries_carry_their_categories() {
+    let mut c = full_config();
+    c["allow"] = serde_json::json!([
+        "plain.example",
+        {"domain": "c2.example", "categories": ["malware", "ads"]},
+        {"domain": "none.example", "categories": []},
+    ]);
+    let spec = parse_filter_config(&c.to_string()).expect("valid");
+    assert_eq!(
+        spec.allow,
+        vec![
+            AllowEntry::new("plain.example", &[Category::Trackers, Category::Ads]),
+            AllowEntry::new("c2.example", &[Category::Malware, Category::Ads]),
+            AllowEntry::new("none.example", &[]),
+        ]
+    );
+    for bad in [
+        serde_json::json!([{"domain": "x.example", "categories": ["virus"]}]),
+        serde_json::json!([{"domain": "x.example"}]),
+        serde_json::json!([{"domain": "x.example", "categories": [], "extra": 1}]),
+        serde_json::json!([{"domain": "x.example", "categories": ["ads", "ads", "ads", "ads", "ads"]}]),
+        serde_json::json!([7]),
+    ] {
+        let mut c = full_config();
+        c["allow"] = bad.clone();
+        assert!(parse_filter_config(&c.to_string()).is_err(), "{bad}");
+    }
 }

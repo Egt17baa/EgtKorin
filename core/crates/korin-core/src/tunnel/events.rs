@@ -22,6 +22,11 @@ pub struct BlockEvent {
     pub dst: SocketAddr,
 }
 
+/// Malware and phishing: the blocks the app alerts on.
+fn is_danger(c: Category) -> bool {
+    matches!(c, Category::Malware | Category::Phishing)
+}
+
 /// Milliseconds since the Unix epoch; 0 if the clock is before it.
 pub(crate) fn now_unix_ms() -> i64 {
     SystemTime::now()
@@ -29,7 +34,10 @@ pub(crate) fn now_unix_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// FIFO of at most `capacity` events: pushing into a full queue drops the oldest and counts it.
+/// FIFO of at most `capacity` events. Pushing into a full queue drops one event and counts it:
+/// the oldest ads or trackers event, so a flood of those never evicts a malware or phishing event
+/// before the app reads it (review-andc M2); with none queued, a new ads or trackers event is the
+/// one dropped, and a new danger event drops the oldest danger event.
 #[derive(Debug)]
 pub(crate) struct EventQueue {
     events: VecDeque<BlockEvent>,
@@ -49,8 +57,16 @@ impl EventQueue {
 
     pub(crate) fn push(&mut self, e: BlockEvent) {
         if self.events.len() >= self.capacity {
-            self.events.pop_front();
             self.dropped = self.dropped.saturating_add(1);
+            match self.events.iter().position(|q| !is_danger(q.category)) {
+                Some(i) => {
+                    self.events.remove(i);
+                }
+                None if !is_danger(e.category) => return,
+                None => {
+                    self.events.pop_front();
+                }
+            }
         }
         self.events.push_back(e);
     }
@@ -87,6 +103,51 @@ mod tests {
         assert_eq!(dropped, 2);
         assert_eq!(e, vec![ev(2), ev(3)]);
         assert_eq!(q.drain(10), (vec![ev(4)], 0));
+    }
+
+    fn danger(i: u16, category: Category) -> BlockEvent {
+        BlockEvent { category, ..ev(i) }
+    }
+
+    /// review-andc M2: an ads or trackers flood never evicts a malware or
+    /// phishing event: the oldest ads/trackers event goes first, and a new
+    /// ads/trackers event is the one dropped when the queue holds only
+    /// danger events. Order is kept; every drop is counted.
+    #[test]
+    fn flood_never_evicts_danger_events() {
+        let mut q = EventQueue::new(3);
+        q.push(danger(0, Category::Malware));
+        q.push(ev(1));
+        q.push(danger(2, Category::Phishing));
+        for i in 3..100 {
+            q.push(ev(i));
+        }
+        let (e, dropped) = q.drain(10);
+        assert_eq!(
+            e,
+            vec![
+                danger(0, Category::Malware),
+                danger(2, Category::Phishing),
+                ev(99)
+            ]
+        );
+        assert_eq!(dropped, 97);
+        // Full of danger events: a new ads event is dropped, not them.
+        for i in 0..3 {
+            q.push(danger(i, Category::Malware));
+        }
+        q.push(ev(9));
+        q.push(danger(3, Category::Phishing));
+        let (e, dropped) = q.drain(10);
+        assert_eq!(
+            e,
+            vec![
+                danger(1, Category::Malware),
+                danger(2, Category::Malware),
+                danger(3, Category::Phishing)
+            ]
+        );
+        assert_eq!(dropped, 2);
     }
 
     #[test]

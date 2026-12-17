@@ -16,7 +16,7 @@ use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use korin_core::dns::{BlockMode, Category};
+use korin_core::dns::{AllowEntry, BlockMode, Category};
 use korin_core::hashset::HashSet256;
 use korin_core::manifest::{self, ListEntry, ListKind, ManifestError, SourceInfo};
 use korin_core::tunnel::{EnabledCategories, FilterConfig, ListFile, TunnelError, load_engine};
@@ -453,8 +453,43 @@ fn de_lists<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ListJson>, D::Error> 
     bounded_vec::<D, ListJson, MAX_SMALL_ARRAY>(d, "lists")
 }
 
-fn de_allow<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    bounded_vec::<D, String, MAX_ALLOW_ENTRIES>(d, "allow")
+fn de_allow<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<AllowJson>, D::Error> {
+    bounded_vec::<D, AllowJson, MAX_ALLOW_ENTRIES>(d, "allow")
+}
+
+fn de_grant<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<DomainKind>, D::Error> {
+    bounded_vec::<D, DomainKind, 4>(d, "categories")
+}
+
+/// One `allow` entry: a plain name, granted for trackers and ads only, or
+/// `{"domain": …, "categories": [kind…]}`, granted for exactly those
+/// categories (audit stale-trust M5: an exception covers only what it was
+/// granted for).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AllowJson {
+    Plain(String),
+    Granted(GrantedJson),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantedJson {
+    domain: String,
+    #[serde(deserialize_with = "de_grant")]
+    categories: Vec<DomainKind>,
+}
+
+impl From<AllowJson> for AllowEntry {
+    fn from(a: AllowJson) -> AllowEntry {
+        match a {
+            AllowJson::Plain(domain) => AllowEntry::from(domain),
+            AllowJson::Granted(g) => AllowEntry {
+                domain: g.domain,
+                categories: g.categories.into_iter().map(Category::from).collect(),
+            },
+        }
+    }
 }
 
 /// `configJson` as sent by the app. Every field is required; unknown fields
@@ -470,7 +505,7 @@ struct ConfigJson {
     #[serde(deserialize_with = "de_lists")]
     lists: Vec<ListJson>,
     #[serde(deserialize_with = "de_allow")]
-    allow: Vec<String>,
+    allow: Vec<AllowJson>,
 }
 
 #[derive(Deserialize)]
@@ -526,8 +561,9 @@ pub struct FilterSpec {
     pub config: FilterConfig,
     /// KFL2 lists, at most one per category.
     pub lists: Vec<ListFile>,
-    /// User allowlist (invalid names are dropped by the engine).
-    pub allow: Vec<String>,
+    /// User allowlist, each entry with the categories it was granted for
+    /// (invalid names are dropped by the engine).
+    pub allow: Vec<AllowEntry>,
 }
 
 /// Longest serde error text kept in a message (it may quote app input).
@@ -605,7 +641,7 @@ pub fn parse_filter_config(json: &str) -> Result<FilterSpec, ApiError> {
     Ok(FilterSpec {
         config,
         lists,
-        allow: raw.allow,
+        allow: raw.allow.into_iter().map(AllowEntry::from).collect(),
     })
 }
 
@@ -1144,8 +1180,12 @@ pub const MAX_SCAN_CONTEXTS: usize = 4;
 /// Longest hash of one file in the app's process (`nativeHashFd`): 4 GiB on
 /// slow storage takes more than 60 s [N6].
 pub const MAX_HASH_FD_MS: u64 = 120_000;
-/// Longest file name `nativeNameFindings` takes, in UTF-16 units.
-pub const MAX_NAME_UNITS: usize = 1024;
+/// Longest file name `nativeNameFindings` takes, in UTF-16 units (review
+/// I3). The app cuts a longer display name to its last 4096 units and
+/// calls the result partial; within this bound the rule reads the whole
+/// name ([`korin_core::scan::MAX_NAME_BYTES`]).
+pub const MAX_NAME_UNITS: usize = 4096;
+const _: () = assert!(3 * MAX_NAME_UNITS <= korin_core::scan::MAX_NAME_BYTES);
 
 /// The app scan bridge. Like the filter registry, every open context lives
 /// in a global registry and Kotlin holds only its numeric id. Ids start at 1,
@@ -1623,17 +1663,28 @@ mod scans {
 /// The rule on a file's own name (`nativeNameFindings`, in the app's
 /// process; the analyzer never gets a name): bit 0, a misleading double
 /// extension; bit 1, a direction control (U+202A–U+202E, U+2066–U+2069).
-/// Only the first 255 bytes are read ([`korin_core::scan::name_findings`]).
+/// The whole name is read ([`korin_core::scan::name_findings`] reads up to
+/// [`korin_core::scan::MAX_NAME_BYTES`], what [`MAX_NAME_UNITS`] units take
+/// at most; audit F3).
 ///
 /// # Errors
 ///
 /// `name too long` over [`MAX_NAME_UNITS`] UTF-16 units (the JNI layer
-/// checks the length before copying the string).
+/// checks the length before copying the string), and for a name the rule
+/// did not read whole (a valid name within that bound is read whole): a
+/// result is never given for part of a name. A Java name with a lone
+/// surrogate reaches here decoded with loss (each bad MUTF-8 sequence
+/// becomes U+FFFD, a supplementary char of the same name six of them), so
+/// it can measure over the bound and fail although it had fewer units
+/// (review N5): an error, never a result.
 pub fn name_findings(name: &str) -> Result<i32, ApiError> {
     if name.encode_utf16().count() > MAX_NAME_UNITS {
         return Err(name_too_long());
     }
     let f = korin_core::scan::name_findings(name);
+    if f.unread {
+        return Err(name_too_long());
+    }
     Ok(i32::from(f.double_extension) | (i32::from(f.direction_controls) << 1))
 }
 

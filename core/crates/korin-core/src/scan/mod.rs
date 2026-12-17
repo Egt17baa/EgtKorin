@@ -21,12 +21,12 @@ pub use archive::{
     Deadline, Entry, EntryNames, Limits, TopLevel, Walk, WalkIssue, walk_zip, walk_zip_reader,
 };
 pub use axml::{ManifestInfo, parse_axml};
-pub use dex::dex_type_names;
+pub use dex::{DexTypes, dex_type_names, dex_types};
 pub use file::{
     ApkFacts, FileAnalysis, FileFinding, FileFormat, FileIssue, FileLimits, FindingCode,
     analyze_file,
 };
-pub use names::{NameFindings, name_findings};
+pub use names::{MAX_NAME_BYTES, NameFindings, TAIL_NAME_BYTES, name_findings};
 pub use positional::PositionalFile;
 pub use reply::{
     ANALYZER_VERSION, AppReply, FileReply, PROTOCOL_VERSION, Reply, ReplyApk, ReplyEntry,

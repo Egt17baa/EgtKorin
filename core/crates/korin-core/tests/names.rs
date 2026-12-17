@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! `scan::names`: the rule on a file's own name (spec 5b §5.3, N20).
-use korin_core::scan::{NameFindings, name_findings};
+use korin_core::scan::{MAX_NAME_BYTES, NameFindings, name_findings};
 
 const NONE: NameFindings = NameFindings {
     double_extension: false,
     direction_controls: false,
+    unread: false,
 };
 
 #[test]
@@ -64,28 +65,78 @@ fn plain_names_have_no_findings() {
     }
 }
 
+/// Audit F3 / CORE-P25, review I3: the whole name is read (up to 12 288
+/// bytes, what the 4096 UTF-16 units the app sends take at most): what
+/// decides the rules, the end of the name, is never cut off.
 #[test]
-fn only_first_255_bytes_checked() {
-    // A control after the first 255 bytes is not seen.
-    let late = format!("{}\u{202E}gpj.exe", "a".repeat(255));
-    assert_eq!(name_findings(&late), NONE);
-    // One starting at byte 254 straddles the cut: the cut falls back to the
-    // char boundary before it, so it is not seen either.
-    let straddle = format!("{}\u{202E}", "a".repeat(254));
-    assert_eq!(name_findings(&straddle), NONE);
-    // Ending exactly at byte 255 it is seen.
-    let edge = format!("{}\u{202E}", "a".repeat(252));
-    assert_eq!(edge.len(), 255);
-    assert!(name_findings(&edge).direction_controls);
-    // The double extension of a name longer than 255 bytes is past the cut.
-    let long = format!("{}.pdf.apk", "a".repeat(300));
-    assert_eq!(name_findings(&long), NONE);
-    let fits = format!("{}.pdf.apk", "a".repeat(255 - 8));
-    assert_eq!(fits.len(), 255);
-    assert!(name_findings(&fits).double_extension);
-    // Multi-byte chars at the cut never panic.
-    for pad in 250..258 {
+fn whole_name_is_checked() {
+    let late = format!("{}\u{202E}gpj.exe", "a".repeat(300));
+    assert!(name_findings(&late).direction_controls);
+    let long = format!("{}factura.pdf.apk", "a".repeat(250));
+    assert!(name_findings(&long).double_extension);
+    let long = format!("{}.pdf.apk", "a".repeat(3000));
+    let f = name_findings(&long);
+    assert!(f.double_extension && !f.unread);
+    // 4096 UTF-16 units of the widest chars still fit.
+    let wide = format!("{}.pdf.apk", "\u{FFFD}".repeat(4088));
+    assert_eq!(wide.encode_utf16().count(), 4096);
+    assert!(wide.len() <= MAX_NAME_BYTES);
+    let f = name_findings(&wide);
+    assert!(f.double_extension && !f.unread);
+    // Multi-byte chars at any cut never panic.
+    for pad in MAX_NAME_BYTES - 11..MAX_NAME_BYTES + 4 {
         let s = format!("{}{}", "a".repeat(pad), "日本語\u{202E}");
         let _ = name_findings(&s);
+    }
+}
+
+/// Past [`MAX_NAME_BYTES`] the head and the last 255 bytes are still checked, and
+/// the part in between, not read, is reported (`unread`): never a complete
+/// "no finding".
+#[test]
+fn unread_middle_is_reported() {
+    assert_eq!(MAX_NAME_BYTES, 3 * 4096);
+    let long = format!("{}.pdf.apk", "a".repeat(MAX_NAME_BYTES + 900));
+    let f = name_findings(&long);
+    assert!(f.double_extension && f.unread, "{f:?}");
+    let half = MAX_NAME_BYTES / 2 + 400;
+    let mid = format!("{}\u{202E}{}", "a".repeat(half), "b".repeat(half));
+    let f = name_findings(&mid);
+    assert!(f.unread && !f.double_extension);
+    assert!(!name_findings(&"a".repeat(MAX_NAME_BYTES)).unread);
+    assert!(name_findings(&"a".repeat(MAX_NAME_BYTES + 1)).unread);
+}
+
+/// CORE-P25: white space (any Unicode space, and the invisible U+200B,
+/// U+FEFF, U+2060) and dots padding either extension do not hide a double
+/// extension.
+#[test]
+fn padded_double_extension_detected() {
+    for n in [
+        "factura.pdf .apk",
+        "factura.pdf      .apk",
+        "factura.pdf\u{2003}\u{2003}.apk",
+        "factura.pdf\u{00A0}.apk",
+        "factura.pdf\u{3000}.apk",
+        "factura.pdf\u{200B}.apk",
+        "factura.pdf\u{FEFF}.apk",
+        "factura.pdf\u{2060}.apk",
+        "factura.pdf..apk",
+        "factura.pdf. .apk",
+        "factura.pdf.apk.",
+        "factura.pdf.apk ",
+        "factura.pdf.apk\u{2003}.",
+        "factura. pdf.apk",
+    ] {
+        assert!(name_findings(n).double_extension, "{n:?}");
+    }
+    for n in [
+        "factura .apk",
+        "factura.apk.",
+        "a.b .apk",
+        ". .apk",
+        "..apk",
+    ] {
+        assert!(!name_findings(n).double_extension, "{n:?}");
     }
 }

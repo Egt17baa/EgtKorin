@@ -219,9 +219,35 @@ las anteriores. Una caída de varios días de una fuente congela así todas las 
 ```
 korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> \
   --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
-  [--previous <manifest.json> [--previous-dir <dir>]] [--min-ratio <0..1, por defecto 0.5>] \
-  [--hashes-allow <file>]
+  [--previous <manifest.json> --previous-sources <build.out> [--previous-dir <dir>]] \
+  [--min-ratio <0..1, por defecto 0.5>] [--hashes-allow <file>] \
+  [--source-min-ratio <0..1, por defecto 0.5>] [--source-min-entries <n, por defecto 1>] \
+  [--max-excluded-ratio <0..1, por defecto 0.2>] [--max-skipped-ratio <0..1, por defecto 0.5>]
 ```
+
+- **Límites por fuente** (auditoría CI I1, I2, M7). Cualquiera que se rompa hace fallar la compilación
+  con 2 y nombra la fuente: nunca se publica como actual una lista que ha perdido casi toda una fuente.
+  - `--previous-sources`: el `build.out` de la compilación publicada: primera línea exacta
+    `manifest-sha256 <hex>` (SHA-256 en minúsculas de los bytes del `manifest.json` que escribió; la
+    pone `scripts/plan_publish.py stamp`) y después su salida estándar (sus líneas
+    `source <id> entries=<n> skipped=<m>`; las demás se ignoran; una línea `source` mal formada o un
+    `id` repetido es error 1). Cada fuente que estaba debe conservar al menos `--source-min-ratio` ×
+    sus entradas válidas de entonces; una fuente nueva no se compara y una quitada de `sources.json`
+    es un cambio revisado. **Obligatorio con `--previous`, y solo con él** (revisión del motor I4, N2;
+    si falta uno de los dos, error 1): el flujo de publicación guarda el `build.out` de cada compilación
+    publicada y lo pasa a la siguiente. Falla con 2 un fichero cuya primera línea no es
+    `manifest-sha256 <hex>` o cuyo hash no es el de los bytes del fichero de `--previous` (un `build.out`
+    antiguo o de otra compilación nunca sirve de referencia), uno sin ninguna línea `source` (vacío o truncado) y uno al que le falta la línea
+    de una fuente que el manifiesto de `--previous` nombra (por su `url`; si varias fuentes comparten la
+    `url`, cada una necesita su línea: revisión N6) y que `sources.json` aún tiene; uno ausente o ilegible, con 1. Así la comparación por fuente nunca queda apagada en
+    silencio: con un recuento anterior se usa siempre la proporción, y `--source-min-entries` solo
+    es el suelo de una fuente nueva o de la primera compilación.
+  - `--source-min-entries`: mínimo de entradas válidas de cada fuente publicada.
+  - `--max-excluded-ratio`: las exclusiones (`exclude`) quitan como mucho esa parte de las entradas de
+    una fuente. Además, una fuente excluida que nombra un sufijo de una sola etiqueta (`||com^`, también
+    con opciones como `||net^$important`) se rechaza: borraría un TLD entero.
+  - `--max-skipped-ratio`: como mucho esa parte de las líneas de una fuente puede rechazarse
+    (`skipped / (entradas válidas + skipped)`); más es un cambio de formato en origen.
 
 - **Entradas.** Cada fuente de `sources.json` se lee de `<downloads>/<id>`, un único fichero de texto
   ya descomprimido por el descargador (que une los miembros de un zip); un fichero mayor que su
@@ -321,8 +347,8 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
-| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; o el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`. |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
+| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
 
 ## Publicación
 
@@ -497,7 +523,8 @@ bytes de DEX, tras el byte de sondeo).
    - si no se puede reservar el búfer de un DEX (un espacio de direcciones de 32 bits sin hueco
      contiguo), ese DEX da `dex_too_large` y se sigue con los demás: el proceso no aborta;
    - un DEX que no se puede leer o que no es un DEX válido da `dex_invalid`, y se sigue con los
-     demás;
+     demás; también uno con algún descriptor de tipo de más de 4096 bytes o sin terminar, que no se
+     lee (auditoría M2): sus demás rastreadores se conservan, pero el paso no es completo;
    - el plazo, que se comprueba antes de cada archivo, de cada registro de la pasada «Unicode Path» y
      de cada entrada, da `time_limit` y termina el paso. Lo único que no lo comprueba es el análisis
      del directorio central dentro del lector de ZIP, que está acotado por `max_directory_bytes` y
@@ -732,12 +759,46 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
 
 **Qué se hace con cada formato.**
 
-- **PDF** (empieza por `%PDF-`): la regla de JavaScript de `korin scan` (`/JavaScript`, o `/JS`
-  seguido de un delimitador o del final) **en flujo**: se lee en bloques de 64 KiB y los últimos 11
-  bytes de cada bloque se vuelven a mirar con el siguiente, así que una palabra partida por el borde de
-  un bloque se encuentra. Un `/JS` dentro de un flujo comprimido no se ve (spec §2: un límite que se
-  dice, no un motivo de incompleto).
-- **Solo por hash** (RAR, 7z, gzip, tar, OLE2): `hash_only_format`.
+- **PDF** (tiene la cabecera `%PDF-` en sus primeros 1024 bytes, donde la aceptan los lectores, no
+  solo en el byte 0; auditoría M1): la regla de JavaScript de `korin scan` (un nombre `/JavaScript…`,
+  o `/JS` seguido de un delimitador o del final, **con sus escapes `#xx` decodificados**, como los
+  leen los lectores: `/J#61vaScript` y `/#4A#53` cuentan) **en flujo**: se lee en bloques de 64 KiB y
+  los últimos 35 bytes de cada bloque se vuelven a mirar con el siguiente, así que un nombre partido
+  por el borde de un bloque se encuentra. Un `/JS` dentro de un flujo comprimido no se ve (spec §2:
+  un límite que se dice, no un motivo de incompleto). La misma regla vale para una entrada de un
+  comprimido y para `korin scan`.
+- **Solo por hash** (RAR, 7z, gzip, tar, OLE2): `hash_only_format`, tanto el archivo mismo como
+  una entrada de un ZIP, APK u Office Open XML a cualquier profundidad (su contenido no se lee;
+  auditoría F2). `korin scan` marca `incomplete` en los mismos casos. Lo mismo, con el formato `other`,
+  para los demás comprimidos, paquetes e imágenes que el motor reconoce pero no abre (revisión del motor
+  I2, N4):
+  - comprimidos: bzip2, xz, zstd (también sus tramas saltables), lz4, compress (`.Z`), pack, lzip, lzma,
+    lzop, snappy en tramas;
+  - archivos y paquetes: CAB (también InstallShield), ar/deb, cpio (texto y binario), xar/pkg, ARJ,
+    LHA/LZH, ACE, ZPAQ, Zoo, ARC, StuffIt, RAR anterior a 1.5, tar v7 sin `ustar` (por la suma de su
+    cabecera), RPM, WIM, copia de `adb backup`;
+  - imágenes: ISO 9660 o UDF (su identificador en los sectores 16 a 18), qcow2, VHD (su pie al final,
+    o su copia al principio en los dinámicos), VHDX, VMDK disperso, DMG (bloque `koly` en los últimos
+    512 bytes), ext2/3/4, EROFS, F2FS, SquashFS, cramfs, romfs; y de Android: imagen dispersa
+    (`sparse`), imagen de arranque (`ANDROID!`, `VNDRBOOT`) y `payload.bin` de OTA (`CrAU`).
+
+  Las firmas cortas o de texto (bzip2, lzip, xar, cpio, LHA, SquashFS, Zoo, ARC…) se comprueban con su
+  cabecera (revisión N3), para que un texto que empieza por las mismas letras siga completo; también
+  StuffIt 5 (toda la línea de firma y luego una cabecera binaria) y la imagen de arranque `ANDROID!`
+  (tamaño del núcleo y, o bien un tamaño de página potencia de dos de 2 a 64 KiB en el byte 36, sea
+  cual sea el valor del byte 40 (versiones 0 a 2, y las antiguas de Qualcomm con `dt_size` ahí), o bien
+  la versión 3 o 4 con su tamaño de cabecera; revisiones R3 y N2). Un cpio binario cuyo primer nombre acaba más allá de los primeros 4 KiB cuenta como cpio
+  igual en el análisis de archivo y en `korin scan` (revisión R2). Las firmas que no están al principio
+  se aceptan con un falso positivo pequeño y que solo deja el resultado parcial, nunca completo: el
+  número `0xEF53` de ext2/3/4 en el byte 0x438 con su nivel de revisión hasta 6 coincide por azar en
+  unos 2⁻¹⁶ de los archivos binarios de más de 1 KiB que no lo son. **La lista
+  no es cerrada**: un contenedor que el motor no reconoce queda como `other` y su contenido como no
+  leído sin aviso. Huecos conocidos: los que no tienen firma (brotli, un flujo zlib o deflate suelto,
+  LZ4 en bloque, una imagen de disco en bruto sin sistema de archivos reconocido, un volumen cifrado),
+  los que llevan la firma en otro sitio (un autoextraíble que no es ZIP, una imagen con particiones
+  MBR/GPT cuyo contenido empieza más allá de los primeros 4 KiB, ISO híbridas leídas por su MBR) y los
+  formatos de archivo poco comunes que no están arriba. Lo que el motor sí analiza es ZIP (con APK y
+  Office Open XML), PDF, ELF, PE y bytes sin contenedor.
 - **ZIP, APK, Office Open XML**: un ZIP se reconoce por su cabecera local al principio **o por su
   registro de fin** en los últimos 66 KiB (un ZIP detrás de otros datos, como un autoextraíble, que
   `java.util.zip.ZipFile` abre; revisión de la Tarea 9, o3), sea cual sea el formato de sus primeros
@@ -750,7 +811,64 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   (`embedded_executable`; en un APK de primer nivel ni PE ni `lib/<abi>/*.so`) y JavaScript en un PDF
   (`pdf_javascript`, sobre la entrada en memoria). Los motivos del recorrido pasan a `issues` con su
   código (`duplicates` del recorrido es aquí `duplicate_names`).
-- **ELF, PE y lo demás**: sin estructura que recorrer (salvo un ZIP detrás); ningún motivo.
+- **ELF, PE y lo demás**: sin estructura que recorrer (salvo un ZIP detrás); ningún motivo, salvo
+  que en sus bytes haya una cabecera local de ZIP verosímil (`PK\x03\x04`, versión ≤ 6.3, un método
+  conocido y un nombre de 1 a 4096 bytes): un ZIP cuyo registro de fin no está en los últimos 64 KiB
+  no se recorre, pero algún lector lo puede abrir por sus cabeceras locales, así que da `unreadable`
+  (auditoría M5). Lo mismo vale para una entrada que no se recorre como ZIP, y `korin scan` marca
+  `incomplete`. Se lee en bloques de 64 KiB con el plazo comprobado antes de cada uno.
+  Una cabecera verosímil solo cuenta si además lo confirma lo que la rodea (decisión del director
+  b1, decisions-7 §5.2). Antes de esto, el código máquina que compara con `0x04034b50` (cuatro casos
+  en la propia `libkorin_jni.so` x86-64) dejaba como no analizados el APK del proyecto y su biblioteca.
+  La confirmación pide dos cosas:
+  - su nombre está entero en los bytes y es un nombre: sin NUL ni otros bytes de control;
+  - donde sus propios tamaños dicen que acaban sus datos hay un registro de ZIP (`PK` con 3/4, 7/8,
+    1/2, 5/6, 6/6, 6/7, 5/5 o 6/8) o el final de los bytes. Con tamaños ZIP64, se toman los del campo
+    extra; si no están, la cabecera cuenta como ZIP.
+
+  Con el indicador de descriptor (bit 3) y tamaño 0, como escribe un escritor en flujo
+  (`ZipOutputStream` de Java, el `zip` de Rust, Info-ZIP a una tubería), el descriptor se busca tras
+  los datos. Vale de dos formas:
+  - `PK\x07\x08` con un tamaño comprimido (de 4 u 8 bytes) igual a la distancia desde el inicio de los
+    datos, que un lector en flujo toma como el fin de la entrada;
+  - el mismo descriptor sin firma, seguido de un registro o del final.
+
+  La salida de un escritor lo cumple si los nombres no llevan bytes de control: APPNOTE 4.3.9 pone el descriptor justo detrás de los
+  datos comprimidos.
+
+  Coste (revisión 6 I1). Cada búsqueda tiene un presupuesto de bytes: 8 veces el tamaño de lo que se
+  examina más 128 KiB, que caben la cabecera más larga, con su nombre y su campo extra. Lo paga, antes
+  de leerlo, cada candidato: 30 bytes de cabecera, y después su nombre y su campo extra según las
+  longitudes que declara. También lo paga cada posición de la búsqueda de un descriptor. Si se agota,
+  la cabecera cuenta como ZIP (nunca «limpio»). Así, lo que leen las confirmaciones, además de una
+  pasada sobre los bytes, es como mucho `8 × tamaño + 128 KiB`, más lo leído para el último candidato
+  (como mucho 30 + 4096 + 65 535 bytes).
+
+  Qué acota cada camino (revisión 6 m4):
+  - Lector (el archivo de primer nivel en `analyze_file`): el plazo se comprueba antes de cada bloque
+    de 64 KiB del recorrido y antes de cada bloque de la búsqueda de un descriptor. Si vence, da
+    `time_limit`.
+  - En memoria (cada entrada de un comprimido, y `scan_bytes` para `korin scan`): no hay plazo, solo el
+    presupuesto. Lo leído es como mucho una pasada más `8 × tamaño + 128 KiB` y el último candidato. El
+    recorrido de un comprimido comprueba el plazo entre una entrada y la siguiente.
+
+  **Límite declarado**: ya no se marca un ZIP sin registro de fin al final que no tenga ninguna entrada
+  confirmable (revisión 6 m3). Son estos casos:
+  - entradas sin descriptor cortadas antes del final de sus datos;
+  - una sola entrada sin directorio seguida de otros datos: nada sigue a sus datos donde sus tamaños
+    dicen;
+  - entradas cuyo nombre lleva un NUL u otro byte de control (también un ZIP entero así, seguido de más
+    de 66 KiB de otros datos);
+  - una entrada en flujo cuyo descriptor no lleva firma y va seguido de otros datos, no de un registro.
+
+  La salida de un escritor cumple la regla salvo en esos casos. Android no abre ninguno como ZIP:
+  - `java.util.zip.ZipFile` necesita el registro de fin (AOSP `libcore/ojluni/.../ZipFile.java`, y
+    `libziparchive` `zip_archive.cc`, que lo busca en los últimos 64 KiB + 22 bytes);
+  - `ZipInputStream` solo lee cabeceras locales seguidas desde el principio del flujo (`readLOC`
+    devuelve `null` si los primeros 4 bytes no son `LOCSIG`).
+
+  Lo que deja de marcarse solo lo abre una herramienta que busca firmas en datos arbitrarios
+  (*carving*).
 
 **APK de primer nivel.** `apk` lleva `package`, `permissions`, `accessibility_service` (un `service`
 cuyo `android:permission` es `BIND_ACCESSIBILITY_SERVICE`), `notification_listener`
@@ -766,9 +884,42 @@ uno a uno, con `max_dex_bytes`, `max_total_dex_bytes`, la ratio y el plazo; sus 
 `dex_invalid`, `dex_too_large`, `ratio`, `time_limit`, `directory` o `unreadable`. Un DEX solo
 anidado no es de la app.
 
-**`AndroidManifest.xml` ampliado (`ManifestInfo`).** Los permisos de `service` y `receiver` se leen
-por el id de recurso de `android:permission` (0x01010006), como Android, o, si el atributo no tiene id,
-por su nombre `permission` (más de lo que lee Android, nunca menos). Para el lanzador, el `name` de
+**`AndroidManifest.xml` ampliado (`ManifestInfo`).** Los permisos de `service`, `receiver` y
+`<application>` se leen **en el peor caso** (revisión del motor R1; más de lo que lee Android, nunca
+menos): cuenta todo atributo que podría ser `android:permission`, por su id de recurso (0x01010006) o
+por su nombre `permission` en cualquier espacio de nombres y con cualquier id. Se compara el valor
+tipado (`getNonConfigurationString`): una cadena se compara; nulo o un número no nombra ningún permiso;
+una referencia (`@string/p`, que solo el dispositivo resuelve), un atributo u otro tipo deja el
+manifiesto `truncated` (revisión I1). Android da a un `service` o `receiver` sin permiso propio (o con
+`@null`) el de la `<application>` que toma (revisión N1); cuál toma y si lee el permiso propio dependen
+del árbol y del orden de los atributos, así que el motor no modela esa elección: los permisos BIND de
+**cualquier** `<application>` del manifiesto cuentan para **todos** los `service` y `receiver`, tengan
+o no permiso propio. Una capacidad de más es aceptable; una de menos, no. Lo ambiguo deja además el
+manifiesto `truncated`: varios atributos que podrían ser el permiso en un mismo elemento, o más de una
+`<application>` cuando alguna tiene permiso.
+Lo mismo vale para la estructura de trozos (revisión del motor N1 de la ronda 4): Android toma el
+último *pool* de cadenas y el último mapa de recursos antes del primer nodo y salta los que vienen
+después, y el motor no copia esa elección. Todo manifiesto que no tenga la estructura canónica de aapt2
+queda `truncated`: cabecera de archivo de 8 bytes, un solo *pool* y como primer trozo (cabecera de 28),
+como mucho un mapa de recursos justo detrás (cabecera de 8), y después solo nodos XML (0x0100 a 0x0104)
+con cabecera de 16. Así, un segundo *pool* o mapa, uno que llega tras los nodos, un tipo de trozo
+desconocido o una cabecera de otro tamaño no pueden ocultar un permiso, un paquete ni un lanzador.
+Las cadenas siguen la misma regla (revisión S1 de la ronda 5): una cadena del *pool* solo se lee en la
+forma exacta en que la escribe aapt2. Si no, el manifiesto queda `truncated` y `launcher` es `null`
+(aunque se haya visto un lanzador). Se exige lo siguiente:
+- los desplazamientos acaban donde empiezan las cadenas, y las cadenas acaban donde empiezan los estilos
+  (o al final del trozo si no hay estilos);
+- cada cadena está dentro de esa zona, con sus longitudes en la forma mínima, el terminador justo en la
+  longitud declarada y ningún NUL antes;
+- en UTF-8, codificación estricta (sin formas largas ni sustitutos) y una longitud UTF-16 que coincide;
+- en UTF-16, un desplazamiento par y ningún sustituto suelto;
+- entre todas las cadenas no ocupan más bytes que la zona de cadenas.
+
+También queda `truncated` todo nodo que nombre una cadena que el *pool* no tiene: el espacio de nombres
+o el nombre de un elemento; el espacio de nombres, el nombre, el valor crudo o el valor de cadena de un
+atributo; el prefijo o la URI de un espacio de nombres. Lo que escribe aapt2 (probado con 9.5.3, *pools*
+UTF-16 y UTF-8 con texto no ASCII) sigue completo.
+Para el lanzador, el `name` de
 `action` y `category` se lee como lo lee Android en un `intent-filter`
 (`getAttributeValue(ANDROID, "name")`; revisión de la Tarea 10, I8): el **primer** atributo con espacio
 de nombres `android` y nombre `name`, no por id de recurso, y su cadena cruda (`rawValue`), no el dato
@@ -826,8 +977,13 @@ solo es `denied` si el sistema se niega a crear el socket).
 
 **La regla del nombre del propio archivo** (`scan::names::name_findings`) la aplica la app con el
 nombre que conoce (el analizador no recibe nombres): doble extensión o algún carácter de control de
-dirección (U+202A–U+202E, U+2066–U+2069), mirando solo los primeros 255 bytes del nombre (cortados en
-un límite de carácter).
+dirección (U+202A–U+202E, U+2066–U+2069), sobre **el nombre entero** hasta 12 288 bytes (lo que
+ocupan como mucho las 4096 unidades UTF-16 que manda la app; auditoría F3, revisión I3). Un nombre más
+largo se mira en sus primeros 12 288 bytes y sus últimos 255 (donde están las extensiones) y el resultado lleva `unread`: no
+es completo. La doble extensión se busca en las dos últimas partes del nombre **quitando el relleno**
+de cada una (cualquier espacio Unicode, U+200B, U+FEFF, U+2060 y puntos sobrantes; CORE-P25):
+`factura.pdf\u{2003}.apk`, `factura.pdf .apk` y `factura.pdf.apk.` cuentan. Lo mismo vale para los
+nombres de las entradas de un archivo comprimido.
 
 ## Salida de `korin scan`
 
@@ -843,8 +999,9 @@ claves de cada objeto salen en orden alfabético:
 ```
 
 - `path`: la ruta tal y como se pasó en la línea de órdenes.
-- `report.verdict`: `"Clean"`, `"Risk"` o `"Malware"`. Es `Malware` si hay algún `KnownMalware`,
-  `Risk` si hay cualquier otro hallazgo y `Clean` si no hay ninguno.
+- `report.verdict`: `"Clean"`, `"Risk"`, `"Malware"` o `"Incomplete"`. Es `Malware` si hay algún
+  `KnownMalware`, `Risk` si hay cualquier otro hallazgo, `Incomplete` si no hay ninguno pero el
+  informe es `incomplete`, y `Clean` solo si no hay ninguno **y** se analizó entero (auditoría F4).
 - `report.sha256`: SHA-256 del fichero entero en hex minúscula.
 - `report.findings`: lista de hallazgos con **etiqueta externa** (el formato por defecto de serde):
   cada uno es un objeto con una sola clave, el tipo, cuyo valor lleva los campos:
@@ -868,8 +1025,9 @@ total). Si se descarta un hallazgo nuevo por un tope, el informe queda `incomple
 - `report.incomplete`: `true` si parte del fichero no se analizó (fichero mayor que
   `--max-full-scan`, 256 MiB por defecto, del que solo se calcula el hash; un límite del recorrido de
   ZIP, también el de un archivo que acaba como un ZIP y no se abre; un DEX que no se pudo leer; un
-  manifiesto ambiguo, ilegible o sin paquete; el tope de hallazgos). Un ZIP con datos antepuestos se
-  recorre igual que uno que empieza por `PK\x03\x04`. Un informe `Clean` con `incomplete: true` **no** significa limpio.
+  manifiesto ambiguo, ilegible o sin paquete; el tope de hallazgos; un RAR, 7z, gzip, tar u OLE2, el
+  fichero o una entrada). Un ZIP con datos antepuestos se recorre igual que uno que empieza por
+  `PK\x03\x04`. Un informe incompleto nunca es `Clean`.
 
 Una ruta que no se puede leer no produce línea en stdout: se escribe
 `error: cannot scan <ruta>: <causa>` en stderr y se sigue con las demás.
@@ -878,16 +1036,17 @@ Códigos de salida (distintos de los del resto de órdenes, donde 2 es un error 
 
 | Código | Causa |
 |-------:|-------|
-| 0 | Todas las rutas se analizaron y dieron `Clean` (con `incomplete` o sin él). |
-| 1 | Todas las rutas se analizaron y el peor veredicto es `Risk`. |
+| 0 | Todas las rutas se analizaron **enteras** y dieron `Clean`. |
+| 1 | Todas las rutas se pudieron leer, ninguna dio `Malware` y alguna dio `Risk` (alguna otra puede ser `Incomplete`). |
 | 2 | Alguna ruta analizada dio `Malware`, aunque otras no se pudieran analizar. |
 | 3 | Error de uso (opción desconocida, sin valor o repetida, `--max-full-scan` que no es un entero, sin `--hashes`, sin rutas), `--hashes` ilegible o que no es un KHS1 válido, `--trackers` ilegible o inválido; o, sin ningún `Malware`, **alguna** ruta no se pudo analizar. |
+| 4 | Todas las rutas se pudieron leer, ninguna tiene hallazgos y alguna es `Incomplete` (parte de ella no se analizó). |
 
 Precedencia: `Malware` (2) gana a un error de E/S en otra ruta (`korin scan malware.exe no-existe`
 sale con 2); por debajo de eso, un análisis incompleto nunca sale como limpio: si alguna ruta no se
 pudo analizar, el código es 3 aunque las demás den `Clean` o `Risk` (`korin scan limpio.txt
-no-existe` sale con 3). Cada error se escribe en stderr. El campo `incomplete` de un informe no
-cambia el código; quien consuma la salida debe leerlo en cada línea.
+no-existe` sale con 3); después `Risk` (1); y un informe `incomplete` sin hallazgos da 4, nunca 0
+(`korin scan limpio.txt a.gz` sale con 4). Cada error se escribe en stderr.
 
 ## Interfaz JNI
 
@@ -991,7 +1150,15 @@ desconocido es un error, para que una errata en la app no desactive una categor�
   es de unos 256 MiB en el peor caso (las listas ya cargadas más los bytes y el conjunto de la
   que se lee), además del motor que se sustituye.
 - `allow`: excepciones del usuario, como mucho 10 000 (`allow has more than 10000 entries`; el
-  array no se llega a construir entero); los nombres inválidos se descartan.
+  array no se llega a construir entero); los nombres inválidos se descartan. Cada excepción cubre
+  el nombre y sus subdominios **solo para las categorías para las que se concedió** (auditoría
+  stale-trust M5): una cadena (`"ejemplo.com"`) vale solo para `trackers` y `ads`; un objeto
+  `{"domain": "ejemplo.com", "categories": ["malware", "ads"]}` (campos obligatorios, como mucho
+  cuatro `kind` `ads|trackers|phishing|malware`, nada más) vale para las que nombra. Así, una
+  excepción dada cuando el nombre solo estaba en anuncios deja de valer si después lo nombra una
+  lista de malware o phishing: se vuelve a bloquear y el usuario puede volver a permitirlo a
+  sabiendas. Contra malware o phishing, además, la excepción solo gana si es al menos tan
+  específica (tantas etiquetas o más) como la entrada que bloquea.
 
 Errores de `configJson`: `configJson larger than 1 MiB`; `invalid filter config: <detalle>` (JSON
 que no encaja; el detalle se recorta a 200 caracteres); `invalid filter configuration: …` (reglas
@@ -1085,7 +1252,11 @@ cola; `max` negativo: `max must not be negative`), los más antiguos primero:
 
 `t` en milisegundos Unix; `category` `ads|trackers|phishing|malware`; `src` y `dst` como
 `ip:puerto` (IPv6 entre corchetes); `dropped` cuenta los eventos descartados por cola llena desde
-la llamada anterior.
+la llamada anterior. Con la cola llena se descarta el evento `ads` o `trackers` más antiguo, nunca uno
+de `malware` o `phishing` mientras quede alguno de esos (revisión andc M2: una avalancha de anuncios
+no se lleva un aviso de peligro antes de que la app lo lea); si solo hay de peligro, un evento nuevo
+de `ads`/`trackers` es el que se descarta, y uno nuevo de peligro descarta el de peligro más antiguo.
+El orden de los que quedan se conserva. El formato de la respuesta no cambia.
 
 `nativeValidateListFile(kind, path)` carga el fichero (ruta absoluta, como mucho 64 MiB) igual que
 el filtro (`ads|trackers|phishing|malware`: KFL2 con `load_engine`) o como conjunto KHS1
@@ -1197,8 +1368,17 @@ of range`; `unknown scan handle`.
 
 `nativeNameFindings(name)` es la **regla del nombre** del propio archivo (`scan::names`), en el proceso
 de la app (el analizador no recibe nombres): bit 0, doble extensión engañosa; bit 1, algún carácter de
-control de dirección. Mira solo los primeros 255 bytes. `name` como mucho **1024 unidades UTF-16**,
-medidas antes de copiarlo (`name too long`, `LIMIT`; nulo: `null argument: name`).
+control de dirección. Lee el nombre entero. `name` como mucho **4096 unidades UTF-16** (revisión I3),
+medidas antes de copiarlo (`name too long`, `LIMIT`; nulo: `null argument: name`); un nombre que la
+regla no leyera entero también da `name too long`. Con un nombre válido no pasa dentro de ese límite,
+pero un nombre con un **sustituto suelto** (un par UTF-16 roto) se decodifica con pérdida: cada unidad
+de MUTF-8 que no forma texto válido pasa a uno o varios U+FFFD (un sustituto suelto, a tres; un carácter
+fuera del plano básico del mismo nombre, a seis), y un nombre así de más de unas 1365 unidades puede
+superar el límite y dar `name too long` aunque tenga menos de 4096 (revisión N5). Es un error, nunca un
+resultado: la app lo trata como regla no aplicada y el resultado es parcial. La app manda el
+nombre completo si cabe; uno más largo lo corta **conservando el final** (las últimas 4096 unidades, sin
+partir un par sustituto, donde están las extensiones) y el resultado es parcial: la parte que no manda
+no se ha mirado.
 
 **Memoria del analizador.** El análisis de un archivo tiene en memoria a la vez, como mucho, una
 entrada de primer nivel (64 MiB) y la cadena de anidados abierta (32 MiB por nivel), más las rutas y
@@ -1239,17 +1419,24 @@ no da veredicto ni calcula el hash del archivo entero.
 Dos versiones, cuya única copia está en Rust:
 
 - `PROTOCOL_VERSION = 1`: la forma de la respuesta y del contrato AIDL del proceso aislado.
-- `ANALYZER_VERSION = 2`: las reglas y los límites del analizador. **Se sube con cada cambio que
+- `ANALYZER_VERSION = 3`: las reglas y los límites del analizador. **Se sube con cada cambio que
   pueda alterar un resultado**, para que la app vuelva a analizar lo que vio un analizador anterior.
   La app la lee con `nativeAnalyzerVersion()` [N8]. El 2 (Tarea 29, auditoría Rust I2): una respuesta de
   archivo de más de 256 KiB acorta rutas y conserva primero las entradas marcadas y ejecutables antes de
-  quitar ninguna.
+  quitar ninguna. El 3 (oleada final del Plan 5b, auditoría del motor F1–F4 y menores): atributos AXML
+  ilegibles, formatos solo-hash anidados, descriptores DEX de más de 4096 bytes, cabeceras locales fuera
+  de un ZIP analizado y partes del nombre sin leer dejan el resultado parcial; se lee la cabecera PDF en
+  los primeros 1024 bytes y los escapes `#xx` de los nombres PDF. También en el 3 (primera ronda de
+  arreglos de la revisión del motor, antes de publicarse): un `android:permission` de componente que no
+  es una cadena simple y cualquier contenedor reconocido que el motor no abre dejan el resultado parcial;
+  segunda ronda: un componente sin permiso toma el de la aplicación, las firmas cortas se comprueban con
+  su cabecera y se reconocen más contenedores e imágenes.
 
 Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en
 este orden:
 
 ```json
-{"v":1,"kind":"app","analyzer":2,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
+{"v":1,"kind":"app","analyzer":3,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
 ```
 
 | Campo | Significado |
@@ -1265,7 +1452,7 @@ Respuesta de un archivo (`kind` `file`, la de `nativeAnalyzeFileFd`; Plan 5b, Ta
 compacto, con los campos en este orden:
 
 ```json
-{"v":1,"kind":"file","analyzer":2,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
+{"v":1,"kind":"file","analyzer":3,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
  "entries":[{"path":"a.zip!/b","sha256":"<64 hex>"}],"apk":{"package":"com.example","permissions":["…"],
  "accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":null,"trackers":["fake"]},
  "issues":["launcher_unknown"]}
@@ -1355,7 +1542,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | Código | Origen | Significado |
 |--------|--------|-------------|
 | `structure_too_large` | `scan::file` | El archivo pasa de 256 MiB: no se lee nada; solo cuentan su hash y la regla del nombre. |
-| `hash_only_format` | `scan::file` | RAR, 7z, gzip, tar u OLE2 (`.doc`, `.xls`, `.ppt`): sin lector propio, solo cuenta su hash. |
+| `hash_only_format` | `scan::file` | RAR, 7z, gzip, tar u OLE2 (`.doc`, `.xls`, `.ppt`), o cualquier otro contenedor que el motor reconoce y no abre (bzip2, xz, zstd, CAB, ar/deb, cpio, ISO, imágenes de Android…; revisión I2, N4; la lista no es cerrada), el archivo o una entrada a cualquier profundidad: sin lector propio, solo cuenta su hash. |
 | `depth` | `scan::file` | Un comprimido anidado a más de 3 niveles. |
 | `entries` | `scan::file` | Más de 10 000 entradas; el recorrido para. |
 | `total` | `scan::file` | Más de 512 MiB descomprimidos en total; el recorrido para. |
@@ -1366,11 +1553,11 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `unicode_path` | `scan::file` | Los lectores no coinciden en el nombre de una entrada («Unicode Path» o cabecera local). |
 | `duplicate_names` | `scan::file` | Un comprimido repite un nombre de entrada. |
 | `name_too_long` | `scan::file` | Un nombre o ruta de entrada demasiado largos: se hashea, no se recorre. |
-| `dex_invalid` | `scan::file` | Un DEX de primer nivel de un APK que no se puede leer o no es un DEX válido. |
+| `dex_invalid` | `scan::file` | Un DEX de primer nivel de un APK que no se puede leer o no es un DEX válido, o con algún descriptor de tipo que no se leyó (más de 4096 bytes o sin terminar). |
 | `dex_too_large` | `scan::file` | Un DEX de más de 64 MiB, o más de 512 MiB de DEX en el archivo. |
 | `manifest` | `scan::file` | El manifiesto de un APK está repetido, es ilegible o está cortado, o no nombra paquete: sus datos son desconocidos. |
 | `launcher_unknown` | `scan::file` | El manifiesto de un APK se leyó entero, pero si la app muestra icono en el lanzador depende de algo que solo el dispositivo resuelve (una referencia, un `mimeGroup`, un `android:featureFlag`…): `launcher` es `null`, que no es «no oculta». |
-| `unreadable` | `scan::file` | Error de lectura, archivo más corto que su tamaño, comprimido o entrada ilegibles, o cabeceras locales que no coinciden con el directorio central. |
+| `unreadable` | `scan::file` | Error de lectura, archivo más corto que su tamaño, comprimido o entrada ilegibles, cabeceras locales que no coinciden con el directorio central, o una cabecera local de ZIP en unos bytes que no se recorren como ZIP. |
 | `time_limit` | `scan::file` | Venció el plazo (60 s o el que dio la app); el análisis para. |
 | `findings_cap` | `scan::file` | Más de 1000 hallazgos: los demás se descartan. |
 | `result_limit` | respuesta del analizador (Tarea 11) | Algo no cabía en los topes de la respuesta o en sus 256 KiB: se acortaron rutas o se dejó fuera parte (ver «El codificador»). |

@@ -15,6 +15,7 @@ import android.provider.OpenableColumns
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
+import io.github.egt17baa.egtkorin.core.ENGINE_ANALYZER_VERSION
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.NoFilterNative
 import io.github.egt17baa.egtkorin.data.FileFinding
@@ -653,8 +654,8 @@ class PickedScansTest {
             ): AnalyzerOutcome {
                 analysed += bytesOf(fd.fd)
                 val json =
-                    """{"v":1,"kind":"file","analyzer":2,"format":"other","findings":[],"entries":[],"apk":null,""" +
-                        """"issues":[]}"""
+                    """{"v":1,"kind":"file","analyzer":$ENGINE_ANALYZER_VERSION,""" +
+                        """"format":"other","findings":[],"entries":[],"apk":null,"issues":[]}"""
                 return AnalyzerOutcome.Reply(json.toByteArray())
             }
 

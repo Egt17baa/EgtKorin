@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-use korin_core::scan::{TrackerDb, TrackerDbError, dex_type_names};
+use korin_core::scan::{DexTypes, TrackerDb, TrackerDbError, dex_type_names, dex_types};
 use proptest::prelude::*;
 
 #[path = "support/dex.rs"]
@@ -249,10 +249,21 @@ fn descriptor_idx_out_of_range_is_none() {
 }
 
 #[test]
-fn overlong_string_is_skipped() {
+fn overlong_string_is_skipped_and_reported() {
     let long = "L".repeat(5000);
     let d = build_dex(&[NAMES[0], &long, NAMES[2]]);
-    assert_eq!(dex_type_names(&d), Some(s(&[NAMES[0], NAMES[2]])));
+    // Audit M2: the names read are kept, the skip is reported, and the
+    // all-or-nothing reader refuses the partial list.
+    assert_eq!(
+        dex_types(&d),
+        Some(DexTypes {
+            names: s(&[NAMES[0], NAMES[2]]),
+            skipped: true,
+        })
+    );
+    assert_eq!(dex_type_names(&d), None);
+    let d = build_dex(&NAMES);
+    assert!(!dex_types(&d).unwrap().skipped);
 }
 
 #[test]

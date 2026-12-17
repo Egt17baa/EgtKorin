@@ -155,3 +155,17 @@ path = "fuzz_targets/hash_csv.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tracker_db"
+path = "fuzz_targets/tracker_db.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "build_sources"
+path = "fuzz_targets/build_sources.rs"
+test = false
+doc = false
+bench = false

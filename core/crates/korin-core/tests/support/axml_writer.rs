@@ -236,6 +236,9 @@ pub enum A {
     /// typed data is the given string while its raw value is the pair's
     /// value (`None`: no raw value), as a crafted file may write it.
     Typed(&'static str, u32, &'static str, bool),
+    /// In the android namespace, with its resource id, `@null`
+    /// (`TYPE_NULL`, no raw value).
+    Null(&'static str, u32),
 }
 
 /// An element of a manifest tree: name, string attributes, children.
@@ -280,7 +283,11 @@ pub fn permission(v: &'static str) -> (A, &'static str) {
 fn intern_tree(pool: &mut Vec<String>, ids: &mut Vec<u32>, e: &El) {
     for (a, _) in &e.attrs {
         let (n, id) = match a {
-            A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) | A::Typed(n, id, ..) => (*n, *id),
+            A::Android(n, id)
+            | A::Bool(n, id)
+            | A::Ref(n, id)
+            | A::Typed(n, id, ..)
+            | A::Null(n, id) => (*n, *id),
             A::Plain(n) => (*n, 0),
         };
         // Attribute names come first in the pool, as aapt2 lays them out, so
@@ -316,9 +323,11 @@ fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) 
         .iter()
         .map(|(a, v)| {
             let (ns, n, id) = match a {
-                A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) | A::Typed(n, id, ..) => {
-                    (uri, *n, *id)
-                }
+                A::Android(n, id)
+                | A::Bool(n, id)
+                | A::Ref(n, id)
+                | A::Typed(n, id, ..)
+                | A::Null(n, id) => (uri, *n, *id),
                 A::Plain(n) => (NONE, *n, 0),
             };
             let idx = pool
@@ -332,6 +341,7 @@ fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) 
                     (ns, idx, NONE, TYPE_INT_BOOLEAN, data)
                 }
                 A::Ref(..) => (ns, idx, NONE, TYPE_REFERENCE, 0x7f05_0001),
+                A::Null(..) => (ns, idx, NONE, 0x00, 0),
                 A::Typed(_, _, t, has_raw) => {
                     let raw = if *has_raw { find(v) } else { NONE };
                     (ns, idx, raw, 0x03, find(t))
@@ -390,4 +400,137 @@ pub fn app_manifest(utf8: bool, children: Vec<El>) -> Vec<u8> {
             vec![el("application", vec![], children)],
         ),
     )
+}
+
+/// The chunks after the 8-byte XML file header, each whole.
+pub fn chunks(file: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut pos = 8;
+    while pos < file.len() {
+        let size = u32::from_le_bytes(file[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        out.push(file[pos..pos + size].to_vec());
+        pos += size;
+    }
+    out
+}
+
+/// An XML file from its chunks, with the standard 8-byte header.
+pub fn assemble(chunks: &[Vec<u8>]) -> Vec<u8> {
+    let body: Vec<u8> = chunks.concat();
+    let mut out = Vec::new();
+    p16(&mut out, 0x0003);
+    p16(&mut out, 8);
+    p32(&mut out, 8 + body.len() as u32);
+    out.extend(body);
+    out
+}
+
+/// A resource map chunk with `header` bytes of header and these ids.
+pub fn resource_map(header: u16, ids: &[u32]) -> Vec<u8> {
+    let mut rm = Vec::new();
+    p16(&mut rm, 0x0180);
+    p16(&mut rm, header);
+    p32(&mut rm, u32::from(header) + 4 * ids.len() as u32);
+    rm.resize(usize::from(header), 0);
+    for id in ids {
+        p32(&mut rm, *id);
+    }
+    rm
+}
+
+/// The strings of the writer's own pool chunk (canonical, as written by
+/// [`build_tree`]), and whether it is UTF-8.
+pub fn pool_strings(pool: &[u8]) -> (bool, Vec<String>) {
+    let u32_at = |at: usize| u32::from_le_bytes(pool[at..at + 4].try_into().unwrap()) as usize;
+    let (count, utf8, start) = (u32_at(8), u32_at(16) & 0x100 != 0, u32_at(20));
+    let strings = (0..count)
+        .map(|i| {
+            let pos = start + u32_at(28 + 4 * i);
+            if utf8 {
+                let skip = |p: usize| if pool[p] & 0x80 != 0 { 2 } else { 1 };
+                let p = pos + skip(pos);
+                let len = if pool[p] & 0x80 != 0 {
+                    (usize::from(pool[p] & 0x7f) << 8) | usize::from(pool[p + 1])
+                } else {
+                    usize::from(pool[p])
+                };
+                let d = p + skip(p);
+                String::from_utf8(pool[d..d + len].to_vec()).unwrap()
+            } else {
+                let len = usize::from(u16::from_le_bytes([pool[pos], pool[pos + 1]]));
+                let units: Vec<u16> = (0..len)
+                    .map(|k| u16::from_le_bytes([pool[pos + 2 + 2 * k], pool[pos + 3 + 2 * k]]))
+                    .collect();
+                String::from_utf16(&units).unwrap()
+            }
+        })
+        .collect();
+    (utf8, strings)
+}
+
+/// A string record as aapt2 writes it: its lengths, its data and a NUL.
+pub fn record(utf8: bool, s: &str) -> Vec<u8> {
+    let mut r = Vec::new();
+    if utf8 {
+        varint8(&mut r, s.encode_utf16().count());
+        varint8(&mut r, s.len());
+        r.extend_from_slice(s.as_bytes());
+        r.push(0);
+    } else {
+        let units: Vec<u16> = s.encode_utf16().collect();
+        p16(&mut r, units.len() as u16);
+        for u in units {
+            p16(&mut r, u);
+        }
+        p16(&mut r, 0);
+    }
+    r
+}
+
+/// A string pool chunk from raw string data and the offsets of its
+/// strings in it (the data is padded to 4 bytes).
+pub fn raw_pool(utf8: bool, data: &[u8], offsets: &[u32]) -> Vec<u8> {
+    let mut data = data.to_vec();
+    while !data.len().is_multiple_of(4) {
+        data.push(0);
+    }
+    let strings_start = 28 + offsets.len() * 4;
+    let mut c = Vec::new();
+    p16(&mut c, 0x0001);
+    p16(&mut c, 28);
+    p32(&mut c, (strings_start + data.len()) as u32);
+    p32(&mut c, offsets.len() as u32);
+    p32(&mut c, 0);
+    p32(&mut c, if utf8 { 0x100 } else { 0 });
+    p32(&mut c, strings_start as u32);
+    p32(&mut c, 0);
+    for o in offsets {
+        p32(&mut c, *o);
+    }
+    c.extend_from_slice(&data);
+    c
+}
+
+/// `file` with string `target` of its pool written as the raw `rec`
+/// (after `pad` bytes of padding), every other string as aapt2 writes it.
+pub fn with_raw_string(file: &[u8], target: &str, pad: usize, rec: &[u8]) -> Vec<u8> {
+    let mut cs = chunks(file);
+    let (utf8, strings) = pool_strings(&cs[0]);
+    // Every other string first, as aapt2 lays them out; the target last,
+    // so that its padding moves no other string.
+    let mut data = Vec::new();
+    let mut offsets = vec![0; strings.len()];
+    for (i, s) in strings.iter().enumerate().filter(|(_, s)| *s != target) {
+        offsets[i] = data.len() as u32;
+        data.extend(record(utf8, s));
+    }
+    let i = strings
+        .iter()
+        .position(|s| s == target)
+        .expect("target in the pool");
+    data.resize(data.len() + pad, 0x41);
+    offsets[i] = data.len() as u32;
+    data.extend_from_slice(rec);
+    cs[0] = raw_pool(utf8, &data, &offsets);
+    assemble(&cs)
 }

@@ -3,12 +3,15 @@
 //! DNS decision engine: allowlist, category blocklists and upstream forwarding.
 //!
 //! Precedence: categories are checked in priority order (malware, phishing, trackers, ads). A
-//! user allowlist entry allows its name and all subdomains. It overrides a tracker or ad block
-//! whenever it matches, but a malware or phishing block only when the allowlist entry is at least
+//! user allowlist entry allows its name and all subdomains, **only for the categories it was
+//! granted for** (audit stale-trust M5): an exception added while a name was only an ad does not
+//! allow it once a malware or phishing list names it. A plain entry (no categories given) is
+//! granted for trackers and ads only. An entry overrides a tracker or ad block it is granted for
+//! whenever it matches, but a malware or phishing block it is granted for only when it is at least
 //! as specific (has at least as many labels) as the blocking entry: allowing `example.com` does not
 //! unblock `c2.example.com` listed as malware, while allowing `c2.example.com` does.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use crate::dns::packet::{DnsQuery, Parsed, parse_packet};
 use crate::dns::response::{
@@ -40,6 +43,49 @@ fn idx(cat: Category) -> usize {
         Category::Phishing => 1,
         Category::Trackers => 2,
         Category::Ads => 3,
+    }
+}
+
+/// The bit of `cat` in a grant mask.
+fn bit(cat: Category) -> u8 {
+    1 << idx(cat)
+}
+
+/// One user exception: a name (with its subdomains) and the categories it was granted for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowEntry {
+    pub domain: String,
+    /// The categories whose blocks it may override; empty: none.
+    pub categories: Vec<Category>,
+}
+
+impl AllowEntry {
+    pub fn new(domain: &str, categories: &[Category]) -> Self {
+        AllowEntry {
+            domain: domain.to_string(),
+            categories: categories.to_vec(),
+        }
+    }
+
+    fn grant(&self) -> u8 {
+        self.categories.iter().fold(0, |m, &c| m | bit(c))
+    }
+}
+
+/// A plain entry: granted for trackers and ads only. Overriding a malware or phishing block
+/// needs an entry granted for that category.
+impl From<String> for AllowEntry {
+    fn from(domain: String) -> Self {
+        AllowEntry {
+            domain,
+            categories: vec![Category::Trackers, Category::Ads],
+        }
+    }
+}
+
+impl From<&str> for AllowEntry {
+    fn from(domain: &str) -> Self {
+        AllowEntry::from(domain.to_string())
     }
 }
 
@@ -112,9 +158,10 @@ pub struct HandleResult {
 #[derive(Debug)]
 pub struct DnsEngine {
     sets: [DomainSet; 4],
-    /// Normalised user allowlist entries (suffix semantics). Kept as strings: the list is small,
-    /// local and must not be subject to hash collisions.
-    allow: HashSet<Box<str>>,
+    /// Normalised user allowlist entries (suffix semantics) and the categories each was granted
+    /// for (a bit per [`idx`]). Kept as strings: the list is small, local and must not be subject
+    /// to hash collisions.
+    allow: HashMap<Box<str>, u8>,
     /// Label count of the deepest allowlist entry: deeper parents of a query cannot match and are
     /// never hashed.
     allow_max_labels: usize,
@@ -125,7 +172,7 @@ impl DnsEngine {
     pub fn new(mode: BlockMode) -> Self {
         DnsEngine {
             sets: Default::default(),
-            allow: HashSet::new(),
+            allow: HashMap::new(),
             allow_max_labels: 0,
             mode,
         }
@@ -136,40 +183,50 @@ impl DnsEngine {
         self.sets[idx(cat)] = set;
     }
 
-    /// Replaces the user allowlist; invalid entries are dropped.
+    /// Replaces the user allowlist with plain entries, each granted for trackers and ads only
+    /// (see [`AllowEntry`]); invalid entries are dropped.
     pub fn set_allowlist(&mut self, domains: Vec<String>) {
-        self.allow = domains
-            .iter()
-            .filter_map(|d| normalize(d))
-            .map(String::into_boxed_str)
-            .collect();
+        self.set_allow_entries(domains.into_iter().map(AllowEntry::from).collect());
+    }
+
+    /// Replaces the user allowlist; invalid names are dropped, and a name given twice is granted
+    /// the union of its categories.
+    pub fn set_allow_entries(&mut self, entries: Vec<AllowEntry>) {
+        let mut allow: HashMap<Box<str>, u8> = HashMap::with_capacity(entries.len());
+        for e in &entries {
+            if let Some(d) = normalize(&e.domain) {
+                *allow.entry(d.into_boxed_str()).or_default() |= e.grant();
+            }
+        }
+        self.allow = allow;
         self.allow_max_labels = self
             .allow
-            .iter()
+            .keys()
             .map(|d| d.bytes().filter(|&b| b == b'.').count() + 1)
             .max()
             .unwrap_or(0);
     }
 
     /// Label count of the most specific allowlist entry equal to `name` or to a parent of it with at
-    /// least two labels.
-    fn allow_depth(&self, name: &str) -> Option<u8> {
+    /// least two labels whose grant has a bit of `mask`.
+    fn allow_depth(&self, name: &str, mask: u8) -> Option<u8> {
         if self.allow.is_empty() {
             return None;
         }
         name_and_parents(name)
             .skip_while(|&(_, n)| n > self.allow_max_labels)
-            .find(|(p, _)| self.allow.contains(*p))
+            .find(|(p, _)| self.allow.get(*p).is_some_and(|g| g & mask != 0))
             .map(|(_, n)| u8::try_from(n).unwrap_or(u8::MAX))
     }
 
     /// Decision for a normalised query name.
     fn decide(&self, name: &str) -> Decision {
-        let allow = self.allow_depth(name);
         for cat in PRIORITY {
             let Some(block) = self.sets[idx(cat)].matches_normalized(name) else {
                 continue;
             };
+            // Only an entry granted for this category may override its block.
+            let allow = self.allow_depth(name, bit(cat));
             let overridden = match (allow, cat) {
                 (None, _) => false,
                 (Some(a), Category::Malware | Category::Phishing) => a >= block,
@@ -179,7 +236,7 @@ impl DnsEngine {
                 return Decision::Blocked(cat);
             }
         }
-        if allow.is_some() {
+        if self.allow_depth(name, u8::MAX).is_some() {
             Decision::AllowedByUser
         } else {
             Decision::Allowed

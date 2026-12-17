@@ -9,9 +9,12 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::archive::{Entry, EntryNames, Limits, looks_like_zip, walk_bytes_named};
+use super::archive::{
+    Entry, EntryNames, Limits, contains_local_header, looks_like_zip, walk_bytes_named,
+};
 use super::axml::parse_axml;
-use super::dex::dex_type_names;
+use super::dex::dex_types;
+use super::file::is_hash_only;
 use super::trackers::TrackerDb;
 use crate::hashset::{HashSet256, Sha256, sha256_reader};
 
@@ -44,11 +47,16 @@ pub enum Finding {
     },
 }
 
+/// The verdict of a [`ScanReport`]: `Malware` with a known hash, `Risk`
+/// with any other finding, and otherwise `Clean` only when the whole file
+/// was analysed; `Incomplete` when part of it was not (audit F4: what was
+/// not read is never reported clean).
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub enum Verdict {
     Clean,
     Risk,
     Malware,
+    Incomplete,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,14 +98,25 @@ fn basename(path: &str) -> &str {
     after_bang.rsplit('/').next().unwrap_or(after_bang)
 }
 
+/// White space (any Unicode space), the invisible U+200B, U+FEFF and U+2060,
+/// and dots: padding a name can put around an extension so that it reads
+/// as another (CORE-P25).
+fn is_pad(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '.' | '\u{200B}' | '\u{FEFF}' | '\u{2060}')
+}
+
+/// A document extension followed by an executable one, the last two parts
+/// of the base name, each with its padding ([`is_pad`]) trimmed:
+/// `factura.pdf\u{2003}.apk` and `factura.pdf.apk.` count.
 pub(crate) fn has_double_extension(path: &str) -> bool {
     let base = basename(path).to_ascii_lowercase();
-    let Some((rest, last)) = base.rsplit_once('.') else {
+    let Some((rest, last)) = base.trim_end_matches(is_pad).rsplit_once('.') else {
         return false;
     };
-    let Some((_, second)) = rest.rsplit_once('.') else {
+    let Some((_, second)) = rest.trim_end_matches(is_pad).rsplit_once('.') else {
         return false;
     };
+    let (last, second) = (last.trim_matches(is_pad), second.trim_matches(is_pad));
     DOC_EXTS.contains(&second) && EXEC_EXTS.contains(&last)
 }
 
@@ -105,32 +124,63 @@ pub(crate) fn is_delim(b: u8) -> bool {
     b.is_ascii_whitespace() || matches!(b, b'/' | b'(' | b'<' | b'[' | b'>' | b']' | b')' | 0)
 }
 
-/// Positions where `needle` occurs in `hay`. Only positions holding the
-/// needle's first byte (`/` for every caller) are compared.
-fn find_all<'a>(hay: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
-    let first = needle.first().copied();
-    let mut i = 0;
-    std::iter::from_fn(move || {
-        let first = first?;
-        while i < hay.len() {
-            let at = i;
-            i += 1;
-            if hay[at] == first && hay[at..].starts_with(needle) {
-                return Some(at);
+/// Bytes at the start of a file where readers look for the `%PDF-` header.
+const PDF_HEADER_WINDOW: usize = 1024;
+
+/// Whether `head` (the first bytes of a file) has the `%PDF-` header within
+/// its first 1024 bytes, where PDF readers accept it (audit M1: not only at
+/// byte 0).
+pub(crate) fn is_pdf(head: &[u8]) -> bool {
+    head[..head.len().min(PDF_HEADER_WINDOW)]
+        .windows(5)
+        .any(|w| w == b"%PDF-")
+}
+
+/// Decoded bytes of a name the JavaScript rule needs: `JavaScript` and one
+/// more.
+const PDF_NAME_DECODED: usize = b"JavaScript".len() + 1;
+/// Raw bytes after `/` the rule reads to decode them (each may be a `#xx`
+/// escape) and see whether the name ends: what a stream must carry from one
+/// block to the next.
+pub(crate) const PDF_NAME_RAW: usize = 1 + 3 * PDF_NAME_DECODED;
+
+/// Whether the name at `/` (at `buf[0]`) is `/JavaScript…` or `/JS`, with
+/// its `#xx` escapes decoded as PDF readers do (audit M1): `/J#61vaScript`
+/// is `/JavaScript`. A name ends at white space or a delimiter; `/JS` must
+/// end there, `/JavaScript` may go on (as the rule always read it).
+pub(crate) fn pdf_name_is_javascript(buf: &[u8]) -> bool {
+    let hex = |b: u8| char::from(b).to_digit(16);
+    let mut name = [0u8; PDF_NAME_DECODED];
+    let mut n = 0;
+    let mut j = 1;
+    while n < PDF_NAME_DECODED {
+        let Some(&b) = buf.get(j) else { break };
+        if is_delim(b) || matches!(b, b'{' | b'}' | b'%') {
+            break;
+        }
+        let escaped = (b == b'#')
+            .then(|| Some(hex(*buf.get(j + 1)?)? * 16 + hex(*buf.get(j + 2)?)?))
+            .flatten();
+        match escaped {
+            Some(v) => {
+                name[n] = u8::try_from(v).unwrap_or(0);
+                j += 3;
+            }
+            None => {
+                name[n] = b;
+                j += 1;
             }
         }
-        None
-    })
+        n += 1;
+    }
+    name[..n].starts_with(b"JavaScript") || &name[..n] == b"JS"
 }
 
 pub(crate) fn pdf_has_javascript(bytes: &[u8]) -> bool {
-    if !bytes.starts_with(b"%PDF-") {
+    if !is_pdf(bytes) {
         return false;
     }
-    if find_all(bytes, b"/JavaScript").next().is_some() {
-        return true;
-    }
-    find_all(bytes, b"/JS").any(|i| bytes.get(i + 3).is_none_or(|&b| is_delim(b)))
+    (0..bytes.len()).any(|i| bytes[i] == b'/' && pdf_name_is_javascript(&bytes[i..]))
 }
 
 /// Executable formats recognised by their headers.
@@ -241,16 +291,18 @@ impl Findings {
     }
 }
 
-fn verdict_of(findings: &[Finding]) -> Verdict {
+fn verdict_of(findings: &[Finding], incomplete: bool) -> Verdict {
     if findings
         .iter()
         .any(|f| matches!(f, Finding::KnownMalware { .. }))
     {
         Verdict::Malware
-    } else if findings.is_empty() {
-        Verdict::Clean
-    } else {
+    } else if !findings.is_empty() {
         Verdict::Risk
+    } else if incomplete {
+        Verdict::Incomplete
+    } else {
+        Verdict::Clean
     }
 }
 
@@ -322,11 +374,19 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
         });
     }
 
-    let mut incomplete = false;
+    // Audit F2, review I2: a format without a reader here (RAR, 7z, gzip,
+    // tar, OLE2, or another container recognised but not opened), the file
+    // or an entry, was only hashed: its contents were not read.
+    let mut incomplete = is_hash_only(bytes);
     let mut apk = None;
     // A ZIP behind prepended data (found by its end record) is walked too
     // (Task 9 re-review o3); one that does not open leaves the report
     // incomplete.
+    if !looks_like_zip(bytes) && contains_local_header(bytes) {
+        // Audit M5: a ZIP that is not walked (its end record is not at the
+        // end) but that a reader may open by its local headers.
+        incomplete = true;
+    }
     if looks_like_zip(bytes) {
         let manifest_path = format!("{name}!/AndroidManifest.xml");
         let mut manifest: Option<Vec<u8>> = None;
@@ -338,6 +398,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
         let mut hits: Vec<(usize, Hit)> = Vec::new();
         let mut exec_candidates: Vec<(usize, ExecKind)> = Vec::new();
         let mut apk_named: Vec<usize> = Vec::new();
+        let mut hash_only = false;
 
         let walk = walk_bytes_named(
             bytes,
@@ -364,6 +425,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                 if let Some(kind) = exec_kind(content) {
                     exec_candidates.push((idx, kind));
                 }
+                hash_only |= is_hash_only(content);
                 if pdf_has_javascript(content) {
                     hits.push((idx, Hit::PdfJavaScript));
                 }
@@ -373,16 +435,18 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                     manifest = (manifest_seen == 1).then(|| content.to_vec());
                 }
                 if is_top_level(&e.path, name, &names.shown) && names.any(is_classes_dex_name) {
-                    if let Some(names) = dex_type_names(content) {
+                    if let Some(t) = dex_types(content) {
                         // Detect now so only one DEX's descriptors are alive at a time.
-                        tracker_ids.extend(ctx.trackers.detect(&names));
+                        tracker_ids.extend(ctx.trackers.detect(&t.names));
+                        // Audit M2: names not read may be a tracker's.
+                        dex_failed |= t.skipped;
                     } else {
                         dex_failed = true;
                     }
                 }
             },
         );
-        incomplete = walk.incomplete || dex_failed;
+        incomplete |= walk.incomplete || dex_failed || hash_only;
         // Entries whose names were too long to record are still hashed.
         for e in &walk.unrecorded {
             if ctx.hashes.contains(&e.sha256) {
@@ -479,7 +543,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
     incomplete |= findings.capped;
     let findings = findings.list;
     ScanReport {
-        verdict: verdict_of(&findings),
+        verdict: verdict_of(&findings, incomplete),
         sha256: hex::encode(top),
         findings,
         apk,
@@ -525,7 +589,7 @@ fn hash_only(name: &str, reader: impl Read, ctx: &ScanContext) -> io::Result<Sca
         });
     }
     Ok(ScanReport {
-        verdict: verdict_of(&findings),
+        verdict: verdict_of(&findings, true),
         sha256: hex::encode(hash),
         findings,
         apk: None,

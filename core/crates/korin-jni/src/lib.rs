@@ -761,7 +761,7 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeA
 }
 
 /// `KorinNative.nativeNameFindings(name: String): Int`:
-/// [`api::name_findings`]. The name is measured (at most 1024 UTF-16 units)
+/// [`api::name_findings`]. The name is measured (at most 4096 UTF-16 units)
 /// before it is copied.
 // SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
 // `(Ljava/lang/String;)I` (receiver first).

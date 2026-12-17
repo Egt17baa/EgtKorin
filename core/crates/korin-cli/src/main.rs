@@ -15,7 +15,7 @@ use korin_core::scan::{Limits, ScanContext, TrackerDb, Verdict as ScanVerdict, s
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin lists build --sources <sources.json> --downloads <dir> --own <dir> --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> [--previous <manifest.json> [--previous-dir <dir>]] [--min-ratio <0..1>] [--hashes-allow <file>]\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>\n       korin manifest check <manifest.json> --max-future-hours <n>\n       korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...";
+const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin lists build --sources <sources.json> --downloads <dir> --own <dir> --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> [--previous <manifest.json> --previous-sources <build.out> [--previous-dir <dir>]] [--min-ratio <0..1>] [--hashes-allow <file>] [--source-min-ratio <0..1>] [--source-min-entries <n>] [--max-excluded-ratio <0..1>] [--max-skipped-ratio <0..1>]\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>\n       korin manifest check <manifest.json> --max-future-hours <n>\n       korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -575,19 +575,22 @@ fn scan(args: &[String]) -> ExitCode {
     };
 
     // Exit code: 2 if any path is malware, so a malware hit is never hidden
-    // by an unreadable path; otherwise 3 if any path could not be scanned, so
-    // an incomplete scan never exits clean; otherwise the worst verdict (0
-    // clean, 1 risk). Every I/O error is reported on stderr.
+    // by an unreadable path; otherwise 3 if any path could not be scanned;
+    // otherwise 1 if any path has a finding; otherwise 4 if any path was not
+    // analysed whole (audit F4); 0 only when every path was analysed whole
+    // and is clean. Every I/O error is reported on stderr.
     let mut worst = 0u8;
+    let mut incomplete = false;
     let mut io_error = false;
     for path in &a.paths {
         match scan_path(std::path::Path::new(path), &ctx, a.max_full_scan) {
             Ok(report) => {
                 let code = match report.verdict {
-                    ScanVerdict::Clean => 0,
+                    ScanVerdict::Clean | ScanVerdict::Incomplete => 0,
                     ScanVerdict::Risk => 1,
                     ScanVerdict::Malware => 2,
                 };
+                incomplete |= report.incomplete;
                 worst = worst.max(code);
                 let line = serde_json::json!({ "path": path, "report": report });
                 println!("{line}");
@@ -598,10 +601,11 @@ fn scan(args: &[String]) -> ExitCode {
             }
         }
     }
-    ExitCode::from(match (worst, io_error) {
-        (2, _) => 2,
-        (_, true) => 3,
-        (w, false) => w,
+    ExitCode::from(match (worst, io_error, incomplete) {
+        (2, _, _) => 2,
+        (_, true, _) => 3,
+        (0, false, true) => 4,
+        (w, false, _) => w,
     })
 }
 

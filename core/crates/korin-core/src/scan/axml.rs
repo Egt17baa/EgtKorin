@@ -12,8 +12,18 @@ const RES_STRING_POOL: u16 = 0x0001;
 const RES_XML_START_ELEMENT: u16 = 0x0102;
 const RES_XML_END_ELEMENT: u16 = 0x0103;
 const RES_XML_RESOURCE_MAP: u16 = 0x0180;
+/// XML node chunk types: namespace start and end, element start and end,
+/// CDATA.
+const RES_XML_FIRST_NODE: u16 = 0x0100;
+const RES_XML_LAST_NODE: u16 = 0x0104;
+const RES_XML_END_NAMESPACE: u16 = 0x0101;
 const UTF8_FLAG: u32 = 0x100;
 const TYPE_STRING: u8 = 0x03;
+/// `TypedValue.TYPE_NULL` (`@null`, or no data).
+const TYPE_NULL: u8 = 0x00;
+/// `TYPE_FLOAT`, `TYPE_DIMENSION`, `TYPE_FRACTION`: plain numbers.
+const TYPE_FLOAT: u8 = 0x04;
+const TYPE_FRACTION: u8 = 0x06;
 const NO_VALUE: u32 = 0xFFFF_FFFF;
 const ANDROID_NAME_RES_ID: u32 = 0x0101_0003;
 const ANDROID_PERMISSION_RES_ID: u32 = 0x0101_0006;
@@ -54,8 +64,9 @@ pub struct ManifestInfo {
     /// Sorted, deduplicated, non-empty (at most 1024 distinct).
     pub permissions: Vec<String>,
     /// Parsing stopped collecting early: the decode budget ran out, more than 1024 distinct
-    /// permissions were declared, or a malformed chunk ended the walk. What was found is kept,
-    /// but the list may be incomplete.
+    /// permissions were declared, or a malformed chunk ended the walk; or an element was not
+    /// read whole: a name, an attribute table or a wanted value that cannot be read (audit
+    /// F1). What was found is kept, but the facts may be incomplete.
     pub truncated: bool,
     /// A `service` whose `android:permission` is `BIND_ACCESSIBILITY_SERVICE`.
     pub accessibility_service: bool,
@@ -90,9 +101,11 @@ fn u32_at(b: &[u8], off: usize) -> Option<u32> {
 struct StringPool<'a> {
     chunk: &'a [u8],
     count: u32,
+    style_count: u32,
     utf8: bool,
     offsets_start: usize,
     strings_start: usize,
+    styles_start: usize,
 }
 
 impl<'a> StringPool<'a> {
@@ -106,9 +119,69 @@ impl<'a> StringPool<'a> {
         Some(StringPool {
             chunk,
             count,
+            style_count: u32_at(chunk, 12)?,
             utf8: flags & UTF8_FLAG != 0,
             offsets_start: header_size,
             strings_start,
+            styles_start: usize::try_from(u32_at(chunk, 24)?).ok()?,
+        })
+    }
+
+    /// Whether `idx` names a string of this pool.
+    fn has(&self, idx: u32) -> bool {
+        idx < self.count
+    }
+
+    /// Review S1 (fix round 5): whether every string is in the exact form
+    /// aapt2 writes, so that this parser and Android read the same text.
+    /// The offsets end where the string data starts; the string data ends
+    /// where the styles start (or at the end of the chunk without styles);
+    /// each string lies inside it, with minimal lengths, its terminator at
+    /// its declared length and no NUL before it; UTF-8 is strict (no
+    /// overlong form, no surrogate) with a UTF-16 length that matches;
+    /// UTF-16 is at an even offset with no lone surrogate. Strings may not
+    /// overlap: the bytes checked never exceed the string data, so the
+    /// check is linear in the chunk.
+    fn canonical(&self) -> bool {
+        let Some(idx_end) = (self.count as usize)
+            .checked_add(self.style_count as usize)
+            .and_then(|n| n.checked_mul(4))
+            .and_then(|n| n.checked_add(self.offsets_start))
+        else {
+            return false;
+        };
+        if self.count == 0 {
+            return self.style_count == 0;
+        }
+        let end = if self.style_count == 0 {
+            if self.styles_start != 0 {
+                return false;
+            }
+            self.chunk.len()
+        } else {
+            self.styles_start
+        };
+        if self.strings_start != idx_end || end <= self.strings_start || end > self.chunk.len() {
+            return false;
+        }
+        let data = &self.chunk[self.strings_start..end];
+        let mut budget = data.len();
+        (0..self.count).all(|i| {
+            let Some(rel) = u32_at(self.chunk, self.offsets_start + 4 * i as usize)
+                .and_then(|r| usize::try_from(r).ok())
+            else {
+                return false;
+            };
+            let used = if self.utf8 {
+                canonical_utf8(data, rel)
+            } else {
+                canonical_utf16(data, rel)
+            };
+            used.is_some_and(|n| {
+                let fits = n <= budget;
+                budget = budget.saturating_sub(n);
+                fits
+            })
         })
     }
 
@@ -211,17 +284,98 @@ impl<'a> StringPool<'a> {
     }
 }
 
+/// A length prefix of a UTF-8 pool string in its minimal form: one byte up
+/// to 0x7f, else two with the high bit set. Value and bytes used.
+fn canonical_len8(data: &[u8], pos: usize) -> Option<(usize, usize)> {
+    let b0 = *data.get(pos)?;
+    if b0 & 0x80 == 0 {
+        return Some((usize::from(b0), 1));
+    }
+    let n = (usize::from(b0 & 0x7f) << 8) | usize::from(*data.get(pos.checked_add(1)?)?);
+    (n > 0x7f).then_some((n, 2))
+}
+
+/// The bytes the canonical UTF-8 string at `pos` of `data` takes, from its
+/// lengths to its terminator; `None` when it is not canonical.
+fn canonical_utf8(data: &[u8], pos: usize) -> Option<usize> {
+    let (units, n1) = canonical_len8(data, pos)?;
+    let (len, n2) = canonical_len8(data, pos.checked_add(n1)?)?;
+    let start = pos.checked_add(n1 + n2)?;
+    let bytes = data.get(start..start.checked_add(len)?)?;
+    let text = std::str::from_utf8(bytes).ok()?;
+    (data.get(start + len) == Some(&0)
+        && !bytes.contains(&0)
+        && text.encode_utf16().count() == units)
+        .then_some(n1 + n2 + len + 1)
+}
+
+/// The bytes the canonical UTF-16 string at `pos` of `data` takes; `None`
+/// when it is not canonical.
+fn canonical_utf16(data: &[u8], pos: usize) -> Option<usize> {
+    if !pos.is_multiple_of(2) {
+        return None;
+    }
+    let first = usize::from(u16_at(data, pos)?);
+    let (len, n) = if first & 0x8000 == 0 {
+        (first, 2)
+    } else {
+        let len = ((first & 0x7fff) << 16) | usize::from(u16_at(data, pos.checked_add(2)?)?);
+        if len <= 0x7fff {
+            return None;
+        }
+        (len, 4)
+    };
+    let start = pos.checked_add(n)?;
+    let bytes = data.get(start..start.checked_add(len.checked_mul(2)?)?)?;
+    let units = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c));
+    let whole = char::decode_utf16(units).all(|c| c.is_ok_and(|c| c != '\0'));
+    (whole && u16_at(data, start + 2 * len) == Some(0)).then_some(n + 2 * len + 2)
+}
+
+/// Review S1: whether every string a node names is in the pool: an
+/// element's namespace and name and each attribute's namespace, name, raw
+/// value and string value; a namespace node's prefix and URI. A missing
+/// namespace or raw value (`NO_VALUE`) is allowed where Android allows it.
+fn references_ok(ty: u16, chunk: &[u8], hs: usize, pool: &StringPool<'_>) -> bool {
+    let opt = |i: u32| i == NO_VALUE || pool.has(i);
+    let at = |o: usize| hs.checked_add(o).and_then(|o| u32_at(chunk, o));
+    match ty {
+        RES_XML_START_ELEMENT => {
+            at(0).is_some_and(opt)
+                && at(4).is_some_and(|i| pool.has(i))
+                && attributes(chunk, hs).is_some_and(|mut attrs| {
+                    attrs.all(|a| {
+                        opt(a.ns)
+                            && pool.has(a.name)
+                            && opt(a.raw)
+                            && (a.data_type != TYPE_STRING || pool.has(a.data))
+                    })
+                })
+        }
+        RES_XML_FIRST_NODE | RES_XML_END_NAMESPACE => {
+            at(0).is_some_and(opt) && at(4).is_some_and(|i| pool.has(i))
+        }
+        _ => true,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     Manifest,
+    Application,
     Permission,
     Service,
     Receiver,
 }
 
 fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
-    const NAMES: [(&[u8], Kind); 5] = [
+    const NAMES: [(&[u8], Kind); 6] = [
         (b"manifest", Kind::Manifest),
+        (b"application", Kind::Application),
         (b"uses-permission", Kind::Permission),
         (b"uses-permission-sdk-23", Kind::Permission),
         (b"service", Kind::Service),
@@ -623,8 +777,12 @@ struct Attr {
     data: u32,
 }
 
-/// The attributes of the start element `chunk` (extension at `ext`), up to
-/// the first that does not fit in the chunk.
+/// The attributes of the start element `chunk` (extension at `ext`).
+/// `None` when they cannot all be read: an `attributeSize` under 20 (which
+/// Android still reads, each attribute at `attributeStart + attributeSize *
+/// i`; audit F1), or an attribute that does not fit in the chunk. A caller
+/// that needs them must then treat the element as unread, never as an
+/// element without attributes.
 fn attributes(chunk: &[u8], ext: usize) -> Option<impl Iterator<Item = Attr> + '_> {
     let attr_start = usize::from(u16_at(chunk, ext.checked_add(8)?)?);
     let attr_size = usize::from(u16_at(chunk, ext.checked_add(10)?)?);
@@ -633,6 +791,15 @@ fn attributes(chunk: &[u8], ext: usize) -> Option<impl Iterator<Item = Attr> + '
         return None;
     }
     let base = ext.checked_add(attr_start)?;
+    if let Some(last) = attr_count.checked_sub(1) {
+        let end = last
+            .checked_mul(attr_size)
+            .and_then(|o| base.checked_add(o))
+            .and_then(|a| a.checked_add(ATTR_MIN_SIZE))?;
+        if end > chunk.len() {
+            return None;
+        }
+    }
     Some((0..attr_count).map_while(move |i| {
         let a = i.checked_mul(attr_size).and_then(|o| base.checked_add(o))?;
         if a.checked_add(ATTR_MIN_SIZE)? > chunk.len() {
@@ -659,14 +826,13 @@ fn attributes(chunk: &[u8], ext: usize) -> Option<impl Iterator<Item = Attr> + '
     }))
 }
 
-/// `android:permission`, the attribute Android reads by its resource id; an
-/// attribute without one counts when it is named `permission` (more than
-/// Android reads, never less).
+/// An attribute that could be `android:permission` (review R1, worst
+/// case): its resource id, or its name `permission` in any namespace and
+/// with any resource id. Android reads only the first; this counts them
+/// all, never less.
 fn is_permission_attr(pool: &StringPool<'_>, res_map: Option<&[u8]>, a: &Attr) -> bool {
-    match res_id(res_map, a.name) {
-        Some(id) if id != 0 => id == ANDROID_PERMISSION_RES_ID,
-        _ => pool.eq_ascii(a.name, b"permission"),
-    }
+    res_id(res_map, a.name) == Some(ANDROID_PERMISSION_RES_ID)
+        || pool.eq_ascii(a.name, b"permission")
 }
 
 /// Whether a component is enabled for Android.
@@ -717,7 +883,15 @@ fn is_android_name_attr(pool: &StringPool<'_>, a: &Attr) -> bool {
     pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"name")
 }
 
-/// The facts of a `service` or `receiver` start element.
+/// The facts of a `service`, `receiver` or `application` start element.
+/// Attributes that cannot be read, a permission value that cannot be read,
+/// or one that is not a plain string (review I1: a reference only the
+/// device resolves), leave the manifest truncated (audit F1): the
+/// capability may be there. Several attributes that could be the
+/// permission are ambiguous (which one Android reads depends on their
+/// order and resource ids) and truncate too. An application's permission
+/// strings go to [`AppPermission`], a worst-case union applied to every
+/// service and receiver once the manifest is walked (review N1, R1).
 fn handle_component(
     kind: Kind,
     chunk: &[u8],
@@ -725,25 +899,126 @@ fn handle_component(
     pool: &StringPool<'_>,
     res_map: Option<&[u8]>,
     info: &mut ManifestInfo,
+    app: &mut AppPermission,
 ) -> Option<()> {
+    let Some(attrs) = attributes(chunk, ext) else {
+        info.truncated = true;
+        return None;
+    };
+    let mut found = 0usize;
+    let mut bind = Bind::default();
+    for a in attrs {
+        if !is_permission_attr(pool, res_map, &a) {
+            continue;
+        }
+        found += 1;
+        match permission_value(pool, &a) {
+            PermissionValue::Null | PermissionValue::Number => {}
+            PermissionValue::String(v) => bind.add(pool, v),
+            // Review I1: a reference only the device resolves, or a string
+            // that cannot be read: the capability may be there.
+            PermissionValue::Unknown => info.truncated = true,
+        }
+    }
+    if found > 1 {
+        info.truncated = true;
+    }
     match kind {
-        Kind::Service | Kind::Receiver => {
-            for a in attributes(chunk, ext)? {
-                let Some(v) = a.value else { continue };
-                if !is_permission_attr(pool, res_map, &a) {
-                    continue;
-                }
-                if kind == Kind::Service {
-                    info.accessibility_service |= pool.eq_ascii(v, BIND_ACCESSIBILITY);
-                    info.notification_listener |= pool.eq_ascii(v, BIND_LISTENER);
-                } else {
-                    info.device_admin |= pool.eq_ascii(v, BIND_DEVICE_ADMIN);
-                }
-            }
+        Kind::Application => {
+            app.applications = app.applications.saturating_add(1);
+            app.with_permission |= found > 0;
+            app.bind.merge(bind);
+        }
+        Kind::Service => {
+            app.service = true;
+            info.accessibility_service |= bind.accessibility;
+            info.notification_listener |= bind.listener;
+        }
+        Kind::Receiver => {
+            app.receiver = true;
+            info.device_admin |= bind.device_admin;
         }
         Kind::Manifest | Kind::Permission => {}
     }
     Some(())
+}
+
+/// The BIND permissions a set of permission strings names.
+#[derive(Default, Clone, Copy)]
+struct Bind {
+    accessibility: bool,
+    listener: bool,
+    device_admin: bool,
+}
+
+impl Bind {
+    fn add(&mut self, pool: &StringPool<'_>, v: u32) {
+        self.accessibility |= pool.eq_ascii(v, BIND_ACCESSIBILITY);
+        self.listener |= pool.eq_ascii(v, BIND_LISTENER);
+        self.device_admin |= pool.eq_ascii(v, BIND_DEVICE_ADMIN);
+    }
+
+    fn merge(&mut self, o: Bind) {
+        self.accessibility |= o.accessibility;
+        self.listener |= o.listener;
+        self.device_admin |= o.device_admin;
+    }
+}
+
+/// What every `<application>` in the manifest gives its components
+/// (review N1, R1). Android gives the permission of the one it takes to
+/// each service or receiver without its own; which one it takes, and
+/// whether a component's own is read, depends on the tree and attribute
+/// order. So the BIND permissions of any application count for every
+/// service and receiver (a false capability is acceptable, a missed one
+/// is not), and a second application where one has a permission is
+/// ambiguous: truncated.
+#[derive(Default)]
+struct AppPermission {
+    applications: usize,
+    with_permission: bool,
+    bind: Bind,
+    service: bool,
+    receiver: bool,
+}
+
+impl AppPermission {
+    fn apply(&self, info: &mut ManifestInfo) {
+        if self.service {
+            info.accessibility_service |= self.bind.accessibility;
+            info.notification_listener |= self.bind.listener;
+        }
+        if self.receiver {
+            info.device_admin |= self.bind.device_admin;
+        }
+        if self.applications > 1 && self.with_permission {
+            info.truncated = true;
+        }
+    }
+}
+
+/// An `android:permission` value as Android reads it
+/// (`getNonConfigurationString`, after `obtainAttributes` resolves
+/// references on the device).
+enum PermissionValue {
+    /// `@null` (`TYPE_NULL`): no permission.
+    Null,
+    /// A number, coerced to a string that is never a permission name.
+    Number,
+    /// A readable string (its pool index).
+    String(u32),
+    /// A reference, an attribute, an unknown type, or a string that cannot
+    /// be read.
+    Unknown,
+}
+
+fn permission_value(pool: &StringPool<'_>, a: &Attr) -> PermissionValue {
+    match a.data_type {
+        TYPE_STRING if pool.is_empty_str(a.data).is_some() => PermissionValue::String(a.data),
+        TYPE_NULL => PermissionValue::Null,
+        TYPE_FLOAT..=TYPE_FRACTION | TYPE_FIRST_INT..=TYPE_LAST_INT => PermissionValue::Number,
+        _ => PermissionValue::Unknown,
+    }
 }
 
 /// The elements whose presence decides a launcher: a feature flag on one
@@ -866,19 +1141,31 @@ fn handle_start(
     perms: &mut BTreeSet<String>,
     dec: &mut Decoded,
     comp: &mut Components,
+    app: &mut AppPermission,
 ) -> Option<()> {
     let ext = header_size;
     let Some(name_idx) = ext.checked_add(4).and_then(|o| u32_at(chunk, o)) else {
-        // No name: no loop knows it.
+        // No name: no loop knows it, and it may be a `uses-permission`.
         comp.start(None, false, || Enabled::Unknown);
+        info.truncated = true;
         return None;
     };
     launcher_start(chunk, ext, pool, res_map, name_idx, comp);
+    if pool.is_empty_str(name_idx).is_none() {
+        // A name that cannot be read may be any of the kinds below.
+        info.truncated = true;
+        return None;
+    }
     let kind = element_kind(pool, name_idx)?;
     if !matches!(kind, Kind::Manifest | Kind::Permission) {
-        return handle_component(kind, chunk, ext, pool, res_map, info);
+        return handle_component(kind, chunk, ext, pool, res_map, info, app);
     }
-    for a in attributes(chunk, ext)? {
+    let Some(attrs) = attributes(chunk, ext) else {
+        // Audit F1: its package or permission may be there.
+        info.truncated = true;
+        return None;
+    };
+    for a in attrs {
         let wanted = match kind {
             Kind::Manifest => pool.eq_ascii(a.name, b"package"),
             _ => {
@@ -902,6 +1189,9 @@ fn handle_start(
         }
         dec.spent = dec.spent.saturating_add(VALUE_COST);
         let Some(value) = pool.get(value_idx) else {
+            // Audit M3: a wanted value (longer than `MAX_STR`, invalid
+            // UTF-8 or UTF-16, out of the pool) that is not decoded.
+            info.truncated = true;
             continue;
         };
         dec.spent = dec.spent.saturating_add(value.len());
@@ -924,8 +1214,56 @@ fn handle_start(
     Some(())
 }
 
+/// Review N1 (fix round 4): whether the chunks follow the canonical layout
+/// aapt2 writes: an 8-byte file header, one string pool first (header 28),
+/// at most one resource map right after it (header 8), then only XML nodes
+/// with 16-byte headers. Android takes the last pool and map before the
+/// first node and skips them after it, while this parser keeps its own
+/// choice; any other layout could make the two read different strings or
+/// ids, so it leaves the manifest truncated instead of copying Android.
+struct Layout {
+    ok: bool,
+    chunks: usize,
+    maps: usize,
+    nodes: bool,
+}
+
+impl Layout {
+    fn new(file_header: usize) -> Self {
+        Layout {
+            ok: file_header == 8,
+            chunks: 0,
+            maps: 0,
+            nodes: false,
+        }
+    }
+
+    fn chunk(&mut self, ty: u16, hs: usize) {
+        let fits = match ty {
+            RES_STRING_POOL => self.chunks == 0 && hs == 28,
+            RES_XML_RESOURCE_MAP => self.chunks == 1 && hs == 8,
+            RES_XML_FIRST_NODE..=RES_XML_LAST_NODE => {
+                self.nodes = true;
+                self.chunks > 0 && hs == 16
+            }
+            _ => false,
+        };
+        if ty == RES_XML_RESOURCE_MAP {
+            self.maps += 1;
+        }
+        self.ok &= fits && !(self.nodes && ty == RES_XML_RESOURCE_MAP) && self.maps <= 1;
+        self.chunks += 1;
+    }
+
+    fn canonical(&self) -> bool {
+        self.ok && self.chunks > 0
+    }
+}
+
 /// Parse a binary AndroidManifest. Returns `None` when the buffer is not a
 /// valid AXML file header, or when parsing stopped early with nothing found.
+/// A chunk layout other than the canonical one leaves it truncated
+/// (review N1).
 pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     if u16_at(bytes, 0)? != RES_XML {
         return None;
@@ -943,8 +1281,13 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     let mut res_map: Option<&[u8]> = None;
     let mut dec = Decoded::default();
     let mut comp = Components::default();
+    let mut app = AppPermission::default();
     let mut pos = file_header;
     let mut clean = true;
+    let mut layout = Layout::new(file_header);
+    // Review S1: a string not in aapt2's form, or a node naming a string
+    // the pool does not have.
+    let mut divergent = false;
 
     while pos < total {
         let (Some(ty), Some(hs), Some(sz)) =
@@ -968,6 +1311,12 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             clean = false;
             break;
         }
+        layout.chunk(ty, hs);
+        if let Some(p) = pool.as_ref()
+            && !references_ok(ty, chunk, hs, p)
+        {
+            divergent = true;
+        }
         if dec.exhausted() {
             info.truncated = true;
             break; // stop collecting, keep what was found
@@ -976,20 +1325,34 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             RES_STRING_POOL => {
                 if pool.is_none() {
                     pool = StringPool::parse(chunk, hs);
+                    // Review S1: strings not in aapt2's form may read
+                    // otherwise on the device.
+                    if !pool.as_ref().is_some_and(StringPool::canonical) {
+                        divergent = true;
+                    }
                 }
             }
             RES_XML_RESOURCE_MAP => res_map = chunk.get(hs..),
             RES_XML_START_ELEMENT if hs >= 16 => {
                 comp.depth = comp.depth.saturating_add(1);
+                // Audit F1: an element whose attributes cannot all be read
+                // is not read whole, whatever it is.
+                if attributes(chunk, hs).is_none() {
+                    info.truncated = true;
+                }
                 if let Some(p) = pool.as_ref() {
                     let _ = handle_start(
-                        chunk, hs, p, res_map, &mut info, &mut perms, &mut dec, &mut comp,
+                        chunk, hs, p, res_map, &mut info, &mut perms, &mut dec, &mut comp, &mut app,
                     );
                 } else {
+                    // No string pool: the element may be anything.
                     comp.start(None, false, || Enabled::Unknown);
+                    info.truncated = true;
                 }
             }
             RES_XML_END_ELEMENT if hs >= 16 => comp.end(),
+            // An element node too short to read: what it holds is unknown.
+            RES_XML_START_ELEMENT | RES_XML_END_ELEMENT => info.truncated = true,
             _ => {}
         }
         pos = end;
@@ -1000,8 +1363,16 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
         return None;
     }
     // A malformed chunk stopped the walk: whatever followed it was never seen.
-    info.truncated |= !clean;
-    info.launcher = comp.launcher(info.truncated);
+    // Where Android may read other strings or ids than this parse (review
+    // N1, S1), even a launcher found here may not be there: unknown.
+    let divergent = divergent || !layout.canonical();
+    info.truncated |= !clean || divergent;
+    app.apply(&mut info);
+    info.launcher = if divergent {
+        None
+    } else {
+        comp.launcher(info.truncated)
+    };
     Some(info)
 }
 

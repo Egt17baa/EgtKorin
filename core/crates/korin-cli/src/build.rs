@@ -25,6 +25,17 @@ const OWN_LICENSE: &str = "Apache-2.0";
 const OWN_URL_PREFIX: &str = "https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/";
 const LEGAL_PREFIX: &str = "docs/legal/fuentes-de-datos.md#";
 const DEFAULT_MIN_RATIO: f64 = 0.5;
+/// Default of `--source-min-ratio`: a source may not drop below half of its
+/// valid entries in the previous build (`--previous-sources`).
+const DEFAULT_SOURCE_MIN_RATIO: f64 = 0.5;
+/// Default of `--source-min-entries`: the floor of every published source.
+const DEFAULT_SOURCE_MIN_ENTRIES: usize = 1;
+/// Default of `--max-excluded-ratio`: an exclusion removes at most a fifth
+/// of a source.
+const DEFAULT_MAX_EXCLUDED_RATIO: f64 = 0.2;
+/// Default of `--max-skipped-ratio`: at most half of a source's lines may be
+/// rejected (more is a format change upstream).
+const DEFAULT_MAX_SKIPPED_RATIO: f64 = 0.5;
 
 /// Why a build failed. Maps to the process exit code.
 #[derive(Debug)]
@@ -139,10 +150,27 @@ struct BuildArgs {
     min_ratio: f64,
     hashes_allow: Option<PathBuf>,
     previous_dir: Option<PathBuf>,
+    previous_sources: Option<PathBuf>,
+    bounds: SourceBounds,
+}
+
+/// Per-source safety bounds (CI audit I1, I2, M7): a source that breaks one
+/// fails the build closed, so a list missing most of a source is never
+/// published as current.
+#[derive(Clone, Copy)]
+struct SourceBounds {
+    /// Lowest share of its previous valid entries a source may keep.
+    min_ratio: f64,
+    /// Fewest valid entries a published source may have.
+    min_entries: usize,
+    /// Largest share of a source's entries its exclusions may remove.
+    max_excluded_ratio: f64,
+    /// Largest share of a source's lines that may be rejected.
+    max_skipped_ratio: f64,
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 10] = [
+    const NAMES: [&str; 15] = [
         "--sources",
         "--downloads",
         "--own",
@@ -153,8 +181,13 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--min-ratio",
         "--hashes-allow",
         "--previous-dir",
+        "--previous-sources",
+        "--source-min-ratio",
+        "--source-min-entries",
+        "--max-excluded-ratio",
+        "--max-skipped-ratio",
     ];
-    let mut vals: [Option<&str>; 10] = [None; 10];
+    let mut vals: [Option<&str>; 15] = [None; 15];
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let i = NAMES
@@ -184,15 +217,46 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
             "invalid --generated-at {generated_at:?}: expected YYYY-MM-DDTHH:MM:SSZ"
         )));
     }
-    let min_ratio = match vals[7] {
-        None => DEFAULT_MIN_RATIO,
-        Some(v) => match v.parse::<f64>() {
-            Ok(r) if (0.0..=1.0).contains(&r) => r,
-            _ => return Err(usage(format!("invalid --min-ratio {v:?}: expected 0..=1"))),
+    let ratio = |i: usize, default: f64| -> Result<f64, BuildError> {
+        match vals[i] {
+            None => Ok(default),
+            Some(v) => match v.parse::<f64>() {
+                Ok(r) if (0.0..=1.0).contains(&r) => Ok(r),
+                _ => Err(usage(format!(
+                    "invalid {} {v:?}: expected 0..=1",
+                    NAMES.get(i).unwrap_or(&"")
+                ))),
+            },
+        }
+    };
+    let min_ratio = ratio(7, DEFAULT_MIN_RATIO)?;
+    let bounds = SourceBounds {
+        min_ratio: ratio(11, DEFAULT_SOURCE_MIN_RATIO)?,
+        min_entries: match vals[12] {
+            None => DEFAULT_SOURCE_MIN_ENTRIES,
+            Some(v) => v.parse::<usize>().map_err(|_| {
+                usage(format!(
+                    "invalid --source-min-entries {v:?}: expected a whole number"
+                ))
+            })?,
         },
+        max_excluded_ratio: ratio(13, DEFAULT_MAX_EXCLUDED_RATIO)?,
+        max_skipped_ratio: ratio(14, DEFAULT_MAX_SKIPPED_RATIO)?,
     };
     if vals[9].is_some() && vals[6].is_none() {
         return Err(usage("--previous-dir needs --previous".into()));
+    }
+    // Review I4: a build against a published state compares every source
+    // with its previous count; without them the check would be off.
+    if vals[6].is_some() && vals[10].is_none() {
+        return Err(usage(
+            "--previous needs --previous-sources (the previous build's stdout)".into(),
+        ));
+    }
+    // Review N2: the counts are only a baseline for the manifest they were
+    // built with.
+    if vals[10].is_some() && vals[6].is_none() {
+        return Err(usage("--previous-sources needs --previous".into()));
     }
     Ok(BuildArgs {
         sources: req(0)?.into(),
@@ -205,6 +269,8 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         min_ratio,
         hashes_allow: vals[8].map(PathBuf::from),
         previous_dir: vals[9].map(PathBuf::from),
+        previous_sources: vals[10].map(PathBuf::from),
+        bounds,
     })
 }
 
@@ -708,13 +774,31 @@ fn parse_exclusion(
             "excluded source {id} has no valid entries: refusing to publish without the subtraction"
         )));
     }
+    // CI audit I2: a one-label suffix (`||com^`) would erase a whole TLD
+    // from the sources that exclude it.
+    if let Some((name, _)) = entries
+        .iter()
+        .find(|(name, kind)| *kind == MatchKind::Suffix && !name.contains('.'))
+    {
+        return Err(BuildError::Safety(format!(
+            "excluded source {id} names the one-label suffix {name:?}: refusing to subtract a whole TLD"
+        )));
+    }
     Ok(entries)
+}
+
+/// Whether `part` is more than `ratio` of `whole` (counts far below 2^53:
+/// the casts are exact).
+#[allow(clippy::cast_precision_loss)]
+fn over_share(part: usize, whole: usize, ratio: f64) -> bool {
+    part as f64 > ratio * whole as f64
 }
 
 fn collect_inputs(
     sources: &SourcesFile,
     downloads: &Path,
     own: &Path,
+    bounds: SourceBounds,
 ) -> Result<(HashMap<ListKind, KindInput>, Vec<SourceReport>), BuildError> {
     // Domains of every source named in some `exclude`, read once.
     let mut excluded: HashMap<&str, Vec<(String, MatchKind)>> = HashMap::new();
@@ -749,7 +833,16 @@ fn collect_inputs(
                         ex.add(excluded.get(id.as_str()).map_or(&[], Vec::as_slice));
                     }
                     domains.retain(|(name, _)| !ex.covers(name));
-                    acc.removed_excluded += n - domains.len();
+                    let removed = n - domains.len();
+                    // CI audit I2: an exclusion trims a source, it never
+                    // erases most of it.
+                    if over_share(removed, n, bounds.max_excluded_ratio) {
+                        return Err(BuildError::Safety(format!(
+                            "source {}: its exclusions removed {removed} of {n} entries (above --max-excluded-ratio {})",
+                            s.id, bounds.max_excluded_ratio
+                        )));
+                    }
+                    acc.removed_excluded += removed;
                 }
                 acc.domains.extend(domains);
                 (n, r.skipped)
@@ -776,6 +869,23 @@ fn collect_inputs(
             return Err(BuildError::Safety(format!(
                 "source {} has no valid entries: refusing to publish without it",
                 s.id
+            )));
+        }
+        // CI audit I1: a floor for every source.
+        if valid < bounds.min_entries {
+            return Err(BuildError::Safety(format!(
+                "source {} has {valid} valid entries, below --source-min-entries {}",
+                s.id, bounds.min_entries
+            )));
+        }
+        // CI audit M7: most lines rejected is a format change upstream, not
+        // a smaller source.
+        if over_share(skipped, valid + skipped, bounds.max_skipped_ratio) {
+            return Err(BuildError::Safety(format!(
+                "source {}: {skipped} of {} lines skipped (above --max-skipped-ratio {}): format change upstream?",
+                s.id,
+                valid + skipped,
+                bounds.max_skipped_ratio
             )));
         }
         acc.sources.push(SourceInfo {
@@ -1005,9 +1115,166 @@ fn input_err(kind: ListKind, e: &str) -> BuildError {
 
 /// Anti-rollback, missing-kind and shrinkage checks against the previously
 /// published manifest.
-fn read_previous(path: &Path) -> Result<Manifest, BuildError> {
+/// The previous manifest and the SHA-256 of its bytes, in lowercase hex.
+fn read_previous(path: &Path) -> Result<(Manifest, String), BuildError> {
     let bytes = read_capped(path, LOCAL_MAX_BYTES)?;
-    validate_manifest_json(&bytes).map_err(|e| input(format!("{}: {e}", path.display())))
+    let sha =
+        sha256_reader(bytes.as_slice()).map_err(|e| input(format!("{}: {e}", path.display())))?;
+    let m =
+        validate_manifest_json(&bytes).map_err(|e| input(format!("{}: {e}", path.display())))?;
+    Ok((m, hex::encode(sha)))
+}
+
+/// First line of a `build.out` (the lists workflow's
+/// `scripts/plan_publish.py stamp`): `manifest-sha256 <hex>` of the
+/// manifest that build wrote (review N2).
+const BUILD_OUT_HEADER: &str = "manifest-sha256 ";
+
+/// The valid entries of each source in a previous build's `build.out`: its
+/// first line binds it to the manifest whose SHA-256 is `manifest_sha`
+/// (review N2: a stale or foreign file is never a baseline), then the
+/// build's stdout (its `source <id> entries=<n> skipped=<m>` lines; other
+/// lines are ignored).
+fn read_previous_sources(
+    path: &Path,
+    manifest_sha: &str,
+) -> Result<HashMap<String, usize>, BuildError> {
+    let text = String::from_utf8(read_capped(path, LOCAL_MAX_BYTES)?)
+        .map_err(|_| input(format!("{}: not UTF-8", path.display())))?;
+    let first = text.split('\n').next().unwrap_or_default();
+    let Some(sha) = first.strip_prefix(BUILD_OUT_HEADER) else {
+        return Err(BuildError::Safety(format!(
+            "{}: the first line is not \"{BUILD_OUT_HEADER}<hex>\": not bound to --previous",
+            path.display()
+        )));
+    };
+    if sha != manifest_sha {
+        return Err(BuildError::Safety(format!(
+            "{}: built with manifest {sha:?}, not --previous ({manifest_sha}): refusing a stale or foreign baseline",
+            path.display()
+        )));
+    }
+    parse_previous_sources(&text).map_err(|e| input(format!("{}: {e}", path.display())))
+}
+
+/// The source lines of a build's stdout (see [`read_previous_sources`]).
+fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> {
+    let mut out = HashMap::new();
+    for line in text.lines().filter(|l| l.starts_with("source ")) {
+        let bad = || format!("invalid source line {line:?}");
+        let mut parts = line.split(' ');
+        let (Some(_), Some(id), Some(entries), Some(skipped), None) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            return Err(bad());
+        };
+        let entries = entries
+            .strip_prefix("entries=")
+            .and_then(|n| n.parse::<usize>().ok())
+            .ok_or_else(bad)?;
+        skipped
+            .strip_prefix("skipped=")
+            .and_then(|n| n.parse::<usize>().ok())
+            .ok_or_else(bad)?;
+        if out.insert(id.to_owned(), entries).is_some() {
+            return Err(format!("source {id} given twice"));
+        }
+    }
+    Ok(out)
+}
+
+/// The parsers of `korin lists build` over untrusted bytes, with their
+/// invariants checked (the `build_sources` fuzz target, which includes this
+/// file): `sources.json`, an excluded source in each domain format, and the
+/// previous build's source lines. Panics when an invariant breaks.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn fuzz_parsers(data: &[u8]) {
+    if let Ok(file) = parse_sources(data) {
+        let mut ids = HashSet::new();
+        for s in &file.sources {
+            assert!(ids.insert(s.id.as_str()), "repeated id {}", s.id);
+            assert!(valid_https_url(&s.url), "{}", s.url);
+            assert!(!s.exclude.contains(&s.id), "{} excludes itself", s.id);
+        }
+    }
+    let Ok(text) = std::str::from_utf8(data) else {
+        return;
+    };
+    for format in [ListFormat::Hosts, ListFormat::Domains, ListFormat::Adblock] {
+        if let Ok(entries) = parse_exclusion("fuzz", text, format) {
+            assert!(!entries.is_empty());
+            // CI audit I2: never a one-label suffix.
+            assert!(
+                entries
+                    .iter()
+                    .all(|(n, k)| *k != MatchKind::Suffix || n.contains('.'))
+            );
+        }
+    }
+    if let Ok(prev) = parse_previous_sources(text) {
+        let lines = text.lines().filter(|l| l.starts_with("source ")).count();
+        assert_eq!(prev.len(), lines);
+    }
+}
+
+/// Review I4: the previous build's source lines have a line for every
+/// upstream source of the previous manifest that `sources.json` still has
+/// (matched by URL, every source sharing it; one removed since is a
+/// reviewed change, and `EgtKorin`'s own lists have no line). A wrong,
+/// truncated or empty file would otherwise turn the shrink check off.
+fn check_previous_sources_cover(
+    previous: &HashMap<String, usize>,
+    manifest: &Manifest,
+    specs: &[SourceSpec],
+) -> Result<(), BuildError> {
+    for info in manifest.lists.iter().flat_map(|l| &l.sources) {
+        if info.url.starts_with(OWN_URL_PREFIX) {
+            continue;
+        }
+        // Review N6: every source with that URL, not the first: one left
+        // without a line would pass as new and never be compared.
+        if let Some(spec) = specs
+            .iter()
+            .filter(|s| s.url == info.url)
+            .find(|s| !previous.contains_key(&s.id))
+        {
+            return Err(BuildError::Safety(format!(
+                "source {} ({}) is in the previous manifest but has no line in --previous-sources \
+                 (renamed since, or its line is missing)",
+                spec.id, spec.url
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// CI audit I1: every source of the previous build keeps at least
+/// `min_ratio` of its valid entries. A source new since then is not
+/// compared; one removed from `sources.json` is a reviewed change.
+fn check_previous_sources(
+    previous: &HashMap<String, usize>,
+    reports: &[SourceReport],
+    min_ratio: f64,
+) -> Result<(), BuildError> {
+    for r in reports {
+        let Some(&old) = previous.get(&r.id) else {
+            continue;
+        };
+        // Counts far below 2^53: the casts are exact.
+        #[allow(clippy::cast_precision_loss)]
+        let shrunk = (r.entries as f64) < min_ratio * old as f64;
+        if shrunk {
+            return Err(BuildError::Safety(format!(
+                "source {} shrank from {old} to {} valid entries (below --source-min-ratio {min_ratio})",
+                r.id, r.entries
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn check_previous(
@@ -1077,8 +1344,28 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         Some(p) => read_hashes_allow(p)?,
         None => HashSet::new(),
     };
-    let previous = a.previous.as_deref().map(read_previous).transpose()?;
-    let (mut inputs, source_reports) = collect_inputs(&sources, &a.downloads, &a.own)?;
+    let (previous, previous_sha) = match a.previous.as_deref().map(read_previous).transpose()? {
+        Some((m, sha)) => (Some(m), Some(sha)),
+        None => (None, None),
+    };
+    // `parse_args` gives both or neither.
+    let previous_sources = match (a.previous_sources.as_deref(), previous_sha.as_deref()) {
+        (Some(path), Some(sha)) => Some(read_previous_sources(path, sha)?),
+        _ => None,
+    };
+    let (mut inputs, source_reports) = collect_inputs(&sources, &a.downloads, &a.own, a.bounds)?;
+    if let Some(prev) = &previous_sources {
+        if prev.is_empty() {
+            return Err(BuildError::Safety(
+                "--previous-sources has no source lines: refusing to build without the per-source check"
+                    .into(),
+            ));
+        }
+        if let Some(manifest) = &previous {
+            check_previous_sources_cover(prev, manifest, &sources.sources)?;
+        }
+        check_previous_sources(prev, &source_reports, a.bounds.min_ratio)?;
+    }
     let previous_files = match (&previous, &a.previous_dir) {
         (Some(prev), Some(dir)) => load_previous_files(prev, dir),
         _ => HashMap::new(),
@@ -1125,4 +1412,24 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         lists: reports,
         sources: source_reports,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fuzz entry accepts the repository's own `sources.json` and the
+    /// build's own source lines.
+    #[test]
+    fn fuzz_parsers_on_real_inputs() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/sources.json");
+        let bytes = std::fs::read(data).unwrap();
+        assert!(parse_sources(&bytes).is_ok());
+        fuzz_parsers(&bytes);
+        fuzz_parsers(b"source a entries=3 skipped=0\nads entries=3\n||ok.example^\n");
+        assert!(
+            parse_previous_sources("source a entries=1 skipped=0\nsource a entries=2 skipped=0\n")
+                .is_err()
+        );
+    }
 }

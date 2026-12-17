@@ -684,6 +684,53 @@ fn scan_apk_with_unparseable_manifest_is_incomplete() {
     let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(v["report"]["apk"]["package"], serde_json::Value::Null);
     assert_eq!(v["report"]["incomplete"], true, "{out}");
+    // Audit F4: an incomplete report is never `Clean` and never exits 0.
+    assert_eq!(v["report"]["verdict"], "Incomplete", "{out}");
+    assert_eq!(res.status.code(), Some(4));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Audit F4: exit 0 only when every path was analysed whole and is clean.
+/// An incomplete path without findings exits 4; a finding elsewhere
+/// (`Risk` 1, `Malware` 2) and an unreadable path (3) take precedence.
+#[test]
+fn scan_incomplete_never_exits_clean() {
+    let dir = tmp("scan-incomplete");
+    let khs = hashes_file(&dir, &eicar());
+    let ok = dir.join("ok.txt");
+    let gz = dir.join("a.gz");
+    let big = dir.join("big.bin");
+    let risk = dir.join("factura.pdf.exe");
+    let bad = dir.join("e.com");
+    std::fs::write(&ok, "hello").unwrap();
+    std::fs::write(&gz, b"\x1f\x8b\x08\x00rest").unwrap();
+    std::fs::write(&big, vec![b'a'; 100]).unwrap();
+    std::fs::write(&risk, "hello").unwrap();
+    std::fs::write(&bad, eicar()).unwrap();
+    let run = |extra: &[&str], paths: &[&PathBuf]| {
+        let mut c = korin();
+        c.args(["scan", "--hashes"]).arg(&khs).args(extra);
+        for p in paths {
+            c.arg(p);
+        }
+        c.output().unwrap()
+    };
+    let res = run(&[], &[&ok, &gz]);
+    assert_eq!(res.status.code(), Some(4), "{res:?}");
+    let out = String::from_utf8(res.stdout).unwrap();
+    let lines: Vec<serde_json::Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[0]["report"]["verdict"], "Clean");
+    assert_eq!(lines[1]["report"]["verdict"], "Incomplete");
+    // Over --max-full-scan: only hashed.
+    let res = run(&["--max-full-scan", "10"], &[&big]);
+    assert_eq!(res.status.code(), Some(4), "{res:?}");
+    assert_eq!(run(&[], &[&gz, &risk]).status.code(), Some(1));
+    assert_eq!(run(&[], &[&gz, &bad]).status.code(), Some(2));
+    let missing = dir.join("missing");
+    assert_eq!(run(&[], &[&gz, &missing]).status.code(), Some(3));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1012,6 +1059,31 @@ fn list_emptied_by_never_block_fails_with_2() {
 
 /// Writes a valid previous manifest with the given `generated_at` and lists
 /// `(kind, size)`.
+/// `build.out` as the lists workflow stores it (scripts/plan_publish.py
+/// `stamp`): `manifest-sha256 <hex>` of the manifest it was built with,
+/// then the build's stdout (review N2).
+fn stamped(manifest: &std::path::Path, stdout: &str) -> String {
+    let bytes = std::fs::read(manifest).unwrap();
+    let sha = hex::encode(korin_core::hashset::sha256_reader(bytes.as_slice()).unwrap());
+    format!("manifest-sha256 {sha}\n{stdout}")
+}
+
+/// A previous build's source lines for a fixture with the one source `dl`,
+/// stamped with the previous manifest `prev` (review I4, N2: `--previous`
+/// needs `--previous-sources` bound to it); returns the two arguments.
+fn prev_sources(f: &BuildFixture, prev: &str) -> [String; 2] {
+    let path = f.dir.join("previous-build.out");
+    let text = stamped(
+        std::path::Path::new(prev),
+        "source dl entries=1 skipped=0\n",
+    );
+    std::fs::write(&path, text).unwrap();
+    [
+        "--previous-sources".into(),
+        path.to_string_lossy().into_owned(),
+    ]
+}
+
 fn previous_manifest(f: &BuildFixture, generated_at: &str, lists: &[(&str, u64)]) -> String {
     let lists: Vec<serde_json::Value> = lists
         .iter()
@@ -1034,16 +1106,19 @@ fn shrink_below_ratio_fails_with_2() {
     f.source("dl", "ads", "domains", "a.example\nb.example\n");
     // New ads list: 36 + 2 * 8 = 52 bytes.
     let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 105)]);
-    let res = f.run(&["--previous", &prev]);
+    let ps = prev_sources(&f, &prev);
+    let res = f.run(&["--previous", &prev, &ps[0], &ps[1]]);
     assert_eq!(res.status.code(), Some(2), "{res:?}");
     assert!(String::from_utf8_lossy(&res.stderr).contains("ads"));
     assert!(!f.out().join("manifest.json").exists());
 
     // Exactly half is allowed; a lower --min-ratio allows more shrinkage.
     let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 104)]);
-    assert_ok(&f.run(&["--previous", &prev]));
+    let ps = prev_sources(&f, &prev);
+    assert_ok(&f.run(&["--previous", &prev, &ps[0], &ps[1]]));
     let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 500)]);
-    assert_ok(&f.run(&["--previous", &prev, "--min-ratio", "0.1"]));
+    let ps = prev_sources(&f, &prev);
+    assert_ok(&f.run(&["--previous", &prev, &ps[0], &ps[1], "--min-ratio", "0.1"]));
 }
 
 #[test]
@@ -1051,7 +1126,8 @@ fn kind_missing_from_new_build_fails_with_2() {
     let mut f = BuildFixture::new("missing-kind");
     f.source("dl", "ads", "domains", "a.example\n");
     let prev = previous_manifest(&f, "2026-12-03T04:41:00Z", &[("ads", 44), ("trackers", 44)]);
-    let res = f.run(&["--previous", &prev]);
+    let ps = prev_sources(&f, &prev);
+    let res = f.run(&["--previous", &prev, &ps[0], &ps[1]]);
     assert_eq!(res.status.code(), Some(2), "{res:?}");
     assert!(String::from_utf8_lossy(&res.stderr).contains("trackers"));
 }
@@ -1062,11 +1138,13 @@ fn not_newer_than_previous_fails_with_2() {
     f.source("dl", "ads", "domains", "a.example\n");
     for prev_at in [GEN_AT, "2026-12-05T00:00:00Z"] {
         let prev = previous_manifest(&f, prev_at, &[("ads", 44)]);
-        let res = f.run(&["--previous", &prev]);
+        let ps = prev_sources(&f, &prev);
+        let res = f.run(&["--previous", &prev, &ps[0], &ps[1]]);
         assert_eq!(res.status.code(), Some(2), "{prev_at}: {res:?}");
     }
     let prev = previous_manifest(&f, "2026-12-04T04:40:59Z", &[("ads", 44)]);
-    assert_ok(&f.run(&["--previous", &prev]));
+    let ps = prev_sources(&f, &prev);
+    assert_ok(&f.run(&["--previous", &prev, &ps[0], &ps[1]]));
 }
 
 #[test]
@@ -1079,7 +1157,8 @@ fn invalid_previous_manifest_fails_with_1() {
         r#"{"format":1,"generated_at":"yesterday","lists":[]}"#,
     )
     .unwrap();
-    let res = f.run(&["--previous", path.to_str().unwrap()]);
+    let ps = prev_sources(&f, path.to_str().unwrap());
+    let res = f.run(&["--previous", path.to_str().unwrap(), &ps[0], &ps[1]]);
     assert_eq!(res.status.code(), Some(1), "{res:?}");
 }
 
@@ -1279,7 +1358,11 @@ fn real_data_files_are_accepted() {
                 s["column"].as_str().unwrap(),
                 "f6".repeat(32)
             ),
-            "hosts" => "0.0.0.0 fake.example\n".to_owned(),
+            // Enough entries that the one the exclusion removes is within
+            // --max-excluded-ratio.
+            "hosts" => "0.0.0.0 fake.example\n0.0.0.0 kept-1.example\n0.0.0.0 kept-2.example\n\
+                        0.0.0.0 kept-3.example\n0.0.0.0 kept-4.example\n"
+                .to_owned(),
             "adblock" => "||fake.example^\n".to_owned(),
             _ => "fake.example\n".to_owned(),
         };
@@ -1370,7 +1453,7 @@ fn build_prints_one_line_per_source() {
     )
     .exclude("dl", &["ex"]);
     f.own("ads", "own.example\n");
-    let out = assert_ok(&f.run(&[]));
+    let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     // The list lines come first and are the ones of before, byte for byte.
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
@@ -1765,7 +1848,7 @@ fn exclude_removes_domains_of_excluded_source() {
     f.source("a", "phishing", "domains", "a.com\nb.com\n")
         .source("b", "exclude", "domains", "b.com\n")
         .exclude("a", &["b"]);
-    let out = assert_ok(&f.run(&[]));
+    let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     assert_eq!(
         stdout_line(&out, "phishing"),
         "phishing entries=1 skipped=0 removed_never_block=0 removed_excluded=1 removed_allowed=0 bytes=44"
@@ -1784,7 +1867,7 @@ fn exclude_only_subtracts_from_the_source_that_asks_for_it() {
         .source("c", "phishing", "domains", "b.com\n")
         .source("b", "exclude", "domains", "b.com\n")
         .exclude("a", &["b"]);
-    assert_ok(&f.run(&[]));
+    assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     assert!(f.domain_set("phishing").matches("b.com"));
 }
 
@@ -1807,7 +1890,7 @@ fn exclude_adblock_rules_with_options_cover_subdomains() {
         "! comment\n||shop.example^$doc,domain=~x.*\n||other.example^\nsite.example##.ad\n",
     )
     .exclude("a", &["n"]);
-    let out = assert_ok(&f.run(&[]));
+    let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     assert!(
         stdout_line(&out, "phishing").contains("removed_excluded=3"),
         "{out}"
@@ -1896,7 +1979,7 @@ fn exclude_kind_is_never_published() {
     f.source("a", "phishing", "domains", "a.com\nb.com\n")
         .source("b", "exclude", "domains", "b.com\nz.com\n")
         .exclude("a", &["b"]);
-    let out = assert_ok(&f.run(&[]));
+    let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     // One list line and one source line: nothing for the kind "exclude" source.
     assert_eq!(out.lines().count(), 2, "{out}");
     assert_eq!(stdout_line(&out, "source"), "source a entries=2 skipped=0");
@@ -2199,8 +2282,11 @@ fn real_hashes_allow_file_is_valid() {
 const GEN_AT_NEXT: &str = "2026-12-05T04:41:00Z";
 
 /// Copies the first build (`out`) to `prev/`, the published state the next
-/// build reads, and returns `(manifest, dir)`.
-fn publish_first(f: &BuildFixture) -> (PathBuf, PathBuf) {
+/// build reads, keeps its stdout (`stdout`), stamped, for `--previous-sources`, and
+/// returns `(manifest, dir)`.
+fn publish_first(f: &BuildFixture, stdout: &str) -> (PathBuf, PathBuf) {
+    let text = stamped(&f.out().join("manifest.json"), stdout);
+    std::fs::write(f.dir.join("prev-build.out"), text).unwrap();
     let prev = f.dir.join("prev");
     let _ = std::fs::remove_dir_all(&prev);
     std::fs::create_dir_all(&prev).unwrap();
@@ -2228,6 +2314,8 @@ fn build_next(
             manifest.to_str().unwrap(),
             "--previous-dir",
             dir.to_str().unwrap(),
+            "--previous-sources",
+            f.dir.join("prev-build.out").to_str().unwrap(),
         ],
     );
     let stdout = assert_ok(&res);
@@ -2255,9 +2343,9 @@ fn next_manifest(f: &BuildFixture) -> korin_core::manifest::Manifest {
 #[test]
 fn unchanged_list_keeps_file_name_and_bytes() {
     let f = stable_fixture("stable-same");
-    assert_ok(&f.run(&[]));
+    let first_out = assert_ok(&f.run(&[]));
     let first = f.manifest();
-    let (m, dir) = publish_first(&f);
+    let (m, dir) = publish_first(&f, &first_out);
     let (_, stderr) = build_next(&f, &m, &dir);
     let next = next_manifest(&f);
     for id in ["ads", "trackers", "hashes"] {
@@ -2276,9 +2364,9 @@ fn unchanged_list_keeps_file_name_and_bytes() {
 #[test]
 fn changed_list_gets_new_name() {
     let mut f = stable_fixture("stable-changed");
-    assert_ok(&f.run(&[]));
+    let first_out = assert_ok(&f.run(&[]));
     let first = f.manifest();
-    let (m, dir) = publish_first(&f);
+    let (m, dir) = publish_first(&f, &first_out);
     // One more ads entry; trackers unchanged.
     f.sources.clear();
     f.source(
@@ -2306,9 +2394,9 @@ fn changed_list_gets_new_name() {
 #[test]
 fn previous_dir_with_tampered_file_is_rejected() {
     let f = stable_fixture("stable-tampered");
-    assert_ok(&f.run(&[]));
+    let first_out = assert_ok(&f.run(&[]));
     let first = f.manifest();
-    let (m, dir) = publish_first(&f);
+    let (m, dir) = publish_first(&f, &first_out);
     let (ads, _) = list_file(&first, "ads");
     let (trackers, _) = list_file(&first, "trackers");
     // Tampered ads (same size, one value byte flipped) and missing trackers.
@@ -2351,8 +2439,8 @@ fn previous_with_foreign_file_names_is_not_reused() {
     // A previous manifest whose `file` is not <kind>-<16 hex>.kfl is ignored for
     // reuse (the build still succeeds and draws a new key).
     let f = stable_fixture("stable-foreign");
-    assert_ok(&f.run(&[]));
-    let (_, dir) = publish_first(&f);
+    let first_out = assert_ok(&f.run(&[]));
+    let (_, dir) = publish_first(&f, &first_out);
     let first = f.manifest();
     let (ads, sha) = list_file(&first, "ads");
     let size = std::fs::metadata(dir.join(&ads)).unwrap().len();
@@ -2362,7 +2450,338 @@ fn previous_with_foreign_file_names_is_not_reused() {
     ]});
     let m = dir.join("foreign.json");
     std::fs::write(&m, doc.to_string()).unwrap();
+    // build.out stamped with the manifest it is the baseline of (review N2).
+    std::fs::write(f.dir.join("prev-build.out"), stamped(&m, &first_out)).unwrap();
     let (_, stderr) = build_next(&f, &m, &dir);
     assert_ne!(list_file(&next_manifest(&f), "ads").0, ads);
     assert!(stderr.contains("warning: ads"), "{stderr}");
+}
+
+// ---------------------------------------------------------------------------
+// Per-source safety bounds (CI audit I1, I2, M7)
+// ---------------------------------------------------------------------------
+
+/// `n` distinct domains `<prefix>-<i>.example`, one per line.
+fn domains(prefix: &str, n: usize) -> String {
+    (0..n).map(|i| format!("{prefix}-{i}.example\n")).collect()
+}
+
+/// I1: a source that collapses against the previous build's per-source
+/// lines (`--previous-sources`, the build's own stdout) fails closed and
+/// names the source; `--source-min-ratio` sets the bound.
+#[test]
+fn source_collapse_against_previous_fails_with_2() {
+    let mut f = BuildFixture::new("source-collapse");
+    f.source("big", "malware", "domains", &domains("big", 1000))
+        .source("stalker", "malware", "domains", &domains("st", 50));
+    let first = assert_ok(&f.run(&[]));
+    let (m, _) = publish_first(&f, &first);
+    let prev = f.dir.join("prev-build.out");
+    let args = |extra: &[&'static str]| {
+        let mut a = vec![
+            "--generated-at".to_owned(),
+            GEN_AT_NEXT.to_owned(),
+            "--previous".to_owned(),
+            m.to_string_lossy().into_owned(),
+            "--previous-sources".to_owned(),
+            prev.to_string_lossy().into_owned(),
+        ];
+        a.extend(extra.iter().map(|s| (*s).to_owned()));
+        a
+    };
+    let run = |extra: &[&'static str]| {
+        let a = args(extra);
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        let out2 = f.dir.join("out2");
+        let _ = std::fs::remove_dir_all(&out2);
+        f.run_into(&out2, &a)
+    };
+    // stalker 50 -> 1: the merged list barely shrinks, the source collapsed.
+    std::fs::write(f.dir.join("downloads").join("stalker"), domains("st", 1)).unwrap();
+    let res = run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    let err = String::from_utf8_lossy(&res.stderr);
+    assert!(err.contains("stalker"), "{err}");
+    assert!(!f.dir.join("out2").join("manifest.json").exists());
+    // Exactly half is allowed; the ratio is configurable.
+    std::fs::write(f.dir.join("downloads").join("stalker"), domains("st", 25)).unwrap();
+    assert_ok(&run(&[]));
+    std::fs::write(f.dir.join("downloads").join("stalker"), domains("st", 24)).unwrap();
+    assert_eq!(run(&[]).status.code(), Some(2));
+    assert_ok(&run(&["--source-min-ratio", "0.4"]));
+    // A source new since the previous build is not compared.
+    f.source("new", "malware", "domains", &domains("new", 3));
+    let a = args(&["--source-min-ratio", "0.4"]);
+    let a: Vec<&str> = a.iter().map(String::as_str).collect();
+    let out2 = f.dir.join("out2");
+    let _ = std::fs::remove_dir_all(&out2);
+    assert_ok(&f.run_into(&out2, &a));
+}
+
+/// Review I4: with `--previous`, `--previous-sources` is required, and a
+/// file that is missing, empty, unparsable or lacks a source the previous
+/// manifest lists (matched by URL) fails closed: the shrink check is never
+/// silently off.
+#[test]
+fn previous_without_its_source_counts_fails_closed() {
+    let mut f = BuildFixture::new("prev-sources-required");
+    f.source("big", "malware", "domains", &domains("big", 100))
+        .source("stalker", "malware", "domains", &domains("st", 50));
+    let first = assert_ok(&f.run(&[]));
+    let (m, _) = publish_first(&f, &first);
+    let m = m.to_str().unwrap().to_owned();
+    let next = ["--generated-at", GEN_AT_NEXT, "--previous", m.as_str()];
+    let run = |extra: &[&str]| {
+        let mut args = next.to_vec();
+        args.extend_from_slice(extra);
+        let out2 = f.dir.join("out2");
+        let _ = std::fs::remove_dir_all(&out2);
+        f.run_into(&out2, &args)
+    };
+    // No --previous-sources: usage error.
+    let res = run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("--previous-sources"));
+    // Missing file.
+    let missing = f.dir.join("nope.out");
+    let res = run(&["--previous-sources", missing.to_str().unwrap()]);
+    assert_ne!(res.status.code(), Some(0), "{res:?}");
+    // Empty, or no source lines.
+    for text in ["", "list malware entries=150\n"] {
+        let p = f.dir.join("empty.out");
+        std::fs::write(&p, text).unwrap();
+        let res = run(&["--previous-sources", p.to_str().unwrap()]);
+        assert_eq!(res.status.code(), Some(2), "{text:?}: {res:?}");
+    }
+    // Unparsable.
+    let p = f.dir.join("bad.out");
+    std::fs::write(&p, "source big entries=many skipped=0\n").unwrap();
+    assert_ne!(
+        run(&["--previous-sources", p.to_str().unwrap()])
+            .status
+            .code(),
+        Some(0)
+    );
+    // A source the previous manifest lists is missing from the file.
+    let p = f.dir.join("partial.out");
+    let only_big: String = first
+        .lines()
+        .filter(|l| l.starts_with("source big "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&p, stamped(std::path::Path::new(&m), &only_big)).unwrap();
+    let res = run(&["--previous-sources", p.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("stalker"));
+    // The whole previous build.out passes, and the collapse is then caught.
+    let p = f.dir.join("prev-build.out");
+    assert_ok(&run(&["--previous-sources", p.to_str().unwrap()]));
+    std::fs::write(f.dir.join("downloads").join("stalker"), domains("st", 1)).unwrap();
+    let res = run(&["--previous-sources", p.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("stalker"));
+}
+
+/// Review N2: `--previous-sources` is bound to `--previous` by its first
+/// line, `manifest-sha256 <hex>` of the manifest it was built with (the
+/// lists workflow stamps it). Without that line, or with another
+/// manifest's (an older build's `build.out`), the build fails with 2;
+/// without `--previous` it is a usage error.
+#[test]
+fn previous_sources_bound_to_the_previous_manifest() {
+    let mut f = BuildFixture::new("prev-sources-bound");
+    f.source("dl", "malware", "domains", &domains("d", 20));
+    let first = assert_ok(&f.run(&[]));
+    let (m, _) = publish_first(&f, &first);
+    let older = f.dir.join("older-manifest.json");
+    std::fs::write(&older, b"{\"older\": true}").unwrap();
+    let m = m.to_str().unwrap().to_owned();
+    let run = |text: &str| {
+        let p = f.dir.join("candidate.out");
+        std::fs::write(&p, text).unwrap();
+        let out2 = f.dir.join("out2");
+        let _ = std::fs::remove_dir_all(&out2);
+        let args = [
+            "--generated-at",
+            GEN_AT_NEXT,
+            "--previous",
+            m.as_str(),
+            "--previous-sources",
+            p.to_str().unwrap(),
+        ];
+        f.run_into(&out2, &args)
+    };
+    let good = stamped(std::path::Path::new(&m), &first);
+    assert_ok(&run(&good));
+    let res = run(&first);
+    assert_eq!(res.status.code(), Some(2), "unstamped: {res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("manifest-sha256"));
+    let res = run(&stamped(&older, &first));
+    assert_eq!(res.status.code(), Some(2), "other manifest: {res:?}");
+    // The line must come first, exactly.
+    let res = run(&format!("{first}{}", good.lines().next().unwrap()));
+    assert_eq!(res.status.code(), Some(2), "not first: {res:?}");
+    let res = run(&good.replacen("manifest-sha256 ", "manifest-sha256  ", 1));
+    assert_eq!(res.status.code(), Some(2), "spacing: {res:?}");
+    let res = run(&good
+        .to_uppercase()
+        .replacen("MANIFEST-SHA256", "manifest-sha256", 1));
+    assert_ne!(res.status.code(), Some(0), "upper hex: {res:?}");
+    // --previous-sources without --previous.
+    let p = f.dir.join("prev-build.out");
+    let res = f.run(&["--previous-sources", p.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+}
+
+/// Review N6: two sources that share a URL each need their own line: the
+/// one without is never taken for a new source and left unchecked.
+#[test]
+fn sources_sharing_a_url_each_need_a_line() {
+    let mut f = BuildFixture::new("prev-sources-shared-url");
+    f.source("a", "malware", "domains", &domains("a", 20))
+        .source("b", "phishing", "domains", &domains("b", 20));
+    f.sources[1]["url"] = f.sources[0]["url"].clone();
+    let first = assert_ok(&f.run(&[]));
+    let (m, _) = publish_first(&f, &first);
+    let only_a: String = first
+        .lines()
+        .filter(|l| !l.starts_with("source b "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let p = f.dir.join("only-a.out");
+    std::fs::write(&p, stamped(&m, &only_a)).unwrap();
+    let out2 = f.dir.join("out2");
+    let args = [
+        "--generated-at",
+        GEN_AT_NEXT,
+        "--previous",
+        m.to_str().unwrap(),
+        "--previous-sources",
+        p.to_str().unwrap(),
+    ];
+    let res = f.run_into(&out2, &args);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        String::from_utf8_lossy(&res.stderr).contains("source b "),
+        "{res:?}"
+    );
+    let _ = std::fs::remove_dir_all(&out2);
+    let p = f.dir.join("prev-build.out");
+    let args = [
+        "--generated-at",
+        GEN_AT_NEXT,
+        "--previous",
+        m.to_str().unwrap(),
+        "--previous-sources",
+        p.to_str().unwrap(),
+    ];
+    assert_ok(&f.run_into(&out2, &args));
+}
+
+/// I1: a floor for every published source (`--source-min-entries`).
+#[test]
+fn source_below_floor_fails_with_2() {
+    let mut f = BuildFixture::new("source-floor");
+    f.source("small", "ads", "domains", &domains("s", 5));
+    assert_ok(&f.run(&[]));
+    let res = f.run(&["--source-min-entries", "6"]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("small"));
+    assert_ok(&f.run(&["--source-min-entries", "5"]));
+}
+
+/// I2: an exclusion that names a one-label suffix (a TLD) is refused, with
+/// its options stripped or not.
+#[test]
+fn exclusion_of_a_tld_fails_with_2() {
+    for rule in ["||com^\n", "||net^$important\n"] {
+        let mut f = BuildFixture::new("exclude-tld");
+        f.source(
+            "scam",
+            "phishing",
+            "hosts",
+            "0.0.0.0 evil-scam.com\n0.0.0.0 phish.net\n0.0.0.0 bad.org\n",
+        )
+        .source(
+            "nordic",
+            "exclude",
+            "adblock",
+            &format!("||ok.example^\n{rule}"),
+        )
+        .exclude("scam", &["nordic"]);
+        let res = f.run(&["--max-excluded-ratio", "1"]);
+        assert_eq!(res.status.code(), Some(2), "{rule}: {res:?}");
+        let err = String::from_utf8_lossy(&res.stderr);
+        assert!(err.contains("nordic"), "{err}");
+    }
+}
+
+/// I2: an exclusion may not remove more than a bounded share of a source
+/// (`--max-excluded-ratio`, 0.2 by default).
+#[test]
+fn exclusion_removing_too_much_fails_with_2() {
+    let mut f = BuildFixture::new("exclude-share");
+    f.source("a", "phishing", "domains", &domains("a", 10))
+        .source(
+            "b",
+            "exclude",
+            "domains",
+            "a-0.example\na-1.example\na-2.example\n",
+        )
+        .exclude("a", &["b"]);
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("source a"));
+    assert_ok(&f.run(&["--max-excluded-ratio", "0.3"]));
+    // Two of ten (20 %) is within the default.
+    std::fs::write(
+        f.dir.join("downloads").join("b"),
+        "a-0.example\na-1.example\n",
+    )
+    .unwrap();
+    assert_ok(&f.run(&[]));
+}
+
+/// M7: a source whose share of skipped lines is over the bound (format
+/// drift upstream) fails closed (`--max-skipped-ratio`, 0.5 by default).
+#[test]
+fn skipped_share_over_bound_fails_with_2() {
+    let mut f = BuildFixture::new("skipped-share");
+    f.source(
+        "drift",
+        "ads",
+        "domains",
+        "ok.example\nnot a domain\nalso bad\n!!!\n",
+    );
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("drift"));
+    assert_ok(&f.run(&["--max-skipped-ratio", "0.75"]));
+    // Half skipped is within the default.
+    std::fs::write(
+        f.dir.join("downloads").join("drift"),
+        "ok.example\nnot a domain\n",
+    )
+    .unwrap();
+    assert_ok(&f.run(&[]));
+}
+
+#[test]
+fn bad_source_bound_arguments_fail_with_1() {
+    let mut f = BuildFixture::new("bound-args");
+    f.source("dl", "ads", "domains", "a.example\n");
+    let missing = f.dir.join("nope.out");
+    let garbled = f.dir.join("garbled.out");
+    std::fs::write(&garbled, "source dl entries=x skipped=0\n").unwrap();
+    for extra in [
+        vec!["--source-min-ratio", "2"],
+        vec!["--source-min-entries", "-1"],
+        vec!["--max-excluded-ratio", "x"],
+        vec!["--max-skipped-ratio", "1.1"],
+        vec!["--previous-sources", missing.to_str().unwrap()],
+        vec!["--previous-sources", garbled.to_str().unwrap()],
+    ] {
+        let res = f.run(&extra);
+        assert_eq!(res.status.code(), Some(1), "{extra:?}: {res:?}");
+    }
 }

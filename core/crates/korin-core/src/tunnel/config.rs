@@ -7,7 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::dns::{BlockMode, Category, DnsEngine};
+use crate::dns::{AllowEntry, BlockMode, Category, DnsEngine};
 use crate::filter::{DomainSet, FilterError};
 
 /// Largest list file [`load_engine`] reads (64 MiB).
@@ -228,7 +228,7 @@ fn read_list(path: &PathBuf, limit: u64) -> Result<Vec<u8>, TunnelError> {
 /// [`FilterHandle::update`](super::FilterHandle::update).
 pub fn load_engine(
     lists: &[ListFile],
-    allow: Vec<String>,
+    allow: Vec<AllowEntry>,
     cfg: &FilterConfig,
 ) -> Result<DnsEngine, TunnelError> {
     load_engine_capped(lists, allow, cfg, MAX_TOTAL_LIST_BYTES)
@@ -237,7 +237,7 @@ pub fn load_engine(
 /// [`load_engine`] with the total-size cap as a parameter (tests use a small one).
 pub(crate) fn load_engine_capped(
     lists: &[ListFile],
-    allow: Vec<String>,
+    allow: Vec<AllowEntry>,
     cfg: &FilterConfig,
     total_cap: u64,
 ) -> Result<DnsEngine, TunnelError> {
@@ -260,7 +260,7 @@ pub(crate) fn load_engine_capped(
         })?;
         engine.set_list(list.category, set);
     }
-    engine.set_allowlist(allow);
+    engine.set_allow_entries(allow);
     Ok(engine)
 }
 
