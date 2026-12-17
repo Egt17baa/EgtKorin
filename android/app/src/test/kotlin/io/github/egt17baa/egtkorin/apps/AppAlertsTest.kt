@@ -221,6 +221,30 @@ class AppAlertsTest {
         assertEquals(Published.NOTHING, AppAlerts(context, dropping).publish(malware("com.a"), false))
     }
 
+    /**
+     * Review andc M4: the check after posting never waits (no sleep in the scan's path). An alert the system lists
+     * only later is not marked at once; the next publish of the same alert finds it live and confirms it without
+     * posting it again (no second sound).
+     */
+    @Test
+    fun an_alert_listed_late_is_confirmed_on_the_next_publish_without_a_repost() {
+        var lagging = true
+        val late =
+            object : AlertPort by port {
+                override fun active(): List<StatusBarNotification> {
+                    val all = port.active()
+                    return if (lagging) all.filter { it.id != AppAlerts.ID_BASE } else all
+                }
+            }
+        val slow = AppAlerts(context, late)
+
+        assertEquals(Published.NOTHING, slow.publish(malware("com.a"), false))
+        lagging = false
+
+        assertEquals(Published.POSTED, slow.publish(malware("com.a"), false))
+        assertEquals(1, calls.count { it == "notify com.a ${AppAlerts.ID_BASE}" })
+    }
+
     @Test
     fun channel_is_high_and_private_on_the_lock_screen() {
         val channel = manager.getNotificationChannel(AppAlerts.CHANNEL)

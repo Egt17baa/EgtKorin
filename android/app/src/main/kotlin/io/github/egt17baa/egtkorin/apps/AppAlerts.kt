@@ -16,6 +16,7 @@ import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The notification calls of [AppAlerts], a seam for the tests; the real one is [AppAlerts.managerPort]. */
@@ -63,6 +64,9 @@ class AppAlerts internal constructor(
      */
     private val runSounded = ThreadLocal<AtomicBoolean?>()
     private val channelReady = AtomicBoolean(false)
+
+    /** Per package, the token of an alert posted but not listed yet by the system ([postOrConfirm]). */
+    private val pending = ConcurrentHashMap<String, String>()
 
     /** Creates (or renames) the channel; Android keeps the user's own changes to it. */
     fun createChannel() {
@@ -133,8 +137,7 @@ class AppAlerts internal constructor(
 
                     is AlertAction.Post -> {
                         if (canPost()) {
-                            val token = post(row, AlertKind.valueOf(action.kind), quiet)
-                            shown(row.packageName, token)
+                            postOrConfirm(row, AlertKind.valueOf(action.kind), quiet)
                         } else {
                             Published.NOT_PERMITTED
                         }
@@ -145,31 +148,42 @@ class AppAlerts internal constructor(
     }
 
     /**
-     * POSTED only when [packageName]'s alert is among the active notifications (general audit A-I6): Android drops a
-     * notification past its per-app limit without telling the caller, and a mark stored for an alert nobody saw would
-     * never be posted again. The system may list it a moment after `notify`, so it is asked a few times, at most
-     * [CONFIRM_TRIES] × [CONFIRM_WAIT_MS]. Not listed: NOTHING, no mark, and the next sweep posts it again. Only the
-     * alert just posted counts, by its [EXTRA_POST] [token] (review andc M3): an earlier one of the same app (a
-     * superseded HIGH_RISK under a dropped KNOWN_MALWARE) never confirms it.
+     * POSTED only when the alert is among the active notifications (general audit A-I6): Android drops a notification
+     * past its per-app limit without telling the caller, and a mark stored for an alert nobody saw would never be
+     * posted again. Only the alert posted for this kind counts, by its [EXTRA_POST] token (review andc M3).
+     *
+     * The check never waits (review andc M4: no sleep on the scan's path). The system may list an alert a moment
+     * after `notify`: one not listed yet is kept as [pending] and NOTHING is returned (no mark). The next publish of
+     * the same alert (a sweep, a rescan) first looks for that pending one: listed, it is POSTED without posting again
+     * (no second sound); still not listed (dropped), it is posted again.
      */
-    private fun shown(
+    private fun postOrConfirm(
+        row: AppScanResultEntity,
+        kind: AlertKind,
+        quiet: Boolean,
+    ): Published {
+        val name = row.packageName
+        val waiting = pending.remove(name)?.takeIf { it.startsWith(kind.name + TOKEN_SEPARATOR) }
+        val token = waiting?.takeIf { isLive(name, it) } ?: post(row, kind, quiet)
+        val live = token == waiting || isLive(name, token)
+        if (!live) {
+            pending[name] = token
+            safeLog("app alert: not listed by the system yet, left pending")
+        }
+        return if (live) Published.POSTED else Published.NOTHING
+    }
+
+    private fun isLive(
         packageName: String,
         token: String,
-    ): Published {
-        repeat(CONFIRM_TRIES) { i ->
-            val live = port.active().any { it.tag == packageName && it.id == ID_BASE && it.postToken() == token }
-            if (live) return Published.POSTED
-            if (i < CONFIRM_TRIES - 1) Thread.sleep(CONFIRM_WAIT_MS)
-        }
-        safeLog("app alert: not shown by the system, left pending")
-        return Published.NOTHING
-    }
+    ): Boolean = port.active().any { it.tag == packageName && it.id == ID_BASE && it.postToken() == token }
 
     /** Before [packageName]'s row is deleted: cancels its alert. */
     override fun retire(packageName: String) = cancel(packageName)
 
     /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
     private fun cancelNow(packageName: String) {
+        pending.remove(packageName)
         port.cancel(packageName, ID_BASE)
         contained("summary") { updateSummary(packageName, nowHigh = false) }
     }
@@ -211,7 +225,7 @@ class AppAlerts internal constructor(
             }
         }
         builder.addAction(action(R.string.apps_alert_details, details))
-        val token = kind.name + ":" + UUID.randomUUID()
+        val token = kind.name + TOKEN_SEPARATOR + UUID.randomUUID()
         builder.addExtras(Bundle().apply { putString(EXTRA_POST, token) })
         port.notify(name, ID_BASE, builder.build())
         // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
@@ -319,8 +333,7 @@ class AppAlerts internal constructor(
 
         /** The extra that tells one posted alert from another of the same app: its kind and a fresh id. */
         private const val EXTRA_POST = "io.github.egt17baa.egtkorin.alert_post"
-        private const val CONFIRM_TRIES = 5
-        private const val CONFIRM_WAIT_MS = 60L
+        private const val TOKEN_SEPARATOR = ":"
 
         /** The [AlertPort] over the system's [NotificationManager]. */
         internal fun managerPort(context: Context): AlertPort {
