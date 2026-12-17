@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
+import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -815,11 +816,14 @@ class FileScanQueue(
         return !restoredAs(row.path, row.sha256)
     }
 
-    /** Whether the user restored [path] with [sha256] (never moved again, never alerted again). */
+    /**
+     * Whether the user restored [path] with [sha256] as a known match (never moved again, never alerted again): every
+     * use here is about a known match ([FileScanRules.restoredMatch], audit I4).
+     */
     private suspend fun restoredAs(
         path: String,
         sha256: String?,
-    ): Boolean = sha256 != null && restored.get(path)?.sha256.equals(sha256, ignoreCase = true)
+    ): Boolean = sha256 != null && FileScanRules.restoredMatch(restored.get(path), sha256)
 
     // --- Reading ---
 
@@ -1018,6 +1022,15 @@ internal object FileScanRules {
      * match, see [counted]) are at most [MOVE_RETRIES], so the first failure is followed by [MOVE_RETRIES] tries.
      */
     fun moveRetryDue(row: FileScanResultEntity): Boolean = failedMove(row) && row.shortReads <= MOVE_RETRIES
+
+    /**
+     * Whether [restored] exempts a known match with [sha256] at its path (audit I4): the same hash, restored from a
+     * quarantine row whose reason was a known match. A risk the user accepted, or a reason not known, exempts none.
+     */
+    fun restoredMatch(
+        restored: RestoredFileEntity?,
+        sha256: String,
+    ): Boolean = restored?.reason == QuarantineReason.KNOWN_MALWARE && restored.sha256.equals(sha256, ignoreCase = true)
 
     /** A row whose hash step could not read the whole file: no hash, and `unreadable`. */
     fun shortRead(row: FileScanResultEntity): Boolean = row.sha256 == null && UNREADABLE in row.issues

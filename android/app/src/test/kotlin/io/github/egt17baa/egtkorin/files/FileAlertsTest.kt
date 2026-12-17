@@ -337,8 +337,9 @@ class FileAlertsTest {
         val plain = risk("$DOWNLOAD/plain.pdf")
         store(restoredMatch, restoredRisk, pendingMove, otherContent, plain)
         runBlocking {
-            listOf(restoredMatch, restoredRisk, otherContent).forEach {
-                restored.put(RestoredFileEntity(it.path, SHA_A.uppercase(), 1))
+            restored.put(RestoredFileEntity(restoredMatch.path, SHA_A.uppercase(), 1, QuarantineReason.KNOWN_MALWARE))
+            listOf(restoredRisk, otherContent).forEach {
+                restored.put(RestoredFileEntity(it.path, SHA_A.uppercase(), 1, QuarantineReason.RISK_BY_USER))
             }
         }
 

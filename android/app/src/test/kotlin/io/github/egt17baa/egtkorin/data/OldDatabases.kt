@@ -232,4 +232,24 @@ internal object OldDatabases {
             it.execSQL("UPDATE app_scan_results SET alertedKind = ? WHERE packageName = ?", arrayOf(kind, packageName))
         }
     }
+
+    /** One `restored_files` row (version 3 on: path, hash and date, no reason), as the version-4 app wrote it. */
+    fun insertRestored(
+        context: Context,
+        path: String,
+        sha256: String,
+    ) {
+        val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
+        sqlite.use {
+            it.insertOrThrow(
+                "restored_files",
+                null,
+                ContentValues().apply {
+                    put("path", path)
+                    put("sha256", sha256)
+                    put("restoredMs", 3L)
+                },
+            )
+        }
+    }
 }

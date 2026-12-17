@@ -105,10 +105,16 @@ data class QuarantineEntity(
     val alertedKind: String?,
 )
 
-/** A file the user restored to [path]: it is never moved again on its own nor alerted, and it keeps the shield red. */
+/**
+ * A file the user restored to [path]: it is never moved again on its own nor alerted, and it keeps the shield red.
+ * [reason]: the quarantine reason of the row restored (audit I4): only a restored known match exempts a known match
+ * at that path and hash; a file restored as a risk the user accepted is moved and alerted like any other once it is a
+ * known match. Null for a restore of version 4 whose reason could not be told: it exempts no known match.
+ */
 @Entity(tableName = "restored_files")
 data class RestoredFileEntity(
     @PrimaryKey val path: String,
     val sha256: String,
     val restoredMs: Long,
+    val reason: QuarantineReason? = null,
 )

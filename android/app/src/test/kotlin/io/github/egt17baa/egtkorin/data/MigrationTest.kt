@@ -241,6 +241,22 @@ class MigrationTest {
         }
 
     @Test
+    fun `migration_4_5_tells_the_restore_reason - from the result row of the same path and hash, else unknown`() =
+        runBlocking {
+            createVersion(4)
+            OldDatabases.insertVersion4Risk(context, "/s/risk")
+            OldDatabases.insertRestored(context, "/s/risk", "AB".repeat(32))
+            OldDatabases.insertRestored(context, "/s/other", "cd".repeat(32))
+
+            val database = AppDatabase.build(context).also { db = it }
+
+            val risk = database.restoredFiles().get("/s/risk")
+            assertEquals(RestoredFileEntity("/s/risk", "AB".repeat(32), 3, QuarantineReason.RISK_BY_USER), risk)
+            assertNull(database.restoredFiles().get("/s/other")?.reason)
+            assertEquals(5, database.openHelper.readableDatabase.version)
+        }
+
+    @Test
     fun `migration_3_5_runs_both - a version 3 row reaches version 5 with no identity`() =
         runBlocking {
             createVersion(3)

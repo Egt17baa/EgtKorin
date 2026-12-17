@@ -139,10 +139,18 @@ class FileAlertLedger(
 
     private suspend fun heldRows(): List<QuarantineEntity> = quarantine.inState(listOf(QuarantineState.HELD))
 
-    /** Whether the user restored [row]'s path with [row]'s hash [S10]. */
+    /**
+     * Whether the user restored [row]'s path with [row]'s hash [S10]: any restore for a risk, and for a known match
+     * only the restore of a known match (audit I4, [FileScanRules.restoredMatch]).
+     */
     private suspend fun restoredAs(row: FileScanResultEntity): Boolean {
         val sha = row.sha256 ?: return false
-        return restored.get(row.path)?.sha256.equals(sha, ignoreCase = true)
+        val back = restored.get(row.path)
+        return if (row.verdict == FileVerdict.KNOWN_MALWARE) {
+            FileScanRules.restoredMatch(back, sha)
+        } else {
+            back?.sha256.equals(sha, ignoreCase = true)
+        }
     }
 
     private fun remember(row: FileScanResultEntity): String = FileAlerts.pathTag(row.path).also { paths[it] = row.path }

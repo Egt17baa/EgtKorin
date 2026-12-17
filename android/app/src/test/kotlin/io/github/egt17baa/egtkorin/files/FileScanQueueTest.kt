@@ -455,7 +455,7 @@ class FileScanQueueTest {
     @Test
     fun restored_path_and_hash_never_moved_again() {
         val f = knownMalware("Download/evil.apk")
-        restored.rows[f.path] = RestoredFileEntity(f.path, sha(f), NOW)
+        restored.rows[f.path] = RestoredFileEntity(f.path, sha(f), NOW, QuarantineReason.KNOWN_MALWARE)
 
         scan(f)
 
@@ -474,7 +474,7 @@ class FileScanQueueTest {
     @Test
     fun restored_path_with_another_hash_is_moved() {
         val f = knownMalware("Download/evil.apk")
-        restored.rows[f.path] = RestoredFileEntity(f.path, "00".repeat(32), NOW)
+        restored.rows[f.path] = RestoredFileEntity(f.path, "00".repeat(32), NOW, QuarantineReason.KNOWN_MALWARE)
         scan(f)
         assertFalse(f.exists())
         assertEquals(1, quarantined().size)
@@ -483,7 +483,7 @@ class FileScanQueueTest {
     @Test
     fun same_hash_other_path_is_moved() {
         val kept = knownMalware("Download/evil.apk")
-        restored.rows[kept.path] = RestoredFileEntity(kept.path, sha(kept), NOW)
+        restored.rows[kept.path] = RestoredFileEntity(kept.path, sha(kept), NOW, QuarantineReason.KNOWN_MALWARE)
         val copy = file("Download/other/evil.apk", kept.readText())
 
         scan(kept, copy)
@@ -678,7 +678,7 @@ class FileScanQueueTest {
 
         // A path and hash the user restored: never moved again by EgtKorin.
         results.rows.value += f.path to stored
-        restored.rows[f.path] = RestoredFileEntity(f.path, sha(f), NOW)
+        restored.rows[f.path] = RestoredFileEntity(f.path, sha(f), NOW, QuarantineReason.KNOWN_MALWARE)
         assertNull(runBlocking { q.moveByUser(f.path, sha(f)) })
         assertTrue(f.exists())
         restored.rows.remove(f.path)
@@ -1095,7 +1095,7 @@ class FileScanQueueTest {
     fun reading_a_row_again_never_moves_a_restored_file_nor_repeats_an_alert() {
         // The migration's forced read: a restored known match and an alerted (or dismissed) risk.
         val match = knownMalware("Download/evil.apk")
-        restored.rows[match.path] = RestoredFileEntity(match.path, sha(match), NOW)
+        restored.rows[match.path] = RestoredFileEntity(match.path, sha(match), NOW, QuarantineReason.KNOWN_MALWARE)
         val risk = file("Download/doc.docm")
         engine.script["doc.docm"] = mutableListOf(Answer.Risky)
         scan(match, risk)
@@ -1370,6 +1370,53 @@ class FileScanQueueTest {
         assertFalse(f.exists())
         assertEquals(sha("MALWARE".toByteArray()), quarantined().single().sha256)
         assertNull(row(f))
+    }
+
+    /**
+     * Audit I4: a file the user restored as a risk (they accepted its findings) whose hash a new list knows is moved
+     * like any other known match: the acceptance of a risk is not one of a known match.
+     */
+    @Test
+    fun a_file_restored_as_a_risk_that_becomes_a_known_match_is_moved() {
+        val f = file("Download/doc.docm")
+        engine.script["doc.docm"] = mutableListOf(Answer.Risky)
+        scan(f)
+        restored.rows[f.path] = RestoredFileEntity(f.path, sha(f), NOW, QuarantineReason.RISK_BY_USER)
+        engine.known += sha(f)
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+
+        assertFalse(f.exists())
+        assertEquals(1, quarantined().size)
+    }
+
+    /** Audit I4, control: a file the user restored as a known match is not touched by a list that knows it. */
+    @Test
+    fun a_file_restored_as_a_known_match_is_untouched_by_a_new_list() {
+        val f = file("Download/doc.docm")
+        engine.script["doc.docm"] = mutableListOf(Answer.Risky)
+        scan(f)
+        restored.rows[f.path] = RestoredFileEntity(f.path, sha(f), NOW, QuarantineReason.KNOWN_MALWARE)
+        engine.known += sha(f)
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+    }
+
+    /** Audit I4: a restore whose reason is not known (version 4) exempts no known match. */
+    @Test
+    fun a_restore_of_unknown_reason_exempts_no_known_match() {
+        val f = knownMalware("Download/evil.apk")
+        restored.rows[f.path] = RestoredFileEntity(f.path, sha(f), NOW, reason = null)
+
+        scan(f)
+
+        assertFalse(f.exists())
+        assertEquals(1, quarantined().size)
     }
 
     @Test

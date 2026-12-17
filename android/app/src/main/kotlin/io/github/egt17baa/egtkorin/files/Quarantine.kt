@@ -613,7 +613,7 @@ class Quarantine(
         target: File,
         verified: Boolean,
     ) {
-        restored.put(RestoredFileEntity(target.path, row.sha256, clock()))
+        restored.put(RestoredFileEntity(target.path, row.sha256, clock(), row.reason))
         if (verified || sameHash(fs.hash(target), row.sha256)) results.upsert(restoredResult(row, target))
         try {
             fs.delete(stored(row))

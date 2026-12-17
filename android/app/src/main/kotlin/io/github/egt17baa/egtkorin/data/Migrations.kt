@@ -91,7 +91,8 @@ val MIGRATION_3_4: Migration =
  * every existing row, so each version-4 row is read again once (never «unchanged» without them). Every other column of
  * every row is kept as it was: a restored path stays restored and an alert mark stays, so the read again neither moves
  * a restored file nor repeats an alert already posted. The app results' `firstInstallTime` (audit I2), null for every
- * existing row: such a row is of an install not known, so its app is scanned again once and its mark is carried.
+ * existing row: such a row is of an install not known, so its app is scanned again once and its mark is carried. The
+ * restored files' `reason` (audit I4), told from the result row of that path and hash (known match or risk), else null.
  */
 val MIGRATION_4_5: Migration =
     object : Migration(4, 5) {
@@ -100,5 +101,14 @@ val MIGRATION_4_5: Migration =
                 db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `$column` INTEGER")
             }
             db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `firstInstallTime` INTEGER")
+            db.execSQL("ALTER TABLE `restored_files` ADD COLUMN `reason` TEXT")
+            // The reason of a version-4 restore, from the result row the restore wrote at that path and hash: a known
+            // match or a risk. No such row: unknown (null), which exempts no known match.
+            db.execSQL(
+                "UPDATE `restored_files` SET `reason` = (SELECT CASE f.`verdict` " +
+                    "WHEN 'KNOWN_MALWARE' THEN 'KNOWN_MALWARE' WHEN 'RISK' THEN 'RISK_BY_USER' END " +
+                    "FROM `file_scan_results` f WHERE f.`path` = `restored_files`.`path` " +
+                    "AND lower(f.`sha256`) = lower(`restored_files`.`sha256`))",
+            )
         }
     }
