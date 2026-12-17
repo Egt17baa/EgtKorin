@@ -65,14 +65,17 @@ object FileIdentities {
         edge: Long,
     ): Boolean = ns != null && ns < edge
 
-    /** Whether [row] still names the file opened with [now]: all five values stored and equal (see the object). */
+    /**
+     * Whether [row] still names the file opened with [now]: the row may be skipped ([FileScanResultEntity.skippable],
+     * review F-I1) and all five values are stored and equal (see the object).
+     */
     fun sameFile(
         row: FileScanResultEntity,
         now: FileIdentity?,
     ): Boolean {
         val stored = listOf(row.dev, row.ino, row.size, row.mtimeNs, row.ctimeNs)
-        val read = now?.let { listOf(it.dev, it.ino, it.size, it.mtimeNs, it.ctimeNs) } ?: return false
-        return stored.none { it == null } && stored == read
+        val read = now?.let { listOf(it.dev, it.ino, it.size, it.mtimeNs, it.ctimeNs) }
+        return row.skippable && read != null && stored.none { it == null } && stored == read
     }
 
     /**

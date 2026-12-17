@@ -70,6 +70,7 @@ class RecoveryScanTest {
         entries: Int = 0,
         listAt: Long? = LIST_AT,
         identity: FileIdentity? = FakeQuarantineFs.identityOf(f),
+        skippable: Boolean = identity != null,
     ) = runBlocking {
         results.upsert(
             FileScanResultEntity(
@@ -80,6 +81,7 @@ class RecoveryScanTest {
                 ino = identity?.ino,
                 mtimeNs = identity?.mtimeNs,
                 ctimeNs = identity?.ctimeNs,
+                skippable = skippable,
                 sha256 = "a".repeat(64),
                 verdict = FileVerdict.NO_MATCH,
                 status = FileStatus.COMPLETE,

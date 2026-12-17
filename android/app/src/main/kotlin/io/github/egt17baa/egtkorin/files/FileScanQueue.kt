@@ -48,8 +48,8 @@ import java.nio.file.Paths
  * - **Skipped**, never opened: a temporary name (`.crdownload`, `.part`, `.partial`, `.download`, `.tmp`, and the
  *   `.pending-` / `.trashed-` prefixes) and anything under EgtKorin's own folders ([privateDirs]).
  * - **Unchanged** files are not read again: on an emulated volume ([emulated]) only, the same path and the same
- *   device, inode, size, mtime and ctime in nanoseconds ([FileIdentities.sameFile]; stored only for a file that did
- *   not change while it was read and was not written just before, [FileIdentities.skippable]), the same
+ *   device, inode, size, mtime and ctime in nanoseconds ([FileIdentities.sameFile]; a row may be skipped only when
+ *   the file did not change while it was read and was not written just before, [FileIdentities.skippable]), the same
  *   [analyzerVersion], and no inner hash or the same `hashes` list ([hashesListAt]). On any other volume, or one that
  *   cannot be classified, the file is always read and hashed again, and only its analysis is skipped when the hash, the
  *   analyzer version and the list are the stored ones (CRY-024). Never unchanged: a HASHED row (its scan was cut), a
@@ -557,7 +557,10 @@ class FileScanQueue(
         return moveKnown(pass, file, row, sha, newContent, failedBefore, retryChanged)
     }
 
-    /** [hashed]'s final row: [outcome]'s decision, and the identity it may be skipped by later ([clean], or none). */
+    /**
+     * [hashed]'s final row: [outcome]'s decision, with the opened file's identity [hashed] keeps; it may be skipped by
+     * it later only when the read was [clean] (review F-I1: never null for a racy read, only not skippable).
+     */
     private fun finalRow(
         hashed: FileScanResultEntity,
         outcome: FileScanOutcome,
@@ -565,10 +568,7 @@ class FileScanQueue(
     ): FileScanResultEntity {
         val decision = FileVerdicts.decide(outcome)
         return hashed.copy(
-            dev = clean?.dev,
-            ino = clean?.ino,
-            mtimeNs = clean?.mtimeNs,
-            ctimeNs = clean?.ctimeNs,
+            skippable = clean != null,
             verdict = decision.verdict,
             status = decision.status,
             findings = decision.findings,
@@ -747,6 +747,11 @@ class FileScanQueue(
             path = path,
             size = file.identity?.size ?: UNKNOWN,
             mtimeMs = file.identity?.mtimeMs ?: UNKNOWN,
+            // Review F-I1: the opened file's identity on every row, so «another file» never inherits a mark.
+            dev = file.identity?.dev,
+            ino = file.identity?.ino,
+            mtimeNs = file.identity?.mtimeNs,
+            ctimeNs = file.identity?.ctimeNs,
             sha256 = hash.sha256,
             verdict = if (known) FileVerdict.KNOWN_MALWARE else FileVerdict.UNSCANNED,
             status = FileStatus.HASHED,

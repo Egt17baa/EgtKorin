@@ -1112,7 +1112,7 @@ class FileScanQueueTest {
         wall = System.currentTimeMillis()
         val f = file("Download/a.pdf")
         scan(f)
-        assertNull("a racy row was stored as skippable", row(f)?.ctimeNs)
+        assertFalse("a racy row was stored as skippable", row(f)!!.skippable)
         scan(f)
         assertEquals(2, engine.analyses.size)
     }
@@ -1123,7 +1123,7 @@ class FileScanQueueTest {
         // The re-fstat after the read differs from the one before it (the file was touched meanwhile).
         engine.identityAfter = { FakeQuarantineFs.identityOf(it)?.let { id -> id.copy(ctimeNs = id.ctimeNs!! + 1) } }
         scan(f)
-        assertNull(row(f)?.ctimeNs)
+        assertFalse(row(f)!!.skippable)
         // Seam I3: read once more in the pass, still changing; left HASHED (never complete).
         assertEquals(2, engine.analyses.size)
         engine.identityAfter = null
@@ -1605,6 +1605,69 @@ class FileScanQueueTest {
             assertEquals(f.path, published.last().first?.path)
             assertEquals("RISK", row(f)?.alertedKind)
         }
+    }
+
+    /** Deletes [f] and drops the same bytes again at its path: another inode, the same date. */
+    private fun dropAgain(f: File) {
+        val bytes = f.readBytes()
+        val date = f.lastModified()
+        check(f.delete())
+        Thread.sleep(SETTLE_MS)
+        val again = File(f.parentFile, "again.tmp").apply { writeBytes(bytes) }
+        check(again.renameTo(f))
+        check(f.setLastModified(date))
+    }
+
+    /**
+     * Review F-I1 (the 1 Hz touch-loop attack): a dropper touches its alerted file so that every read is racy, which
+     * used to store the row with no identity; the user deletes it and the same bytes come back. The row keeps the
+     * opened file's identity whatever its racy state, so the new file is another one and is alerted again.
+     */
+    @Test
+    fun a_touched_risk_file_deleted_and_dropped_again_is_alerted_again() {
+        for (emulated in listOf(true, false)) {
+            emulatedVolume = emulated
+            published.clear()
+            wall = System.currentTimeMillis() + HOUR_MS
+            val f = file("Download/touch$emulated.docm")
+            engine.script[f.name] = mutableListOf(Answer.Risky, Answer.Risky, Answer.Risky)
+            scan(f)
+            assertEquals(1, published.size)
+
+            // The touch loop: the read starts within 2 s of a touch.
+            wall = System.currentTimeMillis()
+            check(f.setLastModified(System.currentTimeMillis()))
+            scan(f)
+            assertFalse("a racy row may not be skipped", row(f)!!.skippable)
+            assertNotNull("a racy row keeps the opened file's identity", row(f)?.ino)
+            val beforeDrop = published.size
+
+            dropAgain(f)
+            scan(f)
+
+            assertEquals("emulated=$emulated", beforeDrop + 1, published.size)
+            assertEquals("RISK", row(f)?.alertedKind)
+        }
+    }
+
+    /** Review F-I1: a known match whose move failed, with its retries spent, dropped again: alerted and tried again. */
+    @Test
+    fun a_racy_not_moved_match_dropped_again_is_alerted_and_moved_again() {
+        wall = System.currentTimeMillis()
+        val f = knownMalware("Download/evil.apk")
+        fs.free = 0
+        scan(f)
+        assertEquals(1, published.size)
+        runBlocking { results.upsert(row(f)!!.copy(shortReads = FileScanRules.MOVE_RETRIES + 1)) }
+
+        dropAgain(f)
+        scan(f)
+
+        assertEquals("the new file is alerted", 2, published.size)
+        assertEquals("its move was tried, counted afresh", 1, row(f)?.shortReads)
+        fs.free = Long.MAX_VALUE
+        idlePassesLater(1)
+        assertFalse("tried again on its own", f.exists())
     }
 
     /** Audit I3, control: the same file read again (same inode and ctime) is not alerted again. */

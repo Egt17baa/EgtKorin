@@ -106,6 +106,7 @@ val MIGRATION_4_5: Migration =
             db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `apkRisk` TEXT")
             db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `apkReasons` TEXT NOT NULL DEFAULT '[]'")
             db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `apkTrackers` TEXT NOT NULL DEFAULT '[]'")
+            db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `skippable` INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `firstInstallTime` INTEGER")
             db.execSQL("ALTER TABLE `restored_files` ADD COLUMN `reason` TEXT")
             for (column in listOf("dev", "ino", "size", "mtimeNs", "ctimeNs")) {
