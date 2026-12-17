@@ -43,6 +43,8 @@ data class FileHash(
     val known: Boolean,
     val nameFlags: Int,
     val nameRuleRan: Boolean,
+    /** The display name was over the engine's bound: the name rule saw its tail only (item 20, `result_limit`). */
+    val nameCut: Boolean = false,
 )
 
 /**
@@ -191,9 +193,10 @@ class NativeFileScanEngine internal constructor(
                     }
                 }
             val flags = nameFlags(file.displayName)
+            val cut = file.displayName.length > MAX_NAME_UNITS
             // The name rule could not run: kept apart from the hash's own reason, and never «no name finding».
             if (flags != null) {
-                hashed.copy(nameFlags = flags, nameRuleRan = true)
+                hashed.copy(nameFlags = flags, nameRuleRan = true, nameCut = cut)
             } else {
                 hashed.copy(nameFlags = 0, nameRuleRan = false)
             }
@@ -242,11 +245,14 @@ class NativeFileScanEngine internal constructor(
         return hash.copy(sha256 = null, size = 0, hashIssue = UNREADABLE, known = false)
     }
 
-    /** The name rule; null if the engine could not run it. The rule reads only the first 255 bytes of the name. */
+    /**
+     * The name rule; null if the engine could not run it. The whole name up to the engine's bound ([MAX_NAME_UNITS]);
+     * a longer one keeps its tail, where the extensions are (final wave item 20), never half of a character.
+     */
     @Suppress("TooGenericExceptionCaught") // Any failure leaves the rule unknown, never «no finding».
     private fun nameFlags(name: String): Int? {
-        var cut = name.take(MAX_NAME_UNITS)
-        if (cut.length < name.length && cut.last().isHighSurrogate()) cut = cut.dropLast(1)
+        var cut = name.takeLast(MAX_NAME_UNITS)
+        if (cut.length < name.length && cut.first().isLowSurrogate()) cut = cut.drop(1)
         return try {
             native.nativeNameFindings(cut)
         } catch (e: Exception) {
@@ -514,7 +520,8 @@ class NativeFileScanEngine internal constructor(
         /** `FileLimits.max_structure_bytes`: larger files are only hashed. */
         const val STRUCTURE_CAP = 256L * 1024 * 1024
 
-        private const val MAX_NAME_UNITS = 1024
+        /** The engine's display-name bound, in UTF-16 units (`nativeNameFindings`, engine lane item 20). */
+        private const val MAX_NAME_UNITS = 4096
         private const val REPLY_KIND = "file"
 
         private const val UNREADABLE = "unreadable"

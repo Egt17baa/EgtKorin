@@ -195,7 +195,7 @@ interface KorinNativeApi {
     ): ByteArray
 
     /**
-     * The name rules on a file's display [name] (at most 1024 UTF-16 units, else kind [KorinErrorKind.LIMIT]): bit 0
+     * The name rules on a file's display [name] (at most 4096 UTF-16 units, else kind [KorinErrorKind.LIMIT]): bit 0
      * a misleading double extension, bit 1 direction control characters (U+202A–U+202E, U+2066–U+2069).
      */
     fun nativeNameFindings(name: String): Int

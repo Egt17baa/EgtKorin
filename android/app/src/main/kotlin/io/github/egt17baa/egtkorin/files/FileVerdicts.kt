@@ -54,6 +54,7 @@ object FileVerdicts {
     private const val STRUCTURE_TOO_LARGE = "structure_too_large"
     private const val TOO_LARGE = "too_large"
     private const val UNREADABLE = "unreadable"
+    private const val RESULT_LIMIT = "result_limit"
 
     fun decide(
         scan: FileScanOutcome,
@@ -98,6 +99,8 @@ object FileVerdicts {
         val issues = linkedSetOf<String>()
         hash.hashIssue?.let(issues::add)
         if (!hash.nameRuleRan) issues += ENGINE_UNAVAILABLE
+        // Item 20: the name rule saw the name's tail only; the result was shortened.
+        if (hash.nameCut) issues += RESULT_LIMIT
         // A hash step the engine could not run says nothing about the list: only a run without one is `no_hash_list`.
         if (!hash.hashesLoaded && hash.hashIssue != ENGINE_UNAVAILABLE) issues += NO_HASH_LIST
         scan.analysis?.let { analysis ->

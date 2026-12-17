@@ -58,6 +58,9 @@ class FileScanEngineTest {
     private var hashesLoaded = true
     private val knownHashes = mutableSetOf<String>()
     private val nameFlags = mutableMapOf<String, Int>()
+
+    /** The names the name rule was given, in order. */
+    private val names = mutableListOf<String>()
     private val hashedFds = mutableListOf<Int>()
     private val hashBudgets = mutableListOf<Long>()
     private val scanOpens = mutableListOf<String?>()
@@ -121,6 +124,9 @@ class FileScanEngineTest {
 
             override fun nativeNameFindings(name: String): Int {
                 nameFailure?.let { throw it }
+                names += name
+                // The engine's bound (engine lane, item 20): longer is its LIMIT error.
+                check(name.length <= NAME_BOUND) { "name too long" }
                 return nameFlags[name] ?: 0
             }
 
@@ -487,6 +493,61 @@ class FileScanEngineTest {
         assertEquals(listOf(FileFinding("double_extension", null)), FileVerdicts.decide(out).findings)
     }
 
+    /** The display name [name] over the bytes of [f], as a picked document's provider may give it. */
+    private fun hashNamed(
+        f: File,
+        name: String,
+    ): FileScanOutcome {
+        val engine = engine()
+        val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+        return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), name, null).use { opened ->
+            runBlocking { engine.scan(opened) }
+        }
+    }
+
+    /**
+     * Final wave item 20: a long display name goes to the name rule whole (up to the engine's 4096 units), so a double
+     * extension at its end is seen.
+     */
+    @Test
+    fun a_long_name_goes_to_the_name_rule_whole() {
+        val name = "a".repeat(1_492) + ".pdf.apk"
+        assertEquals(1_500, name.length)
+        nameFlags[name] = 1
+        val out = hashNamed(file("x.bin", "MZ".toByteArray()), name)
+        assertEquals(listOf(name), names)
+        assertEquals(listOf(FileFinding("double_extension", null)), FileVerdicts.decide(out).findings)
+        assertTrue("result_limit" !in FileVerdicts.decide(out).issues)
+    }
+
+    /**
+     * Item 20: a name over the engine's bound keeps its tail (the extensions) and the result says it is incomplete
+     * (`result_limit`: the name was shortened), never complete.
+     */
+    @Test
+    fun a_name_over_the_bound_keeps_its_tail_and_is_partial() {
+        val name = "b".repeat(4_992) + ".pdf.apk"
+        val tail = name.takeLast(4_096)
+        nameFlags[tail] = 1
+        val out = hashNamed(file("x.bin", "MZ".toByteArray()), name)
+        assertEquals(listOf(tail), names)
+        val d = FileVerdicts.decide(out)
+        assertEquals(listOf(FileFinding("double_extension", null)), d.findings)
+        assertTrue("result_limit" in d.issues)
+        assertEquals(FileStatus.PARTIAL, d.status)
+    }
+
+    /** Item 20: a tail never starts with half of a surrogate pair. */
+    @Test
+    fun a_cut_name_never_starts_with_half_a_character() {
+        // 4096 units from the end fall on the second half of a pair.
+        val name = "c".repeat(100) + "\uD83D\uDE00".repeat(2_044) + "x.pdf.apk"
+        assertTrue(name[name.length - 4_096].isLowSurrogate())
+        hashNamed(file("x.bin", "MZ".toByteArray()), name)
+        val sent = names.single()
+        assertTrue(sent.length <= 4_096 && name.endsWith(sent) && !sent.first().isLowSurrogate())
+    }
+
     /**
      * CI cycle 4 of Tasks 27+28 (fail-open): the hash read fewer bytes than the descriptor's size when it was opened
      * (a file being written, or a cache that showed it short). What it read is never the file's hash, and an analysis
@@ -598,5 +659,10 @@ class FileScanEngineTest {
         assertNull(runBlocking { engine(hashes = null).knownHashes(listOf(a)) })
         // A value that is not a SHA-256 is never matched and never «not known».
         assertNull(runBlocking { engine.knownHashes(listOf("zz")) })
+    }
+
+    private companion object {
+        /** The engine's display-name bound, in UTF-16 units (engine lane, item 20). */
+        const val NAME_BOUND = 4_096
     }
 }
