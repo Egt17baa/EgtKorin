@@ -116,8 +116,14 @@ interface FilterControls {
         enabled: Boolean,
     )
 
-    /** Adds an exception within the cap; nothing is stored unless [AllowResult.ADDED]. May throw (database). */
-    suspend fun allow(domain: String): AllowResult
+    /**
+     * Adds an exception within the cap for [categories] (a union with what the domain had); nothing is stored unless
+     * [AllowResult.ADDED]. May throw (database).
+     */
+    suspend fun allow(
+        domain: String,
+        categories: Set<FilterCategory> = UserException.DEFAULT,
+    ): AllowResult
 }
 
 /**
@@ -188,7 +194,10 @@ class FilterController(
     }
 
     /** Adds an exception within the cap; the running filter reloads it in place. */
-    override suspend fun allow(domain: String): AllowResult = withContext(Dispatchers.IO) { commands.allow(domain) }
+    override suspend fun allow(
+        domain: String,
+        categories: Set<FilterCategory>,
+    ): AllowResult = withContext(Dispatchers.IO) { commands.allow(domain, categories) }
 
     /**
      * Runs [block] with the commands in the background, after every command asked for before it

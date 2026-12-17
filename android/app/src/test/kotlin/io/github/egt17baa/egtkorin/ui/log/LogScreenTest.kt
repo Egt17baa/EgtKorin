@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,7 +40,7 @@ class LogScreenTest {
     @Test
     fun `log_allow_button_adds_exception - the button carries the domain`() {
         var allowed: String? = null
-        rule.setContent { AuroraTheme { LogScreen(state, actions = LogActions(onAllow = { allowed = it })) } }
+        rule.setContent { AuroraTheme { LogScreen(state, actions = LogActions(onAllow = { d, _ -> allowed = d })) } }
 
         rule
             .onNode(hasContentDescription("Permitir este dominio: ads.example"))
@@ -100,11 +101,12 @@ class LogScreenTest {
     }
 
     /**
-     * Engine review I5: a phishing or malware block has no «Permitir este dominio», and never reads «Permitido» even
-     * when the domain is among the exceptions (they cover ads and trackers only); it says it cannot be allowed here.
+     * Allow-categories: a phishing or malware block can be allowed from its own row, but only through a confirmation
+     * that names the risk; nothing is allowed until «Permitir de todos modos», and then exactly that block's category.
+     * One already allowed for its category reads «Permitido».
      */
     @Test
-    fun `a danger block cannot be allowed from the log`() {
+    fun `a danger block is allowed only after a confirmation that names the risk`() {
         val danger =
             LogState(
                 items =
@@ -114,10 +116,20 @@ class LogScreenTest {
                     ),
                 loading = false,
             )
-        rule.setContent { AuroraTheme { LogScreen(danger) } }
+        val granted = mutableListOf<Pair<String, FilterCategory>>()
+        rule.setContent {
+            AuroraTheme { LogScreen(danger, actions = LogActions(onAllow = { d, c -> granted += d to c })) }
+        }
 
-        rule.onNode(hasContentDescription("Permitir este dominio", substring = true)).assertDoesNotExist()
-        rule.onNodeWithText("Permitido").assertDoesNotExist()
-        rule.onAllNodesWithText("No se puede permitir desde aquí", substring = true).assertCountEquals(2)
+        rule.onNodeWithText("No se puede permitir desde aquí", substring = true).assertDoesNotExist()
+        rule.onAllNodesWithText("Permitido").assertCountEquals(1)
+        rule.onNodeWithText("Permitir este dominio").performClick()
+        assertTrue("nothing before the confirmation", granted.isEmpty())
+        rule.onNodeWithText("evil.example está en una lista de phishing", substring = true).assertExists()
+        rule.onNodeWithText("Cerrar").performClick()
+        assertTrue(granted.isEmpty())
+        rule.onNodeWithText("Permitir este dominio").performClick()
+        rule.onNodeWithText("Permitir de todos modos").performClick()
+        assertEquals(listOf("evil.example" to FilterCategory.PHISHING), granted)
     }
 }

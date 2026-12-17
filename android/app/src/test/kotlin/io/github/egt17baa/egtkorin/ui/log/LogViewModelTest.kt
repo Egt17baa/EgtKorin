@@ -85,36 +85,58 @@ class LogViewModelTest {
             vm.close()
         }
 
+    /**
+     * Allow-categories: «Permitir» on a phishing block grants phishing only, and that row then reads «Permitido». A
+     * malware block under an exception of its parent is never «Permitido»: against malware an exception wins only when
+     * at least as specific as the listed entry (docs/formats.md), which a parent may not be; nor under an ads one.
+     */
     @Test
     fun `log_allow_button_adds_exception - and the row then shows it as allowed, subdomains too`() =
         runTest {
             val vm = viewModel()
             testScheduler.advanceUntilIdle()
 
-            vm.allow("evil.example")
+            vm.allow("evil.example", FilterCategory.PHISHING)
             testScheduler.advanceUntilIdle()
 
-            assertEquals(listOf("evil.example"), controls.allowed.value.map { it.domain })
+            assertEquals(listOf("allow:evil.example:[PHISHING]"), controls.calls)
+            assertEquals(setOf(FilterCategory.PHISHING), controls.allowed.value.single().categories)
             assertEquals(AllowMessage.Added("evil.example"), vm.state.value.message)
-            assertTrue(
-                vm.state.value.visible
-                    .first()
-                    .allowed,
-            )
-            assertFalse(
-                vm.state.value.visible[1]
-                    .allowed,
-            )
+            assertEquals(listOf(true, false, false), vm.state.value.visible.map { it.allowed })
 
-            controls.allowed.value = listOf(AllowedDomainEntity("bad.example", 1))
+            controls.allowed.value = listOf(AllowedDomainEntity("example", 1))
             testScheduler.advanceUntilIdle()
-            assertTrue(
-                vm.state.value.visible
-                    .last()
-                    .allowed,
-            ) // cdn.bad.example is covered by bad.example
+            assertEquals("an ads exception of a parent covers ads", listOf(false, true, false), allowedNow(vm))
+            val malware = setOf(FilterCategory.MALWARE)
+            controls.allowed.value = listOf(AllowedDomainEntity("bad.example", 1, malware))
+            testScheduler.advanceUntilIdle()
+            assertEquals("a parent's malware exception is not claimed", listOf(false, false, false), allowedNow(vm))
+            controls.allowed.value = listOf(AllowedDomainEntity("cdn.bad.example", 1))
+            testScheduler.advanceUntilIdle()
+            assertEquals("an ads exception never lets malware through", listOf(false, false, false), allowedNow(vm))
+            controls.allowed.value = listOf(AllowedDomainEntity("cdn.bad.example", 1, malware))
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(false, false, true), allowedNow(vm))
             vm.dismissMessage()
             assertEquals(null, vm.state.value.message)
+            vm.close()
+        }
+
+    private fun allowedNow(vm: LogViewModel) = vm.state.value.visible.map { it.allowed }
+
+    /** Allow-categories: an ads block grants ads and trackers, as every exception did; a malware block, malware. */
+    @Test
+    fun `each block grants its own categories`() =
+        runTest {
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+
+            vm.allow("ads.example", FilterCategory.ADS)
+            vm.allow("cdn.bad.example", FilterCategory.MALWARE)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("allow:ads.example", "allow:cdn.bad.example:[MALWARE]"), controls.calls)
+            assertEquals(listOf(false, true, true), allowedNow(vm))
             vm.close()
         }
 
@@ -126,7 +148,7 @@ class LogViewModelTest {
             val vm = viewModel()
             testScheduler.advanceUntilIdle()
 
-            vm.allow("evil.example")
+            vm.allow("evil.example", FilterCategory.PHISHING)
             testScheduler.advanceUntilIdle()
 
             assertEquals(AllowMessage.Full, vm.state.value.message)
@@ -141,7 +163,7 @@ class LogViewModelTest {
             val vm = viewModel()
             testScheduler.advanceUntilIdle()
 
-            vm.allow("evil.example")
+            vm.allow("evil.example", FilterCategory.PHISHING)
             testScheduler.advanceUntilIdle()
 
             assertEquals(AllowMessage.Full, vm.state.value.message)
@@ -156,7 +178,7 @@ class LogViewModelTest {
             val vm = viewModel()
             testScheduler.advanceUntilIdle()
 
-            vm.allow("evil.example")
+            vm.allow("evil.example", FilterCategory.PHISHING)
             testScheduler.advanceUntilIdle()
 
             assertEquals(AllowMessage.Failed, vm.state.value.message)

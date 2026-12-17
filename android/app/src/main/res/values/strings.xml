@@ -101,9 +101,14 @@
     <string name="log_allowed">Allowed</string>
     <string name="allow_domain_description">Allow this domain: %1$s</string>
     <string name="load_failed">The data could not be read.</string>
-    <string name="allow_hint">Domains that are not blocked as ads or trackers (nor their subdomains). An exception does not let a phishing or malware domain through.</string>
+    <string name="allow_hint">Domains that are not blocked as ads or trackers (nor their subdomains). An exception added here does not let a phishing or malware domain through; that can only be allowed from its block in the log, after confirming it.</string>
     <string name="allow_not_applying">Does not apply: the domain is on a malware or phishing list.</string>
     <string name="allow_may_not_apply">May not apply: it covers ads and trackers only.</string>
+    <string name="allow_covers">Lets through what is blocked as: %1$s</string>
+    <string name="allow_danger_title">Allow a dangerous domain?</string>
+    <string name="allow_danger_text_phishing">%1$s is on a phishing list: it may be a fake page made to steal your passwords, data or money. If you allow it, EgtKorin will stop blocking it as phishing in all your apps; its subdomains may still be blocked. You can remove the permission in Exceptions.</string>
+    <string name="allow_danger_text_malware">%1$s is on a known-malware list: it may serve harmful programs or files. If you allow it, EgtKorin will stop blocking it as malware in all your apps; its subdomains may still be blocked. You can remove the permission in Exceptions.</string>
+    <string name="allow_danger_confirm">Allow anyway</string>
     <string name="allow_input">Domain</string>
     <string name="action_add">Add</string>
     <string name="action_remove">Remove</string>

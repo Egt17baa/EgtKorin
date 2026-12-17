@@ -105,7 +105,7 @@ class MainActivity :
         LogViewModel.factory(
             events = { graph.db.blockEvents().recent(LogViewModel.MAX_ITEMS) },
             allowed = { graph.db.allowedDomains().all() },
-            allow = { graph.filter.allow(it) },
+            allow = { domain, categories -> graph.filter.allow(domain, categories) },
             clear = { graph.db.blockEvents().deleteAll() },
         )
     }

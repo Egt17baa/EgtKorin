@@ -3,13 +3,17 @@
 package io.github.egt17baa.egtkorin.ui.allow
 
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
+import io.github.egt17baa.egtkorin.data.BlockEventEntity
 import io.github.egt17baa.egtkorin.filter.AllowEntry
 import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.filter.EngineConfig
+import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.ui.FakeFilterControls
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -156,7 +160,7 @@ class AllowListViewModelTest {
         runTest {
             controls.allowed.value =
                 listOf("example.com", "other.example", "ample.com").map { AllowedDomainEntity(it, 1) }
-            val blocked = MutableStateFlow(setOf("login.example.com"))
+            val blocked = MutableStateFlow(mapOf("login.example.com" to setOf(FilterCategory.PHISHING)))
             val vm =
                 AllowListViewModel(
                     controls.allowed,
@@ -169,10 +173,54 @@ class AllowListViewModelTest {
             testScheduler.advanceUntilIdle()
 
             assertEquals(setOf("example.com"), vm.state.value.notApplying)
-            blocked.value = setOf("other.example")
+            blocked.value = mapOf("other.example" to setOf(FilterCategory.MALWARE))
             testScheduler.advanceUntilIdle()
             assertEquals(setOf("other.example"), vm.state.value.notApplying)
             vm.close()
+        }
+
+    /**
+     * Allow-categories: an exception granted for malware applies to a malware block under it (it is not marked as not
+     * applying), but not to a phishing one; the categories of an exception with phishing or malware are shown.
+     */
+    @Test
+    fun `an exception granted for a dangerous category is judged by its own categories`() =
+        runTest {
+            val granted = setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.MALWARE)
+            controls.allowed.value =
+                listOf(AllowedDomainEntity("example.com", 1, granted), AllowedDomainEntity("plain.example", 1))
+            val blocked = MutableStateFlow(mapOf("login.example.com" to setOf(FilterCategory.MALWARE)))
+            val vm =
+                AllowListViewModel(
+                    controls.allowed,
+                    controls::allow,
+                    { removeFake(it) },
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                    dangerBlocked = blocked,
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(emptySet<String>(), vm.state.value.notApplying)
+            assertEquals(mapOf("example.com" to granted), vm.state.value.covers)
+            blocked.value = mapOf("login.example.com" to setOf(FilterCategory.MALWARE, FilterCategory.PHISHING))
+            testScheduler.advanceUntilIdle()
+            assertEquals(setOf("example.com"), vm.state.value.notApplying)
+            vm.close()
+        }
+
+    /** The log's dangerous blocks by domain, each with its categories. */
+    @Test
+    fun `danger domains keep each block's category`() =
+        runTest {
+            val events =
+                listOf(
+                    BlockEventEntity(1, 1, "a.example", FilterCategory.MALWARE, null, null),
+                    BlockEventEntity(2, 2, "a.example", FilterCategory.PHISHING, null, null),
+                    BlockEventEntity(3, 3, "ads.example", FilterCategory.ADS, null, null),
+                )
+            val map = AllowListViewModel.dangerDomains(flowOf(events)).first()
+            assertEquals(mapOf("a.example" to setOf(FilterCategory.MALWARE, FilterCategory.PHISHING)), map)
         }
 }
 
