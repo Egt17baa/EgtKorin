@@ -29,8 +29,10 @@ runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
 cls="$pkg.files.RealtimeMatrixTest"
 rows_file="$out/rows.txt"
 log="$out/instrument.txt"
+junit_file="$out/junit-unclean.txt"
 : > "$rows_file"
 : > "$log"
+: > "$junit_file"
 
 sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 release="$(adb shell getprop ro.build.version.release | tr -d '\r')"
@@ -57,6 +59,13 @@ run() {
   text="$(timeout 2700 adb shell am instrument -w "$@" "$runner" 2>&1 || true)"
   printf -- '--- %s\n%s\n' "$name" "$text" >> "$log"
   printf '%s\n' "$text" | tail -n 40
+  # Review m2: a row logged «pass» whose test then failed (its teardown: the watch did not let go, rows left for the
+  # next row) is not a pass. Every run must end «OK (n tests)» with no failure marker, the expected red rows
+  # included: their failure is already a red row.
+  if ! grep -Eq '^OK \([0-9]+ tests?\)' <<<"$text" \
+    || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$text"; then
+    echo "$name" >> "$junit_file"
+  fi
   { adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE 'RealtimeMatrixTest row=.*' || true; } | tee -a "$rows_file"
 }
 
@@ -229,6 +238,11 @@ green=1
       "$(field modes "$line") | ${pending[$n]} |"
   done
   echo
+  if [ -s "$junit_file" ]; then
+    green=0
+    echo "JUnit did not end clean in: $(paste -sd ';' "$junit_file") (instrument.txt)."
+    echo
+  fi
   if [ "$green" -eq 1 ]; then
     echo "Column green: «Tiempo real» may be claimed on API $sdk."
   else
