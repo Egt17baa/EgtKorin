@@ -2153,6 +2153,22 @@ fn unopened_containers_are_partial() {
     for v in [0x1000u32, 0x800, 0, 1584, 0, 0, 0, 0, 4] {
         boot_v4.extend_from_slice(&v.to_le_bytes());
     }
+    // Review N2 (round 4): a pre-v1 Qualcomm boot image keeps `dt_size` at
+    // 40, where later versions keep the header version.
+    let mut boot_qcom = b"ANDROID!".to_vec();
+    for v in [
+        0x1000u32,
+        0x8000,
+        0x800,
+        0x0100_0000,
+        0,
+        0,
+        0x100,
+        2048,
+        0x1a_3800,
+    ] {
+        boot_qcom.extend_from_slice(&v.to_le_bytes());
+    }
     let stuffit5: &[u8] = b"StuffIt (c)1997-2001 Aladdin Systems, Inc., http://www.aladdinsys.com/StuffIt/\r\n\x1a\x00\x05\x10\x00\x00\x10\x00\x00\x00\x00\x64";
     let cases: Vec<(&str, Vec<u8>)> = vec![
         ("a.bz2", pad(b"BZh91AY&SY")),
@@ -2209,6 +2225,7 @@ fn unopened_containers_are_partial() {
         ("a.simg", pad(b"\x3a\xff\x26\xed\x01\x00\x00\x00")),
         ("boot.img", pad(&boot_v0)),
         ("boot_v4.img", pad(&boot_v4)),
+        ("boot_qcom.img", pad(&boot_qcom)),
         ("vendor_boot.img", pad(b"VNDRBOOT")),
         ("payload.bin", pad(b"CrAU\x00\x00\x00\x00\x00\x00\x00\x02")),
         ("skip.zst", pad(b"\x5a\x2a\x4d\x18\x04\x00\x00\x00")),

@@ -911,25 +911,22 @@ fn is_stuffit5(h: &[u8]) -> bool {
         })
 }
 
-/// Android boot image (review R3): `ANDROID!` and the header fields every
-/// version has: a kernel size, a header version up to 4 at 40, and for
-/// versions 0 to 2 a page size that is a power of two from 2 to 64 KiB at
-/// 36, for versions 3 and 4 a header size from 1580 to 4096 at 20 with the
-/// reserved words before 40 zero.
+/// Android boot image (review R3, N2): `ANDROID!`, a kernel size, and
+/// either the v0–2 layout, a page size that is a power of two from 2 to
+/// 64 KiB at 36, whatever is at 40 (the header version from v1, `dt_size`
+/// in older Qualcomm images), or the v3–4 layout, a header version 3 or 4
+/// at 40 with a header size from 1580 to 4096 at 20 and the reserved
+/// words before 40 zero (so bytes 36..40 are zero and the two do not
+/// overlap).
 fn is_boot_image(h: &[u8]) -> bool {
     if !h.starts_with(b"ANDROID!") || u32_le(h, 8).is_none_or(|k| k == 0) {
         return false;
     }
-    match u32_le(h, 40) {
-        Some(0..=2) => {
-            u32_le(h, 36).is_some_and(|p| p.is_power_of_two() && (2048..=65_536).contains(&p))
-        }
-        Some(3 | 4) => {
-            u32_le(h, 20).is_some_and(|n| (1580..=4096).contains(&n))
-                && h.get(24..40).is_some_and(|r| r.iter().all(|&b| b == 0))
-        }
-        _ => false,
-    }
+    let paged = u32_le(h, 36).is_some_and(|p| p.is_power_of_two() && (2048..=65_536).contains(&p));
+    let v3 = matches!(u32_le(h, 40), Some(3 | 4))
+        && u32_le(h, 20).is_some_and(|n| (1580..=4096).contains(&n))
+        && h.get(24..40).is_some_and(|r| r.iter().all(|&b| b == 0));
+    paged || v3
 }
 
 /// ARC: 0x1A, a method from 1 to 20, and a NUL-terminated 8.3 name in the

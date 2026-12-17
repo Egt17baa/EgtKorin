@@ -777,8 +777,9 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   Las firmas cortas o de texto (bzip2, lzip, xar, cpio, LHA, SquashFS, Zoo, ARC…) se comprueban con su
   cabecera (revisión N3), para que un texto que empieza por las mismas letras siga completo; también
   StuffIt 5 (toda la línea de firma y luego una cabecera binaria) y la imagen de arranque `ANDROID!`
-  (tamaño del núcleo, versión de cabecera hasta 4, y el tamaño de página o de cabecera según la versión;
-  revisión R3). Un cpio binario cuyo primer nombre acaba más allá de los primeros 4 KiB cuenta como cpio
+  (tamaño del núcleo y, o bien un tamaño de página potencia de dos de 2 a 64 KiB en el byte 36, sea
+  cual sea el valor del byte 40 (versiones 0 a 2, y las antiguas de Qualcomm con `dt_size` ahí), o bien
+  la versión 3 o 4 con su tamaño de cabecera; revisiones R3 y N2). Un cpio binario cuyo primer nombre acaba más allá de los primeros 4 KiB cuenta como cpio
   igual en el análisis de archivo y en `korin scan` (revisión R2). Las firmas que no están al principio
   se aceptan con un falso positivo pequeño y que solo deja el resultado parcial, nunca completo: el
   número `0xEF53` de ext2/3/4 en el byte 0x438 con su nivel de revisión hasta 6 coincide por azar en
