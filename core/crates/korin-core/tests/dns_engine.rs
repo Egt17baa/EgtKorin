@@ -118,6 +118,20 @@ fn priority_malware_phishing_trackers_ads() {
     assert_eq!(up.calls.get(), 0);
 }
 
+/// Exceptions granted for every category.
+fn granted(domains: &[&str]) -> Vec<korin_core::dns::AllowEntry> {
+    let all = [
+        Category::Malware,
+        Category::Phishing,
+        Category::Trackers,
+        Category::Ads,
+    ];
+    domains
+        .iter()
+        .map(|d| korin_core::dns::AllowEntry::new(d, &all))
+        .collect()
+}
+
 #[test]
 fn allowlist_overrides_block() {
     let mut e = engine();
@@ -299,7 +313,7 @@ fn suffix_allow_does_not_override_more_specific_malware() {
 fn equally_specific_allow_overrides_malware() {
     let mut e = engine();
     e.set_list(Category::Malware, exact(&["c2.example.com"]));
-    e.set_allowlist(vec!["c2.example.com".to_string()]);
+    e.set_allow_entries(granted(&["c2.example.com"]));
     let up = Fake::ok();
     let r = e.handle(&build_query_v4("c2.example.com", 1), &up);
     assert_eq!(r.decision, Decision::AllowedByUser);
@@ -310,7 +324,7 @@ fn equally_specific_allow_overrides_malware() {
 fn more_specific_allow_overrides_phishing_suffix() {
     let mut e = engine();
     e.set_list(Category::Phishing, set(&["example.com"]));
-    e.set_allowlist(vec!["safe.example.com".to_string()]);
+    e.set_allow_entries(granted(&["safe.example.com"]));
     let up = Fake::ok();
     assert_eq!(
         e.handle(&build_query_v4("a.safe.example.com", 1), &up)
@@ -329,7 +343,7 @@ fn overridden_malware_still_checks_deeper_phishing() {
     let mut e = engine();
     e.set_list(Category::Malware, set(&["example.com"]));
     e.set_list(Category::Phishing, exact(&["login.a.example.com"]));
-    e.set_allowlist(vec!["a.example.com".to_string()]);
+    e.set_allow_entries(granted(&["a.example.com"]));
     let up = Fake::ok();
     assert_eq!(
         e.handle(&build_query_v4("login.a.example.com", 1), &up)
@@ -532,7 +546,7 @@ fn allowlist_depth_bound_keeps_matches() {
     let deep_name = format!("{}.d.c.b.a.org", vec!["x"; 120].join("."));
     let mut e = engine();
     e.set_list(Category::Ads, set(&["a.org"]));
-    e.set_allowlist(vec!["a.org".to_string(), "d.c.b.a.org".to_string()]);
+    e.set_allow_entries(granted(&["a.org", "d.c.b.a.org"]));
     let up = Fake::ok();
     for q in [deep_name.as_str(), "d.c.b.a.org", "c.b.a.org", "a.org"] {
         assert_eq!(
@@ -548,7 +562,7 @@ fn allowlist_depth_bound_keeps_matches() {
         Decision::AllowedByUser
     );
     // Replacing the allowlist with a shallower one recomputes the bound.
-    e.set_allowlist(vec!["b.a.org".to_string()]);
+    e.set_allow_entries(granted(&["b.a.org"]));
     assert_eq!(
         e.handle(&build_query_v4(&deep_name, 1), &up).decision,
         Decision::Blocked(Category::Malware)
@@ -677,5 +691,43 @@ fn ipv6_reply_payload_lengths() {
         assert_eq!(resp[0] >> 4, 6);
         check_lengths(&resp);
         assert_eq!(rcode(&resp), rc);
+    }
+}
+
+/// Audit stale-trust M5: an exception covers only the categories it was
+/// granted for. One added while the name was only an ad (a plain allowlist
+/// entry, or an entry granted for ads) no longer allows it once a malware or
+/// phishing list names it; an entry granted for that category does.
+#[test]
+fn exception_covers_only_its_granted_categories() {
+    use korin_core::dns::AllowEntry;
+    let up = Fake::ok();
+    let q = build_query_v4("x.ok.com", 1);
+    for (cat, other) in [
+        (Category::Malware, Category::Phishing),
+        (Category::Phishing, Category::Malware),
+    ] {
+        let mut e = engine();
+        e.set_list(Category::Ads, exact(&["x.ok.com"]));
+        // Granted while the name was only an ad: allowed.
+        e.set_allowlist(vec!["x.ok.com".to_string()]);
+        assert_eq!(e.handle(&q, &up).decision, Decision::AllowedByUser);
+        e.set_allow_entries(vec![AllowEntry::new("x.ok.com", &[Category::Ads])]);
+        assert_eq!(e.handle(&q, &up).decision, Decision::AllowedByUser);
+        // A later list names it as malware or phishing: blocked again.
+        e.set_list(cat, exact(&["x.ok.com"]));
+        e.set_allowlist(vec!["x.ok.com".to_string()]);
+        assert_eq!(e.handle(&q, &up).decision, Decision::Blocked(cat));
+        e.set_allow_entries(vec![AllowEntry::new(
+            "x.ok.com",
+            &[Category::Ads, Category::Trackers, other],
+        )]);
+        assert_eq!(e.handle(&q, &up).decision, Decision::Blocked(cat));
+        // Re-allowed knowingly, for that category: allowed.
+        e.set_allow_entries(vec![AllowEntry::new("x.ok.com", &[Category::Ads, cat])]);
+        assert_eq!(e.handle(&q, &up).decision, Decision::AllowedByUser);
+        // A grant for malware or phishing alone does not cover the ad.
+        e.set_allow_entries(vec![AllowEntry::new("x.ok.com", &[cat])]);
+        assert_eq!(e.handle(&q, &up).decision, Decision::Blocked(Category::Ads));
     }
 }

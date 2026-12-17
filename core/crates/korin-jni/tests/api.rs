@@ -5,7 +5,7 @@
 use korin_core::manifest::{ListKind, SourceInfo, generate_keypair, sign_manifest};
 use std::os::fd::OwnedFd;
 
-use korin_core::dns::{BlockMode, Category};
+use korin_core::dns::{AllowEntry, BlockMode, Category};
 use korin_core::scan::reply::{
     ANALYZER_VERSION, AppReply, MAX_REPLY_BYTES, PROTOCOL_VERSION, Reply, ReplyError, ReplyKind,
     parse_reply,
@@ -403,7 +403,14 @@ fn config_example_is_parsed() {
     assert_eq!(spec.lists[0].category, Category::Ads);
     assert_eq!(spec.lists[0].path, std::path::Path::new("/data/ads.kfl"));
     assert_eq!(spec.lists[1].category, Category::Malware);
-    assert_eq!(spec.allow, vec!["example.com".to_owned()]);
+    // A plain name is granted for trackers and ads only.
+    assert_eq!(
+        spec.allow,
+        vec![AllowEntry::new(
+            "example.com",
+            &[Category::Trackers, Category::Ads]
+        )]
+    );
 
     let mut zero = full_config();
     zero["block_mode"] = "zero".into();
@@ -2772,4 +2779,37 @@ fn parse_file_rejects_10001_entries() {
     );
     let e = parse_file_err(&file_reply(&[("apk", &apk)]));
     assert!(e.contains("more than 256 elements"), "{e}");
+}
+
+/// Audit stale-trust M5: an `allow` entry may name the categories it was
+/// granted for; a plain name is granted for trackers and ads only. Unknown
+/// fields or kinds, and more than four categories, are refused.
+#[test]
+fn allow_entries_carry_their_categories() {
+    let mut c = full_config();
+    c["allow"] = serde_json::json!([
+        "plain.example",
+        {"domain": "c2.example", "categories": ["malware", "ads"]},
+        {"domain": "none.example", "categories": []},
+    ]);
+    let spec = parse_filter_config(&c.to_string()).expect("valid");
+    assert_eq!(
+        spec.allow,
+        vec![
+            AllowEntry::new("plain.example", &[Category::Trackers, Category::Ads]),
+            AllowEntry::new("c2.example", &[Category::Malware, Category::Ads]),
+            AllowEntry::new("none.example", &[]),
+        ]
+    );
+    for bad in [
+        serde_json::json!([{"domain": "x.example", "categories": ["virus"]}]),
+        serde_json::json!([{"domain": "x.example"}]),
+        serde_json::json!([{"domain": "x.example", "categories": [], "extra": 1}]),
+        serde_json::json!([{"domain": "x.example", "categories": ["ads", "ads", "ads", "ads", "ads"]}]),
+        serde_json::json!([7]),
+    ] {
+        let mut c = full_config();
+        c["allow"] = bad.clone();
+        assert!(parse_filter_config(&c.to_string()).is_err(), "{bad}");
+    }
 }

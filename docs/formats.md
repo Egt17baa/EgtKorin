@@ -985,7 +985,15 @@ desconocido es un error, para que una errata en la app no desactive una categor�
   es de unos 256 MiB en el peor caso (las listas ya cargadas más los bytes y el conjunto de la
   que se lee), además del motor que se sustituye.
 - `allow`: excepciones del usuario, como mucho 10 000 (`allow has more than 10000 entries`; el
-  array no se llega a construir entero); los nombres inválidos se descartan.
+  array no se llega a construir entero); los nombres inválidos se descartan. Cada excepción cubre
+  el nombre y sus subdominios **solo para las categorías para las que se concedió** (auditoría
+  stale-trust M5): una cadena (`"ejemplo.com"`) vale solo para `trackers` y `ads`; un objeto
+  `{"domain": "ejemplo.com", "categories": ["malware", "ads"]}` (campos obligatorios, como mucho
+  cuatro `kind` `ads|trackers|phishing|malware`, nada más) vale para las que nombra. Así, una
+  excepción dada cuando el nombre solo estaba en anuncios deja de valer si después lo nombra una
+  lista de malware o phishing: se vuelve a bloquear y el usuario puede volver a permitirlo a
+  sabiendas. Contra malware o phishing, además, la excepción solo gana si es al menos tan
+  específica (tantas etiquetas o más) como la entrada que bloquea.
 
 Errores de `configJson`: `configJson larger than 1 MiB`; `invalid filter config: <detalle>` (JSON
 que no encaja; el detalle se recorta a 200 caracteres); `invalid filter configuration: …` (reglas

@@ -16,7 +16,7 @@ use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use korin_core::dns::{BlockMode, Category};
+use korin_core::dns::{AllowEntry, BlockMode, Category};
 use korin_core::hashset::HashSet256;
 use korin_core::manifest::{self, ListEntry, ListKind, ManifestError, SourceInfo};
 use korin_core::tunnel::{EnabledCategories, FilterConfig, ListFile, TunnelError, load_engine};
@@ -453,8 +453,43 @@ fn de_lists<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ListJson>, D::Error> 
     bounded_vec::<D, ListJson, MAX_SMALL_ARRAY>(d, "lists")
 }
 
-fn de_allow<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    bounded_vec::<D, String, MAX_ALLOW_ENTRIES>(d, "allow")
+fn de_allow<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<AllowJson>, D::Error> {
+    bounded_vec::<D, AllowJson, MAX_ALLOW_ENTRIES>(d, "allow")
+}
+
+fn de_grant<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<DomainKind>, D::Error> {
+    bounded_vec::<D, DomainKind, 4>(d, "categories")
+}
+
+/// One `allow` entry: a plain name, granted for trackers and ads only, or
+/// `{"domain": …, "categories": [kind…]}`, granted for exactly those
+/// categories (audit stale-trust M5: an exception covers only what it was
+/// granted for).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AllowJson {
+    Plain(String),
+    Granted(GrantedJson),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantedJson {
+    domain: String,
+    #[serde(deserialize_with = "de_grant")]
+    categories: Vec<DomainKind>,
+}
+
+impl From<AllowJson> for AllowEntry {
+    fn from(a: AllowJson) -> AllowEntry {
+        match a {
+            AllowJson::Plain(domain) => AllowEntry::from(domain),
+            AllowJson::Granted(g) => AllowEntry {
+                domain: g.domain,
+                categories: g.categories.into_iter().map(Category::from).collect(),
+            },
+        }
+    }
 }
 
 /// `configJson` as sent by the app. Every field is required; unknown fields
@@ -470,7 +505,7 @@ struct ConfigJson {
     #[serde(deserialize_with = "de_lists")]
     lists: Vec<ListJson>,
     #[serde(deserialize_with = "de_allow")]
-    allow: Vec<String>,
+    allow: Vec<AllowJson>,
 }
 
 #[derive(Deserialize)]
@@ -526,8 +561,9 @@ pub struct FilterSpec {
     pub config: FilterConfig,
     /// KFL2 lists, at most one per category.
     pub lists: Vec<ListFile>,
-    /// User allowlist (invalid names are dropped by the engine).
-    pub allow: Vec<String>,
+    /// User allowlist, each entry with the categories it was granted for
+    /// (invalid names are dropped by the engine).
+    pub allow: Vec<AllowEntry>,
 }
 
 /// Longest serde error text kept in a message (it may quote app input).
@@ -605,7 +641,7 @@ pub fn parse_filter_config(json: &str) -> Result<FilterSpec, ApiError> {
     Ok(FilterSpec {
         config,
         lists,
-        allow: raw.allow,
+        allow: raw.allow.into_iter().map(AllowEntry::from).collect(),
     })
 }
 
