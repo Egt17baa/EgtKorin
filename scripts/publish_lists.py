@@ -348,7 +348,8 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
         upload(NOTICE_ASSET, notice)
     # Step 3, signature first. Each upload follows its delete with no other call in between, so
     # the window in which an interruption leaves the release without a matching pair stays as
-    # short as possible; lists.yml builds without --previous from such a state.
+    # short as possible; lists.yml refuses to publish from such a state unless run by hand
+    # with bootstrap (scripts/plan_publish.py).
     for name, data in ((SIGNATURE, sig), (MANIFEST, manifest)):
         delete(name)
         upload(name, data)

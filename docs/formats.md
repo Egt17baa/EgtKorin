@@ -355,8 +355,9 @@ Orden obligatorio:
    medio, para que el hueco sea mínimo. Un cliente que descargue entre medias obtiene firma y
    manifiesto que no casan y conserva sus listas (fallo seguro). Si la publicación se interrumpe en
    este paso, la siguiente ejecución de `lists.yml` lo detecta (falta uno de los dos, o solo quedan
-   ficheros de lista) y construye sin `--previous`; si están los dos pero no verifican, falla y
-   remite a `docs/claves.md` §1.11 («Recuperación»).
+   ficheros de lista) y no publica nada (falla) salvo en una ejecución manual con `bootstrap`, que
+   construye sin `--previous`; si están los dos pero no verifican, falla y remite a
+   `docs/claves.md` §1.11 («Recuperación»).
 4. Borrar solo los ficheros que no referencia ni el manifiesto nuevo ni el anterior (el
    `manifest.json` que había en la release antes de publicar). Si no había manifiesto anterior, el
    conjunto previo es vacío; si no se puede leer, no se borra nada. Solo se borran ficheros con nombre
