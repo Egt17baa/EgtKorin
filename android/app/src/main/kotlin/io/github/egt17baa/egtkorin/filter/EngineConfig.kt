@@ -106,15 +106,33 @@ object EngineConfig {
      */
     fun allow(inputs: FilterInputs): List<AllowEntry> {
         var bytes = 0
-        val entries = inputs.neverBlock.map(AllowEntry::neverBlock) + inputs.allowed.map(AllowEntry::user)
+        val entries = reserved(inputs.neverBlock).map(AllowEntry::neverBlock) + inputs.allowed.map(AllowEntry::user)
         return entries
             .distinctBy { it.domain }
             .take(MAX_ALLOW)
             .takeWhile { entry ->
-                bytes += entry.json().toByteArray().size + 1 // the comma
+                bytes += size(entry)
                 bytes <= MAX_ALLOW_BYTES
             }
     }
+
+    /**
+     * The never-block names that fit the room [AllowListPolicy] keeps for them ([AllowListPolicy.NEVER_BLOCK_ENTRIES]
+     * entries, [AllowListPolicy.NEVER_BLOCK_BYTES] of JSON), in file order. Whatever does not fit is left out, so the
+     * user's exceptions, which the policy caps to the rest, always reach the engine; the caller logs the difference.
+     */
+    fun reserved(neverBlock: List<String>): List<String> {
+        var bytes = 0
+        return neverBlock
+            .distinct()
+            .take(AllowListPolicy.NEVER_BLOCK_ENTRIES)
+            .takeWhile { name ->
+                bytes += size(AllowEntry.neverBlock(name))
+                bytes <= AllowListPolicy.NEVER_BLOCK_BYTES
+            }
+    }
+
+    private fun size(entry: AllowEntry): Int = entry.json().toByteArray().size + 1 // the comma
 
     fun json(
         inputs: FilterInputs,

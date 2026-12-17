@@ -10,10 +10,13 @@ package io.github.egt17baa.egtkorin.filter
  * too, only to word their message.
  */
 object AllowListPolicy {
-    private const val NEVER_BLOCK_ENTRIES = 256
-
-    // The 64 KiB file read limit, plus each entry's object JSON (67 bytes with its four categories): about 81 KiB.
-    private const val NEVER_BLOCK_BYTES = 96 * 1024
+    /**
+     * The room kept for never-block: entries, and bytes of their object JSON. A hard cap, not an estimate: a file
+     * of short names fits 64 KiB but takes far more JSON, so [EngineConfig.allow] sends never-block only within
+     * this room and the service logs what it leaves out (the repository file fits; tested).
+     */
+    const val NEVER_BLOCK_ENTRIES = 256
+    const val NEVER_BLOCK_BYTES = 96 * 1024
 
     const val MAX_ENTRIES = EngineConfig.MAX_ALLOW - NEVER_BLOCK_ENTRIES
     const val MAX_BYTES = EngineConfig.MAX_ALLOW_BYTES - NEVER_BLOCK_BYTES

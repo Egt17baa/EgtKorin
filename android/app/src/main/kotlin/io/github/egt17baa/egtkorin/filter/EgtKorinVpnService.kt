@@ -276,7 +276,10 @@ class EgtKorinVpnService :
     private fun neverBlock(): List<String> =
         contained("never-block list") {
             val bytes = assets.open(NEVER_BLOCK_ASSET).use { readBounded(it, EngineConfig.MAX_NEVER_BLOCK_BYTES) }
-            EngineConfig.parseNeverBlock(bytes.toString(Charsets.UTF_8))
+            val names = EngineConfig.parseNeverBlock(bytes.toString(Charsets.UTF_8))
+            val left = names.distinct().size - EngineConfig.reserved(names).size
+            if (left > 0) safeLog("never-block list over its reserve: $left names left out", null)
+            names
         }.orEmpty()
 
     private fun enterForeground() {

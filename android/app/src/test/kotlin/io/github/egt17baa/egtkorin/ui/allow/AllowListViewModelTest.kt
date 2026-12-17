@@ -113,6 +113,8 @@ class AllowListViewModelTest {
         // As the engine receives them: one object with all four categories each, and a comma.
         val bytes = names.sumOf { AllowEntry.neverBlock(it).json().length + 1 }
         assertTrue(bytes <= EngineConfig.MAX_ALLOW_BYTES - AllowListPolicy.MAX_BYTES)
+        // Nothing of the shipped file is left out by the hard reserve (andc N4).
+        assertEquals(names.distinct(), EngineConfig.reserved(names))
     }
 
     @Test
