@@ -131,6 +131,27 @@ def problems(text, expected=EXPECTED_IDS, conditions=()):
     return out
 
 
+# Re-review n2: the fallback of section 7 («si alguna no llega, vuelve aquí con casa Plan 6») is for Minor rows only.
+FALLBACK_RULE = ("Una fila **Important** no vuelve al Plan 6 por esa regla: solo se aparca con la decisión "
+                 "«ACEPTADO» del titular anotada en la fila")
+
+
+def important_rows(text):
+    """{id: home} for every table row whose «Qué» cell starts with **Important**."""
+    out = {}
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("| ") else []
+        if len(cells) == 4 and cells[1].startswith("**Important**"):
+            out[cells[0]] = cells[3]
+    return out
+
+
+def parked_important(text):
+    """Ids of Important rows whose home is neither the final wave nor Cerrado and that record no «ACEPTADO»."""
+    return [i for i, home in important_rows(text).items()
+            if not home.startswith(("FIX-IN-5B (final wave)", "Cerrado")) and "ACEPTADO" not in home]
+
+
 class PendientesPlan5b(unittest.TestCase):
     def test_every_parked_id_is_listed_with_a_home(self):
         self.assertEqual([], problems(PENDIENTES.read_text(encoding="utf-8")))
@@ -150,6 +171,23 @@ class PendientesPlan5b(unittest.TestCase):
             self.assertIn(lane, found[i], i)
             line = next(l for l in text.splitlines() if l.startswith("| %s |" % i))
             self.assertTrue(line.split("|")[2].strip().startswith("**Important**"), line)
+
+    def test_important_rows_are_never_parked_without_an_owner_ruling(self):
+        # Re-review n2: an Important row (an invariant breach) cannot fall back to a later plan in silence. Its home
+        # is the final wave or Cerrado, unless the row records the owner's ruling «ACEPTADO».
+        text = PENDIENTES.read_text(encoding="utf-8")
+        important = important_rows(text)
+        self.assertTrue(set(RAISED) | set(FIX_IN_5B) <= set(important), important)
+        self.assertEqual([], parked_important(text))
+        self.assertIn(FALLBACK_RULE, flat(text))
+
+    def test_self_test_parked_important(self):
+        row = "| X-M1 | **Important** — x | y | %s |\n"
+        self.assertEqual([], parked_important(row % "FIX-IN-5B (final wave)"))
+        self.assertEqual([], parked_important(row % "Cerrado (commit z)"))
+        self.assertEqual(["X-M1"], parked_important(row % "Plan 6"))
+        self.assertEqual([], parked_important(row % "Plan 6 (ACEPTADO por el titular el 2027-01-02: motivo)"))
+        self.assertEqual([], parked_important("| X-M1 | Minor — x | y | Plan 6 |\n"))
 
     def test_every_echap_open_condition_is_copied(self):
         conditions = echap_open_conditions()

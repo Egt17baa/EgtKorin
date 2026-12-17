@@ -163,8 +163,11 @@ las fuentes ya existe (`.github/ISSUE_TEMPLATE/licencia-o-credito.yml`, GCI-M4).
 Cada Minor de las seis auditorías del 2026-12-17 (`audit-stale-trust.md` = AST, `audit-silent-stop-cost.md` = ASS,
 `audit-verdict-seam.md` = AVS, `general-audit-ci-lists-legal.md` = GCI, `general-audit-android.md` = GAN,
 `general-audit-core.md` = GCO; en `.superpowers/sdd/2026-12-10-plan-5b-antimalware-de-archivos/`). Las filas
-«FIX-IN-5B (final wave)» las corrige otro carril de la ola final; si alguna no llega, vuelve aquí con casa
-«Plan 6». Las rutas de Android son relativas a `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/`.
+«FIX-IN-5B (final wave)» las corrige otro carril de la ola final; si alguna fila Minor no llega, vuelve aquí con casa
+«Plan 6». Una fila **Important** no vuelve al Plan 6 por esa regla: solo se aparca con la decisión «ACEPTADO» del
+titular anotada en la fila (fecha y motivo); sin ella, la PR a `main` espera a su arreglo (re-revisión n2; lo
+comprueba `test_docs_lists.py`). Vale para AND-P03, AND-P11, AND-P12, CORE-P25, GAN-M1, GAN-M2, GAN-M3 y AST-M5.
+Las rutas de Android son relativas a `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/`.
 GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del controlador (invariante n.º 1, revisión
 `review-ci-lane.md` I-2); los corrige en la ola final el carril que nombra su fila.
 
