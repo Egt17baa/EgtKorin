@@ -1284,7 +1284,7 @@ hashes, así que no puede dejar fuera precisamente la entrada que la app reconoc
    parecen ejecutables o instalables (ELF, PE, DEX o ZIP, como un APK o un JAR), después el resto,
    cada grupo en su orden; una entrada cuyo hash ya tiene otra anterior se deja fuera (su hash ya va);
 2. **acorta las rutas** de hallazgos y entradas, todas a la misma longitud, la mayor que cabe: una
-   ruta acortada es `…` y sus últimos bytes (el nombre de la entrada), nunca vacía;
+   ruta acortada es como mucho `…` y sus últimos bytes (el nombre de la entrada); puede quedar solo `…`, nunca vacía;
 3. si ni con las rutas más cortas cabe, **deja fuera**, cada cosa desde el final y hasta que quepa:
    los permisos que no son `android.permission.*` (la puntuación de riesgo solo lee esos); las entradas
    que ni tienen hallazgo ni parecen ejecutables; los hallazgos salvo el primero (un archivo con

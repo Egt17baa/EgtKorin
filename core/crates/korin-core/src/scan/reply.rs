@@ -372,8 +372,8 @@ const RESULT_LIMIT: &str = "result_limit";
 ///    then the rest, each group in its order; an entry whose hash an
 ///    earlier one already has is left out (its hash is in the reply);
 /// 2. paths of findings and entries are shortened, all to the same length,
-///    the longest that fits: a shortened path is `…` and the path's last
-///    bytes (the entry's own name), never empty;
+///    the longest that fits: a shortened path is at most `…` and the path's
+///    last bytes (the entry's own name); it may be only `…`, never empty;
 /// 3. if even the shortest paths do not fit, these are left out, each from
 ///    the end, until it fits: APK permissions not named
 ///    `android.permission.*` (the risk score reads only those); entries
