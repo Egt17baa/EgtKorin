@@ -49,7 +49,10 @@ class RepoUrl(unittest.TestCase):
 
 class Missing(unittest.TestCase):
     def test_attribution_set_lives_here(self):
-        self.assertEqual(cnc.ATTRIBUTION_LICENCES, frozenset({"CC-BY-4.0"}))
+        # Audit M1: every licence whose notice must accompany copies (docs/legal/fuentes-de-datos.md).
+        self.assertEqual(cnc.ATTRIBUTION_LICENCES, frozenset({"CC-BY-4.0", "MIT", "BSD-2-Clause", "BSD-3-Clause",
+                                                              "ISC", "Unlicense", "Apache-2.0"}))
+        self.assertEqual(cnc.NO_NOTICE_LICENCES, frozenset({"CC0-1.0", "LicenseRef-CERT-Polska-Warning-List"}))
 
     def test_cc_by_spellings_are_rejected_loudly(self):
         # 7c review m4: a CC BY licence written another way must never skip the NOTICE check in silence.
@@ -64,11 +67,31 @@ class Missing(unittest.TestCase):
     def test_cc_by_source_covered(self):
         m = manifest(("Echap (hashes)", ECHAP + "samples.csv", "CC-BY-4.0"),
                      ("Echap (C2 domains)", ECHAP + "generated/hosts", "CC-BY-4.0"),
-                     ("Other", "https://hole.cert.pl/domains/v2/domains.txt", "LicenseRef-x"))
+                     ("Other", "https://hole.cert.pl/domains/v2/domains.txt", "LicenseRef-CERT-Polska-Warning-List"))
         notice = "- Echap - https://github.com/AssoEchap/stalkerware-indicators - files\n"
         self.assertEqual(cnc.missing(m, notice), [])
-        # Only attribution licences are checked: a non-attribution source needs no NOTICE line.
-        self.assertEqual(cnc.missing(manifest(("MIT one", "https://github.com/a/b/x", "MIT")), ""), [])
+        # A licence that needs no notice (CC0, the CERT Polska policy) needs no NOTICE line.
+        self.assertEqual(cnc.missing(manifest(("CC0 one", "https://github.com/a/b/x", "CC0-1.0")), ""), [])
+
+    def test_notice_licences_need_repo_and_licence_text(self):
+        # Audit M1: an MIT/BSD/ISC/Unlicense/Apache source missing from NOTICE is an error.
+        cases = {"MIT": cnc.LICENCE_TEXT_MARKERS["MIT"], "BSD-2-Clause": cnc.LICENCE_TEXT_MARKERS["BSD-2-Clause"],
+                 "BSD-3-Clause": cnc.LICENCE_TEXT_MARKERS["BSD-3-Clause"], "ISC": cnc.LICENCE_TEXT_MARKERS["ISC"],
+                 "Apache-2.0": cnc.LICENCE_TEXT_MARKERS["Apache-2.0"], "Unlicense": ""}
+        for lic, text in cases.items():
+            m = manifest(("Src", "https://raw.githubusercontent.com/o/r/main/x.txt", lic))
+            self.assertGreaterEqual(len(cnc.missing(m, "")), 1, lic)
+            self.assertEqual(len(cnc.missing(m, text + "\n")), 1, lic)
+            got = cnc.missing(m, "- Src - https://github.com/o/r\n")
+            self.assertEqual(len(got), 0 if lic == "Unlicense" else 1, lic)
+            if lic != "Unlicense":
+                self.assertIn("licence text", got[0])
+            self.assertEqual(cnc.missing(m, "- Src - https://github.com/o/r\n" + text + "\n"), [], lic)
+
+    def test_unknown_licence_fails(self):
+        for lic in ("GPL-3.0-only", "WTFPL", "", "mit"):
+            got = cnc.missing(manifest(("Src", "https://github.com/o/r", lic)), "https://github.com/o/r")
+            self.assertEqual(len(got), 1, lic)
 
     def test_cc_by_source_missing_from_notice_fails(self):
         m = manifest(("Echap (hashes)", ECHAP + "samples.csv", "CC-BY-4.0"),

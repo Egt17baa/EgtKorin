@@ -374,6 +374,15 @@ jobs:
           aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
           python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt --exported android/expected-exported.txt \
             --package io.github.egt17baa.egtkorin "$RUNNER_TEMP"/signed/*.apk
+      # Audit M1: NOTICE (attached as NOTICE.txt) attributes every source of the lists snapshot this APK bundles,
+      # with the licence text each licence requires (scripts/check_notice_covers.py).
+      - name: NOTICE covers the bundled lists (signed APK)
+        run: |
+          set -euo pipefail
+          apks=("$RUNNER_TEMP"/signed/*.apk)
+          [ "${#apks[@]}" -eq 1 ] || { echo "::error::expected exactly one signed APK"; exit 1; }
+          unzip -p "${apks[0]}" assets/lists/manifest.json > "$RUNNER_TEMP/bundled-manifest.json"
+          python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/bundled-manifest.json" --notice NOTICE
       # Signing and alignment must not change the engine that "engine variant" checked in the build job.
       - name: engine unchanged by signing (signed APK)
         run: |
@@ -517,6 +526,15 @@ jobs:
           aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
           python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt --exported android/expected-exported.txt \
             --package io.github.egt17baa.egtkorin "$RUNNER_TEMP"/signed/*.apk
+      # Audit M1: NOTICE (attached as NOTICE.txt) attributes every source of the lists snapshot this APK bundles,
+      # with the licence text each licence requires (scripts/check_notice_covers.py).
+      - name: NOTICE covers the bundled lists (signed APK)
+        run: |
+          set -euo pipefail
+          apks=("$RUNNER_TEMP"/signed/*.apk)
+          [ "${#apks[@]}" -eq 1 ] || { echo "::error::expected exactly one signed APK"; exit 1; }
+          unzip -p "${apks[0]}" assets/lists/manifest.json > "$RUNNER_TEMP/bundled-manifest.json"
+          python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/bundled-manifest.json" --notice NOTICE
       # Signing and alignment must not change the engine that "engine variant" checked in the build job.
       - name: engine unchanged by signing (signed APK)
         run: |

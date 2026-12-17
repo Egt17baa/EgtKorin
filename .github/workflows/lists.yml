@@ -285,6 +285,10 @@ jobs:
           # Release notes: with a CC-BY-4.0 source in the manifest, the body publish_lists.py would write carries
           # CC_BY_SENTENCE (computed here, not read from the dry-run output).
           python3 -I -c 'import json,sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; lic = manifest_licences(json.load(open(sys.argv[1], encoding="utf-8"))); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")' "$RUNNER_TEMP/out/manifest.json"
+      # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of
+      # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
+      - name: NOTICE covers the built lists
+        run: python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE
       # What leaves this job for the sign job is manifest.json alone; the publish
       # job gets the list files. Nothing is signed yet, so manifest.sig is not
       # allowed here; anything but the expected names aborts.

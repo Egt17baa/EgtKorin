@@ -2320,10 +2320,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   `license` en `data/sources.json` es exactamente `CC-BY-4.0` (`test_echap_licence_is_the_exact_cc_by_key`: otra
   grafía quitaría la frase en silencio). `lists.yml` comprueba en cada compilación que la frase está en el cuerpo.
 - **`NOTICE` cubre la instantánea (tarea 7c):** `scripts/check_notice_covers.py` falla si una fuente del manifiesto con
-  licencia de `ATTRIBUTION_LICENCES` (hoy `CC-BY-4.0`) no tiene la URL de su repositorio
-  (`https://github.com/<owner>/<repo>`, deducida de la URL de descarga) en `NOTICE`, o si no se puede deducir. La CI lo
-  ejecuta en el job `build` sobre `assets/lists/manifest.json` de la APK `release` y en el job `reproducible` sobre la
-  instantánea descargada.
+  licencia de `ATTRIBUTION_LICENCES` (`CC-BY-4.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Unlicense` y
+  `Apache-2.0`, auditoría general M1) no tiene la URL de su repositorio (`https://github.com/<owner>/<repo>`, deducida
+  de la URL de descarga) en `NOTICE`, o si no se puede deducir; y, para MIT, BSD, ISC y Apache-2.0, si falta en
+  `NOTICE` el texto de permiso de la licencia (o la referencia a la Apache-2.0). Una licencia que no conoce (ni en esa
+  lista ni en `NO_NOTICE_LICENCES`: `CC0-1.0` y la política de CERT Polska) también falla. La CI lo ejecuta en
+  `android.yml` (job `build` sobre `assets/lists/manifest.json` de la APK `release` y job `reproducible` sobre la
+  instantánea descargada), en `lists.yml` sobre el manifiesto construido antes de firmarlo, y en `release.yml` sobre
+  la instantánea que lleva la APK firmada.
 - **Pruebas:** `NoticeTest`, `LicensesViewModelTest` (JVM), `LicensesScreenTest`, `SettingsScreenTest` y
   `NavigationTest` (Robolectric); `scripts/test_publish_lists.py`.
 - **Cambio a GPL-3.0-only (2026-12-11; dictamen `docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`, §4.6 y
@@ -2438,9 +2442,9 @@ salida del paso de firma con la de la publicación anterior (`release.yml` no se
 **Ninguna release desde un commit anterior a la tarea 7c (Plan 5b).** La APK lleva la última instantánea publicada de
 las listas; desde que se publique Echap (CC-BY-4.0), esa instantánea exige su atribución en `NOTICE` y la pantalla
 «Licencias». Esas comprobaciones (`check_notice_covers.py` y la comparación de los activos legales con los del repositorio) las
-ejecuta hoy `android.yml`, sobre su propia compilación y la instantánea de su ejecución; **`release.yml` no las
-ejecuta**: descarga `lists-current` por su cuenta en el momento de la etiqueta y no vuelve a comprobar `NOTICE` ni
-los activos legales sobre la APK que publica. Un commit anterior a la 7c ni siquiera las tiene en `android.yml`, ni,
+ejecuta `android.yml`, sobre su propia compilación y la instantánea de su ejecución; `release.yml` ejecuta
+`check_notice_covers.py` sobre la instantánea de la APK firmada (auditoría general M1), pero **no la comparación de
+los activos legales** sobre la APK que publica. Un commit anterior a la 7c ni siquiera las tiene en `android.yml`, ni,
 antes de la 7b, la pantalla «Licencias». Añadirlas a `release.yml` y al job de prueba es trabajo del Plan 6 (id P6-01
 de `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`) y debe estar hecho antes de la primera etiqueta `v*` con
 Echap publicada. Residuo razonado: Echap solo se publica desde
