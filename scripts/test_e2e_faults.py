@@ -676,6 +676,31 @@ class Stream(unittest.TestCase):
                          "--start", "0", "--end", "0", "--passed", "1", "--died", "0"])
 
 
+class CostWarning(unittest.TestCase):
+    """Director decisions 6 §17: warn only above 10 s in a step, or above 10 % of a step longer than 60 s."""
+
+    def test_rule(self):
+        for check, step, want in (
+                (5_700, 1_000, False),       # 570 % of a short step: a few fixed seconds, accepted
+                (10_000, 1_000, False),      # exactly 10 s is not more than 10 s
+                (10_001, 1_000, True),       # more than 10 s in a short step
+                (10_001, 600_000, True),     # more than 10 s in a long step
+                (6_000, 60_000, False),      # a step of exactly 60 s is not longer than 60 s
+                (9_000, 61_000, True),       # 14.8 % of a step over 60 s
+                (6_100, 61_000, False),      # exactly 10 % of it: not more
+                (6_101, 61_000, True),
+                (9_999, 100_000, False),     # 10 % of 100 s is 10 s: under both limits
+                (9_000, 0, False)):
+            self.assertEqual(want, ef.cost_warns(check, step), (check, step))
+
+    def test_cli(self):
+        for check, step, want in ((5_700, 1_000, "ok"), (10_001, 1_000, "warn"), (9_000, 61_000, "warn")):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(0, ef.main(["cost", "--check-ms", str(check), "--step-ms", str(step)]))
+            self.assertEqual(want + "\n", out.getvalue())
+
+
 class Cli(unittest.TestCase):
     def test_exit_status_and_kernel_arguments(self):
         with tempfile.TemporaryDirectory() as d:

@@ -786,6 +786,7 @@ jobs:
           buffers_steps=0
           buffers_short=0
           check_cost_max=0
+          check_cost_warns=0
           step_t0=0
           prep_ms=0
           prepare_step() {
@@ -853,6 +854,12 @@ jobs:
             fi
             echo "fault check cost on API $sdk: $check_ms ms for a $step_ms ms step ($pct %)"
             if [ "$pct" -gt "$check_cost_max" ]; then check_cost_max="$pct"; fi
+            # The warning rule (decisions 6 §17; scripts/e2e_faults.py cost_warns): more than 10 s in a step, or more
+            # than 10 % of a step longer than 60 s.
+            if [ "$(python3 -I scripts/e2e_faults.py cost --check-ms "$check_ms" --step-ms "$step_ms")" = warn ]; then
+              check_cost_warns=$((check_cost_warns + 1))
+              echo "fault check cost above the warning rule on API $sdk: $check_ms ms for a $step_ms ms step"
+            fi
           }
           # True when an `am instrument` output ($1) is a pass.
           run_passed() {
@@ -1632,19 +1639,21 @@ jobs:
           # Task 7 (o-3): the lines after the last step are read too (no run: any fault there is red). Not a step:
           # its cost is left out of the largest one.
           cost_max_steps="$check_cost_max"
+          cost_warns_steps="$check_cost_warns"
           step_t0="$(now_ms)"
           prep_ms=0
           faults_verdict "$step_before" "" push
           check_cost_max="$cost_max_steps"
+          check_cost_warns="$cost_warns_steps"
           if [ "$verdict" != "green" ]; then
             echo "::error::a fault of the app or :analyzer after the last step (lines above)"
             dump_failure
             exit 1
           fi
           echo "fault check on API $sdk: largest cost $check_cost_max % of a step"
-          if [ "$check_cost_max" -gt 10 ]; then
-            echo "::warning::the fault check took more than 10 % of a step on API $sdk ($check_cost_max %): to the" \
-              "director (director decisions 6 §5, n-2)"
+          if [ "$check_cost_warns" -gt 0 ]; then
+            echo "::warning::the fault check took more than 10 s in $check_cost_warns step(s), or more than 10 % of a" \
+              "step longer than 60 s, on API $sdk: to the director (director decisions 6 §17)"
           fi
           EOF
       - name: enable KVM

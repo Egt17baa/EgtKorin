@@ -1223,7 +1223,10 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   dos pasos también se leen, y tras el último paso se lee una ventana final (cualquier fallo en ella es rojo). Antes de
   cada paso los búferes se fijan en 16 MiB y se releen (en el estrés, uno menor hace rojo el paso). Cada paso imprime
   cuánto costó la comprobación frente a la duración del paso («fault check cost»), y al final el mayor porcentaje de
-  la API; por encima del 10 % lo avisa para el director.
+  la API. Solo avisa para el director si la comprobación tardó más de 10 s en un paso, o más del 10 % de un paso de más
+  de 60 s (`cost_warns` en `scripts/e2e_faults.py`; decisiones del director 6, §17): un porcentaje alto de un paso de
+  menos de un segundo son unos segundos fijos, ya aceptados, y un aviso que salta en cada ejecución se acaba
+  ignorando.
 - **Fallos:** de los procesos de la propia app, el paquete (`main`) y `:analyzer` (`analyzer`; en Android 14+ el
   sistema lo nombra `<paquete>:analyzer:<clase del servicio>`, que cuenta igual), de cuatro tipos:
   `crash` (Java), `signal` (señal fatal, tombstone, informe de debuggerd), `anr` y `kill` (una instancia de proceso que
