@@ -36,6 +36,10 @@ const DEFAULT_MAX_EXCLUDED_RATIO: f64 = 0.2;
 /// Default of `--max-skipped-ratio`: at most half of a source's lines may be
 /// rejected (more is a format change upstream).
 const DEFAULT_MAX_SKIPPED_RATIO: f64 = 0.5;
+/// Highest `max_skipped_ratio` a source may set in `sources.json`
+/// (decisions-7 §14): never 1, so some share of a source is always
+/// required to be valid.
+const SOURCE_MAX_SKIPPED_RATIO_CAP: f64 = 0.95;
 
 /// Why a build failed. Maps to the process exit code.
 #[derive(Debug)]
@@ -355,12 +359,18 @@ struct SourceSpec {
     exclude: Vec<String>,
     /// CSV column of a `hashes-csv` source (`None` for every other format).
     column: Option<String>,
+    /// The source's own skipped-lines bound, overriding
+    /// `--max-skipped-ratio` (decisions-7 §14).
+    max_skipped_ratio: Option<f64>,
+    /// The source's own floor of valid entries, on top of
+    /// `--source-min-entries`.
+    min_entries: Option<usize>,
 }
 
 /// Longest `column` name, in bytes.
 const COLUMN_MAX_BYTES: usize = 64;
 
-const SOURCE_FIELDS: [&str; 13] = [
+const SOURCE_FIELDS: [&str; 15] = [
     "id",
     "kind",
     "format",
@@ -374,6 +384,8 @@ const SOURCE_FIELDS: [&str; 13] = [
     "license",
     "legal",
     "column",
+    "max_skipped_ratio",
+    "min_entries",
 ];
 
 /// Rejects unknown fields and missing required ones (everything except
@@ -452,7 +464,13 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     check_fields(
         obj,
         &SOURCE_FIELDS,
-        &["members", "exclude", "column"],
+        &[
+            "members",
+            "exclude",
+            "column",
+            "max_skipped_ratio",
+            "min_entries",
+        ],
         &what,
     )?;
 
@@ -536,6 +554,34 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         return Err(format!("{what}: legal must be {LEGAL_PREFIX}<anchor>"));
     }
 
+    // Decisions-7 §14: a source may raise its own skipped-lines bound, up
+    // to the cap, and only with its own floor of valid entries, so a
+    // mixed source is judged by its yield.
+    let max_skipped_ratio = match obj.get("max_skipped_ratio") {
+        None => None,
+        Some(v) => Some(
+            v.as_f64()
+                .filter(|r| (0.0..=SOURCE_MAX_SKIPPED_RATIO_CAP).contains(r))
+                .ok_or(format!(
+                    "{what}: max_skipped_ratio must be a number from 0 to {SOURCE_MAX_SKIPPED_RATIO_CAP}"
+                ))?,
+        ),
+    };
+    let min_entries = match obj.get("min_entries") {
+        None => None,
+        Some(v) => Some(
+            v.as_u64()
+                .filter(|&n| n > 0)
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(format!("{what}: min_entries must be a positive integer"))?,
+        ),
+    };
+    if max_skipped_ratio.is_some_and(|r| r > DEFAULT_MAX_SKIPPED_RATIO) && min_entries.is_none() {
+        return Err(format!(
+            "{what}: a max_skipped_ratio above {DEFAULT_MAX_SKIPPED_RATIO} needs min_entries"
+        ));
+    }
+
     Ok(SourceSpec {
         id: id.to_owned(),
         role,
@@ -546,6 +592,8 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         license: license.to_owned(),
         exclude,
         column,
+        max_skipped_ratio,
+        min_entries,
     })
 }
 
@@ -878,14 +926,26 @@ fn collect_inputs(
                 s.id, bounds.min_entries
             )));
         }
-        // CI audit M7: most lines rejected is a format change upstream, not
-        // a smaller source.
-        if over_share(skipped, valid + skipped, bounds.max_skipped_ratio) {
+        // Decisions-7 §14: the source's own floor.
+        if let Some(floor) = s.min_entries
+            && valid < floor
+        {
             return Err(BuildError::Safety(format!(
-                "source {}: {skipped} of {} lines skipped (above --max-skipped-ratio {}): format change upstream?",
+                "source {} has {valid} valid entries, below its min_entries {floor}",
+                s.id
+            )));
+        }
+        // CI audit M7: most lines rejected is a format change upstream, not
+        // a smaller source (a mixed source sets its own bound).
+        let (max_skipped, bound_name) = match s.max_skipped_ratio {
+            Some(r) => (r, "its max_skipped_ratio"),
+            None => (bounds.max_skipped_ratio, "--max-skipped-ratio"),
+        };
+        if over_share(skipped, valid + skipped, max_skipped) {
+            return Err(BuildError::Safety(format!(
+                "source {}: {skipped} of {} lines skipped (above {bound_name} {max_skipped}): format change upstream?",
                 s.id,
                 valid + skipped,
-                bounds.max_skipped_ratio
             )));
         }
         acc.sources.push(SourceInfo {

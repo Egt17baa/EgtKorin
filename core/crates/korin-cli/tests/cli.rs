@@ -2785,3 +2785,132 @@ fn bad_source_bound_arguments_fail_with_1() {
         assert_eq!(res.status.code(), Some(1), "{extra:?}: {res:?}");
     }
 }
+
+/// Decisions-7 §14: a source that mixes hashes with other indicators (as
+/// Talos's `.txt` files do) may raise its own `max_skipped_ratio` in
+/// `sources.json`, up to 0.95 and only with its own `min_entries` floor.
+mod per_source_skip_bound {
+    use super::*;
+
+    /// `valid` distinct SHA-256 lines and `other` lines of IPs, URLs and
+    /// domains, interleaved.
+    fn mixed(valid: usize, other: usize) -> String {
+        let mut s = String::new();
+        for i in 0..valid.max(other) {
+            if i < valid {
+                s.push_str(&format!("{:064x}\n", i + 1));
+            }
+            if i < other && i % 2 == 0 {
+                s.push_str(&format!("198.51.100.{}\n", i % 250));
+            } else if i < other {
+                s.push_str(&format!("hxxp://bad{i}.example/x\n"));
+            }
+        }
+        s
+    }
+
+    fn fixture(
+        name: &str,
+        valid: usize,
+        other: usize,
+        bound: Option<serde_json::Value>,
+    ) -> BuildFixture {
+        let mut f = BuildFixture::new(name);
+        f.source("talos", "hashes", "hashes", &mixed(valid, other));
+        if let Some(serde_json::Value::Object(extra)) = bound {
+            let obj = f.sources[0].as_object_mut().unwrap();
+            obj.extend(extra);
+        }
+        f
+    }
+
+    fn stderr(res: &std::process::Output) -> String {
+        String::from_utf8_lossy(&res.stderr).into_owned()
+    }
+
+    /// 62 % of the lines are not hashes: the default bound refuses it,
+    /// 0.9 with a floor it meets publishes it.
+    #[test]
+    fn mixed_source_needs_its_own_bound() {
+        let f = fixture("mixed-default", 38, 62, None);
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(2), "{res:?}");
+        assert!(stderr(&res).contains("talos"), "{}", stderr(&res));
+        let f = fixture(
+            "mixed-raised",
+            38,
+            62,
+            Some(serde_json::json!({"max_skipped_ratio": 0.9, "min_entries": 30})),
+        );
+        let out = assert_ok(&f.run(&[]));
+        assert!(out.contains("source talos entries=38 skipped=62"), "{out}");
+    }
+
+    /// A raised ratio without a floor is refused before anything is built.
+    #[test]
+    fn raised_ratio_without_floor_is_refused() {
+        let f = fixture(
+            "mixed-no-floor",
+            38,
+            62,
+            Some(serde_json::json!({"max_skipped_ratio": 0.9})),
+        );
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(1), "{res:?}");
+        let e = stderr(&res);
+        assert!(e.contains("talos") && e.contains("min_entries"), "{e}");
+        assert!(std::fs::read_dir(f.out()).unwrap().next().is_none());
+    }
+
+    /// A yield under the source's floor fails and names the source.
+    #[test]
+    fn yield_under_the_floor_fails() {
+        let f = fixture(
+            "mixed-floor",
+            38,
+            62,
+            Some(serde_json::json!({"max_skipped_ratio": 0.9, "min_entries": 50})),
+        );
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(2), "{res:?}");
+        let e = stderr(&res);
+        assert!(
+            e.contains("source talos") && e.contains("min_entries 50"),
+            "{e}"
+        );
+    }
+
+    /// Above its raised ratio a source still fails, and the ratio itself
+    /// may not pass 0.95 (never 1).
+    #[test]
+    fn ratio_is_still_a_bound_and_capped() {
+        let f = fixture(
+            "mixed-over",
+            5,
+            95,
+            Some(serde_json::json!({"max_skipped_ratio": 0.9, "min_entries": 5})),
+        );
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(2), "{res:?}");
+        assert!(stderr(&res).contains("talos"));
+        for r in [0.96, 1.0, -0.1] {
+            let f = fixture(
+                "mixed-cap",
+                38,
+                62,
+                Some(serde_json::json!({"max_skipped_ratio": r, "min_entries": 30})),
+            );
+            let res = f.run(&[]);
+            assert_eq!(res.status.code(), Some(1), "{r}: {res:?}");
+            assert!(stderr(&res).contains("max_skipped_ratio"), "{r}");
+        }
+        // A floor of zero is no floor.
+        let f = fixture(
+            "mixed-zero-floor",
+            38,
+            62,
+            Some(serde_json::json!({"max_skipped_ratio": 0.9, "min_entries": 0})),
+        );
+        assert_eq!(f.run(&[]).status.code(), Some(1));
+    }
+}

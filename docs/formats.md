@@ -174,7 +174,7 @@ línea, `#` comentarios) se aplica después de todas las fuentes.
 
 Campos desconocidos o ausentes: error. Todos son obligatorios salvo `members`, que es opcional y solo
 válido con `archive: "zip"`, `exclude`, opcional, y `column`, obligatorio con `format: "hashes-csv"` y
-prohibido con cualquier otro.
+prohibido con cualquier otro. `max_skipped_ratio` y `min_entries` son opcionales.
 
 | Campo       | Valores                                                                                  |
 |-------------|------------------------------------------------------------------------------------------|
@@ -189,6 +189,8 @@ prohibido con cualquier otro.
 | `exclude`   | opcional: lista no vacía de `id` distintos de otras fuentes de dominios del fichero (no la propia ni una de `hashes` o `hashes-csv`). Los dominios de esas fuentes se **restan de esta** antes de unirla a su `kind` (las demás fuentes del mismo `kind` no se tocan). No vale en fuentes de `hashes` (ningún formato) ni `exclude` |
 | `auth`      | solo `null`: ninguna fuente puede requerir clave (abuse.ch queda fuera, no hay ruta de autenticación) |
 | `max_bytes` | entero positivo: tope de la descarga **y** del texto ya descomprimido (miembros del zip unidos); el descargador aplica ambos y `korin lists build` rechaza un fichero descargado mayor |
+| `max_skipped_ratio` | opcional: número de 0 a 0,95 (nunca 1) que sustituye a `--max-skipped-ratio` para esta fuente. Por encima de 0,5 exige `min_entries`; sin él `korin lists build` rechaza el fichero (1) y `scripts/test_data_files.py` también. Para fuentes que mezclan formatos por diseño, no para tapar un cambio de formato |
+| `min_entries` | opcional: entero positivo; suelo de entradas válidas de esta fuente. Por debajo la compilación falla con 2 nombrando la fuente |
 | `name`      | nombre mostrado en el manifiesto, tal como lo fija el dictamen legal                     |
 | `license`   | identificador SPDX (o `LicenseRef-...`)                                                  |
 | `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
@@ -247,7 +249,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     una fuente. Además, una fuente excluida que nombra un sufijo de una sola etiqueta (`||com^`, también
     con opciones como `||net^$important`) se rechaza: borraría un TLD entero.
   - `--max-skipped-ratio`: como mucho esa parte de las líneas de una fuente puede rechazarse
-    (`skipped / (entradas válidas + skipped)`); más es un cambio de formato en origen.
+    (`skipped / (entradas válidas + skipped)`); más es un cambio de formato en origen. Una fuente puede fijar su propio
+    `max_skipped_ratio` (con `min_entries`) en `sources.json`.
 
 - **Entradas.** Cada fuente de `sources.json` se lee de `<downloads>/<id>`, un único fichero de texto
   ya descomprimido por el descargador (que une los miembros de un zip); un fichero mayor que su
