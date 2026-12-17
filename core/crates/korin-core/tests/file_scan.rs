@@ -2048,6 +2048,28 @@ fn cpio_binary() -> Vec<u8> {
     h
 }
 
+/// Review R2: a binary cpio whose first name ends past the 4 KiB head is
+/// still a cpio, for the file analysis and for `korin scan` alike (both
+/// decide on the first 4 KiB), at the top level and nested.
+#[test]
+fn binary_cpio_with_a_long_first_name_is_partial() {
+    let mut h = vec![0u8; 26];
+    h[..2].copy_from_slice(&0o070707u16.to_le_bytes());
+    h[6..8].copy_from_slice(&0o100644u16.to_le_bytes());
+    h[20..22].copy_from_slice(&5000u16.to_le_bytes());
+    h.extend(std::iter::repeat_n(b'a', 4999));
+    h.push(0);
+    h.extend_from_slice(&[0x41; 64]);
+    let hashes = known(&[]);
+    let t = trackers();
+    let a = analyze(&h);
+    assert!(has(&a, "hash_only_format"), "{:?}", a.issues);
+    assert!(scan_bytes("a.cpio", &h, &scan_ctx(&hashes, &t)).incomplete);
+    let file = stored(&[("a.cpio", &h)]);
+    assert!(has(&analyze(&file), "hash_only_format"));
+    assert!(scan_bytes("f.zip", &file, &scan_ctx(&hashes, &t)).incomplete);
+}
+
 /// Review N3: short magics are checked with their headers, so ordinary
 /// text that starts like one stays complete.
 #[test]

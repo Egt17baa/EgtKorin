@@ -805,8 +805,11 @@ impl FileFormat {
 /// compressed stream or disk image this engine recognises but does not open
 /// ([`is_unopened_container`], [`volume_marker_at`]; review I2).
 pub(crate) fn is_hash_only(bytes: &[u8]) -> bool {
+    // Review R2: the head checks see the same first bytes as at the top
+    // level (`HEAD_LEN`), so the file analysis and `korin scan` decide alike.
+    let head = &bytes[..bytes.len().min(HEAD_LEN as usize)];
     sniff(bytes).is_hash_only()
-        || is_unopened_container(bytes)
+        || is_unopened_container(head)
         || VOLUME_MARKER_OFFSETS
             .iter()
             .any(|&at| volume_marker_at(bytes.get(at..).unwrap_or_default()))
@@ -990,8 +993,12 @@ fn is_cpio(h: &[u8]) -> bool {
     ]
     .contains(&kind)
         && name >= 2
-        && h.get(26..26 + name)
-            .is_some_and(|n| n[name - 1] == 0 && !n[..name - 1].contains(&0))
+        // A name that ends past a full head (review R2) counts when no NUL
+        // ends it early within the head; a shorter file cannot hold it.
+        && match h.get(26..).unwrap_or_default().get(..name) {
+            Some(n) => n[name - 1] == 0 && !n[..name - 1].contains(&0),
+            None => h.len() >= HEAD_LEN as usize && !h[26..].contains(&0),
+        }
 }
 
 /// ARJ: its magic and a header size it allows.
