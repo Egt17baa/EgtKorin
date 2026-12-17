@@ -313,7 +313,7 @@
     <string name="files_issue_unreadable">No se pudo leer todo el archivo</string>
     <string name="files_issue_time_limit">La revisión ha tardado más del tiempo permitido y se ha interrumpido</string>
     <string name="files_issue_findings_cap">Hay tantos hallazgos que solo se muestran los primeros</string>
-    <string name="files_issue_result_limit">El resultado era demasiado largo y falta una parte de la lista de lo que hay dentro</string>
+    <string name="files_issue_result_limit">El resultado no cabía entero: se muestra resumido y puede faltar parte del contenido analizado</string>
     <string name="files_issue_too_large">El archivo supera los 4 GiB y no se ha podido calcular su hash</string>
     <string name="files_issue_analyzer_died">El analizador se detuvo de forma inesperada al revisar este archivo</string>
     <string name="files_issue_analyzer_timeout">El analizador no respondió a tiempo</string>

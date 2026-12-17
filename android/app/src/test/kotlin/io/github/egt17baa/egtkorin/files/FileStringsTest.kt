@@ -126,6 +126,23 @@ class FileStringsTest {
         assertEquals("It could not be moved. The file is still where it was.", all("values")["files_move_failed_other"])
     }
 
+    /**
+     * Final wave item 7: `result_limit` is set when the engine only shortened entry paths or left some entries out,
+     * not only when a list is cut. The text says the result was summarised and may miss part of what was analysed,
+     * and it still reads as incomplete.
+     */
+    @Test
+    fun result_limit_says_what_happened() {
+        assertEquals(
+            "El resultado no cabía entero: se muestra resumido y puede faltar parte del contenido analizado",
+            all("values-es")["files_issue_result_limit"],
+        )
+        assertEquals(
+            "The result did not fit whole: it is shown summarised and part of what was analysed may be missing",
+            all("values")["files_issue_result_limit"],
+        )
+    }
+
     /** The key of [f]'s text: `files_not_moved_*`, and `files_move_failed_other` for [MoveFailure.OTHER] (§10, A6). */
     private fun moveFailureText(f: MoveFailure): String =
         if (f == MoveFailure.OTHER) "files_move_failed_other" else "files_not_moved_${f.name.lowercase()}"
