@@ -502,6 +502,15 @@ class FileWatcher(
         liveState.value = coverage()
     }
 
+    /**
+     * Something outside the watcher dropped a file the watch saw (matrix F-1: the debouncer's cap): a drop, the same
+     * rule as a burst (review NR-2), so the watch is not complete until a full re-walk drops nothing.
+     */
+    fun dropped() {
+        synchronized(lock) { drop() }
+        publish()
+    }
+
     /** Publishes the coverage as it reads now (its age included): the host's own re-walk calls it every period. */
     fun republish() = publish()
 

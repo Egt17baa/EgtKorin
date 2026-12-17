@@ -432,6 +432,55 @@ class FileWatchServiceTest {
         }
 
     /**
+     * Matrix F-1: files past the debouncer's cap are dropped and left to a recovery scan: until a clean re-walk and a
+     * recovery that offered them, the watch is not complete and is shown behind (never «Tiempo real»).
+     */
+    @Test
+    fun a_debouncer_overflow_keeps_the_watch_incomplete_until_recovered() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+            val offered = mutableListOf<String>()
+            val scope = hostScope()
+            val access = StorageAccess { true }
+            val host =
+                FileWatchHost.create(
+                    roots = listOf(WatchedRoot(download, 2)),
+                    access = access,
+                    queue = { path -> true.also { offered += path } },
+                    recovery = { offers -> recoveryOver(download, offers, access) },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { dir, onEvent ->
+                        observers[dir] = onEvent
+                        Stoppable {}
+                    },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                )
+            host.start()
+            runCurrent()
+            val seen = mutableListOf<WatchCoverage>()
+            scope.launch { host.changes.collect { seen += it } }
+            runCurrent()
+            assertTrue(seen.last().complete)
+
+            val files = (0..Debouncer.MAX_WAITING).map { File(download, "f$it.bin").apply { writeText("x$it") } }
+            files.forEach { observers.getValue(download)(FileObserver.CLOSE_WRITE, it.name) }
+            runCurrent()
+            assertFalse("a debouncer overflow must not read complete", seen.last().complete)
+            assertTrue("dropped files wait for a recovery", seen.last().behind)
+
+            advanceTimeBy(QUIET_MS * 60)
+            runCurrent()
+            assertTrue(files.all { it.path in offered })
+            assertTrue(seen.last().complete)
+            assertFalse(seen.last().behind)
+            host.stop()
+        }
+
+    /**
      * The hosts' scope, in the test's background: the host's own re-walk never ends by itself, so a test that fails
      * before `stop` must not wait for it.
      */

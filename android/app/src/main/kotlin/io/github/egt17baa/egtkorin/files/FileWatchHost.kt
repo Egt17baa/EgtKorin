@@ -95,6 +95,16 @@ class FileWatchHost(
         requestRecovery()
     }
 
+    /**
+     * Matrix F-1: the [debouncer] kept no more files. The watch is not complete until a clean re-walk
+     * ([FileWatcher.dropped]) and is behind until a recovery scan offered everything ([recoverWhileAsked]).
+     */
+    fun debounceOverflow() {
+        contained("watch drop") { watcher.dropped() }
+        behindState.value = true
+        requestRecovery()
+    }
+
     /** A recovery scan soon; one already waiting or running takes this request too. */
     fun requestRecovery() {
         synchronized(lock) {
@@ -188,7 +198,7 @@ class FileWatchHost(
             lateinit var host: FileWatchHost
             // Past its cap the debouncer keeps no more files: a recovery scan finds them (audit D-2, C-5).
             val debouncer =
-                Debouncer(scope, quietMs, stamp, emit = { host.offer(it) }, onOverflow = { host.requestRecovery() })
+                Debouncer(scope, quietMs, stamp, emit = { host.offer(it) }, onOverflow = { host.debounceOverflow() })
             // [fileObserver] or [mediaStore] false (debug test flags only): that trigger is not watched.
             val factory = if (fileObserver) observerFactory else { _, _ -> Stoppable {} }
             val watcher =
