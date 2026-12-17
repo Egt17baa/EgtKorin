@@ -78,10 +78,6 @@ class SignRepeatsTheGate(unittest.TestCase):
         self.assertLess(block.index("scripts/release_gate.py"), block.index("APK_KEYSTORE"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ListsPerSourceCheck(unittest.TestCase):
     """Round 3: lists.yml keeps the build's per-source counts (build.out) and feeds them back to korin."""
 
@@ -100,3 +96,7 @@ class ListsPerSourceCheck(unittest.TestCase):
         self.assertNotIn('| tee "$RUNNER_TEMP/build.out"', build)
         publish = "\n".join(job_block("lists.yml", "publish"))
         self.assertIn(r"build\.out", publish)
+
+
+if __name__ == "__main__":
+    unittest.main()
