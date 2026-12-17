@@ -200,7 +200,10 @@ fi
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
   | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
-# The table: one line per row; the verdict from the run with both triggers, the trigger from the runs with one.
+# The table: one line per row; the verdict from the run with both triggers. «Trigger (trace)» is which trigger offered
+# each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
+# trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
+# whether the other would have seen the file without it, so those runs stay).
 names=(
   "" "direct write into Download" "temporary name, then rename" "DownloadManager download (loopback server)"
   "MediaStore insert by another app" "mkdir + file at depth 1 and 2" "folder moved in" "folder deleted and recreated"
@@ -208,7 +211,8 @@ names=(
   "InotifyProbe with negative control"
 )
 pending=(
-  "" "" "" "" "" "" "" "" "" "" "" "until the watch lane's round 3 (§12.3: messaging folders watched)" ""
+  "" "" "" "" "" "" "" "" "until the watch lane's merge (F-1: a debouncer overflow leaves the claim up)" "" ""
+  "until the watch lane's round 3 (§12.3: messaging folders watched)" ""
 )
 field() { grep -oE "(^| )$1=[^ ]*" <<<"$2" | head -n 1 | cut -d= -f2-; }
 table="$out/realtime-matrix.md"
@@ -216,8 +220,8 @@ green=1
 {
   echo "### Real-time proof matrix, API $sdk (Android $release) — director decisions 7 §12.2, R15"
   echo
-  echo "| Row | Arrival | Result | ms | Bound ms | Trigger alone | Claims seen | May be red |"
-  echo "|---|---|---|---|---|---|---|---|"
+  echo "| Row | Arrival | Result | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
+  echo "|---|---|---|---|---|---|---|---|---|"
   for n in $(seq 1 12); do
     line="$({ grep -E "row=$n result=(pass|fail|owed) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
     result="$(field result "$line")"
@@ -234,7 +238,7 @@ green=1
     reason="$(sed -n 's/.* reason=//p' <<<"$line")"
     shown="$result"
     [ -n "$reason" ] && shown="$result: ${reason//|/\\|}"
-    echo "| $n | ${names[$n]} | $shown | $(field ms "$line") | $(field bound "$line") | $trig |" \
+    echo "| $n | ${names[$n]} | $shown | $(field ms "$line") | $(field bound "$line") | $(field trace "$line") | $trig |" \
       "$(field claims "$line") | ${pending[$n]} |"
   done
   echo

@@ -296,6 +296,7 @@ class RealtimeMatrixTest {
                 }
             } finally {
                 note(account.notes())
+                note("trace=${tracedUnder(dir)}")
             }
             done(System.currentTimeMillis() - start)
             assertNull("INVARIANT 1: ${account.breach}; claims ${claims.trail()}", account.breach)
@@ -476,6 +477,7 @@ class RealtimeMatrixTest {
             val start = System.currentTimeMillis()
             val files = action()
             val missing = awaitSeen(files, start, boundMs)
+            note("trace=${traced(files)}")
             done(files.maxOf { (seenAt(it) ?: Long.MAX_VALUE).coerceAtMost(start + boundMs) - start })
             if (missing.isNotEmpty()) {
                 val claimed = log.all().all { it.shown }
@@ -765,6 +767,33 @@ class RealtimeMatrixTest {
         return file
     }
 
+    // ---- which trigger offered a file: the watch's debug trace (TestHooks.trace, tag EgtKorinE2E) ----
+
+    /** Every accepted offer in the log, as (trigger, path): `watch offer: trigger=… accepted=true path=…`. */
+    private fun offers(): List<Pair<String, String>> {
+        val log = instrumentation.uiAutomation.executeShellCommand("logcat -d -v raw -s $TRACE_TAG:I")
+        val text = ParcelFileDescriptor.AutoCloseInputStream(log).use { it.readBytes().toString(Charsets.UTF_8) }
+        return text
+            .lineSequence()
+            .mapNotNull { OFFER.find(it.trimEnd('\r')) }
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .toList()
+    }
+
+    /** Per file, the triggers whose offer of it was accepted: `a.com:inotify+recovery:mediastore;b.com:none`. */
+    private fun traced(files: List<File>): String {
+        val byPath = offers().groupBy({ it.second }, { it.first })
+        return files.joinToString(";") { f -> "${f.name}:${byPath[f.path]?.distinct()?.joinToString("+") ?: "none"}" }
+    }
+
+    /** How many distinct files under [dir] each trigger offered: `inotify:4990,recovery:start:11` (row 8). */
+    private fun tracedUnder(dir: File): String {
+        val prefix = dir.path + "/"
+        val byTrigger = offers().filter { it.second.startsWith(prefix) }.groupBy({ it.first }, { it.second })
+        if (byTrigger.isEmpty()) return "none"
+        return byTrigger.entries.joinToString(",") { (trigger, paths) -> "$trigger:${paths.distinct().size}" }
+    }
+
     /** Runs [script] with the shell user's `sh`, fed on its standard input (a path with spaces stays whole). */
     private fun shellScript(script: String): String {
         val (out, input) = instrumentation.uiAutomation.executeShellCommandRw("sh")
@@ -895,6 +924,10 @@ class RealtimeMatrixTest {
         const val CLOCK_SLACK_MS = 1_000L
 
         val TRIGGER_FLAGS = listOf(ONLY_FILE_OBSERVER, ONLY_MEDIA_STORE)
+
+        /** The watch's offer trace (FileWatchHost, debug only; CI checks it is in no release or prueba DEX). */
+        val OFFER = Regex("""watch offer: trigger=(\S+) accepted=true path=(.+)$""")
+        const val TRACE_TAG = "EgtKorinE2E"
 
         /**
          * The messaging folders of §12.3: the four of `WatchedFolders.UNVERIFIED` and WhatsApp Business's. Watching a
