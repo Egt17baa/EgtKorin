@@ -92,7 +92,7 @@ data class AppDetailState(
     val enabled: Boolean = false,
     /** Null: unknown (unreadable), so neither the admin nor the accessibility block is shown. */
     val capabilities: ActiveCapabilities? = null,
-    /** Read live with the capabilities; empty when the facts could not be read (nothing is claimed). */
+    /** Read live with the capabilities; all three when neither read answered; empty when only the facts failed. */
     val unknownCapabilities: List<AppCapability> = emptyList(),
     /** Null: the tracker document could not be read; the ids are shown. */
     val trackers: Map<String, TrackerInfo>? = null,
@@ -275,14 +275,24 @@ class AppDetailViewModel(
     ) {
         val capabilities = attempt("capabilities") { sources.capabilities() }
         // Capabilities that could not be read at all are each unknown: the facts then say so per capability.
-        val facts = attempt("facts") { sources.facts(name, capabilities ?: UNREAD) }
-        val unknown = facts?.let(::unknownCapabilities).orEmpty()
+        val read = attempt("facts") { ReadFacts(sources.facts(name, capabilities ?: UNREAD)) }
+        // Neither read answered: nothing says which capabilities the app has, so each one is unknown, never absent.
+        val unknown =
+            when {
+                read == null && capabilities == null -> AppCapability.entries.toList()
+                else -> read?.facts?.let(::unknownCapabilities).orEmpty()
+            }
         update(name) { it.copy(capabilities = capabilities, unknownCapabilities = unknown) }
         if (trackers) {
             val entries = attempt("tracker document") { sources.trackers() }
             update(name) { it.copy(trackers = entries) }
         }
     }
+
+    /** The facts as read: null [facts] is a package that is not installed; the read itself did not fail. */
+    private class ReadFacts(
+        val facts: AppFacts?,
+    )
 
     /** [change] applied only while [name] is still the package shown. */
     private fun update(

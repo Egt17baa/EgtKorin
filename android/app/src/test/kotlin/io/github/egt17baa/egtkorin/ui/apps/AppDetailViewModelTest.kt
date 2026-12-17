@@ -650,6 +650,30 @@ class AppDetailViewModelTest {
         }
 
     @Test
+    fun `unknown_capability_shows_could_not_read_line - when neither read answers, all three are unknown`() =
+        runTest {
+            stored(scanRow(pkg))
+            capabilities = { throw SecurityException("binder") }
+            facts = { _, _ -> throw IllegalStateException("binder") }
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            assertNull(vm.state.value.capabilities)
+            assertEquals(
+                listOf(AppCapability.ACCESSIBILITY, AppCapability.NOTIFICATION_ACCESS, AppCapability.DEVICE_ADMIN),
+                vm.state.value.unknownCapabilities,
+            )
+
+            // A package that is not there any more (facts read, and null) claims nothing.
+            facts = { _, _ -> null }
+            vm.refresh()
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<AppCapability>(), vm.state.value.unknownCapabilities)
+            vm.close()
+        }
+
+    @Test
     fun `known_capabilities_show_no_line - only declared capabilities with an unknown fact`() {
         val facts =
             appFacts(pkg, accessibility = null).copy(
