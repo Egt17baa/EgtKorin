@@ -98,6 +98,68 @@ class BurstAccountTest {
         assertNotNull("one file lost, the queue quiet, «Tiempo real» shown", account.breach)
     }
 
+    /**
+     * Re-review 2 m1: a suspect that clears is forgotten. A slow drain with the claim shown: each batch's take→progress
+     * gap leaves a full batch outside for one poll, with clean polls in between, and gaps [PERSIST_MS] and more apart.
+     * Nothing is lost, so no breach (without the reset, two such gaps would read as one breach).
+     */
+    @Test
+    fun transient_gaps_far_apart_with_clean_polls_between_are_no_breach() {
+        val account = account()
+        var t = CHECK_FROM_MS
+        var reached = EXPECTED - 3 * DRAIN_BATCH
+        repeat(3) {
+            // The gap: the batch has left `waiting`, the progress still reads the last call done.
+            val waiting = EXPECTED - reached - DRAIN_BATCH
+            account.poll(BurstPoll(t, true, waiting, running = true, done = 0, total = 0, reached = reached))
+            t += SECOND
+            for (done in 0 until DRAIN_BATCH step SLOW_STEP) {
+                account.poll(BurstPoll(t, true, waiting, running = true, done, DRAIN_BATCH, reached + done))
+                t += SECOND
+            }
+            reached += DRAIN_BATCH
+        }
+
+        assertNull(account.breach)
+        assertEquals(EXPECTED, reached)
+    }
+
+    /**
+     * Re-review 2 m1: the debounce grace. Files still in the debouncer's quiet time are outside with the claim shown,
+     * longer than [PERSIST_MS], but all before the check starts: no breach.
+     */
+    @Test
+    fun files_outside_before_the_grace_ends_are_no_breach() {
+        val account = BurstAccount(EXPECTED, LATE_CHECK_FROM_MS, PERSIST_MS, DRAIN_BATCH)
+        var t = 0L
+        while (t < LATE_CHECK_FROM_MS) {
+            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, reached = EXPECTED - 5))
+            t += SECOND
+        }
+        repeat(QUIET_POLLS) {
+            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, reached = EXPECTED))
+            t += SECOND
+        }
+
+        assertNull(account.breach)
+    }
+
+    /**
+     * Re-review 2 m1: a falling count is files being reached, not lost: the suspect restarts at each fall. Files
+     * outside fall by one a second for longer than [PERSIST_MS] and reach zero: no breach.
+     */
+    @Test
+    fun a_count_that_keeps_falling_restarts_the_suspect() {
+        val account = account()
+        var t = CHECK_FROM_MS
+        for (outside in FALLING_FROM downTo 0) {
+            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, reached = EXPECTED - outside))
+            t += SECOND
+        }
+
+        assertNull(account.breach)
+    }
+
     /** A breach needs the claim: files outside while the Files tab says the watch is behind are no breach. */
     @Test
     fun files_outside_with_the_claim_not_shown_are_no_breach() {
@@ -122,5 +184,8 @@ class BurstAccountTest {
         const val RETRY_TOTAL = 300
         const val RETRY_STEP = 10
         const val QUIET_POLLS = 12
+        const val SLOW_STEP = 8
+        const val LATE_CHECK_FROM_MS = 20_000L
+        const val FALLING_FROM = 12
     }
 }
