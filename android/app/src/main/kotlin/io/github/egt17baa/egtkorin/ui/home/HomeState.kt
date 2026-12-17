@@ -245,9 +245,9 @@ data class HomeState(
                 val category = kind.category ?: return@map antivirusCard()
                 val enabled = category in settings.categories
                 val active = filter as? FilterState.Active
+                // Strict private DNS (A-I8): Android sends DNS elsewhere and the filter sees nothing.
                 val status =
                     when {
-                        // Strict private DNS (A-I8): Android sends DNS elsewhere and the filter sees nothing.
                         failed || active == null || !enabled || privateDnsBypass -> ModuleStatus.NotActive
                         category in active.missing -> ModuleStatus.NotReady
                         else -> ModuleStatus.Active
