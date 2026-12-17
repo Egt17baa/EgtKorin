@@ -839,17 +839,18 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   Coste (revisión 6 I1). Cada búsqueda tiene un presupuesto de bytes: 8 veces el tamaño de lo que se
   examina más 128 KiB, que caben la cabecera más larga, con su nombre y su campo extra. Lo paga, antes
   de leerlo, cada candidato: 30 bytes de cabecera, y después su nombre y su campo extra según las
-  longitudes que declara. También lo paga cada posición de la búsqueda de un descriptor. Si se agota,
-  la cabecera cuenta como ZIP (nunca «limpio»). Así, lo que leen las confirmaciones, además de una
-  pasada sobre los bytes, es como mucho `8 × tamaño + 128 KiB`, más lo leído para el último candidato
-  (como mucho 30 + 4096 + 65 535 bytes).
+  longitudes que declara. También lo pagan cada bloque leído por la búsqueda de un descriptor (entero,
+  con sus 24 bytes de margen) y los 4 bytes de cada registro que se mira detrás de unos datos
+  (revisión 7 n1). Si se agota, la cabecera cuenta como ZIP (nunca «limpio»). Como todo se paga antes
+  de leerlo, lo que leen las confirmaciones, además de una pasada sobre los bytes, es como mucho
+  `8 × tamaño + 128 KiB`, exactamente.
 
   Qué acota cada camino (revisión 6 m4):
   - Lector (el archivo de primer nivel en `analyze_file`): el plazo se comprueba antes de cada bloque
     de 64 KiB del recorrido y antes de cada bloque de la búsqueda de un descriptor. Si vence, da
     `time_limit`.
   - En memoria (cada entrada de un comprimido, y `scan_bytes` para `korin scan`): no hay plazo, solo el
-    presupuesto. Lo leído es como mucho una pasada más `8 × tamaño + 128 KiB` y el último candidato. El
+    presupuesto. Lo leído es como mucho una pasada más `8 × tamaño + 128 KiB`. El
     recorrido de un comprimido comprueba el plazo entre una entrada y la siguiente.
 
   **Límite declarado**: ya no se marca un ZIP sin registro de fin al final que no tenga ninguna entrada

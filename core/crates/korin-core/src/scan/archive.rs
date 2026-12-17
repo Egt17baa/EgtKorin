@@ -1334,8 +1334,17 @@ const NEXT_RECORDS: [[u8; 2]; 8] = [
 ];
 
 /// Whether a ZIP record starts at `off`, or the bytes end there.
-fn record_or_end(src: &mut dyn LookAt, off: u64) -> Result<bool, WalkIssue> {
+/// Its 4 bytes are paid from `budget` first (review 7 n1); none left counts
+/// as a record, so the candidate as a ZIP.
+fn record_or_end(
+    src: &mut dyn LookAt,
+    off: u64,
+    budget: &mut SearchBudget,
+) -> Result<bool, WalkIssue> {
     if off == src.len() {
+        return Ok(true);
+    }
+    if !budget.take(4) {
         return Ok(true);
     }
     let mut sig = [0u8; 4];
@@ -1437,7 +1446,7 @@ fn confirms_local_header(
         let Some(next) = data.checked_add(size) else {
             return Ok(false);
         };
-        if record_or_end(src, next)? {
+        if record_or_end(src, next, budget)? {
             return Ok(true);
         }
         // An unsigned descriptor (CRC and two sizes of 4 or 8 bytes). Past
@@ -1447,7 +1456,7 @@ fn confirms_local_header(
         }
         for skip in [12, 20] {
             if let Some(at) = next.checked_add(skip)
-                && record_or_end(src, at)?
+                && record_or_end(src, at, budget)?
             {
                 return Ok(true);
             }
@@ -1471,13 +1480,14 @@ fn find_descriptor(
         if src.expired() {
             return Err(WalkIssue::TimeLimit);
         }
-        let n = src.read_at(block, &mut buf)?;
-        let b = &buf[..n];
-        let span = n.min(READ_BLOCK as usize);
-        if budget.0 < span as u64 {
+        // The whole read, slack included, is paid for first (review 7 n1).
+        let want = (buf.len() as u64).min(src.len() - block);
+        if !budget.take(want) {
             return Ok(true);
         }
-        budget.0 -= span as u64;
+        let n = src.read_at(block, &mut buf[..want as usize])?;
+        let b = &buf[..n];
+        let span = n.min(READ_BLOCK as usize);
         for i in 0..span {
             let p = block + i as u64;
             let dist = p - data;
@@ -1488,12 +1498,12 @@ fn find_descriptor(
             let off = if signed { i + 4 } else { i };
             // CRC, then the compressed size in 4 or 8 bytes.
             if le_u32(b, off + 4) == Some(dist)
-                && record_or_end(src, p + off as u64 - i as u64 + 12)?
+                && record_or_end(src, p + off as u64 - i as u64 + 12, budget)?
             {
                 return Ok(true);
             }
             if le_u64(b, off + 4) == Some(dist)
-                && record_or_end(src, p + off as u64 - i as u64 + 20)?
+                && record_or_end(src, p + off as u64 - i as u64 + 20, budget)?
             {
                 return Ok(true);
             }
@@ -1902,10 +1912,39 @@ mod tests {
                 read: 0,
             };
             let flagged = contains_local_header_in(&bytes, &mut src);
-            let bound = search_budget(bytes.len() as u64).0 + LFH_LEN + 4096 + 0xFFFF + 64;
+            let bound = search_budget(bytes.len() as u64).0;
             assert!(src.read <= bound, "read {} > {bound}", src.read);
             assert!(flagged);
         }
+    }
+
+    /// Review 7 n1: every read of a confirmation is paid for, so what they
+    /// read is at most the budget itself. Eight streamed candidates (data
+    /// descriptor flag, sizes 0) each search to the end, past a ramp that
+    /// matches the first one's unsigned descriptor size every 4 bytes, so
+    /// each match reads the 4 bytes after it.
+    #[test]
+    fn descriptor_search_reads_stay_within_the_budget() {
+        let mut streamed = b"PK\x03\x04\x14\x00\x08\x00\x00\x00".to_vec();
+        streamed.extend_from_slice(&[0; 16]);
+        streamed.extend_from_slice(&1u16.to_le_bytes());
+        streamed.extend_from_slice(&0u16.to_le_bytes());
+        streamed.push(b'a');
+        let mut bytes = vec![b'x'; 100];
+        for _ in 0..8 {
+            bytes.extend_from_slice(&streamed);
+        }
+        for k in 0..(1u32 << 18) {
+            bytes.extend_from_slice(&(4 * k.saturating_sub(1)).to_le_bytes());
+        }
+        let mut src = Counting {
+            bytes: &bytes,
+            read: 0,
+        };
+        let flagged = contains_local_header_in(&bytes, &mut src);
+        let bound = search_budget(bytes.len() as u64).0;
+        assert!(src.read <= bound, "read {} > {bound}", src.read);
+        assert!(flagged);
     }
 
     fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
