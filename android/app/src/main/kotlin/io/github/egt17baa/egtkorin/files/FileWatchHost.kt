@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import android.content.ContentResolver
 import android.os.Handler
 import android.os.SystemClock
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -46,7 +47,14 @@ class FileWatchHost(
     private var recovering: Job? = null
     private var again = false
 
+    /** Under [lock]: what asked for the next recovery scan; [runCauses]: what asked for the one running (F-3 trace). */
+    private val asked = sortedSetOf<String>()
+
+    @Volatile
+    private var runCauses = ""
+
     override fun start(): WatchCoverage {
+        synchronized(lock) { asked += CAUSE_START }
         val coverage = watcher.start()
         contained("downloads observer") { observer.register() }
         synchronized(lock) {
@@ -88,11 +96,21 @@ class FileWatchHost(
 
     /** A stable file from the [debouncer]: to the queue, or, if it cannot take it now, a recovery scan later. */
     fun offer(file: File) {
-        if (queue.offer(file.path)) return
+        val taken = queue.offer(file.path)
+        // Debug builds only (a no-op elsewhere): which trigger saw the file (matrix F-3).
+        TestHooks.trace("watch offer: trigger=inotify accepted=$taken path=${file.path}")
+        if (taken) return
         // Not taken: the watch is behind (shown, never «Tiempo real») until a recovery offers it again (audit D-1).
         synchronized(lock) { refusals++ }
         behindState.value = true
-        requestRecovery()
+        requestRecovery(CAUSE_REFUSED)
+    }
+
+    /** A path a recovery scan offers to the queue, traced in debug builds with what asked for that scan (F-3). */
+    fun recoveryOffer(path: String): Boolean {
+        val taken = queue.offer(path)
+        TestHooks.trace("watch offer: trigger=recovery:$runCauses accepted=$taken path=$path")
+        return taken
     }
 
     /**
@@ -102,12 +120,13 @@ class FileWatchHost(
     fun debounceOverflow() {
         contained("watch drop") { watcher.dropped() }
         behindState.value = true
-        requestRecovery()
+        requestRecovery(CAUSE_DEBOUNCE)
     }
 
-    /** A recovery scan soon; one already waiting or running takes this request too. */
-    fun requestRecovery() {
+    /** A recovery scan soon, asked for by [cause]; one already waiting or running takes this request too. */
+    fun requestRecovery(cause: String = CAUSE_OTHER) {
         synchronized(lock) {
+            asked += cause
             if (recovering?.isActive == true) {
                 again = true
                 return
@@ -127,7 +146,11 @@ class FileWatchHost(
      */
     private suspend fun recoverWhileAsked() {
         do {
-            synchronized(lock) { again = false }
+            synchronized(lock) {
+                again = false
+                runCauses = asked.ifEmpty { setOf(CAUSE_BACKOFF) }.joinToString("+")
+                asked.clear()
+            }
             // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
             contained("watch refresh") { watcher.refresh() }
             val before = synchronized(lock) { refusals }
@@ -164,6 +187,15 @@ class FileWatchHost(
         }
 
     companion object {
+        /** What asks for a recovery scan, as the debug trace names it (matrix F-3). */
+        const val CAUSE_START = "start"
+        const val CAUSE_MEDIA_STORE = "mediastore"
+        const val CAUSE_WATCHER = "watcher"
+        const val CAUSE_REFUSED = "refused"
+        const val CAUSE_DEBOUNCE = "debounce-overflow"
+        const val CAUSE_BACKOFF = "backoff"
+        const val CAUSE_OTHER = "other"
+
         /** How long after a request the recovery scan runs: a download raises many MediaStore changes. */
         const val RECOVERY_QUIET_MS = 3_000L
 
@@ -208,11 +240,14 @@ class FileWatchHost(
                     debouncer::touch,
                     access,
                     handOff = { block -> scope.launch { block() } },
-                    onOverflow = { host.requestRecovery() },
+                    onOverflow = { host.requestRecovery(CAUSE_WATCHER) },
                     elapsedMs = elapsedMs,
                 )
-            val observer = DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery() }
-            host = FileWatchHost(watcher, observer, debouncer, recovery(queue), queue, scope, prepare, quietMs)
+            val observer =
+                DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE) }
+            // The recovery's offers go through the host, which traces them in debug builds (matrix F-3).
+            val scan = recovery { host.recoveryOffer(it) }
+            host = FileWatchHost(watcher, observer, debouncer, scan, queue, scope, prepare, quietMs)
             return host
         }
     }
