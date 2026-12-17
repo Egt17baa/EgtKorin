@@ -311,6 +311,7 @@ class FileStringsTest {
                 "quarantine_confirm_restore_match_picked",
                 // Item 15: names the list itself (none installed), never a file.
                 "files_gap_no_hash_list",
+                "files_gap_not_rematched",
             )
     }
 }

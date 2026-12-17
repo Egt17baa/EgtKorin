@@ -48,7 +48,7 @@ internal fun scanRow(
     trackers = trackers,
     trackerIssues = trackerIssues,
     signingDigest = signingDigest,
-    hashesListAtUnix = 1_700_000_000,
+    hashesListAtUnix = LIST_AT,
     scannedAtMs = 1_800_000_000_000,
 )
 
@@ -69,6 +69,7 @@ internal class FakeAppsSources(
     val progress = MutableStateFlow(ScanProgress.IDLE)
     val fullRunning = MutableStateFlow(false)
     val root = MutableStateFlow<Set<RootSignal>>(emptySet())
+    val hashListAt = MutableStateFlow<Long?>(LIST_AT)
 
     @Volatile var canPost = true
     var canPostCalls = 0
@@ -85,6 +86,7 @@ internal class FakeAppsSources(
         progress = progress,
         fullRunning = fullRunningFlow,
         root = rootFlow,
+        hashListAt = hashListAt,
         canPost = {
             canPostCalls++
             canPost
@@ -92,5 +94,8 @@ internal class FakeAppsSources(
     )
 }
 
-/** A module that protects: on, first scan done, nothing found. */
-internal val PROTECTING = AppsModuleState(enabled = true, initialDone = true)
+/** The `generated_at` of the hash list the test rows were matched with. */
+internal const val LIST_AT = 1_700_000_000L
+
+/** A module that protects: on, first scan done, nothing found, a verified hash list installed. */
+internal val PROTECTING = AppsModuleState(enabled = true, initialDone = true, hashListAt = LIST_AT)

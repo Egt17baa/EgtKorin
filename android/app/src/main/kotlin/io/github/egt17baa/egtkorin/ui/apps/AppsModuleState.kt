@@ -19,9 +19,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Why the app scanner's rows are not known to be compared with the list of now (review S-I2). */
+enum class AppsListGap { NO_HASH_LIST, NOT_REMATCHED }
 
 /** Where the app scanner stands, as the Apps tab, the home button and the module settings show it (decisions D1). */
 enum class AppScanPhase { OFF, PAUSED, RUNNING, PENDING, DONE }
@@ -51,6 +55,13 @@ data class AppsModuleState(
     val notificationsAllowed: Boolean = true,
     /** The cursor, the rows or the trust list could not be read (logged, retried): nothing is claimed. */
     val unreadable: Boolean = false,
+    /**
+     * `generated_at` of the verified `hashes` list installed now (the same source as the file module's); null when
+     * there is none or it cannot be read (review S-I2).
+     */
+    val hashListAt: Long? = null,
+    /** The `hashesListAtUnix` of the rows not FAILED: the lists they were matched with. */
+    val rowListTimes: Set<Long?> = emptySet(),
 ) {
     /** With the pause written, a run still listed as running is ending: [AppScanPhase.PAUSED] comes first. */
     val phase: AppScanPhase
@@ -68,7 +79,19 @@ data class AppsModuleState(
      * never compared with the list, general audit A-I2: `NO_HASH_LIST` and `ENGINE_UNAVAILABLE` included), and its
      * state readable.
      */
-    val protects: Boolean get() = enabled && initialDone && failed == 0 && !unreadable
+    val protects: Boolean get() = enabled && initialDone && failed == 0 && !unreadable && listGap == null
+
+    /**
+     * Review S-I2: no verified hash list ([AppsListGap.NO_HASH_LIST]), or a row not yet matched with the list installed
+     * now ([AppsListGap.NOT_REMATCHED]): no app is known to be compared with the list of now.
+     */
+    val listGap: AppsListGap?
+        get() =
+            when {
+                hashListAt == null -> AppsListGap.NO_HASH_LIST
+                rowListTimes.any { it != hashListAt } -> AppsListGap.NOT_REMATCHED
+                else -> null
+            }
 }
 
 /** Where [appsModule] reads from (the app graph's flows; tests pass their own). */
@@ -84,6 +107,8 @@ class AppsSources(
     val root: Flow<Set<RootSignal>>,
     /** `AppAlerts.canPost`: a binder call, never on the main thread. */
     val canPost: () -> Boolean,
+    /** `generated_at` of the verified `hashes` list installed now, again after every lists switch; null: none. */
+    val hashListAt: Flow<Long?> = flowOf(null),
 )
 
 /**
@@ -123,6 +148,14 @@ fun appsModule(
                 }.collect { signals -> state.update { it.copy(root = signals) } }
         }
         launch {
+            // A list that cannot be read is no list (fail-safe), retried with backoff.
+            sources.hashListAt
+                .retryWithBackoff { e ->
+                    log("apps module: hash list unreadable", e)
+                    state.update { it.copy(hashListAt = null) }
+                }.collect { at -> state.update { it.copy(hashListAt = at) } }
+        }
+        launch {
             sources.progress
                 .catch { emit(ScanProgress.IDLE) }
                 .collect { p -> state.update { it.copy(progress = p) } }
@@ -157,6 +190,7 @@ private fun stored(
             high = standing.count { s -> s == AlertKind.HIGH_RISK },
             failed = failed,
             unreadable = false,
+            rowListTimes = rows.filter { r -> r.status != ScanStatus.FAILED }.map { r -> r.hashesListAtUnix }.toSet(),
         )
     }
 }

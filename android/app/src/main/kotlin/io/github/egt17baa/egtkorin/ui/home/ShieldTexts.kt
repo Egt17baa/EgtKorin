@@ -131,6 +131,8 @@ private fun appsGapText(gap: AppsGap): Int =
         AppsGap.FIRST_SCAN_PENDING -> R.string.apps_shield_first_scan_pending
         AppsGap.FIRST_SCAN_PAUSED -> R.string.apps_shield_first_scan_paused
         AppsGap.SOME_UNSCANNED -> R.string.apps_shield_some_unscanned
+        AppsGap.NO_HASH_LIST -> R.string.apps_shield_no_hash_list
+        AppsGap.NOT_REMATCHED -> R.string.apps_shield_not_rematched
     }
 
 @Composable

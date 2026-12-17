@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.ListsAgeState
+import io.github.egt17baa.egtkorin.ui.apps.AppsListGap
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import io.github.egt17baa.egtkorin.ui.files.FilesGap
@@ -71,7 +72,7 @@ enum class ListsGap {
  * Why the app scanner does not back «Estás protegido» yet. [SOME_UNSCANNED]: some app could not be analysed (FAILED),
  * so it was never compared with the list (general audit A-I2).
  */
-enum class AppsGap { OFF, FIRST_SCAN_PENDING, FIRST_SCAN_PAUSED, SOME_UNSCANNED }
+enum class AppsGap { OFF, FIRST_SCAN_PENDING, FIRST_SCAN_PAUSED, SOME_UNSCANNED, NO_HASH_LIST, NOT_REMATCHED }
 
 /** What the shield says. Only [Protected] says «Estás protegido». */
 sealed interface Shield {
@@ -269,7 +270,9 @@ data class HomeState(
             !apps.enabled -> AppsGap.OFF
             apps.paused -> AppsGap.FIRST_SCAN_PAUSED
             !apps.initialDone -> AppsGap.FIRST_SCAN_PENDING
-            else -> AppsGap.SOME_UNSCANNED
+            apps.failed > 0 -> AppsGap.SOME_UNSCANNED
+            apps.listGap == AppsListGap.NO_HASH_LIST -> AppsGap.NO_HASH_LIST
+            else -> AppsGap.NOT_REMATCHED
         }
 
     val modules: List<ModuleCard>

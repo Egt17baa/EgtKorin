@@ -280,6 +280,7 @@ class MainActivity :
             fullRunning = graph.appScanFullRunning,
             root = graph.appScanner.rootSignals,
             canPost = graph.appAlerts::canPost,
+            hashListAt = graph.hashListAt(),
         )
 
     /** The Antivirus card's switch: `Settings.appScanEnabled` and nothing else (the `AppGraph` observer follows it). */

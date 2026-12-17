@@ -42,6 +42,9 @@ enum class FilesGap {
     /** The analyzer stopped answering on the last pass, or a stored file says it could not run. */
     ANALYZER_NOT_ANSWERING,
 
+    /** Some file with a hash was not yet matched with the list installed now (review S-I2). */
+    NOT_REMATCHED,
+
     /** Some file is only hashed (its analysis was cut) or could not be analysed. */
     SOME_UNANALYSED,
 }
@@ -114,8 +117,13 @@ data class FilesModuleState(
      * «off» is not known, and an [unreadable] module makes the shield Unknown (review I1), never the Plan 5a one.
      */
     val settingRead: Boolean = true,
-    /** A verified generation with a `hashes` list is installed; false when there is none and when unreadable. */
-    val hashListInstalled: Boolean = false,
+    /**
+     * `generated_at` of the verified `hashes` list installed now; null when there is none and when unreadable (the
+     * app scanner reads the same source, review S-I2).
+     */
+    val hashListAt: Long? = null,
+    /** The `hashesListAtUnix` of the rows with a hash and a final analysis: the lists they were matched with. */
+    val rowListTimes: Set<Long?> = emptySet(),
     /** Rows only hashed (`HASHED`): their analysis was cut and is taken again by a later pass. */
     val hashed: Int = 0,
     /** Rows whose analysis says the engine or the analyzer could not run, or that no hash list was there. */
@@ -144,7 +152,8 @@ data class FilesModuleState(
     private val analysisGap: FilesGap?
         get() =
             when {
-                !hashListInstalled -> FilesGap.NO_HASH_LIST
+                hashListAt == null -> FilesGap.NO_HASH_LIST
+                rowListTimes.any { it != hashListAt } -> FilesGap.NOT_REMATCHED
                 analyzerUnstable || unanswered > 0 -> FilesGap.ANALYZER_NOT_ANSWERING
                 hashed > 0 || unscanned > 0 -> FilesGap.SOME_UNANALYSED
                 else -> null
@@ -199,6 +208,7 @@ fun filesGapText(gap: FilesGap): Int =
         FilesGap.NO_ACCESS -> R.string.files_gap_no_access
         FilesGap.FIRST_FULL_SCAN_PENDING -> R.string.files_gap_first_full_pending
         FilesGap.NO_HASH_LIST -> R.string.files_gap_no_hash_list
+        FilesGap.NOT_REMATCHED -> R.string.files_gap_not_rematched
         FilesGap.ANALYZER_NOT_ANSWERING -> R.string.files_gap_analyzer
         FilesGap.SOME_UNANALYSED -> R.string.files_gap_some_unanalysed
     }
@@ -249,8 +259,8 @@ class FilesSources(
     val progress: Flow<FileScanProgress> = flowOf(FileScanProgress.IDLE),
     val fullRunning: Flow<Boolean> = flowOf(false),
     val analyzerUnstable: Flow<Boolean> = flowOf(false),
-    /** A verified generation with a `hashes` list is installed, again after every lists switch. */
-    val hashList: Flow<Boolean> = flowOf(false),
+    /** `generated_at` of the verified `hashes` list installed now, again after every lists switch; null: none. */
+    val hashListAt: Flow<Long?> = flowOf(null),
     /** `FileAlerts.canPost`: a Binder call, never on the main thread. */
     val canPost: () -> Boolean = { true },
 )
@@ -292,11 +302,11 @@ fun filesModule(
         }
         launch {
             // A list that cannot be read is not installed (fail-safe), retried with backoff.
-            sources.hashList
+            sources.hashListAt
                 .retryWithBackoff { e ->
                     log("files module: hash list unreadable", e)
-                    state.update { it.copy(hashListInstalled = false) }
-                }.collect { installed -> state.update { it.copy(hashListInstalled = installed) } }
+                    state.update { it.copy(hashListAt = null) }
+                }.collect { at -> state.update { it.copy(hashListAt = at) } }
         }
         launch {
             refresh.onStart { emit(Unit) }.collect {
@@ -409,6 +419,11 @@ private fun stored(
             risks = rows.count { r -> r.verdict == FileVerdict.RISK },
             unscanned = rows.count { r -> r.verdict == FileVerdict.UNSCANNED },
             hashed = rows.count { r -> r.status == FileStatus.HASHED },
+            rowListTimes =
+                rows
+                    .filter { r -> r.sha256 != null && r.status != FileStatus.HASHED }
+                    .map { r -> r.hashesListAtUnix }
+                    .toSet(),
             unanswered = rows.count { r -> r.issues.any(UNANSWERED::contains) },
             partial = noMatch.count { r -> r.status != FileStatus.COMPLETE },
             noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },

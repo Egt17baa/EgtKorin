@@ -70,7 +70,7 @@ internal val FILES_PROTECTING =
         access = true,
         watch = WatchMode.REALTIME,
         initialFullDone = true,
-        hashListInstalled = true,
+        hashListAt = 1_700_000_000,
     )
 
 /** The home shield with the Plan 5a parts protecting, and [files] as given. */
@@ -96,7 +96,7 @@ class FilesModuleStateTest {
     private val quarantine = MutableStateFlow(QuarantineUsage.EMPTY)
     private val watch = MutableStateFlow(WatchMode.REALTIME)
     private val reason = MutableStateFlow<String?>(null)
-    private val hashList = MutableStateFlow(true)
+    private val hashList = MutableStateFlow<Long?>(1_700_000_000)
     private val unstable = MutableStateFlow(false)
     private val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val log = RecordingLog()
@@ -108,7 +108,7 @@ class FilesModuleStateTest {
         settingsFlow: Flow<Settings> = settings,
         accessFlow: Flow<Boolean?> = access,
         watchFlow: Flow<WatchMode> = watch,
-        hashListFlow: Flow<Boolean> = hashList,
+        hashListFlow: Flow<Long?> = hashList,
     ) = FilesSources(
         settings = settingsFlow,
         access = accessFlow,
@@ -122,7 +122,7 @@ class FilesModuleStateTest {
         progress = MutableStateFlow(FileScanProgress.IDLE),
         fullRunning = MutableStateFlow(false),
         analyzerUnstable = unstable,
-        hashList = hashListFlow,
+        hashListAt = hashListFlow,
         canPost = { canPost },
     )
 
@@ -152,7 +152,9 @@ class FilesModuleStateTest {
     fun protects_needs_the_hash_list_the_analyzer_and_every_file_analysed() {
         val gaps =
             mapOf(
-                FILES_PROTECTING.copy(hashListInstalled = false) to FilesGap.NO_HASH_LIST,
+                FILES_PROTECTING.copy(hashListAt = null) to FilesGap.NO_HASH_LIST,
+                FILES_PROTECTING.copy(rowListTimes = setOf(1_600_000_000)) to FilesGap.NOT_REMATCHED,
+                FILES_PROTECTING.copy(rowListTimes = setOf(null)) to FilesGap.NOT_REMATCHED,
                 FILES_PROTECTING.copy(analyzerUnstable = true) to FilesGap.ANALYZER_NOT_ANSWERING,
                 FILES_PROTECTING.copy(unanswered = 1) to FilesGap.ANALYZER_NOT_ANSWERING,
                 FILES_PROTECTING.copy(unscanned = 1) to FilesGap.SOME_UNANALYSED,
@@ -171,10 +173,10 @@ class FilesModuleStateTest {
             val seen = follow()
             assertTrue(seen.last().protects)
 
-            hashList.value = false
+            hashList.value = null
             runCurrent()
             assertEquals(FilesGap.NO_HASH_LIST, seen.last().gap)
-            hashList.value = true
+            hashList.value = 1_700_000_000
 
             unstable.value = true
             runCurrent()
@@ -195,13 +197,18 @@ class FilesModuleStateTest {
             rows.value = listOf(storedRow("/c"), storedRow("/d", status = FileStatus.PARTIAL))
             runCurrent()
             assertTrue("a partial analysis that answered is not a gap", seen.last().protects)
+
+            // Review S-I2: a new list; the rows were matched with the earlier one until their rematch runs.
+            hashList.value = 1_700_000_001
+            runCurrent()
+            assertEquals(FilesGap.NOT_REMATCHED, seen.last().gap)
         }
 
     @Test
     fun a_hash_list_that_cannot_be_read_is_not_installed() =
         runTest {
             val seen = follow(sources(hashListFlow = flow { throw IOException("disk") }))
-            assertFalse(seen.last().hashListInstalled)
+            assertNull(seen.last().hashListAt)
             assertFalse(seen.last().protects)
         }
 

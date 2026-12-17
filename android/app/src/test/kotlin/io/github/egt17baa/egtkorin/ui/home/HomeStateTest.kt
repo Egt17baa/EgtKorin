@@ -17,6 +17,7 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.DAY_MS
 import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
+import io.github.egt17baa.egtkorin.ui.apps.LIST_AT
 import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
 import io.github.egt17baa.egtkorin.ui.files.FILES_PROTECTING
 import io.github.egt17baa.egtkorin.ui.files.FilesGap
@@ -262,6 +263,27 @@ class HomeStateTest {
         assertFalse(failing.protects)
     }
 
+    /**
+     * Review S-I2: with no verified hash list, or with rows not yet matched with the list installed now, no app was
+     * compared with the list of now: neither the shield nor the Antivirus card claims it.
+     */
+    @Test
+    fun the_app_scanner_backs_the_claim_only_with_rows_matched_against_the_list_of_now() {
+        val cases =
+            mapOf(
+                PROTECTING.copy(hashListAt = null) to AppsGap.NO_HASH_LIST,
+                PROTECTING.copy(rowListTimes = setOf(LIST_AT, LIST_AT - 1)) to AppsGap.NOT_REMATCHED,
+                PROTECTING.copy(rowListTimes = setOf(null)) to AppsGap.NOT_REMATCHED,
+            )
+        for ((apps, gap) in cases) {
+            assertFalse(apps.toString(), apps.protects)
+            val home = state(filtering, apps = apps)
+            assertEquals(Shield.Partial(emptySet(), emptySet(), gap), home.shield)
+            assertEquals(ModuleStatus.NotReady, home.modules.single { it.kind == ModuleKind.Antivirus }.status)
+        }
+        assertTrue(PROTECTING.copy(rowListTimes = setOf(LIST_AT)).protects)
+    }
+
     /** GAN-M3 / A-M3: the Antivirus card says «Activo» only once the app scanner backs the claim. */
     @Test
     fun antivirus_card_is_active_only_once_the_first_scan_is_done_without_failures() {
@@ -462,7 +484,7 @@ class HomeStateTest {
             listOf(
                 FILES_PROTECTING.copy(initialFullDone = false),
                 FILES_PROTECTING.copy(access = false),
-                FILES_PROTECTING.copy(hashListInstalled = false),
+                FILES_PROTECTING.copy(hashListAt = null),
                 FILES_PROTECTING.copy(analyzerUnstable = true),
                 FILES_PROTECTING.copy(hashed = 1),
             )

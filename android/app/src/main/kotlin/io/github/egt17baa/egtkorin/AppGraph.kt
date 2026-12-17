@@ -402,6 +402,9 @@ class AppGraph(
     /** The clock of the file queue's `scannedAtMs`, shared with the recovery scan so that their times compare. */
     private val fileClock: () -> Long = System::currentTimeMillis
 
+    /** `generated_at` of the verified `hashes` list installed now, read again after every lists switch (S-I2). */
+    fun hashListAt(): Flow<Long?> = listsUpdater.installs.map { hashesListAt() }
+
     private fun hashesListAt(): Long? = listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix
 
     /**
@@ -541,7 +544,7 @@ class AppGraph(
             fullRunning = FileScanScheduler.fullRunning(appContext),
             analyzerUnstable = fileQueue.analyzerUnstable,
             // Read again after every lists switch (the bundled install too); a failed read is retried as not installed.
-            hashList = listsUpdater.installs.map { hashesListAt() != null },
+            hashListAt = hashListAt(),
             canPost = fileAlerts::canPost,
         )
 

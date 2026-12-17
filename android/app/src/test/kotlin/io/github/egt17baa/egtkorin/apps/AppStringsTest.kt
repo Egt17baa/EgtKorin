@@ -351,6 +351,9 @@ class AppStringsTest {
                 "apps_trusted_note",
                 // Task 29 (legal opinion C1): «Antes de eliminar» says what the match is, attributed to the list.
                 "apps_uninstall_safety",
+                // Review S-I2: they name the list itself (none installed, or not compared yet), never an app.
+                "apps_shield_no_hash_list",
+                "apps_shield_not_rematched",
             )
     }
 }

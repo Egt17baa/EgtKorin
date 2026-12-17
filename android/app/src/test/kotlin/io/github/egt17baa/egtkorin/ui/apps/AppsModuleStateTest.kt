@@ -127,6 +127,7 @@ class AppsModuleStateTest {
                         progress = it.progress,
                         fullRunning = it.fullRunning,
                         root = it.root,
+                        hashListAt = it.hashListAt,
                         canPost = it.canPost,
                     )
                 }
@@ -191,6 +192,27 @@ class AppsModuleStateTest {
 
             assertEquals(1, seen.last().failed)
             assertEquals(2, seen.last().scanned)
+        }
+
+    /** Review S-I2: the list installed now and the lists the rows were matched with are followed. */
+    @Test
+    fun the_hash_list_and_the_rows_list_times_are_followed() =
+        runTest {
+            fake.rows.value = listOf(scanRow("com.a", AppVerdict.LOW), scanRow("com.b", AppVerdict.LOW))
+            val seen = follow()
+            assertTrue(seen.last().protects)
+
+            fake.hashListAt.value = LIST_AT + 1
+            runCurrent()
+            assertFalse("rows matched with the earlier list", seen.last().protects)
+
+            fake.rows.value = fake.rows.value.map { it.copy(hashesListAtUnix = LIST_AT + 1) }
+            runCurrent()
+            assertTrue(seen.last().protects)
+
+            fake.hashListAt.value = null
+            runCurrent()
+            assertFalse("no hash list", seen.last().protects)
         }
 
     @Test
