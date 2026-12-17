@@ -79,9 +79,14 @@ internal val FILES_PROTECTING =
         initialFullDone = true,
         hashListInstalled = true,
         lastFullDoneMs = FILES_NOW.wallMs - 86_400_000,
+        lastCompleteFullMs = FILES_NOW.wallMs - 86_400_000,
         periodicStamp = FILES_CHECKED,
         clock = FILES_NOW,
     )
+
+/** A cursor whose first and last passes were complete, just now. */
+internal val FILES_CURSOR =
+    FullScanCursor(initialDoneMs = 1, lastDoneMs = FILES_NOW.wallMs, lastCompleteMs = FILES_NOW.wallMs)
 
 /** The home shield with the Plan 5a parts protecting, and [files] as given. */
 internal fun homeShield(files: FilesModuleState): Shield =
@@ -101,7 +106,7 @@ internal fun homeShield(files: FilesModuleState): Shield =
 class FilesModuleStateTest {
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
     private val access = MutableStateFlow<Boolean?>(true)
-    private val cursor = MutableStateFlow(FullScanCursor(initialDoneMs = 1, lastDoneMs = FILES_NOW.wallMs))
+    private val cursor = MutableStateFlow(FILES_CURSOR)
     private val rows = MutableStateFlow<List<FileScanResultEntity>>(emptyList())
     private val quarantine = MutableStateFlow(QuarantineUsage.EMPTY)
     private val watch = MutableStateFlow(WatchMode.REALTIME)
@@ -321,8 +326,18 @@ class FilesModuleStateTest {
     @Test
     fun overdue_weekly_scan_lowers_the_shield() {
         val day = 86_400_000L
-        val old = FILES_PROTECTING.copy(lastFullDoneMs = FILES_NOW.wallMs - 9 * day)
-        val future = FILES_PROTECTING.copy(lastFullDoneMs = FILES_NOW.wallMs + 30 * day)
+        val old = FILES_PROTECTING.copy(lastFullDoneMs = FILES_NOW.wallMs - 9 * day, lastCompleteFullMs = null)
+        val future = FILES_PROTECTING.copy(lastCompleteFullMs = FILES_NOW.wallMs + 30 * day)
+        // Review I-2: partial passes ran this week, the last complete one is 9 days old, or not known at all.
+        val partialOnly =
+            FILES_PROTECTING.copy(
+                lastFullDoneMs = FILES_NOW.wallMs - day,
+                fullTruncated = true,
+                lastCompleteFullMs = FILES_NOW.wallMs - 9 * day,
+            )
+        assertFalse(partialOnly.protects)
+        assertEquals(FilesGap.WEEKLY_OVERDUE, partialOnly.gap)
+        assertEquals(FilesGap.WEEKLY_OVERDUE, FILES_PROTECTING.copy(lastCompleteFullMs = null).gap)
 
         assertFalse(old.protects)
         assertEquals(FilesGap.WEEKLY_OVERDUE, old.gap)
@@ -454,7 +469,7 @@ class FilesModuleStateTest {
                 flow {
                     reads++
                     if (reads == 1) throw IOException("datastore")
-                    emit(FullScanCursor(initialDoneMs = 1, lastDoneMs = FILES_NOW.wallMs))
+                    emit(FILES_CURSOR)
                 }
             val seen = follow(sources(cursorFlow = flaky))
 

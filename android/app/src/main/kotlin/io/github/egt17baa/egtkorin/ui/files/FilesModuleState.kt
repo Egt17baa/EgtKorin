@@ -110,6 +110,8 @@ data class FilesModuleState(
     val fullExamined: Int = 0,
     /** When the last pass reached the end of its walk (complete or not: see [fullTruncated], [fullUnlisted]). */
     val lastFullDoneMs: Long? = null,
+    /** When the last complete pass ended (`FullScanCursor.lastCompleteMs`; null: none known). */
+    val lastCompleteFullMs: Long? = null,
     /** What that pass found (a known match or a risk). */
     val lastFullFound: Int? = null,
     /** The pass met a cap of the walk (too many files or folders, too deep): it did not go through everything. */
@@ -147,8 +149,11 @@ data class FilesModuleState(
     /** The 15-minute check has no run within [CheckAge.PERIODIC_BOUND_MS] (audit C-4, K-3). */
     val periodicOverdue: Boolean get() = CheckAge.overdue(periodicStamp, clock, CheckAge.PERIODIC_BOUND_MS)
 
-    /** No full pass ended within [CheckAge.WEEKLY_BOUND_MS] (audit C-4, K-3). */
-    val weeklyOverdue: Boolean get() = CheckAge.wallOverdue(lastFullDoneMs, clock, CheckAge.WEEKLY_BOUND_MS)
+    /**
+     * No complete full pass ended within [CheckAge.WEEKLY_BOUND_MS] (audit C-4, K-3; review I-2: a truncated or
+     * unlisted pass does not count, and no record is overdue).
+     */
+    val weeklyOverdue: Boolean get() = CheckAge.wallOverdue(lastCompleteFullMs, clock, CheckAge.WEEKLY_BOUND_MS)
 
     /**
      * A running watch is behind (audit D-1): the queue refused an offer, or [FILES_DELAY_SHOWN] files or more wait.
@@ -492,6 +497,7 @@ private fun stored(
             fullPassPending = cursor.passStartedMs != null,
             fullExamined = cursor.examined,
             lastFullDoneMs = cursor.lastDoneMs,
+            lastCompleteFullMs = cursor.lastCompleteMs,
             lastFullFound = cursor.lastFound,
             fullTruncated = cursor.truncated,
             fullUnlisted = cursor.unlisted,

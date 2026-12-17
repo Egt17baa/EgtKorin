@@ -422,6 +422,25 @@ class FullScanRunnerTest {
         assertFalse("${root.path}/other/gone.txt" in results.rows.value)
     }
 
+    /**
+     * Review I-2: only a complete pass sets the time the weekly freshness is judged by; a truncated pass after it moves
+     * the «last pass» time, never the «last complete pass» one.
+     */
+    @Test
+    fun only_a_complete_pass_records_the_last_complete_time() {
+        listOf("a.txt", "b.txt").forEach(::file)
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertEquals(NOW, cursor.value.lastCompleteMs)
+
+        now += 8 * 24 * HOUR_MS
+        file("c.txt")
+        val cut = runBlocking { runner(walker(maxFiles = 2)).run(FullScanKind.WEEKLY) }
+
+        assertTrue(cut.truncated)
+        assertEquals(now, cursor.value.lastDoneMs)
+        assertEquals(NOW, cursor.value.lastCompleteMs)
+    }
+
     @Test
     fun truncated_pass_forgets_nothing() {
         listOf("a.txt", "b.txt", "c.txt").forEach(::file)
@@ -470,7 +489,9 @@ class FullScanRunnerTest {
         val store = DataStoreFullScanCursor(PreferenceDataStoreFactory.create(scope = scope) { file })
         runBlocking {
             assertEquals(FullScanCursor(), store.read())
-            val c = FullScanCursor(NOW, "${root.path}/a.txt", 3, 1, NOW - 1, 2, NOW - 2, truncated = true)
+            val c =
+                FullScanCursor(NOW, "${root.path}/a.txt", 3, 1, NOW - 1, 2, NOW - 2, truncated = true)
+                    .copy(lastCompleteMs = NOW - 3)
             store.write(c.copy(unlisted = true))
             assertTrue(store.read().unlisted)
             store.write(c)
