@@ -856,9 +856,14 @@ jobs:
             if [ "$pct" -gt "$check_cost_max" ]; then check_cost_max="$pct"; fi
             # The warning rule (decisions 6 §17; scripts/e2e_faults.py cost_warns): more than 10 s in a step, or more
             # than 10 % of a step longer than 60 s.
-            if [ "$(python3 -I scripts/e2e_faults.py cost --check-ms "$check_ms" --step-ms "$step_ms")" = warn ]; then
+            # The helper only advises: whatever it does, the verdict above is not touched.
+            cost_rule="$(python3 -I scripts/e2e_faults.py cost --check-ms "$check_ms" --step-ms "$step_ms" || true)"
+            if [ "$cost_rule" = warn ]; then
               check_cost_warns=$((check_cost_warns + 1))
               echo "fault check cost above the warning rule on API $sdk: $check_ms ms for a $step_ms ms step"
+            elif [ "$cost_rule" != ok ]; then
+              echo "::warning::the fault check cost rule could not run on API $sdk (helper output: '$cost_rule'); the" \
+                "verdict is not affected"
             fi
           }
           # True when an `am instrument` output ($1) is a pass.
