@@ -337,8 +337,11 @@ Antes de tocar nada se valida `--dir`: `manifest.sig` de exactamente 64 bytes, y
 manifiesto debe casar exactamente con `<kind>-<16 hex>.kfl|.khs` (`kind` uno de `ads`, `trackers`,
 `phishing`, `malware`, `hashes`; hex en minúsculas; sin rutas), existir y coincidir en `size` y
 `sha256`; si no, error 1. También debe poder leerse el fichero `--notice` (por defecto `NOTICE` del
-repositorio) y no estar vacío. Solo se publican esos ficheros más `manifest.json` y
-`manifest.sig`; los bytes subidos son los ya validados.
+repositorio) y no estar vacío. `build.out` (la salida de `korin lists build` con una primera línea
+`manifest-sha256 <hex>` del `manifest.json` de `--dir`, escrita por `scripts/plan_publish.py stamp`) es
+obligatorio y debe tener esa línea correcta y al menos una línea `source <id> entries=<n> skipped=<m>`
+bien formada. Solo se publican esos ficheros más `manifest.json`, `manifest.sig` y `build.out`; los bytes
+subidos son los ya validados.
 
 Orden obligatorio:
 
@@ -351,8 +354,11 @@ Orden obligatorio:
    se puede descargar, se borra y se vuelve a subir. Después se adjunta `NOTICE` como asset
    `NOTICE.txt` (atribución para quien descargue solo la release); se sustituye solo si su contenido
    cambia. Si algo falla aquí, el manifiesto publicado no se toca.
-3. Borrar `manifest.sig` antiguo y subir el nuevo; después borrar `manifest.json` antiguo y subir el
-   nuevo (firma primero). Cada subida va justo después de su borrado, sin ninguna otra llamada en
+3. Borrar `build.out` antiguo y subir el nuevo; después borrar `manifest.sig` antiguo y subir el nuevo;
+   después borrar `manifest.json` antiguo y subir el nuevo (firma antes que manifiesto). `build.out` va
+   atado por SHA-256 al manifiesto nuevo: si la publicación se interrumpe tras subirlo, no casa con el
+   manifiesto que sigue publicado y la siguiente ejecución lo rechaza (estado `nosources`, no publica
+   sin `bootstrap`). Cada subida va justo después de su borrado, sin ninguna otra llamada en
    medio, para que el hueco sea mínimo. Un cliente que descargue entre medias obtiene firma y
    manifiesto que no casan y conserva sus listas (fallo seguro). Si la publicación se interrumpe en
    este paso, la siguiente ejecución de `lists.yml` lo detecta (falta uno de los dos, o solo quedan
@@ -362,7 +368,7 @@ Orden obligatorio:
 4. Borrar solo los ficheros que no referencia ni el manifiesto nuevo ni el anterior (el
    `manifest.json` que había en la release antes de publicar). Si no había manifiesto anterior, el
    conjunto previo es vacío; si no se puede leer, no se borra nada. Solo se borran ficheros con nombre
-   `<kind>-<16 hex>.kfl|.khs`; cualquier otro asset de la release (incluido `NOTICE.txt`) se deja
+   `<kind>-<16 hex>.kfl|.khs`; cualquier otro asset de la release (incluidos `NOTICE.txt` y `build.out`) se deja
    intacto. Los nombres
    duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
 

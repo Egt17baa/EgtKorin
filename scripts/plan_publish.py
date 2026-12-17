@@ -13,12 +13,27 @@ always uses --previous. Without them (a first run, an interrupted publish, asset
 publishing run has no anti-rollback, shrink or missing-kind check, so it is refused (audit I3) unless it is a
 workflow_dispatch with the explicit `bootstrap` input: a scheduled run never publishes without a baseline.
 A run that does not publish builds without --previous. Prints "previous" or "none" (exit 0), or an
-::error:: line on stderr (exit 1). Only the literal "true" is true. Standard library only.
+::error:: line on stderr (exit 1). State "nosources" is a release with a verified manifest but no usable build.out.
+
+`stamp`: writes build.out (the `korin lists build` report, first line `manifest-sha256 <hex>` of the manifest it
+built). `sources`: checks the published build.out against the verified previous manifest and writes its `source`
+lines for --previous-sources (exit 0), or prints why it is unusable (exit 3: the run treats it as "nosources";
+a missing or mismatched build.out never silently drops the per-source shrink check). Only the literal "true" is
+true. Standard library only.
 """
 import argparse
+import hashlib
+import re
 import sys
+from pathlib import Path
 
-STATES_WITHOUT_BASELINE = ("none", "first", "incomplete")
+STATES_WITHOUT_BASELINE = ("none", "first", "incomplete", "nosources")
+# build.out: the `korin lists build` report of the published build (its `source <id> entries=<n> skipped=<m>` lines
+# feed --previous-sources), first line `manifest-sha256 <hex>` binding it to the manifest.json it was built with.
+BUILD_OUT = "build.out"
+MAX_BUILD_OUT = 1 << 20
+SOURCE_LINE = re.compile(r"source [A-Za-z0-9._-]+ entries=[0-9]+ skipped=[0-9]+")
+HEADER = "manifest-sha256 "
 
 
 def plan(event, on_main, has_pub, dry_run):
@@ -49,7 +64,8 @@ def baseline(state, event, publish, bootstrap):
     if state not in STATES_WITHOUT_BASELINE:
         return "fail", "unknown lists-current state %r" % state
     what = {"none": "no lists-current release", "first": "lists-current has no manifest and no list",
-            "incomplete": "lists-current is incomplete (interrupted publish or assets removed by hand)"}[state]
+            "incomplete": "lists-current is incomplete (interrupted publish or assets removed by hand)",
+            "nosources": "lists-current has no usable build.out (per-source counts of the published manifest)"}[state]
     if not publish:
         return "none", "%s; this run does not publish, so it builds without --previous" % what
     if event == "workflow_dispatch" and bootstrap:
@@ -57,6 +73,44 @@ def baseline(state, event, publish, bootstrap):
                         "missing-kind check); review the result (docs/claves.md §1.7)" % what)
     return "fail", ("%s; nothing is published without a baseline. Check the release (docs/claves.md §1.11), then "
                     "run Actions -> lists -> Run workflow with bootstrap checked" % what)
+
+
+def stamp(report, manifest_bytes):
+    """build.out for a build: the manifest's sha256 line, then the report. ValueError if no `source` line."""
+    if not any(SOURCE_LINE.fullmatch(l) for l in report.split("\n")):
+        raise ValueError("the korin lists build report has no source line")
+    return "%s%s\n%s" % (HEADER, hashlib.sha256(manifest_bytes).hexdigest(), report)
+
+
+def check_sources(text, manifest_bytes):
+    """(source lines for --previous-sources, None), or (None, reason) when build.out is missing, larger than
+    MAX_BUILD_OUT, not stamped with this manifest's sha256, has a malformed `source` line or none at all."""
+    if text is None:
+        return None, "build.out is missing"
+    if len(text.encode("utf-8")) > MAX_BUILD_OUT or "\r" in text:
+        return None, "build.out is too large or not plain text"
+    lines = text.split("\n")
+    want = HEADER + hashlib.sha256(manifest_bytes).hexdigest()
+    if lines[0] != want:
+        return None, "build.out does not belong to the published manifest (sha256 line differs)"
+    sources = [l for l in lines[1:] if l.startswith("source")]
+    if not sources:
+        return None, "build.out has no source line"
+    bad = [l for l in sources if not SOURCE_LINE.fullmatch(l)]
+    if bad:
+        return None, "build.out has a malformed source line: %r" % bad[0][:80]
+    return "".join(l + "\n" for l in sources), None
+
+
+def build_exit_message(rc):
+    """None for success; otherwise the ::error:: text for an exit code of `korin lists build`."""
+    if rc == 0:
+        return None
+    if rc == 2:
+        return "korin lists build: a safety check failed (exit 2: shrink, floor, exclusion or skipped bound); do not publish"
+    if rc == 1:
+        return "korin lists build: usage or input error (exit 1); fix the workflow or its inputs"
+    return "korin lists build ended with exit %s; nothing is published" % rc
 
 
 def _bool(value):
@@ -71,6 +125,16 @@ def main(argv=None):
     p.add_argument("--on-main", default="")
     p.add_argument("--has-pub", default="")
     p.add_argument("--dry-run", default="")
+    s = sub.add_parser("stamp")
+    s.add_argument("--report", required=True)
+    s.add_argument("--manifest", required=True)
+    s.add_argument("--out", required=True)
+    c = sub.add_parser("sources")
+    c.add_argument("--build-out", required=True)
+    c.add_argument("--manifest", required=True)
+    c.add_argument("--out", required=True)
+    x = sub.add_parser("build-exit")
+    x.add_argument("--rc", required=True, type=int)
     b = sub.add_parser("baseline")
     b.add_argument("--state", required=True)
     b.add_argument("--event", required=True)
@@ -86,6 +150,35 @@ def main(argv=None):
         print("HAS_PUB=%s" % str(_bool(args.has_pub)).lower())
         print("PUBLISH=%s" % str(r["publish"]).lower())
         print("REASON=%s" % r["reason"])
+        return 0
+    if args.cmd == "build-exit":
+        print(build_exit_message(args.rc) or "korin lists build: ok")
+        return 0
+    if args.cmd == "stamp":
+        try:
+            out = stamp(Path(args.report).read_text(encoding="utf-8"), Path(args.manifest).read_bytes())
+            Path(args.out).write_text(out, encoding="utf-8")
+        except (OSError, UnicodeDecodeError, ValueError) as e:
+            print("::error::cannot write build.out: %s" % e, file=sys.stderr)
+            return 1
+        return 0
+    if args.cmd == "sources":
+        try:
+            manifest = Path(args.manifest).read_bytes()
+        except OSError as e:
+            print("::error::cannot read the previous manifest: %s" % e, file=sys.stderr)
+            return 1
+        try:
+            text = Path(args.build_out).read_bytes().decode("utf-8")
+        except FileNotFoundError:
+            text = None
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        lines, reason = check_sources(text, manifest)
+        if lines is None:
+            print(reason)
+            return 3
+        Path(args.out).write_text(lines, encoding="utf-8")
         return 0
     action, message = baseline(args.state, args.event, _bool(args.publish), _bool(args.bootstrap))
     if action == "fail":

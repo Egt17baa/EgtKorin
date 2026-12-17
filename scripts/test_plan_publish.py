@@ -3,8 +3,10 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests for plan_publish.py (what a lists.yml run may sign and publish, and with which baseline)."""
 import contextlib
+import hashlib
 import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -86,6 +88,59 @@ class BaselineTest(unittest.TestCase):
             self.assertEqual(action, "fail")
 
 
+MANIFEST = b'{"format": 1, "lists": []}'
+REPORT = "list ads entries=3\nsource a entries=3 skipped=0\nsource b entries=10 skipped=1\n"
+
+
+class SourcesTest(unittest.TestCase):
+    """Round 3: the per-source counts of the published build (build.out) bound to its manifest."""
+
+    def test_stamp_then_check_round_trip(self):
+        out = pp.stamp(REPORT, MANIFEST)
+        self.assertTrue(out.startswith("manifest-sha256 %s\n" % hashlib.sha256(MANIFEST).hexdigest()))
+        lines, reason = pp.check_sources(out, MANIFEST)
+        self.assertIsNone(reason)
+        self.assertEqual(lines, "source a entries=3 skipped=0\nsource b entries=10 skipped=1\n")
+
+    def test_stamp_refuses_a_report_without_source_lines(self):
+        with self.assertRaises(ValueError):
+            pp.stamp("list ads entries=3\n", MANIFEST)
+
+    def test_missing_build_out_is_unusable(self):
+        lines, reason = pp.check_sources(None, MANIFEST)
+        self.assertIsNone(lines)
+        self.assertIn("missing", reason)
+
+    def test_build_out_of_another_manifest_is_unusable(self):
+        # An interrupted publish can leave the counts of one build beside the manifest of another.
+        out = pp.stamp(REPORT, b'{"other": 1}')
+        lines, reason = pp.check_sources(out, MANIFEST)
+        self.assertIsNone(lines)
+        self.assertIn("manifest", reason)
+
+    def test_unstamped_empty_or_malformed_build_out_is_unusable(self):
+        good = pp.stamp(REPORT, MANIFEST)
+        header = good.splitlines()[0] + "\n"
+        for text in ("", REPORT, header, header + "list ads entries=3\n", header + "source a entries=x skipped=0\n",
+                     header + "source  entries=3 skipped=0\n", "x" * (pp.MAX_BUILD_OUT + 1), good.replace("\n", "\r\n")):
+            lines, reason = pp.check_sources(text, MANIFEST)
+            self.assertIsNone(lines, repr(text[:60]))
+            self.assertTrue(reason)
+
+    def test_build_exit_codes(self):
+        self.assertIsNone(pp.build_exit_message(0))
+        self.assertIn("do not publish", pp.build_exit_message(2))
+        self.assertIn("workflow", pp.build_exit_message(1))
+        for rc in (3, 101, 137, -9):
+            self.assertTrue(pp.build_exit_message(rc))
+
+    def test_no_sources_state_needs_the_bootstrap_to_publish(self):
+        self.assertEqual(pp.baseline("nosources", "schedule", publish=True, bootstrap=False)[0], "fail")
+        self.assertEqual(pp.baseline("nosources", "workflow_dispatch", publish=True, bootstrap=False)[0], "fail")
+        self.assertEqual(pp.baseline("nosources", "workflow_dispatch", publish=True, bootstrap=True)[0], "none")
+        self.assertEqual(pp.baseline("nosources", "push", publish=False, bootstrap=False)[0], "none")
+
+
 class CliTest(unittest.TestCase):
     def run_main(self, argv):
         out, err = io.StringIO(), io.StringIO()
@@ -127,6 +182,34 @@ class CliTest(unittest.TestCase):
                                       "--publish", "true", "--bootstrap", ""])
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines()[-1], "previous")
+
+    def test_sources_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "manifest.json").write_bytes(MANIFEST)
+            (d / "raw").write_text(REPORT, encoding="utf-8")
+            code, _, _ = self.run_main(["stamp", "--report", str(d / "raw"), "--manifest", str(d / "manifest.json"),
+                                        "--out", str(d / "build.out")])
+            self.assertEqual(code, 0)
+            code, out, _ = self.run_main(["sources", "--build-out", str(d / "build.out"),
+                                          "--manifest", str(d / "manifest.json"), "--out", str(d / "src")])
+            self.assertEqual(code, 0)
+            self.assertEqual((d / "src").read_text(encoding="utf-8").count("source "), 2)
+            code, out, _ = self.run_main(["sources", "--build-out", str(d / "absent"),
+                                          "--manifest", str(d / "manifest.json"), "--out", str(d / "src2")])
+            self.assertEqual(code, 3)
+            self.assertFalse((d / "src2").exists())
+            self.assertIn("missing", out)
+            (d / "raw").write_text("nothing\n", encoding="utf-8")
+            code, _, _ = self.run_main(["stamp", "--report", str(d / "raw"), "--manifest", str(d / "manifest.json"),
+                                        "--out", str(d / "b2")])
+            self.assertEqual(code, 1)
+
+    def test_build_exit_cli(self):
+        code, out, _ = self.run_main(["build-exit", "--rc", "2"])
+        self.assertEqual(code, 0)
+        self.assertIn("do not publish", out)
+        self.assertEqual(self.run_main(["build-exit", "--rc", "x"])[0], 1)
 
     def test_bad_arguments_exit_1(self):
         code, _, _ = self.run_main(["nope"])

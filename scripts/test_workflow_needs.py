@@ -80,3 +80,23 @@ class SignRepeatsTheGate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ListsPerSourceCheck(unittest.TestCase):
+    """Round 3: lists.yml keeps the build's per-source counts (build.out) and feeds them back to korin."""
+
+    def test_previous_always_goes_with_previous_sources(self):
+        build = "\n".join(job_block("lists.yml", "build"))
+        self.assertIn('prev=(--previous "$PREVIOUS" --previous-sources "$PREVIOUS_SOURCES")', build)
+        self.assertEqual(build.count('--previous "$'), build.count('--previous-sources "$'), "every --previous needs sources")
+
+    def test_build_out_is_stamped_checked_and_shipped(self):
+        build = "\n".join(job_block("lists.yml", "build"))
+        self.assertIn("plan_publish.py stamp", build)
+        self.assertIn("plan_publish.py sources", build)
+        self.assertIn("decide nosources", build)
+        self.assertIn("plan_publish.py build-exit", build)
+        # The korin build must not be piped through tee: its exit code (2 = safety check, 1 = usage) decides.
+        self.assertNotIn('| tee "$RUNNER_TEMP/build.out"', build)
+        publish = "\n".join(job_block("lists.yml", "publish"))
+        self.assertIn(r"build\.out", publish)

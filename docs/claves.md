@@ -118,7 +118,18 @@ principal (`main`). Por tanto:
 3. Las ejecuciones por `push` en cualquier rama son **siempre de prueba** (usan una clave desechable
    que solo existe durante esa ejecución) y nunca publican. La ejecución programada diaria (04:41 UTC)
    publica cuando existen el secreto y la clave pública **y** la release `lists-current` tiene un
-   manifiesto firmado que verifica; si no lo tiene, falla sin publicar nada (apartado 1.11).
+   manifiesto firmado que verifica **y** un `build.out` de ese mismo manifiesto; si le falta algo de
+   eso, falla sin publicar nada (apartado 1.11).
+4. `build.out` es la salida de `korin lists build` (una línea `source <id> entries=<n> skipped=<m>` por
+   fuente), con una primera línea `manifest-sha256 <hex>` que la ata al `manifest.json` de esa misma
+   compilación (`scripts/plan_publish.py stamp`). Se publica en `lists-current` junto al manifiesto y la
+   siguiente ejecución la pasa a `korin` como `--previous-sources` (control de encogimiento **por
+   fuente**: una fuente que pierde demasiadas entradas, o se queda vacía, para la publicación). La
+   ejecución con `bootstrap` publica el primer `build.out`.
+5. Salida de `korin lists build`: **2** = falló un control de seguridad (encogimiento total o por
+   fuente, mínimo de entradas, demasiadas entradas excluidas o líneas descartadas): no se publica nada y
+   hay que revisar las fuentes; **1** = error de uso o de entrada: hay que arreglar el flujo o sus datos.
+   En ambos casos el trabajo `build` falla con un `::error::` que lo dice.
 
 El flujo tiene tres trabajos: `build` (solo lectura, sin secretos) descarga las fuentes y construye las
 listas; `sign` (solo lectura, entorno `lists`; único que recibe `LISTS_SIGNING_KEY`) compila `korin` desde
@@ -239,8 +250,8 @@ build rompería la reproducibilidad de la APK.
 
 ### 1.11 Recuperación de una publicación interrumpida
 
-La publicación sustituye `manifest.sig` y después `manifest.json`, cada uno subido justo después de
-borrar el anterior. Si se interrumpe en ese hueco (error de red o de GitHub), la release queda a
+La publicación sustituye `build.out`, después `manifest.sig` y después `manifest.json`, cada uno subido
+justo después de borrar el anterior. Si se interrumpe en ese hueco (error de red o de GitHub), la release queda a
 medias. Los clientes no corren peligro: una firma que no casa con el manifiesto se rechaza y
 conservan sus listas.
 
@@ -257,6 +268,13 @@ conservan sus listas.
      construir las listas**: lo que publica no es el ensayo que revisó, sino una compilación nueva (las fuentes
      pueden haber cambiado entre medias). Revise otra vez, después de publicar, la release (apartado 1.7) y el
      resumen por fuente de esa ejecución; si algo está mal, vuelva a este apartado.
+- **Están los dos y verifican, pero falta `build.out` o no es de ese manifiesto** (su primera línea
+  `manifest-sha256` no coincide, o sus líneas `source` no se pueden leer): estado `nosources`. Sin los
+  recuentos por fuente no hay control de encogimiento por fuente, así que, igual que sin manifiesto,
+  **no se publica nada** salvo con una ejecución manual con `bootstrap`. Es lo que pasa **una vez** al
+  introducir `build.out` (la release publicada antes no lo tiene): la ejecución programada falla hasta
+  que la persona propietaria siga los pasos 1 a 3 del caso anterior. También puede pasar si una
+  publicación se interrumpe justo después de sustituir `build.out`.
 - **Están los dos pero no verifican** ni con `lists.pub` ni con `lists-previous.pub` (p. ej. firma
   nueva junto al manifiesto viejo): el trabajo `build` falla en el paso `previous manifest` y remite
   aquí. Pasos:
