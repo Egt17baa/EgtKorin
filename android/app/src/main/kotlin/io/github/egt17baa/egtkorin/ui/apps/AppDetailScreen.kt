@@ -42,7 +42,9 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
  * system app by `SystemScreens`, CRY-017); «Confío en esta app» ignores obscured touches and asks first (CRY-020).
  * For a known match «Desinstalar» opens «Antes de eliminar» first (Task 29, legal opinion C1, director decisions 6
  * §18): whoever installed an app that watches someone may notice it is gone, so the system's dialog opens only after
- * «Desinstalar de todos modos». Lists keep no source per entry, so this is every known match, not only Echap's.
+ * «Desinstalar de todos modos». Lists keep no source per entry, so this is every known match, not only Echap's. The
+ * same screen comes before a known match's «Abrir ajustes de la app» (director decisions 6 §19.1): EgtKorin cannot
+ * guard the system's page, which can uninstall the app, but it does not send the user there without the information.
  */
 @Composable
 fun AppDetailScreen(
@@ -204,7 +206,31 @@ private fun ActionsCard(
         }
         UninstallButton(row) { actions.launch(AppIntents.uninstall(name)) }
         Body(stringResource(R.string.apps_uninstall_note))
-        DetailButton(stringResource(R.string.apps_action_app_settings)) { actions.launch(AppIntents.appSettings(name)) }
+        AppSettingsButton(row) { actions.launch(AppIntents.appSettings(name)) }
+    }
+}
+
+/**
+ * «Abrir ajustes de la app»: for a known match, «Antes de eliminar» first, its text unchanged (the system's page can
+ * uninstall the app), and the settings open only on «Abrir ajustes de todos modos»; for any other app, at once.
+ */
+@Composable
+private fun AppSettingsButton(
+    row: AppScanResultEntity,
+    open: () -> Unit,
+) {
+    val label = stringResource(R.string.apps_action_app_settings)
+    if (row.verdict == AppVerdict.KNOWN_MALWARE) {
+        ConfirmedButton(
+            label = label,
+            title = stringResource(R.string.apps_uninstall_safety_title),
+            text = stringResource(R.string.apps_uninstall_safety),
+            confirmLabel = stringResource(R.string.apps_settings_safety_confirm),
+            onConfirm = open,
+            dismissLabel = stringResource(R.string.apps_uninstall_safety_cancel),
+        )
+    } else {
+        DetailButton(label, onClick = open)
     }
 }
 

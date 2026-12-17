@@ -376,6 +376,31 @@ class AppDetailScreenTest {
 
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, launched.single().action)
         assertEquals("package:$pkg", launched.single().dataString)
+        absent("Antes de eliminar")
+    }
+
+    @Test
+    fun `known match app settings shows before you remove it first and only the explicit choice launches`() {
+        // Director decisions 6 §19.1: the system's app page can uninstall it, so a known match goes through the same
+        // «Antes de eliminar» first, its text unchanged; only «Abrir ajustes de todos modos» opens the settings.
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
+
+        button("Abrir ajustes de la app").performClick()
+        assertEquals("nothing launched before the choice", emptyList<Intent>(), launched)
+        rule.onNode(hasText("Antes de eliminar") and hasAnyAncestor(isDialog())).assertExists()
+        for (part in listOf("puede notar que la desinstalas", "llama al 112", "017 de INCIBE")) {
+            rule.onNode(hasText(part, substring = true) and hasAnyAncestor(isDialog())).assertExists()
+        }
+        absent("Desinstalar de todos modos")
+        rule.onNode(hasText("Cancelar") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals("«Cancelar» launches nothing", emptyList<Intent>(), launched)
+        absent("Antes de eliminar")
+
+        button("Abrir ajustes de la app").performClick()
+        rule.onNode(hasText("Abrir ajustes de todos modos") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, launched.single().action)
+        assertEquals("package:$pkg", launched.single().dataString)
+        assertEquals("nothing else is called", emptyList<String>(), calls)
     }
 
     @Test

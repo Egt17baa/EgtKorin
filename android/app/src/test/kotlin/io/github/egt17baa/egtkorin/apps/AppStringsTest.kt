@@ -246,6 +246,9 @@ class AppStringsTest {
         assertEquals("Antes de eliminar", appsStrings("values-es")["apps_uninstall_safety_title"])
         assertEquals("Desinstalar de todos modos", appsStrings("values-es")["apps_uninstall_safety_confirm"])
         assertEquals("Cancelar", appsStrings("values-es")["apps_uninstall_safety_cancel"])
+        // The same screen before a known match's system settings (director decisions 6 §19.1).
+        assertEquals("Abrir ajustes de todos modos", appsStrings("values-es")["apps_settings_safety_confirm"])
+        assertEquals("Open settings anyway", appsStrings("values")["apps_settings_safety_confirm"])
     }
 
     @Test
