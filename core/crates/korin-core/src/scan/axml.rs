@@ -220,14 +220,16 @@ impl<'a> StringPool<'a> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     Manifest,
+    Application,
     Permission,
     Service,
     Receiver,
 }
 
 fn element_kind(pool: &StringPool<'_>, idx: u32) -> Option<Kind> {
-    const NAMES: [(&[u8], Kind); 5] = [
+    const NAMES: [(&[u8], Kind); 6] = [
         (b"manifest", Kind::Manifest),
+        (b"application", Kind::Application),
         (b"uses-permission", Kind::Permission),
         (b"uses-permission-sdk-23", Kind::Permission),
         (b"service", Kind::Service),
@@ -736,10 +738,13 @@ fn is_android_name_attr(pool: &StringPool<'_>, a: &Attr) -> bool {
     pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"name")
 }
 
-/// The facts of a `service` or `receiver` start element. Attributes that
+/// The facts of a `service`, `receiver` or `application` start element. Attributes that
 /// cannot be read, a permission value that cannot be read, or one that is not
 /// a plain string (review I1: a reference only the device resolves), leave the
-/// manifest truncated (audit F1): the capability may be there.
+/// manifest truncated (audit F1): the capability may be there. An
+/// `application` start element records its permission for the components
+/// inside it that have none (review N1).
+#[allow(clippy::too_many_arguments)]
 fn handle_component(
     kind: Kind,
     chunk: &[u8],
@@ -747,37 +752,57 @@ fn handle_component(
     pool: &StringPool<'_>,
     res_map: Option<&[u8]>,
     info: &mut ManifestInfo,
+    app: &mut AppPermission,
+    depth: usize,
 ) -> Option<()> {
-    match kind {
-        Kind::Service | Kind::Receiver => {
-            let Some(attrs) = attributes(chunk, ext) else {
+    let Some(attrs) = attributes(chunk, ext) else {
+        info.truncated = true;
+        return None;
+    };
+    // Whether a permission attribute Android may read as null (absent, or
+    // `@null`), so that the application's applies, and one it reads as a
+    // value (more than Android reads with several, never less).
+    let mut null = true;
+    let mut values = Vec::new();
+    for a in attrs {
+        if !is_permission_attr(pool, res_map, &a) {
+            continue;
+        }
+        match permission_value(pool, &a) {
+            PermissionValue::Null => {}
+            PermissionValue::Number => null = false,
+            PermissionValue::String(v) => {
+                null = false;
+                values.push(v);
+            }
+            PermissionValue::Unknown => {
+                // Review I1: a reference only the device resolves, or a
+                // string that cannot be read: the capability may be there.
                 info.truncated = true;
-                return None;
-            };
-            for a in attrs {
-                if !is_permission_attr(pool, res_map, &a) {
-                    continue;
-                }
-                let v = match a.data_type {
-                    TYPE_STRING => a.data,
-                    // Android reads the typed value (`getNonConfigurationString`):
-                    // null, or a number coerced to a string, is never a
-                    // permission name; the raw string is not what it reads.
-                    TYPE_NULL | TYPE_FLOAT..=TYPE_FRACTION | TYPE_FIRST_INT..=TYPE_LAST_INT => {
-                        continue;
-                    }
-                    // Review I1: a reference or attribute (`@string/p`,
-                    // which `obtainAttributes` resolves on the device) or an
-                    // unknown type may name a BIND permission.
-                    _ => {
-                        info.truncated = true;
-                        continue;
-                    }
-                };
-                if pool.is_empty_str(v).is_none() {
-                    info.truncated = true;
-                    continue;
-                }
+                null = false;
+            }
+        }
+    }
+    match kind {
+        Kind::Application => {
+            // Review N1: only the application Android takes (the first)
+            // gives its permission to the components inside it.
+            if !app.seen {
+                app.seen = true;
+                app.open = Some(depth);
+                app.permission = values.first().copied();
+            }
+        }
+        Kind::Service | Kind::Receiver => {
+            // Review N1: `permission != null ? permission :
+            // pkg.getPermission()` (ParsedServiceUtils, ParsedActivityUtils).
+            if null
+                && app.open.is_some()
+                && let Some(v) = app.permission
+            {
+                values.push(v);
+            }
+            for v in values {
                 if kind == Kind::Service {
                     info.accessibility_service |= pool.eq_ascii(v, BIND_ACCESSIBILITY);
                     info.notification_listener |= pool.eq_ascii(v, BIND_LISTENER);
@@ -789,6 +814,41 @@ fn handle_component(
         Kind::Manifest | Kind::Permission => {}
     }
     Some(())
+}
+
+/// The `android:permission` of the first `<application>` while it is open
+/// (review N1): what a component without its own inherits.
+#[derive(Default)]
+struct AppPermission {
+    seen: bool,
+    /// Depth of the open first application.
+    open: Option<usize>,
+    /// Its permission string, when it has one Android reads as a string.
+    permission: Option<u32>,
+}
+
+/// An `android:permission` value as Android reads it
+/// (`getNonConfigurationString`, after `obtainAttributes` resolves
+/// references on the device).
+enum PermissionValue {
+    /// `@null` (`TYPE_NULL`): no permission.
+    Null,
+    /// A number, coerced to a string that is never a permission name.
+    Number,
+    /// A readable string (its pool index).
+    String(u32),
+    /// A reference, an attribute, an unknown type, or a string that cannot
+    /// be read.
+    Unknown,
+}
+
+fn permission_value(pool: &StringPool<'_>, a: &Attr) -> PermissionValue {
+    match a.data_type {
+        TYPE_STRING if pool.is_empty_str(a.data).is_some() => PermissionValue::String(a.data),
+        TYPE_NULL => PermissionValue::Null,
+        TYPE_FLOAT..=TYPE_FRACTION | TYPE_FIRST_INT..=TYPE_LAST_INT => PermissionValue::Number,
+        _ => PermissionValue::Unknown,
+    }
 }
 
 /// The elements whose presence decides a launcher: a feature flag on one
@@ -911,6 +971,7 @@ fn handle_start(
     perms: &mut BTreeSet<String>,
     dec: &mut Decoded,
     comp: &mut Components,
+    app: &mut AppPermission,
 ) -> Option<()> {
     let ext = header_size;
     let Some(name_idx) = ext.checked_add(4).and_then(|o| u32_at(chunk, o)) else {
@@ -927,7 +988,7 @@ fn handle_start(
     }
     let kind = element_kind(pool, name_idx)?;
     if !matches!(kind, Kind::Manifest | Kind::Permission) {
-        return handle_component(kind, chunk, ext, pool, res_map, info);
+        return handle_component(kind, chunk, ext, pool, res_map, info, app, comp.depth);
     }
     let Some(attrs) = attributes(chunk, ext) else {
         // Audit F1: its package or permission may be there.
@@ -1002,6 +1063,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
     let mut res_map: Option<&[u8]> = None;
     let mut dec = Decoded::default();
     let mut comp = Components::default();
+    let mut app = AppPermission::default();
     let mut pos = file_header;
     let mut clean = true;
 
@@ -1047,7 +1109,7 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
                 }
                 if let Some(p) = pool.as_ref() {
                     let _ = handle_start(
-                        chunk, hs, p, res_map, &mut info, &mut perms, &mut dec, &mut comp,
+                        chunk, hs, p, res_map, &mut info, &mut perms, &mut dec, &mut comp, &mut app,
                     );
                 } else {
                     // No string pool: the element may be anything.
@@ -1055,7 +1117,12 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
                     info.truncated = true;
                 }
             }
-            RES_XML_END_ELEMENT if hs >= 16 => comp.end(),
+            RES_XML_END_ELEMENT if hs >= 16 => {
+                if app.open == Some(comp.depth) {
+                    app.open = None;
+                }
+                comp.end();
+            }
             // An element node too short to read: what it holds is unknown.
             RES_XML_START_ELEMENT | RES_XML_END_ELEMENT => info.truncated = true,
             _ => {}

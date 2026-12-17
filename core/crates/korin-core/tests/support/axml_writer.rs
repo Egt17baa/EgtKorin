@@ -236,6 +236,9 @@ pub enum A {
     /// typed data is the given string while its raw value is the pair's
     /// value (`None`: no raw value), as a crafted file may write it.
     Typed(&'static str, u32, &'static str, bool),
+    /// In the android namespace, with its resource id, `@null`
+    /// (`TYPE_NULL`, no raw value).
+    Null(&'static str, u32),
 }
 
 /// An element of a manifest tree: name, string attributes, children.
@@ -280,7 +283,11 @@ pub fn permission(v: &'static str) -> (A, &'static str) {
 fn intern_tree(pool: &mut Vec<String>, ids: &mut Vec<u32>, e: &El) {
     for (a, _) in &e.attrs {
         let (n, id) = match a {
-            A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) | A::Typed(n, id, ..) => (*n, *id),
+            A::Android(n, id)
+            | A::Bool(n, id)
+            | A::Ref(n, id)
+            | A::Typed(n, id, ..)
+            | A::Null(n, id) => (*n, *id),
             A::Plain(n) => (*n, 0),
         };
         // Attribute names come first in the pool, as aapt2 lays them out, so
@@ -316,9 +323,11 @@ fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) 
         .iter()
         .map(|(a, v)| {
             let (ns, n, id) = match a {
-                A::Android(n, id) | A::Bool(n, id) | A::Ref(n, id) | A::Typed(n, id, ..) => {
-                    (uri, *n, *id)
-                }
+                A::Android(n, id)
+                | A::Bool(n, id)
+                | A::Ref(n, id)
+                | A::Typed(n, id, ..)
+                | A::Null(n, id) => (uri, *n, *id),
                 A::Plain(n) => (NONE, *n, 0),
             };
             let idx = pool
@@ -332,6 +341,7 @@ fn emit_tree(out: &mut Vec<u8>, pool: &[String], ids: &[u32], uri: u32, e: &El) 
                     (ns, idx, NONE, TYPE_INT_BOOLEAN, data)
                 }
                 A::Ref(..) => (ns, idx, NONE, TYPE_REFERENCE, 0x7f05_0001),
+                A::Null(..) => (ns, idx, NONE, 0x00, 0),
                 A::Typed(_, _, t, has_raw) => {
                     let raw = if *has_raw { find(v) } else { NONE };
                     (ns, idx, raw, 0x03, find(t))

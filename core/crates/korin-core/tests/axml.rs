@@ -1361,3 +1361,62 @@ fn component_permission_reference_is_truncated() {
         }
     }
 }
+
+/// Review N1: a service or receiver with no `android:permission` (or
+/// `@null`) takes the `<application>`'s, as Android does
+/// (`permission != null ? permission : pkg.getPermission()`). One that is a
+/// reference or unreadable leaves the manifest truncated.
+#[test]
+fn component_inherits_the_application_permission() {
+    let app = |perm: (A, &'static str), children: Vec<El>| {
+        root(vec![el("application", vec![perm], children)])
+    };
+    let bare = |kind: &'static str| el(kind, vec![name("x.C")], vec![]);
+    let null = |kind: &'static str| {
+        el(
+            kind,
+            vec![
+                name("x.C"),
+                (A::Null("permission", ANDROID_PERMISSION_RES_ID), ""),
+            ],
+            vec![],
+        )
+    };
+    for utf8 in [false, true] {
+        for (perm, kind, check) in [
+            (ACCESSIBILITY, "service", 0),
+            (LISTENER, "service", 1),
+            (DEVICE_ADMIN, "receiver", 2),
+        ] {
+            for c in [bare(kind), null(kind)] {
+                let i = parse_axml(&build_tree(utf8, &app(permission(perm), vec![c]))).unwrap();
+                let got = [
+                    i.accessibility_service,
+                    i.notification_listener,
+                    i.device_admin,
+                ];
+                assert!(got[check], "{perm} {kind} utf8 {utf8}: {i:?}");
+                assert!(!i.truncated);
+            }
+            // A permission of its own wins, as on the device.
+            let own = el(kind, vec![name("x.C"), permission("x.OTHER")], vec![]);
+            let i = parse_axml(&build_tree(utf8, &app(permission(perm), vec![own]))).unwrap();
+            assert!(!i.accessibility_service && !i.notification_listener && !i.device_admin);
+        }
+        // Not inherited by a component outside the application.
+        let outside = root(vec![
+            el("application", vec![permission(ACCESSIBILITY)], vec![]),
+            bare("service"),
+        ]);
+        let i = parse_axml(&build_tree(utf8, &outside)).unwrap();
+        assert!(!i.accessibility_service);
+        // An application permission only the device resolves.
+        let r = app(
+            (A::Ref("permission", ANDROID_PERMISSION_RES_ID), "@string/p"),
+            vec![bare("service")],
+        );
+        let i = parse_axml(&build_tree(utf8, &r)).unwrap();
+        assert!(i.truncated, "{i:?}");
+        assert_eq!(i.launcher, None);
+    }
+}

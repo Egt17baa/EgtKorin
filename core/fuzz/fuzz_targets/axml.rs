@@ -118,7 +118,8 @@ fn pool_eq(pool: &[u8], hs: usize, idx: usize, want: &[u8]) -> bool {
     }
 }
 
-/// Whether a `service` or `receiver` the parser reads has an
+/// Whether a `service`, `receiver` or `application` (whose permission
+/// its components inherit, review N1) the parser reads has an
 /// `android:permission` (by resource id, or named `permission` without
 /// one) whose type is not a plain value: a reference, an attribute or an
 /// unknown type, which only the device resolves (review I1). Walks the
@@ -153,7 +154,9 @@ fn has_referenced_component_permission(data: &[u8]) -> bool {
             0x0102 if hs >= 16 => {
                 if let Some((p, phs)) = pool
                     && let Some(name) = u32_at(chunk, hs + 4)
-                    && (pool_eq(p, phs, name, b"service") || pool_eq(p, phs, name, b"receiver"))
+                    && [&b"service"[..], b"receiver", b"application"]
+                        .iter()
+                        .any(|k| pool_eq(p, phs, name, k))
                     && let (Some(start), Some(size), Some(count)) = (
                         u16_at(chunk, hs + 8),
                         u16_at(chunk, hs + 10),

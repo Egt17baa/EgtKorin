@@ -20,7 +20,7 @@ use zip::{CompressionMethod, ZipWriter};
 mod axml_writer;
 #[path = "support/dex.rs"]
 mod dex;
-use axml_writer::{A, app_manifest, el, name, permission};
+use axml_writer::{A, app_manifest, build_tree, el, name, permission};
 
 const MIB: usize = 1024 * 1024;
 const FAKE: &str = "Lio/github/egt17baa/fake/Sdk;";
@@ -1925,6 +1925,28 @@ fn apk_with_referenced_component_permission_is_partial() {
     let a = analyze(&apk(&manifest, &[]));
     assert!(has(&a, "manifest"), "{:?}", a.issues);
     assert_eq!(a.apk.unwrap().launcher, None);
+}
+
+/// Review N1: a bare service in an `<application>` whose
+/// `android:permission` is BIND_ACCESSIBILITY_SERVICE is an accessibility
+/// service on the device, and the APK's facts say so.
+#[test]
+fn apk_service_inherits_the_application_permission() {
+    let manifest = build_tree(
+        false,
+        &el(
+            "manifest",
+            vec![(A::Plain("package"), "com.example.app")],
+            vec![el(
+                "application",
+                vec![permission("android.permission.BIND_ACCESSIBILITY_SERVICE")],
+                vec![el("service", vec![name("x.S")], vec![])],
+            )],
+        ),
+    );
+    let a = analyze(&apk(&manifest, &[]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert!(a.apk.unwrap().accessibility_service);
 }
 
 /// Audit F2 (seam I1): a RAR, 7z, gzip, tar or OLE2 inside a ZIP, an APK or

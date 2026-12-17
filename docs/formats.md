@@ -803,7 +803,11 @@ por el id de recurso de `android:permission` (0x01010006), como Android, o, si e
 por su nombre `permission` (más de lo que lee Android, nunca menos). Se compara el valor tipado, que
 es lo que lee Android (`getNonConfigurationString`): una cadena se compara; nulo o un número nunca es un
 permiso; una referencia (`@string/p`, que solo el dispositivo resuelve), un atributo u otro tipo deja el
-manifiesto `truncated` (revisión del motor I1), nunca un componente sin permiso. Para el lanzador, el `name` de
+manifiesto `truncated` (revisión del motor I1), nunca un componente sin permiso. Un `service` o
+`receiver` sin `android:permission` (o con `@null`) toma el de la **primera** `<application>` que lo
+contiene, como Android (`permission != null ? permission : pkg.getPermission()`; revisión N1); el de la
+aplicación se lee con las mismas reglas, y si no es una cadena legible el manifiesto queda `truncated`.
+Para el lanzador, el `name` de
 `action` y `category` se lee como lo lee Android en un `intent-filter`
 (`getAttributeValue(ANDROID, "name")`; revisión de la Tarea 10, I8): el **primer** atributo con espacio
 de nombres `android` y nombre `name`, no por id de recurso, y su cadena cruda (`rawValue`), no el dato
