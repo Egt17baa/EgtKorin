@@ -24,9 +24,14 @@ data class WatchCoverage(
     val overflow: List<File>,
     val missing: List<File> = emptyList(),
     val behind: Boolean = false,
+    /**
+     * Some folder may be neither watched nor listed (review N1): one the overflow's cap could not list, one whose
+     * folder could not be listed, or a walk in progress. Cleared only when a full re-walk ends with nothing dropped.
+     */
+    val unlisted: Boolean = false,
 ) {
     /** Everything the watch should cover is watched: only then is it «Tiempo real». */
-    val complete: Boolean get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty()
+    val complete: Boolean get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty() && !unlisted
 }
 
 /**
@@ -53,12 +58,22 @@ class FileWatcher(
     private val handOff: (() -> Unit) -> Unit = { it() },
     private val onOverflow: () -> Unit = {},
     private val nanos: () -> Long = System::nanoTime,
+    private val maxDirs: Int = WatchedFolders.MAX_DIRS,
+    private val maxOverflow: Int = MAX_OVERFLOW,
 ) {
     private val lock = Any()
     private val watched = LinkedHashMap<File, Stoppable>()
     private val overflow = LinkedHashSet<File>()
     private val missing = LinkedHashSet<File>()
     private val liveState = MutableStateFlow(WatchCoverage(emptyList(), emptyList()))
+
+    /**
+     * Under [lock]: a folder was dropped (not listed) since the last full re-walk that dropped nothing ([dropped],
+     * sticky; [drops] counts them), and the walks in progress ([walks]): with either, the watch is not complete.
+     */
+    private var dropped = false
+    private var drops = 0L
+    private var walks = 0
 
     /** The events of the current [BURST_WINDOW_NS] window ([counted]). */
     private val burstLock = Any()
@@ -82,6 +97,26 @@ class FileWatcher(
      */
     fun refresh() {
         if (!granted()) return
+        val dropsBefore =
+            synchronized(lock) {
+                walks++
+                drops
+            }
+        var walked = false
+        try {
+            walkAll()
+            walked = true
+        } finally {
+            synchronized(lock) {
+                walks--
+                // Review N1 (director decisions-7 §8): cleared only by a full re-walk that dropped nothing.
+                if (walked && drops == dropsBefore) dropped = false
+            }
+        }
+        publish()
+    }
+
+    private fun walkAll() {
         // A watched folder that is no longer there lost its watch, whether or not its end was seen.
         val watchedNow = synchronized(lock) { watched.keys.toList() }
         watchedNow.filterNot(::isFolder).forEach { lost(it, publish = false) }
@@ -95,19 +130,36 @@ class FileWatcher(
                 continue
             }
             synchronized(lock) { missing.remove(root.dir) }
-            for ((dir, depth) in walk(root)) candidates += Triple(root, dir, depth)
+            for ((dir, depth) in walk(root, ::listed)) candidates += Triple(root, dir, depth)
         }
         // The roots, the known messaging folders and the folders in use first: empty ones cannot take their slots.
         candidates
             .map { it to rank(it.second) }
             .sortedBy { it.second }
             .forEach { (c, r) -> add(c.first, c.second, c.third, replace = false, rank = r) }
-        publish()
+    }
+
+    /** A folder's entries for a walk; one that cannot be listed hides its subfolders: a drop (review N1). */
+    private fun listed(dir: File): List<File>? {
+        val entries = dir.listFiles()?.toList()
+        if (entries == null) synchronized(lock) { drop() }
+        return entries
+    }
+
+    /** Under [lock]: a folder is neither watched nor listed. */
+    private fun drop() {
+        dropped = true
+        drops++
     }
 
     fun coverage(): WatchCoverage =
         synchronized(lock) {
-            WatchCoverage(watched.keys.toList(), overflow.toList(), missing.toList())
+            WatchCoverage(
+                watched.keys.toList(),
+                overflow.toList(),
+                missing.toList(),
+                unlisted = dropped || walks > 0,
+            )
         }
 
     /** Stops every observer. */
@@ -144,7 +196,7 @@ class FileWatcher(
             synchronized(lock) {
                 if (dir in watched) return
                 overflow.remove(dir)
-                watched.size >= WatchedFolders.MAX_DIRS
+                watched.size >= maxDirs
             }
         val victim = if (full) victimFor(rank) else null
         if (full && victim == null) {
@@ -175,7 +227,7 @@ class FileWatcher(
         victim: File?,
     ): List<Stoppable> {
         val unused = mutableListOf<Stoppable>()
-        val slot = watched.size < WatchedFolders.MAX_DIRS || (victim != null && victim in watched)
+        val slot = watched.size < maxDirs || (victim != null && victim in watched)
         when {
             dir in watched -> {
                 unused += observer
@@ -187,7 +239,7 @@ class FileWatcher(
             }
 
             else -> {
-                if (watched.size >= WatchedFolders.MAX_DIRS && victim != null) {
+                if (watched.size >= maxDirs && victim != null) {
                     watched.remove(victim)?.let(unused::add)
                     overflowed(victim)
                 }
@@ -211,7 +263,7 @@ class FileWatcher(
 
     /** Under [lock]: [dir] is left out of the watch; at most [MAX_OVERFLOW] are listed (review m3). */
     private fun overflowed(dir: File) {
-        if (overflow.size < MAX_OVERFLOW) overflow += dir
+        if (overflow.size < maxOverflow) overflow += dir else drop()
     }
 
     /**
@@ -326,18 +378,28 @@ class FileWatcher(
         if (!isFolder(dir)) return
         val sub = WatchedRoot(dir, root.maxDepth - depth)
         var left = if (handOn) MAX_HAND_ON else 0
-        var over = false
-        for ((d, level) in walk(sub)) {
-            add(root, d, depth + level, replace = true)
-            if (handOn && !over) {
-                val files = d.listFiles().orEmpty().filter { it.isFile }
-                files.take(left).forEach { f -> contained("moved folder") { onPath(f) } }
-                over = files.size > left
-                left -= minOf(left, files.size)
+        // A walk in progress: until it ends the watch is not complete (review N1).
+        synchronized(lock) { walks++ }
+        try {
+            for ((d, level) in walk(sub, ::listed)) {
+                add(root, d, depth + level, replace = true)
+                if (handOn && left >= 0) left = handOnFiles(d, left)
             }
+        } finally {
+            synchronized(lock) { walks-- }
         }
         publish()
-        if (over) contained("overflow") { onOverflow() }
+        if (left < 0) contained("overflow") { onOverflow() }
+    }
+
+    /** Hands on at most [left] files of [dir]; returns how many more may go, or -1 once some were left over. */
+    private fun handOnFiles(
+        dir: File,
+        left: Int,
+    ): Int {
+        val files = dir.listFiles().orEmpty().filter { it.isFile }
+        files.take(left).forEach { f -> contained("moved folder") { onPath(f) } }
+        return if (files.size > left) -1 else left - files.size
     }
 
     private fun publish() {

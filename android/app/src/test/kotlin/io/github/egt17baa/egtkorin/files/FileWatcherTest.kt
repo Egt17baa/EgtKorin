@@ -472,6 +472,34 @@ class FileWatcherTest {
         assertTrue(slow in w.live.value.watched)
     }
 
+    /**
+     * Review N1: folders the overflow cap could not list keep the watch incomplete, also once the listed ones are
+     * deleted, until a full re-walk ends with nothing dropped.
+     */
+    @Test
+    fun folders_dropped_by_the_cap_keep_the_watch_incomplete() {
+        val many = WatchedFolders.MAX_DIRS + FileWatcher.MAX_OVERFLOW + 50
+        (1..many).forEach { File(download, "A%05d".format(it)).mkdir() }
+        val w = watcher({}, depth = 1)
+        val listed = w.start().overflow
+
+        for (dir in listed) {
+            dir.delete()
+            event(download, FileObserver.DELETE, dir.name)
+        }
+
+        assertEquals(emptyList<File>(), w.live.value.overflow)
+        assertTrue("coverage must not be complete", !w.live.value.complete)
+        // A refresh lists the dropped ones: still not complete, but nothing is forgotten.
+        w.refresh()
+        assertEquals(many - (WatchedFolders.MAX_DIRS - 1) - listed.size, w.live.value.overflow.size)
+        // Once they are gone too, a full re-walk that drops nothing makes it complete.
+        w.live.value.overflow
+            .forEach { it.delete() }
+        w.refresh()
+        assertTrue(w.live.value.complete)
+    }
+
     /** Audit C-3: the inotify watches of the process are read from `/proc/self/fdinfo` by inode. */
     @Test
     fun inotify_fdinfo_names_the_watched_inodes() {
