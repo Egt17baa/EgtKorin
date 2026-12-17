@@ -62,7 +62,15 @@ data class AppsModuleState(
     val hashListAt: Long? = null,
     /** The `hashesListAtUnix` of the rows not FAILED: the lists they were matched with. */
     val rowListTimes: Set<Long?> = emptySet(),
+    /**
+     * [hashListAt] has been read, or its read failed (then it is null: no list). False only until the first read
+     * (review S-m2): meanwhile the shield is still checking, nothing is claimed and no «no hash list» is said.
+     */
+    val hashListRead: Boolean = true,
 ) {
+    /** On, with the hash list not read yet: [HomeState] waits for it (review S-m2). */
+    val listPending: Boolean get() = enabled && !hashListRead && !unreadable
+
     /** With the pause written, a run still listed as running is ending: [AppScanPhase.PAUSED] comes first. */
     val phase: AppScanPhase
         get() =
@@ -79,7 +87,8 @@ data class AppsModuleState(
      * never compared with the list, general audit A-I2: `NO_HASH_LIST` and `ENGINE_UNAVAILABLE` included), and its
      * state readable.
      */
-    val protects: Boolean get() = enabled && initialDone && failed == 0 && !unreadable && listGap == null
+    val protects: Boolean
+        get() = enabled && initialDone && failed == 0 && !unreadable && hashListRead && listGap == null
 
     /**
      * Review S-I2: no verified hash list ([AppsListGap.NO_HASH_LIST]), or a row not yet matched with the list installed
@@ -125,7 +134,7 @@ fun appsModule(
     log: (String, Throwable?) -> Unit,
 ): Flow<AppsModuleState> =
     channelFlow {
-        val state = MutableStateFlow(AppsModuleState())
+        val state = MutableStateFlow(AppsModuleState(hashListRead = false))
         launch {
             combine(sources.settings, sources.cursor, sources.rows, sources.trust, ::stored)
                 .retryWithBackoff { e ->
@@ -152,8 +161,8 @@ fun appsModule(
             sources.hashListAt
                 .retryWithBackoff { e ->
                     log("apps module: hash list unreadable", e)
-                    state.update { it.copy(hashListAt = null) }
-                }.collect { at -> state.update { it.copy(hashListAt = at) } }
+                    state.update { it.copy(hashListAt = null, hashListRead = true) }
+                }.collect { at -> state.update { it.copy(hashListAt = at, hashListRead = true) } }
         }
         launch {
             sources.progress

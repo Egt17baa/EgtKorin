@@ -224,6 +224,24 @@ class HomeStateTest {
     }
 
     /**
+     * Review S-m2: before the first read of the lists' date, or of a module's hash list, the shield is still checking:
+     * no «no se ha podido leer la fecha» and no «no hay lista» for a moment, and never protected.
+     */
+    @Test
+    fun `lists or hash lists not read yet keep the shield checking`() {
+        val pending =
+            listOf(
+                state(filtering).copy(listsRead = false, listsInstalledAtUnix = null),
+                state(filtering, apps = PROTECTING.copy(hashListRead = false, hashListAt = null)),
+                state(filtering, files = FILES_PROTECTING.copy(hashListRead = false, hashListAt = null)),
+            )
+        for (home in pending) assertEquals(home.toString(), Shield.Checking, home.shield)
+        // A module switched off waits for nothing.
+        val off = state(filtering, files = FilesModuleState(hashListRead = false))
+        assertEquals(Shield.Protected, off.shield)
+    }
+
+    /**
      * Review S-I5: lists more than 7 days old, of an unknown date or dated after the clock never back «Activo» on
      * the cards that rest on them: «Webs de malware», «Antiphishing», «Antivirus» and «Archivos». Ads and trackers
      * keep following the filter.

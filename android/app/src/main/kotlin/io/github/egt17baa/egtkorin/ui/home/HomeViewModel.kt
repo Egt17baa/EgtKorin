@@ -75,7 +75,9 @@ class HomeViewModel(
         )
 
     // The file module's setting is not read yet: the shield waits for it (review I1).
-    private val mutableState = MutableStateFlow(HomeState(files = FilesModuleState(settingRead = false)))
+    // The lists' date is not read yet either (review S-m2).
+    private val mutableState =
+        MutableStateFlow(HomeState(listsRead = false, files = FilesModuleState(settingRead = false)))
     private val refreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val state: StateFlow<HomeState> = mutableState.asStateFlow()
     private val controls =
@@ -96,7 +98,9 @@ class HomeViewModel(
             // Read once at start, then after every update attempt and every refresh (the screen coming back).
             merge(sources.listsChanged, refreshes).collect {
                 val installed = readInstalled(sources.listsInstalledAtUnix, log)
-                mutableState.update { it.copy(listsInstalledAtUnix = installed, nowMs = sources.clock()) }
+                mutableState.update {
+                    it.copy(listsInstalledAtUnix = installed, listsRead = true, nowMs = sources.clock())
+                }
             }
         }
         // The app scanner: never throws (appsModule contains its failures); canPost is read again on every refresh.

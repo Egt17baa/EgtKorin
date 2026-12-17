@@ -133,6 +133,11 @@ data class FilesModuleState(
      * fully analysed, which is not the analyzer's silence.
      */
     val unanalysed: Int = 0,
+    /**
+     * [hashListAt] has been read, or its read failed (then it is null: no list). False only until the first read
+     * (review S-m2): meanwhile the shield is still checking, nothing is claimed and no gap line is shown.
+     */
+    val hashListRead: Boolean = true,
 ) {
     /**
      * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
@@ -141,7 +146,9 @@ data class FilesModuleState(
      * analyzer answering, and no file left only hashed, not analysed or analysed in part ([analysisGap], ruling m6).
      */
     val protects: Boolean
-        get() = enabled && access && !accessUnknown && initialFullDone && !unreadable && analysisGap == null
+        get() =
+            enabled && access && !accessUnknown && initialFullDone && !unreadable && hashListRead &&
+                analysisGap == null
 
     /** Only with the module on: off is not a gap (the user's decision, 2026-12-10). */
     val gap: FilesGap?
@@ -150,6 +157,7 @@ data class FilesModuleState(
                 !enabled || protects -> null
                 !access -> FilesGap.NO_ACCESS
                 !initialFullDone -> FilesGap.FIRST_FULL_SCAN_PENDING
+                !hashListRead -> null
                 else -> analysisGap
             }
 
@@ -176,6 +184,9 @@ data class FilesModuleState(
 
     /** The setting has not been read yet and nothing failed so far: the shield waits (Checking), never guesses. */
     val settingPending: Boolean get() = !settingRead && !unreadable
+
+    /** On, with the hash list not read yet: [HomeState] waits for it (review S-m2). */
+    val listPending: Boolean get() = enabled && !hashListRead && !unreadable
 
     /** The last pass did not go through everything, and said so. */
     val fullIncomplete: Boolean get() = fullTruncated || fullUnlisted
@@ -288,7 +299,7 @@ fun filesModule(
 ): Flow<FilesModuleState> =
     channelFlow {
         // Not read yet: «off» is not known (review I1). Each failing source is a fault until it reads again.
-        val state = MutableStateFlow(FilesModuleState(settingRead = false))
+        val state = MutableStateFlow(FilesModuleState(settingRead = false, hashListRead = false))
         val faults = MutableStateFlow(emptySet<FilesFault>())
         val fault = { f: FilesFault, on: Boolean -> faults.update { if (on) it + f else it - f } }
         followReads(sources, state, fault, log)
@@ -314,8 +325,8 @@ fun filesModule(
             sources.hashListAt
                 .retryWithBackoff { e ->
                     log("files module: hash list unreadable", e)
-                    state.update { it.copy(hashListAt = null) }
-                }.collect { at -> state.update { it.copy(hashListAt = at) } }
+                    state.update { it.copy(hashListAt = null, hashListRead = true) }
+                }.collect { at -> state.update { it.copy(hashListAt = at, hashListRead = true) } }
         }
         launch {
             refresh.onStart { emit(Unit) }.collect {

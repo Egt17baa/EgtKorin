@@ -78,6 +78,7 @@ internal class FakeAppsSources(
         cursorFlow: Flow<ScanCursor> = cursor,
         fullRunningFlow: Flow<Boolean> = fullRunning,
         rootFlow: Flow<Set<RootSignal>> = root,
+        hashListFlow: Flow<Long?> = hashListAt,
     ) = AppsSources(
         settings = settings,
         cursor = cursorFlow,
@@ -86,7 +87,7 @@ internal class FakeAppsSources(
         progress = progress,
         fullRunning = fullRunningFlow,
         root = rootFlow,
-        hashListAt = hashListAt,
+        hashListAt = hashListFlow,
         canPost = {
             canPostCalls++
             canPost

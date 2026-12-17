@@ -194,6 +194,24 @@ class AppsModuleStateTest {
             assertEquals(2, seen.last().scanned)
         }
 
+    /**
+     * Review S-m2: until the hash list is read, nothing is claimed and no «no hash list» is said: the list is pending.
+     * A failed read is read as no list (fail-safe), not as pending.
+     */
+    @Test
+    fun the_hash_list_not_read_yet_is_pending_not_missing() =
+        runTest {
+            val later = MutableSharedFlow<Long?>()
+            val seen = follow(fake.sources(hashListFlow = later))
+            assertTrue(seen.last().listPending)
+            assertFalse(seen.last().protects)
+
+            later.emit(null)
+            runCurrent()
+            assertFalse(seen.last().listPending)
+            assertEquals(AppsListGap.NO_HASH_LIST, seen.last().listGap)
+        }
+
     /** Review S-I2: the list installed now and the lists the rows were matched with are followed. */
     @Test
     fun the_hash_list_and_the_rows_list_times_are_followed() =

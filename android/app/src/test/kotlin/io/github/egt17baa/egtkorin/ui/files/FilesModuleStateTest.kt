@@ -167,6 +167,25 @@ class FilesModuleStateTest {
         }
     }
 
+    /**
+     * Review S-m2: until the hash list is read, nothing is claimed and no «no hash list» line is shown: the list is
+     * pending. A failed read is read as no list (fail-safe), not as pending.
+     */
+    @Test
+    fun the_hash_list_not_read_yet_is_pending_not_missing() =
+        runTest {
+            val later = MutableSharedFlow<Long?>()
+            val seen = follow(sources(hashListFlow = later))
+            assertTrue(seen.last().listPending)
+            assertFalse(seen.last().protects)
+            assertNull(seen.last().gap)
+
+            later.emit(null)
+            runCurrent()
+            assertFalse(seen.last().listPending)
+            assertEquals(FilesGap.NO_HASH_LIST, seen.last().gap)
+        }
+
     @Test
     fun the_module_reads_the_hash_list_the_analyzer_and_the_rows_that_were_not_analysed() =
         runTest {

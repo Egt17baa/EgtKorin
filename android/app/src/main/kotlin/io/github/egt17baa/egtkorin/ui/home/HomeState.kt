@@ -154,6 +154,11 @@ data class HomeState(
     val settings: Settings = Settings(),
     /** `generated_at` of the installed lists (seconds), null while none are installed or it is unknown. */
     val listsInstalledAtUnix: Long? = null,
+    /**
+     * [listsInstalledAtUnix] has been read. False only until the view model's first read (review S-m2): meanwhile the
+     * shield is still checking, never «no se ha podido leer la fecha» for a moment.
+     */
+    val listsRead: Boolean = true,
     val nowMs: Long = 0,
     /** Reading the settings failed (logged); retried with backoff, cleared by the next good read. */
     val settingsFailed: Boolean = false,
@@ -200,11 +205,17 @@ data class HomeState(
     /** The «más de 7 días» line under the shield: only for a date that was read ([listsGap] says the rest). */
     val listsStale: Boolean get() = ListsAge.state(listsInstalledAtUnix, nowMs) == ListsAgeState.OLD
 
+    /**
+     * Something the shield rests on is not read yet: the file module's setting (whether it is on is not known, review
+     * I1), the lists' date, or a module's hash list (review S-m2). Nothing to say for a moment.
+     */
+    private val pending: Boolean
+        get() = files.settingPending || !listsRead || apps.listPending || files.listPending
+
     val shield: Shield
         get() =
             when {
-                // The file module's setting not read yet: whether it is on is not known (review I1).
-                checking || files.settingPending -> Shield.Checking
+                checking || pending -> Shield.Checking
 
                 stateUnknown -> Shield.Unknown
 
