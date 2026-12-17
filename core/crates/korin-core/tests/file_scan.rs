@@ -2538,3 +2538,43 @@ proptest::proptest! {
         proptest::prop_assert!(scan_bytes("f.bin", &f, &scan_ctx(&hashes, &t)).incomplete);
     }
 }
+
+// ------------------------------------------------ fix round 7 (§10)
+
+/// A plausible local header whose name is `name_len` bytes long (stored,
+/// sizes `size`, no extra unless given), as a crafted file writes it.
+fn lfh(flags: u16, size: u32, name_len: u16, extra_len: u16) -> Vec<u8> {
+    let mut h = b"PK\x03\x04\x14\x00".to_vec();
+    h.extend_from_slice(&flags.to_le_bytes());
+    h.extend_from_slice(&[0; 2]); // stored
+    h.extend_from_slice(&[0; 8]); // time, date, CRC
+    h.extend_from_slice(&size.to_le_bytes());
+    h.extend_from_slice(&size.to_le_bytes());
+    h.extend_from_slice(&name_len.to_le_bytes());
+    h.extend_from_slice(&extra_len.to_le_bytes());
+    h
+}
+
+/// Review 6 I1: the reviewer's amplifier. A plausible header every 31
+/// bytes, each declaring a 4096-byte name (which runs over the next
+/// headers and so holds control bytes): each costs a 4096-byte read for 31
+/// bytes of input. The reads are charged to the search budget, which runs
+/// out, so the bytes are flagged (never complete), on both paths, top level
+/// and nested.
+#[test]
+fn name_reads_are_charged_to_the_budget() {
+    let mut f = noise_without_p(1000, 11);
+    let mut one = lfh(0, 0, 4096, 0);
+    one.push(b'a');
+    while f.len() < 2 * MIB {
+        f.extend_from_slice(&one);
+    }
+    f.extend_from_slice(&noise_without_p(70 * 1024, 12));
+    let a = analyze(&f);
+    assert!(has(&a, "unreadable"), "reader path: {:?}", a.issues);
+    let hashes = known(&[]);
+    let t = trackers();
+    assert!(scan_bytes("f.bin", &f, &scan_ctx(&hashes, &t)).incomplete);
+    let nested = stored(&[("f.bin", &f)]);
+    assert!(has(&analyze(&nested), "unreadable"), "in-memory path");
+}

@@ -826,9 +826,15 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   - el mismo descriptor sin firma, seguido de un registro o del final.
 
   La salida de un escritor siempre lo cumple: APPNOTE 4.3.9 pone el descriptor justo detrás de los
-  datos comprimidos. La búsqueda comparte un presupuesto de 8 veces el tamaño más 1 MiB y comprueba el
-  plazo en cada bloque. Si se agota el presupuesto, la cabecera cuenta como ZIP (nunca «limpio»); si se
-  acaba el plazo, da `time_limit`.
+  datos comprimidos.
+
+  Coste (revisión 6 I1). Cada búsqueda tiene un presupuesto de bytes: 8 veces el tamaño de lo que se
+  examina más 128 KiB, que caben la cabecera más larga, con su nombre y su campo extra. Lo paga, antes
+  de leerlo, cada candidato: 30 bytes de cabecera, y después su nombre y su campo extra según las
+  longitudes que declara. También lo paga cada posición de la búsqueda de un descriptor. Si se agota,
+  la cabecera cuenta como ZIP (nunca «limpio»). Así, lo que leen las confirmaciones, además de una
+  pasada sobre los bytes, es como mucho `8 × tamaño + 128 KiB`, más lo leído para el último candidato
+  (como mucho 30 + 4096 + 65 535 bytes).
 
   **Límite declarado**: ya no se marca un ZIP sin registro de fin al final cuya primera entrada
   confirmable falte. Por ejemplo, entradas sin descriptor cortadas antes del final de sus datos, o una

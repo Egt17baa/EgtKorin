@@ -1344,10 +1344,23 @@ fn record_or_end(src: &mut dyn LookAt, off: u64) -> Result<bool, WalkIssue> {
         && NEXT_RECORDS.contains(&[sig[2], sig[3]]))
 }
 
-/// Bytes a descriptor search may still look at in one M5 search, shared by
-/// every candidate (director ruling b1, acceptance 5). When it runs out the
+/// Bytes the confirmations of one M5 search may still read: each
+/// candidate's header, name and extra field, charged before they are read
+/// (review 6 I1), and the positions of a descriptor search, shared by every
+/// candidate (director ruling b1, acceptance 5). When it runs out the
 /// candidate counts as a ZIP: undecided is never "no ZIP".
 struct SearchBudget(u64);
+
+impl SearchBudget {
+    /// Takes `n` bytes; `false` (and nothing taken) when fewer are left.
+    fn take(&mut self, n: u64) -> bool {
+        let ok = n <= self.0;
+        if ok {
+            self.0 -= n;
+        }
+        ok
+    }
+}
 
 /// Director ruling b1: whether the plausible local header at `at` is the
 /// start of an entry a ZIP reader could read, not bytes that look like one
@@ -1373,6 +1386,9 @@ fn confirms_local_header(
     budget: &mut SearchBudget,
 ) -> Result<bool, WalkIssue> {
     let mut h = [0u8; LFH_LEN as usize];
+    if !budget.take(LFH_LEN) {
+        return Ok(true);
+    }
     if src.read_at(at, &mut h)? < h.len() {
         return Ok(false);
     }
@@ -1383,6 +1399,10 @@ fn confirms_local_header(
             .fold(0, |v, &b| (v << 8) | u64::from(b))
     };
     let (flags, name_len, extra_len) = (field(6, 2), field(26, 2), field(28, 2));
+    // Review 6 I1: what may be read next is paid for first.
+    if !budget.take(name_len + extra_len) {
+        return Ok(true);
+    }
     let mut name = vec![0u8; name_len as usize];
     if src.read_at(at + LFH_LEN, &mut name)? < name.len()
         || name.iter().any(|&b| b < 0x20 || b == 0x7f)
@@ -1472,9 +1492,13 @@ fn find_descriptor(
     Ok(false)
 }
 
-/// A new search budget: eight times the bytes plus 1 MiB.
+/// Bytes of a new search budget beyond eight times the bytes searched: room
+/// for one header with the longest name and extra field it may declare.
+const SEARCH_SLACK: u64 = 128 * 1024;
+
+/// A new search budget: eight times the bytes plus [`SEARCH_SLACK`].
 fn search_budget(len: u64) -> SearchBudget {
-    SearchBudget(len.saturating_mul(8).saturating_add(1 << 20))
+    SearchBudget(len.saturating_mul(8).saturating_add(SEARCH_SLACK))
 }
 
 /// Whether `bytes` hold a local file header anywhere (audit M5): for bytes
@@ -1482,12 +1506,20 @@ fn search_budget(len: u64) -> SearchBudget {
 /// local headers) that was not read. A candidate counts only when
 /// [`confirms_local_header`] confirms it (director ruling b1).
 pub(crate) fn contains_local_header(bytes: &[u8]) -> bool {
-    let mut budget = search_budget(bytes.len() as u64);
     let mut src = bytes;
+    contains_local_header_in(bytes, &mut src)
+}
+
+/// [`contains_local_header`] with the confirmations reading from `src` (the
+/// same bytes; a test counts what it reads). No clock here: the bytes it
+/// reads beyond one pass over `bytes` are at most the search budget, eight
+/// times their length plus [`SEARCH_SLACK`].
+fn contains_local_header_in(bytes: &[u8], src: &mut dyn LookAt) -> bool {
+    let mut budget = search_budget(bytes.len() as u64);
     (0..bytes.len()).any(|i| {
         bytes[i] == b'P'
             && plausible_local_header(&bytes[i..])
-            && confirms_local_header(&mut src, i as u64, &mut budget).unwrap_or(true)
+            && confirms_local_header(src, i as u64, &mut budget).unwrap_or(true)
     })
 }
 
@@ -1808,6 +1840,62 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// Bytes that count what the confirmations read (review 6 I1).
+    struct Counting<'a> {
+        bytes: &'a [u8],
+        read: u64,
+    }
+
+    impl LookAt for Counting<'_> {
+        fn len(&self) -> u64 {
+            self.bytes.len() as u64
+        }
+
+        fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<usize, WalkIssue> {
+            let mut s = self.bytes;
+            let n = s.read_at(off, buf)?;
+            self.read += n as u64;
+            Ok(n)
+        }
+
+        fn expired(&self) -> bool {
+            false
+        }
+    }
+
+    /// Review 6 I1, by operation count: a plausible header every 31 bytes
+    /// that declares a 4096-byte name (unread before, about 132 bytes read
+    /// per byte of input), or a 65 535-byte extra field with a ZIP64 size.
+    /// What the confirmations read stays within the search budget plus one
+    /// header's worth, and the bytes are flagged when it runs out.
+    #[test]
+    fn confirmation_reads_stay_within_the_budget() {
+        let header = |size: u32, name: u16, extra: u16| {
+            let mut h = b"PK\x03\x04\x14\x00\x00\x00\x00\x00".to_vec();
+            h.extend_from_slice(&[0; 8]);
+            h.extend_from_slice(&size.to_le_bytes());
+            h.extend_from_slice(&size.to_le_bytes());
+            h.extend_from_slice(&name.to_le_bytes());
+            h.extend_from_slice(&extra.to_le_bytes());
+            h.push(b'a');
+            h
+        };
+        for one in [header(0, 4096, 0), header(u32::MAX, 1, 0xFFFF)] {
+            let mut bytes = vec![b'x'; 100];
+            while bytes.len() < 1 << 20 {
+                bytes.extend_from_slice(&one);
+            }
+            let mut src = Counting {
+                bytes: &bytes,
+                read: 0,
+            };
+            let flagged = contains_local_header_in(&bytes, &mut src);
+            let bound = search_budget(bytes.len() as u64).0 + LFH_LEN + 4096 + 0xFFFF + 64;
+            assert!(src.read <= bound, "read {} > {bound}", src.read);
+            assert!(flagged);
+        }
+    }
 
     fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
