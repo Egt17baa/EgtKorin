@@ -3,6 +3,8 @@
 package io.github.egt17baa.egtkorin.data
 
 import androidx.room.Room
+import io.github.egt17baa.egtkorin.filter.AllowEntry
+import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -168,7 +170,10 @@ class AppDatabaseTest {
             assertEquals(AllowListUsage(0, 0), dao.usage())
             dao.add(AllowedDomainEntity("a.example", addedMs = 1))
             dao.add(AllowedDomainEntity("bb.example", addedMs = 1))
-            assertEquals(AllowListUsage(2, "a.example".length + "bb.example".length + 6L), dao.usage())
+            // The bytes of two user entries as the engine's object JSON (AllowListPolicy.cost), counted in SQL.
+            val bytes = AllowListPolicy.cost("a.example") + AllowListPolicy.cost("bb.example")
+            assertEquals(AllowListUsage(2, bytes.toLong()), dao.usage())
+            assertEquals(AllowEntry.user("a.example").json().length + 1, AllowListPolicy.cost("a.example"))
 
             val seen = mutableListOf<Pair<AllowListUsage, String>>()
             val refuse = { u: AllowListUsage, name: String ->

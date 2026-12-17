@@ -42,7 +42,46 @@ class EngineConfigTest {
             ),
             config["lists"],
         )
-        assertEquals(listOf("github.com", "mine.example"), config["allow"])
+        // Engine stale-trust M5 (eng3): an object per entry. A user exception covers ads and trackers only (the
+        // per-exception category column comes later); never-block covers all four, also when the user added it too.
+        val all = listOf("ads", "trackers", "phishing", "malware")
+        assertEquals(
+            listOf(
+                mapOf("domain" to "github.com", "categories" to all),
+                mapOf("domain" to "mine.example", "categories" to listOf("ads", "trackers")),
+            ),
+            config["allow"],
+        )
+    }
+
+    /**
+     * Engine stale-trust M5: the byte budget counts the object JSON. Every exception [AllowListPolicy] lets in, at its
+     * caps, still reaches the engine next to the repository's never-block list: nothing is dropped from the array.
+     */
+    @Test
+    fun `allow_budget_counts_the_object_json - every accepted exception reaches the engine`() {
+        val neverBlock = EngineConfig.parseNeverBlock(File("../../data/never-block.txt").readText())
+        val label = "a".repeat(60)
+        val accepted = mutableListOf<String>()
+        var bytes = 0L
+        var n = 0
+        while (true) {
+            val name = "$n.$label.$label.example"
+            if (!AllowListPolicy.fits(accepted.size, bytes, name)) break
+            accepted += name
+            bytes += AllowListPolicy.cost(name)
+            n++
+        }
+        val shortNames = List(AllowListPolicy.MAX_ENTRIES) { "d$it.example" }
+
+        for (allowed in listOf(accepted, shortNames)) {
+            val config = EngineConfig.json(inputs(allowed = allowed, neverBlock = neverBlock), now)
+            val allow = (MiniJson.parse(config) as Map<*, *>)["allow"] as List<*>
+            assertEquals(neverBlock.size + allowed.size, allow.size)
+            val array = config.substringAfter("\"allow\":").removeSuffix("}")
+            assertTrue(array.toByteArray().size <= EngineConfig.MAX_ALLOW_BYTES)
+            assertTrue(config.toByteArray().size <= 1024 * 1024)
+        }
     }
 
     @Test
@@ -86,7 +125,7 @@ class EngineConfigTest {
         val config = EngineConfig.json(inputs(allowed = long), now)
 
         assertTrue(config.toByteArray().size <= 1024 * 1024)
-        val allow = EngineConfig.allow(inputs(allowed = long))
+        val allow = EngineConfig.allow(inputs(allowed = long)).map { it.domain }
         assertTrue(allow.size < EngineConfig.MAX_ALLOW)
         assertEquals("github.com", allow.first()) // never-block always comes first
         assertEquals(long.take(allow.size - 1), allow.drop(1))

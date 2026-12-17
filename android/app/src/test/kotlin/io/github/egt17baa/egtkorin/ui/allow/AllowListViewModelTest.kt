@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.ui.allow
 
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
+import io.github.egt17baa.egtkorin.filter.AllowEntry
 import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.filter.EngineConfig
 import io.github.egt17baa.egtkorin.ui.FakeFilterControls
@@ -108,7 +109,9 @@ class AllowListViewModelTest {
         val names = EngineConfig.parseNeverBlock(repoFile("data/never-block.txt").readText())
 
         assertTrue(names.size <= EngineConfig.MAX_ALLOW - AllowListPolicy.MAX_ENTRIES)
-        assertTrue(AllowListPolicy.bytes(names) <= EngineConfig.MAX_ALLOW_BYTES - AllowListPolicy.MAX_BYTES)
+        // As the engine receives them: one object with all four categories each, and a comma.
+        val bytes = names.sumOf { AllowEntry.neverBlock(it).json().length + 1 }
+        assertTrue(bytes <= EngineConfig.MAX_ALLOW_BYTES - AllowListPolicy.MAX_BYTES)
     }
 
     @Test

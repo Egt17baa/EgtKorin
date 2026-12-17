@@ -49,7 +49,8 @@ class FilterCommandsTest {
 
             assertTrue(dismiss)
             assertEquals(listOf("bad.example"), dao.rows.value.map { it.domain })
-            assertEquals(listOf("github.com", "bad.example"), native.lastConfig()["allow"])
+            val sent = (native.lastConfig()["allow"] as List<*>).map { (it as Map<*, *>)["domain"] }
+            assertEquals(listOf("github.com", "bad.example"), sent)
             assertEquals(1, native.starts.size) // reloaded in place, the tunnel is not cut
             follow.cancel()
         }
