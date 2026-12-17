@@ -83,6 +83,37 @@ class FileWatcherTest {
         assertEquals(listOf(f, g), offered)
     }
 
+    /**
+     * Audit C-5: a flood of events overflows the system's event queue, and that overflow never reaches the watch. A
+     * burst far above what a person makes asks for a recovery scan, once per burst; a few events do not.
+     */
+    @Test
+    fun a_burst_of_events_asks_for_a_recovery_scan() {
+        var overflows = 0
+        var nowNs = 0L
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                onOverflow = { overflows++ },
+                nanos = { nowNs },
+            )
+        w.start()
+
+        repeat(100) { event(download, FileObserver.CLOSE_WRITE, "f$it.bin") }
+        assertEquals(0, overflows)
+
+        repeat(20_000) { event(download, FileObserver.CREATE, "f$it.bin") }
+        assertEquals(1, overflows)
+
+        // A second later the count starts again.
+        nowNs += 2_000_000_000L
+        repeat(100) { event(download, FileObserver.CLOSE_WRITE, "g$it.bin") }
+        assertEquals(1, overflows)
+    }
+
     @Test
     fun new_subdirectory_watched_up_to_depth_2() {
         val w = watcher({})

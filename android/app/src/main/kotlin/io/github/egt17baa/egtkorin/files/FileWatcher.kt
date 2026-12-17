@@ -44,7 +44,7 @@ data class WatchCoverage(
  * [WatchCoverage.missing] until a [refresh] finds it again. [live] follows every change; [onOverflow] asks for a
  * recovery scan whenever something may have been missed.
  */
-@Suppress("TooManyFunctions") // One function per event and per step of the watch's bookkeeping.
+@Suppress("TooManyFunctions", "LongParameterList") // One function per step; every seam injected for tests.
 class FileWatcher(
     private val roots: List<WatchedRoot>,
     private val observerFactory: (File, (Int, String?) -> Unit) -> Stoppable,
@@ -52,12 +52,17 @@ class FileWatcher(
     private val access: StorageAccess,
     private val handOff: (() -> Unit) -> Unit = { it() },
     private val onOverflow: () -> Unit = {},
+    private val nanos: () -> Long = System::nanoTime,
 ) {
     private val lock = Any()
     private val watched = LinkedHashMap<File, Stoppable>()
     private val overflow = LinkedHashSet<File>()
     private val missing = LinkedHashSet<File>()
     private val liveState = MutableStateFlow(WatchCoverage(emptyList(), emptyList()))
+
+    /** The events of the current [BURST_WINDOW_NS] window ([counted]). */
+    private var burstStart = Long.MIN_VALUE
+    private var burstEvents = 0
 
     /** What the watch covers now, after every change. */
     val live: StateFlow<WatchCoverage> = liveState.asStateFlow()
@@ -198,6 +203,7 @@ class FileWatcher(
         event: Int,
         name: String?,
     ) {
+        counted()
         val mask = event and FileObserver.ALL_EVENTS
         if (name.isNullOrEmpty()) {
             // The watched folder itself was deleted or moved: its watch is over (audit C-1).
@@ -223,6 +229,23 @@ class FileWatcher(
                 onPath(target)
             }
         }
+    }
+
+    /**
+     * Audit C-5: the system's event queue overflows in a flood, and that overflow reaches no watch (it has no
+     * folder). [BURST_EVENTS] events within [BURST_WINDOW_NS] ask for a recovery scan, once per window.
+     */
+    private fun counted() {
+        val now = nanos()
+        val burst =
+            synchronized(lock) {
+                if (burstStart == Long.MIN_VALUE || now - burstStart > BURST_WINDOW_NS) {
+                    burstStart = now
+                    burstEvents = 0
+                }
+                ++burstEvents == BURST_EVENTS
+            }
+        if (burst) contained("overflow") { onOverflow() }
     }
 
     /**
@@ -311,6 +334,10 @@ class FileWatcher(
 
         /** The most files of a folder moved in that are handed on one by one (audit D-2). */
         const val MAX_HAND_ON = 512
+
+        /** Events in one window that make a burst (Android queues 16 384 events before it drops them). */
+        const val BURST_EVENTS = 4_096
+        const val BURST_WINDOW_NS = 1_000_000_000L
 
         /** The folders of [root], breadth first, with their depth: the root, then down to its depth. No links. */
         fun walk(
