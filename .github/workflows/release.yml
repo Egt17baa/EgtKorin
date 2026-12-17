@@ -240,6 +240,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
     outputs:
       fingerprint: ${{ steps.gate.outputs.fingerprint }}
     steps:
@@ -254,6 +255,14 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
+      # The gate again before the keystore is written (re-review n1): re-running this job alone, or «Re-run
+      # failed jobs» after a failed sign, never signs with the production key on an earlier gate result.
+      - name: release gate (again, before signing)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 -I scripts/release_gate.py --repo "$REPO" --sha "$SHA"
       - name: JDK 21 and build-tools (pinned zip)
         run: |
           set -euo pipefail

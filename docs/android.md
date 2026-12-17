@@ -2405,8 +2405,9 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   etiquetado. Una etiqueta `v*` sobre un commit cuyo `release.yml` quite o cambie el job `gate` firmaría con la clave
   de publicación; lo que de verdad lo impide es el ruleset de etiquetas `v*` (solo la persona propietaria las crea) y,
   si hay más de una persona, el revisor obligatorio del entorno `release` (CRY-002, abierto en la puerta).
-- **sign** (`contents: read`, `environment: release`; el **único** job con los secretos `APK_*`, y solo en modo
-  publicación): no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
+- **sign** (`contents: read`, `actions: read`, `environment: release`; el **único** job con los secretos `APK_*`, y
+  solo en modo publicación): antes de escribir el keystore vuelve a ejecutar `scripts/release_gate.py` sobre el commit
+  etiquetado (relanzar solo este job nunca firma con un resultado viejo de `gate`); no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
   que descarga `scripts/build-tools.sh`, comprobado con `buildToolsSha256` de `android/sdk-versions.properties`.
   Escribe el keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1
   desactivado, innecesario con minSdk 34) pasando las contraseñas por variables de entorno (`--ks-pass env:...`),

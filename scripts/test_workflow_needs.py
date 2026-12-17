@@ -67,5 +67,16 @@ class ReleaseGateWiring(unittest.TestCase):
         self.assertLess(block.index("scripts/release_gate.py"), block.index("gh release create"))
 
 
+class SignRepeatsTheGate(unittest.TestCase):
+    def test_sign_runs_the_gate_before_the_keystore_exists(self):
+        # Re-review n1: re-running `sign` alone must not sign with the production key on an old gate result.
+        lines = job_block("release.yml", "sign")
+        block = "\n".join(lines)
+        self.assertIn("      actions: read", lines)
+        self.assertIn("scripts/release_gate.py", block)
+        self.assertLess(block.index("checkout (sha256 repository)"), block.index("scripts/release_gate.py"))
+        self.assertLess(block.index("scripts/release_gate.py"), block.index("APK_KEYSTORE"))
+
+
 if __name__ == "__main__":
     unittest.main()
