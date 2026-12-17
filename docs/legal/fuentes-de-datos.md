@@ -466,6 +466,10 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
    Echap). Con la suspensión se retiran sus nombres de `NOTICE` y del `README.md` en la siguiente publicación, como en
    la retirada del crédito (abajo).
 
+   **Peticiones de los autores de una fuente** (crédito, licencia, dejar de usarla): por un *issue* con la plantilla
+   «Licencia o crédito de una fuente de datos» (`.github/ISSUE_TEMPLATE/licencia-o-credito.yml`), o por el canal
+   que la fuente prefiera; la plantilla «Dominio bloqueado por error» del §4.2 sigue pendiente (P6-02).
+
    **Retirada del crédito a petición** (condición (g) de la ficha de Echap; §3(a)(3) CC BY 4.0). Si Echap pide que se
    retire su crédito, en la siguiente publicación se quita su nombre de `NOTICE`, del `README.md`, del `name` del
    manifiesto (que pasa a «stalkerware-indicators (hashes)» / «stalkerware-indicators (C2 domains)») y de su fila del
