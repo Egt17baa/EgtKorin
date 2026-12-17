@@ -185,8 +185,9 @@ jobs:
           fi
           # Per-source counts of the published build (build.out, stamped with this manifest's sha256), for
           # korin's per-source shrink check (--previous-sources). Missing or not matching this manifest: state
-          # "nosources", which, like no baseline at all, never publishes without the manual bootstrap.
-          if python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "build.out" and a.get("state") == "uploaded" for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json"; then
+          # "nosources", which, like no baseline at all, never publishes without the manual bootstrap. Only
+          # downloaded when the release lists it at 1 MiB or less (plan_publish.MAX_BUILD_OUT); else it is missing.
+          if python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "build.out" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json"; then
             gh release download lists-current --repo "$REPO" --dir "$prev" -p build.out
           fi
           rc=0

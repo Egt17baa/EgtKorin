@@ -172,7 +172,13 @@ def main(argv=None):
             print("::error::cannot read the previous manifest: %s" % e, file=sys.stderr)
             return 1
         try:
-            text = Path(args.build_out).read_bytes().decode("utf-8")
+            # Read at most MAX_BUILD_OUT + 1 bytes: a larger file is refused by check_sources without being loaded.
+            with open(args.build_out, "rb") as f:
+                raw = f.read(MAX_BUILD_OUT + 1)
+            if len(raw) > MAX_BUILD_OUT:
+                print("build.out is too large or not plain text")
+                return 3
+            text = raw.decode("utf-8")
         except FileNotFoundError:
             text = None
         except (OSError, UnicodeDecodeError):

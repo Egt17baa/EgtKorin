@@ -109,6 +109,19 @@ class SourcesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pp.stamp(REPORT + "\r\n", MANIFEST)
 
+    def test_sources_cli_refuses_an_oversized_file_without_loading_it(self):
+        # Re-review 3 n2: at most MAX_BUILD_OUT + 1 bytes are read.
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "m.json").write_bytes(MANIFEST)
+            (Path(d) / "b.out").write_bytes(pp.stamp(REPORT, MANIFEST).encode() + b"\xc3" * (pp.MAX_BUILD_OUT + 1))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = pp.main(["sources", "--build-out", str(Path(d) / "b.out"), "--manifest", str(Path(d) / "m.json"),
+                              "--out", str(Path(d) / "s.txt")])
+            self.assertEqual(rc, 3)
+            self.assertIn("too large", buf.getvalue())
+            self.assertFalse((Path(d) / "s.txt").exists())
+
     def test_stamp_refuses_a_report_without_source_lines(self):
         with self.assertRaises(ValueError):
             pp.stamp("list ads entries=3\n", MANIFEST)

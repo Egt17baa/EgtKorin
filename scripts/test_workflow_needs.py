@@ -94,6 +94,8 @@ class ListsPerSourceCheck(unittest.TestCase):
         self.assertIn("plan_publish.py build-exit", build)
         # The korin build must not be piped through tee: its exit code (2 = safety check, 1 = usage) decides.
         self.assertNotIn('| tee "$RUNNER_TEMP/build.out"', build)
+        # Re-review 3 n2: build.out is only downloaded when the release says it is at most 1 MiB.
+        self.assertIn('a.get("size", 1 << 30) <= 1048576', build)
         publish = "\n".join(job_block("lists.yml", "publish"))
         self.assertIn(r"build\.out", publish)
 
