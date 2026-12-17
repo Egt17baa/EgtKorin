@@ -847,6 +847,7 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
   - (a) **Solo `hashes`.** Los `.txt` mezclan SHA-256 con IP, URL y dominios de webs legítimas
     comprometidas: con `format: "hashes"` solo se extraen SHA-256 (las demás líneas se descartan
     y cuentan como `skipped`); **nunca** se extraen dominios ni URL.
+    Como la mayoría de líneas no son SHA-256, su entrada en `data/sources.json` fija `max_skipped_ratio: 0.9` con `min_entries: 4500` (decisión 7, §14; `docs/formats.md`).
   - (b) Solo coincidencia exacta, y la app nombra las **fuentes de la lista** («fuentes de la lista: ESET,
     Cisco Talos y Echap»), no la de cada hash: KHS1 no guarda de qué fuente viene cada uno, así que no puede decir
     «figura en Cisco Talos IOCs» de un hash concreto (dictamen de 2026-12-09, M2). Sin logotipos ni

@@ -33,7 +33,8 @@ USER_AGENT = "EgtKorin-lists"
 CHUNK = 64 * 1024
 LOCAL_HOSTS = {"127.0.0.1"}
 REQUIRED = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
-OPTIONAL = {"members", "exclude", "column"}
+# max_skipped_ratio and min_entries are build bounds: korin lists build checks them, the fetcher only accepts them.
+OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries"}
 COLUMN_MAX_BYTES = 64
 ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 

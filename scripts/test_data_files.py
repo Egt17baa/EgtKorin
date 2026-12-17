@@ -11,7 +11,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 FIELDS = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
-OPTIONAL = {"members", "exclude", "column"}
+OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries"}
+MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
+DEFAULT_MAX_SKIPPED = 0.5  # korin lists build --max-skipped-ratio default
 KINDS = {"ads", "trackers", "phishing", "malware", "hashes"}
 HASH_FORMATS = {"hashes", "hashes-csv"}
 FORMATS = {"hosts", "domains", "adblock"} | HASH_FORMATS
@@ -44,6 +46,19 @@ README_ECHAP = "Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTIC
 # Downloaded only to be subtracted (kind "exclude"); never published nor in NOTICE.
 EXCLUDE_ONLY = {"norwegianlist"}
 DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$")
+
+
+def skip_bound_error(s):
+    """None if a source's optional skip bound is valid (decisions-7 §14), else the reason."""
+    ratio, floor = s.get("max_skipped_ratio"), s.get("min_entries")
+    if "min_entries" in s and (type(floor) is not int or floor < 1):
+        return "min_entries must be a positive integer"
+    if "max_skipped_ratio" in s:
+        if type(ratio) not in (int, float) or not 0 <= ratio <= MAX_SKIPPED_CAP:
+            return "max_skipped_ratio must be a number from 0 to %s" % MAX_SKIPPED_CAP
+        if ratio > DEFAULT_MAX_SKIPPED and floor is None:
+            return "a max_skipped_ratio above %s needs min_entries" % DEFAULT_MAX_SKIPPED
+    return None
 
 
 def domains(path):
@@ -143,6 +158,26 @@ class SourcesJson(unittest.TestCase):
             prefix = "docs/legal/fuentes-de-datos.md#"
             self.assertTrue(s["legal"].startswith(prefix), sid)
             self.assertIn(s["legal"][len(prefix):], anchors, sid)
+
+    def test_skip_bounds(self):
+        # decisions-7 §14: a per-source max_skipped_ratio is at most 0.95 (never 1) and above 0.5 needs min_entries.
+        for s in self.doc["sources"]:
+            self.assertIsNone(skip_bound_error(s), s.get("id"))
+        talos = next(s for s in self.doc["sources"] if s["id"] == "talos-iocs")
+        self.assertEqual((talos["max_skipped_ratio"], talos["min_entries"]), (0.9, 4500))
+
+    def test_skip_bound_checker(self):
+        ok = [{}, {"max_skipped_ratio": 0.5}, {"max_skipped_ratio": 0.9, "min_entries": 1},
+              {"max_skipped_ratio": 0.95, "min_entries": 10}, {"min_entries": 3}, {"max_skipped_ratio": 0}]
+        bad = [{"max_skipped_ratio": 0.9}, {"max_skipped_ratio": 0.96, "min_entries": 5},
+               {"max_skipped_ratio": 1, "min_entries": 5}, {"max_skipped_ratio": -0.1},
+               {"max_skipped_ratio": True}, {"max_skipped_ratio": "0.9", "min_entries": 5},
+               {"min_entries": 0}, {"min_entries": 1.5}, {"min_entries": True},
+               {"max_skipped_ratio": 0.9, "min_entries": 0}]
+        for s in ok:
+            self.assertIsNone(skip_bound_error(s), s)
+        for s in bad:
+            self.assertIsNotNone(skip_bound_error(s), s)
 
     def test_cc_by_licences_use_the_canonical_key(self):
         # 7c review m4: every CC BY-like licence is written exactly as the attribution checks expect it.

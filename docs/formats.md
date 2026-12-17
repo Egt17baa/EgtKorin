@@ -199,7 +199,8 @@ prohibido con cualquier otro. `max_skipped_ratio` y `min_entries` son opcionales
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es
 `malware-ioc-master/`, por eso el `*` debe atravesar `/`) y `talos-iocs` (zip del repositorio con
 `members: "*.txt"`: todos los `.txt` de `IOCs-main/<año>/<mes>/`; mezclan hashes con IP, URL y
-dominios, y con `format: "hashes"` solo se toman los SHA-256: el resto cuenta como `skipped`). Los miembros se unen en orden de nombre
+dominios, y con `format: "hashes"` solo se toman los SHA-256: el resto cuenta como `skipped`, por eso
+fija `max_skipped_ratio: 0.9` con `min_entries: 4500`; el 2026-12-17 daba 9396 entradas y 15305 `skipped`, un 62 %). Los miembros se unen en orden de nombre
 con un salto de línea entre ellos, de modo que el último hash de un fichero no se pegue al primero
 del siguiente. La tercera, `echap-stalkerware-hashes`, es `samples.csv` de Echap con
 `format: "hashes-csv"` y `column: "SHA256"`: solo se lee esa columna (no `Certificate`, que es un SHA-1,
