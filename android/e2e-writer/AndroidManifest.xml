@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE. -->
+<!-- «The other app» of RealtimeMatrixTest (director decisions 7 §12.2, close item R15), built by
+     scripts/build_e2e_target.sh and installed on the emulator only; it never enters the app's APK. A provider with
+     no UI whose call() methods write files the way other apps do: straight into Download, under a temporary name and
+     renamed, through MediaStore, through DownloadManager, folders made, moved in, deleted and made again, a burst,
+     and the messaging apps' folders. Only EgtKorin (the test runs in its process) and the shell (CI's `content call`)
+     may call it. CI gives it «Acceso a todos los archivos» (appops MANAGE_EXTERNAL_STORAGE allow), as a messaging app
+     or a file manager that writes outside its own files would have. Cleartext is allowed for the DownloadManager
+     download from the test's own server on 127.0.0.1 (no internet). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.egt17baa.e2ewriter"
+    android:versionCode="1"
+    android:versionName="1">
+
+    <uses-sdk
+        android:minSdkVersion="34"
+        android:targetSdkVersion="35" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <application
+        android:allowBackup="false"
+        android:hasCode="true"
+        android:label="EgtKorin E2E writer"
+        android:usesCleartextTraffic="true">
+        <provider
+            android:name="io.github.egt17baa.e2ewriter.WriterProvider"
+            android:authorities="io.github.egt17baa.e2ewriter"
+            android:exported="true" />
+    </application>
+</manifest>
