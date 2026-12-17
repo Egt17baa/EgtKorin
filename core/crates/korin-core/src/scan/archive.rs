@@ -1947,6 +1947,50 @@ mod tests {
         assert!(flagged);
     }
 
+    /// Review 7 n2: each place the search budget can run out counts the
+    /// candidate as a ZIP on its own: the header, the name and extra, the
+    /// record after the data, and a descriptor search block. Each probe
+    /// leaves just too little for one of them; with enough the same
+    /// candidate is not a ZIP.
+    #[test]
+    fn each_budget_check_alone_counts_as_zip() {
+        // A stored entry with a 4096-byte name, 8 bytes of data and junk
+        // after it, and a streamed one (descriptor flag, sizes 0) whose
+        // data never holds a descriptor.
+        let entry = |flags: u16, size: u32| {
+            let mut h = b"PK\x03\x04\x14\x00".to_vec();
+            h.extend_from_slice(&flags.to_le_bytes());
+            h.extend_from_slice(&[0; 10]);
+            h.extend_from_slice(&size.to_le_bytes());
+            h.extend_from_slice(&size.to_le_bytes());
+            h.extend_from_slice(&4096u16.to_le_bytes());
+            h.extend_from_slice(&0u16.to_le_bytes());
+            h.extend_from_slice(&[b'n'; 4096]);
+            h.extend_from_slice(&[b'd'; 8]);
+            h.extend_from_slice(&[b'x'; 200]);
+            h
+        };
+        let confirm = |bytes: &[u8], budget: u64| {
+            let mut src = bytes;
+            confirms_local_header(&mut src, 0, &mut SearchBudget(budget)).unwrap()
+        };
+        let stored = entry(0, 8);
+        let streamed = entry(8, 0);
+        let header = LFH_LEN;
+        let name = header + 4096;
+        // Enough for everything: neither is a ZIP.
+        assert!(!confirm(&stored, 1 << 20), "stored, enough");
+        assert!(!confirm(&streamed, 1 << 20), "streamed, enough");
+        // Only the header check can run out.
+        assert!(confirm(&stored, header - 1), "header");
+        // Only the name and extra check.
+        assert!(confirm(&stored, name - 1), "name");
+        // Only the record after the data (its 4 bytes).
+        assert!(confirm(&stored, name + 3), "record after the data");
+        // Only a descriptor search block.
+        assert!(confirm(&streamed, name + 10), "descriptor block");
+    }
+
     fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let opts = zip::write::SimpleFileOptions::default()
