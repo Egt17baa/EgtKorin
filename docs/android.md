@@ -2133,6 +2133,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   `StagedDocument.sizeConfirmed` es falso y `FileVerdicts.decide` añade `size_unconfirmed`: «Análisis parcial» («No se
   pudo comprobar que el archivo llegó entero»), nunca «Sin coincidencias» completo. Una coincidencia de hash sigue
   valiendo: lo leído es exactamente malware conocido.
+  **Riesgo residual (CRY-021):** un archivo normal compartido o elegido que otra app todavía está escribiendo y que no
+  declara su tamaño se lee entero tal como está en ese instante; el tamaño de `fstat` coincide con lo copiado y el
+  resultado puede ser «Sin coincidencias» completo para un archivo que después cambia. El resultado habla del
+  contenido en el momento de la lectura, no del archivo final. Está aceptado: no hay forma de saber si un archivo
+  normal «ha terminado», y un archivo que crece vuelve a analizarse cuando su tamaño o su fecha cambian.
 - **Cola de archivos** (tarea 16; `files/FileScanQueue`, `AppGraph.fileQueue`): un archivo a la vez, con un
   `Mutex`; con el módulo apagado (`Settings.filesEnabled`, que llega a `false`) o sin «Acceso a todos los archivos»
   (`StorageAccessMonitor.check()` al empezar cada llamada; un estado desconocido nunca cuenta como concedido) no
@@ -2420,8 +2425,13 @@ salida del paso de firma con la de la publicación anterior (`release.yml` no se
 
 **Ninguna release desde un commit anterior a la tarea 7c (Plan 5b).** La APK lleva la última instantánea publicada de
 las listas; desde que se publique Echap (CC-BY-4.0), esa instantánea exige su atribución en `NOTICE` y la pantalla
-«Licencias». Un commit anterior a la tarea 7c no tiene la comprobación de `NOTICE` frente a la instantánea
-(`check_notice_covers.py`) ni, antes de la 7b, la pantalla «Licencias». Residuo razonado: Echap solo se publica desde
+«Licencias». Esas comprobaciones (`check_notice_covers.py` y la comparación de los activos legales con los del repositorio) las
+ejecuta hoy `android.yml`, sobre su propia compilación y la instantánea de su ejecución; **`release.yml` no las
+ejecuta**: descarga `lists-current` por su cuenta en el momento de la etiqueta y no vuelve a comprobar `NOTICE` ni
+los activos legales sobre la APK que publica. Un commit anterior a la 7c ni siquiera las tiene en `android.yml`, ni,
+antes de la 7b, la pantalla «Licencias». Añadirlas a `release.yml` y al job de prueba es trabajo del Plan 6 (id P6-01
+de `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`) y debe estar hecho antes de la primera etiqueta `v*` con
+Echap publicada. Residuo razonado: Echap solo se publica desde
 `main` (`lists.yml`, jobs `sign` y `publish`), es decir, tras la fusión de la V1, y no hay ninguna release de la app
 (solo `lists-current`). Queda en las «Condiciones abiertas» de la ficha de Echap
 (`docs/legal/fuentes-de-datos.md`, §9) para el procedimiento de release del Plan 6.
