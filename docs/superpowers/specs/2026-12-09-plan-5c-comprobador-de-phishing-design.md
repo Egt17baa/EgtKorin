@@ -307,3 +307,45 @@ Decisiones mías, revisables:
   dato), dentro de la excepción del §10.
 - El formato del resultado por JNI.
 - El diseño visual de la pantalla, siguiendo el tema Aurora y el cristal ya existentes.
+
+## 13. Ampliación (decisiones del usuario del 2026-12-11 y del 2026-12-17)
+
+El Plan 5c pasa a ser «comprobador + ampliación de fuentes».
+
+### 13.1 Fuentes nuevas aprobadas (2026-12-11)
+
+El usuario aprobó trece fuentes, cada una con las condiciones del dictamen de ampliación (hoy en el espacio de
+trabajo del Plan 5b; se copia a `docs/legal/dictamenes/` antes de cerrar ese plan): Echap ampliado, NetAPI,
+uBlock badware, ScamSniffer, EasyList y EasyPrivacy (solo dominios; se levanta su exclusión), NoTrack, jcoscia
+evasive-ads, las listas propias de AdGuard (Base, Móvil, Español y Spyware; solo datos), Perflyst Smart TV,
+Zscaler, la Public Suffix List y la lista de acortadores de PeterDaveHello. Antes hacen falta el sistema de
+listas con licencia por lista, la oferta de código fuente para las listas GPL y CC-BY-SA, y los lectores de los
+formatos nuevos.
+
+### 13.2 Vigilancia automática de licencias de las fuentes (2026-12-17)
+
+Petición del usuario: saber, sin depender de la revisión semestral a mano, si una fuente cambia su licencia o
+sus condiciones.
+
+- Una comprobación semanal en la CI guarda la huella SHA-256 de los documentos que fundan la licencia de cada
+  fuente de `data/sources.json` (su `LICENSE`, el párrafo de licencia y de procedencia de su README, o su página
+  de condiciones), anotados por fuente en el registro.
+- Si una huella cambia o el documento desaparece:
+  - se abre una incidencia en el repositorio (le llega al titular por correo si sigue el repositorio en GitHub);
+  - la publicación de **esa** lista se detiene (falla cerrada) hasta que el abogado la revise y se actualice la
+    huella guardada con su visto bueno.
+- Un fallo de red no cuenta como cambio: reintenta y, si sigue fallando, avisa sin detener nada.
+- Sin dependencias nuevas; acciones fijadas por SHA y permisos mínimos (`issues: write` solo en ese trabajo).
+- No sustituye la revisión semestral, que sigue: la comprobación solo detecta cambios en lo que mira.
+- Se documenta en el registro de fuentes y en el README cómo recibir los avisos (seguir el repositorio).
+
+### 13.3 Unit 42 (2026-12-17)
+
+- La ficha de `unit42-timely-threat-intel` en `docs/legal/fuentes-de-datos.md` dice «rechazada (GPL)». Ese motivo
+  ya no vale tras el paso a GPL-3.0-only; se corrige para dar el motivo vigente del dictamen de ampliación
+  (§3.10): calidad, binarios legítimos y posibles datos personales.
+- Toda fuente GPL-3.0 es admisible por licencia, pero entra solo fuente por fuente, con el visto bueno del
+  abogado y del usuario, mirando además la procedencia, los falsos positivos contra programas legítimos y los
+  datos personales.
+- Opcional en este plan: un nuevo dictamen sobre Unit 42 limitado a los indicadores marcados claramente como
+  maliciosos, con revisión a mano y sin programas legítimos. Solo entra con la aprobación del usuario.
