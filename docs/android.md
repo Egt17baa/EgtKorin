@@ -2433,7 +2433,9 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   la variante `heap-stats` (mismas secciones `.text` y `.rodata` que `app/build/generated/jniLibs` y distintas de
   `jniLibsHeapStats`) y que `cargo tree` del motor no activa `test-tuning`, `heap-stats`, `jvm-test` ni `test-hooks`
   (CRY-012).
-- **publish** (`contents: write`, sin secretos; necesita `sign` y `verify-signed`): resuelve la etiqueta con la
+- **publish** (`contents: write`, `actions: read`, sin secretos; necesita `gate`, `sign` y `verify-signed`):
+  descarga el commit etiquetado y vuelve a ejecutar `scripts/release_gate.py` (si una ejecución de CI falló después
+  de `gate`, o se relanza solo este job, no publica); resuelve la etiqueta con la
   API REST (pelando etiquetas anotadas) y exige que apunte al commit compilado (`github.sha`); después crea la
   release `vX.Y.Z` (no prerelease; `gh release create` falla si ya existe, así que nunca reemplaza una publicada)
   con la APK, el `.sha256` y el texto «Huella del certificado: …». Desde el 2026-12-11 (GPL-3.0-only, §6(d)) adjunta
