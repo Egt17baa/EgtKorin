@@ -60,6 +60,7 @@ class FileWatcher(
     private val nanos: () -> Long = System::nanoTime,
     private val maxDirs: Int = WatchedFolders.MAX_DIRS,
     private val maxOverflow: Int = MAX_OVERFLOW,
+    private val listDir: (File) -> List<File>? = { d -> d.listFiles()?.toList() },
 ) {
     private val lock = Any()
     private val watched = LinkedHashMap<File, Stoppable>()
@@ -132,16 +133,72 @@ class FileWatcher(
             synchronized(lock) { missing.remove(root.dir) }
             for ((dir, depth) in walk(root, ::listed)) candidates += Triple(root, dir, depth)
         }
+        val known = candidates.mapTo(HashSet()) { it.second }
         // The roots, the known messaging folders and the folders in use first: empty ones cannot take their slots.
         candidates
             .map { it to rank(it.second) }
             .sortedBy { it.second }
-            .forEach { (c, r) -> add(c.first, c.second, c.third, replace = false, rank = r) }
+            .forEach { (c, r) ->
+                val (root, dir, depth) = c
+                if (add(root, dir, depth, replace = false, rank = r)) relist(root, dir, depth, known)
+            }
+    }
+
+    /**
+     * Review NR-1: [dir] was listed before its watch started, so a folder made in between raised no event. Once the
+     * watch is committed, [dir] is listed again (watch, then list): a subfolder that is not [known] to the walk, nor
+     * watched, nor in the overflow is handled as a new folder; a listing that fails is a drop. Returns [dir]'s files
+     * (empty when it could not be listed).
+     */
+    private fun relist(
+        root: WatchedRoot,
+        dir: File,
+        depth: Int,
+        known: Set<File>,
+    ): List<File> {
+        val entries = listed(dir) ?: return emptyList()
+        if (depth < root.maxDepth) {
+            entries
+                .filter { it !in known && isFolder(it) }
+                .filter { synchronized(lock) { it !in watched && it !in overflow } }
+                .forEach { queueNewFolder(root, it, depth + 1) }
+        }
+        return entries.filter { it.isFile }
+    }
+
+    /**
+     * [newFolder] off the observers' thread ([handOff]); counted as a walk from now, so the watch is not complete
+     * while it waits (review NR-1). A hand-off that throws leaves the folder unwatched: a drop.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun queueNewFolder(
+        root: WatchedRoot,
+        dir: File,
+        depth: Int,
+    ) {
+        synchronized(lock) { walks++ }
+        try {
+            handOff {
+                try {
+                    contained("new folder") { newFolder(root, dir, depth) }
+                } finally {
+                    synchronized(lock) { walks-- }
+                    publish()
+                }
+            }
+        } catch (e: RuntimeException) {
+            safeLog("file watch: a new folder could not be handed off", e)
+            synchronized(lock) {
+                walks--
+                drop()
+            }
+            publish()
+        }
     }
 
     /** A folder's entries for a walk; one that cannot be listed hides its subfolders: a drop (review N1). */
     private fun listed(dir: File): List<File>? {
-        val entries = dir.listFiles()?.toList()
+        val entries = listDir(dir)
         if (entries == null) synchronized(lock) { drop() }
         return entries
     }
@@ -182,6 +239,7 @@ class FileWatcher(
     // start) sends the folder to the overflow, tried again at the next refresh, and left meanwhile to the recovery
     // scans and the 15-minute check. The factory (the system call and its check) and the ranks (a listing each) run
     // outside [lock], so the events of the folders already watched are never held by them (review m4).
+    // Returns whether this call committed a watch on [dir].
     @Suppress("ReturnCount", "TooGenericExceptionCaught")
     private fun add(
         root: WatchedRoot,
@@ -189,19 +247,19 @@ class FileWatcher(
         depth: Int,
         replace: Boolean,
         rank: Int = rank(dir),
-    ) {
+    ): Boolean {
         val old = synchronized(lock) { if (replace) watched.remove(dir) else null }
         old?.let { contained("stop") { it.stop() } }
         val full =
             synchronized(lock) {
-                if (dir in watched) return
+                if (dir in watched) return false
                 // Review N2: an overflow folder stays listed until its watch is committed ([commit]).
                 watched.size >= maxDirs
             }
         val victim = if (full) victimFor(rank) else null
         if (full && victim == null) {
             synchronized(lock) { overflowed(dir) }
-            return
+            return false
         }
         val observer =
             try {
@@ -212,10 +270,11 @@ class FileWatcher(
                 safeLog("file watch: a folder could not be watched", e)
                 val there = isFolder(dir)
                 synchronized(lock) { if (there) overflowed(dir) else overflow.remove(dir) }
-                return
+                return false
             }
         val unused = synchronized(lock) { commit(dir, observer, victim) }
         unused.forEach { contained("stop") { it.stop() } }
+        return unused.none { it === observer }
     }
 
     /**
@@ -311,11 +370,8 @@ class FileWatcher(
         val isDir = isFolder(target)
         when {
             isDir && mask and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 -> {
-                val movedIn = mask and FileObserver.MOVED_TO != 0
                 // Listed off the observers' shared thread (audit D-2): a big folder never holds other folders' events.
-                if (depth < root.maxDepth) {
-                    handOff { contained("new folder") { newFolder(root, target, depth + 1, movedIn) } }
-                }
+                if (depth < root.maxDepth) queueNewFolder(root, target, depth + 1)
             }
 
             !isDir && mask and (FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) != 0 -> {
@@ -367,40 +423,36 @@ class FileWatcher(
 
     /**
      * A folder created or moved in: watched (with its subfolders within depth), replacing a watch of the same path
-     * whose end was not seen; a moved one's files are handed on, at most [MAX_HAND_ON]: past that, [onOverflow] asks
-     * for a recovery scan, which lists them.
+     * whose end was not seen. Each folder is listed again after its watch starts ([relist], review NR-1), and the files
+     * already in it are handed on (created or moved in alike: a file closed before the watch raised no event; one
+     * closed after it raises one too, and the queue takes a path once), at most [MAX_HAND_ON]: past that, [onOverflow]
+     * asks for a recovery scan, which lists them. Runs counted as a walk ([queueNewFolder]).
      */
     private fun newFolder(
         root: WatchedRoot,
         dir: File,
         depth: Int,
-        handOn: Boolean,
     ) {
         // Gone before its hand-off (created and deleted at once): nothing to watch, nothing left over (review m3).
         if (!isFolder(dir)) return
         val sub = WatchedRoot(dir, root.maxDepth - depth)
-        var left = if (handOn) MAX_HAND_ON else 0
-        // A walk in progress: until it ends the watch is not complete (review N1).
-        synchronized(lock) { walks++ }
-        try {
-            for ((d, level) in walk(sub, ::listed)) {
-                add(root, d, depth + level, replace = true)
-                if (handOn && left >= 0) left = handOnFiles(d, left)
-            }
-        } finally {
-            synchronized(lock) { walks-- }
+        var left = MAX_HAND_ON
+        val folders = walk(sub, ::listed)
+        val known = folders.mapTo(HashSet()) { it.first }
+        for ((d, level) in folders) {
+            add(root, d, depth + level, replace = true)
+            val files = relist(root, d, depth + level, known)
+            if (left >= 0) left = handOnFiles(files, left)
         }
-        publish()
         if (left < 0) contained("overflow") { onOverflow() }
     }
 
-    /** Hands on at most [left] files of [dir]; returns how many more may go, or -1 once some were left over. */
+    /** Hands on at most [left] of [files]; returns how many more may go, or -1 once some were left over. */
     private fun handOnFiles(
-        dir: File,
+        files: List<File>,
         left: Int,
     ): Int {
-        val files = dir.listFiles().orEmpty().filter { it.isFile }
-        files.take(left).forEach { f -> contained("moved folder") { onPath(f) } }
+        files.take(left).forEach { f -> contained("new folder's file") { onPath(f) } }
         return if (files.size > left) -1 else left - files.size
     }
 

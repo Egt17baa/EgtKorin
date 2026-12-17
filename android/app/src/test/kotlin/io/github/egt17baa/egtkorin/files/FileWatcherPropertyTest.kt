@@ -16,7 +16,8 @@ import kotlin.random.Random
 /**
  * Review N1 and N2 (director decisions-7 §8, R14): «Tiempo real» is a positive result. On a real folder tree with a
  * fake inotify, after any sequence of folder creations, deletions and moves (in, out and within), beyond both caps,
- * with refreshes, watches that fail to start, and changes made while a watch is starting: whenever the watch reads
+ * with refreshes, watches that fail to start, folders made before a watch is registered (no event, review NR-1), and
+ * changes made while a watch is starting: whenever the watch reads
  * complete, no folder within the watched depth is unwatched.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -52,6 +53,12 @@ class FileWatcherPropertyTest {
             dir: File,
             callback: (Int, String?) -> Unit,
         ): Stoppable {
+            // The kernel's order (review NR-1): a folder made before the watch is registered raises no event.
+            if (rnd.nextInt(10) == 0) {
+                val name = "r${names++}"
+                File(dir, name).mkdir()
+                log += "silent $dir/$name"
+            }
             observers[dir] = callback
             // Something changes while this watch starts (its check runs after the system call).
             if (!nested && rnd.nextInt(8) == 0) {

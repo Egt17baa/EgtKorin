@@ -528,6 +528,86 @@ class FileWatcherTest {
         assertEquals(emptyList<File>(), w.live.value.overflow)
     }
 
+    /**
+     * Review NR-1 (refresh): a folder made inside `a` after `a` was listed and before `a`'s watch started raises no
+     * event. The watch lists `a` again once its watch is committed, so the new folder is watched (or the coverage is
+     * not complete).
+     */
+    @Test
+    fun a_folder_made_while_its_parent_watch_starts_is_watched_after_a_refresh() {
+        val a = File(download, "a").apply { mkdir() }
+        val b = File(a, "b")
+        val f: (File, (Int, String?) -> Unit) -> Stoppable = { dir, callback ->
+            // The kernel's order: the folder appears before the watch exists, so no event is raised for it.
+            if (dir == a) b.mkdir()
+            factory(dir, callback)
+        }
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), f, {}, StorageAccess { granted })
+
+        w.start()
+
+        assertTrue("b must be watched once the watch reads complete", w.live.value.complete)
+        assertTrue("b is watched: ${w.live.value.watched}", b in w.live.value.watched)
+    }
+
+    /** Review NR-1 (new folder): the same race for a folder created after the start (`mkdirs("a/b")`). */
+    @Test
+    fun a_folder_made_while_a_new_folder_watch_starts_is_watched() {
+        val a = File(download, "a")
+        val b = File(a, "b")
+        val f: (File, (Int, String?) -> Unit) -> Stoppable = { dir, callback ->
+            if (dir == a) b.mkdir()
+            factory(dir, callback)
+        }
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), f, {}, StorageAccess { granted })
+        w.start()
+
+        a.mkdir()
+        event(download, FileObserver.CREATE, "a")
+
+        assertTrue(w.live.value.complete)
+        assertTrue("b is watched: ${w.live.value.watched}", b in w.live.value.watched)
+    }
+
+    /**
+     * Review NR-1 (director decisions-7 §11, files): a created folder that already holds a closed file (an archive
+     * unpacked into `Download`) raises no `CLOSE_WRITE` for it once watched: its files are handed on after its watch
+     * starts.
+     */
+    @Test
+    fun a_created_folder_hands_on_the_files_already_in_it() {
+        val offered = mutableListOf<File>()
+        val w = watcher({ offered += it })
+        w.start()
+        val a = File(download, "unpacked").apply { mkdir() }
+        val inside = File(a, "payload.apk").apply { writeText("written before the watch") }
+
+        event(download, FileObserver.CREATE, "unpacked")
+
+        assertTrue(a in w.live.value.watched)
+        assertEquals(listOf(inside), offered)
+    }
+
+    /** Review NR-1: a folder that cannot be listed again after its watch starts keeps the watch incomplete. */
+    @Test
+    fun a_folder_not_listed_after_its_watch_starts_keeps_the_watch_incomplete() {
+        val a = File(download, "a").apply { mkdir() }
+        var listings = 0
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                listDir = { d -> if (d == a && ++listings > 1) null else d.listFiles()?.toList() },
+            )
+
+        w.start()
+
+        assertTrue(a in w.live.value.watched)
+        assertTrue("the second listing of a failed", !w.live.value.complete)
+    }
+
     /** Audit C-3: the inotify watches of the process are read from `/proc/self/fdinfo` by inode. */
     @Test
     fun inotify_fdinfo_names_the_watched_inodes() {
