@@ -110,7 +110,7 @@ data class FilesModuleState(
     val fullExamined: Int = 0,
     /** When the last pass reached the end of its walk (complete or not: see [fullTruncated], [fullUnlisted]). */
     val lastFullDoneMs: Long? = null,
-    /** When the last complete pass ended (`FullScanCursor.lastCompleteMs`; null: none known). */
+    /** When the last complete pass started (`FullScanCursor.lastCompleteMs`; null: none known). */
     val lastCompleteFullMs: Long? = null,
     /** What that pass found (a known match or a risk). */
     val lastFullFound: Int? = null,

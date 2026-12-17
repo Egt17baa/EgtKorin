@@ -441,6 +441,23 @@ class FullScanRunnerTest {
         assertEquals(NOW, cursor.value.lastCompleteMs)
     }
 
+    /**
+     * Review N3: a pass that took days is as fresh as its start, not its end: the weekly freshness is stamped with the
+     * time the pass started.
+     */
+    @Test
+    fun a_pass_resumed_days_later_is_stamped_with_its_start() {
+        listOf("a.txt", "b.txt").forEach(::file)
+        cursor.value = FullScanCursor(passStartedMs = NOW, lastPath = "${root.path}/a.txt", examined = 1)
+        now = NOW + 6 * 24 * HOUR_MS
+
+        val outcome = runBlocking { runner().run(FullScanKind.WEEKLY) }
+
+        assertTrue(outcome.completed)
+        assertEquals(now, cursor.value.lastDoneMs)
+        assertEquals(NOW, cursor.value.lastCompleteMs)
+    }
+
     @Test
     fun truncated_pass_forgets_nothing() {
         listOf("a.txt", "b.txt", "c.txt").forEach(::file)

@@ -104,8 +104,9 @@ class FullScanRunner(
                     lastDoneMs = now,
                     lastFound = c.found,
                     initialDoneMs = c.initialDoneMs ?: now.takeIf { complete },
-                    // Review I-2: only a pass that went through everything backs the weekly freshness.
-                    lastCompleteMs = if (complete) now else c.lastCompleteMs,
+                    // Review I-2: only a pass that went through everything backs the weekly freshness; review N3: as
+                    // fresh as its start (a pass resumed over days covered its first part days ago).
+                    lastCompleteMs = if (complete) c.passStartedMs ?: now else c.lastCompleteMs,
                 )
         }
         cursor.write(c)

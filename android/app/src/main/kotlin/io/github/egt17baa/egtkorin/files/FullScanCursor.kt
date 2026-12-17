@@ -26,9 +26,9 @@ import kotlinx.coroutines.flow.map
  *   flag did not go through everything, and says so.
  * - The last pass that ran to the end of its walk: when ([lastDoneMs]) and what it found ([lastFound]).
  * - [initialDoneMs]: when the first complete pass (neither flag) ended; null until then.
- * - [lastCompleteMs]: when the last complete pass ended (review I-2): the weekly freshness is judged by it, never by
- *   [lastDoneMs], which a truncated or unlisted pass also sets. Not stored before this key existed: unknown, so the
- *   full scan reads as overdue until the next complete pass.
+ * - [lastCompleteMs]: when the last complete pass started (review I-2, N3): the weekly freshness is judged by it,
+ *   never by [lastDoneMs], which a truncated or unlisted pass also sets. Not stored before this key existed: unknown,
+ *   so the full scan reads as overdue until the next complete pass.
  */
 data class FullScanCursor(
     val passStartedMs: Long? = null,
