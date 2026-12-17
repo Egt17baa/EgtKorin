@@ -2,7 +2,11 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import android.app.NotificationManager
+import android.content.Context
 import android.os.ParcelFileDescriptor
+import io.github.egt17baa.egtkorin.apps.AlertSweeper
+import io.github.egt17baa.egtkorin.apps.AppAlerts
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.Risk
 import io.github.egt17baa.egtkorin.apps.RiskLevel
@@ -22,12 +26,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,6 +48,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileNotFoundException
@@ -286,6 +294,7 @@ class FileScanQueueTest {
                 published += row to q
                 publishAnswer
             },
+        sweeper: AlertSweeper? = null,
     ) = FileScanQueue(
         engine = engine,
         results = results,
@@ -299,6 +308,7 @@ class FileScanQueueTest {
         clock = { now },
         dispatcher = dispatcher,
         privateDirs = { listOf(privateDir) },
+        sweeper = sweeper,
         emulated = { emulatedVolume },
         wallMs = { wall },
     )
@@ -467,6 +477,49 @@ class FileScanQueueTest {
         assertEquals(q.id, alertQ?.id)
         assertEquals("MOVED", q.alertedKind)
         assertEquals(PassResult(1, 1, 1, false), result)
+    }
+
+    /**
+     * Director decisions 7 §13.2 (register R-95): the half of «a real trigger ends in quarantine» the real-time matrix
+     * cannot show on the emulator (the app's own lists cannot know EICAR there). A path OFFERED as a watcher offers it,
+     * not handed to [FileScanQueue.scanPaths], goes through the drain with a matching engine and ends held in
+     * quarantine and alerted, with the app's own alert wiring (`AppGraph.kt:242`, `:251-265`, `:383-399`): the real
+     * [FileAlerts] on the system's notification manager (Robolectric's), and its [FileAlertLedger] in the real
+     * [AlertSweeper], which the queue sweeps at the start of each pass.
+     */
+    @Test
+    fun offered_known_match_is_held_and_alerted_through_the_drain() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val fileAlerts = FileAlerts(context).apply { createChannel() }
+        val ledger = FileAlertLedger(results, qdao, restored, fileAlerts) { settings.value.filesEnabled }
+        val sweeper = AlertSweeper(listOf(ledger), AppAlerts.managerPort(context)) { fileAlerts.canPost() }
+        // The app's dispatchers, as in AppGraph: the quarantine moves on its own (Dispatchers.IO).
+        val q = queue(alerts = fileAlerts, sweeper = sweeper)
+        val f = knownMalware("Download/evil.apk")
+
+        assertTrue("the queue took the offered path", q.offer(f.path))
+        // Until the drain is done and the alert marked, or the timeout: then the asserts below say what is missing.
+        val marked = { quarantined().any { it.alertedKind != null } }
+        runBlocking {
+            withTimeoutOrNull(TIMEOUT_MS) {
+                while (q.waiting.value > 0 || q.progress.value.running || !marked()) delay(SETTLE_MS)
+            }
+        }
+
+        assertFalse("the original is still there", f.exists())
+        val held = quarantined().single()
+        assertEquals(QuarantineState.HELD, held.state)
+        assertEquals(QuarantineReason.KNOWN_MALWARE, held.reason)
+        assertEquals(sha("MALWARE Download/evil.apk".toByteArray()), held.sha256)
+        assertEquals(f.parent, held.originalDir)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        assertNotNull(
+            "the quarantine alert is on the notification manager",
+            shadowOf(manager).getNotification(FileAlerts.quarantineTag(held.id), FileAlerts.ID),
+        )
+        assertEquals("MOVED", held.alertedKind)
+        assertEquals("nothing left waiting", 0, q.waiting.value)
+        assertEquals(FileScanProgress.IDLE, q.progress.value)
     }
 
     @Test
