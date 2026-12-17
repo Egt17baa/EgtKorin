@@ -133,6 +133,17 @@ class FilesModuleStateTest {
         return seen
     }
 
+    /**
+     * Review S-m5: before the watch is read, the state claims no watch: never «la revisión cada 15 minutos sigue
+     * activa».
+     */
+    @Test
+    fun the_watch_not_read_yet_claims_no_check() {
+        assertEquals(WatchMode.UNSCHEDULED, FilesModuleState().watch)
+        val read = FilesModuleState(enabled = true, access = true, initialFullDone = true)
+        assertEquals(R.string.files_watch_stopped, filesCardText(read))
+    }
+
     @Test
     fun protects_only_when_on_with_access_and_first_full_scan_done() {
         assertTrue(FILES_PROTECTING.protects)

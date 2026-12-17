@@ -60,7 +60,8 @@ data class FilesModuleState(
     val enabled: Boolean = false,
     /** «Acceso a todos los archivos» read as granted; false when missing and when unknown ([accessUnknown]). */
     val access: Boolean = false,
-    val watch: WatchMode = WatchMode.STOPPED,
+    /** Not read yet: no watch is claimed (review S-m5). */
+    val watch: WatchMode = WatchMode.UNSCHEDULED,
     /** Why the watch is [WatchMode.STOPPED] (`WatchCoordinator.stoppedReason`). */
     val watchStoppedReason: String? = null,
     /** The folders watched in real time now. */
