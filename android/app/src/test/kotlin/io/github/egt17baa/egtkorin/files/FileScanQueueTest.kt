@@ -935,6 +935,31 @@ class FileScanQueueTest {
         assertEquals(0, row(f)?.shortReads)
     }
 
+    /**
+     * Audit §4.3: the short-read count is of one file. Another file at the path (another inode and ctime) at the same
+     * size and date starts the count again.
+     */
+    @Test
+    fun another_file_with_the_same_size_and_date_starts_the_short_read_count_again() {
+        val f = file("Download/short.bin")
+        engine.shortHash += "short.bin"
+        scan(f)
+        now += MINUTE_MS
+        scan()
+        assertEquals(2, row(f)?.shortReads)
+        val bytes = f.readBytes()
+        val date = f.lastModified()
+        check(f.delete())
+        Thread.sleep(SETTLE_MS)
+        val again = File(f.parentFile, "again.tmp").apply { writeBytes(bytes) }
+        check(again.setLastModified(date))
+        check(again.renameTo(f))
+
+        scan(f)
+
+        assertEquals(1, row(f)?.shortReads)
+    }
+
     /** A short read at one size and date that comes out whole on a later read is complete, its count back at 0. */
     @Test
     fun short_hash_read_whole_later_is_complete() {

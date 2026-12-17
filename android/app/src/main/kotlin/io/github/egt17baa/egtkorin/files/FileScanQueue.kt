@@ -525,7 +525,7 @@ class FileScanQueue(
         // Another content than the stored one, or another file, merits its own alert, even of the same kind.
         val newContent = previous?.sha256 == null || previous.sha256 != hash.sha256 || another
         val stepOne = hashedRow(pass, path, file, hash, listAt)
-        val hashed = stepOne.copy(shortReads = FileScanRules.counted(previous, stepOne))
+        val hashed = stepOne.copy(shortReads = FileScanRules.counted(stored, stepOne))
         store(hashed, alert = false)
         val outcome = engine.analyze(file, hash)
         val known = hash.known && hash.sha256 != null
@@ -1001,6 +1001,7 @@ internal object FileScanRules {
      * The count a file's step-1 row [hashed] carries in `shortReads` (one column, two counts that never meet: a short
      * read has no hash, a known match always has one): for a short read, [shortReads]; for a known match, the failed
      * moves of [previous] at the same content (kept across a retry and a death half way, so the bound holds); else 0.
+     * [previous] is null when another file is at the path (audit §4.3, [FileIdentities.anotherFile]): it starts again.
      */
     fun counted(
         previous: FileScanResultEntity?,
