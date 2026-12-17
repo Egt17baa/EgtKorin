@@ -258,6 +258,71 @@ class FileWatchServiceTest {
             scope.cancel()
         }
 
+    /**
+     * Audit D-3: while the queue refuses everything, recovery scans back off (bounded) instead of running back to back,
+     * and they keep being tried until one offers everything.
+     */
+    @Test
+    fun recoveries_back_off_while_the_queue_is_full() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+            var accepts = false
+            var runs = 0
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val access = StorageAccess { true }
+            val host =
+                FileWatchHost.create(
+                    roots = listOf(WatchedRoot(download, 2)),
+                    access = access,
+                    queue = { accepts },
+                    recovery = { offers ->
+                        RecoveryScan(
+                            roots = {
+                                runs++
+                                listOf(WatchedRoot(download, 2))
+                            },
+                            results = FakeFileScanDao(Cutter()),
+                            restored = FakeRestoredFileDao(Cutter()),
+                            queue = offers,
+                            access = access,
+                            stamp = ::stampOf,
+                        )
+                    },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { dir, onEvent ->
+                        observers[dir] = onEvent
+                        Stoppable {}
+                    },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                )
+            host.start()
+            runCurrent()
+            repeat(100) {
+                val f = File(download, "junk$it.txt").apply { writeText("x") }
+                observers.getValue(download)(FileObserver.CLOSE_WRITE, f.name)
+                advanceTimeBy(QUIET_MS / 2)
+                runCurrent()
+            }
+            advanceTimeBy(QUIET_MS * 10)
+            runCurrent()
+
+            // 60 s of refusals: an exponential backoff from 1 s runs about seven recoveries, not one per request.
+            assertTrue("$runs recoveries while the queue was full", runs in 2..10)
+            accepts = true
+            advanceTimeBy(FileWatchHost.MAX_BACKOFF_MS + QUIET_MS)
+            runCurrent()
+            val settled = runs
+            advanceTimeBy(FileWatchHost.MAX_BACKOFF_MS * 2)
+            runCurrent()
+            assertEquals("recoveries go on once one offered everything", settled, runs)
+            host.stop()
+            scope.cancel()
+        }
+
     private fun stampOf(f: File): FileIdentity? = if (f.isFile) FakeQuarantineFs.identityOf(f) else null
 
     private fun recoveryOver(

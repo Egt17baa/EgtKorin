@@ -59,6 +59,7 @@ class FileWatchHost(
 
     private val behindState = MutableStateFlow(false)
     private var refusals = 0L
+    private var backoffMs = 0L
 
     /** The watchers' coverage, and whether an offer the queue refused waits for a recovery scan (audit D-1). */
     override val changes: Flow<WatchCoverage> get() = combine(watcher.live, behindState) { c, b -> c.copy(behind = b) }
@@ -90,14 +91,19 @@ class FileWatchHost(
                 again = true
                 return
             }
+            val wait = maxOf(recoveryQuietMs, backoffMs)
             recovering =
                 scope.launch {
-                    delay(recoveryQuietMs)
+                    delay(wait)
                     recoverWhileAsked()
                 }
         }
     }
 
+    /**
+     * Recovery scans while asked. One that met a refusal (the queue full) is owed: the next runs after a wait that
+     * doubles, from [recoveryQuietMs] to [MAX_BACKOFF_MS], never back to back (audit D-3), until one offers everything.
+     */
     private suspend fun recoverWhileAsked() {
         do {
             synchronized(lock) { again = false }
@@ -105,10 +111,20 @@ class FileWatchHost(
             contained("watch refresh") { watcher.refresh() }
             val before = synchronized(lock) { refusals }
             val result = contained("recovery") { recovery.run() }
-            // Caught up only when this pass offered everything and nothing was refused meanwhile.
-            if (result != null && result.refused == 0 && synchronized(lock) { refusals } == before) {
-                behindState.value = false
-            }
+            val wait =
+                synchronized(lock) {
+                    val refused = (result?.refused ?: 0) > 0 || refusals != before
+                    if (refused) {
+                        backoffMs = (backoffMs * 2).coerceIn(recoveryQuietMs, MAX_BACKOFF_MS)
+                        again = true
+                    } else if (result != null) {
+                        backoffMs = 0
+                    }
+                    // Caught up only when this pass offered everything and nothing was refused meanwhile.
+                    if (result != null && !refused) behindState.value = false
+                    if (again) backoffMs else 0
+                }
+            if (wait > 0) delay(wait)
         } while (synchronized(lock) { again })
     }
 
@@ -129,6 +145,9 @@ class FileWatchHost(
     companion object {
         /** How long after a request the recovery scan runs: a download raises many MediaStore changes. */
         const val RECOVERY_QUIET_MS = 3_000L
+
+        /** The longest wait between two recovery scans while the queue refuses offers (audit D-3). */
+        const val MAX_BACKOFF_MS = 300_000L
 
         /**
          * A host over [roots] with its parts wired: the [FileWatcher] ([observerFactory]: `FileObserver` on the device)
