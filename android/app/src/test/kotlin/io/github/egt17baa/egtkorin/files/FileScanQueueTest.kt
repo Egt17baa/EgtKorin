@@ -1155,6 +1155,37 @@ class FileScanQueueTest {
         assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
     }
 
+    /**
+     * Review F-I3 (the one-byte rewrite loop): a RISK file rewritten with the same bytes while it is read never reads
+     * steady, but its hash is the stored final row's: that row and its alert stay, never replaced by a HASHED row.
+     */
+    @Test
+    fun a_risk_file_rewritten_with_the_same_bytes_while_read_keeps_its_risk_and_alert() {
+        val f = file("Download/doc.docm")
+        engine.script["doc.docm"] = mutableListOf(Answer.Risky, Answer.Risky, Answer.Risky)
+        scan(f)
+        assertEquals("RISK", row(f)?.alertedKind)
+        val final = row(f)!!
+
+        engine.identityAfter = { FakeQuarantineFs.identityOf(it)?.let { id -> id.copy(ctimeNs = id.ctimeNs!! + 1) } }
+        // A new analyzer reads it again (a touch would do too, but then it is another file and alerted again).
+        version += 1
+        now += MINUTE_MS
+        scan(f)
+
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        assertEquals(final.status, row(f)?.status)
+        assertEquals("RISK", row(f)?.alertedKind)
+        assertEquals("nothing retracted, nothing posted again", 1, published.size)
+
+        // The touch: the same bytes with a new ctime. The risk and its mark stay (alerted again as another file).
+        check(f.setLastModified(f.lastModified() + 1_000))
+        now += MINUTE_MS
+        scan(f)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        assertEquals("RISK", row(f)?.alertedKind)
+    }
+
     /** Seam I3: changed once while it was read, it is read again in the same pass and stored complete then. */
     @Test
     fun a_file_changed_once_while_it_was_read_is_read_again() {

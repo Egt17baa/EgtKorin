@@ -465,6 +465,23 @@ class FileAlertsTest {
         assertEquals(1, calls.count { it == "notify ${FileAlerts.pathTag(path)} ${FileAlerts.ID}" })
     }
 
+    /** Review F-I3: a HASHED row (an analysis not finished) never withdraws a posted alert: unknown is no all-clear. */
+    @Test
+    fun a_hashed_row_never_retires_a_posted_alert() {
+        val r = risk("$DOWNLOAD/r.pdf")
+        store(r)
+        runBlocking { sweeper.sweep(SweepReason.APP_START) }
+        assertNotNull(pathAlert(r.path))
+        val hashed =
+            results.rows.value[r.path]!!.copy(verdict = FileVerdict.UNSCANNED, status = FileStatus.HASHED)
+        store(hashed)
+
+        runBlocking { sweeper.sweep(SweepReason.PASS_START) }
+
+        assertNotNull(pathAlert(r.path))
+        assertEquals("RISK", results.rows.value[r.path]!!.alertedKind)
+    }
+
     @Test
     fun sweep_without_permission_marks_nothing() {
         store(risk("$DOWNLOAD/r.pdf"))

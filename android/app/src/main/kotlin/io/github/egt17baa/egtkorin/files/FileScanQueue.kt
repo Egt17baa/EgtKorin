@@ -541,9 +541,8 @@ class FileScanQueue(
         // verifiable), the analysis may be of other bytes: never stored, read once more; still changing, the HASHED
         // row stays (retried later). A known match goes on: its move copies and checks the analysed hash.
         if (!known && !FileIdentities.steady(file.identity, after)) {
-            if (retryChanged) return rescanChanged(pass, path)
-            count(pass, hashed)
-            return Outcome.WRITTEN
+            if (retryChanged) return rescanChanged(pass, path, previous)
+            return keepFinal(pass, previous, hashed, another)
         }
         val row = finalRow(hashed, outcome, FileIdentities.skippable(file.identity, after, readStart))
         val sha = row.sha256
@@ -555,6 +554,23 @@ class FileScanQueue(
         // The reason of a failed move at this same content, if any: the same reason is not alerted twice.
         val failedBefore = previous?.takeIf { it.sha256 == sha }?.moveFailure
         return moveKnown(pass, file, row, sha, newContent, failedBefore, retryChanged)
+    }
+
+    /**
+     * A read that did not stay steady (review F-I3): with the same bytes as [previous]'s final row (a loop that
+     * rewrites the same content), that row and its alert stay, now about the file opened ([hashed]'s identity, never
+     * skippable); another file there is alerted as new content. Else the HASHED row stays, retried later.
+     */
+    private suspend fun keepFinal(
+        pass: Pass,
+        previous: FileScanResultEntity?,
+        hashed: FileScanResultEntity,
+        another: Boolean,
+    ): Outcome {
+        val kept = FileScanRules.keptFinal(previous, hashed)
+        if (kept != null) store(kept, alert = another, newContent = another)
+        count(pass, kept ?: hashed)
+        return Outcome.WRITTEN
     }
 
     /**
@@ -617,7 +633,7 @@ class FileScanQueue(
             }
 
             MoveResult.Changed -> {
-                if (retryChanged) return rescanChanged(pass, row.path)
+                if (retryChanged) return rescanChanged(pass, row.path, results.get(row.path))
                 // Audit C1: changed again when scanned once more. Never left pending without a word (a file that
                 // changes at every move would be neither moved nor alerted): a failed move, alerted and retried.
                 storeFailed(row, MoveFailure.OTHER, newContent, failedBefore)
@@ -651,9 +667,10 @@ class FileScanQueue(
     private suspend fun rescanChanged(
         pass: Pass,
         path: String,
+        previous: FileScanResultEntity?,
     ): Outcome {
         val again = openOrNull(path) ?: return Outcome.UNOPENED
-        return again.use { scanOpened(pass, path, it, results.get(path), retryChanged = false) }
+        return again.use { scanOpened(pass, path, it, previous, retryChanged = false) }
     }
 
     /** The quarantine's move of a known match; null if it failed in a way it could not settle (retried later). */
@@ -945,6 +962,25 @@ class FileScanQueue(
 /** The pure rules of the queue: what is never scanned and which stored rows are scanned again. */
 @Suppress("TooManyFunctions") // One pure rule per function, each tested on its own.
 internal object FileScanRules {
+    /**
+     * [previous] when it is a final row (not HASHED) of [hashed]'s content, now with [hashed]'s identity and never
+     * skippable: what a read that did not stay steady keeps (review F-I3). Null otherwise.
+     */
+    fun keptFinal(
+        previous: FileScanResultEntity?,
+        hashed: FileScanResultEntity,
+    ): FileScanResultEntity? {
+        val sha = hashed.sha256 ?: return null
+        val final = previous?.takeIf { it.status != FileStatus.HASHED && sha.equals(it.sha256, true) }
+        return final?.copy(
+            dev = hashed.dev,
+            ino = hashed.ino,
+            mtimeNs = hashed.mtimeNs,
+            ctimeNs = hashed.ctimeNs,
+            skippable = false,
+        )
+    }
+
     private val TEMP_SUFFIXES = listOf(".crdownload", ".part", ".partial", ".download", ".tmp")
     private val TEMP_PREFIXES = listOf(".pending-", ".trashed-")
 

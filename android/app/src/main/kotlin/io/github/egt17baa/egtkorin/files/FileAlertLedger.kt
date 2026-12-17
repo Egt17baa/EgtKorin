@@ -9,6 +9,7 @@ import io.github.egt17baa.egtkorin.apps.LedgerEntry
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.QuarantineDao
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
@@ -131,8 +132,10 @@ class FileAlertLedger(
      */
     private suspend fun actionOf(row: FileScanResultEntity): AlertAction? {
         val asked = action(FileAlertKind.of(row), row.alertedKind) ?: return null
+        // Review F-I3: an analysis not finished (HASHED) is unknown, never an all-clear: it withdraws no alert.
+        val unknown = asked == AlertAction.Retire && row.status == FileStatus.HASHED
         val pendingMove = row.verdict == FileVerdict.KNOWN_MALWARE && row.moveFailure == null
-        return if (pendingMove || restoredAs(row)) null else asked
+        return if (unknown || pendingMove || restoredAs(row)) null else asked
     }
 
     private fun actionOf(q: QuarantineEntity): AlertAction? = action(FileAlertKind.of(q), q.alertedKind)
