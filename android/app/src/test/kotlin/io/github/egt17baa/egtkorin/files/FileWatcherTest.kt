@@ -373,6 +373,66 @@ class FileWatcherTest {
         assertEquals(listOf(a), coverage.overflow)
     }
 
+    /**
+     * Review m3: a folder created and deleted before its hand-off is not left in the overflow (which would keep the
+     * watch partial for ever); one already there is dropped at the next refresh.
+     */
+    @Test
+    fun a_folder_gone_before_its_hand_off_leaves_no_overflow() {
+        val later = mutableListOf<() -> Unit>()
+        val onlyExisting: (File, (Int, String?) -> Unit) -> Stoppable = { dir, callback ->
+            check(dir.isDirectory) { "not watching" }
+            factory(dir, callback)
+        }
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                onlyExisting,
+                {},
+                StorageAccess { granted },
+                handOff = { later += it },
+            )
+        w.start()
+        val a = File(download, "a").apply { mkdir() }
+        event(download, FileObserver.CREATE, "a")
+        a.delete()
+        event(download, FileObserver.DELETE, "a")
+        later.forEach { it() }
+
+        assertEquals(emptyList<File>(), w.live.value.overflow)
+        assertTrue(w.live.value.complete)
+    }
+
+    /** Review m3: an overflow folder that is gone is dropped at the next refresh. */
+    @Test
+    fun a_gone_overflow_folder_is_dropped_at_the_next_refresh() {
+        val a = File(download, "a").apply { mkdir() }
+        val failing: (File, (Int, String?) -> Unit) -> Stoppable = { dir, callback ->
+            check(dir != a) { "not watching" }
+            factory(dir, callback)
+        }
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted })
+        assertEquals(listOf(a), w.start().overflow)
+
+        a.delete()
+        w.refresh()
+
+        assertEquals(emptyList<File>(), w.live.value.overflow)
+    }
+
+    /** Review m3: the overflow list is bounded; past its bound the watch is still partial. */
+    @Test
+    fun the_overflow_is_bounded() {
+        val many = WatchedFolders.MAX_DIRS + FileWatcher.MAX_OVERFLOW + 50
+        (1..many).forEach { File(download, "A%05d".format(it)).mkdir() }
+        val w = watcher({}, depth = 1)
+
+        val coverage = w.start()
+
+        assertEquals(FileWatcher.MAX_OVERFLOW, coverage.overflow.size)
+        assertTrue(!coverage.complete)
+    }
+
     /** Audit C-3: the inotify watches of the process are read from `/proc/self/fdinfo` by inode. */
     @Test
     fun inotify_fdinfo_names_the_watched_inodes() {

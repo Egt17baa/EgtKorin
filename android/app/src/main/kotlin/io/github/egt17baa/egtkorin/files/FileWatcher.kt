@@ -84,6 +84,9 @@ class FileWatcher(
         // A watched folder that is no longer there lost its watch, whether or not its end was seen.
         val watchedNow = synchronized(lock) { watched.keys.toList() }
         watchedNow.filterNot(::isFolder).forEach { lost(it, publish = false) }
+        // An overflow folder that is gone is no longer left out of the watch (review m3).
+        val goneOver = synchronized(lock) { overflow.toList() }.filterNot(::isFolder).toSet()
+        if (goneOver.isNotEmpty()) synchronized(lock) { overflow.removeAll(goneOver) }
         val candidates = mutableListOf<Triple<WatchedRoot, File, Int>>()
         for (root in roots) {
             if (!isFolder(root.dir)) {
@@ -139,7 +142,7 @@ class FileWatcher(
             if (dir in watched) return
             overflow.remove(dir)
             if (watched.size >= WatchedFolders.MAX_DIRS && !evictFor(rank)) {
-                overflow += dir
+                overflowed(dir)
                 return
             }
             val observer =
@@ -149,7 +152,7 @@ class FileWatcher(
                     }
                 } catch (e: RuntimeException) {
                     safeLog("file watch: a folder could not be watched", e)
-                    overflow += dir
+                    if (isFolder(dir)) overflowed(dir)
                     return
                 }
             watched[dir] = observer
@@ -170,9 +173,14 @@ class FileWatcher(
             }
         victim?.let { v ->
             watched.remove(v)?.let { contained("stop") { it.stop() } }
-            overflow += v
+            overflowed(v)
         }
         return victim != null
+    }
+
+    /** Under [lock]: [dir] is left out of the watch; at most [MAX_OVERFLOW] are listed (review m3). */
+    private fun overflowed(dir: File) {
+        if (overflow.size < MAX_OVERFLOW) overflow += dir
     }
 
     /**
@@ -283,6 +291,8 @@ class FileWatcher(
         depth: Int,
         handOn: Boolean,
     ) {
+        // Gone before its hand-off (created and deleted at once): nothing to watch, nothing left over (review m3).
+        if (!isFolder(dir)) return
         val sub = WatchedRoot(dir, root.maxDepth - depth)
         var left = if (handOn) MAX_HAND_ON else 0
         var over = false
@@ -331,6 +341,9 @@ class FileWatcher(
         private const val RANK_KNOWN = 1
         private const val RANK_IN_USE = 2
         private const val RANK_EMPTY = 3
+
+        /** The most folders kept in the overflow (review m3); past it the watch is still not complete. */
+        const val MAX_OVERFLOW = 1_024
 
         /** The most files of a folder moved in that are handed on one by one (audit D-2). */
         const val MAX_HAND_ON = 512
