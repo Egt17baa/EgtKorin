@@ -87,18 +87,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
             return broadcast(ctx, REQUEST_RESUME_IF_DUE, i)
         }
 
-        /** «Permitir este dominio» for the alert [notificationId] (also its request code: one per domain). */
-        fun allow(
-            ctx: Context,
-            domain: String,
-            notificationId: Int,
-        ): PendingIntent {
-            val i = intent(ctx, ACTION_ALLOW)
-            i.putExtra(EXTRA_DOMAIN, domain)
-            i.putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-            return broadcast(ctx, notificationId, i)
-        }
-
         private fun intent(
             ctx: Context,
             action: String,
