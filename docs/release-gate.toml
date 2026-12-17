@@ -18,7 +18,7 @@ evidence = ""
 
 [[item]]
 id = "CRY-002"
-what = "Etiqueta ancestro de main (lo comprueba ya release_gate.py) y, si hay más de una persona, revisor obligatorio en el entorno release: el titular confirma la regla del entorno y el ruleset de etiquetas v*"
+what = "Etiqueta ancestro de main (lo comprueba ya release_gate.py) y, si hay más de una persona, revisor obligatorio en el entorno release: el titular confirma la regla del entorno y el ruleset de etiquetas v*. La puerta (release.yml, release_gate.py y este fichero) se lee del commit etiquetado: una etiqueta v* sobre un commit cuyo release.yml quite el job gate firmaría igual; solo el ruleset de etiquetas v* (solo el titular las crea) y el revisor del entorno release lo impiden"
 source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md (CRY-002 resto)"
 closed = false
 evidence = ""

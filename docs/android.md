@@ -2401,7 +2401,10 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   release (así no se reutiliza un resultado viejo al relanzar solo ese job). En modo ensayo se ejecuta pero su
   resultado no detiene el ensayo. Un `push` de una etiqueta `v*` ya no lanza `android.yml` ni `core.yml` (solo
   ramas). Para publicar: espere a que `android.yml` y `core.yml` terminen en verde sobre el commit de `main` y
-  después etiquete.
+  después etiquete. **Límite:** la puerta (el flujo, el script y `docs/release-gate.toml`) se lee del commit
+  etiquetado. Una etiqueta `v*` sobre un commit cuyo `release.yml` quite o cambie el job `gate` firmaría con la clave
+  de publicación; lo que de verdad lo impide es el ruleset de etiquetas `v*` (solo la persona propietaria las crea) y,
+  si hay más de una persona, el revisor obligatorio del entorno `release` (CRY-002, abierto en la puerta).
 - **sign** (`contents: read`, `environment: release`; el **único** job con los secretos `APK_*`, y solo en modo
   publicación): no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
   que descarga `scripts/build-tools.sh`, comprobado con `buildToolsSha256` de `android/sdk-versions.properties`.
