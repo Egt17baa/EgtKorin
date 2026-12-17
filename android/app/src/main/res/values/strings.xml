@@ -383,6 +383,7 @@
         <item quantity="one">watching of Downloads delayed, %1$d file waiting to be analysed</item>
         <item quantity="other">watching of Downloads delayed, %1$d files waiting to be analysed</item>
     </plurals>
+    <string name="files_watch_behind">watching of Downloads delayed, there are files waiting to be checked</string>
     <string name="files_watch_periodic">Downloads checked every 15 minutes</string>
     <string name="files_watch_periodic_overdue">Check of Downloads overdue: no record of it in the last 45 minutes</string>
     <string name="files_watch_stopped">Real-time watching of Downloads stopped</string>
@@ -402,7 +403,7 @@
     <string name="files_gap_some_unanalysed">There are files EgtKorin could not fully analyse</string>
     <string name="files_gap_weekly_overdue">There is no record of a full file scan finishing in the last 8 days</string>
     <string name="files_gap_periodic_overdue">There is no record of the check of Downloads in the last 45 minutes</string>
-    <string name="files_gap_notifications_off">File alerts are turned off: a risk found in a file would not be shown</string>
+    <string name="files_gap_notifications_off">File alerts are turned off: you would not be alerted to a risk found in a file</string>
     <string name="files_gap_watch_delayed">Files from Downloads are waiting to be analysed</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Real-time watching of Downloads stopped; the check of Downloads every 15 minutes is still running</string>

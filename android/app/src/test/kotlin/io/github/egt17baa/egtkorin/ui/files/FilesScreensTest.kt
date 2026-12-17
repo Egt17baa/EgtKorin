@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
@@ -40,6 +41,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** The Files tab, the results, a file's details and the quarantine as the user sees them (Robolectric, Spanish). */
@@ -171,6 +173,27 @@ class FilesScreensTest {
         val noCause =
             "Vigilancia de Descargas en tiempo real detenida; la revisión de Descargas cada 15 minutos sigue activa"
         assertTrue(count(noCause) > 0)
+    }
+
+    /**
+     * Review m7: a watch behind a refused offer does not count its files (the refused ones are not counted), so it
+     * names no number, never «0 archivos esperan».
+     */
+    @Test
+    fun a_watch_behind_names_no_count() {
+        showTab(FilesTabState(FILES_PROTECTING.copy(watchBehind = true, queued = 0)))
+
+        text("hay archivos pendientes de revisar", substring = true).assertExists()
+        assertEquals(0, count("archivos esperan"))
+        assertEquals(0, count("archivo espera"))
+    }
+
+    /** Review m7: with alerts off a risk is still shown in the app; what is missing is the alert. */
+    @Test
+    fun alerts_off_gap_says_no_alert_would_be_given() {
+        val gap = RuntimeEnvironment.getApplication().getString(R.string.files_gap_notifications_off)
+
+        assertTrue(gap, "no se avisaría" in gap)
     }
 
     @Test

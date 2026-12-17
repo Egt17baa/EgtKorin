@@ -162,7 +162,10 @@ private fun AccessAndWatch(
         SwitchRow(stringResource(R.string.files_watch_realtime), files.realtimeSetting, !tab.busy, actions.onRealtime)
     }
     val now =
-        if (files.watchDelayed) {
+        if (files.watchDelayed && files.watchBehind) {
+            // A refused offer is not counted among the files waiting (review m7): no number is shown.
+            stringResource(R.string.files_watch_behind)
+        } else if (files.watchDelayed) {
             pluralStringResource(R.plurals.files_watch_delayed, files.queued, files.queued)
         } else {
             stringResource(watchText(files))
