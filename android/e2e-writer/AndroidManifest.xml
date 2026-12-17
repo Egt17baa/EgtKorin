@@ -30,5 +30,10 @@
             android:name="io.github.egt17baa.e2ewriter.WriterProvider"
             android:authorities="io.github.egt17baa.e2ewriter"
             android:exported="true" />
+        <!-- Exported with no permission on purpose, and trusted by caller package name in WriterProvider.CALLERS, not
+             by signature (review m6). A signature permission cannot work here: the app under test is signed with the
+             debug key and this helper with build_e2e_target.sh's throwaway key, so no signature level would match.
+             Package names are enough only because this APK exists on the CI emulator alone, for the length of the
+             matrix run. Never copy this pattern into shipped code: a shipped provider checks signatures. -->
     </application>
 </manifest>
