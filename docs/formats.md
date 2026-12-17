@@ -825,7 +825,7 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
     datos, que un lector en flujo toma como el fin de la entrada;
   - el mismo descriptor sin firma, seguido de un registro o del final.
 
-  La salida de un escritor siempre lo cumple: APPNOTE 4.3.9 pone el descriptor justo detrás de los
+  La salida de un escritor lo cumple si los nombres no llevan bytes de control: APPNOTE 4.3.9 pone el descriptor justo detrás de los
   datos comprimidos.
 
   Coste (revisión 6 I1). Cada búsqueda tiene un presupuesto de bytes: 8 veces el tamaño de lo que se
