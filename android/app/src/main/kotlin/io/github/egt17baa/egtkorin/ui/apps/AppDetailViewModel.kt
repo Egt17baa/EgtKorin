@@ -78,6 +78,14 @@ fun unknownCapabilities(facts: AppFacts): List<AppCapability> =
         if (facts.declaresDeviceAdmin && facts.deviceAdminActive == null) add(AppCapability.DEVICE_ADMIN)
     }
 
+/** The capabilities whose active set [capabilities] could not read (all three when none was read at all). */
+internal fun unreadSets(capabilities: ActiveCapabilities?): List<AppCapability> =
+    buildList {
+        if (capabilities?.accessibility == null) add(AppCapability.ACCESSIBILITY)
+        if (capabilities?.notificationListeners == null) add(AppCapability.NOTIFICATION_ACCESS)
+        if (capabilities?.deviceAdmins == null) add(AppCapability.DEVICE_ADMIN)
+    }
+
 /** A failed action, shown until dismissed. */
 enum class DetailMessage { TRUST_FAILED, UNTRUST_FAILED, RESCAN_FAILED }
 
@@ -92,7 +100,7 @@ data class AppDetailState(
     val enabled: Boolean = false,
     /** Null: unknown (unreadable), so neither the admin nor the accessibility block is shown. */
     val capabilities: ActiveCapabilities? = null,
-    /** Read live with the capabilities; all three when neither read answered; empty when only the facts failed. */
+    /** Read live with the capabilities; with the facts failing, those whose set was not read, and the earlier ones. */
     val unknownCapabilities: List<AppCapability> = emptyList(),
     /** Null: the tracker document could not be read; the ids are shown. */
     val trackers: Map<String, TrackerInfo>? = null,
@@ -276,13 +284,17 @@ class AppDetailViewModel(
         val capabilities = attempt("capabilities") { sources.capabilities() }
         // Capabilities that could not be read at all are each unknown: the facts then say so per capability.
         val read = attempt("facts") { ReadFacts(sources.facts(name, capabilities ?: UNREAD)) }
-        // Neither read answered: nothing says which capabilities the app has, so each one is unknown, never absent.
-        val unknown =
-            when {
-                read == null && capabilities == null -> AppCapability.entries.toList()
-                else -> read?.facts?.let(::unknownCapabilities).orEmpty()
-            }
-        update(name) { it.copy(capabilities = capabilities, unknownCapabilities = unknown) }
+        update(name) {
+            val unknown =
+                if (read == null) {
+                    // The facts read failed (review S-I3): each capability whose active set was not read is unknown,
+                    // never absent, and the lines already shown stay (a failed refresh claims nothing new).
+                    (it.unknownCapabilities + unreadSets(capabilities)).distinct().sorted()
+                } else {
+                    read.facts?.let(::unknownCapabilities).orEmpty()
+                }
+            it.copy(capabilities = capabilities, unknownCapabilities = unknown)
+        }
         if (trackers) {
             val entries = attempt("tracker document") { sources.trackers() }
             update(name) { it.copy(trackers = entries) }

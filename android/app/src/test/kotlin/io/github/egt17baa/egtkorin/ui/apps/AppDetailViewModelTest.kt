@@ -29,6 +29,7 @@ import java.io.IOException
 
 /** Decisions C6, D6, D9 and D10 on the details' view model (plain JVM, fakes only). */
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass") // One test per decision on the details, each with its doubles.
 class AppDetailViewModelTest {
     private val pkg = "com.example.app"
     private val rows = MutableStateFlow<Map<String, AppScanResultEntity>>(emptyMap())
@@ -670,6 +671,51 @@ class AppDetailViewModelTest {
             vm.refresh()
             testScheduler.advanceUntilIdle()
             assertEquals(emptyList<AppCapability>(), vm.state.value.unknownCapabilities)
+            vm.close()
+        }
+
+    /**
+     * Review S-I3, the real path: `InstalledApps.capabilities()` never throws, it gives null fields for what it could
+     * not read (`InstalledAppsTest.notification_listeners_unreadable_is_unknown`). With the facts failing too, each
+     * capability whose set is null is unknown, never absent.
+     */
+    @Test
+    fun `unknown_capability_shows_could_not_read_line - null capability sets with failing facts are unknown`() =
+        runTest {
+            stored(scanRow(pkg))
+            capabilities = { ActiveCapabilities(null, emptySet(), null) }
+            facts = { _, _ -> throw IllegalStateException("binder") }
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(
+                listOf(AppCapability.ACCESSIBILITY, AppCapability.NOTIFICATION_ACCESS),
+                vm.state.value.unknownCapabilities,
+            )
+            vm.close()
+        }
+
+    /** Review S-I3: a refresh whose facts read fails keeps the unknown lines already shown. */
+    @Test
+    fun `unknown_capability_shows_could_not_read_line - a failed refresh keeps the earlier lines`() =
+        runTest {
+            stored(scanRow(pkg))
+            capabilities = { ActiveCapabilities(emptySet(), emptySet(), emptySet()) }
+            facts = { name, _ ->
+                appFacts(name, accessibility = null).copy(declaresDeviceAdmin = true, deviceAdminActive = null)
+            }
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            val shown = vm.state.value.unknownCapabilities
+            assertEquals(listOf(AppCapability.ACCESSIBILITY, AppCapability.DEVICE_ADMIN), shown)
+
+            facts = { _, _ -> throw IllegalStateException("binder") }
+            vm.refresh()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(shown, vm.state.value.unknownCapabilities)
             vm.close()
         }
 
