@@ -248,6 +248,8 @@
     <string name="apps_detail_version_code">Código de versión %1$d</string>
     <string name="apps_detail_risk_note">El nivel de riesgo es una estimación de EgtKorin según los permisos, el estado y el origen de la app. No indica que la app haga un mal uso de ellos.</string>
     <string name="apps_detail_scanned_at">Analizada el %1$s</string>
+    <string name="apps_detail_title">Detalles de la app</string>
+    <string name="apps_label_named">Nombre de la app: %1$s</string>
     <string name="apps_detail_package">Paquete: %1$s</string>
     <string name="apps_detail_signer_changed">Esta app está firmada ahora con otro certificado: la confianza que le diste ya no cuenta.</string>
     <string name="apps_detail_no_signer">No se pudo leer el certificado de la app, así que no se puede marcar como de confianza.</string>

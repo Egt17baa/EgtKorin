@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -16,6 +17,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -155,5 +157,23 @@ class AppListScreenTest {
     fun `an unreadable list is said`() {
         show(AppListState(loaded = true, enabled = true, unreadable = true))
         rule.onNodeWithText("No se pudo leer la lista de apps; se volverá a intentar.").assertExists()
+    }
+
+    /**
+     * Decisions-7 §9.3: the row's TalkBack text keeps the name first, framed as a name: «Segura» (chosen by the app's
+     * author) is heard as the app's name, never as a statement, and the verdict follows it.
+     */
+    @Test
+    fun the_label_is_heard_as_a_name() {
+        val rows = listOf(row("com.example.s", "Segura", AppVerdict.KNOWN_MALWARE))
+        show(AppListState(loaded = true, enabled = true, main = rows))
+
+        val description =
+            rule
+                .onNodeWithContentDescription("Segura", substring = true)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription]
+                .joinToString("")
+        assertTrue(description, description.startsWith("Nombre de la app: Segura. Coincide con malware conocido"))
     }
 }

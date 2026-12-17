@@ -55,13 +55,13 @@ fun AppDetailScreen(
 ) {
     val mine = state.packageName == packageName && state.loaded
     val row = state.row.takeIf { mine }
-    val title = row?.let { AlertPolicy.label(it.label, it.packageName) } ?: packageName
-    SubScreen(title, actions.onBack) {
+    // Decisions-7 §9.3: a fixed title; the label, chosen by the app's author, is never a heading (AboutCard).
+    SubScreen(stringResource(R.string.apps_detail_title), actions.onBack) {
         if (!mine) return@SubScreen
         state.message?.let { m -> item { MessageCard(stringResource(messageText(m)), actions.onDismiss) } }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.apps_detail_unreadable)) }
         if (row == null) {
-            if (!state.unreadable) item { Missing(actions.onBack) }
+            if (!state.unreadable) item { Missing(packageName, actions.onBack) }
             return@SubScreen
         }
         item { VerdictCard(state, row) }
@@ -79,9 +79,14 @@ private fun messageText(message: DetailMessage): Int =
     }
 
 @Composable
-private fun Missing(onBack: () -> Unit) {
+private fun Missing(
+    packageName: String,
+    onBack: () -> Unit,
+) {
     GlassCard {
         Body(stringResource(R.string.apps_detail_missing))
+        // As the system gives it (the title is fixed): which app the screen was opened for.
+        Body(stringResource(R.string.apps_detail_package, packageName))
         DetailButton(stringResource(R.string.navigate_back), onClick = onBack)
     }
 }
@@ -111,7 +116,10 @@ private fun VerdictCard(
             }
 
             else -> {
-                Heading(stringResource(verdictTitle(appRow(row, null))))
+                // Decisions-7 §9.2: a level on an analysis that is not complete is never heard alone.
+                val title = stringResource(verdictTitle(appRow(row, null)))
+                val partial = stringResource(R.string.apps_list_partial).takeIf { incomplete(row.status) }
+                Heading(listOfNotNull(title, partial).joinToString(" · "))
                 row.reasons
                     .mapNotNull { name -> RiskReason.entries.firstOrNull { it.name == name } }
                     .mapNotNull { reasonText(it) }
@@ -139,6 +147,8 @@ private fun VerdictCard(
 @Composable
 private fun AboutCard(row: AppScanResultEntity) {
     GlassCard {
+        // Decisions-7 §9.3: the label as the app's name, after the verdict and beside its package, not a heading.
+        Body(stringResource(R.string.apps_label_named, AlertPolicy.label(row.label, row.packageName)))
         val version = row.versionName?.let { AlertPolicy.label(it, row.versionCode.toString()) }
         Body(
             if (version != null) {
