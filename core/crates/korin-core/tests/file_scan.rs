@@ -1905,3 +1905,52 @@ fn apk_with_unreadable_component_attributes_is_partial() {
     let t = trackers();
     assert!(scan_bytes("a.apk", &file, &scan_ctx(&hashes, &t)).incomplete);
 }
+
+/// Audit F2 (seam I1): a RAR, 7z, gzip, tar or OLE2 inside a ZIP, an APK or
+/// an Office document is only hashed, as at the top level: the analysis is
+/// partial with `hash_only_format`, never complete. `scan_bytes` says
+/// incomplete for the same files, nested or not.
+#[test]
+fn nested_hash_only_formats_are_partial() {
+    let mut tar = vec![0u8; 1024];
+    tar[..5].copy_from_slice(b"a.txt");
+    tar[257..262].copy_from_slice(b"ustar");
+    let mut sevenz = b"7z\xbc\xaf\x27\x1c".to_vec();
+    sevenz.extend_from_slice(&[0; 32]);
+    let inner: [(&str, Vec<u8>); 5] = [
+        ("a.rar", b"Rar!\x1a\x07\x00rest".to_vec()),
+        ("a.7z", sevenz),
+        ("a.gz", b"\x1f\x8b\x08\x00rest".to_vec()),
+        ("a.tar", tar),
+        ("a.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest".to_vec()),
+    ];
+    let hashes = known(&[]);
+    let t = trackers();
+    for (name, bytes) in &inner {
+        // Top level.
+        assert!(
+            scan_bytes(name, bytes, &scan_ctx(&hashes, &t)).incomplete,
+            "top {name}"
+        );
+        let containers: [(&str, Vec<u8>); 4] = [
+            ("zip", stored(&[(name, bytes)])),
+            ("deep", stored(&[("in.zip", &stored(&[(name, bytes)]))])),
+            ("apk", apk(&small_manifest(), &[(name, bytes)])),
+            (
+                "docx",
+                stored(&[("[Content_Types].xml", b"<Types/>"), (name, bytes)]),
+            ),
+        ];
+        for (kind, file) in containers {
+            let a = analyze(&file);
+            assert!(has(&a, "hash_only_format"), "{kind} {name}: {:?}", a.issues);
+            assert!(
+                scan_bytes("f.zip", &file, &scan_ctx(&hashes, &t)).incomplete,
+                "{kind} {name}"
+            );
+        }
+    }
+    // A ZIP of plain entries stays complete.
+    let a = analyze(&stored(&[("a.txt", b"text")]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+}

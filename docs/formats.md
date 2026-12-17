@@ -729,7 +729,9 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   bytes de cada bloque se vuelven a mirar con el siguiente, así que una palabra partida por el borde de
   un bloque se encuentra. Un `/JS` dentro de un flujo comprimido no se ve (spec §2: un límite que se
   dice, no un motivo de incompleto).
-- **Solo por hash** (RAR, 7z, gzip, tar, OLE2): `hash_only_format`.
+- **Solo por hash** (RAR, 7z, gzip, tar, OLE2): `hash_only_format`, tanto el archivo mismo como
+  una entrada de un ZIP, APK u Office Open XML a cualquier profundidad (su contenido no se lee;
+  auditoría F2). `korin scan` marca `incomplete` en los mismos casos.
 - **ZIP, APK, Office Open XML**: un ZIP se reconoce por su cabecera local al principio **o por su
   registro de fin** en los últimos 66 KiB (un ZIP detrás de otros datos, como un autoextraíble, que
   `java.util.zip.ZipFile` abre; revisión de la Tarea 9, o3), sea cual sea el formato de sus primeros
@@ -1347,7 +1349,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | Código | Origen | Significado |
 |--------|--------|-------------|
 | `structure_too_large` | `scan::file` | El archivo pasa de 256 MiB: no se lee nada; solo cuentan su hash y la regla del nombre. |
-| `hash_only_format` | `scan::file` | RAR, 7z, gzip, tar u OLE2 (`.doc`, `.xls`, `.ppt`): sin lector propio, solo cuenta su hash. |
+| `hash_only_format` | `scan::file` | RAR, 7z, gzip, tar u OLE2 (`.doc`, `.xls`, `.ppt`), el archivo o una entrada a cualquier profundidad: sin lector propio, solo cuenta su hash. |
 | `depth` | `scan::file` | Un comprimido anidado a más de 3 niveles. |
 | `entries` | `scan::file` | Más de 10 000 entradas; el recorrido para. |
 | `total` | `scan::file` | Más de 512 MiB descomprimidos en total; el recorrido para. |

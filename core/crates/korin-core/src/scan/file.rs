@@ -9,7 +9,7 @@
 //! is walked with [`walk_zip_reader`] and the rules of `scan::rules` are
 //! applied to every entry under **all** its names. The formats without a
 //! reader of their own (RAR, 7z, gzip, tar, OLE2) are only hashed, by the
-//! app. A top-level APK also gives the facts of its manifest and the
+//! app, at the top level and as entries (`hash_only_format` either way). A top-level APK also gives the facts of its manifest and the
 //! trackers of its DEX files (the tracker step of `scan::app`).
 //!
 //! It never computes the hash of the whole file, never invents a hash (an
@@ -195,7 +195,8 @@ impl FindingCode {
 pub enum FileIssue {
     /// Larger than [`FileLimits::max_structure_bytes`]: nothing was read.
     StructureTooLarge,
-    /// RAR, 7z, gzip, tar or OLE2: only its hash counts.
+    /// RAR, 7z, gzip, tar or OLE2, the file itself or an entry at any
+    /// depth: only its hash counts, its contents were not read.
     HashOnlyFormat,
     Depth,
     Entries,
@@ -531,14 +532,7 @@ impl Analysis {
             return;
         }
         self.format = sniff(&head);
-        if matches!(
-            self.format,
-            FileFormat::Rar
-                | FileFormat::SevenZip
-                | FileFormat::Gzip
-                | FileFormat::Tar
-                | FileFormat::Ole2
-        ) {
+        if self.format.is_hash_only() {
             self.issue(FileIssue::HashOnlyFormat);
         }
         if self.format == FileFormat::Pdf {
@@ -582,6 +576,9 @@ impl Analysis {
         let mut office = false;
         // Paths of the nested archives that hold a manifest.
         let mut apk_parents: HashSet<String> = HashSet::new();
+        // Audit F2: an entry in a format without a reader of its own was
+        // only hashed, as it is at the top level.
+        let mut hash_only = false;
         let mut walk = walk_zip_reader(
             src,
             "",
@@ -605,6 +602,7 @@ impl Analysis {
                     apk_parents.insert(e.path[..parent].to_string());
                 }
                 office |= top && names.any(|n| n == "[Content_Types].xml");
+                hash_only |= is_hash_only(content);
                 // Rust M1: the name rules apply to every name of the entry.
                 let exec = exec_kind(content);
                 seen.push(Seen {
@@ -622,6 +620,9 @@ impl Analysis {
         );
         for &issue in &walk.issues {
             self.issue(FileIssue::of_walk(issue));
+        }
+        if hash_only {
+            self.issue(FileIssue::HashOnlyFormat);
         }
         let is_apk = manifest_seen > 0;
         // A ZIP with a top-level manifest is an APK whatever comes before it
@@ -766,6 +767,27 @@ impl Analysis {
 /// The internal path of a walk path (`!/a.zip!/b` is `a.zip!/b`).
 fn internal(path: &str) -> &str {
     path.strip_prefix("!/").unwrap_or(path)
+}
+
+impl FileFormat {
+    /// RAR, 7z, gzip, tar or OLE2: formats without a reader here, whose
+    /// contents are never read (only their hash counts).
+    pub fn is_hash_only(self) -> bool {
+        matches!(
+            self,
+            FileFormat::Rar
+                | FileFormat::SevenZip
+                | FileFormat::Gzip
+                | FileFormat::Tar
+                | FileFormat::Ole2
+        )
+    }
+}
+
+/// Whether `bytes` (a whole file or entry) start like a format that is only
+/// hashed ([`FileFormat::is_hash_only`]).
+pub(crate) fn is_hash_only(bytes: &[u8]) -> bool {
+    sniff(bytes).is_hash_only()
 }
 
 /// The format told by the first bytes of a file.

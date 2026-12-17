@@ -12,6 +12,7 @@ use serde::Serialize;
 use super::archive::{Entry, EntryNames, Limits, looks_like_zip, walk_bytes_named};
 use super::axml::parse_axml;
 use super::dex::dex_type_names;
+use super::file::is_hash_only;
 use super::trackers::TrackerDb;
 use crate::hashset::{HashSet256, Sha256, sha256_reader};
 
@@ -322,7 +323,9 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
         });
     }
 
-    let mut incomplete = false;
+    // Audit F2: a format without a reader here (RAR, 7z, gzip, tar, OLE2),
+    // the file or an entry, was only hashed: its contents were not read.
+    let mut incomplete = is_hash_only(bytes);
     let mut apk = None;
     // A ZIP behind prepended data (found by its end record) is walked too
     // (Task 9 re-review o3); one that does not open leaves the report
@@ -338,6 +341,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
         let mut hits: Vec<(usize, Hit)> = Vec::new();
         let mut exec_candidates: Vec<(usize, ExecKind)> = Vec::new();
         let mut apk_named: Vec<usize> = Vec::new();
+        let mut hash_only = false;
 
         let walk = walk_bytes_named(
             bytes,
@@ -364,6 +368,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                 if let Some(kind) = exec_kind(content) {
                     exec_candidates.push((idx, kind));
                 }
+                hash_only |= is_hash_only(content);
                 if pdf_has_javascript(content) {
                     hits.push((idx, Hit::PdfJavaScript));
                 }
@@ -382,7 +387,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                 }
             },
         );
-        incomplete = walk.incomplete || dex_failed;
+        incomplete |= walk.incomplete || dex_failed || hash_only;
         // Entries whose names were too long to record are still hashed.
         for e in &walk.unrecorded {
             if ctx.hashes.contains(&e.sha256) {
