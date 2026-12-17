@@ -158,6 +158,8 @@ fn large_string_repeated_is_skipped_quickly() {
         assert!(t.elapsed().as_secs() < 30, "took {:?}", t.elapsed());
         assert!(info.permissions.is_empty());
         assert_eq!(info.package.as_deref(), Some("com.example.app"));
+        // Not decoded, so not read (audit M3).
+        assert!(info.truncated);
     }
 }
 
@@ -1319,5 +1321,19 @@ fn unreadable_attributes_leave_the_manifest_truncated() {
         // The manifest element itself (its package).
         let i = parse_axml(&patch(&b, s[0], 10, 0)).expect("parsed");
         assert!(i.truncated, "manifest: {i:?}");
+    }
+}
+
+/// Audit M3: a wanted value (a permission name) that is not decoded, being
+/// longer than the decoder reads, leaves the manifest truncated.
+#[test]
+fn undecoded_permission_value_is_truncated() {
+    for utf8 in [false, true] {
+        let big: &'static str = Box::leak(format!("p.{}", "A".repeat(5000)).into_boxed_str());
+        let mut s = Spec::standard(utf8);
+        s.perms = vec!["android.permission.INTERNET", big];
+        let i = parse_axml(&build(&s)).expect("valid");
+        assert_eq!(i.permissions, ["android.permission.INTERNET"]);
+        assert!(i.truncated, "utf8 {utf8}: {i:?}");
     }
 }

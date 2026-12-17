@@ -937,6 +937,9 @@ fn handle_start(
         }
         dec.spent = dec.spent.saturating_add(VALUE_COST);
         let Some(value) = pool.get(value_idx) else {
+            // Audit M3: a wanted value (longer than `MAX_STR`, invalid
+            // UTF-8 or UTF-16, out of the pool) that is not decoded.
+            info.truncated = true;
             continue;
         };
         dec.spent = dec.spent.saturating_add(value.len());
