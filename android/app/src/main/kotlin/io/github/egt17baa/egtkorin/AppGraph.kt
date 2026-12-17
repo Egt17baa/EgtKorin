@@ -73,6 +73,7 @@ import io.github.egt17baa.egtkorin.files.FullScanWalker
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.PeriodicCheck
 import io.github.egt17baa.egtkorin.files.PeriodicFileCheck
+import io.github.egt17baa.egtkorin.files.PeriodicRescue
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.Quarantine
 import io.github.egt17baa.egtkorin.files.RealtimeSupport
@@ -436,6 +437,8 @@ class AppGraph(
                     }
 
                     override fun disable() = FileScanScheduler.disable(appContext)
+
+                    override fun reschedule() = FileScanScheduler.reschedule(appContext)
                 },
             recover = { recoveryScan(fileQueue).run() },
             onFilterStuck = { background.launch { reportStuckFilter(settings, filterStatus) } },
@@ -445,6 +448,31 @@ class AppGraph(
     /** At every app open (`MainActivity.onResume`): the watch is decided again, a refused service tried again. */
     fun watchFiles() {
         fileWatch.reevaluate()
+        background.launch { rescuePeriodic(clockChanged = false) }
+    }
+
+    /**
+     * The clock or the time zone changed ([io.github.egt17baa.egtkorin.files.ClockChangeReceiver]), or the app opens:
+     * the periodic work is enqueued again when [PeriodicRescue] says so (audit K-1). The job ends once that is
+     * decided, at most [BOOT_DECISION_MS] after the watch's first decision.
+     */
+    fun clockChanged(): Job = background.launch { rescuePeriodic(clockChanged = true) }
+
+    @Suppress("TooGenericExceptionCaught") // An unreadable record is unknown: the work is enqueued again.
+    private suspend fun rescuePeriodic(clockChanged: Boolean) {
+        val last =
+            try {
+                periodicChecks.read()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLog("file watch: last periodic check unreadable", e)
+                null
+            }
+        if (!PeriodicRescue.needed(last, clockNow(), clockChanged)) return
+        fileWatch.start()
+        fileWatch.awaitDecision(BOOT_DECISION_MS)
+        fileWatch.reschedulePeriodic()
     }
 
     /**

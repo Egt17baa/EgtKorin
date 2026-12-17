@@ -31,14 +31,19 @@ object FileScanScheduler {
     private const val WEEK_DAYS = 7L
 
     /** `files-periodic`, mode [FileScanMode.PERIODIC]; [ExistingPeriodicWorkPolicy.UPDATE] keeps its schedule. */
-    fun enablePeriodic(context: Context) {
+    fun enablePeriodic(context: Context) = enqueuePeriodic(context, ExistingPeriodicWorkPolicy.UPDATE)
+
+    private fun enqueuePeriodic(
+        context: Context,
+        policy: ExistingPeriodicWorkPolicy,
+    ) {
         val periodic =
             PeriodicWorkRequestBuilder<FileScanWorker>(PERIOD_MINUTES, TimeUnit.MINUTES)
                 .setInputData(input(FileScanMode.PERIODIC))
                 .build()
         WorkManager
             .getInstance(context)
-            .enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.UPDATE, periodic)
+            .enqueueUniquePeriodicWork(PERIODIC_WORK, policy, periodic)
     }
 
     /**
@@ -46,7 +51,12 @@ object FileScanScheduler {
      * phone unused for a while: Android decides when). WorkManager stops it when either ends and runs it again when
      * both hold; it goes on from its cursor. One already enqueued is kept ([ExistingPeriodicWorkPolicy.KEEP]).
      */
-    fun enableWeekly(context: Context) {
+    fun enableWeekly(context: Context) = enqueueWeekly(context, ExistingPeriodicWorkPolicy.KEEP)
+
+    private fun enqueueWeekly(
+        context: Context,
+        policy: ExistingPeriodicWorkPolicy,
+    ) {
         val constraints =
             Constraints
                 .Builder()
@@ -60,7 +70,17 @@ object FileScanScheduler {
                 .build()
         WorkManager
             .getInstance(context)
-            .enqueueUniquePeriodicWork(WEEKLY_WORK, ExistingPeriodicWorkPolicy.KEEP, weekly)
+            .enqueueUniquePeriodicWork(WEEKLY_WORK, policy, weekly)
+    }
+
+    /**
+     * Both periodic works enqueued again with a new schedule ([ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE], audit
+     * K-1): after the clock was set back, a schedule computed from the old wall clock may lie a year ahead. A weekly
+     * pass that was running goes on from its cursor.
+     */
+    fun reschedule(context: Context) {
+        enqueuePeriodic(context, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
+        enqueueWeekly(context, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
     }
 
     /** «Análisis completo»: `files-full`, mode [FileScanMode.MANUAL], now, in the foreground; one running is kept. */

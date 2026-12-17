@@ -42,6 +42,9 @@ interface PeriodicCheck {
     fun enable()
 
     fun disable()
+
+    /** Enqueues it again with a new schedule (audit K-1: a clock set back may have left it a year ahead). */
+    fun reschedule() = enable()
 }
 
 /**
@@ -161,6 +164,15 @@ class WatchCoordinator(
             run?.let { contained("watch refresh") { it.refresh() } }
         }
     }
+
+    /**
+     * The clock changed, or the last 15-minute check is in the future or late (audit K-1): the periodic work is
+     * enqueued again with a new schedule, only while the module wants it (the last write enabled it).
+     */
+    fun reschedulePeriodic() =
+        post {
+            if (periodicOn == true) contained("periodic reschedule") { periodic.reschedule() }
+        }
 
     /** Waits at most [timeoutMs] for the first decision (the boot receiver); false if none came in time. */
     suspend fun awaitDecision(timeoutMs: Long): Boolean = withTimeoutOrNull(timeoutMs) { decided.await() } != null

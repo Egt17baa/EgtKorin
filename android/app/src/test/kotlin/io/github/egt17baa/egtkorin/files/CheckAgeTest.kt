@@ -52,4 +52,19 @@ class CheckAgeTest {
         assertTrue(CheckAge.wallOverdue(null, now, CheckAge.WEEKLY_BOUND_MS))
         assertTrue(CheckAge.wallOverdue(now.wallMs, null, CheckAge.WEEKLY_BOUND_MS))
     }
+
+    /**
+     * Audit K-1: the clock set back can leave the periodic work scheduled a year ahead. At every app open it is
+     * enqueued again (its schedule reset) when the last run is in the future, overdue or unknown; never when fresh.
+     */
+    @Test
+    fun periodic_work_is_enqueued_again_when_its_last_run_is_in_the_future_or_late() {
+        assertFalse(PeriodicRescue.needed(ranAgo(10 * minute), now))
+        assertTrue(PeriodicRescue.needed(ranAgo(2 * 60 * minute), now))
+        assertTrue(PeriodicRescue.needed(null, now))
+        val future = CheckStamp(wallMs = now.wallMs + 365 * day, elapsedMs = 0, boot = 6)
+        assertTrue(PeriodicRescue.needed(future, now))
+        // The clock or the time zone changed: always.
+        assertTrue(PeriodicRescue.needed(ranAgo(minute), now, clockChanged = true))
+    }
 }

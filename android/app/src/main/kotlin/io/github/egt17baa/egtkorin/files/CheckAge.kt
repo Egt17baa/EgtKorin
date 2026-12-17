@@ -62,3 +62,17 @@ object CheckAge {
         return age < -FUTURE_TOLERANCE_MS || age > boundMs
     }
 }
+
+/**
+ * When the periodic work is enqueued again with a new schedule (audit K-1): WorkManager computes a periodic run from
+ * the wall clock, so a clock set back may leave it a year ahead while nothing says so. Whenever the clock or the time
+ * zone changed ([clockChanged]), and at every app open when the last run is in the future, overdue or unknown
+ * ([CheckAge.overdue]).
+ */
+object PeriodicRescue {
+    fun needed(
+        last: CheckStamp?,
+        now: ClockNow?,
+        clockChanged: Boolean = false,
+    ): Boolean = clockChanged || CheckAge.overdue(last, now, CheckAge.PERIODIC_BOUND_MS)
+}

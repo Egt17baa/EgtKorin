@@ -72,6 +72,11 @@ class WatchCoordinatorTest {
     private class Periodic : PeriodicCheck {
         var on: Boolean? = null
         var writes = 0
+        var reschedules = 0
+
+        override fun reschedule() {
+            reschedules++
+        }
 
         override fun enable() {
             on = true
@@ -230,6 +235,23 @@ class WatchCoordinatorTest {
             runCurrent()
             assertEquals(WatchMode.REALTIME, c.mode.value)
         }
+
+    /** Audit K-1: the periodic work is enqueued again (its schedule reset) only while the module wants it. */
+    @Test
+    fun periodic_work_rescheduled_only_while_enabled() {
+        val periodic = Periodic()
+        watch(periodic = periodic) { f ->
+            f.coordinator.reschedulePeriodic()
+            runCurrent()
+            assertEquals(1, periodic.reschedules)
+
+            f.settings.value = f.settings.value.copy(filesEnabled = false)
+            runCurrent()
+            f.coordinator.reschedulePeriodic()
+            runCurrent()
+            assertEquals(1, periodic.reschedules)
+        }
+    }
 
     @Test
     fun only_one_ongoing_notification() =
