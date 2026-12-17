@@ -1352,7 +1352,10 @@ fn real_data_files_are_accepted() {
         serde_json::from_slice(&std::fs::read(format!("{data}/sources.json")).unwrap()).unwrap();
     for s in sources["sources"].as_array().unwrap() {
         let content = match s["format"].as_str().unwrap() {
-            "hashes" => format!("{}\n", "f5".repeat(32)),
+            // As many distinct hashes as the source's own min_entries floor, if it has one.
+            "hashes" => (0..s["min_entries"].as_u64().unwrap_or(1))
+                .map(|i| format!("{:064x}\n", 0xf5_0000_0000_u64 + i))
+                .collect(),
             "hashes-csv" => format!(
                 "{},x\n{},y\n",
                 s["column"].as_str().unwrap(),
