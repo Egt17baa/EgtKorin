@@ -4,47 +4,14 @@ package io.github.egt17baa.egtkorin.files
 
 import java.io.FileInputStream
 import java.io.IOException
-import java.util.Locale
 
 /**
- * Which offered files go first (audit D-1): a name of a kind that can install or run code (an APK and its bundles, an
- * archive, an executable, a script), or first bytes that say so whatever the name (ZIP, which an APK is; ELF; DEX;
- * a Windows executable; 7-Zip; RAR). Only a hint for the order: every offered file is still scanned in full.
+ * Which offered files go first (audit D-1; review m6): those whose first bytes say they are a container or code that
+ * can install or run (ZIP, which an APK is; ELF; DEX; a Windows executable; 7-Zip; RAR). The name promotes nothing:
+ * anyone can name junk `.zip`. Only a hint for the order: every offered file is still scanned in full, and a flood of
+ * real containers still shows as a delayed watch.
  */
 object FilePriority {
-    private val RISKY_EXTENSIONS =
-        setOf(
-            "apk",
-            "apks",
-            "apkm",
-            "xapk",
-            "aab",
-            "dex",
-            "jar",
-            "so",
-            "zip",
-            "7z",
-            "rar",
-            "tar",
-            "gz",
-            "tgz",
-            "bz2",
-            "xz",
-            "exe",
-            "dll",
-            "msi",
-            "bat",
-            "cmd",
-            "ps1",
-            "vbs",
-            "js",
-            "sh",
-            "bin",
-            "elf",
-            "iso",
-            "img",
-        )
-
     private val MAGICS: List<ByteArray> =
         listOf(
             byteArrayOf(0x50, 0x4b, 0x03, 0x04), // ZIP (APK, JAR)
@@ -56,17 +23,8 @@ object FilePriority {
         )
     private const val SNIFF_BYTES = 4
 
-    /** A name of a risky kind, by its last extension. */
-    fun riskyName(path: String): Boolean {
-        val name = path.substringAfterLast('/')
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return ext in RISKY_EXTENSIONS
-    }
-
-    /** A risky name, or first bytes of a risky kind. A file that cannot be read is not urgent (its scan says why). */
-    fun urgent(path: String): Boolean = riskyName(path) || riskyContent(path)
-
-    private fun riskyContent(path: String): Boolean {
+    /** First bytes of a risky kind. A file that cannot be read is not urgent (its scan says why). It reads the file. */
+    fun urgent(path: String): Boolean {
         val head = head(path) ?: return false
         return MAGICS.any { m -> head.size >= m.size && m.indices.all { head[it] == m[it] } }
     }
@@ -84,9 +42,10 @@ object FilePriority {
 
 /**
  * The paths the watch offered, waiting for the queue (audit D-1): two lines, each in arrival order. An urgent path
- * ([urgent], [FilePriority.urgent]) always goes before the bulk, so a flood of junk files cannot hold a payload back;
- * each line has its own cap ([maxUrgent], [maxBulk]), so a full bulk never refuses an urgent path. A path already
- * waiting is taken again at once. Not thread-safe: the queue guards it.
+ * ([urgent], [FilePriority.urgent]) goes before the bulk; each line has its own cap ([maxUrgent], [maxBulk]), so a
+ * full bulk never refuses an urgent path, and a full urgent line hands a path to the bulk (review m6). A path already
+ * waiting is taken again at once. What a pass did not reach goes back to the line it came from, without reading any
+ * file ([putBack]). Not thread-safe: the queue guards it.
  */
 class PendingPaths(
     private val maxBulk: Int = MAX_BULK,
@@ -95,6 +54,9 @@ class PendingPaths(
 ) {
     private val first = LinkedHashSet<String>()
     private val bulk = LinkedHashSet<String>()
+
+    /** The urgent paths of the last [take], so [putBack] knows their line without reading them. */
+    private val takenUrgent = HashSet<String>()
 
     val size: Int get() = first.size + bulk.size
 
@@ -109,18 +71,21 @@ class PendingPaths(
     fun add(
         path: String,
         isUrgent: Boolean,
-    ): Boolean {
-        val (line, cap) = if (isUrgent) first to maxUrgent else bulk to maxBulk
-        return path in this || (line.size < cap && line.add(path))
-    }
+    ): Boolean =
+        path in this ||
+            (isUrgent && first.size < maxUrgent && first.add(path)) ||
+            (bulk.size < maxBulk && bulk.add(path))
 
     /** At most [n] paths, urgent ones first, and no longer waiting. */
     fun take(n: Int): List<String> {
         val out = ArrayList<String>(n)
+        takenUrgent.clear()
         for (line in listOf(first, bulk)) {
             val it = line.iterator()
             while (out.size < n && it.hasNext()) {
-                out += it.next()
+                val path = it.next()
+                out += path
+                if (line === first) takenUrgent += path
                 it.remove()
             }
         }
@@ -130,7 +95,7 @@ class PendingPaths(
     /** Puts back what a pass did not reach, in front of its line. */
     fun putBack(paths: Collection<String>) {
         for (line in listOf(first, bulk)) {
-            val back = paths.filter { p -> p !in this && (line === first) == urgent(p) }
+            val back = paths.filter { p -> p !in this && (line === first) == (p in takenUrgent) }
             if (back.isNotEmpty()) {
                 val rest = line.toList()
                 line.clear()
