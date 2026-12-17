@@ -298,13 +298,24 @@ class SourcesJson(unittest.TestCase):
 
 
 # The Echap card's open condition on victim safety (legal opinion of the final review of Plan 5b, I3; director
-# decisions 6 §18): it starts so, and plan C1 (ii)'s closing commit removes it from «Condiciones abiertas».
-VICTIM_SAFETY = "Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse"
+# decisions 6 §18). Its list item carries a stable id, so it is found by the id and never by its wording; plan C1
+# (ii)'s closing commit flips the marker to «cerrada» and removes the item from «Condiciones abiertas».
+VICTIM_ID = "[ECHAP-VICTIMAS]"
+CARD_HEADING = "### echap-stalkerware-hashes"
 
 
-def echap_open_conditions():
-    """The items of the Echap card's «Condiciones abiertas» list, each on one line."""
-    card = legal_section("### echap-stalkerware-hashes")
+def echap_card(text):
+    """The Echap card: the section under the line that is exactly its heading, which must occur exactly once."""
+    lines = text.split("\n")
+    starts = [i for i, ln in enumerate(lines) if ln == CARD_HEADING]
+    if len(starts) != 1:
+        raise AssertionError(f"the heading line «{CARD_HEADING}» must occur exactly once (found {len(starts)})")
+    end = next((i for i in range(starts[0] + 1, len(lines)) if re.match(r"#{1,3} ", lines[i])), len(lines))
+    return "\n".join(lines[starts[0]:end])
+
+
+def open_conditions(card):
+    """The items of the card's «Condiciones abiertas» list, each on one line."""
     _, sep, rest = card.partition("**Condiciones abiertas**")
     if not sep:
         raise AssertionError("no «Condiciones abiertas» list in the Echap card")
@@ -312,8 +323,35 @@ def echap_open_conditions():
     return [flat(i).strip() for i in re.split(r"\n(?=  +- )", open_list.strip("\n"))]
 
 
+def echap_open_conditions():
+    return open_conditions(echap_card(LEGAL.read_text(encoding="utf-8")))
+
+
+# The explicit marker in a fixed line of the Echap card: «- Seguridad de las víctimas: abierta» or «...: cerrada».
+# Neither found, more than one in the file, or a reworded line is an error, never «closed» (CI I1).
+VICTIM_MARKER = re.compile(r"^- Seguridad de las víctimas: (abierta|cerrada)[ \t]*$", re.M)
+VICTIM_MARKER_ANY = re.compile(r"^.*Seguridad de las víctimas\b.*$", re.M)
+
+
+def victim_safety_state(text):
+    """«abierta» or «cerrada» from the whole of fuentes-de-datos.md; AssertionError unless the Echap card is found by
+    its exact heading exactly once, exactly one marker line exists in the whole file and it is in that card, and the
+    conditions list agrees: the item with VICTIM_ID is listed once while «abierta» and not at all while «cerrada»."""
+    card = echap_card(text)
+    valid, anything = VICTIM_MARKER.findall(text), VICTIM_MARKER_ANY.findall(text)
+    if len(valid) != 1 or len(anything) != 1 or len(VICTIM_MARKER.findall(card)) != 1:
+        raise AssertionError(
+            "the file must have exactly one line «- Seguridad de las víctimas: abierta» or «...: cerrada», in the "
+            f"Echap card (found {anything!r}); the gate does not guess")
+    state = valid[0]
+    listed = [i for i in open_conditions(card) if VICTIM_ID in i]
+    if len(listed) != (1 if state == "abierta" else 0):
+        raise AssertionError(f"marked «{state}» but {len(listed)} open-condition item(s) carry {VICTIM_ID}")
+    return state
+
+
 def echap_victim_safety_open():
-    return any(flat(VICTIM_SAFETY) in item for item in echap_open_conditions())
+    return victim_safety_state(LEGAL.read_text(encoding="utf-8")) == "abierta"
 
 
 def targets_main(env):
@@ -337,9 +375,9 @@ class EchapVictimSafetyGate(unittest.TestCase):
     the Echap card lists the victim-safety condition as open; green on any other branch and locally."""
 
     def test_condition_is_listed_with_its_owner(self):
-        items = [i for i in echap_open_conditions() if flat(VICTIM_SAFETY) in i]
-        if not items:
-            return  # Closed by plan C1 (ii): nothing left to pin.
+        items = [i for i in echap_open_conditions() if VICTIM_ID in i]
+        if not echap_victim_safety_open():
+            return  # Closed by plan C1 (ii): victim_safety_state already checked that no item carries the id.
         item = items[0]
         for part in ("2026-12-12-revision-final-plan-5b.md", "I3", "§18", "C1 (ii)", "Dueño:", "commit de cierre",
                      "EchapVictimSafetyGate", "pull request a `main`"):
@@ -361,6 +399,46 @@ class EchapVictimSafetyGate(unittest.TestCase):
             self.assertIsNone(victim_safety_gate(env, True), env)
         self.assertFalse(targets_main({"GITHUB_REF": "refs/heads/mainline"}))
         self.assertFalse(targets_main({"GITHUB_REF": "refs/tags/main"}))
+
+    def test_marker_self_test(self):
+        item = f"  - {VICTIM_ID} Seguridad de víctimas: texto (otra redacción).\n"
+        card = ("{decoy}\n" + CARD_HEADING + "\n- Fuente: y\n{marker}\n- **Condiciones abiertas** (x):\n"
+                "  - (f) otra.\n{item}- Veredicto: z\n\n### siguiente\n")
+        good = {"decoy": "", "marker": "- Seguridad de las víctimas: abierta", "item": item}
+
+        def state(**kw):
+            return victim_safety_state(card.format(**{**good, **kw}))
+
+        self.assertEqual("abierta", state())
+        self.assertEqual("cerrada", state(marker="- Seguridad de las víctimas: cerrada", item=""))
+        old_card = "### echap-stalkerware-hashes-old\n- Seguridad de las víctimas: cerrada\n"
+        for name, kw in (
+                ("reworded value", {"marker": "- Seguridad de las víctimas: pendiente"}),
+                ("reworded line", {"marker": "- Seguridad de las víctimas — abierta"}),
+                ("no list dash", {"marker": "Seguridad de las víctimas: abierta"}),
+                ("old item wording", {"marker": "- Seguridad de víctimas de *stalkerware*: abierta"}),
+                ("two markers", {"marker": "- Seguridad de las víctimas: abierta\n- Seguridad de las víctimas: cerrada"}),
+                ("missing", {"marker": ""}),
+                # A decoy card earlier in the file, with a «cerrada» marker of its own.
+                ("decoy card, prefix heading", {"decoy": old_card}),
+                ("decoy marker outside the card", {"decoy": "### otra\n- Seguridad de las víctimas: cerrada\n"}),
+                # Marked «cerrada» while an item, even reworded, still carries the id.
+                ("closed but item listed", {"marker": "- Seguridad de las víctimas: cerrada"}),
+                ("closed, item reworded", {"marker": "- Seguridad de las víctimas: cerrada",
+                                           "item": f"  - {VICTIM_ID} otra frase muy distinta.\n"}),
+                # Marked «abierta» but the item is gone.
+                ("open but item missing", {"item": ""})):
+            with self.assertRaises(AssertionError, msg=name):
+                state(**kw)
+        # The heading must occur exactly once, as a whole line.
+        with self.assertRaises(AssertionError):
+            victim_safety_state(card.format(**good) + CARD_HEADING + "\n")
+        with self.assertRaises(AssertionError):
+            victim_safety_state(card.format(**good).replace(CARD_HEADING, CARD_HEADING + "-v2"))
+        # A broken marker fails the real gate on any branch, not only on main.
+        for env in ({}, {"GITHUB_REF": "refs/heads/main"}):
+            with self.assertRaises(AssertionError):
+                victim_safety_gate(env, state(marker="- reworded") == "abierta")
 
     def test_run_as_main_or_pr_to_main_fails_while_open(self):
         # The real card, through the test runner, with the environment of a run on main and of a pull request to it.

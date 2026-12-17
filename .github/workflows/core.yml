@@ -2,7 +2,10 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 name: core
 on:
+  # Branch pushes only: a v* tag push must not start this workflow on the tagged commit, or the release
+  # gate (scripts/release_gate.py) would always find an unfinished run of its own (review I-1).
   push:
+    branches: ['**']
   pull_request:
   schedule:
     - cron: '17 3 * * 1'

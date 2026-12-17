@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plan_publish as pp  # noqa: E402
 import publish_lists as pl  # noqa: E402
 
 TOKEN = "ghp_SENTINEL-TOKEN-9876"
@@ -37,13 +38,22 @@ def echap_sources():
     return [s for s in doc["sources"] if s["url"].startswith(ECHAP_PREFIX)]
 
 
+REPORT = "source a entries=3 skipped=0\n"
+
+
 def make_dir(root, files, sig=b"s" * 64):
     d = Path(root)
     for n, data in files.items():
         (d / n).write_bytes(data)
     (d / "manifest.json").write_bytes(manifest_for(files))
     (d / "manifest.sig").write_bytes(sig)
+    (d / "build.out").write_text(pp.stamp(REPORT, manifest_for(files)), encoding="utf-8")
     return d
+
+
+def restamp(d):
+    """Re-write build.out after a test changed manifest.json."""
+    (d / "build.out").write_text(pp.stamp(REPORT, (d / "manifest.json").read_bytes()), encoding="utf-8")
 
 
 class FakeApi:
@@ -140,7 +150,7 @@ class PublishTests(unittest.TestCase):
             ("create_release", "lists-current"),
             ("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
             ("upload", "NOTICE.txt"),
-            ("upload", "manifest.sig"), ("upload", "manifest.json")])
+            ("upload", "build.out"), ("upload", "manifest.sig"), ("upload", "manifest.json")])
 
     def test_release_is_prerelease_not_latest(self):
         seen = {}
@@ -198,6 +208,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.go(api)[0], 0)
         self.assertEqual(api.ops(), [
             ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
+            ("upload", "build.out"),
             ("delete", "manifest.sig"), ("upload", "manifest.sig"),
             ("delete", "manifest.json"), ("upload", "manifest.json"),
             ("delete", "trackers-2222222222222222.kfl")])
@@ -278,6 +289,33 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(self.go(api)[0], 0)
             self.assertEqual(api.ops()[:2], [("delete", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "ads-aaaaaaaaaaaaaaaa.kfl")])
             self.assertEqual(api.store["ads-aaaaaaaaaaaaaaaa.kfl"], b"AAA")
+
+    def test_same_size_other_content_existing_asset_is_replaced(self):
+        # Audit M2: an asset is kept only when its sha256 matches, not by name and size alone.
+        api = FakeApi({"ads-aaaaaaaaaaaaaaaa.kfl": b"ZZZ"})
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual(api.ops()[:2], [("delete", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "ads-aaaaaaaaaaaaaaaa.kfl")])
+        self.assertEqual(api.store["ads-aaaaaaaaaaaaaaaa.kfl"], b"AAA")
+
+    def test_matching_existing_asset_is_kept_after_a_hash_check(self):
+        api = FakeApi({"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"})
+        code, out, _ = self.go(api)
+        self.assertEqual(code, 0)
+        self.assertIn("keep ads-aaaaaaaaaaaaaaaa.kfl (already published)", out)
+        aid = next(a["id"] for a in api.assets if a["name"] == "ads-aaaaaaaaaaaaaaaa.kfl")
+        self.assertIn(("download", aid), api.calls)
+        self.assertNotIn(("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), api.calls)
+
+    def test_unreadable_existing_asset_is_replaced(self):
+        class A(FakeApi):
+            def download_asset(self, aid):
+                if any(a["id"] == aid and a["name"].endswith(".kfl") for a in self.assets):
+                    raise pl.ApiError("GET: HTTP status 500")
+                return super().download_asset(aid)
+
+        api = A({"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"})
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertIn(("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), api.calls)
 
     def test_upload_422_after_landed_retry_counts_as_success(self):
         api = FakeApi(fail_after="malware-bbbbbbbbbbbbbbbb.khs")
@@ -423,6 +461,7 @@ class PublishTests(unittest.TestCase):
         doc = json.loads((d / "manifest.json").read_bytes())
         doc["lists"][0]["sources"] = [{"id": "echap", "license": "CC-BY-4.0"}]
         (d / "manifest.json").write_bytes(json.dumps(doc).encode())
+        restamp(d)
         api = FakeApi(body="old")
         code, _, _ = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice)], api=api, environ={})
         self.assertEqual(code, 0)
@@ -449,6 +488,7 @@ class PublishTests(unittest.TestCase):
             lst["sources"] = [{k: s[k] for k in ("name", "url", "license")} for s in echap_sources()
                               if (s["kind"] == "hashes") == (lst["kind"] == "hashes")]
         (d / "manifest.json").write_bytes(json.dumps(doc).encode())
+        restamp(d)
         return d
 
     def test_publish_updates_release_notes_when_cc_by_source_appears(self):
@@ -483,6 +523,31 @@ class PublishTests(unittest.TestCase):
         i = api.calls.index(("delete", "manifest.sig"))
         self.assertEqual(api.calls[i:i + 4], [("delete", "manifest.sig"), ("upload", "manifest.sig"),
                                               ("delete", "manifest.json"), ("upload", "manifest.json")])
+
+    def test_build_out_replaced_right_before_the_signature(self):
+        # Round 3: build.out (the per-source counts for the next --previous-sources) goes in the same step as the
+        # manifest; it carries the manifest's sha256, so an interruption leaves a mismatch the next run refuses.
+        api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64, "build.out": b"old"})
+        self.assertEqual(self.go(api)[0], 0)
+        i = api.calls.index(("delete", "build.out"))
+        self.assertEqual(api.calls[i:i + 4], [("delete", "build.out"), ("upload", "build.out"),
+                                              ("delete", "manifest.sig"), ("upload", "manifest.sig")])
+        self.assertEqual(api.store["build.out"], (self.dir / "build.out").read_bytes())
+
+    def test_missing_or_foreign_build_out_publishes_nothing(self):
+        for change in (lambda d: (d / "build.out").unlink(),
+                       lambda d: (d / "build.out").write_text(pp.stamp(REPORT, b"{}"), encoding="utf-8"),
+                       lambda d: (d / "build.out").write_text("source a entries=3 skipped=0\n", encoding="utf-8"),
+                       lambda d: (d / "build.out").write_bytes(b"\xff\xfe")):
+            with tempfile.TemporaryDirectory() as tmp:
+                d = make_dir(tmp, self.files)
+                change(d)
+                api = FakeApi()
+                code, _, err = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice)], api=api,
+                                   environ={})
+                self.assertEqual(code, 1, err)
+                self.assertIn("build.out", err)
+                self.assertEqual(api.ops(), [])
 
     def test_bad_repo_rejected(self):
         code, _, err = run(["--repo", "nope", "--dir", str(self.dir)], api=FakeApi(), environ={})
@@ -590,7 +655,7 @@ class HttpTests(unittest.TestCase):
         self.assertNotIn(TOKEN, out + err)
         uploads = [e for e in s.log if e[1].startswith("/repos/o/r/releases/7/assets?name=")]
         self.assertEqual([e[1].split("=")[1] for e in uploads],
-                         ["ads-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "manifest.sig", "manifest.json"])
+                         ["ads-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "build.out", "manifest.sig", "manifest.json"])
         self.assertTrue(all(e[2] == "application/octet-stream" for e in uploads))
         self.assertTrue(all(e[3] == "Bearer " + TOKEN for e in s.log))
 

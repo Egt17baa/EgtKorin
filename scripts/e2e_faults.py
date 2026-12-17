@@ -535,6 +535,19 @@ def read_stream(path, start, end):
     return decode(data[:cut]), decode(data[start:cut]), cut
 
 
+# The fault check's cost warning (director decisions 6 §17): warn only when the check takes more than this many
+# milliseconds in a step, or more than this percentage of a step longer than LONG_STEP_MS. A percentage of a step of
+# under a second is a few fixed seconds, which was accepted, and a warning that fires on every run is ignored.
+COST_WARN_MS = 10_000
+COST_WARN_PCT = 10
+LONG_STEP_MS = 60_000
+
+
+def cost_warns(check_ms, step_ms):
+    """True when the fault check's cost in one step deserves a warning to the director."""
+    return check_ms > COST_WARN_MS or (step_ms > LONG_STEP_MS and check_ms * 100 > COST_WARN_PCT * step_ms)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -554,7 +567,13 @@ def main(argv=None):
     b = sub.add_parser("buffers")
     b.add_argument("--want-bytes", type=int, required=True)
     b.add_argument("--names", required=True, help="comma-separated buffers that must be listed")
+    k = sub.add_parser("cost", help="print `warn` or `ok` for the fault check's cost in one step")
+    k.add_argument("--check-ms", type=int, required=True)
+    k.add_argument("--step-ms", type=int, required=True)
     args = parser.parse_args(argv)
+    if args.command == "cost":
+        print("warn" if cost_warns(args.check_ms, args.step_ms) else "ok")
+        return 0
     if args.command == "buffers":
         sizes = buffer_sizes(sys.stdin.read())
         short = ["%s=%s" % (n, sizes.get(n, "missing")) for n in args.names.split(",")

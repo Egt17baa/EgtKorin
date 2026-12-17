@@ -3,11 +3,12 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Publish the built and signed lists to the `lists-current` GitHub release.
 
-Input --dir holds manifest.json, manifest.sig and the list files the manifest references;
---notice (default: the repository's NOTICE) is attached as NOTICE.txt.
+Input --dir holds manifest.json, manifest.sig, build.out (the build's per-source report, stamped with
+the manifest's sha256 by plan_publish.py stamp, read by the next run for --previous-sources) and the list
+files the manifest references; --notice (default: the repository's NOTICE) is attached as NOTICE.txt.
 Order: (1) create the release if missing (or refresh its notes), (2) upload new list files,
-then NOTICE.txt if it changed, (3) replace the signature then the manifest, each upload
-right after its delete, (4) delete assets referenced by neither the new nor the previous
+then NOTICE.txt if it changed, (3) replace build.out, then the signature, then the manifest, each
+upload right after its delete, (4) delete assets referenced by neither the new nor the previous
 manifest. Reads GITHUB_TOKEN from the environment; the token is never printed.
 Exit 0 on success, 1 on any failure. Standard library only.
 """
@@ -24,7 +25,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import plan_publish
+
 TAG = "lists-current"
+BUILD_OUT = plan_publish.BUILD_OUT
 MANIFEST = "manifest.json"
 SIGNATURE = "manifest.sig"
 NOTICE_ASSET = "NOTICE.txt"
@@ -231,7 +235,10 @@ def release_state(names):
 
 
 def load_local(directory):
-    """Validate --dir. Returns (manifest_bytes, sig_bytes, {name: bytes}). Raises PublishError."""
+    """Validate --dir. Returns (manifest_bytes, sig_bytes, {name: bytes}, build_out_bytes). Raises PublishError.
+
+    build.out must be the report of this very build: stamped with the manifest's sha256 and with valid `source`
+    lines (plan_publish.check_sources), or nothing is published (the next run needs it for --previous-sources)."""
     d = Path(directory)
     try:
         manifest = (d / MANIFEST).read_bytes()
@@ -262,7 +269,16 @@ def load_local(directory):
         if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
             raise PublishError("%s: size or sha256 does not match the manifest" % name)
         files[name] = data
-    return manifest, sig, files
+    try:
+        build_out = (d / BUILD_OUT).read_bytes()
+        text = build_out.decode("utf-8")
+    except FileNotFoundError:
+        build_out, text = None, None
+    except (OSError, UnicodeDecodeError):
+        raise PublishError("%s is unreadable or not UTF-8" % BUILD_OUT)
+    if plan_publish.check_sources(text, manifest)[0] is None:
+        raise PublishError("%s: %s" % (BUILD_OUT, plan_publish.check_sources(text, manifest)[1]))
+    return manifest, sig, files, build_out
 
 
 def previous_files(api, assets, warn):
@@ -290,7 +306,7 @@ def load_notice(path):
 
 
 def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print):
-    manifest, sig, files = load_local(directory)
+    manifest, sig, files, build_out = load_local(directory)
     notice = load_notice(notice_path)
     body = release_body(repo, manifest_licences(json.loads(manifest)))
     new_names = set(files)
@@ -313,8 +329,15 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
         by_name.setdefault(a["name"], []).append(a)
     prev = previous_files(api, assets, lambda m: print(m, file=sys.stderr)) if api else set()
 
-    def intact(a, size):
-        return a.get("state") == "uploaded" and a.get("size") == size
+    def intact(a, data):
+        """An uploaded asset of the right size whose bytes hash to `data`'s sha256 (audit M2: never name and size
+        alone). An asset that cannot be downloaded is not intact (it is replaced)."""
+        if a.get("state") != "uploaded" or a.get("size") != len(data):
+            return False
+        try:
+            return hashlib.sha256(api.download_asset(a["id"])).digest() == hashlib.sha256(data).digest()
+        except PublishError:
+            return False
 
     def upload(name, data):
         out("%supload %s" % (verb, name))
@@ -324,7 +347,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
             api.upload_asset(rid, name, data)
         except ApiError as e:
             # A retried upload whose first attempt really landed answers 422 already_exists.
-            if e.status != 422 or not any(intact(a, len(data)) for a in api.list_assets(rid) if a["name"] == name):
+            if e.status != 422 or not any(intact(a, data) for a in api.list_assets(rid) if a["name"] == name):
                 raise
 
     def delete(name):
@@ -334,22 +357,25 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
                 api.delete_asset(a["id"])
 
     for name in sorted(new_names):  # step 2: list files carry their hash, never overwritten
-        if any(intact(a, len(files[name])) for a in by_name.get(name, [])):
+        if any(intact(a, files[name]) for a in by_name.get(name, [])):
             out("keep %s (already published)" % name)
         else:
             delete(name)  # a partial or wrong-size leftover with the same name
             upload(name, files[name])
     # NOTICE.txt: replaced only when its bytes differ (attribution for release-only downloaders).
     old_notice = by_name.get(NOTICE_ASSET, [])
-    if len(old_notice) == 1 and intact(old_notice[0], len(notice)) and api.download_asset(old_notice[0]["id"]) == notice:
+    if len(old_notice) == 1 and intact(old_notice[0], notice):
         out("keep %s (unchanged)" % NOTICE_ASSET)
     else:
         delete(NOTICE_ASSET)
         upload(NOTICE_ASSET, notice)
     # Step 3, signature first. Each upload follows its delete with no other call in between, so
     # the window in which an interruption leaves the release without a matching pair stays as
-    # short as possible; lists.yml builds without --previous from such a state.
-    for name, data in ((SIGNATURE, sig), (MANIFEST, manifest)):
+    # short as possible; lists.yml refuses to publish from such a state unless run by hand
+    # with bootstrap (scripts/plan_publish.py).
+    # build.out first: it carries the new manifest's sha256, so an interruption anywhere in this step leaves a
+    # build.out the next run refuses (state "nosources") instead of counts of one build beside another's manifest.
+    for name, data in ((BUILD_OUT, build_out), (SIGNATURE, sig), (MANIFEST, manifest)):
         delete(name)
         upload(name, data)
     if prev is not None:  # step 4: only list files nobody references; anything else is left alone

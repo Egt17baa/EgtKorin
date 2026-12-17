@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Checks that NOTICE attributes every source of a lists manifest whose licence requires attribution.
+"""Checks that NOTICE attributes every source of a lists manifest whose licence requires a notice.
 
 For each lists[].sources[] entry whose `license` is in ATTRIBUTION_LICENCES, NOTICE must contain the source's
-repository URL (https://github.com/<owner>/<repo>, worked out from its download URL). A source whose repository
-cannot be worked out fails too, and so does one whose licence is a CC BY licence spelt another way. Exit 0 if every such source is covered, 1 otherwise (director ruling N15, Plan 5b
-Task 7c: android.yml runs it on the lists snapshot the APK ships). Standard library only.
+repository URL (https://github.com/<owner>/<repo>, worked out from its download URL) and, for a licence in
+LICENCE_TEXT_MARKERS, the licence's permission text (MIT, BSD, ISC) or its pointer (Apache-2.0). A licence in
+NO_NOTICE_LICENCES needs nothing. Anything else fails: a source whose repository cannot be worked out, a CC BY
+licence spelt another way, and a licence this check does not know (never «needs no notice» by default). Exit 0 if
+every source is covered, 1 otherwise (director ruling N15, Plan 5b Task 7c; audit M1: android.yml, lists.yml and
+release.yml run it). Standard library only.
 """
 import argparse
 import json
@@ -15,8 +18,21 @@ import sys
 import urllib.parse
 from pathlib import Path
 
-# The one place where the licences that require attribution are listed.
-ATTRIBUTION_LICENCES = frozenset({"CC-BY-4.0"})
+# The one place where the licences that require a notice in NOTICE are listed (docs/legal/fuentes-de-datos.md:
+# MIT, BSD-2/3-Clause and ISC keep their copyright and permission notice, CC-BY-4.0 its attribution; the
+# Unlicense and Apache-2.0 sources are credited by repository, Apache-2.0's text is LICENSES/Apache-2.0.txt).
+ATTRIBUTION_LICENCES = frozenset({"CC-BY-4.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unlicense", "Apache-2.0"})
+# Licences of published sources that need no NOTICE line (CC0: public domain; CERT Polska: its usage policy).
+NO_NOTICE_LICENCES = frozenset({"CC0-1.0", "LicenseRef-CERT-Polska-Warning-List"})
+# Text NOTICE must contain once for a licence (whitespace-insensitive): the permission notice that must
+# accompany copies, or for Apache-2.0 the licence name (its text is in LICENSES/Apache-2.0.txt).
+LICENCE_TEXT_MARKERS = {
+    "MIT": "Permission is hereby granted, free of charge, to any person obtaining a copy",
+    "BSD-2-Clause": "Redistribution and use in source and binary forms, with or without",
+    "BSD-3-Clause": "Neither the name of the copyright holder nor the names of its",
+    "ISC": "Permission to use, copy, modify, and/or distribute this software for any",
+    "Apache-2.0": "Apache License, Version 2.0",
+}
 # Any spelling of a Creative Commons Attribution licence ("CC BY 4.0", "cc-by-4.0", "CC-BY-SA-4.0"...). One that is
 # not written exactly as a key of ATTRIBUTION_LICENCES is an error, never a source that needs no attribution
 # (7c review m4).
@@ -64,23 +80,32 @@ def _sources(manifest):
             yield s
 
 
+def _squash(text):
+    return " ".join(text.split())
+
+
 def missing(manifest, notice):
-    """One message per attribution-licence source whose repository URL is not in `notice` (or cannot be found).
+    """One message per problem: a notice-licence source whose repository URL or licence text is not in `notice`.
 
     Each source is reported once even if several lists name it. ValueError if the manifest is malformed.
     """
     out, seen = [], set()
+    squashed = _squash(notice)
     for s in _sources(manifest):
         key = (s["name"], s["url"], s["license"])
         if key in seen:
             continue
+        seen.add(key)
         if s["license"] not in ATTRIBUTION_LICENCES:
             if looks_like_cc_by(s["license"]):
-                seen.add(key)
-                out.append("%s (%r): a CC BY licence that is not the canonical %s"
-                           % (s["name"], s["license"], " or ".join(sorted(ATTRIBUTION_LICENCES))))
+                out.append("%s (%r): a CC BY licence that is not the canonical CC-BY-4.0" % (s["name"], s["license"]))
+            elif s["license"] not in NO_NOTICE_LICENCES:
+                out.append("%s (%r): a licence this check does not know; add it to ATTRIBUTION_LICENCES or "
+                           "NO_NOTICE_LICENCES after the legal review" % (s["name"], s["license"]))
             continue
-        seen.add(key)
+        marker = LICENCE_TEXT_MARKERS.get(s["license"])
+        if marker is not None and _squash(marker) not in squashed:
+            out.append("%s (%s): the %s licence text is not in NOTICE" % (s["name"], s["license"], s["license"]))
         try:
             repo = repo_url(s["url"])
         except ValueError:

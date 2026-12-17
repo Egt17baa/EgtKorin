@@ -112,10 +112,27 @@ El flujo `lists.yml` solo se puede lanzar a mano desde la pestaña Actions cuand
 principal (`main`). Por tanto:
 
 1. Fusione la rama de trabajo en `main` (con `data/keys/lists.pub` y el secreto ya creados).
-2. **Actions → lists → Run workflow** (sin marcar `dry_run`).
+2. **Actions → lists → Run workflow** (sin marcar `dry_run` y **marcando `bootstrap`**). Sin
+   manifiesto publicado no hay con qué comparar (`--previous`), y el flujo solo publica en ese estado
+   si se lo pide a mano con `bootstrap`; revise el resultado (apartado 1.7).
 3. Las ejecuciones por `push` en cualquier rama son **siempre de prueba** (usan una clave desechable
    que solo existe durante esa ejecución) y nunca publican. La ejecución programada diaria (04:41 UTC)
-   publica cuando existen el secreto y la clave pública.
+   publica cuando existen el secreto y la clave pública **y** la release `lists-current` tiene un
+   manifiesto firmado que verifica **y** un `build.out` de ese mismo manifiesto; si le falta algo de
+   eso, falla sin publicar nada (apartado 1.11).
+4. `build.out` es la salida de `korin lists build` (una línea `source <id> entries=<n> skipped=<m>` por
+   fuente), con una primera línea `manifest-sha256 <hex>` que la ata al `manifest.json` de esa misma
+   compilación (`scripts/plan_publish.py stamp`). Se publica en `lists-current` junto al manifiesto y la
+   siguiente ejecución la pasa a `korin` como `--previous-sources` (control de encogimiento **por
+   fuente**: una fuente que pierde demasiadas entradas, o se queda vacía, para la publicación). La
+   ejecución con `bootstrap` publica el primer `build.out`. **Límite:** `build.out` no va firmado; su
+   cabecera solo dice de qué manifiesto es. Quien tenga permiso de escritura en el repositorio podría
+   subir uno con recuentos falsos, pero ese permiso ya le deja cambiar el propio flujo. Firmarlo, o
+   llevar los recuentos dentro del manifiesto firmado, queda para el Plan 6 (pendientes RCI3-M1).
+5. Salida de `korin lists build`: **2** = falló un control de seguridad (encogimiento total o por
+   fuente, mínimo de entradas, demasiadas entradas excluidas o líneas descartadas): no se publica nada y
+   hay que revisar las fuentes; **1** = error de uso o de entrada: hay que arreglar el flujo o sus datos.
+   En ambos casos el trabajo `build` falla con un `::error::` que lo dice.
 
 El flujo tiene tres trabajos: `build` (solo lectura, sin secretos) descarga las fuentes y construye las
 listas; `sign` (solo lectura, entorno `lists`; único que recibe `LISTS_SIGNING_KEY`) compila `korin` desde
@@ -198,10 +215,12 @@ Si sospecha que la clave se ha filtrado (equipo infectado, copia perdida, secret
    manifiesto firmado por quien tenga la clave robada. Haga en su lugar una recuperación como la
    del apartado 1.11, pero completa: borre a mano todos los ficheros de la release `lists-current`
    (en la web de GitHub, Releases → editar → quitar los *assets*), ponga la clave nueva en `data/keys/lists.pub` y el
-   secreto nuevo, y ejecute el flujo. Sin manifiesto publicado el flujo lo trata como primera
-   ejecución. **Riesgo:** esa primera ejecución no aplica `--previous` ni `--min-ratio`, así que no
-   detecta una lista que haya perdido entradas por error; revise el resultado con cuidado antes de
-   fiarse de él.
+   secreto nuevo, y ejecute el flujo a mano (**Actions → lists → Run workflow** marcando
+   `bootstrap`). Sin manifiesto publicado el flujo no publica nada salvo con `bootstrap` (la
+   ejecución programada falla hasta entonces). **Riesgo:** esa ejecución no aplica `--previous` ni
+   `--min-ratio`, así que no detecta una lista que haya perdido entradas por error; antes de
+   lanzarla, haga un ensayo (`dry_run` marcado) y revise sus listas y el resumen por fuente, y revise
+   otra vez lo publicado después (la ejecución con `bootstrap` vuelve a construir; apartado 1.11).
 6. Añada un aviso en `SECURITY.md` (sección «Claves de firma») con la fecha y lo que deben hacer los
    usuarios.
 7. Riesgo específico: con la clave robada se puede firmar un manifiesto con un `generated_at` muy en
@@ -234,16 +253,31 @@ build rompería la reproducibilidad de la APK.
 
 ### 1.11 Recuperación de una publicación interrumpida
 
-La publicación sustituye `manifest.sig` y después `manifest.json`, cada uno subido justo después de
-borrar el anterior. Si se interrumpe en ese hueco (error de red o de GitHub), la release queda a
+La publicación sustituye `build.out`, después `manifest.sig` y después `manifest.json`, cada uno subido
+justo después de borrar el anterior. Si se interrumpe en ese hueco (error de red o de GitHub), la release queda a
 medias. Los clientes no corren peligro: una firma que no casa con el manifiesto se rechaza y
 conservan sus listas.
 
 - **Falta uno de los dos** (`manifest.json` o `manifest.sig`), **o no queda ninguno pero sí ficheros
-  de lista**: la siguiente ejecución lo detecta sola, muestra el aviso «estado incompleto de una
-  publicación interrumpida; se construye sin --previous» y continúa. No hace falta hacer nada; esa
-  ejecución no aplica `--previous` ni `--min-ratio` (los clientes siguen comprobando la firma y su
-  propio anti-retroceso).
+  de lista**, **o no existe la release**: no hay manifiesto con el que comparar, así que la siguiente
+  ejecución que fuera a publicar (también la programada) **falla en el paso `previous manifest` sin
+  publicar nada** (fallo seguro: sin `--previous` no hay anti-retroceso, ni control de encogimiento,
+  ni de listas desaparecidas). Los clientes conservan sus listas. Pasos:
+  1. Descarte un compromiso de la clave (apartado 1.9) si hay algo en la release que no reconoce.
+  2. Lance un ensayo (**Actions → lists → Run workflow** con `dry_run` marcado) y revise el resumen
+     por fuente y las listas construidas.
+  3. Si están bien, lance **Run workflow** marcando `bootstrap` (sin `dry_run`): solo esa ejecución
+     manual publica sin `--previous` ni `--min-ratio`. **Esa ejecución vuelve a descargar las fuentes y a
+     construir las listas**: lo que publica no es el ensayo que revisó, sino una compilación nueva (las fuentes
+     pueden haber cambiado entre medias). Revise otra vez, después de publicar, la release (apartado 1.7) y el
+     resumen por fuente de esa ejecución; si algo está mal, vuelva a este apartado.
+- **Están los dos y verifican, pero falta `build.out` o no es de ese manifiesto** (su primera línea
+  `manifest-sha256` no coincide, o sus líneas `source` no se pueden leer): estado `nosources`. Sin los
+  recuentos por fuente no hay control de encogimiento por fuente, así que, igual que sin manifiesto,
+  **no se publica nada** salvo con una ejecución manual con `bootstrap`. Es lo que pasa **una vez** al
+  introducir `build.out` (la release publicada antes no lo tiene): la ejecución programada falla hasta
+  que la persona propietaria siga los pasos 1 a 3 del caso anterior. También puede pasar si una
+  publicación se interrumpe justo después de sustituir `build.out`.
 - **Están los dos pero no verifican** ni con `lists.pub` ni con `lists-previous.pub` (p. ej. firma
   nueva junto al manifiesto viejo): el trabajo `build` falla en el paso `previous manifest` y remite
   aquí. Pasos:
@@ -254,9 +288,8 @@ conservan sus listas.
      Releases → `lists-current` → editar → quitar esos dos *assets*; o
      `gh release delete-asset lists-current manifest.json --repo Egt17baa/EgtKorin` y lo mismo con
      `manifest.sig`). Deje los ficheros de lista.
-  3. Vuelva a ejecutar el flujo (**Actions → lists → Run workflow**). Encontrará solo ficheros de
-     lista, avisará del estado incompleto y publicará sin `--previous` ni `--min-ratio`; revise el
-     resultado (apartado 1.7) antes de fiarse de él.
+  3. Siga los pasos 2 y 3 del caso anterior: la release ya solo tiene ficheros de lista, y solo una
+     ejecución manual con `bootstrap` publica sin `--previous` ni `--min-ratio`.
 
 ## 2. Clave de firma de la APK
 
@@ -357,10 +390,10 @@ Limitaciones que debe conocer:
 
 - La rotación v3 solo se aplica en Android 9 (API 28) o superior; por defecto, la clave rotada se
   usa en el bloque v3.1 de Android 13 (API 33) o superior, de ahí `--rotation-min-sdk-version 28`.
-  Con `--next-signer` y `--lineage`, los bloques v1/v2 se firman con la clave **antigua**, así que
-  los dispositivos anteriores a Android 9 (la app admite desde la API 26) siguen actualizando con el
-  certificado antiguo, sin desinstalar: simplemente no ven la rotación. Por eso, en ellos la clave
-  antigua sigue siendo la que cuenta y debe seguir guardándose con el mismo cuidado.
+  Con `--next-signer` y `--lineage`, los bloques v1/v2 se firman con la clave **antigua**, que solo
+  leen los dispositivos anteriores a Android 9. Como la app admite desde la API 34, ninguno de ellos
+  puede instalarla, así que hoy esa limitación no afecta a nadie. Aun así, la clave antigua se sigue
+  guardando con el mismo cuidado mientras exista el linaje.
 - La rotación **no protege** a quienes sigan confiando solo en un certificado antiguo filtrado: quien
   tenga la clave robada puede firmar una APK maliciosa con ella y esos usuarios la verían como una
   actualización legítima hasta que pasen a la APK con el lineage. Rotar es útil para sustituir una

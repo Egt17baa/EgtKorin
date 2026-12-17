@@ -466,6 +466,10 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
    Echap). Con la suspensión se retiran sus nombres de `NOTICE` y del `README.md` en la siguiente publicación, como en
    la retirada del crédito (abajo).
 
+   **Peticiones de los autores de una fuente** (crédito, licencia, dejar de usarla): por un *issue* con la plantilla
+   «Licencia o crédito de una fuente de datos» (`.github/ISSUE_TEMPLATE/licencia-o-credito.yml`), o por el canal
+   que la fuente prefiera; la plantilla «Dominio bloqueado por error» del §4.2 sigue pendiente (P6-02).
+
    **Retirada del crédito a petición** (condición (g) de la ficha de Echap; §3(a)(3) CC BY 4.0). Si Echap pide que se
    retire su crédito, en la siguiente publicación se quita su nombre de `NOTICE`, del `README.md`, del `name` del
    manifiesto (que pasa a «stalkerware-indicators (hashes)» / «stalkerware-indicators (C2 domains)») y de su fila del
@@ -478,6 +482,12 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
 4. **Procedencia no auditable al 100 %.** ShadowWhisperer y Anudeep declaran que sus listas son
    propias; no es verificable línea a línea. El riesgo es bajo (datos fácticos sueltos no son
    obras) y se mitiga con la revisión periódica y con el canal de reclamación.
+5. **abuse.ch.** Si el proyecto ya creó una cuenta en abuse.ch, el uso no comercial con
+   autenticación no está prohibido, pero **la redistribución de derivados sí**, sin
+   consentimiento expreso; no debe publicarse ningún dato de URLhaus ni de MalwareBazaar.
+   **Ninguna fuente aprobada necesita clave de acceso: el secreto de repositorio
+   `ABUSECH_AUTH_KEY` no es necesario y no debe crearse** (Task 7, paso 4, queda sin ese
+   secreto). Todas las entradas de `data/sources.json` llevan `auth: null`.
 6. **Unlicense, derechos *sui generis* y derechos morales.** La Unlicense dedica el «copyright
    interest» en el «software»; no menciona el derecho *sui generis* del fabricante de bases de
    datos (art. 7 Directiva 96/9/CE; arts. 133 a 137 TRLPI), que es el derecho relevante para una
@@ -490,12 +500,6 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
    recomienda CC0 o PDDL precisamente por esto. **Condición:** la aprobación se mantiene; el
    riesgo se revisa cada seis meses (§4.3) y, de forma opcional, se pide a ShadowWhisperer una
    declaración expresa que cubra los derechos sobre bases de datos o un aviso CC0.
-5. **abuse.ch.** Si el proyecto ya creó una cuenta en abuse.ch, el uso no comercial con
-   autenticación no está prohibido, pero **la redistribución de derivados sí**, sin
-   consentimiento expreso; no debe publicarse ningún dato de URLhaus ni de MalwareBazaar.
-   **Ninguna fuente aprobada necesita clave de acceso: el secreto de repositorio
-   `ABUSECH_AUTH_KEY` no es necesario y no debe crearse** (Task 7, paso 4, queda sin ese
-   secreto). Todas las entradas de `data/sources.json` llevan `auth: null`.
 7. **App marcada por error** (dictamen de 2026-12-09, I3). Es el cauce de rectificación del desarrollador de una app
    que la pestaña «Apps» muestra como coincidencia con malware conocido (el §4.2 cubre los dominios bloqueados;
    `README.md` enlaza este apartado):
@@ -1029,14 +1033,22 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   `license: "CC-BY-4.0"`; y `id: "echap-stalkerware-domains"`, `kind: "malware"`,
   `format: "domains"`, `url` la de `generated/hosts`, `archive: null`, `auth: null`,
   `license: "CC-BY-4.0"`. Ambas con `legal: "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"`.
-- **Condiciones abiertas** (cada una con su dueño; la revisión final de la Tarea 29 del Plan 5b copia esta lista al
-  fichero de pendientes del plan, `docs/superpowers/plans/…-pendientes-plan-5b.md`, que crea esa revisión: aún no
-  existe):
+- Seguridad de las víctimas: abierta
+  (Línea marcador, la de arriba, con este formato exacto: un guion, un espacio, el texto fijo y `abierta` o
+  `cerrada` tras los dos puntos, sola en su línea y una sola vez en todo este fichero; ninguna otra línea del
+  fichero puede contener ese texto fijo. La lee `scripts/test_data_files.py` (`EchapVictimSafetyGate`): «abierta»
+  hace fallar el test en `main` y en un pull request a `main`; «cerrada» lo deja pasar. Si no está la línea, está
+  reformulada o está repetida, el test falla en todas partes. La condición de la lista lleva el id
+  `[ECHAP-VICTIMAS]`: con «abierta» debe estar en la lista; con «cerrada», en ninguna. El commit de cierre del plan
+  C1 (ii) cambia «abierta» por «cerrada» y quita la condición de la lista.)
+- **Condiciones abiertas** (cada una con su dueño; la lista está copiada, una a una, en el fichero de
+  pendientes del Plan 5b, `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`, y
+  `scripts/test_docs_lists.py` comprueba que cada condición está allí):
   - (f) el aviso legal futuro lleva la salvedad sobre datos de terceros — plan que redacte el aviso legal.
   - (g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 (§4.3).
   - Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada Echap —
     procedimiento de release del Plan 6 (ver `docs/android.md`, «Publicar»).
-  - Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse (ni en una release del APK ni
+  - [ECHAP-VICTIMAS] Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse (ni en una release del APK ni
     en las listas, que solo se publican desde `main`) hasta que esté hecho el plan de protección contra apps espía
     (C1 (ii) del dictamen `docs/legal/dictamenes/2026-12-12-revision-final-plan-5b.md`, su I3; decisiones del
     director 6 §18). La parte mínima, C1 (i), ya está (Tarea 29 del Plan 5b: sin «Desinstalar» en el aviso,

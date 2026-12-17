@@ -337,8 +337,11 @@ Antes de tocar nada se valida `--dir`: `manifest.sig` de exactamente 64 bytes, y
 manifiesto debe casar exactamente con `<kind>-<16 hex>.kfl|.khs` (`kind` uno de `ads`, `trackers`,
 `phishing`, `malware`, `hashes`; hex en minúsculas; sin rutas), existir y coincidir en `size` y
 `sha256`; si no, error 1. También debe poder leerse el fichero `--notice` (por defecto `NOTICE` del
-repositorio) y no estar vacío. Solo se publican esos ficheros más `manifest.json` y
-`manifest.sig`; los bytes subidos son los ya validados.
+repositorio) y no estar vacío. `build.out` (la salida de `korin lists build` con una primera línea
+`manifest-sha256 <hex>` del `manifest.json` de `--dir`, escrita por `scripts/plan_publish.py stamp`) es
+obligatorio y debe tener esa línea correcta y al menos una línea `source <id> entries=<n> skipped=<m>`
+bien formada. Solo se publican esos ficheros más `manifest.json`, `manifest.sig` y `build.out`; los bytes
+subidos son los ya validados.
 
 Orden obligatorio:
 
@@ -346,26 +349,31 @@ Orden obligatorio:
    una con su licencia, y enlazan `NOTICE` y `docs/legal/fuentes-de-datos.md` en la rama `main` del
    repositorio; si la release ya existe con otras notas, se actualizan.
 2. Subir cada fichero de lista que no exista ya con ese nombre (el nombre lleva su hash: nunca se
-   sobrescribe un fichero). Un fichero ya presente solo se conserva si su `state` es `uploaded` y su
-   tamaño coincide; si no, se borra y se vuelve a subir. Después se adjunta `NOTICE` como asset
+   sobrescribe un fichero). Un fichero ya presente solo se conserva si su `state` es `uploaded`, su
+   tamaño coincide y, descargado, su SHA-256 es el del fichero local (auditoría general M2); si no, o si no
+   se puede descargar, se borra y se vuelve a subir. Después se adjunta `NOTICE` como asset
    `NOTICE.txt` (atribución para quien descargue solo la release); se sustituye solo si su contenido
    cambia. Si algo falla aquí, el manifiesto publicado no se toca.
-3. Borrar `manifest.sig` antiguo y subir el nuevo; después borrar `manifest.json` antiguo y subir el
-   nuevo (firma primero). Cada subida va justo después de su borrado, sin ninguna otra llamada en
+3. Borrar `build.out` antiguo y subir el nuevo; después borrar `manifest.sig` antiguo y subir el nuevo;
+   después borrar `manifest.json` antiguo y subir el nuevo (firma antes que manifiesto). `build.out` va
+   atado por SHA-256 al manifiesto nuevo: si la publicación se interrumpe tras subirlo, no casa con el
+   manifiesto que sigue publicado y la siguiente ejecución lo rechaza (estado `nosources`, no publica
+   sin `bootstrap`). Cada subida va justo después de su borrado, sin ninguna otra llamada en
    medio, para que el hueco sea mínimo. Un cliente que descargue entre medias obtiene firma y
    manifiesto que no casan y conserva sus listas (fallo seguro). Si la publicación se interrumpe en
    este paso, la siguiente ejecución de `lists.yml` lo detecta (falta uno de los dos, o solo quedan
-   ficheros de lista) y construye sin `--previous`; si están los dos pero no verifican, falla y
-   remite a `docs/claves.md` §1.11 («Recuperación»).
+   ficheros de lista) y no publica nada (falla) salvo en una ejecución manual con `bootstrap`, que
+   construye sin `--previous`; si están los dos pero no verifican, falla y remite a
+   `docs/claves.md` §1.11 («Recuperación»).
 4. Borrar solo los ficheros que no referencia ni el manifiesto nuevo ni el anterior (el
    `manifest.json` que había en la release antes de publicar). Si no había manifiesto anterior, el
    conjunto previo es vacío; si no se puede leer, no se borra nada. Solo se borran ficheros con nombre
-   `<kind>-<16 hex>.kfl|.khs`; cualquier otro asset de la release (incluido `NOTICE.txt`) se deja
+   `<kind>-<16 hex>.kfl|.khs`; cualquier otro asset de la release (incluidos `NOTICE.txt` y `build.out`) se deja
    intacto. Los nombres
    duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
 
 Si una subida reintentada responde 422 (`already_exists`), se vuelve a listar y se da por buena si
-existe un asset del mismo nombre, `uploaded` y del mismo tamaño. Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan
+existe un asset del mismo nombre, `uploaded`, del mismo tamaño y con el mismo SHA-256. Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan
 errores de red y 5xx (3 intentos, con espera creciente); un 4xx falla de inmediato. Cualquier fallo
 termina con una línea `error: …` en stderr y código 1.
 
@@ -1284,7 +1292,7 @@ hashes, así que no puede dejar fuera precisamente la entrada que la app reconoc
    parecen ejecutables o instalables (ELF, PE, DEX o ZIP, como un APK o un JAR), después el resto,
    cada grupo en su orden; una entrada cuyo hash ya tiene otra anterior se deja fuera (su hash ya va);
 2. **acorta las rutas** de hallazgos y entradas, todas a la misma longitud, la mayor que cabe: una
-   ruta acortada es `…` y sus últimos bytes (el nombre de la entrada), nunca vacía;
+   ruta acortada es como mucho `…` y sus últimos bytes (el nombre de la entrada); puede quedar solo `…`, nunca vacía;
 3. si ni con las rutas más cortas cabe, **deja fuera**, cada cosa desde el final y hasta que quepa:
    los permisos que no son `android.permission.*` (la puntuación de riesgo solo lee esos); las entradas
    que ni tienen hallazgo ni parecen ejecutables; los hallazgos salvo el primero (un archivo con
@@ -1440,7 +1448,7 @@ compilar (`compile_error!`) si cualquier configuración lo cambia a `abort`. El 
 `bad signature`, `file hash does not match manifest`). Si ya hay una excepción Java pendiente (p.
 ej. `OutOfMemoryError`), se deja esa.
 
-Las `.so` de Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `minSdk` 26) se enlazan con
+Las `.so` de Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `minSdk` 34) se enlazan con
 `-z max-page-size=16384` (`core/.cargo/config.toml`): todos los segmentos `LOAD` tienen alineación
 `0x4000` (páginas de 16 KB). Cargo lee esa configuración desde el directorio actual y una variable
 `RUSTFLAGS` la sustituye: compilar desde `core/` y sin `RUSTFLAGS`. La feature `jvm-test` (prueba en

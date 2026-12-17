@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE. -->
 # Dictamen: ampliación de fuentes de datos (lista corta de 20 candidatas)
 
 - **Fecha:** 11 de diciembre de 2026

@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+#
+# Puerta de la primera release (`v*`), comprobada por máquina: `scripts/release_gate.py`, que `release.yml` ejecuta
+# antes de firmar nada (auditoría general I5). Cada entrada es un «obligatorio antes de la primera `v*`» de las
+# listas de pendientes. La release solo se firma y publica si TODAS tienen `closed = true` y una `evidence` no vacía
+# (commit, prueba o documento que lo demuestra). Quitar una entrada no sirve: los ids obligatorios están también en
+# `REQUIRED_IDS` del script. Para cerrar una, cámbiela aquí en un commit revisado, con la prueba en `evidence`.
+# Además el script exige que el commit esté en `main`, que `android.yml` y `core.yml` hayan terminado en verde sobre
+# ese mismo commit y que `verify-signatures` sea `true`.
+
+[[item]]
+id = "DEP-001"
+what = "Verificación de firmas PGP de Gradle: android/gradle/verification-metadata.xml con verify-signatures=true y trusted-keys curadas (= DEP-12-02, DEP-5a-04, auditoría general A-M8)"
+source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md (DEP-001); 2026-12-08-pendientes-plan-4.md (DEP-12-02); 2026-12-09-pendientes-plan-5a.md (DEP-5a-04)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "CRY-002"
+what = "Etiqueta ancestro de main (lo comprueba ya release_gate.py) y, si hay más de una persona, revisor obligatorio en el entorno release: el titular confirma la regla del entorno y el ruleset de etiquetas v*. La puerta (release.yml, release_gate.py y este fichero) se lee del commit etiquetado: una etiqueta v* sobre un commit cuyo release.yml quite el job gate firmaría igual; solo el ruleset de etiquetas v* (solo el titular las crea) y el revisor del entorno release lo impiden"
+source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md (CRY-002 resto)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "FINAL3-M6"
+what = "release.yml falla en modo release si verify-signatures es false"
+source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md (Final M6)"
+closed = true
+evidence = "scripts/release_gate.py check_verification_metadata, job gate de release.yml (auditoría general I5); scripts/test_release_gate.py MetadataTest"
+
+[[item]]
+id = "FINAL3-M4"
+what = "aapt2: permisos y manifiesto fijados sobre la APK de release"
+source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md (Final M4)"
+closed = true
+evidence = "release.yml, job verify-signed, paso «pinned permissions and manifest (signed APK)» con scripts/check_apk_manifest.py"
+
+[[item]]
+id = "CRY-004"
+what = "Instantánea de listas de la APK anclada (lock, generated_at futuro rechazado) y nombrada en las notas de la release"
+source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md (CRY-004)"
+closed = true
+evidence = "android/lists-snapshot.lock y scripts/fetch_snapshot.py (scripts/test_fetch_snapshot.py); release.yml, paso «create release» (SHA-256 y generated_at del manifest.json empaquetado)"
+
+[[item]]
+id = "PLAN3-NOTICES"
+what = "Avisos de terceros en la app (pantalla Licencias, LICENSES/, NOTICE) comprobados sobre la APK que se publica"
+source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md («Avisos de terceros… antes de la primera versión»); dictamen 2026-12-11-cambio-a-gpl-3.0-only §4.6/§4.8"
+closed = false
+evidence = ""
+
+[[item]]
+id = "PLAN3-PRIVACY"
+what = "Política de privacidad redactada por el abogado digital (titular Egt17baa)"
+source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md; handoff sdd-plan-3 final-review.md"
+closed = false
+evidence = ""
+
+[[item]]
+id = "CRY-011"
+what = "CODEOWNERS para data/keys/**, scripts/check_apk_cert.py y .github/workflows/**; comprobación cruzada de claves; fetch_snapshot.py con varias claves"
+source = "docs/superpowers/plans/2026-12-08-pendientes-plan-4.md (CRY-011)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "CRY-013"
+what = "DNS de salida en claro y «DNS privado: Automático»: texto en el primer arranque del filtro, en Ajustes y en la política de privacidad (auditoría general A-I7)"
+source = "docs/superpowers/plans/2026-12-08-pendientes-plan-4.md (CRY-013)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "PLAN4-M9"
+what = "Room: exportSchema y estrategia de migración comprobada"
+source = "docs/superpowers/plans/2026-12-08-pendientes-plan-4.md (M9); auditoría general A-M7"
+closed = false
+evidence = ""
+
+[[item]]
+id = "PLAN4-I6"
+what = "PUERTA OBLIGATORIA: la APK R8 (release o prueba) se ha ejecutado en un dispositivo (arranque, VPN concedida, filtro Active, sin FATAL EXCEPTION)"
+source = "docs/superpowers/plans/2026-12-08-pendientes-plan-4.md (I6); auditoría general A-M9"
+closed = false
+evidence = ""
+
+[[item]]
+id = "P6-01"
+what = "check_notice_covers.py y la comparación de los activos legales (cmp) sobre la APK de release y en el job de prueba"
+source = "docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md (P6-01)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "P6-03"
+what = "Un ensayo de release.yml (dry run) antes de la primera etiqueta v* (= «Registro (7)» del Plan 4, CI-P09)"
+source = "docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md (P6-03); 2026-12-08-pendientes-plan-4.md (Registro (7))"
+closed = false
+evidence = ""
+
+[[item]]
+id = "P6-05"
+what = "Ninguna release desde un commit anterior a la Tarea 7c una vez publicada Echap"
+source = "docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md (P6-05)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "P6-06"
+what = "La lista manual de docs/android.md («Comprobaciones manuales pendientes») ejecutada en móviles reales, incluidas «siempre activa» y el bloqueo sin VPN"
+source = "docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md (P6-06); 2026-12-08-pendientes-plan-4.md (M10)"
+closed = false
+evidence = ""

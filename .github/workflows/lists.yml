@@ -18,6 +18,10 @@ on:
         description: 'Build and sign (real key, main only), but do not publish'
         type: boolean
         default: false
+      bootstrap:
+        description: 'Publish even with no verified manifest in lists-current (first publish or recovery, docs/claves.md §1.11): no --previous checks'
+        type: boolean
+        default: false
 # Only runs on main can use the production key (CRY-001): a push, or a schedule
 # or manual run on any other ref, is a dry run with a throwaway key. Dry runs
 # get a group per ref so a burst of them cannot displace the pending scheduled
@@ -98,69 +102,67 @@ jobs:
           ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
           set -eu
-          reason=""
-          add() { if [ -n "$reason" ]; then reason="$reason; $1"; else reason="$1"; fi; }
-          sign=true
-          if [ "$EVENT" = push ]; then
-            sign=false; add "push event (always a dry run with a throwaway key)"
-          elif [ "$ON_MAIN" != true ]; then
-            sign=false; add "not the main branch: the production key is only used on main (dry run with a throwaway key)"
-          fi
           has_pub=false
-          if [ -f data/keys/lists.pub ]; then has_pub=true; else sign=false; add "data/keys/lists.pub is missing"; fi
-          publish=$sign
-          if [ "$EVENT" = workflow_dispatch ] && [ "$INPUT_DRY_RUN" = true ]; then publish=false; add "dry_run requested"; fi
-          if [ "$publish" = true ]; then reason="publishing (if the sign job has the key)"; fi
-          {
-            echo "SIGN=$sign"
-            echo "HAS_PUB=$has_pub"
-            echo "PUBLISH=$publish"
-            echo "REASON=$reason"
-          } >> "$GITHUB_ENV"
-          { echo "sign=$sign"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
+          if [ -f data/keys/lists.pub ]; then has_pub=true; fi
+          python3 -I scripts/plan_publish.py plan --event "$EVENT" --on-main "$ON_MAIN" --has-pub "$has_pub" \
+            --dry-run "${INPUT_DRY_RUN:-}" > "$RUNNER_TEMP/plan.env"
+          cat "$RUNNER_TEMP/plan.env"
+          cat "$RUNNER_TEMP/plan.env" >> "$GITHUB_ENV"
+          sed -n 's/^SIGN=/sign=/p; s/^PUBLISH=/publish=/p' "$RUNNER_TEMP/plan.env" >> "$GITHUB_OUTPUT"
       # Chooses --previous (read-only token). States of the lists-current release:
-      # - no release, or no manifest.json, manifest.sig nor list file: first run;
-      # - exactly one of manifest.json/manifest.sig, or only list files: what an
-      #   interrupted publish leaves. Warn and build without --previous; clients
-      #   still check the signature and their own anti-rollback;
+      # - no release ("none"), or no manifest.json, manifest.sig nor list file
+      #   ("first"), or exactly one of manifest.json/manifest.sig, or only list
+      #   files ("incomplete": an interrupted publish, assets removed by hand):
+      #   there is no baseline. A run that would publish fails here (nothing is
+      #   built, signed or published) unless it is a workflow_dispatch with the
+      #   bootstrap input (audit I3; scripts/plan_publish.py, docs/claves.md
+      #   §1.6/§1.11). A run that does not publish builds without --previous;
       # - both present: they must verify with lists.pub (or lists-previous.pub
       #   during a rotation), otherwise the job fails and points to the manual
       #   recovery in docs/claves.md (§1.11 «Recuperación»). Published assets with no
-      #   data/keys/lists.pub also fail: the state cannot be verified.
+      #   data/keys/lists.pub also fail: the state cannot be verified;
+      # - both verify but build.out (per-source counts, stamped with that
+      #   manifest's sha256) is missing or foreign ("nosources"): treated like no
+      #   baseline, since korin needs --previous-sources with --previous.
       - name: previous manifest
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          INPUT_BOOTSTRAP: ${{ inputs.bootstrap }}
         run: |
           set -eu
           prev="$RUNNER_TEMP/prev"
           mkdir "$prev"
-          if ! gh api "repos/$REPO/releases/tags/lists-current" >"$RUNNER_TEMP/rel.json" 2>"$RUNNER_TEMP/rel.err"; then
-            if grep -q 'HTTP 404' "$RUNNER_TEMP/rel.err"; then
-              echo "No lists-current release: first run."
-              echo "PREVIOUS=" >> "$GITHUB_ENV"
-              exit 0
-            fi
+          if gh api "repos/$REPO/releases/tags/lists-current" >"$RUNNER_TEMP/rel.json" 2>"$RUNNER_TEMP/rel.err"; then
+            state=$(python3 -I -c 'import json,sys; sys.path.insert(0, sys.argv[2]); from publish_lists import release_state; print(release_state(a["name"] for a in json.load(open(sys.argv[1])).get("assets", [])))' "$RUNNER_TEMP/rel.json" "$PWD/scripts")
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/rel.err"; then
+            state=none
+          else
             echo "::error::cannot query the lists-current release"
             exit 1
           fi
-          state=$(python3 -c 'import json,sys; sys.path.insert(0, "scripts"); from publish_lists import release_state; print(release_state(a["name"] for a in json.load(open(sys.argv[1])).get("assets", [])))' "$RUNNER_TEMP/rel.json")
-          case "$state" in
-            first)
-              echo "Release has no manifest and no lists: first run."
-              echo "PREVIOUS=" >> "$GITHUB_ENV"
-              exit 0
-              ;;
-            incomplete)
-              msg="estado incompleto de una publicación interrumpida; se construye sin --previous"
-              echo "::warning::lists-current: $msg"
-              echo "- Aviso: $msg" >> "$GITHUB_STEP_SUMMARY"
-              echo "PREVIOUS=" >> "$GITHUB_ENV"
-              exit 0
-              ;;
-            complete) ;;
-            *) echo "::error::unknown release state"; exit 1 ;;
-          esac
+          echo "lists-current state: $state"
+          # Exits 1 (job red, nothing signed or published) for a publishing run with no baseline; for a run
+          # allowed to go on without one, sets PREVIOUS= and ends the step.
+          decide() {
+            local decision msg
+            decision=$(python3 -I scripts/plan_publish.py baseline --state "$1" --event "$EVENT" \
+              --publish "$PUBLISH" --bootstrap "${INPUT_BOOTSTRAP:-}")
+            printf '%s\n' "$decision"
+            case "$(printf '%s\n' "$decision" | tail -n 1)" in
+              previous) ;;
+              none)
+                msg=$(printf '%s\n' "$decision" | head -n 1)
+                echo "::warning::lists-current: $msg"
+                echo "- Aviso: $msg" >> "$GITHUB_STEP_SUMMARY"
+                echo "PREVIOUS=" >> "$GITHUB_ENV"
+                exit 0
+                ;;
+              *) echo "::error::unexpected baseline decision"; exit 1 ;;
+            esac
+          }
+          decide "$state"
           if [ "$HAS_PUB" != true ]; then
             echo "::error::lists are published but data/keys/lists.pub is missing; cannot verify the previous manifest"
             exit 1
@@ -181,6 +183,24 @@ jobs:
             echo "::error::the published manifest.json and manifest.sig do not verify with lists.pub or lists-previous.pub. Check for a key compromise, then follow docs/claves.md §1.11 «Recuperación» (delete both assets from lists-current by hand and re-run)."
             exit 1
           fi
+          # Per-source counts of the published build (build.out, stamped with this manifest's sha256), for
+          # korin's per-source shrink check (--previous-sources). Missing or not matching this manifest: state
+          # "nosources", which, like no baseline at all, never publishes without the manual bootstrap. Only
+          # downloaded when the release lists it at 1 MiB or less (plan_publish.MAX_BUILD_OUT); else it is missing.
+          if python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "build.out" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json"; then
+            gh release download lists-current --repo "$REPO" --dir "$prev" -p build.out
+          fi
+          rc=0
+          python3 -I scripts/plan_publish.py sources --build-out "$prev/build.out" --manifest "$prev/manifest.json" \
+            --out "$prev/sources.txt" > "$RUNNER_TEMP/sources.msg" || rc=$?
+          case "$rc" in
+            # sources.txt = the manifest-sha256 line, then the source lines. korin compares that line with the
+            # sha256 of --previous, which is this same $prev/manifest.json (downloaded once, never rewritten).
+            0) echo "PREVIOUS_SOURCES=$prev/sources.txt" >> "$GITHUB_ENV" ;;
+            3) echo "build.out unusable: $(cat "$RUNNER_TEMP/sources.msg")"; decide nosources
+               echo "::error::unexpected baseline decision for nosources"; exit 1 ;;
+            *) echo "::error::cannot check build.out"; exit 1 ;;
+          esac
           echo "PREVIOUS=$prev/manifest.json" >> "$GITHUB_ENV"
           # Stable names (docs/formats.md, «Nombres estables»): fetch the KFL2
           # files the verified manifest names, so an unchanged list keeps its
@@ -225,9 +245,13 @@ jobs:
           out="$RUNNER_TEMP/out"
           prev=()
           if [ -n "${PREVIOUS:-}" ]; then
-            prev=(--previous "$PREVIOUS")
+            # korin requires --previous-sources with --previous (per-source shrink check, fails closed).
+            prev=(--previous "$PREVIOUS" --previous-sources "$PREVIOUS_SOURCES")
             if [ -n "${PREVIOUS_DIR:-}" ]; then prev+=(--previous-dir "$PREVIOUS_DIR"); fi
           fi
+          # Exit 2: a safety check failed (shrink, floor, exclusion, skipped lines): nothing is published.
+          # Exit 1: usage or input error: fix the workflow. Either way the job fails here.
+          rc=0
           "$KORIN" lists build \
             --sources data/sources.json \
             --downloads "$RUNNER_TEMP/downloads" \
@@ -237,7 +261,15 @@ jobs:
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --min-ratio 0.5 \
             --hashes-allow data/hashes-allow.txt \
-            "${prev[@]}" | tee "$RUNNER_TEMP/build.out"
+            "${prev[@]}" > "$RUNNER_TEMP/build.out" || rc=$?
+          cat "$RUNNER_TEMP/build.out"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::$(python3 -I scripts/plan_publish.py build-exit --rc "$rc")"
+            exit "$rc"
+          fi
+          # build.out goes with the lists (and is published with the manifest) for the next run's --previous-sources.
+          python3 -I scripts/plan_publish.py stamp --report "$RUNNER_TEMP/build.out" --manifest "$out/manifest.json" \
+            --out "$out/build.out"
           ls -l "$out"
       # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), found by its URL prefix, never by its name (its
       # credit may be removed on request, docs/legal/fuentes-de-datos.md §4.3). Fails if the manifest does not have
@@ -291,6 +323,10 @@ jobs:
           # Release notes: with a CC-BY-4.0 source in the manifest, the body publish_lists.py would write carries
           # CC_BY_SENTENCE (computed here, not read from the dry-run output).
           python3 -I -c 'import json,sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; lic = manifest_licences(json.load(open(sys.argv[1], encoding="utf-8"))); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")' "$RUNNER_TEMP/out/manifest.json"
+      # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of
+      # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
+      - name: NOTICE covers the built lists
+        run: python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE
       # What leaves this job for the sign job is manifest.json alone; the publish
       # job gets the list files. Nothing is signed yet, so manifest.sig is not
       # allowed here; anything but the expected names aborts.
@@ -299,7 +335,7 @@ jobs:
         run: |
           set -eu
           shopt -s dotglob nullglob
-          re='^((ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)|manifest\.json)$'
+          re='^((ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)|manifest\.json|build\.out)$'
           for f in "$RUNNER_TEMP/out"/*; do
             n=${f##*/}
             if [ ! -f "$f" ] || [ -L "$f" ] || ! [[ $n =~ $re ]]; then
@@ -308,6 +344,7 @@ jobs:
             fi
           done
           test -f "$RUNNER_TEMP/out/manifest.json"
+          test -f "$RUNNER_TEMP/out/build.out"
       - name: upload manifest (for the sign job)
         if: env.SIGN == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -526,7 +563,7 @@ jobs:
           fi
           if [ -e "$RUNNER_TEMP/out/manifest.sig" ]; then echo "::error::unexpected manifest.sig in the unsigned lists"; exit 1; fi
           mv "${sig[0]}" "$RUNNER_TEMP/out/manifest.sig"
-          re='^((ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)|manifest\.json|manifest\.sig)$'
+          re='^((ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)|manifest\.json|manifest\.sig|build\.out)$'
           for f in "$RUNNER_TEMP/out"/*; do
             n=${f##*/}
             if [ ! -f "$f" ] || [ -L "$f" ] || ! [[ $n =~ $re ]]; then
@@ -549,6 +586,6 @@ jobs:
             if [ "${{ job.status }}" = success ]; then
               echo "- Result: published to the lists-current release"
             else
-              echo "- Result: publish failed (job status: ${{ job.status }}); the next run builds without --previous if the release was left incomplete; if it fails on the previous manifest, see docs/claves.md §1.11 «Recuperación»"
+              echo "- Result: publish failed (job status: ${{ job.status }}); if the release was left incomplete the next run fails until it is re-run by hand with bootstrap; see docs/claves.md §1.11 «Recuperación»"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""Checks on lists kept in the docs: the manual-check list of `docs/android.md` has its nine Plan 5b lines, and the
+pendientes file of Plan 5b holds every parked row of the final review's three triage tables."""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_data_files import echap_open_conditions, flat  # noqa: E402  (functions only: no test class is imported)
+
+ROOT = Path(__file__).resolve().parent.parent
+ANDROID = ROOT / "docs" / "android.md"
+PENDIENTES = ROOT / "docs" / "superpowers" / "plans" / "2026-12-17-pendientes-plan-5b.md"
+
+# The nine lines of Plan 5b Task 29 Step 3 (final review of Plan 5b, CI I2): each key opens a bullet of the list.
+MANUAL_LINES = (
+    "Rutas reales de WhatsApp, Telegram y Signal",
+    "Tarjeta SD real",
+    "Arranque tras reiniciar en varios fabricantes",
+    "Batería de la vigilancia en un día normal",
+    "CRY-017, intents implícitos del sistema",
+    "CRY-020, toque sobre «Confío en esta app»",
+    "Proceso aislado en un móvil arm64 real",
+    "Velocidad y batería del análisis completo de archivos",
+    "Desenlazar mata el proceso aislado en un móvil real",
+)
+
+
+def manual_list(text):
+    """The bullets of «Comprobaciones manuales pendientes» (up to the next heading), as {bullet start: bullet text}."""
+    _, sep, rest = text.partition("#### Comprobaciones manuales pendientes")
+    if not sep:
+        raise AssertionError("no «Comprobaciones manuales pendientes» section")
+    body = re.split(r"^#{1,4} ", rest, maxsplit=1, flags=re.M)[0]
+    bullets = re.split(r"^- ", body, flags=re.M)[1:]
+    return [" ".join(b.split()) for b in bullets]
+
+
+def missing_lines(text):
+    bullets = manual_list(text)
+    out = []
+    for key in MANUAL_LINES:
+        hits = [b for b in bullets if b.startswith(f"**{key}")]
+        # Each line says what to do and what must be seen.
+        if len(hits) != 1 or "→" not in hits[0]:
+            out.append(key)
+    return out
+
+
+class ManualChecklist(unittest.TestCase):
+    def test_all_nine_lines_present(self):
+        self.assertEqual([], missing_lines(ANDROID.read_text(encoding="utf-8")))
+
+    def test_pointers_to_the_list_name_a_row_that_exists(self):
+        text = ANDROID.read_text(encoding="utf-8")
+        for needle in ("fila «Velocidad y batería del análisis completo de archivos»",
+                       "fila «CRY-020, toque sobre Confío en esta app»"):
+            self.assertEqual(1, text.count(needle), needle)
+
+    def test_self_test_detects_a_missing_or_struck_line(self):
+        sample = "#### Comprobaciones manuales pendientes\n\n" + "".join(
+            f"- **{k}** (x): hacer → ver.\n" for k in MANUAL_LINES) + "\n### Otra\n"
+        self.assertEqual([], missing_lines(sample))
+        self.assertEqual([MANUAL_LINES[1]], missing_lines(sample.replace("**Tarjeta SD real**", "**Otra**")))
+        self.assertEqual([MANUAL_LINES[2]], missing_lines(sample.replace("**Arranque", "~~**Arranque", 1)))
+        self.assertEqual([MANUAL_LINES[0]], missing_lines(sample.replace("hacer → ver", "hacer", 1)))
+        beyond = sample.replace("\n### Otra\n", "\n### Otra\n- **" + MANUAL_LINES[0] + "** → x\n")
+        self.assertEqual([], missing_lines(beyond))
+        with self.assertRaises(AssertionError):
+            missing_lines("sin sección")
+
+
+# Every parked id of the three triage tables of the final review (final-review-ci/-core/-android.md), plus the
+# director's parked items (decisions 6 §19.2). Written from the tables, not from the file under test.
+HOMES = ("Plan 5c", "Plan (ii)", "Plan 6", "plan del aviso legal", "titular", "FIX-IN-5B (final wave)",
+         "Cerrado")
+EXPECTED_IDS = (
+    # decisions 6 §19.2
+    ["P6-0%d" % n for n in range(1, 8)] + ["5C-01", "5C-02", "II-01", "II-02", "LEG-01"]
+    # CI table: the CAN-WAIT and MUST rows with a home, and the new minors parked from the review
+    + ["CI-P%02d" % n for n in range(1, 19) if n != 2] + ["CI-N%d" % n for n in range(3, 6)]
+    # core table: every CAN-WAIT row (the numbers are the table's own rows)
+    + ["CORE-P%02d" % n for n in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 20, 21, 22, 24, 25, 26, 27, 28, 30)]
+    + ["CORE-N1", "CORE-N2"]
+    # android table: its CAN-WAIT rows in order, plus the new minors parked from the review
+    + ["AND-P%02d" % n for n in range(1, 27)] + ["AND-N1", "AND-N2", "AND-N3", "AND-N4"]
+    # re-triage of 2026-12-17 (retriage-pendientes.md): the two untracked minors of Task 17+18
+    + ["T1718-M2", "T1718-M7"]
+    # every Minor of the 2026-12-17 audits (section 7 of the file): stale trust, silent stop and cost, verdict seam,
+    # general CI/lists/legal, general Android, general core
+    + ["AST-M%d" % n for n in range(1, 7)]
+    + ["ASS-C5", "ASS-C6", "ASS-D5", "ASS-D6", "ASS-D7", "ASS-K2", "ASS-K3"]
+    + ["AVS-M%d" % n for n in range(1, 11)]
+    + ["GCI-M%d" % n for n in range(1, 8)]
+    + ["GAN-M%d" % n for n in range(1, 11)]
+    + ["GCO-M%d" % n for n in range(1, 7)]
+    # review of the final-wave CI lane (review-ci-lane.md): its parked minor
+    + ["RCI-M7"]
+    # reviews of the final-wave engine and Android C lanes (review-engine.md m1-m7 and its accepted limit,
+    # review-andc.md M7): section 8 of the file
+    + ["REN-M%d" % n for n in range(1, 8)] + ["REN-L1", "RAC-M7"]
+    # re-review 3 of the final-wave CI lane (rereview-ci-lane-3.md): build.out is not signed
+    + ["RCI3-M1"]
+)
+# Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
+FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
+# Review of the final-wave CI lane, I-2 (controller ruling, invariant #1): audit minors raised to Important, fixed in
+# the final wave by the lane named in the row.
+RAISED = {"GAN-M1": "carril Android C", "GAN-M2": "carril Android C", "GAN-M3": "carril Android A",
+          "AST-M5": "carril del motor"}
+CLOSED = ("AND-P08", "CORE-P05")
+
+
+def rows(text):
+    """{id: home column} for every table row of the pendientes file."""
+    out = {}
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("| ") else []
+        if len(cells) == 4 and re.fullmatch(r"[A-Z0-9]+-[A-Z]?\d+", cells[0]):
+            if cells[0] in out:
+                raise AssertionError("duplicate id " + cells[0])
+            out[cells[0]] = cells[3]
+    return out
+
+
+def problems(text, expected=EXPECTED_IDS, conditions=()):
+    found = rows(text)
+    out = ["missing id " + i for i in expected if i not in found]
+    out += ["id %s has no home (last column: %r)" % (i, h) for i, h in found.items()
+            if not h.startswith(HOMES)]
+    flat_text = flat(text)
+    out += ["missing Echap condition: " + c[:50] for c in conditions if flat(c)[:60] not in flat_text]
+    return out
+
+
+# Re-review n2: the fallback of section 7 («si alguna no llega, vuelve aquí con casa Plan 6») is for Minor rows only.
+FALLBACK_RULE = ("Una fila **Important** no vuelve al Plan 6 por esa regla: solo se aparca con la decisión "
+                 "«ACEPTADO» del titular anotada en la fila")
+
+
+def important_rows(text):
+    """{id: home} for every table row whose «Qué» cell starts with **Important**."""
+    out = {}
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("| ") else []
+        if len(cells) == 4 and cells[1].startswith("**Important**"):
+            out[cells[0]] = cells[3]
+    return out
+
+
+def parked_important(text):
+    """Ids of Important rows whose home is neither the final wave nor Cerrado and that record no «ACEPTADO»."""
+    return [i for i, home in important_rows(text).items()
+            if not home.startswith(("FIX-IN-5B (final wave)", "Cerrado")) and "ACEPTADO" not in home]
+
+
+class PendientesPlan5b(unittest.TestCase):
+    def test_every_parked_id_is_listed_with_a_home(self):
+        self.assertEqual([], problems(PENDIENTES.read_text(encoding="utf-8")))
+
+    def test_retriage_homes(self):
+        found = rows(PENDIENTES.read_text(encoding="utf-8"))
+        for i in FIX_IN_5B:
+            self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
+        for i in CLOSED:
+            self.assertTrue(found[i].startswith("Cerrado"), (i, found[i]))
+
+    def test_invariant_rulings_raise_audit_minors(self):
+        text = PENDIENTES.read_text(encoding="utf-8")
+        found = rows(text)
+        for i, lane in RAISED.items():
+            self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
+            self.assertIn(lane, found[i], i)
+            line = next(l for l in text.splitlines() if l.startswith("| %s |" % i))
+            self.assertTrue(line.split("|")[2].strip().startswith("**Important**"), line)
+
+    def test_important_rows_are_never_parked_without_an_owner_ruling(self):
+        # Re-review n2: an Important row (an invariant breach) cannot fall back to a later plan in silence. Its home
+        # is the final wave or Cerrado, unless the row records the owner's ruling «ACEPTADO».
+        text = PENDIENTES.read_text(encoding="utf-8")
+        important = important_rows(text)
+        self.assertTrue(set(RAISED) | set(FIX_IN_5B) <= set(important), important)
+        self.assertEqual([], parked_important(text))
+        self.assertIn(FALLBACK_RULE, flat(text))
+
+    def test_self_test_parked_important(self):
+        row = "| X-M1 | **Important** — x | y | %s |\n"
+        self.assertEqual([], parked_important(row % "FIX-IN-5B (final wave)"))
+        self.assertEqual([], parked_important(row % "Cerrado (commit z)"))
+        self.assertEqual(["X-M1"], parked_important(row % "Plan 6"))
+        self.assertEqual([], parked_important(row % "Plan 6 (ACEPTADO por el titular el 2027-01-02: motivo)"))
+        self.assertEqual([], parked_important("| X-M1 | Minor — x | y | Plan 6 |\n"))
+
+    def test_every_echap_open_condition_is_copied(self):
+        conditions = echap_open_conditions()
+        self.assertGreaterEqual(len(conditions), 3)
+        self.assertEqual([], problems(PENDIENTES.read_text(encoding="utf-8"), expected=(), conditions=conditions))
+
+    def test_the_card_names_the_file(self):
+        card = (ROOT / "docs" / "legal" / "fuentes-de-datos.md").read_text(encoding="utf-8")
+        self.assertIn("docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md", card)
+        self.assertNotIn("aún no\n  existe", card)
+        self.assertNotIn("aún no existe", flat(card))
+
+    def test_self_test_detects_gaps(self):
+        good = "".join("| %s | x | y | Plan 6 |\n" % i for i in EXPECTED_IDS)
+        self.assertEqual([], problems(good))
+        self.assertEqual(["missing id CI-P01"], problems(good.replace("| CI-P01 |", "| CI-PXX |")))
+        self.assertEqual(1, len(problems(good.replace("| AND-N1 | x | y | Plan 6 |", "| AND-N1 | x | y | luego |"))))
+        self.assertEqual(1, len(problems(good, conditions=["(z) una condición que no está"])))
+        with self.assertRaises(AssertionError):
+            problems(good + "| CI-P01 | x | y | Plan 6 |\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

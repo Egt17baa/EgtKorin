@@ -62,6 +62,13 @@ class KotlinTest(unittest.TestCase):
         self.assertEqual(kt(good), [])
         self.assertEqual(kt("unregisterReceiver(old)\n"), [])
 
+    def test_datagram_socket_alias_fails(self):
+        # Audit M6: an import alias or type alias must not hide DatagramSocket(port).
+        self.assertTrue(kt("import java.net.DatagramSocket as DS\nval s = DS(5353)\n"))
+        self.assertTrue(kt("typealias DS = java.net.DatagramSocket\nval s = DS(5353)\n"))
+        self.assertTrue(kt("val make = ::DatagramSocket\n"))
+        self.assertEqual(kt("import java.net.DatagramSocket\nval s = DatagramSocket()\n"), [])
+
     def test_marker_needs_a_reason(self):
         self.assertEqual(kt("val s = ServerSocket(0) // no-listener-ok: loopback test double\n"), [])
         self.assertEqual(len(kt("val s = ServerSocket(0) // no-listener-ok:\n")), 1)
@@ -71,6 +78,13 @@ class RustTest(unittest.TestCase):
     def test_listeners_fail(self):
         self.assertEqual(len(rs("let l = TcpListener::bind(a)?;\n")), 1)
         self.assertEqual(len(rs("let l = std::os::unix::net::UnixListener::bind(p)?;\n")), 1)
+
+    def test_udp_socket_alias_fails(self):
+        # Audit M6: `use ... UdpSocket as X` then X::bind(...) bypassed the bind checks.
+        self.assertTrue(rs('use std::net::UdpSocket as Sock;\nfn f() {\n let s = Sock::bind("0.0.0.0:5353");\n}\n'))
+        self.assertTrue(rs("use std::net::{Ipv4Addr, UdpSocket as U};\n"))
+        self.assertTrue(rs("type Sock = std::net::UdpSocket;\n"))
+        self.assertEqual(rs("use std::net::UdpSocket;\n"), [])
 
     def test_udp_bind_to_a_fixed_port_fails(self):
         self.assertEqual(len(rs('fn f() {\n let s = UdpSocket::bind("0.0.0.0:5353")?;\n s.connect(a)?;\n}\n')), 1)

@@ -6,7 +6,10 @@
 # (tag in the comment); licences in docs/android.md ("CI").
 name: android
 on:
+  # Branch pushes only: a v* tag push must not start this workflow on the tagged commit, or the release
+  # gate (scripts/release_gate.py) would always find an unfinished run of its own (review I-1).
   push:
+    branches: ['**']
   pull_request:
   # Task 6d (director decisions 6 §2): a manual run may add the foreground stress of the emulator job. Off by
   # default; push and pull_request runs never set it, so their jobs are unchanged.
@@ -786,6 +789,7 @@ jobs:
           buffers_steps=0
           buffers_short=0
           check_cost_max=0
+          check_cost_warns=0
           step_t0=0
           prep_ms=0
           prepare_step() {
@@ -853,6 +857,17 @@ jobs:
             fi
             echo "fault check cost on API $sdk: $check_ms ms for a $step_ms ms step ($pct %)"
             if [ "$pct" -gt "$check_cost_max" ]; then check_cost_max="$pct"; fi
+            # The warning rule (decisions 6 §17; scripts/e2e_faults.py cost_warns): more than 10 s in a step, or more
+            # than 10 % of a step longer than 60 s.
+            # The helper only advises: whatever it does, the verdict above is not touched.
+            cost_rule="$(python3 -I scripts/e2e_faults.py cost --check-ms "$check_ms" --step-ms "$step_ms" || true)"
+            if [ "$cost_rule" = warn ]; then
+              check_cost_warns=$((check_cost_warns + 1))
+              echo "fault check cost above the warning rule on API $sdk: $check_ms ms for a $step_ms ms step"
+            elif [ "$cost_rule" != ok ]; then
+              echo "::warning::the fault check cost rule could not run on API $sdk (helper output: '$cost_rule'); the" \
+                "verdict is not affected"
+            fi
           }
           # True when an `am instrument` output ($1) is a pass.
           run_passed() {
@@ -1632,19 +1647,21 @@ jobs:
           # Task 7 (o-3): the lines after the last step are read too (no run: any fault there is red). Not a step:
           # its cost is left out of the largest one.
           cost_max_steps="$check_cost_max"
+          cost_warns_steps="$check_cost_warns"
           step_t0="$(now_ms)"
           prep_ms=0
           faults_verdict "$step_before" "" push
           check_cost_max="$cost_max_steps"
+          check_cost_warns="$cost_warns_steps"
           if [ "$verdict" != "green" ]; then
             echo "::error::a fault of the app or :analyzer after the last step (lines above)"
             dump_failure
             exit 1
           fi
           echo "fault check on API $sdk: largest cost $check_cost_max % of a step"
-          if [ "$check_cost_max" -gt 10 ]; then
-            echo "::warning::the fault check took more than 10 % of a step on API $sdk ($check_cost_max %): to the" \
-              "director (director decisions 6 §5, n-2)"
+          if [ "$check_cost_warns" -gt 0 ]; then
+            echo "::warning::the fault check took more than 10 s in $check_cost_warns step(s), or more than 10 % of a" \
+              "step longer than 60 s, on API $sdk: to the director (director decisions 6 §17)"
           fi
           EOF
       - name: enable KVM
@@ -1851,10 +1868,12 @@ jobs:
   # release signing job: the keystore exists in $RUNNER_TEMP (umask 077) only
   # between the steps that write and delete it; passwords reach keytool and
   # apksigner through the environment, never on a command line. If the
-  # secrets are missing it warns and uploads nothing, without failing.
+  # secrets are missing it warns and uploads nothing, without failing. It
+  # signs only when build, emulator and reproducible also succeeded on this
+  # push (audit M3): no test-key APK from a commit whose tests are red.
   prueba-sign-main:
     name: prueba APK signing (test key, main)
-    needs: prueba
+    needs: [prueba, build, emulator, reproducible]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: prueba
     runs-on: ubuntu-latest

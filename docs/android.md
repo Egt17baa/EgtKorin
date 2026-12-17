@@ -653,7 +653,7 @@ del hilo principal (`SystemScreens`). Una app que declara los mismos filtros nun
 usan `ConfirmedButton`: `Modifier.rejectObscuredTouches()` descarta, antes que el botón, todo toque con
 `FLAG_WINDOW_IS_OBSCURED` o `FLAG_WINDOW_IS_PARTIALLY_OBSCURED` (y uno sin `MotionEvent`), y la acción solo ocurre tras
 una confirmación cuyo botón hace lo mismo. La activación por accesibilidad o teclado no pasa por ahí. Falta la prueba
-con una superposición real (lista manual).
+con una superposición real (lista manual, fila «CRY-020, toque sobre Confío en esta app»).
 
 ### Seguridad: sin puerta de gestión
 
@@ -694,7 +694,7 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   `rememberSaveable` y `BackHandler`); navigation-compose no es dependencia y cuatro pantallas no lo justifican.
   Inicio; «Red» lleva a Registro de bloqueos y Excepciones; «Avanzado» y la cabecera, a Ajustes; «Apps» sigue en
   «Próximamente» (Plan 5).
-- **Escudo**: «Protección activa» (hasta la Tarea 29, «Protección activa»; dictamen de la revisión final, I1) solo con el filtro `Active` sin phishing ni malware en `missing` y sin DNS privado
+- **Escudo**: «Protección activa» (hasta la Tarea 29, «Estás protegido»; dictamen de la revisión final, I1) solo con el filtro `Active` sin phishing ni malware en `missing` y sin DNS privado
   estricto. Si falta phishing o malware distingue «Desactivado por ti» (no está en los ajustes) de «Aún no
   disponible» (está activado pero sin lista instalada). Anuncios y rastreadores no cambian el escudo. `Fallback`,
   `Error` y `Error("engine unavailable")` usan los textos fijados por la spec; sin bucle de reintentos: basta con
@@ -1223,7 +1223,10 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   dos pasos también se leen, y tras el último paso se lee una ventana final (cualquier fallo en ella es rojo). Antes de
   cada paso los búferes se fijan en 16 MiB y se releen (en el estrés, uno menor hace rojo el paso). Cada paso imprime
   cuánto costó la comprobación frente a la duración del paso («fault check cost»), y al final el mayor porcentaje de
-  la API; por encima del 10 % lo avisa para el director.
+  la API. Solo avisa para el director si la comprobación tardó más de 10 s en un paso, o más del 10 % de un paso de más
+  de 60 s (`cost_warns` en `scripts/e2e_faults.py`; decisiones del director 6, §17): un porcentaje alto de un paso de
+  menos de un segundo son unos segundos fijos, ya aceptados, y un aviso que salta en cada ejecución se acaba
+  ignorando.
 - **Fallos:** de los procesos de la propia app, el paquete (`main`) y `:analyzer` (`analyzer`; en Android 14+ el
   sistema lo nombra `<paquete>:analyzer:<clase del servicio>`, que cuenta igual), de cuatro tipos:
   `crash` (Java), `signal` (señal fatal, tombstone, informe de debuggerd), `anr` y `kill` (una instancia de proceso que
@@ -1281,15 +1284,19 @@ cubren las pruebas JVM de `FilterRunner`.
 
 #### Comprobaciones manuales pendientes
 
-Revisada al empezar el Plan 5b (2026-12-10, tarea 0): ninguna fila tiene resultado (no hay móvil). Una fila que
-llegue con un defecto antes de cerrar el plan se añade como paso, con su prueba, a la tarea dueña del código.
+Completa al cerrar el Plan 5b (2026-12-17, revisión final): ninguna fila tiene resultado (no hay móvil), y la lista
+incluye las nueve comprobaciones de archivos y de proceso aislado que pidió la tarea 29 (rutas reales de WhatsApp,
+Telegram y Signal; tarjeta SD; arranque en varios fabricantes; batería de la vigilancia; CRY-017; CRY-020; proceso
+aislado en arm64; archivos por segundo; desenlazar mata `:analyzer`); un test de `scripts/` comprueba que las nueve
+siguen. Un defecto que salga de una fila va, con su prueba, al plan que la haga
+suya; el comprobante de esta lista para el Plan 6 está en `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`.
 
 Lo que ni la CI ni este entorno pueden ver: no hay más dispositivos que los emuladores x86_64 de la CI, a los que
 solo llegan `am instrument` y el script del job, y una cifra de batería o de CPU de un emulador no dice nada de un
 móvil. Ninguna de estas comprobaciones se hizo en el Plan 5a y ninguna lo bloquea; el código sigue como está, con el
 coste que aceptaron las decisiones que lo eligieron. Es el guion para el agente `tester-android` del complemento
-`android-qa-libre` o para una persona con un móvil (el móvil arm64 real ya estaba pendiente). Si alguna falla, su
-arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué hacer → qué debe verse.
+`android-qa-libre` o para una persona con un móvil. Si alguna falla, su arreglo va en el plan que la haga suya (el
+Plan 6 la recoge antes de la primera release). Una línea por comprobación: qué hacer → qué debe verse.
 
 *Mediciones (solo con un móvil real):*
 
@@ -1332,7 +1339,8 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
 - **Toque en un aviso en API 34 y 35** (revisión final, T16 menor 1): `AppScanEndToEndTest.tapOptions()` tiene una
   rama para API 34 y 35. Desde 2026-12-11 la matriz de la CI es 34, 37.0 y 37.2, así que la rama de la API 34 se
-  ejecuta en la CI; la API 35 sigue sin imagen.
+  ejecuta en la CI; la API 35 tiene el job `emulator (35, google_apis)` (solo medición: los dos disparadores de
+  `WatchEndToEndTest`, no `tapOptions`), así que esa rama no se ejecuta allí.
 - **Permiso de notificaciones** (siempre aplica en Android 14+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
   la pestaña Apps cambia según la respuesta.
@@ -1381,6 +1389,29 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   compartido solo con lectura → la copia queda y se pide borrarlo en su app (`SecurityException` del proveedor); (6) un
   proveedor real que no acepta `"wt"` al «Guardar como» → se escribe con `"w"`; (7) una APK de más de 256 MiB → «No se
   pudo analizar» o «Análisis incompleto» sin cierre (tarea 11, preocupación 2).
+- **Rutas reales de WhatsApp, Telegram y Signal** (Plan 5b, tarea 29; `WatchedFolders.UNVERIFIED`): con cada app
+  instalada y un documento recibido por ella (un PDF y una APK de prueba), anotar la carpeta donde queda
+  (`adb shell ls` sobre las rutas de la sección «Qué se vigila») y lanzar «Análisis completo» → el documento sale en
+  la lista de archivos revisados; las rutas que existan se anotan para decidir si se vigilan; las que no existan, se
+  quedan como están.
+- **Tarjeta SD real** (Plan 5b, tarea 29): con una tarjeta SD con un archivo de prueba (EICAR) y otro limpio, lanzar
+  «Análisis completo» → ambos se leen y el de prueba sale como coincidencia; «Mover a cuarentena» del de prueba →
+  se mueve, o dice «no se pudo mover» con el motivo (almacenamiento de solo lectura o sin espacio) y el archivo
+  sigue donde estaba, con «Reintentar» disponible.
+- **Arranque tras reiniciar en varios fabricantes** (Plan 5b, tarea 29): en móviles de al menos tres fabricantes
+  (p. ej. Samsung, Xiaomi y Google), con el módulo encendido, reiniciar sin abrir la app → en unos minutos la
+  vigilancia vuelve a estar «Activa» (`adb shell dumpsys activity services` muestra `FileWatchService`) o la
+  pantalla dice con claridad por qué no (ahorro de batería del fabricante, inicio automático denegado).
+- **Batería de la vigilancia en un día normal** (Plan 5b, tarea 29): con la vigilancia encendida un día entero de
+  uso normal (descargas incluidas) → en Ajustes → Batería EgtKorin queda por debajo de los consumos de las apps de
+  uso diario y no mantiene el móvil despierto de noche (`adb shell dumpsys batterystats`); anotar el porcentaje.
+- **Proceso aislado en un móvil arm64 real** (Plan 5b, tarea 29): en un móvil físico arm64 analizar una APK grande y
+  un archivo comprimido → el análisis termina; `adb shell ps -A | grep :analyzer` muestra el proceso aislado
+  mientras dura y ningún cierre ni `analyzer_died` en el registro.
+- **Desenlazar mata el proceso aislado en un móvil real** (Plan 5b, tarea 29, [B1]): lanzar un análisis, y a mitad
+  pulsar «Pausar» o salir de la cola → `adb shell ps -A | grep :analyzer` deja de mostrar el proceso en unos
+  segundos, sin esperar al vigilante (cierre del enlace, no del tiempo); si sigue vivo pasados 30 s, anotar el
+  fabricante y la versión de Android.
 - **CRY-020, toque sobre «Confío en esta app»:** con una app de prueba (con superposición concedida) que envíe la
   acción `DETAILS` con su propio paquete y pinte una superposición parcial sobre el veredicto → anotar si el toque
   llega a «Confío» y si el toque trae `FLAG_WINDOW_IS_PARTIALLY_OBSCURED`.
@@ -2106,6 +2137,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   `StagedDocument.sizeConfirmed` es falso y `FileVerdicts.decide` añade `size_unconfirmed`: «Análisis parcial» («No se
   pudo comprobar que el archivo llegó entero»), nunca «Sin coincidencias» completo. Una coincidencia de hash sigue
   valiendo: lo leído es exactamente malware conocido.
+  **Riesgo residual (CRY-021):** un archivo normal compartido o elegido que otra app todavía está escribiendo y que no
+  declara su tamaño se lee entero tal como está en ese instante; el tamaño de `fstat` coincide con lo copiado y el
+  resultado puede ser «Sin coincidencias» completo para un archivo que después cambia. El resultado habla del
+  contenido en el momento de la lectura, no del archivo final. Está aceptado: no hay forma de saber si un archivo
+  normal «ha terminado», y un archivo que crece vuelve a analizarse cuando su tamaño o su fecha cambian.
 - **Cola de archivos** (tarea 16; `files/FileScanQueue`, `AppGraph.fileQueue`): un archivo a la vez, con un
   `Mutex`; con el módulo apagado (`Settings.filesEnabled`, que llega a `false`) o sin «Acceso a todos los archivos»
   (`StorageAccessMonitor.check()` al empezar cada llamada; un estado desconocido nunca cuenta como concedido) no
@@ -2256,8 +2292,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     plano, se registra y sigue sin notificación, como el 5a.
   - **Resultado de una vuelta:** sin módulo o sin acceso no hay nada que hacer (termina); una vuelta parada por tres
     muertes del analizador se reintenta y sigue desde el cursor. `FullScanOutcome.filesPerSecond` se registra en el
-    log; la tarea 28 lo anota en los emuladores como número, no como puerta, y la lista manual (tarea 29) tiene una
-    línea para medirlo en un móvil real.
+    log; la tarea 28 lo anota en los emuladores como número, no como puerta, y la lista manual («Comprobaciones
+    manuales pendientes», la fila «Velocidad y batería del análisis completo de archivos») tiene una línea para
+    medirlo en un móvil real.
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las
@@ -2289,10 +2326,14 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   `license` en `data/sources.json` es exactamente `CC-BY-4.0` (`test_echap_licence_is_the_exact_cc_by_key`: otra
   grafía quitaría la frase en silencio). `lists.yml` comprueba en cada compilación que la frase está en el cuerpo.
 - **`NOTICE` cubre la instantánea (tarea 7c):** `scripts/check_notice_covers.py` falla si una fuente del manifiesto con
-  licencia de `ATTRIBUTION_LICENCES` (hoy `CC-BY-4.0`) no tiene la URL de su repositorio
-  (`https://github.com/<owner>/<repo>`, deducida de la URL de descarga) en `NOTICE`, o si no se puede deducir. La CI lo
-  ejecuta en el job `build` sobre `assets/lists/manifest.json` de la APK `release` y en el job `reproducible` sobre la
-  instantánea descargada.
+  licencia de `ATTRIBUTION_LICENCES` (`CC-BY-4.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Unlicense` y
+  `Apache-2.0`, auditoría general M1) no tiene la URL de su repositorio (`https://github.com/<owner>/<repo>`, deducida
+  de la URL de descarga) en `NOTICE`, o si no se puede deducir; y, para MIT, BSD, ISC y Apache-2.0, si falta en
+  `NOTICE` el texto de permiso de la licencia (o la referencia a la Apache-2.0). Una licencia que no conoce (ni en esa
+  lista ni en `NO_NOTICE_LICENCES`: `CC0-1.0` y la política de CERT Polska) también falla. La CI lo ejecuta en
+  `android.yml` (job `build` sobre `assets/lists/manifest.json` de la APK `release` y job `reproducible` sobre la
+  instantánea descargada), en `lists.yml` sobre el manifiesto construido antes de firmarlo, y en `release.yml` sobre
+  la instantánea que lleva la APK firmada.
 - **Pruebas:** `NoticeTest`, `LicensesViewModelTest` (JVM), `LicensesScreenTest`, `SettingsScreenTest` y
   `NavigationTest` (Robolectric); `scripts/test_publish_lists.py`.
 - **Cambio a GPL-3.0-only (2026-12-11; dictamen `docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`, §4.6 y
@@ -2355,8 +2396,31 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
 
 - **build** (`contents: read`): decide el modo y la versión, compila `:app:assembleRelease` sin firmar con la
   instantánea real de listas (verificada por `fetchListsSnapshot`) y sube la APK sin firmar como artefacto.
-- **sign** (`contents: read`, `environment: release`; el **único** job con los secretos `APK_*`, y solo en modo
-  publicación): no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
+- **gate** (`contents: read`, `actions: read`; auditoría general I5): antes de firmar, `scripts/release_gate.py`
+  exige que el commit de la etiqueta esté en `main` (`refs/heads/main` resuelta a un SHA M y comparación `M...SHA` = `behind` o `identical`), que
+  `android.yml` y `core.yml` tengan sobre **ese mismo SHA** una ejecución terminada en verde de un `push` a la rama
+  `main` de este repositorio (una de `pull_request`, de un *fork* o de otra rama no es evidencia), ninguna sin
+  terminar y ninguna en rojo (`cancelled`/`skipped` no cuentan; revisión I-1), que todas las entradas de
+  [`docs/release-gate.toml`](release-gate.toml) (los «obligatorio antes de la primera `v*`» de los pendientes)
+  estén cerradas con evidencia, y que `verify-signatures` sea `true` (Final M6). Cualquier error de la API falla.
+  `sign` y `publish` dependen de él, y `publish` vuelve a ejecutar la misma comprobación justo antes de crear la
+  release (así no se reutiliza un resultado viejo al relanzar solo ese job). En modo ensayo se ejecuta pero su
+  resultado no detiene el ensayo. Un `push` de una etiqueta `v*` ya no lanza `android.yml` ni `core.yml` (solo
+  ramas). Para publicar: espere a que `android.yml` y `core.yml` terminen en verde sobre el commit de `main` y
+  después etiquete. **Límite:** la puerta (el flujo, el script y `docs/release-gate.toml`) se lee del commit
+  etiquetado. Una etiqueta `v*` sobre un commit cuyo `release.yml` quite o cambie el job `gate` firmaría con la clave
+  de publicación; lo que de verdad lo impide es el ruleset de etiquetas `v*` (solo la persona propietaria las crea) y,
+  si hay más de una persona, el revisor obligatorio del entorno `release` (CRY-002, abierto en la puerta).
+  **Si la puerta se niega por una ejecución que no es evidencia** (una sin terminar, p. ej. `queued` o un
+  `pull_request` aún en marcha; una de un *fork* que queda en `action_required`; una programada o manual en rojo
+  sobre ese mismo SHA): el mensaje `::error::` del job nombra el flujo y la URL de la ejecución. Espere a que
+  termine; o, en **Actions**, cancélela (`cancelled` no cuenta) o vuelva a lanzar la que falló hasta que termine en
+  verde (el reintento sustituye su conclusión); una de *fork* que espera aprobación se cancela. Después relance la
+  release entera (**Re-run all jobs**): `sign` y `publish` vuelven a pasar la puerta. Nunca se arregla quitando la
+  ejecución roja de la evidencia: si el fallo es real, corríjalo en `main` y etiquete el commit nuevo.
+- **sign** (`contents: read`, `actions: read`, `environment: release`; el **único** job con los secretos `APK_*`, y
+  solo en modo publicación): antes de escribir el keystore vuelve a ejecutar `scripts/release_gate.py` sobre el commit
+  etiquetado (relanzar solo este job nunca firma con un resultado viejo de `gate`); no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
   que descarga `scripts/build-tools.sh`, comprobado con `buildToolsSha256` de `android/sdk-versions.properties`.
   Escribe el keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1
   desactivado, innecesario con minSdk 34) pasando las contraseñas por variables de entorno (`--ks-pass env:...`),
@@ -2375,7 +2439,9 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   la variante `heap-stats` (mismas secciones `.text` y `.rodata` que `app/build/generated/jniLibs` y distintas de
   `jniLibsHeapStats`) y que `cargo tree` del motor no activa `test-tuning`, `heap-stats`, `jvm-test` ni `test-hooks`
   (CRY-012).
-- **publish** (`contents: write`, sin secretos; necesita `sign` y `verify-signed`): resuelve la etiqueta con la
+- **publish** (`contents: write`, `actions: read`, sin secretos; necesita `gate`, `sign` y `verify-signed`):
+  descarga el commit etiquetado y vuelve a ejecutar `scripts/release_gate.py` (si una ejecución de CI falló después
+  de `gate`, o se relanza solo este job, no publica); resuelve la etiqueta con la
   API REST (pelando etiquetas anotadas) y exige que apunte al commit compilado (`github.sha`); después crea la
   release `vX.Y.Z` (no prerelease; `gh release create` falla si ya existe, así que nunca reemplaza una publicada)
   con la APK, el `.sha256` y el texto «Huella del certificado: …». Desde el 2026-12-11 (GPL-3.0-only, §6(d)) adjunta
@@ -2398,8 +2464,13 @@ salida del paso de firma con la de la publicación anterior (`release.yml` no se
 
 **Ninguna release desde un commit anterior a la tarea 7c (Plan 5b).** La APK lleva la última instantánea publicada de
 las listas; desde que se publique Echap (CC-BY-4.0), esa instantánea exige su atribución en `NOTICE` y la pantalla
-«Licencias». Un commit anterior a la tarea 7c no tiene la comprobación de `NOTICE` frente a la instantánea
-(`check_notice_covers.py`) ni, antes de la 7b, la pantalla «Licencias». Residuo razonado: Echap solo se publica desde
+«Licencias». Esas comprobaciones (`check_notice_covers.py` y la comparación de los activos legales con los del repositorio) las
+ejecuta `android.yml`, sobre su propia compilación y la instantánea de su ejecución; `release.yml` ejecuta
+`check_notice_covers.py` sobre la instantánea de la APK firmada (auditoría general M1), pero **no la comparación de
+los activos legales** sobre la APK que publica. Un commit anterior a la 7c ni siquiera las tiene en `android.yml`, ni,
+antes de la 7b, la pantalla «Licencias». Añadirlas a `release.yml` y al job de prueba es trabajo del Plan 6 (id P6-01
+de `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`) y debe estar hecho antes de la primera etiqueta `v*` con
+Echap publicada. Residuo razonado: Echap solo se publica desde
 `main` (`lists.yml`, jobs `sign` y `publish`), es decir, tras la fusión de la V1, y no hay ninguna release de la app
 (solo `lists-current`). Queda en las «Condiciones abiertas» de la ficha de Echap
 (`docs/legal/fuentes-de-datos.md`, §9) para el procedimiento de release del Plan 6.
@@ -2502,7 +2573,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   y el manifiesto como en **build**. Sube la APK
   sin firmar como artefacto de un día para los jobs de firma, que usan solo el JDK del runner y el zip de
   build-tools fijado (`scripts/build-tools.sh`):
-  - **prueba APK signing (test key, main)** (`prueba-sign-main`): solo en `push` a `main`, con
+  - **prueba APK signing (test key, main)** (`prueba-sign-main`): solo en `push` a `main` y solo si `build`,
+    todos los `emulator` y `reproducible` terminaron bien en ese mismo push (auditoría general M3), con
     `environment: prueba`; el **único** job que referencia los secretos `PRUEBA_*`. Comprueba antes que los
     cuatro existen (sin leer su valor); si falta alguno, `::warning::` y termina sin subir nada y sin fallar.
     Keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, contraseñas por variables de entorno, borrado en
