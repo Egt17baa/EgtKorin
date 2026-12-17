@@ -171,8 +171,10 @@ class FileAlerts internal constructor(
         tag: String,
         token: String,
     ) {
-        val now = pending.computeIfPresent(tag) { _, w -> if (w.token == token) w.copy(settled = true) else w }
-        if (now?.token == token) keep(tag, now)
+        // Written to disk inside the map's compute (review m8): a cancel or publish of the tag cannot come between.
+        pending.computeIfPresent(tag) { _, w ->
+            if (w.token == token) w.copy(settled = true).also { keep(tag, it) } else w
+        }
     }
 
     /** Cancels the alert of [tag] ([pathTag] or [quarantineTag]), and the summary below two risk alerts. */
@@ -260,8 +262,7 @@ class FileAlerts internal constructor(
         waiting: Waiting,
     ) {
         val token = waiting.token
-        pending[tag] = waiting
-        keep(tag, waiting)
+        pending.compute(tag) { _, _ -> waiting.also { keep(tag, it) } }
         safeLog("file alert: not listed by the system yet, left pending")
         confirmLater(tag, token)
     }
@@ -281,8 +282,16 @@ class FileAlerts internal constructor(
         }
     }
 
-    /** Drops the waiting alert of [tag], on disk too; returns it. */
-    private fun forget(tag: String): Waiting? = pending.remove(tag)?.also { keep(tag, null) }
+    /** Drops the waiting alert of [tag], on disk too (inside the map's compute, review m8); returns it. */
+    private fun forget(tag: String): Waiting? {
+        var old: Waiting? = null
+        pending.computeIfPresent(tag) { _, w ->
+            old = w
+            keep(tag, null)
+            null
+        }
+        return old
+    }
 
     /** Writes [waiting] of [tag] to disk ([PENDING_FILE]), or removes it when null; a failure is logged. */
     private fun keep(

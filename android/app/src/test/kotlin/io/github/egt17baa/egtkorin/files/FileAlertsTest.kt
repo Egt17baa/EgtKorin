@@ -41,6 +41,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Task 17: the file alerts on the real notification objects, and their ledger in the alert sweep. */
 @RunWith(RobolectricTestRunner::class)
@@ -621,6 +623,36 @@ class FileAlertsTest {
         assertEquals(2, notifies(tag))
     }
 
+    /**
+     * Review m8: a «seen» that races a cancel never writes back to disk an entry the cancel removed (read back after a
+     * restart, it would settle an alert never shown).
+     */
+    @Test
+    fun a_seen_racing_a_cancel_leaves_nothing_on_disk() {
+        val slow = FileAlerts(context, lagging { true })
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        val disk = context.getSharedPreferences("file_alerts_pending", Context.MODE_PRIVATE)
+        repeat(RACES) {
+            slow.publish(notMoved(path), null)
+            val (_, token) = FileIntents.seenOf(shadowOf(pathAlert(path)!!.deleteIntent).savedIntent)!!
+            val running = CountDownLatch(1)
+            val done = AtomicBoolean(false)
+            val seer =
+                Thread {
+                    slow.seen(tag, token)
+                    running.countDown()
+                    while (!done.get()) slow.seen(tag, token)
+                }
+            seer.start()
+            running.await()
+            slow.cancel(tag)
+            done.set(true)
+            seer.join()
+            assertFalse("round $it", disk.contains(tag))
+        }
+    }
+
     /** I-2: «seen» needs the token of the alert posted: a forged or old one settles nothing. */
     @Test
     fun a_seen_with_another_token_does_not_settle_the_alert() {
@@ -816,5 +848,6 @@ class FileAlertsTest {
         const val ANDROID_LIMIT = 50
         const val OTHER_ALERTS = 44
         const val FLOOD = 60
+        const val RACES = 300
     }
 }
