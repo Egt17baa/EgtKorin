@@ -108,18 +108,30 @@ private fun ModuleTile(
     }
 }
 
-/** The Antivirus tile says the app scanner's state, the Files tile the file module's (`files_card_*`). */
+/**
+ * The Antivirus tile says the app scanner's state, the Files tile the file module's (`files_card_*`). On lists that
+ * are not current ([ModuleStatus.ListsNotCurrent]) both add «Listas no al día» after it (review N-1), as the filter
+ * tiles say it instead of their status.
+ */
 @Composable
 private fun moduleLine(
     card: ModuleCard,
     apps: AppsModuleState,
     files: FilesModuleState,
-): String =
-    when (card.kind) {
-        ModuleKind.Antivirus -> appScanStateLine(apps)
-        ModuleKind.Files -> stringResource(filesCardText(files))
-        else -> stringResource(moduleStatus(card.status))
+): String {
+    val own =
+        when (card.kind) {
+            ModuleKind.Antivirus -> appScanStateLine(apps)
+            ModuleKind.Files -> stringResource(filesCardText(files))
+            else -> null
+        }
+    val notCurrent = stringResource(R.string.module_status_lists_not_current)
+    return when {
+        own == null -> stringResource(moduleStatus(card.status))
+        card.status == ModuleStatus.ListsNotCurrent -> "$own · $notCurrent"
+        else -> own
     }
+}
 
 private fun moduleSubtitle(kind: ModuleKind): Int? =
     when (kind) {

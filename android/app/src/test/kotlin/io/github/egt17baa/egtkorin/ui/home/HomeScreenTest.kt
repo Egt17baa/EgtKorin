@@ -113,6 +113,27 @@ class HomeScreenTest {
         rule.onAllNodesWithText("Aún no disponible", useUnmergedTree = true).assertCountEquals(0)
     }
 
+    /**
+     * Review N-1 (decisions-7 §6.2): the Antivirus and Files tiles on old lists say «Listas no al día» too, after
+     * their own line, on screen and in their TalkBack text. No new text.
+     */
+    @Test
+    fun `the antivirus and files tiles on old lists say the lists are not up to date`() {
+        val today = state().let { it.copy(files = FILES_PROTECTING, settings = it.settings.copy(filesEnabled = true)) }
+        var home by mutableStateOf(today.copy(listsInstalledAtUnix = 1_700_000_000 - 8 * 86_400))
+        rule.setContent { AuroraTheme { HomeScreen(home, actions = HomeActions(), notice = HomeNotice()) } }
+        val notCurrent = "Listas no al día"
+        rule.onAllNodesWithText(notCurrent, substring = true, useUnmergedTree = true).assertCountEquals(4)
+        for (name in listOf("Antivirus", "Archivos")) {
+            val tile = hasContentDescription("$name: ", substring = true)
+            rule.onNode(tile.and(hasContentDescription(notCurrent, substring = true))).assertExists()
+        }
+        // Control: with lists of today no tile says it.
+        home = today
+        rule.waitForIdle()
+        rule.onAllNodesWithText(notCurrent, substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
     @Test
     fun `shield_shows_private_dns_warning`() {
         show(state(bypass = true))
