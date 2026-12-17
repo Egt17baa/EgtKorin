@@ -123,7 +123,7 @@ class KorinNativeHostTest {
             thrown { KorinNative.nativeMatchHashes(0L, emptyArray()) },
         )
         val current = KorinNative.nativeAnalyzerVersion()
-        assertEquals(2, current)
+        assertEquals(ENGINE_ANALYZER_VERSION, current)
         val reply = """{"v":1,"kind":"app","analyzer":$current,"trackers":["fake"],"issues":[],"dex_bytes":7}"""
         assertEquals(reply, KorinNative.nativeParseAnalysis(reply.toByteArray(), "app"))
         assertEquals(

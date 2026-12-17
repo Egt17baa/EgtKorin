@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.analyzer.AnalyzerBinder
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.analyzer.IFileAnalyzer
+import io.github.egt17baa.egtkorin.core.ENGINE_ANALYZER_VERSION
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.NoFilterNative
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -129,7 +130,8 @@ class AppTrackerAnalyzerTest : AppScannerFixture() {
     ): AnalyzerOutcome.Reply {
         val list = { l: List<String> -> l.joinToString(",", "[", "]") { "\"$it\"" } }
         val json =
-            """{"v":1,"kind":"app","analyzer":2,"trackers":${list(trackers)},"issues":${list(issues)},""" +
+            """{"v":1,"kind":"app","analyzer":$ENGINE_ANALYZER_VERSION,""" +
+                """"trackers":${list(trackers)},"issues":${list(issues)},""" +
                 """"dex_bytes":$dex}"""
         return AnalyzerOutcome.Reply(json.toByteArray())
     }

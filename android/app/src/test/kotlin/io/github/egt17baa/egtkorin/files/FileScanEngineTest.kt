@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
+import io.github.egt17baa.egtkorin.core.ENGINE_ANALYZER_VERSION
 import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.NoFilterNative
@@ -313,7 +314,8 @@ class FileScanEngineTest {
     ): AnalyzerOutcome.Reply =
         AnalyzerOutcome.Reply(
             (
-                """{"v":1,"kind":"file","analyzer":2,"format":"$format","findings":$findings,"entries":$entries,""" +
+                """{"v":1,"kind":"file","analyzer":$ENGINE_ANALYZER_VERSION,""" +
+                    """"format":"$format","findings":$findings,"entries":$entries,""" +
                     """"apk":$apk,"issues":$issues}"""
             ).toByteArray(),
         )

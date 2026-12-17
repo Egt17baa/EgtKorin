@@ -6,6 +6,12 @@ import java.io.File
 import java.io.IOException
 
 /**
+ * The engine's `ANALYZER_VERSION` that fake analyzer replies carry: the only copy in the tests, checked against the
+ * engine itself by KorinNativeHostTest, so a bump in core/ fails there first and is changed here once.
+ */
+const val ENGINE_ANALYZER_VERSION = 3
+
+/**
  * Base for test doubles of [KorinNativeApi] that only exercise manifest and list checks: every
  * filter and app-scan entry point fails loudly, so a test that reaches one by mistake does not pass
  * silently. [nativeCheckListFileAt] reads the file and defers to the double's [nativeCheckListFile],
