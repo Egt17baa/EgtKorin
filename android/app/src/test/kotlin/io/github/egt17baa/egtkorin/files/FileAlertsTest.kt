@@ -465,6 +465,51 @@ class FileAlertsTest {
         assertEquals(1, calls.count { it == "notify ${FileAlerts.pathTag(path)} ${FileAlerts.ID}" })
     }
 
+    /** A port that drops a new alert once [limit] notifications of the app are active, as Android does. */
+    private fun capped(limit: Int): AlertPort =
+        object : AlertPort by port {
+            override fun notify(
+                tag: String?,
+                id: Int,
+                notification: Notification,
+            ) {
+                val active = real.active()
+                val replaces = active.any { it.tag == tag && it.id == id }
+                if (replaces || active.size < limit) port.notify(tag, id, notification) else calls += "dropped $tag $id"
+            }
+        }
+
+    private fun liveRisks(): Int =
+        manager.activeNotifications.count {
+            it.id == FileAlerts.ID && it.notification.group == FileAlerts.GROUP_RISK
+        }
+
+    /**
+     * D-4: a flood of risk alerts cannot use up the app's notifications. At most a few are live, the rest are counted
+     * by the summary, and a «moved» or «not moved» alert always finds room.
+     */
+    @Test
+    fun a_flood_of_risk_alerts_leaves_room_for_a_moved_or_not_moved_file() {
+        val other =
+            Notification
+                .Builder(context, FileAlerts.CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .build()
+        repeat(OTHER_ALERTS) { manager.notify("other", it, other) }
+        val full = FileAlerts(context, capped(ANDROID_LIMIT))
+
+        runBlocking { full.batch { (1..FLOOD).forEach { full.publish(risk("$DOWNLOAD/r$it.pdf"), null) } } }
+        assertTrue("${liveRisks()} risk alerts live", liveRisks() <= 5)
+        assertEquals("$FLOOD files with risk", summary()!!.title())
+
+        assertEquals(Published.POSTED, full.publish(null, held()))
+        assertEquals(Published.POSTED, full.publish(notMoved("$DOWNLOAD/n.apk"), null))
+        assertNotNull(heldAlert(ID_1))
+        assertNotNull(pathAlert("$DOWNLOAD/n.apk"))
+        assertEquals("$FLOOD files with risk", summary()!!.title())
+        assertFalse(calls.toString(), calls.any { it.startsWith("dropped") })
+    }
+
     @Test
     fun sweep_without_permission_marks_nothing() {
         store(risk("$DOWNLOAD/r.pdf"))
@@ -558,5 +603,8 @@ class FileAlertsTest {
         const val ID_3 = "0b6a1c7e-1111-4c1a-9e7a-000000000003"
         val SHA_A = "a".repeat(64)
         val SHA_B = "b".repeat(64)
+        const val ANDROID_LIMIT = 50
+        const val OTHER_ALERTS = 44
+        const val FLOOD = 60
     }
 }

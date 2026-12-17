@@ -27,6 +27,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The file alerts (spec Plan 5b §5.7, Task 17): channel «Avisos de archivos» ([CHANNEL], high importance), one
@@ -47,6 +48,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   call is contained: a failure is logged ([Published.NOTHING]) and the queue goes on.
  * - [Published.POSTED] only once the alert is among the active notifications ([postOrConfirm]); one the system did not
  *   list is left unmarked, so the next sweep posts it again.
+ * - Android keeps about 50 notifications per app and drops the next ones without telling (D-4): at most
+ *   [MAX_LIVE_RISK] risk alerts are live, an older one is folded into the summary's count, and before a «moved» or
+ *   «not moved» alert the oldest risk alerts are folded until the app has fewer than [ROOM_AT] notifications.
  */
 @Suppress("TooManyFunctions") // Small builders, one per notification part.
 class FileAlerts internal constructor(
@@ -63,6 +67,13 @@ class FileAlerts internal constructor(
 
     /** Per tag, the token of an alert posted but not listed yet by the system ([postOrConfirm]). */
     private val pending = ConcurrentHashMap<String, String>()
+
+    /** Risk alerts taken off the shade to keep room ([foldOldest]); the summary still counts them. */
+    private val folded: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Per live risk tag, the order it was posted in (older first when folding). */
+    private val riskOrder = ConcurrentHashMap<String, Long>()
+    private val posts = AtomicLong()
 
     /** Creates (or renames) the channel; Android keeps the user's own changes to it. */
     fun createChannel() {
@@ -245,6 +256,12 @@ class FileAlerts internal constructor(
         }
         builder.addAction(action(R.string.files_alert_details, details))
         val token = token(builder, kind)
+        if (kind == FileAlertKind.RISK) {
+            contained("fold") { liveRisks(tag).let { foldOldest(it, it.size + 1 - MAX_LIVE_RISK) } }
+        } else {
+            contained("room") { makeRoom(tag) }
+        }
+        posted(tag, kind == FileAlertKind.RISK)
         port.notify(tag, ID, builder.build())
         // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
         contained("summary") { updateSummary(tag, nowRisk = kind == FileAlertKind.RISK) }
@@ -268,6 +285,8 @@ class FileAlerts internal constructor(
                 .addAction(action(R.string.files_alert_details, details))
         folderOf(q.originalDir)?.let(builder::setSubText)
         val token = token(builder, FileAlertKind.MOVED)
+        contained("room") { makeRoom(tag) }
+        posted(tag, risk = false)
         port.notify(tag, ID, builder.build())
         contained("summary") { updateSummary(tag, nowRisk = false) }
         return token
@@ -276,6 +295,8 @@ class FileAlerts internal constructor(
     /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
     private fun cancelNow(tag: String) {
         pending.remove(tag)
+        folded.remove(tag)
+        riskOrder.remove(tag)
         port.cancel(tag, ID)
         contained("summary") { updateSummary(tag, nowRisk = false) }
     }
@@ -289,11 +310,46 @@ class FileAlerts internal constructor(
         nowRisk: Boolean,
     ) {
         val others = port.active().count { it.id == ID && it.tag != changed && it.isRisk() }
-        val count = others + if (nowRisk) 1 else 0
+        val count = others + folded.count { it != changed } + if (nowRisk) 1 else 0
         if (count >= 2) port.notify(null, SUMMARY_ID, summary(count)) else port.cancel(null, SUMMARY_ID)
     }
 
     private fun StatusBarNotification.isRisk(): Boolean = notification.group == GROUP_RISK
+
+    /** [tag] is about to be posted: no longer folded; a risk alert joins the live ones, newest. */
+    private fun posted(
+        tag: String,
+        risk: Boolean,
+    ) {
+        folded.remove(tag)
+        if (risk) riskOrder[tag] = posts.incrementAndGet() else riskOrder.remove(tag)
+    }
+
+    /** The live risk alerts but [except], oldest first (one posted before this process started is the oldest). */
+    private fun liveRisks(except: String): List<StatusBarNotification> =
+        port
+            .active()
+            .filter { it.id == ID && it.tag != except && it.isRisk() }
+            .sortedWith(compareBy({ riskOrder[it.tag] ?: -1L }, { it.postTime }))
+
+    /** Takes the first [count] of [risks] off the shade; the summary counts them ([updateSummary]). */
+    private fun foldOldest(
+        risks: List<StatusBarNotification>,
+        count: Int,
+    ) {
+        for (n in risks.take(count.coerceAtLeast(0))) {
+            val tag = n.tag ?: continue
+            folded += tag
+            riskOrder.remove(tag)
+            port.cancel(tag, ID)
+        }
+    }
+
+    /** Before an alert that must be seen: folds risk alerts until the app has fewer than [ROOM_AT] notifications. */
+    private fun makeRoom(tag: String) {
+        val excess = port.active().count { !(it.tag == tag && it.id == ID) } + 1 - ROOM_AT
+        if (excess > 0) foldOldest(liveRisks(tag), excess)
+    }
 
     private fun summary(count: Int): Notification =
         base(AppIntents.openApp(ctx))
@@ -356,6 +412,12 @@ class FileAlerts internal constructor(
         const val ID = 0x210000
         const val SUMMARY_ID = 0x210001
         const val GROUP_RISK = "file_alerts_risk"
+
+        /** Risk alerts shown one by one at most; the rest only in the summary's count (D-4). */
+        const val MAX_LIVE_RISK = 5
+
+        /** A «moved» or «not moved» alert is posted with fewer than this many notifications (Android drops at 50). */
+        const val ROOM_AT = 45
 
         /** The extra that tells one posted alert from another of the same tag: its kind and a fresh id. */
         private const val EXTRA_POST = "io.github.egt17baa.egtkorin.file_alert_post"
