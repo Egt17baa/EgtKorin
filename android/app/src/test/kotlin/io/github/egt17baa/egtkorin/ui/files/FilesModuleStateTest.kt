@@ -183,11 +183,19 @@ class FilesModuleStateTest {
             assertEquals(FilesGap.ANALYZER_NOT_ANSWERING, seen.last().gap)
             unstable.value = false
 
-            val noEngine = storedRow("/a", status = FileStatus.PARTIAL).copy(issues = listOf("engine_unavailable"))
-            rows.value = listOf(noEngine)
+            val noAnalyzer = storedRow("/a", status = FileStatus.PARTIAL).copy(issues = listOf("analyzer_unavailable"))
+            rows.value = listOf(noAnalyzer)
             runCurrent()
             assertEquals(1, seen.last().unanswered)
             assertEquals(FilesGap.ANALYZER_NOT_ANSWERING, seen.last().gap)
+            // Review S-m1: the in-app engine, or a hash list missing at the time, is not the analyzer: the file was
+            // not fully analysed, and that is what is said.
+            for (issue in listOf("engine_unavailable", "no_hash_list")) {
+                rows.value = listOf(storedRow("/a", FileVerdict.RISK, FileStatus.PARTIAL).copy(issues = listOf(issue)))
+                runCurrent()
+                assertEquals(issue, 0, seen.last().unanswered)
+                assertEquals(issue, FilesGap.SOME_UNANALYSED, seen.last().gap)
+            }
 
             rows.value = listOf(storedRow("/b", status = FileStatus.HASHED))
             runCurrent()

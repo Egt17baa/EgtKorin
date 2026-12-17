@@ -126,8 +126,13 @@ data class FilesModuleState(
     val rowListTimes: Set<Long?> = emptySet(),
     /** Rows only hashed (`HASHED`): their analysis was cut and is taken again by a later pass. */
     val hashed: Int = 0,
-    /** Rows whose analysis says the engine or the analyzer could not run, or that no hash list was there. */
+    /** Rows whose analysis says the analyzer did not answer. */
     val unanswered: Int = 0,
+    /**
+     * Rows whose analysis says the in-app engine could not run, or that no hash list was there (review S-m1): not
+     * fully analysed, which is not the analyzer's silence.
+     */
+    val unanalysed: Int = 0,
 ) {
     /**
      * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
@@ -159,7 +164,7 @@ data class FilesModuleState(
                 hashListAt == null -> FilesGap.NO_HASH_LIST
                 rowListTimes.any { it != hashListAt } -> FilesGap.NOT_REMATCHED
                 analyzerUnstable || unanswered > 0 -> FilesGap.ANALYZER_NOT_ANSWERING
-                hashed > 0 || unscanned > 0 || partial > 0 -> FilesGap.SOME_UNANALYSED
+                hashed > 0 || unscanned > 0 || partial > 0 || unanalysed > 0 -> FilesGap.SOME_UNANALYSED
                 else -> null
             }
 
@@ -428,7 +433,8 @@ private fun stored(
                     .filter { r -> r.sha256 != null && r.status != FileStatus.HASHED }
                     .map { r -> r.hashesListAtUnix }
                     .toSet(),
-            unanswered = rows.count { r -> r.issues.any(UNANSWERED::contains) },
+            unanswered = rows.count { r -> ANALYZER_UNAVAILABLE in r.issues },
+            unanalysed = rows.count { r -> r.issues.any(UNANALYSED::contains) },
             partial = noMatch.count { r -> r.status != FileStatus.COMPLETE },
             noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },
             quarantine = quarantine,
@@ -452,5 +458,8 @@ private inline fun <T> contained(
         null
     }
 
-/** The issues that say the analysis got no answer: from the engine, the analyzer, or a hash list to compare with. */
-private val UNANSWERED = setOf("engine_unavailable", "analyzer_unavailable", "no_hash_list")
+/** The issue that says the analyzer did not answer. */
+private const val ANALYZER_UNAVAILABLE = "analyzer_unavailable"
+
+/** The issues that say a step of the analysis did not run: the in-app engine, or the match with a hash list. */
+private val UNANALYSED = setOf("engine_unavailable", "no_hash_list")
