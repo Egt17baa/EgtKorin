@@ -92,7 +92,11 @@ import java.nio.file.Paths
  *
  * A Room write that fails ends the call with its exception; what was stored stays.
  */
-@Suppress("LongParameterList", "TooManyFunctions") // The plan's collaborators; one function per step of the scan.
+@Suppress(
+    "LongParameterList", // The plan's collaborators.
+    "TooManyFunctions", // One function per step of the scan.
+    "LargeClass", // The watch's hand-off and lane A's re-match fit alone; merged, a pass's steps stay in one place.
+)
 class FileScanQueue(
     private val engine: FileScanEngine,
     private val results: FileScanDao,
