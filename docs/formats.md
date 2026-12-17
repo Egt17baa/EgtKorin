@@ -1305,7 +1305,9 @@ Dos versiones, cuya única copia está en Rust:
   quitar ninguna. El 3 (oleada final del Plan 5b, auditoría del motor F1–F4 y menores): atributos AXML
   ilegibles, formatos solo-hash anidados, descriptores DEX de más de 4096 bytes, cabeceras locales fuera
   de un ZIP analizado y partes del nombre sin leer dejan el resultado parcial; se lee la cabecera PDF en
-  los primeros 1024 bytes y los escapes `#xx` de los nombres PDF.
+  los primeros 1024 bytes y los escapes `#xx` de los nombres PDF. También en el 3 (primera ronda de
+  arreglos de la revisión del motor, antes de publicarse): un `android:permission` de componente que no
+  es una cadena simple y cualquier contenedor reconocido que el motor no abre dejan el resultado parcial.
 
 Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en
 este orden:
