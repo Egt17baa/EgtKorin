@@ -2605,3 +2605,132 @@ fn zip64_size_near_the_end_of_u64_does_not_overflow() {
     assert!(!scan_bytes("f.bin", &f, &scan_ctx(&hashes, &t)).incomplete);
     assert!(analyze(&stored(&[("f.bin", &f)])).issues.is_empty());
 }
+
+/// `head` (a plausible header and what follows it) between junk with no
+/// `P`, then more than 66 KiB of junk, or nothing after when `tail` is
+/// false.
+fn among_junk(head: &[u8], tail: bool) -> Vec<u8> {
+    let mut f = noise_without_p(1000, 15);
+    f.extend_from_slice(head);
+    if tail {
+        f.extend_from_slice(&noise_without_p(70 * 1024, 16));
+    }
+    f
+}
+
+/// Whether the M5 search flags `f`: on the reader path, the in-memory
+/// path of `scan_bytes`, and nested (in-memory, per entry).
+fn m5_flags(f: &[u8]) -> [bool; 3] {
+    let hashes = known(&[]);
+    let t = trackers();
+    [
+        has(&analyze(f), "unreadable"),
+        scan_bytes("f.bin", f, &scan_ctx(&hashes, &t)).incomplete,
+        has(&analyze(&stored(&[("f.bin", f)])), "unreadable"),
+    ]
+}
+
+/// Review 6 m2: one probe per branch of the confirmation that no other
+/// test pins (the reviewer's M2, M3, M5, M7; M8 below).
+#[test]
+fn each_confirmation_branch_is_pinned() {
+    let entry = |flags: u16, name: &[u8], data: &[u8], after: &[u8]| {
+        let mut h = lfh(flags, data.len() as u32, name.len() as u16, 0);
+        h.extend_from_slice(name);
+        h.extend_from_slice(data);
+        h.extend_from_slice(after);
+        h
+    };
+    // M2: a name with a control byte is no name, even with a record after
+    // the data; the same entry with a plain name is a ZIP.
+    let f = among_junk(&entry(0, b"a\x01b", b"data", b"PK\x01\x02"), true);
+    assert_eq!(m5_flags(&f), [false; 3], "control byte in the name");
+    let f = among_junk(&entry(0, b"a.b", b"data", b"PK\x01\x02"), true);
+    assert_eq!(m5_flags(&f), [true; 3], "plain name");
+    // M3: a ZIP64 size with no ZIP64 extra field: its end is not known
+    // here, so it counts as a ZIP.
+    let mut h = lfh(0, u32::MAX, 5, 0);
+    h.extend_from_slice(b"a.txt");
+    assert_eq!(m5_flags(&among_junk(&h, true)), [true; 3], "no ZIP64 extra");
+    // M5: the data ends where the bytes end.
+    let f = among_junk(&entry(0, b"a.txt", &[b'd'; 100], b""), false);
+    assert_eq!(m5_flags(&f), [true; 3], "data up to the end");
+    // M7: known sizes, the descriptor flag, and an unsigned descriptor of
+    // 12 or 20 bytes before the next record.
+    let d12 = [
+        &[1, 2, 3, 4][..],
+        &16u32.to_le_bytes(),
+        &16u32.to_le_bytes(),
+    ]
+    .concat();
+    let d20 = [
+        &[1, 2, 3, 4][..],
+        &16u64.to_le_bytes(),
+        &16u64.to_le_bytes(),
+    ]
+    .concat();
+    for d in [d12, d20] {
+        let after = [&d[..], b"PK\x01\x02"].concat();
+        let f = among_junk(&entry(8, b"a.txt", &[b'd'; 16], &after), true);
+        assert_eq!(
+            m5_flags(&f),
+            [true; 3],
+            "unsigned descriptor of {}",
+            d.len()
+        );
+        // Without the flag the same bytes are no entry end.
+        let f = among_junk(&entry(0, b"a.txt", &[b'd'; 16], &after), true);
+        assert_eq!(m5_flags(&f), [false; 3], "no flag, {}", d.len());
+    }
+}
+
+/// A reader that fails a read that starts at `fail_at`.
+struct FailAt {
+    inner: Cursor<Vec<u8>>,
+    fail_at: u64,
+}
+
+impl Read for FailAt {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.inner.position() == self.fail_at {
+            return Err(std::io::Error::other("injected"));
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl Seek for FailAt {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
+/// Review 6 m2 (M8): a read error while confirming a candidate on the
+/// reader path is `unreadable`, never "no ZIP". The candidate would not be
+/// confirmed if its name could be read; a failure anywhere else nobody
+/// reads at leaves the file complete.
+#[test]
+fn read_error_while_confirming_is_unreadable() {
+    let mut f = noise_without_p(100_007, 17);
+    let at = f.len() as u64;
+    f.extend_from_slice(&lfh(0, 4, 3, 0));
+    f.extend_from_slice(b"abcdata");
+    f.extend_from_slice(&noise_without_p(70 * 1024, 18));
+    let run = |fail_at: u64| {
+        let len = f.len() as u64;
+        let mut r = FailAt {
+            inner: Cursor::new(f.clone()),
+            fail_at,
+        };
+        analyze_file(
+            &mut r,
+            len,
+            &trackers(),
+            &FileLimits::default(),
+            &Counter::never(),
+        )
+    };
+    assert!(run(at + 29).issues.is_empty(), "{:?}", run(at + 29).issues);
+    let a = run(at + 30);
+    assert!(has(&a, "unreadable"), "{:?}", a.issues);
+}
