@@ -608,6 +608,30 @@ class FileAlertsTest {
         assertEquals(2, notifies(tag))
     }
 
+    /**
+     * Review N4 (director decisions-7 §8): the same content whose move failed for another reason is alerted again,
+     * with the new reason, though the first alert was seen.
+     */
+    @Test
+    fun a_new_move_failure_reason_is_posted_with_its_text() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/x.apk"
+        val tag = FileAlerts.pathTag(path)
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path, MoveFailure.NO_SPACE), null))
+        val first = pathAlert(path)!!
+        send(slow, first.deleteIntent)
+
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path, MoveFailure.NO_PERMISSION), null))
+
+        assertEquals(2, notifies(tag))
+        val reason = context.getString(FileAlerts.moveFailureText(MoveFailure.NO_PERMISSION))
+        assertTrue(pathAlert(path)!!.texts(), reason in pathAlert(path)!!.texts())
+        lag = false
+        assertEquals(Published.POSTED, slow.publish(notMoved(path, MoveFailure.NO_PERMISSION), null))
+        assertEquals(2, notifies(tag))
+    }
+
     /** Review I-3: a risk alert still shown for the old content does not stand for new content at its path. */
     @Test
     fun a_live_alert_for_old_content_does_not_confirm_new_content() {

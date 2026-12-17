@@ -588,9 +588,13 @@ class FileAlerts internal constructor(
         /** The version of an entry kept before versions existed: never equal to [versionOf]'s. */
         private const val NO_VERSION = "?"
 
-        /** The content a row's alert is about (review I-3): its hash, size, date and five-field identity. */
+        /**
+         * What a row's alert is about (review I-3, N4): its hash, size, date, five-field identity, and the reason its
+         * move failed (another reason is alerted again, director decisions-7 §8).
+         */
         internal fun versionOf(row: FileScanResultEntity): String =
-            listOf(row.sha256, row.size, row.mtimeMs, row.dev, row.ino, row.mtimeNs, row.ctimeNs).joinToString(",")
+            listOf(row.sha256, row.size, row.mtimeMs, row.dev, row.ino, row.mtimeNs, row.ctimeNs, row.moveFailure)
+                .joinToString(",")
 
         /** The content a «moved» alert is about: its quarantine entry and hash. */
         internal fun versionOf(q: QuarantineEntity): String = listOf(q.id, q.sha256, q.size).joinToString(",")
