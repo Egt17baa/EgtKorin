@@ -86,8 +86,8 @@ internal class PendingAlerts internal constructor(
             }
         }
 
-        /** A token is a kind name, a colon and a UUID: far below this. */
-        internal const val MAX_TOKEN = 64
+        /** A token is a kind name, an evidence digest and a UUID, colon-separated (at most 67 chars): below this. */
+        internal const val MAX_TOKEN = 96
 
         private const val FILE = "app_alerts_pending"
         private const val SEPARATOR = "|"

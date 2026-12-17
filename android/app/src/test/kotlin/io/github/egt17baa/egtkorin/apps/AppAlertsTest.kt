@@ -285,6 +285,28 @@ class AppAlertsTest {
     }
 
     /**
+     * Re-review andc m2: new evidence (a new known hash, a changed signer) merits a new alert, and gets one, sounding,
+     * even while the older alert of the same kind is still up: the token carries the evidence, not only the kind.
+     */
+    @Test
+    fun new_evidence_posts_a_new_alert_even_with_the_old_one_up() {
+        val first = malware("com.a")
+        val more = first.copy(files = listOf(file("a", true), file("b", true)))
+        assertEquals(Published.POSTED, write(null, first, false))
+        assertEquals(Published.POSTED, write(first, more, false))
+        assertEquals("a new known hash", 2, notifies("com.a"))
+        assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.a")!!.groupAlertBehavior)
+        assertNull(alertOf("com.a")!!.group)
+
+        val risky = high("com.b")
+        val repackaged = risky.copy(signingDigest = "sig-2")
+        assertEquals(Published.POSTED, write(null, risky, false))
+        assertEquals(Published.POSTED, write(risky, repackaged, false))
+        assertEquals("a changed signer", 2, notifies("com.b"))
+        assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.b")!!.groupAlertBehavior)
+    }
+
+    /**
      * Re-review andc m4: the record is written before `notify`, so an alert that went out just before a failure (or a
      * process death) is still recorded: its dismissal confirms it and the next publish posts nothing.
      */

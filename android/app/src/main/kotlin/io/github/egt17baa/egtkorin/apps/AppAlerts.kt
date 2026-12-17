@@ -172,7 +172,8 @@ class AppAlerts internal constructor(
         quiet: Boolean,
     ): Published {
         val name = row.packageName
-        val prefix = kind.name + TOKEN_SEPARATOR
+        // Kind and evidence (re-review andc m2): an alert up, or confirmed, for older evidence stands for nothing new.
+        val prefix = kind.name + TOKEN_SEPARATOR + AlertPolicy.evidence(row, kind) + TOKEN_SEPARATOR
         val waiting = pending.get(name)?.takeIf { it.token.startsWith(prefix) }
         val shown =
             if (waiting != null) waiting.confirmed || isLive(name, waiting.token) else liveOfKind(name, prefix)
@@ -252,7 +253,7 @@ class AppAlerts internal constructor(
     private fun StatusBarNotification.postToken(): String? = notification.extras?.getString(EXTRA_POST)
 
     /**
-     * Posts [row]'s alert of [kind] with [token] ([EXTRA_POST]): its kind and a fresh id. The tap and
+     * Posts [row]'s alert of [kind] with [token] ([EXTRA_POST]): its kind, evidence and a fresh id. The tap and
      * the delete intent carry the token, so that the user seeing it confirms it. [again]: an alert posted before and
      * never confirmed, posted once more silently (re-review andc N1).
      */
@@ -410,7 +411,7 @@ class AppAlerts internal constructor(
         /** The group of a known-malware alert posted again silently (it has no summary, so it never alerts). */
         private const val GROUP_SILENT = "app_alerts_silent"
 
-        /** The extra that tells one posted alert from another of the same app: its kind and a fresh id. */
+        /** The extra that tells one posted alert from another of the same app: its kind, evidence and a fresh id. */
         private const val EXTRA_POST = "io.github.egt17baa.egtkorin.alert_post"
         private const val TOKEN_SEPARATOR = ":"
 
