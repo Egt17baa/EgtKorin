@@ -405,6 +405,7 @@
     <string name="files_gap_weekly_overdue">No consta que un análisis completo de archivos haya terminado en los últimos 8 días</string>
     <string name="files_gap_periodic_overdue">No consta la revisión de Descargas en los últimos 45 minutos</string>
     <string name="files_gap_notifications_off">Los avisos de archivos están desactivados: un riesgo encontrado en un archivo no se mostraría</string>
+    <string name="files_gap_watch_delayed">Hay archivos de Descargas pendientes de analizar</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Vigilancia de Descargas en tiempo real detenida; la revisión de Descargas cada 15 minutos sigue activa</string>
     <string name="files_access_unknown">EgtKorin no pudo leer si tiene el permiso «Acceso a todos los archivos»; se vuelve a intentar.</string>

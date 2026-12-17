@@ -272,6 +272,26 @@ class FilesModuleStateTest {
     }
 
     /**
+     * Review I-1: a delayed watch backs no claim, even in «Tiempo real»; and it does not hide an overdue 15-minute
+     * check.
+     */
+    @Test
+    fun a_delayed_watch_is_a_gap_and_does_not_hide_an_overdue_check() {
+        val late = FILES_CHECKED.copy(elapsedMs = FILES_NOW.elapsedMs - 2 * 3_600_000)
+        val behind = FILES_PROTECTING.copy(watchBehind = true)
+        val backlog = FILES_PROTECTING.copy(queued = FILES_DELAY_SHOWN)
+
+        assertFalse(behind.protects)
+        assertEquals(FilesGap.WATCH_DELAYED, behind.gap)
+        assertEquals(FilesGap.WATCH_DELAYED, backlog.gap)
+        assertEquals(FilesGap.PERIODIC_OVERDUE, behind.copy(periodicStamp = late).gap)
+        assertEquals(Shield.Partial(emptySet(), emptySet(), filesGap = FilesGap.WATCH_DELAYED), homeShield(behind))
+        assertEquals(R.string.files_gap_watch_delayed, filesGapText(FilesGap.WATCH_DELAYED))
+        // Not delayed, «Tiempo real» still stands in for the 15-minute check.
+        assertTrue(FILES_PROTECTING.copy(periodicStamp = late).protects)
+    }
+
+    /**
      * Audit C-4 and K-3: «Cada 15 minutos» only while the 15-minute check ran within three periods; overdue (or with
      * its last run in the future), the card and the watch line say it is late, and without real time the module no
      * longer backs the shield. With real time watching everything, the watch backs it on its own.

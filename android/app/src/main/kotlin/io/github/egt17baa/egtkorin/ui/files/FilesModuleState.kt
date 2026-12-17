@@ -54,6 +54,9 @@ enum class FilesGap {
     /** No watcher covers everything and the 15-minute check is not known to have run in 45 minutes (audit C-4). */
     PERIODIC_OVERDUE,
 
+    /** The watch is behind (a refused offer, or a long backlog): files are known to wait unanalysed (review I-1). */
+    WATCH_DELAYED,
+
     /** File alerts cannot be shown (notifications or their channel off): a risk would reach no one (audit C-6). */
     NOTIFICATIONS_OFF,
 }
@@ -180,14 +183,16 @@ data class FilesModuleState(
 
     /**
      * The checks that back the claim have not run in time (audit C-4): the full scan in 8 days, always; the 15-minute
-     * check in 45 minutes, unless a watcher covers everything now ([WatchMode.REALTIME]); and a file alert can be
+     * check in 45 minutes, unless a watcher covers everything now ([WatchMode.REALTIME]) and is not behind (review
+     * I-1: a delayed watch is a gap of its own, [watchDelayed]); and a file alert can be
      * shown (C-6: a risk found while they are off reaches no one).
      */
     private val checksGap: FilesGap?
         get() =
             when {
                 weeklyOverdue -> FilesGap.WEEKLY_OVERDUE
-                watch != WatchMode.REALTIME && periodicOverdue -> FilesGap.PERIODIC_OVERDUE
+                (watch != WatchMode.REALTIME || watchDelayed) && periodicOverdue -> FilesGap.PERIODIC_OVERDUE
+                watchDelayed -> FilesGap.WATCH_DELAYED
                 !notificationsAllowed -> FilesGap.NOTIFICATIONS_OFF
                 else -> null
             }
@@ -271,6 +276,7 @@ fun filesGapText(gap: FilesGap): Int =
         FilesGap.WEEKLY_OVERDUE -> R.string.files_gap_weekly_overdue
         FilesGap.PERIODIC_OVERDUE -> R.string.files_gap_periodic_overdue
         FilesGap.NOTIFICATIONS_OFF -> R.string.files_gap_notifications_off
+        FilesGap.WATCH_DELAYED -> R.string.files_gap_watch_delayed
     }
 
 /**
