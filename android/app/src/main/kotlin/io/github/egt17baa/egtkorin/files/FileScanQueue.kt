@@ -515,10 +515,13 @@ class FileScanQueue(
         val readStart = wallMs()
         val listAt = readListAt()
         val hash = engine.hash(file)
+        // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
+        val another = FileIdentities.anotherFile(previous, file.identity)
         // Off an emulated volume the file is always hashed again; the same content needs no new analysis (CRY-024).
-        if (previous != null && !emulated(path) && sameContent(pass, previous, hash)) return Outcome.UNCHANGED
-        // Another content than the stored one merits its own alert, even of the same kind.
-        val newContent = previous?.sha256 == null || previous.sha256 != hash.sha256
+        val stored = previous?.takeUnless { another }
+        if (stored != null && !emulated(path) && sameContent(pass, stored, hash)) return Outcome.UNCHANGED
+        // Another content than the stored one, or another file, merits its own alert, even of the same kind.
+        val newContent = previous?.sha256 == null || previous.sha256 != hash.sha256 || another
         val stepOne = hashedRow(pass, path, file, hash, listAt)
         val hashed = stepOne.copy(shortReads = FileScanRules.counted(previous, stepOne))
         store(hashed, alert = false)

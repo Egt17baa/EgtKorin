@@ -67,6 +67,20 @@ object FileIdentities {
     }
 
     /**
+     * Whether the file opened with [now] is known to be another one than [row]'s (audit I3): the stored device, inode
+     * and ctime all known, and one of them not the opened one's. A deleted file dropped again with the same bytes has
+     * another inode or ctime. Not known (a row or an identity without them): false, the stored alert mark is kept.
+     */
+    fun anotherFile(
+        row: FileScanResultEntity?,
+        now: FileIdentity?,
+    ): Boolean {
+        val stored = listOf(row?.dev, row?.ino, row?.ctimeNs)
+        if (now == null || stored.any { it == null }) return false
+        return stored != listOf(now.dev, now.ino, now.ctimeNs)
+    }
+
+    /**
      * Whether [file] is on an emulated volume, from [lookup] (`StorageManager.getStorageVolume(file)?.isEmulated`): a
      * volume not found (null) or a lookup that fails counts as not emulated (fail safe: its files are read again).
      */

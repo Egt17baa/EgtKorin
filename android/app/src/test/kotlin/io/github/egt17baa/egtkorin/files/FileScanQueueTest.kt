@@ -1401,6 +1401,49 @@ class FileScanQueueTest {
 
     // --- «Mover a cuarentena» of a risk [S21] ---
 
+    /**
+     * Audit I3: a risk file the user deleted, dropped again with the same bytes at the same path (another file: another
+     * inode and ctime, even with its date set back), is alerted again, on an emulated volume and off one.
+     */
+    @Test
+    fun a_risk_file_deleted_and_dropped_again_identical_is_alerted_again() {
+        for (emulated in listOf(true, false)) {
+            emulatedVolume = emulated
+            published.clear()
+            val f = file("Download/doc$emulated.docm")
+            engine.script[f.name] = mutableListOf(Answer.Risky)
+            scan(f)
+            assertEquals(1, published.size)
+            val bytes = f.readBytes()
+            val date = f.lastModified()
+            check(f.delete())
+            Thread.sleep(SETTLE_MS)
+            val again = File(f.parentFile, "again.tmp").apply { writeBytes(bytes) }
+            check(again.renameTo(f))
+            check(f.setLastModified(date))
+
+            scan(f)
+
+            assertEquals("emulated=$emulated", 2, published.size)
+            assertEquals(f.path, published.last().first?.path)
+            assertEquals("RISK", row(f)?.alertedKind)
+        }
+    }
+
+    /** Audit I3, control: the same file read again (same inode and ctime) is not alerted again. */
+    @Test
+    fun a_risk_file_read_again_unchanged_is_not_alerted_again() {
+        emulatedVolume = false
+        val f = file("Download/doc.docm")
+        engine.script["doc.docm"] = mutableListOf(Answer.Risky)
+        scan(f)
+        now += MINUTE_MS
+        scan(f)
+
+        assertEquals(2, engine.hashes.count { it == f.path })
+        assertEquals(1, published.size)
+    }
+
     @Test
     fun move_by_user_rechecks_risk_and_hash() {
         val f = file("Download/doc.docm")
