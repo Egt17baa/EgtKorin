@@ -378,11 +378,13 @@
     <string name="watch_notification_text">Examining new files in Downloads</string>
     <string name="watch_filter_notification_suffix">It also examines new files</string>
     <string name="files_watch_realtime">Real-time watching of Downloads</string>
+    <string name="files_watch_partial">Watching of Downloads incomplete: not every folder is watched in real time</string>
     <string name="files_watch_periodic">Downloads checked every 15 minutes</string>
     <string name="files_watch_stopped">Real-time watching of Downloads stopped</string>
     <string name="files_watch_stopped_periodic_on">Real-time watching of Downloads stopped by Android; the check of Downloads every 15 minutes is still running</string>
     <string name="files_card_off">Off</string>
     <string name="files_card_realtime">On: Downloads in real time</string>
+    <string name="files_card_partial">On: watching of Downloads incomplete</string>
     <string name="files_card_periodic">On: Downloads every 15 minutes</string>
     <string name="files_card_no_access">The “All files access” permission is missing</string>
     <string name="files_card_first_full_pending">The first full scan is still pending</string>

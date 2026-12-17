@@ -177,6 +177,7 @@ fun filesCardText(files: FilesModuleState): Int =
         !files.access -> R.string.files_card_no_access
         !files.initialFullDone -> R.string.files_card_first_full_pending
         files.watch == WatchMode.REALTIME -> R.string.files_card_realtime
+        files.watch == WatchMode.PARTIAL -> R.string.files_card_partial
         files.watch == WatchMode.PERIODIC -> R.string.files_card_periodic
         files.watch == WatchMode.UNSCHEDULED -> R.string.files_watch_stopped
         else -> watchStoppedText(files.watchStoppedReason)

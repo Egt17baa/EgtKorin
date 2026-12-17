@@ -379,11 +379,13 @@
     <string name="watch_notification_text">Revisando los archivos nuevos de Descargas</string>
     <string name="watch_filter_notification_suffix">También revisa los archivos nuevos</string>
     <string name="files_watch_realtime">Vigilancia de Descargas en tiempo real</string>
+    <string name="files_watch_partial">Vigilancia de Descargas incompleta: no todas las carpetas se vigilan en tiempo real</string>
     <string name="files_watch_periodic">Revisión de Descargas cada 15 minutos</string>
     <string name="files_watch_stopped">Vigilancia de Descargas en tiempo real detenida</string>
     <string name="files_watch_stopped_periodic_on">Vigilancia de Descargas en tiempo real detenida por Android; la revisión de Descargas cada 15 minutos sigue activa</string>
     <string name="files_card_off">Desactivado</string>
     <string name="files_card_realtime">Activado: Descargas en tiempo real</string>
+    <string name="files_card_partial">Activado: vigilancia de Descargas incompleta</string>
     <string name="files_card_periodic">Activado: Descargas cada 15 minutos</string>
     <string name="files_card_no_access">Falta el permiso «Acceso a todos los archivos»</string>
     <string name="files_card_first_full_pending">Falta el primer análisis completo</string>

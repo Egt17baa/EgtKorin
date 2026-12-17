@@ -37,8 +37,10 @@ class FileWatcherTest {
     /** Every watched folder and its callback, as the fake factory registered them. */
     private val observers = linkedMapOf<File, (Int, String?) -> Unit>()
     private val stopped = mutableListOf<File>()
+    private val made = mutableListOf<File>()
     private val factory: (File, (Int, String?) -> Unit) -> Stoppable = { dir, callback ->
         observers[dir] = callback
+        made += dir
         Stoppable { stopped += dir }
     }
 
@@ -163,6 +165,112 @@ class FileWatcherTest {
         event(download, FileObserver.CREATE, "late")
         assertEquals(WatchedFolders.MAX_DIRS, observers.size)
         assertTrue(File(download, "late") in w.coverage().overflow)
+    }
+
+    private fun self(
+        dir: File,
+        mask: Int,
+    ) = observers.getValue(dir).invoke(mask, null)
+
+    /**
+     * Audit C-1: a watched folder deleted, or renamed, ends its watch (`DELETE_SELF`, `MOVE_SELF`, with no name); the
+     * same path created again is watched again, and the coverage drops the folder meanwhile.
+     */
+    @Test
+    fun deleted_or_renamed_folder_is_watched_again_when_it_comes_back() {
+        val w = watcher({})
+        val a = File(download, "a").apply { mkdir() }
+        w.start()
+        assertEquals(listOf(download, a), w.live.value.watched)
+
+        a.delete()
+        self(a, FileObserver.DELETE_SELF)
+        assertEquals(listOf(download), w.live.value.watched)
+        assertTrue(a in stopped)
+
+        a.mkdir()
+        event(download, FileObserver.CREATE, "a")
+        assertEquals(2, made.count { it == a })
+        assertEquals(listOf(download, a), w.live.value.watched)
+
+        // Renamed: the old path is no longer watched; the new name, moved in, is.
+        val b = File(download, "b")
+        a.renameTo(b)
+        self(a, FileObserver.MOVE_SELF)
+        event(download, FileObserver.MOVED_TO, "b")
+        assertEquals(listOf(download, b), w.live.value.watched)
+    }
+
+    /** Audit C-1: a folder created again at a watched path (its delete not seen yet) replaces the old watch. */
+    @Test
+    fun folder_created_at_a_watched_path_replaces_the_old_watch() {
+        val w = watcher({})
+        val a = File(download, "a").apply { mkdir() }
+        w.start()
+
+        a.delete()
+        a.mkdir()
+        event(download, FileObserver.CREATE, "a")
+
+        assertTrue(a in stopped)
+        assertEquals(2, made.count { it == a })
+        assertEquals(listOf(download, a), w.live.value.watched)
+    }
+
+    /** Audit C-1: a subfolder deleted (seen by its parent) leaves the coverage. */
+    @Test
+    fun subfolder_deleted_leaves_the_coverage() {
+        val w = watcher({})
+        val a = File(download, "a").apply { mkdir() }
+        w.start()
+
+        a.delete()
+        event(download, FileObserver.DELETE, "a")
+
+        assertEquals(listOf(download), w.live.value.watched)
+    }
+
+    /**
+     * Audit C-1: `Download` itself deleted or moved is a missing root (never watched while it is gone); once it is
+     * there again a refresh watches it again.
+     */
+    @Test
+    fun lost_root_is_missing_until_a_refresh_finds_it_again() {
+        var gaps = 0
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                onOverflow = { gaps++ },
+            )
+        w.start()
+
+        download.deleteRecursively()
+        self(download, FileObserver.DELETE_SELF)
+        assertEquals(emptyList<File>(), w.live.value.watched)
+        assertEquals(listOf(download), w.live.value.missing)
+        assertTrue(gaps >= 1)
+        w.refresh()
+        assertEquals(listOf(download), w.live.value.missing)
+
+        download.mkdirs()
+        w.refresh()
+        assertEquals(listOf(download), w.live.value.watched)
+        assertEquals(emptyList<File>(), w.live.value.missing)
+    }
+
+    /** Audit C-2: a root that is not there at start is missing, not watched. */
+    @Test
+    fun root_absent_at_start_is_missing() {
+        download.delete()
+
+        val coverage = watcher({}).start()
+
+        assertTrue(coverage.watched.isEmpty())
+        assertEquals(listOf(download), coverage.missing)
+        assertTrue(observers.isEmpty())
     }
 
     @Test

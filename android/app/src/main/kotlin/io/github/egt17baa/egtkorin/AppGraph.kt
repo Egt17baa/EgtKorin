@@ -462,6 +462,8 @@ class AppGraph(
      */
     suspend fun periodicFileCheck(): Boolean {
         fileWatch.start()
+        // A root back, or a folder whose watch ended, is watched again (audit C-1).
+        fileWatch.refresh()
         return PeriodicFileCheck(storageAccess::check, ::recoveryScan) { paths, cause ->
             fileQueue.scanPaths(paths, cause)
         }.run()

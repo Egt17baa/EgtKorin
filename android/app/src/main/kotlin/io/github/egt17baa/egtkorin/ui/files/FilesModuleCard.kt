@@ -161,7 +161,8 @@ private fun AccessAndWatch(
         SwitchRow(stringResource(R.string.files_watch_realtime), files.realtimeSetting, !tab.busy, actions.onRealtime)
     }
     Text(stringResource(R.string.files_watch_now, stringResource(watchText(files))), color = text, style = style)
-    if (files.watch == WatchMode.REALTIME && files.folders.isNotEmpty()) {
+    val watching = files.watch == WatchMode.REALTIME || files.watch == WatchMode.PARTIAL
+    if (watching && files.folders.isNotEmpty()) {
         val names =
             files.folders
                 .mapNotNull { FileTexts.folderName(it) }
@@ -169,7 +170,7 @@ private fun AccessAndWatch(
                 .joinToString(", ")
         Text(stringResource(R.string.files_folders_watched, names), color = text, style = style)
     }
-    if (files.watch == WatchMode.REALTIME && files.overflowFolders > 0) {
+    if (watching && files.overflowFolders > 0) {
         Text(stringResource(R.string.files_folders_overflow, files.overflowFolders), color = text, style = style)
     }
 }
@@ -181,6 +182,7 @@ private fun AccessAndWatch(
 fun watchText(files: FilesModuleState): Int =
     when (files.watch) {
         WatchMode.REALTIME -> R.string.files_watch_realtime
+        WatchMode.PARTIAL -> R.string.files_watch_partial
         WatchMode.PERIODIC -> R.string.files_watch_periodic
         WatchMode.STOPPED -> watchStoppedText(files.watchStoppedReason)
         WatchMode.UNSCHEDULED -> R.string.files_watch_stopped

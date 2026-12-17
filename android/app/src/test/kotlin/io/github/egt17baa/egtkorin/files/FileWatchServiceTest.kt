@@ -7,6 +7,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.pm.ServiceInfo
+import android.os.Environment
 import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
@@ -77,6 +78,8 @@ class FileWatchServiceTest {
     /** The file module on with «Acceso a todos los archivos»: with the filter off, the watch's owner is the service. */
     private fun moduleOnWithAccess() {
         ShadowEnvironment.addExternalDir("emulated")
+        // Real time needs a folder to watch (audit C-2): nothing watched is never «Tiempo real».
+        File(Environment.getExternalStorageDirectory(), "Download").mkdirs()
         val ops = app.getSystemService(AppOpsManager::class.java)
         val allowed = AppOpsManager.MODE_ALLOWED
         shadowOf(ops).setMode(OPSTR_MANAGE_EXTERNAL_STORAGE, Process.myUid(), app.packageName, allowed)

@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -54,6 +55,12 @@ class FileWatchHost(
         return coverage
     }
 
+    override val changes: Flow<WatchCoverage> get() = watcher.live
+
+    override fun refresh() {
+        contained("watch refresh") { watcher.refresh() }
+    }
+
     override fun stop() {
         contained("watcher") { watcher.stop() }
         contained("downloads observer") { observer.unregister() }
@@ -84,6 +91,8 @@ class FileWatchHost(
     private suspend fun recoverWhileAsked() {
         do {
             synchronized(lock) { again = false }
+            // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
+            contained("watch refresh") { watcher.refresh() }
             contained("recovery") { recovery.run() }
         } while (synchronized(lock) { again })
     }

@@ -10,14 +10,15 @@ package io.github.egt17baa.egtkorin.files
 enum class WatchOwner { FILTER, SERVICE, PERIODIC_ONLY, NONE }
 
 /**
- * What the watch does now, for the screens (spec §5.4, «Límites honestos»): [REALTIME] the watchers run; [PERIODIC]
- * only the 15-minute check, known to be enqueued; [STOPPED] **[S14]** the real-time watch was wanted and Android
+ * What the watch does now, for the screens (spec §5.4, «Límites honestos»): [REALTIME] the watchers run and cover
+ * everything they should; [PARTIAL] they run but some folder is not watched now (a root lost, the overflow, audit C-1
+ * and C-3); [PERIODIC] only the 15-minute check, known to be enqueued; [STOPPED] **[S14]** the real-time watch was wanted and Android
  * refused its service, and the 15-minute check is enqueued (the coordinator never reports [STOPPED] without it);
  * [UNSCHEDULED] no watcher runs and the 15-minute check is not known to be enqueued (its enqueue failed, or nothing was
  * decided yet: CRY-025, final review m3), so no screen says «cada 15 minutos». The screens never say «Tiempo real»
  * without [REALTIME]. With the module off or without access the watch is not shown (the module's state says why).
  */
-enum class WatchMode { REALTIME, PERIODIC, STOPPED, UNSCHEDULED }
+enum class WatchMode { REALTIME, PARTIAL, PERIODIC, STOPPED, UNSCHEDULED }
 
 /** The owner of the watch, decided from its inputs only (spec §5.4). */
 object WatchPlan {
