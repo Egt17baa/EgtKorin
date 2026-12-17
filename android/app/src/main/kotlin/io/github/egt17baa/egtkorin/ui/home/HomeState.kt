@@ -247,7 +247,8 @@ data class HomeState(
                 val active = filter as? FilterState.Active
                 val status =
                     when {
-                        failed || active == null || !enabled -> ModuleStatus.NotActive
+                        // Strict private DNS (A-I8): Android sends DNS elsewhere and the filter sees nothing.
+                        failed || active == null || !enabled || privateDnsBypass -> ModuleStatus.NotActive
                         category in active.missing -> ModuleStatus.NotReady
                         else -> ModuleStatus.Active
                     }

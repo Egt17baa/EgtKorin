@@ -159,6 +159,20 @@ class HomeStateTest {
         assertTrue(filterModules.all { it.status == ModuleStatus.NotActive && it.enabled })
     }
 
+    /** General audit A-I8: with strict private DNS the filter sees nothing, so no filter card says «Activo». */
+    @Test
+    fun `strict private DNS leaves no filter card Active`() {
+        val bypassed = state(filtering, bypass = true)
+
+        assertEquals(Shield.PrivateDns, bypassed.shield)
+        val filterCards = bypassed.modules.filter { it.kind.category != null }
+        assertTrue(filterCards.toString(), filterCards.none { it.status == ModuleStatus.Active })
+        assertTrue(filterCards.all { it.enabled })
+        // Control: without the bypass the same cards are Active.
+        val direct = state(filtering).modules.filter { it.kind.category != null }
+        assertTrue(direct.all { it.status == ModuleStatus.Active })
+    }
+
     @Test
     fun `lists_older_than_7_days_shows_warning - on the home state`() {
         val now = 1_800_000_000_000L
