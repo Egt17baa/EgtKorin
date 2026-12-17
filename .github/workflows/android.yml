@@ -1865,10 +1865,12 @@ jobs:
   # release signing job: the keystore exists in $RUNNER_TEMP (umask 077) only
   # between the steps that write and delete it; passwords reach keytool and
   # apksigner through the environment, never on a command line. If the
-  # secrets are missing it warns and uploads nothing, without failing.
+  # secrets are missing it warns and uploads nothing, without failing. It
+  # signs only when build, emulator and reproducible also succeeded on this
+  # push (audit M3): no test-key APK from a commit whose tests are red.
   prueba-sign-main:
     name: prueba APK signing (test key, main)
-    needs: prueba
+    needs: [prueba, build, emulator, reproducible]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: prueba
     runs-on: ubuntu-latest

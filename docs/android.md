@@ -2550,7 +2550,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   y el manifiesto como en **build**. Sube la APK
   sin firmar como artefacto de un día para los jobs de firma, que usan solo el JDK del runner y el zip de
   build-tools fijado (`scripts/build-tools.sh`):
-  - **prueba APK signing (test key, main)** (`prueba-sign-main`): solo en `push` a `main`, con
+  - **prueba APK signing (test key, main)** (`prueba-sign-main`): solo en `push` a `main` y solo si `build`,
+    todos los `emulator` y `reproducible` terminaron bien en ese mismo push (auditoría general M3), con
     `environment: prueba`; el **único** job que referencia los secretos `PRUEBA_*`. Comprueba antes que los
     cuatro existen (sin leer su valor); si falta alguno, `::warning::` y termina sin subir nada y sin fallar.
     Keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, contraseñas por variables de entorno, borrado en
