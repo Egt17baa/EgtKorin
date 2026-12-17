@@ -49,6 +49,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// is partial on both paths, and boot image and StuffIt 5 headers are
 /// checked. Fix round 4: a manifest whose chunk layout is not the canonical
 /// one is truncated, and the old Qualcomm boot image layout is recognised.
+/// Fix round 5: so is one with a string not in aapt2's exact form or a
+/// node naming a missing string, and then (or with an odd layout) its
+/// launcher is unknown.
 pub const ANALYZER_VERSION: u32 = 3;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
