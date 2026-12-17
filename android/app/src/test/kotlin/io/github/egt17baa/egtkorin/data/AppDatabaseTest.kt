@@ -195,6 +195,23 @@ class AppDatabaseTest {
             )
         }
 
+    /** Lane D step 0: each exception keeps the categories it was granted; a new one is ads and trackers by default. */
+    @Test
+    fun `allowed_domain_categories - stored per exception, ads and trackers by default`() =
+        runBlocking {
+            val dao = db.allowedDomains()
+            dao.add(AllowedDomainEntity("ads.example", addedMs = 1))
+            dao.add(AllowedDomainEntity("bad.example", addedMs = 2, categories = setOf(FilterCategory.MALWARE)))
+
+            assertEquals(
+                listOf(
+                    AllowedDomainEntity("ads.example", 1, setOf(FilterCategory.ADS, FilterCategory.TRACKERS)),
+                    AllowedDomainEntity("bad.example", 2, setOf(FilterCategory.MALWARE)),
+                ),
+                dao.all().first(),
+            )
+        }
+
     @Test
     fun `an invalid allowed domain is refused`() {
         val dao = db.allowedDomains()

@@ -13,7 +13,7 @@ import java.io.File
  * runs the migrations. Shared by [MigrationTest] and the alert sweep's first run after an upgrade (Plan 5b Task 5).
  */
 internal object OldDatabases {
-    /** Version [version] (1 to 4) as its DDL left it, with one block event and one exception. */
+    /** Version [version] (1 to 5) as its DDL left it, with one block event and one exception. */
     fun create(
         context: Context,
         version: Int,
@@ -60,6 +60,7 @@ internal object OldDatabases {
             if (version >= 4) {
                 it.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `shortReads` INTEGER NOT NULL DEFAULT 0")
             }
+            if (version >= 5) createVersion5Columns(it)
             it.version = version
         }
     }
@@ -116,6 +117,83 @@ internal object OldDatabases {
                 "`path` TEXT NOT NULL, `sha256` TEXT NOT NULL, `restoredMs` INTEGER NOT NULL, " +
                 "PRIMARY KEY(`path`))",
         )
+    }
+
+    /** What the 4 to 5 migration added, as its DDL wrote it (the reason back-fill has no row to read here). */
+    private fun createVersion5Columns(sqlite: SQLiteDatabase) {
+        for (column in listOf("dev", "ino", "mtimeNs", "ctimeNs")) {
+            sqlite.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `$column` INTEGER")
+        }
+        sqlite.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `apkRisk` TEXT")
+        sqlite.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `apkReasons` TEXT NOT NULL DEFAULT '[]'")
+        sqlite.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `apkTrackers` TEXT NOT NULL DEFAULT '[]'")
+        sqlite.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `skippable` INTEGER NOT NULL DEFAULT 0")
+        sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `firstInstallTime` INTEGER")
+        sqlite.execSQL("ALTER TABLE `restored_files` ADD COLUMN `reason` TEXT")
+        for (column in listOf("dev", "ino", "size", "mtimeNs", "ctimeNs")) {
+            sqlite.execSQL("ALTER TABLE `restored_files` ADD COLUMN `$column` INTEGER")
+        }
+    }
+
+    /**
+     * One complete version-5 container row at [path] (a `.zip` analysed whole, 3 entries compared, identity read and
+     * skippable, alerted as a risk), as the version-5 app wrote it.
+     */
+    fun insertVersion5Container(
+        context: Context,
+        path: String,
+    ) {
+        val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
+        sqlite.use {
+            it.insertOrThrow(
+                "file_scan_results",
+                null,
+                ContentValues().apply {
+                    put("path", path)
+                    put("size", 2_048L)
+                    put("mtimeMs", 1_700_000_000_000L)
+                    put("sha256", "cd".repeat(32))
+                    put("verdict", "RISK")
+                    put("status", "COMPLETE")
+                    put("findings", "[{\"code\":\"embedded_apk\",\"path\":\"a/b.apk\"}]")
+                    put("issues", "[]")
+                    put("entries", 3)
+                    put("analyzerVersion", 1)
+                    put("hashesListAtUnix", 100L)
+                    put("scannedAtMs", 9L)
+                    putNull("moveFailure")
+                    put("alertedKind", "RISK")
+                    put("shortReads", 0)
+                    put("dev", 1L)
+                    put("ino", 2L)
+                    put("mtimeNs", 3L)
+                    put("ctimeNs", 4L)
+                    putNull("apkRisk")
+                    put("apkReasons", "[]")
+                    put("apkTrackers", "[]")
+                    put("skippable", 1)
+                },
+            )
+        }
+    }
+
+    /** One more user exception (`allowed_domains`, every version: name and date), as the old app wrote it. */
+    fun insertAllowed(
+        context: Context,
+        domain: String,
+        addedMs: Long,
+    ) {
+        val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
+        sqlite.use {
+            it.insertOrThrow(
+                "allowed_domains",
+                null,
+                ContentValues().apply {
+                    put("domain", domain)
+                    put("addedMs", addedMs)
+                },
+            )
+        }
     }
 
     /**

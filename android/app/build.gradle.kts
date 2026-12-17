@@ -155,6 +155,12 @@ kotlin {
     jvmToolchain(21)
 }
 
+// Room writes the database schema of each version here (app/schemas/<AppDatabase>/<version>.json, from version 6 on,
+// lane D step 0), so every later migration can be checked against the exact schema it starts from. Committed.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
