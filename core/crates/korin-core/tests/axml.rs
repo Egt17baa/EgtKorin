@@ -7,8 +7,8 @@ use proptest::prelude::*;
 mod axml_writer;
 use axml_writer::{
     A, ANDROID_PERMISSION_RES_ID, El, Spec, app_manifest, assemble, build, build_manifest,
-    build_tree, chunks, el, enabled, enabled_ref, name, permission, record, resource_map,
-    with_raw_string,
+    build_tree, chunks, el, enabled, enabled_ref, name, permission, pool_strings, raw_pool, record,
+    resource_map, with_raw_string,
 };
 #[path = "support/aapt2_fixtures.rs"]
 mod aapt2_fixtures;
@@ -1766,4 +1766,86 @@ fn aapt2_output_is_complete() {
     }
     let i = parse_axml(&aapt2_fixtures::RES_XML_UTF8).unwrap();
     assert!(!i.truncated, "{i:?}");
+}
+
+/// Director ruling (a), review m1/m2 and Note 1: each pool rule is pinned
+/// by a probe that only that rule rejects. The service manifest reads
+/// complete with the BIND permission; every probe must leave it truncated
+/// with no launcher fact.
+#[test]
+fn each_pool_rule_is_pinned_alone() {
+    let svc = root(vec![el(
+        "application",
+        vec![],
+        vec![el(
+            "service",
+            vec![name("x.S"), permission(ACCESSIBILITY)],
+            vec![],
+        )],
+    )]);
+    let check = |what: &str, f: &[u8]| {
+        let i = parse_axml(f).unwrap();
+        assert!(i.truncated && i.launcher.is_none(), "{what}: {i:?}");
+    };
+    // m1, strict UTF-8: `serv\xC1\xA1ce` with the UTF-16 count a lenient
+    // decoder gives (8: two replacement characters), so only strictness
+    // rejects it. ART would read the overlong `a` as `service`.
+    let base8 = build_tree(true, &svc);
+    let mut rec = utf8_raw(8, b"serv\xc1\xa1ce");
+    rec.push(0);
+    check(
+        "lenient count",
+        &with_raw_string(&base8, "service", 0, &rec),
+    );
+    // m1, even UTF-16 offset: a record that is valid where it starts, at an
+    // odd offset, where Android rounds the offset down.
+    let base16 = build_tree(false, &svc);
+    check(
+        "odd offset",
+        &with_raw_string(&base16, "service", 1, &record(false, "service")),
+    );
+    for base in [&base8, &base16] {
+        let cs = chunks(base);
+        let set =
+            |c: &mut Vec<u8>, at: usize, v: u32| c[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        let get = |c: &[u8], at: usize| u32::from_le_bytes(c[at..at + 4].try_into().unwrap());
+        // Note 1: a gap between the offsets and the strings (offsets are
+        // relative to the strings, so every string still reads the same).
+        let mut c = cs.clone();
+        let start = get(&c[0], 20) as usize;
+        c[0].splice(start..start, [0u8; 4]);
+        set(&mut c[0], 20, start as u32 + 4);
+        let n = c[0].len() as u32;
+        set(&mut c[0], 4, n);
+        check("gap before the strings", &assemble(&c));
+        // Note 1: a styles offset with no styles.
+        let mut c = cs.clone();
+        set(&mut c[0], 24, start as u32);
+        check("styles offset, no styles", &assemble(&c));
+        // m2, the byte budget: 256 more entries that all point at one
+        // 1000-byte string (each canonical on its own). Read once per
+        // entry they would cost about 256 000 byte checks in a string
+        // data of about 1 KiB; past the budget the pool is not read whole.
+        let (utf8, strings) = pool_strings(&cs[0]);
+        let mut data = Vec::new();
+        let mut offsets = Vec::new();
+        for s in &strings {
+            offsets.push(data.len() as u32);
+            data.extend(record(utf8, s));
+        }
+        let big = data.len() as u32;
+        data.extend(record(utf8, &"a".repeat(1000)));
+        offsets.push(big);
+        let mut shared = offsets.clone();
+        shared.extend(std::iter::repeat_n(big, 256));
+        let mut c = cs.clone();
+        c[0] = raw_pool(utf8, &data, &offsets);
+        let i = parse_axml(&assemble(&c)).unwrap();
+        assert!(
+            i.accessibility_service && !i.truncated,
+            "budget control: {i:?}"
+        );
+        c[0] = raw_pool(utf8, &data, &shared);
+        check("shared bytes past the budget", &assemble(&c));
+    }
 }
