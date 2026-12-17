@@ -1326,7 +1326,11 @@ fn real_data_files_are_accepted() {
                 s["column"].as_str().unwrap(),
                 "f6".repeat(32)
             ),
-            "hosts" => "0.0.0.0 fake.example\n".to_owned(),
+            // Enough entries that the one the exclusion removes is within
+            // --max-excluded-ratio.
+            "hosts" => "0.0.0.0 fake.example\n0.0.0.0 kept-1.example\n0.0.0.0 kept-2.example\n\
+                        0.0.0.0 kept-3.example\n0.0.0.0 kept-4.example\n"
+                .to_owned(),
             "adblock" => "||fake.example^\n".to_owned(),
             _ => "fake.example\n".to_owned(),
         };
@@ -1417,7 +1421,7 @@ fn build_prints_one_line_per_source() {
     )
     .exclude("dl", &["ex"]);
     f.own("ads", "own.example\n");
-    let out = assert_ok(&f.run(&[]));
+    let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     // The list lines come first and are the ones of before, byte for byte.
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
@@ -1812,7 +1816,7 @@ fn exclude_removes_domains_of_excluded_source() {
     f.source("a", "phishing", "domains", "a.com\nb.com\n")
         .source("b", "exclude", "domains", "b.com\n")
         .exclude("a", &["b"]);
-    let out = assert_ok(&f.run(&[]));
+    let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     assert_eq!(
         stdout_line(&out, "phishing"),
         "phishing entries=1 skipped=0 removed_never_block=0 removed_excluded=1 removed_allowed=0 bytes=44"
@@ -1831,7 +1835,7 @@ fn exclude_only_subtracts_from_the_source_that_asks_for_it() {
         .source("c", "phishing", "domains", "b.com\n")
         .source("b", "exclude", "domains", "b.com\n")
         .exclude("a", &["b"]);
-    assert_ok(&f.run(&[]));
+    assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     assert!(f.domain_set("phishing").matches("b.com"));
 }
 
@@ -1854,7 +1858,7 @@ fn exclude_adblock_rules_with_options_cover_subdomains() {
         "! comment\n||shop.example^$doc,domain=~x.*\n||other.example^\nsite.example##.ad\n",
     )
     .exclude("a", &["n"]);
-    let out = assert_ok(&f.run(&[]));
+    let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     assert!(
         stdout_line(&out, "phishing").contains("removed_excluded=3"),
         "{out}"
@@ -1943,7 +1947,7 @@ fn exclude_kind_is_never_published() {
     f.source("a", "phishing", "domains", "a.com\nb.com\n")
         .source("b", "exclude", "domains", "b.com\nz.com\n")
         .exclude("a", &["b"]);
-    let out = assert_ok(&f.run(&[]));
+    let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     // One list line and one source line: nothing for the kind "exclude" source.
     assert_eq!(out.lines().count(), 2, "{out}");
     assert_eq!(stdout_line(&out, "source"), "source a entries=2 skipped=0");
@@ -2412,4 +2416,151 @@ fn previous_with_foreign_file_names_is_not_reused() {
     let (_, stderr) = build_next(&f, &m, &dir);
     assert_ne!(list_file(&next_manifest(&f), "ads").0, ads);
     assert!(stderr.contains("warning: ads"), "{stderr}");
+}
+
+// ---------------------------------------------------------------------------
+// Per-source safety bounds (CI audit I1, I2, M7)
+// ---------------------------------------------------------------------------
+
+/// `n` distinct domains `<prefix>-<i>.example`, one per line.
+fn domains(prefix: &str, n: usize) -> String {
+    (0..n).map(|i| format!("{prefix}-{i}.example\n")).collect()
+}
+
+/// I1: a source that collapses against the previous build's per-source
+/// lines (`--previous-sources`, the build's own stdout) fails closed and
+/// names the source; `--source-min-ratio` sets the bound.
+#[test]
+fn source_collapse_against_previous_fails_with_2() {
+    let mut f = BuildFixture::new("source-collapse");
+    f.source("big", "malware", "domains", &domains("big", 1000))
+        .source("stalker", "malware", "domains", &domains("st", 50));
+    let first = assert_ok(&f.run(&[]));
+    let prev = f.dir.join("previous-build.out");
+    std::fs::write(&prev, &first).unwrap();
+    let prev = prev.to_str().unwrap().to_owned();
+    // stalker 50 -> 1: the merged list barely shrinks, the source collapsed.
+    std::fs::write(f.dir.join("downloads").join("stalker"), domains("st", 1)).unwrap();
+    let res = f.run(&["--previous-sources", &prev]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    let err = String::from_utf8_lossy(&res.stderr);
+    assert!(err.contains("stalker"), "{err}");
+    assert!(!f.out().join("manifest.json").exists());
+    // Exactly half is allowed; the ratio is configurable.
+    std::fs::write(f.dir.join("downloads").join("stalker"), domains("st", 25)).unwrap();
+    assert_ok(&f.run(&["--previous-sources", &prev]));
+    std::fs::write(f.dir.join("downloads").join("stalker"), domains("st", 24)).unwrap();
+    assert_eq!(f.run(&["--previous-sources", &prev]).status.code(), Some(2));
+    assert_ok(&f.run(&["--previous-sources", &prev, "--source-min-ratio", "0.4"]));
+    // A source new since the previous build is not compared.
+    f.source("new", "malware", "domains", &domains("new", 3));
+    assert_ok(&f.run(&["--previous-sources", &prev, "--source-min-ratio", "0.4"]));
+}
+
+/// I1: a floor for every published source (`--source-min-entries`).
+#[test]
+fn source_below_floor_fails_with_2() {
+    let mut f = BuildFixture::new("source-floor");
+    f.source("small", "ads", "domains", &domains("s", 5));
+    assert_ok(&f.run(&[]));
+    let res = f.run(&["--source-min-entries", "6"]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("small"));
+    assert_ok(&f.run(&["--source-min-entries", "5"]));
+}
+
+/// I2: an exclusion that names a one-label suffix (a TLD) is refused, with
+/// its options stripped or not.
+#[test]
+fn exclusion_of_a_tld_fails_with_2() {
+    for rule in ["||com^\n", "||net^$important\n"] {
+        let mut f = BuildFixture::new("exclude-tld");
+        f.source(
+            "scam",
+            "phishing",
+            "hosts",
+            "0.0.0.0 evil-scam.com\n0.0.0.0 phish.net\n0.0.0.0 bad.org\n",
+        )
+        .source(
+            "nordic",
+            "exclude",
+            "adblock",
+            &format!("||ok.example^\n{rule}"),
+        )
+        .exclude("scam", &["nordic"]);
+        let res = f.run(&["--max-excluded-ratio", "1"]);
+        assert_eq!(res.status.code(), Some(2), "{rule}: {res:?}");
+        let err = String::from_utf8_lossy(&res.stderr);
+        assert!(err.contains("nordic"), "{err}");
+    }
+}
+
+/// I2: an exclusion may not remove more than a bounded share of a source
+/// (`--max-excluded-ratio`, 0.2 by default).
+#[test]
+fn exclusion_removing_too_much_fails_with_2() {
+    let mut f = BuildFixture::new("exclude-share");
+    f.source("a", "phishing", "domains", &domains("a", 10))
+        .source(
+            "b",
+            "exclude",
+            "domains",
+            "a-0.example\na-1.example\na-2.example\n",
+        )
+        .exclude("a", &["b"]);
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("source a"));
+    assert_ok(&f.run(&["--max-excluded-ratio", "0.3"]));
+    // Two of ten (20 %) is within the default.
+    std::fs::write(
+        f.dir.join("downloads").join("b"),
+        "a-0.example\na-1.example\n",
+    )
+    .unwrap();
+    assert_ok(&f.run(&[]));
+}
+
+/// M7: a source whose share of skipped lines is over the bound (format
+/// drift upstream) fails closed (`--max-skipped-ratio`, 0.5 by default).
+#[test]
+fn skipped_share_over_bound_fails_with_2() {
+    let mut f = BuildFixture::new("skipped-share");
+    f.source(
+        "drift",
+        "ads",
+        "domains",
+        "ok.example\nnot a domain\nalso bad\n!!!\n",
+    );
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(String::from_utf8_lossy(&res.stderr).contains("drift"));
+    assert_ok(&f.run(&["--max-skipped-ratio", "0.75"]));
+    // Half skipped is within the default.
+    std::fs::write(
+        f.dir.join("downloads").join("drift"),
+        "ok.example\nnot a domain\n",
+    )
+    .unwrap();
+    assert_ok(&f.run(&[]));
+}
+
+#[test]
+fn bad_source_bound_arguments_fail_with_1() {
+    let mut f = BuildFixture::new("bound-args");
+    f.source("dl", "ads", "domains", "a.example\n");
+    let missing = f.dir.join("nope.out");
+    let garbled = f.dir.join("garbled.out");
+    std::fs::write(&garbled, "source dl entries=x skipped=0\n").unwrap();
+    for extra in [
+        vec!["--source-min-ratio", "2"],
+        vec!["--source-min-entries", "-1"],
+        vec!["--max-excluded-ratio", "x"],
+        vec!["--max-skipped-ratio", "1.1"],
+        vec!["--previous-sources", missing.to_str().unwrap()],
+        vec!["--previous-sources", garbled.to_str().unwrap()],
+    ] {
+        let res = f.run(&extra);
+        assert_eq!(res.status.code(), Some(1), "{extra:?}: {res:?}");
+    }
 }
