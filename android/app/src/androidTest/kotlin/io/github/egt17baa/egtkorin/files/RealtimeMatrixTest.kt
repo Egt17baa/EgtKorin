@@ -5,7 +5,9 @@ package io.github.egt17baa.egtkorin.files
 import android.app.DownloadManager
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Base64
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -116,7 +118,7 @@ class RealtimeMatrixTest {
             }
         } finally {
             scenario?.close()
-            made.forEach { if (it.exists() && !it.deleteRecursively()) E2e.shell("rm -rf ${it.path}") }
+            made.forEach { if (it.exists() && !it.deleteRecursively()) shellScript("rm -rf '${it.path}'") }
             TRIGGER_FLAGS.forEach { hookFile(it).delete() }
         }
     }
@@ -275,7 +277,7 @@ class RealtimeMatrixTest {
                     "watched while the watch reads REALTIME: $unwatched",
                 unwatched.isEmpty(),
             )
-            arrive { folders.map { writer.write(relative(File(it, "${unique(11)}.com"))) } }
+            arrive { folders.map { writeMessaging(File(it, "${unique(11)}.com")) } }
         }
 
     /**
@@ -616,10 +618,33 @@ class RealtimeMatrixTest {
         val byWriter = runCatching { writer.mkdirs(relative) }
         if (byWriter.isFailure) {
             E2e.log("$TEST the writer could not make $relative (${byWriter.exceptionOrNull()}); the shell makes it")
-            E2e.shell("mkdir -p ${dir.path}")
+            shellScript("mkdir -p '${dir.path}'")
         }
         assertTrue("$relative could not be made", dir.isDirectory)
         return dir
+    }
+
+    /**
+     * EICAR into [file] in a messaging folder: by the writer, or by the shell when the writer may not write there
+     * (another app's `Android/media` folder): the row is about the watch, not about who may write where.
+     */
+    private fun writeMessaging(file: File): File {
+        val byWriter = runCatching { writer.write(relative(file)) }
+        if (byWriter.isFailure) {
+            val why = byWriter.exceptionOrNull()
+            E2e.log("$TEST the writer could not write ${file.path} ($why); the shell writes it")
+            val eicar = Base64.encodeToString(E2eSamples.eicar(), Base64.NO_WRAP)
+            shellScript("printf '%s' '$eicar' | base64 -d > '${file.path}'")
+        }
+        assertTrue("${file.path} could not be written", file.isFile)
+        return file
+    }
+
+    /** Runs [script] with the shell user's `sh`, fed on its standard input (a path with spaces stays whole). */
+    private fun shellScript(script: String): String {
+        val (out, input) = instrumentation.uiAutomation.executeShellCommandRw("sh")
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write("$script\n".toByteArray()) }
+        return ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes().toString(Charsets.UTF_8) }
     }
 
     private fun hookFile(name: String): File = File(File(context.filesDir, HOOKS_DIR), name)
