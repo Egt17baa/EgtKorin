@@ -35,6 +35,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -351,6 +352,27 @@ class AppAlertsTest {
         // A token that is not the alert's confirms nothing.
         PendingAlerts.confirmShown(context, "com.b", "KNOWN_MALWARE:forged")
         assertNull(PendingAlerts(context).get("com.b"))
+    }
+
+    /**
+     * Re-review andc (round 3, item 6): the alert's own tap intent, delivered to `MainActivity` (at creation and as a
+     * new intent), confirms the tapped alert through `handleAlert`.
+     */
+    @Test
+    fun main_activity_confirms_the_tapped_alert() {
+        val slow = AppAlerts(context, LaggingPort(), confirmations)
+        slow.publish(malware("com.a"), false)
+        slow.publish(malware("com.b"), false)
+        val tapA = shadowOf(alertOf("com.a")!!.contentIntent).savedIntent
+        val tapB = shadowOf(alertOf("com.b")!!.contentIntent).savedIntent
+        assertFalse(PendingAlerts(context).get("com.a")!!.confirmed)
+
+        val activity = Robolectric.buildActivity(MainActivity::class.java, tapA).create()
+        assertTrue("tapped at start", PendingAlerts(context).get("com.a")!!.confirmed)
+        assertFalse(PendingAlerts(context).get("com.b")!!.confirmed)
+
+        activity.newIntent(tapB)
+        assertTrue("tapped while open", PendingAlerts(context).get("com.b")!!.confirmed)
     }
 
     /**
