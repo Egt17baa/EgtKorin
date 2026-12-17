@@ -1334,7 +1334,9 @@ Dos versiones, cuya única copia está en Rust:
   de un ZIP analizado y partes del nombre sin leer dejan el resultado parcial; se lee la cabecera PDF en
   los primeros 1024 bytes y los escapes `#xx` de los nombres PDF. También en el 3 (primera ronda de
   arreglos de la revisión del motor, antes de publicarse): un `android:permission` de componente que no
-  es una cadena simple y cualquier contenedor reconocido que el motor no abre dejan el resultado parcial.
+  es una cadena simple y cualquier contenedor reconocido que el motor no abre dejan el resultado parcial;
+  segunda ronda: un componente sin permiso toma el de la aplicación, las firmas cortas se comprueban con
+  su cabecera y se reconocen más contenedores e imágenes.
 
 Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en
 este orden:

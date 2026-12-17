@@ -41,7 +41,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// partial; PDF header within 1024 bytes and `#xx` name escapes are read.
 /// Engine review fix round 1, before 3 shipped: a component permission
 /// that is not a plain string, and every container recognised but not
-/// opened, leave the result partial too.
+/// opened, leave the result partial too. Fix round 2: components take the
+/// application's permission, short magics are checked with their headers
+/// and more containers and images are recognised.
 pub const ANALYZER_VERSION: u32 = 3;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
