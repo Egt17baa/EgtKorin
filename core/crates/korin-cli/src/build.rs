@@ -1113,9 +1113,14 @@ fn read_previous(path: &Path) -> Result<Manifest, BuildError> {
 fn read_previous_sources(path: &Path) -> Result<HashMap<String, usize>, BuildError> {
     let text = String::from_utf8(read_capped(path, LOCAL_MAX_BYTES)?)
         .map_err(|_| input(format!("{}: not UTF-8", path.display())))?;
+    parse_previous_sources(&text).map_err(|e| input(format!("{}: {e}", path.display())))
+}
+
+/// The source lines of a build's stdout (see [`read_previous_sources`]).
+fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> {
     let mut out = HashMap::new();
     for line in text.lines().filter(|l| l.starts_with("source ")) {
-        let bad = || input(format!("{}: invalid source line {line:?}", path.display()));
+        let bad = || format!("invalid source line {line:?}");
         let mut parts = line.split(' ');
         let (Some(_), Some(id), Some(entries), Some(skipped), None) = (
             parts.next(),
@@ -1135,13 +1140,44 @@ fn read_previous_sources(path: &Path) -> Result<HashMap<String, usize>, BuildErr
             .and_then(|n| n.parse::<usize>().ok())
             .ok_or_else(bad)?;
         if out.insert(id.to_owned(), entries).is_some() {
-            return Err(input(format!(
-                "{}: source {id} given twice",
-                path.display()
-            )));
+            return Err(format!("source {id} given twice"));
         }
     }
     Ok(out)
+}
+
+/// The parsers of `korin lists build` over untrusted bytes, with their
+/// invariants checked (the `build_sources` fuzz target, which includes this
+/// file): `sources.json`, an excluded source in each domain format, and the
+/// previous build's source lines. Panics when an invariant breaks.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn fuzz_parsers(data: &[u8]) {
+    if let Ok(file) = parse_sources(data) {
+        let mut ids = HashSet::new();
+        for s in &file.sources {
+            assert!(ids.insert(s.id.as_str()), "repeated id {}", s.id);
+            assert!(valid_https_url(&s.url), "{}", s.url);
+            assert!(!s.exclude.contains(&s.id), "{} excludes itself", s.id);
+        }
+    }
+    let Ok(text) = std::str::from_utf8(data) else {
+        return;
+    };
+    for format in [ListFormat::Hosts, ListFormat::Domains, ListFormat::Adblock] {
+        if let Ok(entries) = parse_exclusion("fuzz", text, format) {
+            assert!(!entries.is_empty());
+            // CI audit I2: never a one-label suffix.
+            assert!(
+                entries
+                    .iter()
+                    .all(|(n, k)| *k != MatchKind::Suffix || n.contains('.'))
+            );
+        }
+    }
+    if let Ok(prev) = parse_previous_sources(text) {
+        let lines = text.lines().filter(|l| l.starts_with("source ")).count();
+        assert_eq!(prev.len(), lines);
+    }
 }
 
 /// CI audit I1: every source of the previous build keeps at least
@@ -1292,4 +1328,24 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         lists: reports,
         sources: source_reports,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fuzz entry accepts the repository's own `sources.json` and the
+    /// build's own source lines.
+    #[test]
+    fn fuzz_parsers_on_real_inputs() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/sources.json");
+        let bytes = std::fs::read(data).unwrap();
+        assert!(parse_sources(&bytes).is_ok());
+        fuzz_parsers(&bytes);
+        fuzz_parsers(b"source a entries=3 skipped=0\nads entries=3\n||ok.example^\n");
+        assert!(
+            parse_previous_sources("source a entries=1 skipped=0\nsource a entries=2 skipped=0\n")
+                .is_err()
+        );
+    }
 }
