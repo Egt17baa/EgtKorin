@@ -41,21 +41,30 @@ class Debouncer(
     private val stamp: (File) -> FileIdentity?,
     private val emit: (File) -> Unit,
 ) {
-    private val waiting = HashMap<File, Job>()
+    /** One file's wait: its entry is told apart by this object, made before its job starts (T1718-m7). */
+    private class Wait {
+        var job: Job? = null
+    }
+
+    private val waiting = HashMap<File, Wait>()
+
+    /** How many files wait now (for the tests). */
+    internal fun waitingCount(): Int = synchronized(waiting) { waiting.size }
 
     fun touch(file: File) {
         synchronized(waiting) {
-            waiting.remove(file)?.cancel()
-            lateinit var job: Job
-            job =
+            waiting.remove(file)?.job?.cancel()
+            val wait = Wait()
+            // Entered before the job starts: a job that ends inside `launch` (an unconfined scope) still removes it.
+            waiting[file] = wait
+            wait.job =
                 scope.launch {
                     try {
                         settle(file)
                     } finally {
-                        synchronized(waiting) { if (waiting[file] === job) waiting.remove(file) }
+                        synchronized(waiting) { if (waiting[file] === wait) waiting.remove(file) }
                     }
                 }
-            waiting[file] = job
         }
     }
 

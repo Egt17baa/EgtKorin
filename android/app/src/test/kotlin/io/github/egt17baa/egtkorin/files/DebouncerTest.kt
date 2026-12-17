@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -103,5 +106,21 @@ class DebouncerTest {
         scope.advanceUntilIdle()
 
         assertEquals(listOf(File(download, "a"), File(download, "b")), offered)
+    }
+
+    /**
+     * Re-triage T1718-m7: a wait that ends inside `launch` (an unconfined scope, no quiet time, a file already gone)
+     * must not read its job before it is assigned, and must not leave its entry behind.
+     */
+    @Test
+    fun a_wait_that_ends_at_once_leaves_nothing_behind() {
+        val errors = mutableListOf<Throwable>()
+        val scope = CoroutineScope(Dispatchers.Unconfined + CoroutineExceptionHandler { _, e -> errors += e })
+        val debouncer = Debouncer(scope, quietMs = 0, stamp = { null }, emit = {})
+
+        debouncer.touch(File(download, "gone.apk"))
+
+        assertEquals(emptyList<Throwable>(), errors)
+        assertEquals(0, debouncer.waitingCount())
     }
 }
