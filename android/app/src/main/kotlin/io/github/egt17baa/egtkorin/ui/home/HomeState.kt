@@ -275,6 +275,12 @@ data class HomeState(
             else -> AppsGap.NOT_REMATCHED
         }
 
+    /**
+     * Lists of the last 7 days, dated and not after the clock (review S-I5): the only lists that back «Activo» on the
+     * cards that rest on them, the two dangerous filter categories, Antivirus and Files.
+     */
+    private val listsCurrent: Boolean get() = ListsAge.state(listsInstalledAtUnix, nowMs) == ListsAgeState.CURRENT
+
     val modules: List<ModuleCard>
         get() =
             ModuleKind.entries.map { kind ->
@@ -287,6 +293,7 @@ data class HomeState(
                     when {
                         failed || active == null || !enabled || privateDnsBypass -> ModuleStatus.NotActive
                         category in active.missing -> ModuleStatus.NotReady
+                        category in DANGEROUS && !listsCurrent -> ModuleStatus.NotReady
                         else -> ModuleStatus.Active
                     }
                 ModuleCard(kind, enabled, status)
@@ -302,7 +309,7 @@ data class HomeState(
             apps.enabled,
             when {
                 failed || !apps.enabled -> ModuleStatus.NotActive
-                apps.protects -> ModuleStatus.Active
+                apps.protects && listsCurrent -> ModuleStatus.Active
                 else -> ModuleStatus.NotReady
             },
         )
@@ -317,7 +324,7 @@ data class HomeState(
             files.enabled,
             when {
                 failed || !files.enabled -> ModuleStatus.NotActive
-                files.protects -> ModuleStatus.Active
+                files.protects && listsCurrent -> ModuleStatus.Active
                 else -> ModuleStatus.NotReady
             },
         )

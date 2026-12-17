@@ -223,6 +223,29 @@ class HomeStateTest {
         assertEquals(Shield.Protected, near.shield)
     }
 
+    /**
+     * Review S-I5: lists more than 7 days old, of an unknown date or dated after the clock never back «Activo» on
+     * the cards that rest on them: «Webs de malware», «Antiphishing», «Antivirus» and «Archivos». Ads and trackers
+     * keep following the filter.
+     */
+    @Test
+    fun `old, undated or future lists leave no dangerous card Active`() {
+        val filters = ModuleKind.entries.filter { it.category in DANGEROUS }
+        val resting = setOf(ModuleKind.Antivirus, ModuleKind.Files) + filters
+        assertEquals(4, resting.size)
+        val dates = listOf((NOW - 8 * DAY_MS) / 1000, null, NOW / 1000 + 30 * DAY_MS / 1000)
+        for (date in dates) {
+            val home = state(filtering, files = FILES_PROTECTING).copy(listsInstalledAtUnix = date)
+            val cards = home.modules.associateBy { it.kind }
+            for (kind in resting) assertEquals("$date $kind", ModuleStatus.NotReady, cards.getValue(kind).status)
+            val others = home.modules.filter { it.kind !in resting }
+            assertTrue(others.all { it.status == ModuleStatus.Active })
+        }
+        // Control: the same state with lists of yesterday has every card Active.
+        val current = state(filtering, files = FILES_PROTECTING)
+        assertTrue(current.modules.toString(), current.modules.all { it.status == ModuleStatus.Active })
+    }
+
     @Test
     fun `a restart wait is Retrying - unfiltered, never protected, no module active`() {
         val home = state(FilterState.Retrying)
