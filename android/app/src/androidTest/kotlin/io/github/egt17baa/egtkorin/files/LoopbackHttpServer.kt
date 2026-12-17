@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.files
+
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+
+/**
+ * The smallest HTTP/1.1 server that a `DownloadManager` download needs (row 3 of [RealtimeMatrixTest]; no library):
+ * on 127.0.0.1, a random port, every `GET` answered `200` with [body] and `Connection: close`, one connection at a
+ * time on its own thread. The device's download service reaches it on the loopback, so the download needs no
+ * internet. [requests] counts the requests answered.
+ */
+class LoopbackHttpServer(
+    private val body: ByteArray,
+) : Closeable {
+    private val socket = ServerSocket(0, BACKLOG, InetAddress.getByName(LOOPBACK))
+    val requests = AtomicInteger()
+
+    /** The URL of [path] on this server. */
+    fun url(path: String): String = "http://$LOOPBACK:${socket.localPort}/$path"
+
+    private val acceptor =
+        thread(name = "e2e-http", isDaemon = true) {
+            while (!socket.isClosed) {
+                val client =
+                    try {
+                        socket.accept()
+                    } catch (_: SocketException) {
+                        break // closed
+                    }
+                try {
+                    client.use(::answer)
+                } catch (_: IOException) {
+                    // A client that went away: the download service tries again.
+                }
+            }
+        }
+
+    private fun answer(client: Socket) {
+        client.soTimeout = READ_TIMEOUT_MS
+        val request = readHead(client.getInputStream())
+        val head =
+            if (request.startsWith("GET ")) {
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: ${body.size}\r\n" +
+                    "Connection: close\r\n\r\n"
+            } else {
+                "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            }
+        val out = client.getOutputStream()
+        out.write(head.toByteArray(Charsets.US_ASCII))
+        if (request.startsWith("GET ")) out.write(body)
+        out.flush()
+        requests.incrementAndGet()
+    }
+
+    /** The request's head, up to the blank line (at most [MAX_HEAD] bytes). */
+    private fun readHead(input: InputStream): String {
+        val head = StringBuilder()
+        while (head.length < MAX_HEAD && !head.endsWith("\r\n\r\n")) {
+            val b = input.read()
+            if (b < 0) break
+            head.append(b.toChar())
+        }
+        return head.toString()
+    }
+
+    override fun close() {
+        socket.close()
+        acceptor.join(JOIN_MS)
+    }
+
+    private companion object {
+        const val LOOPBACK = "127.0.0.1"
+        const val BACKLOG = 8
+        const val READ_TIMEOUT_MS = 10_000
+        const val MAX_HEAD = 16_384
+        const val JOIN_MS = 2_000L
+    }
+}
