@@ -84,11 +84,13 @@ class FileAlerts internal constructor(
     private val waitingFile by lazy { ctx.getSharedPreferences(PENDING_FILE, Context.MODE_PRIVATE) }
 
     /**
-     * An alert posted with [token] and not confirmed at once; [settled]: listed later, or seen by the user. [quiet]:
-     * read back after a restart, when it cannot be told whether the user swiped it away; posted again, it is silent.
+     * An alert posted with [token] for the content [version] ([versionOf]) and not confirmed at once; [settled]: listed
+     * later, or seen by the user. [quiet]: read back after a restart, when it cannot be told whether the user swiped it
+     * away; posted again, it is silent.
      */
     private data class Waiting(
         val token: String,
+        val version: String,
         val settled: Boolean = false,
         val quiet: Boolean = false,
     )
@@ -195,7 +197,7 @@ class FileAlerts internal constructor(
             }
 
             else -> {
-                postOrConfirm(tag, kind) { silent -> postRow(row, kind, tag, quiet, silent) }
+                postOrConfirm(tag, kind, versionOf(row)) { silent -> postRow(row, kind, tag, quiet, silent) }
             }
         }
     }
@@ -213,7 +215,7 @@ class FileAlerts internal constructor(
             }
 
             else -> {
-                postOrConfirm(tag, FileAlertKind.MOVED) { silent -> postHeld(q, tag, silent) }
+                postOrConfirm(tag, FileAlertKind.MOVED, versionOf(q)) { silent -> postHeld(q, tag, silent) }
             }
         }
     }
@@ -229,19 +231,26 @@ class FileAlerts internal constructor(
      * the same alert (the next sweep or pass) first looks at that pending one: listed or [seen], it is POSTED without
      * posting it again (no second sound); never listed nor seen (dropped), it is posted again. Bounded: at most one
      * post per alert per publish, and the sweeps that publish again run only at their own times.
+     *
+     * Review I-3: a pending alert stands only for the content it was posted for ([version]: the hash and the file's
+     * identity): new content at the same path is posted, whatever happened to the old alert.
      */
     private fun postOrConfirm(
         tag: String,
         kind: FileAlertKind,
+        version: String,
         post: (silent: Boolean) -> String,
     ): Published {
-        val waiting = forget(tag)?.takeIf { it.token.startsWith(kind.name + TOKEN_SEPARATOR) }
+        val waiting =
+            forget(tag)?.takeIf { it.token.startsWith(kind.name + TOKEN_SEPARATOR) && it.version == version }
         val shown = waiting != null && (waiting.settled || isLive(tag, waiting.token))
         val quiet = waiting?.quiet == true
         val live =
             shown ||
                 post(quiet).let { token ->
-                    isLive(tag, token).also { listed -> if (!listed) waitFor(tag, Waiting(token, quiet = quiet)) }
+                    isLive(tag, token).also { listed ->
+                        if (!listed) waitFor(tag, Waiting(token, version, quiet = quiet))
+                    }
                 }
         return if (live) Published.POSTED else Published.NOTHING
     }
@@ -282,7 +291,7 @@ class FileAlerts internal constructor(
     ) {
         contained("keep pending") {
             val edit = waitingFile.edit()
-            val value = waiting?.let { it.token + if (it.settled) SEEN else "" }
+            val value = waiting?.let { it.token + VERSION_SEPARATOR + it.version + if (it.settled) SEEN else "" }
             if (value == null) edit.remove(tag) else edit.putString(tag, value)
             edit.apply()
         }
@@ -294,7 +303,10 @@ class FileAlerts internal constructor(
         contained("restore pending") {
             for ((tag, value) in waitingFile.all) {
                 val text = (value as? String)?.takeIf { isTag(tag) } ?: continue
-                map[tag] = Waiting(text.removeSuffix(SEEN), settled = text.endsWith(SEEN), quiet = true)
+                // An entry with no version (written before review I-3) matches no content: it is posted again.
+                val parts = text.removeSuffix(SEEN).split(VERSION_SEPARATOR, limit = 2)
+                val version = parts.getOrElse(1) { NO_VERSION }
+                map[tag] = Waiting(parts[0], version, settled = text.endsWith(SEEN), quiet = true)
             }
         }
         return map
@@ -562,6 +574,17 @@ class FileAlerts internal constructor(
         /** The waiting alerts kept on disk (M-7): tag → token, with [SEEN] once listed or seen. */
         private const val PENDING_FILE = "file_alerts_pending"
         private const val SEEN = "|seen"
+        private const val VERSION_SEPARATOR = "|"
+
+        /** The version of an entry kept before versions existed: never equal to [versionOf]'s. */
+        private const val NO_VERSION = "?"
+
+        /** The content a row's alert is about (review I-3): its hash, size, date and five-field identity. */
+        internal fun versionOf(row: FileScanResultEntity): String =
+            listOf(row.sha256, row.size, row.mtimeMs, row.dev, row.ino, row.mtimeNs, row.ctimeNs).joinToString(",")
+
+        /** The content a «moved» alert is about: its quarantine entry and hash. */
+        internal fun versionOf(q: QuarantineEntity): String = listOf(q.id, q.sha256, q.size).joinToString(",")
 
         /** When a pending alert is looked for again, off the queue's path: about 0.3 s, 1 s and 3 s after `notify`. */
         private val CONFIRM_STEPS_MS = longArrayOf(300, 700, 2_000)

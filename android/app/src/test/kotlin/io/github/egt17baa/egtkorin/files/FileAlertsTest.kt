@@ -582,6 +582,45 @@ class FileAlertsTest {
         assertEquals(1, notifies(risky))
     }
 
+    /**
+     * Review I-3: a waiting alert stands only for the content it was posted for. A second known-malware file at the
+     * same path, whose move fails too, is posted although the first one's alert was seen.
+     */
+    @Test
+    fun new_content_at_the_same_path_is_posted_though_the_old_alert_was_seen() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/x.apk"
+        val tag = FileAlerts.pathTag(path)
+
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+        val first = pathAlert(path)!!
+        manager.cancel(tag, FileAlerts.ID)
+        send(slow, first.deleteIntent)
+
+        val second = fileRow(path, FileVerdict.KNOWN_MALWARE, sha = SHA_B, moveFailure = MoveFailure.NO_SPACE)
+        assertEquals(Published.NOTHING, slow.publish(second, null))
+        assertEquals(2, notifies(tag))
+        lag = false
+        assertEquals(Published.POSTED, slow.publish(second, null))
+        assertEquals(2, notifies(tag))
+    }
+
+    /** Review I-3: a risk alert still shown for the old content does not stand for new content at its path. */
+    @Test
+    fun a_live_alert_for_old_content_does_not_confirm_new_content() {
+        var lag = true
+        val slow = FileAlerts(context, lagging { lag })
+        val path = "$DOWNLOAD/r.pdf"
+        val tag = FileAlerts.pathTag(path)
+
+        assertEquals(Published.NOTHING, slow.publish(risk(path), null))
+        lag = false
+
+        assertEquals(Published.POSTED, slow.publish(fileRow(path, FileVerdict.RISK, sha = SHA_B), null))
+        assertEquals(2, notifies(tag))
+    }
+
     /** I-2: «seen» needs the token of the alert posted: a forged or old one settles nothing. */
     @Test
     fun a_seen_with_another_token_does_not_settle_the_alert() {
