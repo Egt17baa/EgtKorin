@@ -80,6 +80,12 @@ class FileWatchHost(
     private var refusals = 0L
     private var backoffMs = 0L
 
+    /**
+     * Under [lock]: the debouncer's overflows so far (review NR3-2). A recovery pass clears «behind» only if none came
+     * after it started: one that came later dropped files this pass may have listed before they were there.
+     */
+    private var overflows = 0L
+
     /** The watchers' coverage, and whether an offer the queue refused waits for a recovery scan (audit D-1). */
     override val changes: Flow<WatchCoverage> get() = combine(watcher.live, behindState) { c, b -> c.copy(behind = b) }
 
@@ -119,7 +125,10 @@ class FileWatchHost(
      */
     fun debounceOverflow() {
         contained("watch drop") { watcher.dropped() }
-        behindState.value = true
+        synchronized(lock) {
+            overflows++
+            behindState.value = true
+        }
         requestRecovery(CAUSE_DEBOUNCE)
     }
 
@@ -146,11 +155,13 @@ class FileWatchHost(
      */
     private suspend fun recoverWhileAsked() {
         do {
-            synchronized(lock) {
-                again = false
-                runCauses = asked.ifEmpty { setOf(CAUSE_BACKOFF) }.joinToString("+")
-                asked.clear()
-            }
+            val overflowsBefore =
+                synchronized(lock) {
+                    again = false
+                    runCauses = asked.ifEmpty { setOf(CAUSE_BACKOFF) }.joinToString("+")
+                    asked.clear()
+                    overflows
+                }
             // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
             contained("watch refresh") { watcher.refresh() }
             val before = synchronized(lock) { refusals }
@@ -164,8 +175,9 @@ class FileWatchHost(
                     } else if (result != null) {
                         backoffMs = 0
                     }
-                    // Caught up only when this pass offered everything and nothing was refused meanwhile.
-                    if (result != null && !refused) behindState.value = false
+                    // Caught up only when this pass offered everything, nothing was refused meanwhile, and the
+                    // debouncer did not overflow after this pass started (review NR3-2: it may have listed too early).
+                    if (result != null && !refused && overflows == overflowsBefore) behindState.value = false
                     if (again) backoffMs else 0
                 }
             if (wait > 0) delay(wait)
