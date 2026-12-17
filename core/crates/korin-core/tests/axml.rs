@@ -1507,7 +1507,11 @@ fn non_canonical_chunk_layout_is_truncated() {
     let svc = |attrs: Vec<(A, &'static str)>| {
         let mut a = vec![name("x.S")];
         a.extend(attrs);
-        root(vec![el("application", vec![], vec![el("service", a, vec![])])])
+        root(vec![el(
+            "application",
+            vec![],
+            vec![el("service", a, vec![])],
+        )])
     };
     for utf8 in [false, true] {
         let control = build_tree(utf8, &svc(vec![permission(ACCESSIBILITY)]));
@@ -1525,7 +1529,10 @@ fn non_canonical_chunk_layout_is_truncated() {
         // `zzz` back into a plain name.
         let zzz = chunks(&build_tree(
             utf8,
-            &svc(vec![(A::Android("zzz", ANDROID_PERMISSION_RES_ID), ACCESSIBILITY)]),
+            &svc(vec![(
+                A::Android("zzz", ANDROID_PERMISSION_RES_ID),
+                ACCESSIBILITY,
+            )]),
         ));
         let n_ids = (zzz[1].len() - 8) / 4;
         let mut p2 = zzz.clone();
