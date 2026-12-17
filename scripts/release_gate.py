@@ -5,9 +5,10 @@
 
 A tagged commit may be signed and published only if ALL of these hold; anything unknown fails:
 (a) the commit is reachable from main: GitHub's compare main...SHA says "behind" or "identical";
-(b) every workflow in REQUIRED_WORKFLOWS (android.yml, core.yml) has, for that exact head SHA, at least one
-    completed run that concluded "success", and no completed run with any conclusion other than success,
-    cancelled or skipped (a failed run is never outweighed by a green re-run of another event);
+(b) every workflow in REQUIRED_WORKFLOWS (android.yml, core.yml) has, for that exact head SHA, a completed
+    `push` run on branch main of this repository (head_repository.full_name) that concluded "success" (a
+    pull_request, fork or tag run is never evidence), no run that is not completed yet, and no completed run with
+    any conclusion other than success, cancelled or skipped (a failed run is never outweighed by a green one);
 (c) the gate file (docs/release-gate.toml) lists every id of REQUIRED_IDS (the «obligatorio antes de la primera
     v*» items of the parked lists), every item has `closed = true` and a non-empty `evidence`, and no id repeats;
 (d) android/gradle/verification-metadata.xml says <verify-signatures>true</verify-signatures> exactly once
@@ -148,10 +149,12 @@ def check_ancestry(api, sha):
     return []
 
 
-def check_ci(api, sha):
+def check_ci(api, repo, sha):
+    """Positive evidence is only a successful `push` run on branch main of `repo` for exactly `sha`; any run on the
+    SHA that is not completed, or completed with a conclusion other than success, cancelled or skipped, fails."""
     errors = []
     for wf in REQUIRED_WORKFLOWS:
-        path = "/actions/workflows/%s/runs?head_sha=%s&status=completed&per_page=100" % (wf, sha)
+        path = "/actions/workflows/%s/runs?head_sha=%s&per_page=100" % (wf, sha)
         try:
             doc = api.get(path)
         except GateError as e:
@@ -165,13 +168,22 @@ def check_ci(api, sha):
         if not isinstance(total, int) or total != len(runs):
             errors.append("%s: the runs listing is incomplete (%r of %r); refusing" % (wf, len(runs), total))
             continue
-        mine = [r for r in runs if r.get("head_sha") == sha and r.get("status") == "completed"]
-        bad = [r for r in mine if r.get("conclusion") != "success" and r.get("conclusion") not in IGNORED_CONCLUSIONS]
+        mine = [r for r in runs if r.get("head_sha") == sha]
+        running = [r for r in mine if r.get("status") != "completed"]
+        bad = [r for r in mine if r.get("status") == "completed"
+               and r.get("conclusion") != "success" and r.get("conclusion") not in IGNORED_CONCLUSIONS]
+        evidence = [r for r in mine if r.get("status") == "completed" and r.get("conclusion") == "success"
+                    and r.get("event") == "push" and r.get("head_branch") == MAIN
+                    and isinstance(r.get("head_repository"), dict)
+                    and r["head_repository"].get("full_name") == repo]
+        if running:
+            errors.append("%s has a run on %s that is not completed (%s, %s); wait for it"
+                          % (wf, sha, running[0].get("status"), running[0].get("html_url", "")))
         if bad:
             errors.append("%s has a run on %s that concluded %s (%s)"
                           % (wf, sha, bad[0].get("conclusion"), bad[0].get("html_url", "")))
-        elif not any(r.get("conclusion") == "success" for r in mine):
-            errors.append("%s has no successful completed run on %s" % (wf, sha))
+        if not evidence:
+            errors.append("%s has no successful push run on %s of %s for %s" % (wf, MAIN, repo, sha))
     return errors
 
 
@@ -205,7 +217,7 @@ def main(argv=None, api=None, environ=None):
     except (OSError, UnicodeDecodeError) as e:
         errors.append("cannot read %s: %s" % (args.metadata, e))
     errors += check_ancestry(api, args.sha)
-    errors += check_ci(api, args.sha)
+    errors += check_ci(api, args.repo, args.sha)
     for e in errors:
         print("::error::" + e, file=sys.stderr)
     if errors:

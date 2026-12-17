@@ -6,7 +6,10 @@
 # (tag in the comment); licences in docs/android.md ("CI").
 name: android
 on:
+  # Branch pushes only: a v* tag push must not start this workflow on the tagged commit, or the release
+  # gate (scripts/release_gate.py) would always find an unfinished run of its own (review I-1).
   push:
+    branches: ['**']
   pull_request:
   # Task 6d (director decisions 6 §2): a manual run may add the foreground stress of the emulator job. Off by
   # default; push and pull_request runs never set it, so their jobs are unchanged.

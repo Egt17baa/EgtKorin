@@ -37,8 +37,9 @@ def all_closed():
 GOOD_METADATA = "<configuration>\n<verify-metadata>true</verify-metadata>\n<verify-signatures>true</verify-signatures>\n"
 
 
-def run(conclusion="success", status="completed", event="push"):
-    return {"conclusion": conclusion, "status": status, "head_sha": SHA, "event": event, "html_url": "u"}
+def run(conclusion="success", status="completed", event="push", branch="main", head_repo=REPO):
+    return {"conclusion": conclusion, "status": status, "head_sha": SHA, "event": event, "html_url": "u",
+            "head_branch": branch, "head_repository": {"full_name": head_repo}}
 
 
 class FakeApi:
@@ -153,40 +154,74 @@ class AncestryTest(unittest.TestCase):
 
 class CiTest(unittest.TestCase):
     def test_success_on_every_workflow_passes(self):
-        self.assertEqual(rg.check_ci(FakeApi(), SHA), [])
+        self.assertEqual(rg.check_ci(FakeApi(), REPO, SHA), [])
 
     def test_query_names_the_exact_sha(self):
         api = FakeApi()
-        rg.check_ci(api, SHA)
+        rg.check_ci(api, REPO, SHA)
         self.assertTrue(all("head_sha=%s" % SHA in p for p in api.paths))
 
     def test_no_run_fails(self):
         runs = {w: [run()] for w in rg.REQUIRED_WORKFLOWS}
         runs["core.yml"] = []
-        errors = rg.check_ci(FakeApi(runs=runs), SHA)
+        errors = rg.check_ci(FakeApi(runs=runs), REPO, SHA)
         self.assertTrue(any("core.yml" in e for e in errors), errors)
 
     def test_only_in_progress_fails(self):
         runs = {w: [run()] for w in rg.REQUIRED_WORKFLOWS}
         runs["android.yml"] = [run(conclusion=None, status="in_progress")]
-        self.assertTrue(rg.check_ci(FakeApi(runs=runs), SHA))
+        self.assertTrue(rg.check_ci(FakeApi(runs=runs), REPO, SHA))
 
     def test_a_failed_run_fails_even_beside_a_success(self):
         for bad in ("failure", "timed_out", "startup_failure", "action_required", "neutral", "stale", None):
             runs = {w: [run()] for w in rg.REQUIRED_WORKFLOWS}
             runs["android.yml"] = [run(), run(conclusion=bad)]
-            self.assertTrue(rg.check_ci(FakeApi(runs=runs), SHA), bad)
+            self.assertTrue(rg.check_ci(FakeApi(runs=runs), REPO, SHA), bad)
 
     def test_cancelled_and_skipped_runs_beside_a_success_pass(self):
         runs = {w: [run(), run(conclusion="cancelled"), run(conclusion="skipped")] for w in rg.REQUIRED_WORKFLOWS}
-        self.assertEqual(rg.check_ci(FakeApi(runs=runs), SHA), [])
+        self.assertEqual(rg.check_ci(FakeApi(runs=runs), REPO, SHA), [])
 
     def test_run_for_another_sha_is_ignored(self):
         other = run()
         other["head_sha"] = "b" * 64
         runs = {w: [run()] for w in rg.REQUIRED_WORKFLOWS}
         runs["core.yml"] = [other]
-        self.assertTrue(rg.check_ci(FakeApi(runs=runs), SHA))
+        self.assertTrue(rg.check_ci(FakeApi(runs=runs), REPO, SHA))
+
+    def test_in_progress_run_beside_a_success_fails(self):
+        # Review I-1: a run still going (e.g. the one a tag push started) is not evidence of anything yet.
+        for status in ("in_progress", "queued", "waiting", "requested", "pending", None):
+            runs = {w: [run()] for w in rg.REQUIRED_WORKFLOWS}
+            runs["core.yml"] = [run(), run(conclusion=None, status=status)]
+            self.assertTrue(rg.check_ci(FakeApi(runs=runs), REPO, SHA), status)
+
+    def test_query_does_not_filter_on_completed(self):
+        api = FakeApi()
+        rg.check_ci(api, REPO, SHA)
+        self.assertTrue(all("status=" not in p for p in api.paths), api.paths)
+
+    def test_only_a_push_to_main_of_this_repository_is_evidence(self):
+        for bad in (run(event="pull_request"), run(event="workflow_dispatch"), run(event="schedule"),
+                    run(branch="feature"), run(branch="v1.0.0"), run(head_repo="fork/r"), run(head_repo=None)):
+            runs = {w: [run()] for w in rg.REQUIRED_WORKFLOWS}
+            runs["android.yml"] = [bad]
+            self.assertTrue(rg.check_ci(FakeApi(runs=runs), REPO, SHA), bad)
+
+    def test_missing_head_repository_is_not_evidence(self):
+        r = run()
+        del r["head_repository"]
+        runs = {w: [run()] for w in rg.REQUIRED_WORKFLOWS}
+        runs["android.yml"] = [r]
+        self.assertTrue(rg.check_ci(FakeApi(runs=runs), REPO, SHA))
+
+    def test_pull_request_success_beside_a_main_push_success_passes(self):
+        runs = {w: [run(), run(event="pull_request", branch="feature")] for w in rg.REQUIRED_WORKFLOWS}
+        self.assertEqual(rg.check_ci(FakeApi(runs=runs), REPO, SHA), [])
+
+    def test_main_push_success_plus_cancelled_passes(self):
+        runs = {w: [run(), run(conclusion="cancelled")] for w in rg.REQUIRED_WORKFLOWS}
+        self.assertEqual(rg.check_ci(FakeApi(runs=runs), REPO, SHA), [])
 
     def test_truncated_listing_fails(self):
         class Truncated(FakeApi):
@@ -194,16 +229,16 @@ class CiTest(unittest.TestCase):
                 doc = super().get(path)
                 doc["total_count"] = 1000
                 return doc
-        self.assertTrue(rg.check_ci(Truncated(), SHA))
+        self.assertTrue(rg.check_ci(Truncated(), REPO, SHA))
 
     def test_malformed_response_fails(self):
         class Bad(FakeApi):
             def get(self, path):
                 return {"workflow_runs": "x"}
-        self.assertTrue(rg.check_ci(Bad(), SHA))
+        self.assertTrue(rg.check_ci(Bad(), REPO, SHA))
 
     def test_api_error_fails(self):
-        self.assertTrue(rg.check_ci(FakeApi(fail={"android.yml"}), SHA))
+        self.assertTrue(rg.check_ci(FakeApi(fail={"android.yml"}), REPO, SHA))
 
 
 class MainTest(unittest.TestCase):

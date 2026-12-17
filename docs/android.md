@@ -2392,12 +2392,16 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   instantánea real de listas (verificada por `fetchListsSnapshot`) y sube la APK sin firmar como artefacto.
 - **gate** (`contents: read`, `actions: read`; auditoría general I5): antes de firmar, `scripts/release_gate.py`
   exige que el commit de la etiqueta esté en `main` (comparación `main...SHA` = `behind` o `identical`), que
-  `android.yml` y `core.yml` tengan sobre **ese mismo SHA** al menos una ejecución terminada en verde y ninguna en
-  rojo (`cancelled`/`skipped` no cuentan), que todas las entradas de
+  `android.yml` y `core.yml` tengan sobre **ese mismo SHA** una ejecución terminada en verde de un `push` a la rama
+  `main` de este repositorio (una de `pull_request`, de un *fork* o de otra rama no es evidencia), ninguna sin
+  terminar y ninguna en rojo (`cancelled`/`skipped` no cuentan; revisión I-1), que todas las entradas de
   [`docs/release-gate.toml`](release-gate.toml) (los «obligatorio antes de la primera `v*`» de los pendientes)
   estén cerradas con evidencia, y que `verify-signatures` sea `true` (Final M6). Cualquier error de la API falla.
-  `sign` y `publish` dependen de él; en modo ensayo se ejecuta pero su resultado no detiene el ensayo. Para
-  publicar: espere a que `android.yml` y `core.yml` terminen en verde sobre el commit de `main` y después etiquete.
+  `sign` y `publish` dependen de él, y `publish` vuelve a ejecutar la misma comprobación justo antes de crear la
+  release (así no se reutiliza un resultado viejo al relanzar solo ese job). En modo ensayo se ejecuta pero su
+  resultado no detiene el ensayo. Un `push` de una etiqueta `v*` ya no lanza `android.yml` ni `core.yml` (solo
+  ramas). Para publicar: espere a que `android.yml` y `core.yml` terminen en verde sobre el commit de `main` y
+  después etiquete.
 - **sign** (`contents: read`, `environment: release`; el **único** job con los secretos `APK_*`, y solo en modo
   publicación): no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
   que descarga `scripts/build-tools.sh`, comprobado con `buildToolsSha256` de `android/sdk-versions.properties`.

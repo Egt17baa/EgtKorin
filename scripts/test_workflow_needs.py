@@ -39,5 +39,33 @@ class PruebaSignMain(unittest.TestCase):
             self.assertNotIn(fn, ifs[0])
 
 
+def push_trigger(workflow):
+    """The lines of the `push:` trigger of a workflow (up to the next trigger key)."""
+    lines = (WORKFLOWS / workflow).read_text(encoding="utf-8").splitlines()
+    start = lines.index("  push:")
+    end = next(i for i in range(start + 1, len(lines)) if re.match(r"^  \S", lines[i]) or re.match(r"^\S", lines[i]))
+    return lines[start:end]
+
+
+class ReleaseGateWiring(unittest.TestCase):
+    def test_tag_pushes_do_not_start_android_or_core(self):
+        # Review I-1: a v* tag push must not start android.yml/core.yml on the tagged SHA, or the release gate
+        # would always see an unfinished run of its own (a `branches` filter alone skips tag pushes).
+        for wf in ("android.yml", "core.yml"):
+            trigger = push_trigger(wf)
+            self.assertTrue(any(re.match(r"^    branches:", l) for l in trigger), (wf, trigger))
+            self.assertFalse(any(re.match(r"^    tags:", l) for l in trigger), (wf, trigger))
+
+    def test_sign_and_publish_need_the_gate(self):
+        self.assertIn("gate", needs(job_block("release.yml", "sign")))
+        self.assertIn("gate", needs(job_block("release.yml", "publish")))
+
+    def test_publish_repeats_the_ci_check_before_creating_the_release(self):
+        # Review I-1 step 4 and m4: a re-run of publish alone must not reuse an old gate result.
+        block = "\n".join(job_block("release.yml", "publish"))
+        self.assertIn("scripts/release_gate.py", block)
+        self.assertLess(block.index("scripts/release_gate.py"), block.index("gh release create"))
+
+
 if __name__ == "__main__":
     unittest.main()
