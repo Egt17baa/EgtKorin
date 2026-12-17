@@ -165,6 +165,8 @@ Cada Minor de las seis auditorías del 2026-12-17 (`audit-stale-trust.md` = AST,
 `general-audit-core.md` = GCO; en `.superpowers/sdd/2026-12-10-plan-5b-antimalware-de-archivos/`). Las filas
 «FIX-IN-5B (final wave)» las corrige otro carril de la ola final; si alguna no llega, vuelve aquí con casa
 «Plan 6». Las rutas de Android son relativas a `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/`.
+GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del controlador (invariante n.º 1, revisión
+`review-ci-lane.md` I-2); los corrige en la ola final el carril que nombra su fila.
 
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
@@ -172,7 +174,7 @@ Cada Minor de las seis auditorías del 2026-12-17 (`audit-stale-trust.md` = AST,
 | AST-M2 | Minor — `files/Quarantine.kt:622-623`: `restoredResult` inventa un sello (`mtimeMs = 0`) cuando `stat` falla; usar -1 e identidad nula (§4 de la auditoría: el arreglo de AND-P03 debe llegar aquí) | audit-stale-trust M2 | FIX-IN-5B (final wave) (con AND-P03) |
 | AST-M3 | Minor — `files/FileScanQueue.kt:842-870`: nombres temporales (`*.part`, `*.tmp`, `*.crdownload`, `.pending-*`, `.trashed-*`) nunca se analizan, por viejos que sean; saltarlos solo mientras son recientes y siempre analizarlos en la pasada completa | audit-stale-trust M3 | Plan 6 |
 | AST-M4 | Minor — `files/FileScanQueue.kt:858-961` (`MOVE_RETRIES = 3`): un `NO_SPACE` provocado agota los reintentos automáticos de mover (el aviso NOT_MOVED sí sale); no contar `NO_SPACE`/`SD_READ_ONLY` | audit-stale-trust M4 | Plan 6 |
-| AST-M5 | Minor — `core/crates/korin-core/src/dns/engine.rs:173-176`: una excepción DNS dada para *ads* sigue valiendo cuando el dominio pasa a *malware*; guardar la categoría de la excepción (o decidir en el spec) | audit-stale-trust M5 | Plan 6 (decisión del spec y endurecimiento del motor) |
+| AST-M5 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2: herencia Q3) — `core/crates/korin-core/src/dns/engine.rs:173-176`: una excepción DNS dada para *ads* sigue valiendo cuando el dominio pasa a *malware*; guardar la categoría de la excepción y no dejar que anule Malware/Phishing salvo si se dio contra ellas | audit-stale-trust M5 | FIX-IN-5B (final wave) (carril del motor) |
 | AST-M6 | Minor — `FullScanRoots.of`: (dev, ino, ctime) es débil en tarjetas SD FAT/exFAT; necesita comprobación en dispositivo | audit-stale-trust M6 | Plan 6 (lista del emulador / dispositivo) |
 | ASS-C5 | Minor — `files/FileWatcher.kt:96-97`: `IN_Q_OVERFLOW` se pierde; pedir `requestRecovery()` ante una avalancha de eventos | audit-silent-stop-cost C-5 | Plan 6 |
 | ASS-C6 | Minor — `ui/files/FilesModuleCard.kt:104`, `FilesModuleState.kt:108`: avisos revocados con la vigilancia en marcha solo dan una pista en la tarjeta; el escudo sigue «Estás protegido» | audit-silent-stop-cost C-6 | Plan 6 |
@@ -198,9 +200,9 @@ Cada Minor de las seis auditorías del 2026-12-17 (`audit-stale-trust.md` = AST,
 | GCI-M5 | Minor — `.github/workflows/core.yml:138-148, 318-328`: `cargo-deny-action` instala paquetes sin fijar (= DEP-5a-06, CI-8b-1) | general-audit-ci-lists-legal M5 | Plan 6 |
 | GCI-M6 | Minor — `scripts/check_no_listeners.py:32-35`: un alias de importación esquivaba la comprobación | general-audit-ci-lists-legal M6 | Cerrado (commit 40911be) |
 | GCI-M7 | Minor — `core/crates/korin-cli/src/build.rs:737-749`, `lists.yml`: la deriva de formato (líneas saltadas) no falla; va con I1 | general-audit-ci-lists-legal M7 | FIX-IN-5B (final wave) (carril del motor, con I1) |
-| GAN-M1 | Minor — `filter/FilterRunner.kt:466-473`: tras 2 s sin red VPN se publica Active igualmente | general-audit-android A-M1 | Plan 6 |
-| GAN-M2 | Minor — `filter/VpnNetworkWatch.kt:41-46`: `onLost` no hace reevaluar el estado publicado | general-audit-android A-M2 | Plan 6 |
-| GAN-M3 | Minor — `ui/home/HomeState.kt:258-263`: la tarjeta Antivirus dice «Activo» antes del primer análisis | general-audit-android A-M3 | Plan 6 |
+| GAN-M1 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2: entrada no verificable que acaba en positivo) — `filter/FilterRunner.kt:466-473`: tras 2 s sin red VPN se publica Active igualmente; publicar Partial/Starting con nota o seguir comprobando | general-audit-android A-M1 | FIX-IN-5B (final wave) (carril Android C) |
+| GAN-M2 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2: positivo viejo) — `filter/VpnNetworkWatch.kt:41-46`: `onLost` no hace reevaluar el estado publicado, así que Active sigue sin red VPN | general-audit-android A-M2 | FIX-IN-5B (final wave) (carril Android C) |
+| GAN-M3 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2) — `ui/home/HomeState.kt:258-263`: la tarjeta Antivirus dice «Activo» antes de que termine el primer análisis y con todas las filas FAILED | general-audit-android A-M3 | FIX-IN-5B (final wave) (carril Android A, punto 15) |
 | GAN-M4 | Minor — `ui/home/HomeState.kt:176`, `settings/SettingsRepository.kt:43-55`: un `IOException` de ajustes emite valores por defecto y oculta una amenaza | general-audit-android A-M4 | Plan 6 |
 | GAN-M5 | Minor — `apps/AlertPolicy.kt:41-58`: desinstalar y reinstalar la misma muestra puede no volver a avisar (el escudo sigue rojo) | general-audit-android A-M5 | Plan 6 |
 | GAN-M6 | Minor — `AppGraph.kt:787-797`: `rematchHashesSoon()` tras un cambio de listas corre fuera del worker y puede esperar hasta ~24 h | general-audit-android A-M6 | Plan 6 |

@@ -102,6 +102,10 @@ EXPECTED_IDS = (
 )
 # Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
 FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
+# Review of the final-wave CI lane, I-2 (controller ruling, invariant #1): audit minors raised to Important, fixed in
+# the final wave by the lane named in the row.
+RAISED = {"GAN-M1": "carril Android C", "GAN-M2": "carril Android C", "GAN-M3": "carril Android A",
+          "AST-M5": "carril del motor"}
 CLOSED = ("AND-P08", "CORE-P05")
 
 
@@ -137,6 +141,15 @@ class PendientesPlan5b(unittest.TestCase):
             self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
         for i in CLOSED:
             self.assertTrue(found[i].startswith("Cerrado"), (i, found[i]))
+
+    def test_invariant_rulings_raise_audit_minors(self):
+        text = PENDIENTES.read_text(encoding="utf-8")
+        found = rows(text)
+        for i, lane in RAISED.items():
+            self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
+            self.assertIn(lane, found[i], i)
+            line = next(l for l in text.splitlines() if l.startswith("| %s |" % i))
+            self.assertTrue(line.split("|")[2].strip().startswith("**Important**"), line)
 
     def test_every_echap_open_condition_is_copied(self):
         conditions = echap_open_conditions()
