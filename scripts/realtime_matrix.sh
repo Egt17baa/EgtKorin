@@ -216,7 +216,7 @@ green=1
 {
   echo "### Real-time proof matrix, API $sdk (Android $release) — director decisions 7 §12.2, R15"
   echo
-  echo "| Row | Arrival | Result | ms | Bound ms | Trigger alone | Modes seen | May be red |"
+  echo "| Row | Arrival | Result | ms | Bound ms | Trigger alone | Claims seen | May be red |"
   echo "|---|---|---|---|---|---|---|---|"
   for n in $(seq 1 12); do
     line="$({ grep -E "row=$n result=(pass|fail|owed) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
@@ -235,7 +235,7 @@ green=1
     shown="$result"
     [ -n "$reason" ] && shown="$result: ${reason//|/\\|}"
     echo "| $n | ${names[$n]} | $shown | $(field ms "$line") | $(field bound "$line") | $trig |" \
-      "$(field modes "$line") | ${pending[$n]} |"
+      "$(field claims "$line") | ${pending[$n]} |"
   done
   echo
   if [ -s "$junit_file" ]; then
