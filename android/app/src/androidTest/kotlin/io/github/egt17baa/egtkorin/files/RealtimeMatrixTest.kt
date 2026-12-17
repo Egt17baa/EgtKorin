@@ -606,7 +606,7 @@ class RealtimeMatrixTest {
         awaitOwner(WatchOwner.SERVICE)
         // Without a verified hash list no analysis is complete: no row could be «seen» (review I-2).
         E2e.waitUntil("a verified hash list installed (the bundled snapshot)", STEP_TIMEOUT_MS) {
-            home().value.files.hashListInstalled
+            home().value.files.hashListAt != null
         }
         awaitClaim(true, STEP_TIMEOUT_MS, null)
         // Review m1: the host's start recovery (FileWatchHost.start) runs at once and is not seen from here; its
