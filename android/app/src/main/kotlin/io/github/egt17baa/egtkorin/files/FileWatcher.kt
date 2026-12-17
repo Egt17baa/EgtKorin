@@ -195,7 +195,7 @@ class FileWatcher(
         val full =
             synchronized(lock) {
                 if (dir in watched) return
-                overflow.remove(dir)
+                // Review N2: an overflow folder stays listed until its watch is committed ([commit]).
                 watched.size >= maxDirs
             }
         val victim = if (full) victimFor(rank) else null
@@ -210,7 +210,8 @@ class FileWatcher(
                 }
             } catch (e: RuntimeException) {
                 safeLog("file watch: a folder could not be watched", e)
-                if (isFolder(dir)) synchronized(lock) { overflowed(dir) }
+                val there = isFolder(dir)
+                synchronized(lock) { if (there) overflowed(dir) else overflow.remove(dir) }
                 return
             }
         val unused = synchronized(lock) { commit(dir, observer, victim) }
@@ -263,6 +264,7 @@ class FileWatcher(
 
     /** Under [lock]: [dir] is left out of the watch; at most [MAX_OVERFLOW] are listed (review m3). */
     private fun overflowed(dir: File) {
+        if (dir in overflow) return
         if (overflow.size < maxOverflow) overflow += dir else drop()
     }
 

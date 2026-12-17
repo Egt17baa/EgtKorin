@@ -500,6 +500,34 @@ class FileWatcherTest {
         assertTrue(w.live.value.complete)
     }
 
+    /**
+     * Review N2: a folder of the overflow stays listed there while its watch starts; it leaves the overflow only once
+     * it is watched.
+     */
+    @Test
+    fun an_overflow_folder_stays_listed_while_its_watch_starts() {
+        val a = File(download, "a").apply { mkdir() }
+        var fail = true
+        var listedWhileStarting: Boolean? = null
+        lateinit var w: FileWatcher
+        val f: (File, (Int, String?) -> Unit) -> Stoppable = { dir, callback ->
+            if (dir == a) {
+                if (fail) error("not watching")
+                listedWhileStarting = a in w.coverage().overflow
+            }
+            factory(dir, callback)
+        }
+        w = FileWatcher(listOf(WatchedRoot(download, 2)), f, {}, StorageAccess { granted })
+        assertEquals(listOf(a), w.start().overflow)
+
+        fail = false
+        w.refresh()
+
+        assertEquals(true, listedWhileStarting)
+        assertTrue(a in w.live.value.watched)
+        assertEquals(emptyList<File>(), w.live.value.overflow)
+    }
+
     /** Audit C-3: the inotify watches of the process are read from `/proc/self/fdinfo` by inode. */
     @Test
     fun inotify_fdinfo_names_the_watched_inodes() {
