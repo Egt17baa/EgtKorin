@@ -1954,3 +1954,19 @@ fn nested_hash_only_formats_are_partial() {
     let a = analyze(&stored(&[("a.txt", b"text")]));
     assert!(a.issues.is_empty(), "{:?}", a.issues);
 }
+
+/// CORE-P25: a padded double extension in an entry name is found, as in the
+/// file's own name.
+#[test]
+fn padded_double_extension_in_entry_name() {
+    for n in ["factura.pdf\u{2003}.apk", "factura.pdf .exe", "foto.jpg.apk."] {
+        let a = analyze(&stored(&[(n, b"x")]));
+        assert!(
+            a.findings
+                .iter()
+                .any(|f| f.code == FindingCode::DoubleExtension),
+            "{n:?}: {:?}",
+            a.findings
+        );
+    }
+}

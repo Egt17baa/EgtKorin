@@ -1659,17 +1659,23 @@ mod scans {
 /// The rule on a file's own name (`nativeNameFindings`, in the app's
 /// process; the analyzer never gets a name): bit 0, a misleading double
 /// extension; bit 1, a direction control (U+202A–U+202E, U+2066–U+2069).
-/// Only the first 255 bytes are read ([`korin_core::scan::name_findings`]).
+/// The whole name is read ([`korin_core::scan::name_findings`] reads up to
+/// 4096 bytes, more than [`MAX_NAME_UNITS`] units take; audit F3).
 ///
 /// # Errors
 ///
 /// `name too long` over [`MAX_NAME_UNITS`] UTF-16 units (the JNI layer
-/// checks the length before copying the string).
+/// checks the length before copying the string), and for a name the rule
+/// did not read whole (it cannot happen within that bound): a result is
+/// never given for part of a name.
 pub fn name_findings(name: &str) -> Result<i32, ApiError> {
     if name.encode_utf16().count() > MAX_NAME_UNITS {
         return Err(name_too_long());
     }
     let f = korin_core::scan::name_findings(name);
+    if f.unread {
+        return Err(name_too_long());
+    }
     Ok(i32::from(f.double_extension) | (i32::from(f.direction_controls) << 1))
 }
 

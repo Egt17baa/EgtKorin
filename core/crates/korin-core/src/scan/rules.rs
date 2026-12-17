@@ -91,14 +91,25 @@ fn basename(path: &str) -> &str {
     after_bang.rsplit('/').next().unwrap_or(after_bang)
 }
 
+/// White space (any Unicode space), the invisible U+200B, U+FEFF and U+2060,
+/// and dots: padding a name can put around an extension so that it reads
+/// as another (CORE-P25).
+fn is_pad(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '.' | '\u{200B}' | '\u{FEFF}' | '\u{2060}')
+}
+
+/// A document extension followed by an executable one, the last two parts
+/// of the base name, each with its padding ([`is_pad`]) trimmed:
+/// `factura.pdf\u{2003}.apk` and `factura.pdf.apk.` count.
 pub(crate) fn has_double_extension(path: &str) -> bool {
     let base = basename(path).to_ascii_lowercase();
-    let Some((rest, last)) = base.rsplit_once('.') else {
+    let Some((rest, last)) = base.trim_end_matches(is_pad).rsplit_once('.') else {
         return false;
     };
-    let Some((_, second)) = rest.rsplit_once('.') else {
+    let Some((_, second)) = rest.trim_end_matches(is_pad).rsplit_once('.') else {
         return false;
     };
+    let (last, second) = (last.trim_matches(is_pad), second.trim_matches(is_pad));
     DOC_EXTS.contains(&second) && EXEC_EXTS.contains(&last)
 }
 

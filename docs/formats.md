@@ -820,8 +820,13 @@ solo es `denied` si el sistema se niega a crear el socket).
 
 **La regla del nombre del propio archivo** (`scan::names::name_findings`) la aplica la app con el
 nombre que conoce (el analizador no recibe nombres): doble extensión o algún carácter de control de
-dirección (U+202A–U+202E, U+2066–U+2069), mirando solo los primeros 255 bytes del nombre (cortados en
-un límite de carácter).
+dirección (U+202A–U+202E, U+2066–U+2069), sobre **el nombre entero** hasta 4096 bytes (más de lo que
+ocupan las 1024 unidades UTF-16 que manda la app; auditoría F3). Un nombre más largo se mira en sus
+primeros 4096 bytes y sus últimos 255 (donde están las extensiones) y el resultado lleva `unread`: no
+es completo. La doble extensión se busca en las dos últimas partes del nombre **quitando el relleno**
+de cada una (cualquier espacio Unicode, U+200B, U+FEFF, U+2060 y puntos sobrantes; CORE-P25):
+`factura.pdf\u{2003}.apk`, `factura.pdf .apk` y `factura.pdf.apk.` cuentan. Lo mismo vale para los
+nombres de las entradas de un archivo comprimido.
 
 ## Salida de `korin scan`
 
@@ -1199,8 +1204,10 @@ of range`; `unknown scan handle`.
 
 `nativeNameFindings(name)` es la **regla del nombre** del propio archivo (`scan::names`), en el proceso
 de la app (el analizador no recibe nombres): bit 0, doble extensión engañosa; bit 1, algún carácter de
-control de dirección. Mira solo los primeros 255 bytes. `name` como mucho **1024 unidades UTF-16**,
-medidas antes de copiarlo (`name too long`, `LIMIT`; nulo: `null argument: name`).
+control de dirección. Lee el nombre entero. `name` como mucho **1024 unidades UTF-16**, medidas antes
+de copiarlo (`name too long`, `LIMIT`; nulo: `null argument: name`); un nombre que la regla no leyera
+entero también da `name too long` (no puede pasar dentro de ese límite). La app debe mandar el nombre
+completo: si lo corta, la parte que no manda no se ha mirado y el resultado no es completo.
 
 **Memoria del analizador.** El análisis de un archivo tiene en memoria a la vez, como mucho, una
 entrada de primer nivel (64 MiB) y la cadena de anidados abierta (32 MiB por nivel), más las rutas y

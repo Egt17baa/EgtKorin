@@ -2293,9 +2293,13 @@ fn name_findings_bits() {
     assert_eq!(name_findings("factura\u{202E}fdp.apk"), Ok(2));
     assert_eq!(name_findings("a\u{2066}.pdf.exe"), Ok(3));
     assert_eq!(name_findings(""), Ok(0));
-    // Only the first 255 bytes are read (spec 5b §5.3).
+    // The whole name is read (audit F3): an extension past byte 255 counts,
+    // and so does padding before it (CORE-P25).
     let late = format!("{}.pdf.apk", "a".repeat(300));
-    assert_eq!(name_findings(&late), Ok(0));
+    assert_eq!(name_findings(&late), Ok(1));
+    assert_eq!(name_findings("factura.pdf\u{2003}.apk"), Ok(1));
+    let late = format!("{}\u{202E}gpj.exe", "a".repeat(1000));
+    assert_eq!(name_findings(&late), Ok(2));
 }
 
 #[test]
@@ -2305,6 +2309,9 @@ fn name_too_long_is_limit() {
     assert_eq!(name_findings(&"a".repeat(MAX_NAME_UNITS)), Ok(0));
     // UTF-16 units, not bytes: 1024 three-byte chars are 1024 units.
     assert_eq!(name_findings(&"\u{2066}".repeat(MAX_NAME_UNITS)), Ok(2));
+    // The longest names the app sends are read whole.
+    let wide = format!("{}.pdf.apk", "\u{FFFD}".repeat(MAX_NAME_UNITS - 8));
+    assert_eq!(name_findings(&wide), Ok(1));
     let e = name_findings(&"a".repeat(MAX_NAME_UNITS + 1)).unwrap_err();
     assert_eq!(e, "name too long");
     assert_eq!(e.kind, ErrorKind::Limit);

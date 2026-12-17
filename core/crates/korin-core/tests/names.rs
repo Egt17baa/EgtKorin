@@ -6,6 +6,7 @@ use korin_core::scan::{NameFindings, name_findings};
 const NONE: NameFindings = NameFindings {
     double_extension: false,
     direction_controls: false,
+    unread: false,
 };
 
 #[test]
@@ -64,28 +65,75 @@ fn plain_names_have_no_findings() {
     }
 }
 
+/// Audit F3 / CORE-P25: the whole name is read (up to 4096 bytes, more
+/// than the 1024 UTF-16 units the app sends): what decides the rules, the
+/// end of the name, is never cut off.
 #[test]
-fn only_first_255_bytes_checked() {
-    // A control after the first 255 bytes is not seen.
-    let late = format!("{}\u{202E}gpj.exe", "a".repeat(255));
-    assert_eq!(name_findings(&late), NONE);
-    // One starting at byte 254 straddles the cut: the cut falls back to the
-    // char boundary before it, so it is not seen either.
-    let straddle = format!("{}\u{202E}", "a".repeat(254));
-    assert_eq!(name_findings(&straddle), NONE);
-    // Ending exactly at byte 255 it is seen.
-    let edge = format!("{}\u{202E}", "a".repeat(252));
-    assert_eq!(edge.len(), 255);
-    assert!(name_findings(&edge).direction_controls);
-    // The double extension of a name longer than 255 bytes is past the cut.
-    let long = format!("{}.pdf.apk", "a".repeat(300));
-    assert_eq!(name_findings(&long), NONE);
-    let fits = format!("{}.pdf.apk", "a".repeat(255 - 8));
-    assert_eq!(fits.len(), 255);
-    assert!(name_findings(&fits).double_extension);
-    // Multi-byte chars at the cut never panic.
-    for pad in 250..258 {
+fn whole_name_is_checked() {
+    let late = format!("{}\u{202E}gpj.exe", "a".repeat(300));
+    assert!(name_findings(&late).direction_controls);
+    let long = format!("{}factura.pdf.apk", "a".repeat(250));
+    assert!(name_findings(&long).double_extension);
+    let long = format!("{}.pdf.apk", "a".repeat(3000));
+    let f = name_findings(&long);
+    assert!(f.double_extension && !f.unread);
+    // 1024 UTF-16 units of the widest chars still fit.
+    let wide = format!("{}.pdf.apk", "\u{FFFD}".repeat(1015));
+    assert!(wide.len() <= 4096);
+    let f = name_findings(&wide);
+    assert!(f.double_extension && !f.unread);
+    // Multi-byte chars at any cut never panic.
+    for pad in 4085..4100 {
         let s = format!("{}{}", "a".repeat(pad), "日本語\u{202E}");
         let _ = name_findings(&s);
+    }
+}
+
+/// Past 4096 bytes the head and the last 255 bytes are still checked, and
+/// the part in between, not read, is reported (`unread`): never a complete
+/// "no finding".
+#[test]
+fn unread_middle_is_reported() {
+    let long = format!("{}.pdf.apk", "a".repeat(5000));
+    let f = name_findings(&long);
+    assert!(f.double_extension && f.unread, "{f:?}");
+    let mid = format!("{}\u{202E}{}", "a".repeat(4500), "b".repeat(4500));
+    let f = name_findings(&mid);
+    assert!(f.unread && !f.double_extension);
+    assert!(!name_findings(&"a".repeat(4096)).unread);
+    assert!(name_findings(&"a".repeat(4097)).unread);
+}
+
+/// CORE-P25: white space (any Unicode space, and the invisible U+200B,
+/// U+FEFF, U+2060) and dots padding either extension do not hide a double
+/// extension.
+#[test]
+fn padded_double_extension_detected() {
+    for n in [
+        "factura.pdf .apk",
+        "factura.pdf      .apk",
+        "factura.pdf\u{2003}\u{2003}.apk",
+        "factura.pdf\u{00A0}.apk",
+        "factura.pdf\u{3000}.apk",
+        "factura.pdf\u{200B}.apk",
+        "factura.pdf\u{FEFF}.apk",
+        "factura.pdf\u{2060}.apk",
+        "factura.pdf..apk",
+        "factura.pdf. .apk",
+        "factura.pdf.apk.",
+        "factura.pdf.apk ",
+        "factura.pdf.apk\u{2003}.",
+        "factura. pdf.apk",
+    ] {
+        assert!(name_findings(n).double_extension, "{n:?}");
+    }
+    for n in [
+        "factura .apk",
+        "factura.apk.",
+        "a.b .apk",
+        ". .apk",
+        "..apk",
+    ] {
+        assert!(!name_findings(n).double_extension, "{n:?}");
     }
 }

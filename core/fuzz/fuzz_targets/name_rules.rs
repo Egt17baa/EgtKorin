@@ -6,21 +6,43 @@
 use korin_core::scan::name_findings;
 use libfuzzer_sys::fuzz_target;
 
+fn is_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fuzz_target!(|data: &[u8]| {
     let name = String::from_utf8_lossy(data);
     let f = name_findings(&name);
-    // Only the first 255 bytes count (cut on a char boundary).
-    let mut end = name.len().min(255);
-    while !name.is_char_boundary(end) {
-        end -= 1;
+    // Audit F3: the whole name is read up to 4096 bytes; past that the
+    // result says so, never a complete "no finding".
+    assert_eq!(f.unread, name.len() > 4096);
+    let controls = name.chars().any(is_control);
+    if f.unread {
+        assert!(!f.direction_controls || controls);
+        // The extensions are read from the last 255 bytes.
+        let mut start = name.len() - 255;
+        while !name.is_char_boundary(start) {
+            start += 1;
+        }
+        assert_eq!(
+            name_findings(&name[start..]).double_extension,
+            f.double_extension
+        );
+    } else {
+        assert_eq!(f.direction_controls, controls);
+        // CORE-P25: padding after the name never changes the extension rule.
+        for pad in [" ", ".", "\u{2003}", "\u{200B}", " . "] {
+            let padded = format!("{name}{pad}");
+            if padded.len() <= 4096 {
+                assert_eq!(
+                    name_findings(&padded).double_extension,
+                    f.double_extension,
+                    "{padded:?}"
+                );
+            }
+        }
     }
-    let head = &name[..end];
-    assert_eq!(name_findings(head), f);
-    let controls = head
-        .chars()
-        .any(|c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'));
-    assert_eq!(f.direction_controls, controls);
     if f.double_extension {
-        assert!(head.matches('.').count() >= 2);
+        assert!(name.matches('.').count() >= 2);
     }
 });
