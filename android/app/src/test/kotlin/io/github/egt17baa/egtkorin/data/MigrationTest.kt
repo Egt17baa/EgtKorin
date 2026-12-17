@@ -257,6 +257,27 @@ class MigrationTest {
             assertEquals(5, database.openHelper.readableDatabase.version)
         }
 
+    /**
+     * Review F-M2: a known match is told only from a row matched with a list from before the restore. A row matched
+     * with a newer list may be a restored risk that the old bug (I4) made a known match: its reason is unknown (null),
+     * which exempts no known match.
+     */
+    @Test
+    fun `migration_4_5_tells_a_known_match_only_from_a_list_older_than_the_restore`() =
+        runBlocking {
+            createVersion(4)
+            // restoredMs = 3: a list of 0 s is older, one of 100 s newer.
+            OldDatabases.insertVersion4Risk(context, "/s/old", verdict = "KNOWN_MALWARE", listAtUnix = 0L)
+            OldDatabases.insertVersion4Risk(context, "/s/new", verdict = "KNOWN_MALWARE", listAtUnix = 100L)
+            OldDatabases.insertRestored(context, "/s/old", "ab".repeat(32))
+            OldDatabases.insertRestored(context, "/s/new", "ab".repeat(32))
+
+            val database = AppDatabase.build(context).also { db = it }
+
+            assertEquals(QuarantineReason.KNOWN_MALWARE, database.restoredFiles().get("/s/old")?.reason)
+            assertNull(database.restoredFiles().get("/s/new")?.reason)
+        }
+
     @Test
     fun `migration_3_5_runs_both - a version 3 row reaches version 5 with no identity`() =
         runBlocking {

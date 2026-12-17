@@ -92,8 +92,8 @@ val MIGRATION_3_4: Migration =
  * every row is kept as it was: a restored path stays restored and an alert mark stays, so the read again neither moves
  * a restored file nor repeats an alert already posted. The app results' `firstInstallTime` (audit I2), null for every
  * existing row: such a row is of an install not known, so its app is scanned again once and its mark is carried. The
- * restored files' `reason` (audit I4), told from the result row of that path and hash (known match or risk), else null,
- * and their identity (AND-P12), null: such a restore cannot be told apart from another file and keeps its exemption.
+ * restored files' `reason` (audit I4), told from the result row of that path and hash (known match, only when matched
+ * with a list older than the restore, review F-M2; or risk), else null, and their identity (AND-P12), null: such a restore cannot be told apart from another file and keeps its exemption.
  * The file results' APK risk, reasons and trackers (audit verdict seam I2): none for every existing row, which is read
  * again once (above) and gets them then.
  */
@@ -113,10 +113,14 @@ val MIGRATION_4_5: Migration =
                 db.execSQL("ALTER TABLE `restored_files` ADD COLUMN `$column` INTEGER")
             }
             // The reason of a version-4 restore, from the result row the restore wrote at that path and hash: a known
-            // match or a risk. No such row: unknown (null), which exempts no known match.
+            // match or a risk. No such row: unknown (null), which exempts no known match. A known match matched with
+            // a list newer than the restore may be a restored risk the old bug (I4) made a known match: unknown too
+            // (review F-M2).
             db.execSQL(
-                "UPDATE `restored_files` SET `reason` = (SELECT CASE f.`verdict` " +
-                    "WHEN 'KNOWN_MALWARE' THEN 'KNOWN_MALWARE' WHEN 'RISK' THEN 'RISK_BY_USER' END " +
+                "UPDATE `restored_files` SET `reason` = (SELECT CASE " +
+                    "WHEN f.`verdict` = 'KNOWN_MALWARE' AND f.`hashesListAtUnix` IS NOT NULL " +
+                    "AND f.`hashesListAtUnix` * 1000 <= `restored_files`.`restoredMs` THEN 'KNOWN_MALWARE' " +
+                    "WHEN f.`verdict` = 'RISK' THEN 'RISK_BY_USER' END " +
                     "FROM `file_scan_results` f WHERE f.`path` = `restored_files`.`path` " +
                     "AND lower(f.`sha256`) = lower(`restored_files`.`sha256`))",
             )

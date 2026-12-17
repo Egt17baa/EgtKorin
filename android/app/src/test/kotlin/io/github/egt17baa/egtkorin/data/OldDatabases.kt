@@ -120,11 +120,13 @@ internal object OldDatabases {
 
     /**
      * One complete version-4 file row at [path], alerted as a risk (`alertedKind` RISK), read [shortReads] times
-     * short before, as the version-4 app wrote it.
+     * short before, as the version-4 app wrote it. [verdict] and [listAtUnix] (its `hashesListAtUnix`) can be changed.
      */
     fun insertVersion4Risk(
         context: Context,
         path: String,
+        verdict: String = "RISK",
+        listAtUnix: Long = 100L,
     ) {
         val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
         sqlite.use {
@@ -136,13 +138,13 @@ internal object OldDatabases {
                     put("size", 1_024L)
                     put("mtimeMs", 1_700_000_000_000L)
                     put("sha256", "ab".repeat(32))
-                    put("verdict", "RISK")
+                    put("verdict", verdict)
                     put("status", "COMPLETE")
                     put("findings", "[]")
                     put("issues", "[]")
                     put("entries", 0)
                     put("analyzerVersion", 1)
-                    put("hashesListAtUnix", 100L)
+                    put("hashesListAtUnix", listAtUnix)
                     put("scannedAtMs", 9L)
                     putNull("moveFailure")
                     put("alertedKind", "RISK")
