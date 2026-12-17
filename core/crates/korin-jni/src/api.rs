@@ -1671,8 +1671,12 @@ mod scans {
 ///
 /// `name too long` over [`MAX_NAME_UNITS`] UTF-16 units (the JNI layer
 /// checks the length before copying the string), and for a name the rule
-/// did not read whole (it cannot happen within that bound): a result is
-/// never given for part of a name.
+/// did not read whole (a valid name within that bound is read whole): a
+/// result is never given for part of a name. A Java name with a lone
+/// surrogate reaches here decoded with loss (each bad MUTF-8 sequence
+/// becomes U+FFFD, a supplementary char of the same name six of them), so
+/// it can measure over the bound and fail although it had fewer units
+/// (review N5): an error, never a result.
 pub fn name_findings(name: &str) -> Result<i32, ApiError> {
     if name.encode_utf16().count() > MAX_NAME_UNITS {
         return Err(name_too_long());

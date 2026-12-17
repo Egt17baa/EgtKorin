@@ -1276,7 +1276,12 @@ of range`; `unknown scan handle`.
 de la app (el analizador no recibe nombres): bit 0, doble extensión engañosa; bit 1, algún carácter de
 control de dirección. Lee el nombre entero. `name` como mucho **4096 unidades UTF-16** (revisión I3),
 medidas antes de copiarlo (`name too long`, `LIMIT`; nulo: `null argument: name`); un nombre que la
-regla no leyera entero también da `name too long` (no puede pasar dentro de ese límite). La app manda el
+regla no leyera entero también da `name too long`. Con un nombre válido no pasa dentro de ese límite,
+pero un nombre con un **sustituto suelto** (un par UTF-16 roto) se decodifica con pérdida: cada unidad
+de MUTF-8 que no forma texto válido pasa a uno o varios U+FFFD (un sustituto suelto, a tres; un carácter
+fuera del plano básico del mismo nombre, a seis), y un nombre así de más de unas 1365 unidades puede
+superar el límite y dar `name too long` aunque tenga menos de 4096 (revisión N5). Es un error, nunca un
+resultado: la app lo trata como regla no aplicada y el resultado es parcial. La app manda el
 nombre completo si cabe; uno más largo lo corta **conservando el final** (las últimas 4096 unidades, sin
 partir un par sustituto, donde están las extensiones) y el resultado es parcial: la parte que no manda
 no se ha mirado.
