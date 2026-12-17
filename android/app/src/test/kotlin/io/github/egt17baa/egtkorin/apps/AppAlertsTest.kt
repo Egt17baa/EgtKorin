@@ -371,35 +371,64 @@ class AppAlertsTest {
         assertEquals(1, notifies("com.a"))
     }
 
-    /** Re-review andc N1: while the list lags, posting again updates the live alert without a second sound. */
+    /**
+     * Re-review andc N1: while the list lags, posting again updates the live alert without a second sound: every app
+     * alert only alerts once while it is up, and a high-risk one posted again is silent too.
+     */
     @Test
     fun posting_again_while_the_list_lags_does_not_sound_twice() {
         val slow = AppAlerts(context, LaggingPort(), confirmations)
 
-        slow.publish(malware("com.a"), false)
+        for (row in listOf(high("com.a"), malware("com.b"))) {
+            slow.publish(row, false)
+            slow.publish(row, false)
+            val again = alertOf(row.packageName)!!
+            assertEquals(2, notifies(row.packageName))
+            assertTrue("only alerts once", again.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        }
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, alertOf("com.a")!!.groupAlertBehavior)
+    }
+
+    /**
+     * Re-review andc m3, ruling on invariant 1: a known-malware alert that is gone and was never confirmed (never
+     * tapped, dismissed or listed: Android's per-app limit, a force-stop) is posted again sounding, once per publish,
+     * at most three times; then silently. Other kinds are posted again silently (above and below).
+     */
+    @Test
+    fun a_gone_unconfirmed_malware_alert_sounds_again_a_bounded_number_of_times() {
+        val slow = AppAlerts(context, LaggingPort(), confirmations)
         slow.publish(malware("com.a"), false)
 
-        val again = alertOf("com.a")!!
-        assertEquals(2, notifies("com.a"))
-        assertTrue("only alerts once", again.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-        assertEquals(Notification.GROUP_ALERT_SUMMARY, again.groupAlertBehavior)
+        repeat(3) {
+            manager.cancel("com.a", AppAlerts.ID_BASE)
+            slow.publish(malware("com.a"), false)
+            val again = alertOf("com.a")!!
+            assertEquals("sounding re-post ${it + 1}", Notification.GROUP_ALERT_ALL, again.groupAlertBehavior)
+            assertNull(again.group)
+        }
+        manager.cancel("com.a", AppAlerts.ID_BASE)
+        slow.publish(malware("com.a"), false)
+
+        assertEquals(5, notifies("com.a"))
+        assertEquals("then silent", Notification.GROUP_ALERT_SUMMARY, alertOf("com.a")!!.groupAlertBehavior)
     }
 
     /**
      * Re-review andc N1: the record of an unconfirmed alert outlives the process. After a restart, an alert that is
-     * still up is confirmed without posting; one that is gone is posted once more, silently.
+     * still up is confirmed without posting; a high-risk one that is gone is posted once more, silently (a
+     * known-malware one sounds: see the m3 test).
      */
     @Test
     fun after_a_restart_a_pending_alert_is_confirmed_or_posted_once_silently() {
         AppAlerts(context, LaggingPort(), confirmations).publish(malware("com.a"), false)
-        AppAlerts(context, LaggingPort(), confirmations).publish(malware("com.b"), false)
+        AppAlerts(context, LaggingPort(), confirmations).publish(high("com.b"), false)
         manager.cancel("com.b", AppAlerts.ID_BASE) // dropped, or dismissed while the process was gone
 
         val restarted = AppAlerts(context, port, confirmations)
 
         assertEquals(Published.POSTED, restarted.publish(malware("com.a"), false))
         assertEquals("still up: not posted again", 1, notifies("com.a"))
-        assertEquals(Published.POSTED, restarted.publish(malware("com.b"), false))
+        assertEquals(Published.POSTED, restarted.publish(high("com.b"), false))
         assertEquals("gone: posted once more", 2, notifies("com.b"))
         assertEquals(Notification.GROUP_ALERT_SUMMARY, alertOf("com.b")!!.groupAlertBehavior)
     }

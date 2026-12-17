@@ -6,10 +6,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.github.egt17baa.egtkorin.safeLog
 
-/** An app alert posted but not yet confirmed as shown: its [token], and whether it is known to have been shown. */
+/**
+ * An app alert posted but not yet confirmed as shown: its [token], whether it is known to have been shown, and how many
+ * times it was posted again sounding while never confirmed ([repeats], re-review andc m3).
+ */
 internal data class PendingAlert(
     val token: String,
     val confirmed: Boolean,
+    val repeats: Int = 0,
 )
 
 /**
@@ -25,9 +29,15 @@ internal class PendingAlerts internal constructor(
 
     fun get(packageName: String): PendingAlert? =
         synchronized(LOCK) {
-            val stored = prefs.getString(packageName, null)
-            val token = stored?.substringAfter(SEPARATOR, "").orEmpty()
-            if (token.isEmpty()) null else PendingAlert(token, stored!!.startsWith(CONFIRMED + SEPARATOR))
+            val parts = prefs.getString(packageName, null)?.split(SEPARATOR).orEmpty()
+            val token = parts.getOrNull(1).orEmpty()
+            // Unreadable (or a part missing): no record, so the alert is posted, never taken as shown.
+            if (token.isEmpty() || parts.size > FIELDS) {
+                null
+            } else {
+                val repeats = parts.getOrNull(2)?.toIntOrNull()?.coerceIn(0, MAX_REPEATS) ?: 0
+                PendingAlert(token, parts[0] == CONFIRMED, repeats)
+            }
         }
 
     fun put(
@@ -35,7 +45,8 @@ internal class PendingAlerts internal constructor(
         alert: PendingAlert,
     ) {
         val state = if (alert.confirmed) CONFIRMED else WAITING
-        synchronized(LOCK) { prefs.edit().putString(packageName, state + SEPARATOR + alert.token).commit() }
+        val stored = listOf(state, alert.token, alert.repeats.toString()).joinToString(SEPARATOR)
+        synchronized(LOCK) { prefs.edit().putString(packageName, stored).commit() }
     }
 
     fun remove(packageName: String) {
@@ -93,5 +104,7 @@ internal class PendingAlerts internal constructor(
         private const val SEPARATOR = "|"
         private const val CONFIRMED = "1"
         private const val WAITING = "0"
+        private const val FIELDS = 3
+        private const val MAX_REPEATS = 99
     }
 }

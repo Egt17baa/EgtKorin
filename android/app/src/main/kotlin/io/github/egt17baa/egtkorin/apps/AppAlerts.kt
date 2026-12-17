@@ -162,7 +162,8 @@ class AppAlerts internal constructor(
      * looks again off the scan's path (re-review andc N1). The user tapping or dismissing it confirms it too. The next
      * publish of the same kind (a sweep, a rescan, after a restart too) then:
      * - pending and confirmed, or listed now: POSTED, nothing posted again (a dismissed alert is not a dropped one);
-     * - pending, neither: posted once more, silently ([post] `again`): it may have sounded already;
+     * - pending, neither: posted once more, silently ([post] `again`): it may have sounded already; a known-malware
+     *   alert sounds again, at most [MAX_SOUNDING_REPOSTS] times (re-review andc m3);
      * - nothing pending, but this kind's alert is up (a mark lost to a restart): POSTED, nothing posted.
      * Every app alert only alerts once: posting it again while it is up never sounds.
      */
@@ -183,10 +184,14 @@ class AppAlerts internal constructor(
             return Published.POSTED
         }
         val token = prefix + UUID.randomUUID()
+        // Posted again, never confirmed: silent, except a known-malware alert, which sounds a bounded number of times
+        // (re-review andc m3, invariant 1): a gone one was most likely never seen. While up, it only alerts once.
+        val sounds = waiting == null || (kind == AlertKind.KNOWN_MALWARE && waiting.repeats < MAX_SOUNDING_REPOSTS)
+        val repeats = (waiting?.repeats ?: 0) + if (waiting != null && sounds) 1 else 0
         // Recorded before `notify` (re-review andc m4): an alert that went out is never without its record, whatever
         // fails or dies after it; one that did not go out is only posted again.
-        pending.put(name, PendingAlert(token, confirmed = false))
-        post(row, kind, quiet, token, again = waiting != null)
+        pending.put(name, PendingAlert(token, confirmed = false, repeats = repeats))
+        post(row, kind, quiet, token, again = !sounds)
         val live = listedNow(name, token)
         if (live) {
             pending.settle(name, token)
@@ -414,6 +419,9 @@ class AppAlerts internal constructor(
         /** The extra that tells one posted alert from another of the same app: its kind, evidence and a fresh id. */
         private const val EXTRA_POST = "io.github.egt17baa.egtkorin.alert_post"
         private const val TOKEN_SEPARATOR = ":"
+
+        /** How many times a never-confirmed, gone known-malware alert is posted again sounding (re-review andc m3). */
+        internal const val MAX_SOUNDING_REPOSTS = 3
 
         /** When [confirmLater] looks again after posting: within about 3 s in all. */
         private val CONFIRM_DELAYS_MS = listOf(100L, 300L, 800L, 2_000L)
