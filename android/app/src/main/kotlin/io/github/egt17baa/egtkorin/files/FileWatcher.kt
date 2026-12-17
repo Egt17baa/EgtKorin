@@ -382,7 +382,9 @@ class FileWatcher(
 
     /**
      * Audit C-5: the system's event queue overflows in a flood, and that overflow reaches no watch (it has no
-     * folder). [BURST_EVENTS] events within [BURST_WINDOW_NS] ask for a recovery scan, once per window.
+     * folder). [BURST_EVENTS] events within [BURST_WINDOW_NS] ask for a recovery scan, once per window, and are a
+     * drop (review NR-2): the events of new folders may be lost, so the watch is not complete until a full re-walk
+     * drops nothing. An overflow without such a burst (a stalled observer thread) is not seen (docs/android.md).
      */
     private fun counted() {
         val now = nanos()
@@ -394,7 +396,10 @@ class FileWatcher(
                 }
                 ++burstEvents == BURST_EVENTS
             }
-        if (burst) contained("overflow") { onOverflow() }
+        if (!burst) return
+        synchronized(lock) { drop() }
+        publish()
+        contained("overflow") { onOverflow() }
     }
 
     /**

@@ -1309,6 +1309,13 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   los archivos por segundo que registra el log (`full scan (MANUAL): … files/s`) y el consumo en Ajustes → Batería;
   después, con el móvil cargando y sin usar, comprobar que `files-weekly` corre y se para al desenchufar o encender
   la pantalla, y sigue después desde donde iba.
+- **Desbordamiento de la cola de inotify sin ráfaga visible** (Plan 5b, revisión NR-2): con el tiempo real
+  activo, crear miles de carpetas y archivos en `Download` mientras el hilo principal de la app está ocupado (o con
+  `adb shell kill -STOP`/`-CONT` del proceso durante la creación) → anotar si `logcat` muestra el aviso de cola
+  desbordada del núcleo y si la tarjeta deja de decir «Tiempo real» en los 30 min siguientes; ninguna carpeta nueva
+  queda sin vigilar después del siguiente recorrido.
+- **Vigilar y después listar** (Plan 5b, revisión NR-1): `adb shell mkdir -p /sdcard/Download/a/b/c` y, al momento,
+  escribir un archivo en `c` → en `dumpsys`/log, `a`, `b` y `c` quedan vigiladas y el archivo se ofrece a la cola.
 - **`BOOT_COUNT` ilegible:** en un móvil o imagen cuyo `adb shell settings get global boot_count` no dé un número →
   tras un reinicio, la siguiente ejecución periódica sigue funcionando (relee los datos de todas las apps, más
   lenta, pero sin errores ni avisos repetidos).
@@ -2165,6 +2172,11 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     cada 15 min). Recibe además el `StorageAccess` (desvío del plan): sin acceso concedido, o ilegible, no vigila nada;
     la tarea 19 lo arranca y lo para con `StorageAccessMonitor.check()` (acceso retirado: se para sin aviso). Las
     retrollamadas fallidas se registran y no paran nada.
+    Desbordamiento de la cola de inotify (revisión NR-2): `IN_Q_OVERFLOW` no llega a ningún `FileObserver`. Una
+    ráfaga de 4096 eventos en 1 s cuenta como pérdida (`drop()`): la vigilancia no es completa (no es «Tiempo real»)
+    hasta que un recorrido completo no pierda nada, y se pide una revisión de recuperación. **Límite declarado:** un
+    desbordamiento sin esa ráfaga (el hilo de los observadores parado que se pone al día despacio) no se ve (lista
+    manual).
   - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` (con descendientes); un
     cambio pide una revisión de recuperación (nunca se fía de la ruta del aviso).
   - **Antirrebote:** un archivo se entrega cuando lleva 3 s sin eventos y dos lecturas de `FileStamp` (`stat`:

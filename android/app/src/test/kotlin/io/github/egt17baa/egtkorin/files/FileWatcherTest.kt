@@ -117,6 +117,23 @@ class FileWatcherTest {
         assertEquals(1, overflows)
     }
 
+    /**
+     * Review NR-2: a burst may mean the system's queue overflowed and dropped the events of new folders: the watch is
+     * not complete until a full re-walk that drops nothing.
+     */
+    @Test
+    fun a_burst_keeps_the_watch_incomplete_until_a_clean_re_walk() {
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), factory, {}, StorageAccess { granted }, nanos = { 0L })
+        w.start()
+        assertTrue(w.live.value.complete)
+
+        repeat(FileWatcher.BURST_EVENTS) { event(download, FileObserver.CLOSE_WRITE, "f$it.bin") }
+
+        assertTrue("a burst must not read complete", !w.live.value.complete)
+        w.refresh()
+        assertTrue(w.live.value.complete)
+    }
+
     @Test
     fun new_subdirectory_watched_up_to_depth_2() {
         val w = watcher({})
