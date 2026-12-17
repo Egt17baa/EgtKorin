@@ -398,4 +398,24 @@ class AppScannerTwoStepTest : AppScannerFixture() {
             assertEquals(AppVerdict.HIGH, r.verdict)
             assertEquals("HIGH_RISK", r.alertedKind)
         }
+
+    /** Review andc I1, rescan path: the held row keeps the new unknown mark, so the tracker step leaves it PARTIAL. */
+    @Test
+    fun rescan_hold_keeps_the_unknown_mark_and_is_not_complete() =
+        runTest {
+            val quiet = appFacts("a", accessibility = true).copy(requested = emptySet(), granted = emptySet())
+            apps.install(quiet.copy(overlayAllowed = false))
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(ScanStatus.COMPLETE, results.rows.getValue("a").status)
+            val updated = listOf("/data/app/a-2/base.apk")
+            apps.install(appFacts("a", version = 2, paths = updated, accessibility = null))
+
+            s.scanPackages(listOf("a"))
+
+            val r = results.rows.getValue("a")
+            assertEquals(2L, r.versionCode)
+            assertEquals(ScanStatus.PARTIAL to AppVerdict.LOW, r.status to r.verdict)
+            assertEquals(listOf(RiskReason.ACCESSIBILITY_ACTIVE), unknownFacts(r.reasons))
+        }
 }

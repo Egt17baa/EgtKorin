@@ -23,7 +23,7 @@ internal sealed interface Rescored {
 
     /**
      * A verdict of the same or a lower level that drops a stored reason whose fact is unknown now ([holds]): the
-     * stored verdict and reasons stay, nothing is written.
+     * stored verdict and reasons stay, and the row already carries the unknown marks of now: nothing is written.
      */
     data object Held : Rescored
 
@@ -55,7 +55,7 @@ internal fun rescored(
         }
 
         holds(row, verdict, reasons, facts) -> {
-            Rescored.Held
+            held(row, risk)
         }
 
         else -> {
@@ -65,6 +65,21 @@ internal fun rescored(
             Rescored.Changed(row.copy(status = status, verdict = verdict, reasons = reasons))
         }
     }
+}
+
+/**
+ * [row] kept by the hold, with the unknown marks of now ([withUnknownMarks]). A row with an unknown fact is PARTIAL
+ * (HASHED stays HASHED: its tracker step reads the marks and sets PARTIAL): a kept verdict never reads as complete
+ * while a fact it would need is unknown.
+ */
+private fun held(
+    row: AppScanResultEntity,
+    risk: Risk,
+): Rescored {
+    val reasons = withUnknownMarks(row.reasons, risk.unknown)
+    val status = if (risk.unknown.isNotEmpty() && row.status == ScanStatus.COMPLETE) ScanStatus.PARTIAL else row.status
+    val kept = row.copy(status = status, reasons = reasons)
+    return if (kept == row) Rescored.Held else Rescored.Changed(kept)
 }
 
 /**

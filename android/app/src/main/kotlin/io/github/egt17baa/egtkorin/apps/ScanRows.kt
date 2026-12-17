@@ -68,7 +68,8 @@ internal class ScanRows(
             status = stepOneStatus(status, full),
             failure = failure ?: if (status == ScanStatus.FAILED) failedWithoutCause(scan) else null,
             verdict = held?.verdict ?: decided,
-            reasons = held?.reasons ?: reasons,
+            // A held verdict keeps its reasons but takes the unknown marks of now: the tracker step then sets PARTIAL.
+            reasons = held?.let { withUnknownMarks(it.reasons, risk?.unknown.orEmpty()) } ?: reasons,
             trackers = scan?.trackers.orEmpty(),
             trackerIssues = scan?.trackerIssues.orEmpty(),
             signingDigest = facts.signingDigest,

@@ -226,6 +226,15 @@ internal fun storedReasons(risk: Risk): List<String> {
     return risk.reasons.map { it.name } + unknown
 }
 
+/**
+ * A held row's stored [reasons] (verdict reasons kept as they are) with its unknown marks replaced by [unknown]: a
+ * verdict kept from before still shows what is unknown now, so the row cannot be read as complete.
+ */
+internal fun withUnknownMarks(
+    reasons: List<String>,
+    unknown: List<RiskReason>,
+): List<String> = reasons.filterNot { it.startsWith(UNKNOWN_MARK) } + unknown.map { UNKNOWN_MARK + it.name }
+
 /** The unknown signals among a row's stored `reasons` ([storedReasons]); an unknown mark's name is skipped. */
 internal fun unknownFacts(stored: List<String>): List<RiskReason> =
     stored
