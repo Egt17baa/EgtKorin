@@ -1864,3 +1864,44 @@ fn reply_over_cap_drops_plain_entries_at_shortest_paths() {
     assert_eq!(matched.len(), 1, "{matched:?}");
     assert_eq!(issues, vec!["result_limit"]);
 }
+
+/// Audit F1: an APK whose accessibility service declares its attributes
+/// with an `attributeSize` under 20 (Android reads them anyway) is never a
+/// complete APK analysis without that capability: the manifest is unread,
+/// so `issues` has `manifest`; `scan_bytes` says incomplete.
+#[test]
+fn apk_with_unreadable_component_attributes_is_partial() {
+    let manifest = app_manifest(
+        false,
+        vec![el(
+            "service",
+            vec![
+                name("x.S"),
+                permission("android.permission.BIND_ACCESSIBILITY_SERVICE"),
+            ],
+            vec![],
+        )],
+    );
+    let mut starts = Vec::new();
+    let mut pos = 8;
+    while pos + 8 <= manifest.len() {
+        if u16::from_le_bytes([manifest[pos], manifest[pos + 1]]) == 0x0102 {
+            starts.push(pos);
+        }
+        pos += u32::from_le_bytes(manifest[pos + 4..pos + 8].try_into().unwrap()) as usize;
+    }
+    // manifest, application, service: the service's attributeSize.
+    let at = starts[2] + 16 + 10;
+    let whole = analyze(&apk(&manifest, &[]));
+    assert!(whole.issues.is_empty(), "{:?}", whole.issues);
+    assert!(whole.apk.unwrap().accessibility_service);
+    let mut patched = manifest.clone();
+    patched[at..at + 2].copy_from_slice(&0u16.to_le_bytes());
+    let file = apk(&patched, &[]);
+    let a = analyze(&file);
+    assert!(has(&a, "manifest"), "{:?}", a.issues);
+    assert_eq!(a.apk.unwrap().launcher, None);
+    let hashes = known(&[]);
+    let t = trackers();
+    assert!(scan_bytes("a.apk", &file, &scan_ctx(&hashes, &t)).incomplete);
+}

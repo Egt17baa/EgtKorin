@@ -204,10 +204,13 @@ fn pool_offset_out_of_range_does_not_panic() {
             let o = 8 + 28 + i * 4;
             b[o..o + 4].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
         }
+        // No name can be read: nothing found, and never a complete
+        // manifest (audit F1).
         assert_eq!(
             parse_axml(&b),
             Some(ManifestInfo {
-                launcher: Some(false),
+                truncated: true,
+                launcher: None,
                 ..ManifestInfo::default()
             })
         );
@@ -1258,4 +1261,63 @@ fn feature_flags_count_only_on_the_launcher_path() {
         tag("application", vec![activity("activity", vec![launcher()])]),
     ]);
     assert_eq!(launcher_of(&r), vec![None; 2]);
+}
+
+/// Start-element offsets, in document order.
+fn start_elements(b: &[u8]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut pos = 8;
+    while pos + 8 <= b.len() {
+        if u16::from_le_bytes([b[pos], b[pos + 1]]) == 0x0102 {
+            starts.push(pos);
+        }
+        pos += le32(b, pos + 4);
+    }
+    starts
+}
+
+/// Audit F1: a `uses-permission`, `service` or `receiver` whose attributes
+/// cannot be read (an `attributeSize` under 20, which Android reads anyway,
+/// or attributes past the chunk) leaves the manifest truncated, never a
+/// complete manifest without that permission or capability.
+#[test]
+fn unreadable_attributes_leave_the_manifest_truncated() {
+    let patch = |b: &[u8], start: usize, at: usize, v: u16| {
+        let mut m = b.to_vec();
+        m[start + 16 + at..start + 16 + at + 2].copy_from_slice(&v.to_le_bytes());
+        m
+    };
+    for utf8 in [false, true] {
+        // manifest, uses-permission, uses-permission
+        let b = build_manifest(utf8);
+        let s = start_elements(&b);
+        for size in [0u16, 8, 19] {
+            let i = parse_axml(&patch(&b, s[1], 10, size)).expect("parsed");
+            assert!(
+                i.truncated,
+                "uses-permission size {size} utf8 {utf8}: {i:?}"
+            );
+            assert_eq!(i.launcher, None);
+        }
+        // attributeCount past the chunk.
+        let i = parse_axml(&patch(&b, s[1], 12, 0x7fff)).expect("parsed");
+        assert!(i.truncated, "uses-permission count: {i:?}");
+        for (kind, perm) in [
+            ("service", ACCESSIBILITY),
+            ("service", LISTENER),
+            ("receiver", DEVICE_ADMIN),
+        ] {
+            // manifest, application, component
+            let b = app_manifest(utf8, vec![component(kind, perm)]);
+            let s = start_elements(&b);
+            for size in [0u16, 8] {
+                let i = parse_axml(&patch(&b, s[2], 10, size)).expect("parsed");
+                assert!(i.truncated, "{kind} {perm} size {size}: {i:?}");
+                assert_eq!(i.launcher, None);
+            }
+        }
+        // The manifest element itself (its package).
+        let i = parse_axml(&patch(&b, s[0], 10, 0)).expect("parsed");
+        assert!(i.truncated, "manifest: {i:?}");
+    }
 }

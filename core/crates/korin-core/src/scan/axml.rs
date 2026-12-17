@@ -54,8 +54,9 @@ pub struct ManifestInfo {
     /// Sorted, deduplicated, non-empty (at most 1024 distinct).
     pub permissions: Vec<String>,
     /// Parsing stopped collecting early: the decode budget ran out, more than 1024 distinct
-    /// permissions were declared, or a malformed chunk ended the walk. What was found is kept,
-    /// but the list may be incomplete.
+    /// permissions were declared, or a malformed chunk ended the walk; or an element was not
+    /// read whole: a name, an attribute table or a wanted value that cannot be read (audit
+    /// F1). What was found is kept, but the facts may be incomplete.
     pub truncated: bool,
     /// A `service` whose `android:permission` is `BIND_ACCESSIBILITY_SERVICE`.
     pub accessibility_service: bool,
@@ -623,8 +624,12 @@ struct Attr {
     data: u32,
 }
 
-/// The attributes of the start element `chunk` (extension at `ext`), up to
-/// the first that does not fit in the chunk.
+/// The attributes of the start element `chunk` (extension at `ext`).
+/// `None` when they cannot all be read: an `attributeSize` under 20 (which
+/// Android still reads, each attribute at `attributeStart + attributeSize *
+/// i`; audit F1), or an attribute that does not fit in the chunk. A caller
+/// that needs them must then treat the element as unread, never as an
+/// element without attributes.
 fn attributes(chunk: &[u8], ext: usize) -> Option<impl Iterator<Item = Attr> + '_> {
     let attr_start = usize::from(u16_at(chunk, ext.checked_add(8)?)?);
     let attr_size = usize::from(u16_at(chunk, ext.checked_add(10)?)?);
@@ -633,6 +638,15 @@ fn attributes(chunk: &[u8], ext: usize) -> Option<impl Iterator<Item = Attr> + '
         return None;
     }
     let base = ext.checked_add(attr_start)?;
+    if let Some(last) = attr_count.checked_sub(1) {
+        let end = last
+            .checked_mul(attr_size)
+            .and_then(|o| base.checked_add(o))
+            .and_then(|a| a.checked_add(ATTR_MIN_SIZE))?;
+        if end > chunk.len() {
+            return None;
+        }
+    }
     Some((0..attr_count).map_while(move |i| {
         let a = i.checked_mul(attr_size).and_then(|o| base.checked_add(o))?;
         if a.checked_add(ATTR_MIN_SIZE)? > chunk.len() {
@@ -717,7 +731,9 @@ fn is_android_name_attr(pool: &StringPool<'_>, a: &Attr) -> bool {
     pool.eq_ascii(a.ns, ANDROID_NS) && pool.eq_ascii(a.name, b"name")
 }
 
-/// The facts of a `service` or `receiver` start element.
+/// The facts of a `service` or `receiver` start element. Attributes that
+/// cannot be read, or a permission value that cannot be read, leave the
+/// manifest truncated (audit F1): the capability may be there.
 fn handle_component(
     kind: Kind,
     chunk: &[u8],
@@ -728,9 +744,17 @@ fn handle_component(
 ) -> Option<()> {
     match kind {
         Kind::Service | Kind::Receiver => {
-            for a in attributes(chunk, ext)? {
+            let Some(attrs) = attributes(chunk, ext) else {
+                info.truncated = true;
+                return None;
+            };
+            for a in attrs {
                 let Some(v) = a.value else { continue };
                 if !is_permission_attr(pool, res_map, &a) {
+                    continue;
+                }
+                if pool.is_empty_str(v).is_none() {
+                    info.truncated = true;
                     continue;
                 }
                 if kind == Kind::Service {
@@ -869,16 +893,27 @@ fn handle_start(
 ) -> Option<()> {
     let ext = header_size;
     let Some(name_idx) = ext.checked_add(4).and_then(|o| u32_at(chunk, o)) else {
-        // No name: no loop knows it.
+        // No name: no loop knows it, and it may be a `uses-permission`.
         comp.start(None, false, || Enabled::Unknown);
+        info.truncated = true;
         return None;
     };
     launcher_start(chunk, ext, pool, res_map, name_idx, comp);
+    if pool.is_empty_str(name_idx).is_none() {
+        // A name that cannot be read may be any of the kinds below.
+        info.truncated = true;
+        return None;
+    }
     let kind = element_kind(pool, name_idx)?;
     if !matches!(kind, Kind::Manifest | Kind::Permission) {
         return handle_component(kind, chunk, ext, pool, res_map, info);
     }
-    for a in attributes(chunk, ext)? {
+    let Some(attrs) = attributes(chunk, ext) else {
+        // Audit F1: its package or permission may be there.
+        info.truncated = true;
+        return None;
+    };
+    for a in attrs {
         let wanted = match kind {
             Kind::Manifest => pool.eq_ascii(a.name, b"package"),
             _ => {
@@ -981,15 +1016,24 @@ pub fn parse_axml(bytes: &[u8]) -> Option<ManifestInfo> {
             RES_XML_RESOURCE_MAP => res_map = chunk.get(hs..),
             RES_XML_START_ELEMENT if hs >= 16 => {
                 comp.depth = comp.depth.saturating_add(1);
+                // Audit F1: an element whose attributes cannot all be read
+                // is not read whole, whatever it is.
+                if attributes(chunk, hs).is_none() {
+                    info.truncated = true;
+                }
                 if let Some(p) = pool.as_ref() {
                     let _ = handle_start(
                         chunk, hs, p, res_map, &mut info, &mut perms, &mut dec, &mut comp,
                     );
                 } else {
+                    // No string pool: the element may be anything.
                     comp.start(None, false, || Enabled::Unknown);
+                    info.truncated = true;
                 }
             }
             RES_XML_END_ELEMENT if hs >= 16 => comp.end(),
+            // An element node too short to read: what it holds is unknown.
+            RES_XML_START_ELEMENT | RES_XML_END_ELEMENT => info.truncated = true,
             _ => {}
         }
         pos = end;
