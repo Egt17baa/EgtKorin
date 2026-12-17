@@ -58,6 +58,16 @@ data class FileScanResultEntity(
      * other row. Version 4.
      */
     @ColumnInfo(defaultValue = "0") val shortReads: Int = 0,
+    /**
+     * The identity this row may be skipped by (version 5, CRY-024): the descriptor's device, inode, mtime and ctime
+     * (both in nanoseconds), stored only when the file did not change while it was read and was not written in the
+     * racy window before the read (`FileIdentities.skippable`); else all null, and the next pass reads it again. A
+     * version-4 row has none: it is read again once.
+     */
+    val dev: Long? = null,
+    val ino: Long? = null,
+    val mtimeNs: Long? = null,
+    val ctimeNs: Long? = null,
 )
 
 /** Where a quarantined file came from: a path EgtKorin found, or a document the user picked or shared (no folder). */

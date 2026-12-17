@@ -46,9 +46,13 @@ import java.nio.file.Paths
  *   of every call, never «granted» when unknown) every call returns 0 / null and touches nothing.
  * - **Skipped**, never opened: a temporary name (`.crdownload`, `.part`, `.partial`, `.download`, `.tmp`, and the
  *   `.pending-` / `.trashed-` prefixes) and anything under EgtKorin's own folders ([privateDirs]).
- * - **Unchanged** files are not read again: same path, size and date, the same [analyzerVersion], and no inner hash
- *   or the same `hashes` list ([hashesListAt]). Never unchanged: a HASHED row (its scan was cut), a row the reader
- *   could not make sense of (an unknown verdict or status, Task 4 M3, [N19]), one whose failure may pass
+ * - **Unchanged** files are not read again: on an emulated volume ([emulated]) only, the same path and the same
+ *   device, inode, size, mtime and ctime in nanoseconds ([FileIdentities.sameFile]; stored only for a file that did
+ *   not change while it was read and was not written just before, [FileIdentities.skippable]), the same
+ *   [analyzerVersion], and no inner hash or the same `hashes` list ([hashesListAt]). On any other volume, or one that
+ *   cannot be classified, the file is always read and hashed again, and only its analysis is skipped when the hash, the
+ *   analyzer version and the list are the stored ones (CRY-024). Never unchanged: a HASHED row (its scan was cut), a
+ *   row the reader could not make sense of (an unknown verdict or status, Task 4 M3, [N19]), one whose failure may pass
  *   (`engine_unavailable`, `analyzer_unavailable`, and `no_hash_list` once there is a list) and a pending move [S9]
  *   (a known match with no `moveFailure` that the user did not restore). A FAILED row by `analyzer_died` (or
  *   `analyzer_timeout`) is retried only once the file or the analyzer changes: it would kill the analyzer again.
@@ -102,6 +106,15 @@ class FileScanQueue(
     private val privateDirs: () -> List<File> = { emptyList() },
     /** The process's alert sweep: run at the start of every pass, and the lock each write shares with it. */
     private val sweeper: AlertSweeper? = null,
+    /**
+     * Whether a path is on an emulated volume ([FileIdentities.emulated]). False (the default, and for an unknown
+     * volume) means its files are always read and hashed again: on a large SD card that costs a full read of every
+     * file at every pass that offers it (the analysis is still skipped when the hash is the stored one), the price of
+     * never trusting metadata that an app can set back there.
+     */
+    private val emulated: (String) -> Boolean = { false },
+    /** The wall clock the racy window is measured against (file times are wall-clock times). */
+    private val wallMs: () -> Long = System::currentTimeMillis,
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -467,7 +480,7 @@ class FileScanQueue(
         val previous = results.get(path)
         val file = openOrNull(path) ?: return Outcome.UNOPENED
         return file.use {
-            if (previous != null && unchanged(pass, previous, it.identity)) {
+            if (previous != null && emulated(path) && unchanged(pass, previous, it.identity)) {
                 Outcome.UNCHANGED
             } else {
                 scanOpened(pass, path, it, previous, retryChanged = true)
@@ -498,8 +511,11 @@ class FileScanQueue(
     ): Outcome {
         // The list date is read before the hash is compared with the list (review I-N1): a list that becomes active
         // during the hash leaves the row stamped with the older one, so that list's rematch compares it again.
+        val readStart = wallMs()
         val listAt = readListAt()
         val hash = engine.hash(file)
+        // Off an emulated volume the file is always hashed again; the same content needs no new analysis (CRY-024).
+        if (previous != null && !emulated(path) && sameContent(pass, previous, hash)) return Outcome.UNCHANGED
         // Another content than the stored one merits its own alert, even of the same kind.
         val newContent = previous?.sha256 == null || previous.sha256 != hash.sha256
         val stepOne = hashedRow(pass, path, file, hash, listAt)
@@ -513,8 +529,13 @@ class FileScanQueue(
         }
         countDeaths(pass, path, outcome)
         val decision = FileVerdicts.decide(outcome)
+        val clean = FileIdentities.skippable(file.identity, engine.identity(file), readStart)
         val row =
             hashed.copy(
+                dev = clean?.dev,
+                ino = clean?.ino,
+                mtimeNs = clean?.mtimeNs,
+                ctimeNs = clean?.ctimeNs,
                 verdict = decision.verdict,
                 status = decision.status,
                 findings = decision.findings,
@@ -736,13 +757,25 @@ class FileScanQueue(
     // --- What is not scanned again ---
 
     /** Whether [row] still holds for the file opened with [identity] (see the class's «Unchanged»). */
-    @Suppress("ReturnCount") // One exit per condition of «sin cambios».
     private suspend fun unchanged(
         pass: Pass,
         row: FileScanResultEntity,
         identity: FileIdentity?,
+    ): Boolean = FileIdentities.sameFile(row, identity) && stillValid(pass, row)
+
+    /** Off an emulated volume: [hash] is [row]'s whole content again, and [row]'s analysis still holds. */
+    private suspend fun sameContent(
+        pass: Pass,
+        row: FileScanResultEntity,
+        hash: FileHash,
+    ): Boolean = hash.sha256 != null && row.sha256 == hash.sha256 && row.size == hash.size && stillValid(pass, row)
+
+    /** Whether the analysis stored in [row] still holds now, whatever names the file (the class's «Unchanged»). */
+    @Suppress("ReturnCount") // One exit per condition of «sin cambios».
+    private suspend fun stillValid(
+        pass: Pass,
+        row: FileScanResultEntity,
     ): Boolean {
-        if (identity == null || row.size != identity.size || row.mtimeMs != identity.mtimeMs) return false
         if (pass.version == null || row.analyzerVersion != pass.version) return false
         if (row.entries != 0 && row.hashesListAtUnix != pass.listAt) return false
         // Not compared with the list of now (its rematch did not run or could not): read again, never skipped (C1).

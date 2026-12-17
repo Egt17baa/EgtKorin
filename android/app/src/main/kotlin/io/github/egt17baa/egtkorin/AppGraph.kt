@@ -51,6 +51,7 @@ import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
 import io.github.egt17baa.egtkorin.files.DataStoreFullScanCursor
 import io.github.egt17baa.egtkorin.files.FileAlertLedger
 import io.github.egt17baa.egtkorin.files.FileAlerts
+import io.github.egt17baa.egtkorin.files.FileIdentities
 import io.github.egt17baa.egtkorin.files.FileMoveAction
 import io.github.egt17baa.egtkorin.files.FileMoveRequest
 import io.github.egt17baa.egtkorin.files.FileOffers
@@ -385,8 +386,18 @@ class AppGraph(
             clock = fileClock,
             privateDirs = ::ownFolders,
             sweeper = alertSweeper,
+            emulated = ::onEmulatedVolume,
         )
     }
+
+    /**
+     * Whether [path] is on an emulated volume (`StorageVolume.isEmulated`, CRY-024): only there may a file count as
+     * unchanged by its identity. A volume not found, or a lookup that fails, is not (its files are read again).
+     */
+    private fun onEmulatedVolume(path: String): Boolean =
+        FileIdentities.emulated(File(path)) { f ->
+            appContext.getSystemService(StorageManager::class.java)?.getStorageVolume(f)?.isEmulated
+        }
 
     /** The clock of the file queue's `scannedAtMs`, shared with the recovery scan so that their times compare. */
     private val fileClock: () -> Long = System::currentTimeMillis

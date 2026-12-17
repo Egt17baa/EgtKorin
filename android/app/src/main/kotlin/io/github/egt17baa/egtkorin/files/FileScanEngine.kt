@@ -73,6 +73,12 @@ interface FileScanEngine {
      */
     suspend fun open(source: FileSource.Path): OpenedFile
 
+    /**
+     * The `fstat` of [file]'s descriptor now (null if it cannot be read, and for an engine that cannot say: never the
+     * identity of when it was opened). The queue compares it with [OpenedFile.identity] once the file was read.
+     */
+    fun identity(file: OpenedFile): FileIdentity? = null
+
     /** Step 1 [B3]: hash, list match and name rule. Never calls the analyzer; the queue stores its row next. */
     suspend fun hash(file: OpenedFile): FileHash
 
@@ -110,19 +116,12 @@ internal class AndroidFileOpening : FileOpening {
 
     override fun identity(pfd: ParcelFileDescriptor): FileIdentity? =
         try {
-            val st = Os.fstat(pfd.fileDescriptor)
             // The quarantine's formula (QuarantineFs.identity): equal identities mean the same, unchanged file.
-            val mtimeMs = st.st_mtim.tv_sec * MS_PER_S + st.st_mtim.tv_nsec / NS_PER_MS
-            FileIdentity(st.st_dev, st.st_ino, st.st_size, mtimeMs)
+            FileIdentities.of(Os.fstat(pfd.fileDescriptor))
         } catch (e: ErrnoException) {
             safeLog("file scan: fstat failed", e)
             null
         }
-
-    private companion object {
-        const val MS_PER_S = 1_000L
-        const val NS_PER_MS = 1_000_000L
-    }
 }
 
 /**
@@ -164,6 +163,8 @@ class NativeFileScanEngine internal constructor(
             val pfd = opening.openPath(source.file)
             OpenedFile(pfd, identityOf(pfd), source.file.name, null)
         }
+
+    override fun identity(file: OpenedFile): FileIdentity? = identityOf(file.pfd)
 
     @Suppress("TooGenericExceptionCaught") // An identity that cannot be read is null: «not the same file» later.
     private fun identityOf(pfd: ParcelFileDescriptor): FileIdentity? =

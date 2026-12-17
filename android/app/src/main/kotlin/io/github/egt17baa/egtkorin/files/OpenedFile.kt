@@ -8,14 +8,18 @@ import java.io.File
 
 /**
  * What names a file's bytes: its device and inode, its size and its modification time in milliseconds
- * (`st_mtim.tv_sec * 1000 + tv_nsec / 1_000_000`). The descriptor's identity (`fstat`) and a path's (`stat`) are read
- * the same way, so equal identities mean the path still names the opened file, unchanged.
+ * (`st_mtim.tv_sec * 1000 + tv_nsec / 1_000_000`), and its modification and status-change times in nanoseconds
+ * ([mtimeNs], [ctimeNs]: null when not read, which never counts as unchanged, see [FileIdentities]). The descriptor's
+ * identity (`fstat`) and a path's (`stat`) are read the same way ([FileIdentities.of]), so equal identities mean the
+ * path still names the opened file, unchanged.
  */
 data class FileIdentity(
     val dev: Long,
     val ino: Long,
     val size: Long,
     val mtimeMs: Long,
+    val mtimeNs: Long? = null,
+    val ctimeNs: Long? = null,
 )
 
 /**

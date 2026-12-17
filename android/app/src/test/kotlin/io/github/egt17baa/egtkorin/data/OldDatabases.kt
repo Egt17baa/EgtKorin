@@ -13,7 +13,7 @@ import java.io.File
  * runs the migrations. Shared by [MigrationTest] and the alert sweep's first run after an upgrade (Plan 5b Task 5).
  */
 internal object OldDatabases {
-    /** Version [version] (1, 2 or 3) as its DDL left it, with one block event and one exception. */
+    /** Version [version] (1 to 4) as its DDL left it, with one block event and one exception. */
     fun create(
         context: Context,
         version: Int,
@@ -57,6 +57,9 @@ internal object OldDatabases {
             )
             if (version >= 2) createVersion2Tables(it)
             if (version >= 3) createVersion3Tables(it)
+            if (version >= 4) {
+                it.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `shortReads` INTEGER NOT NULL DEFAULT 0")
+            }
             it.version = version
         }
     }
@@ -113,6 +116,40 @@ internal object OldDatabases {
                 "`path` TEXT NOT NULL, `sha256` TEXT NOT NULL, `restoredMs` INTEGER NOT NULL, " +
                 "PRIMARY KEY(`path`))",
         )
+    }
+
+    /**
+     * One complete version-4 file row at [path], alerted as a risk (`alertedKind` RISK), read [shortReads] times
+     * short before, as the version-4 app wrote it.
+     */
+    fun insertVersion4Risk(
+        context: Context,
+        path: String,
+    ) {
+        val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
+        sqlite.use {
+            it.insertOrThrow(
+                "file_scan_results",
+                null,
+                ContentValues().apply {
+                    put("path", path)
+                    put("size", 1_024L)
+                    put("mtimeMs", 1_700_000_000_000L)
+                    put("sha256", "ab".repeat(32))
+                    put("verdict", "RISK")
+                    put("status", "COMPLETE")
+                    put("findings", "[]")
+                    put("issues", "[]")
+                    put("entries", 0)
+                    put("analyzerVersion", 1)
+                    put("hashesListAtUnix", 100L)
+                    put("scannedAtMs", 9L)
+                    putNull("moveFailure")
+                    put("alertedKind", "RISK")
+                    put("shortReads", 0)
+                },
+            )
+        }
     }
 
     /** One version-3 file row stored after a short read (no hash, `unreadable`), as the version-3 app wrote it. */

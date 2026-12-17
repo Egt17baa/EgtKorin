@@ -85,3 +85,18 @@ val MIGRATION_3_4: Migration =
             db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `shortReads` INTEGER NOT NULL DEFAULT 0")
         }
     }
+
+/**
+ * Version 4 to 5 (CRY-024): the file results' identity, `dev`, `ino`, `mtimeNs` and `ctimeNs`, nullable and null for
+ * every existing row, so each version-4 row is read again once (never «unchanged» without them). Every other column of
+ * every row is kept as it was: a restored path stays restored and an alert mark stays, so the read again neither moves
+ * a restored file nor repeats an alert already posted.
+ */
+val MIGRATION_4_5: Migration =
+    object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (column in listOf("dev", "ino", "mtimeNs", "ctimeNs")) {
+                db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `$column` INTEGER")
+            }
+        }
+    }

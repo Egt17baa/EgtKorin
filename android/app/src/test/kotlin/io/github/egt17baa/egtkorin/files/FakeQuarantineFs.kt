@@ -22,6 +22,7 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileTime
+import java.util.concurrent.TimeUnit
 
 /** Thrown by [Cutter] to stand for the process dying: an `Error`, so the code under test never contains it. */
 class Cut(
@@ -224,12 +225,15 @@ class FakeQuarantineFs(
         fun identityOf(path: File): FileIdentity? {
             if (!path.exists()) return null
             val p = path.toPath()
-            val attrs = Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime")
+            val attrs = Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime,ctime")
+            val mtime = attrs["lastModifiedTime"] as FileTime
             return FileIdentity(
                 dev = (attrs["dev"] as Number).toLong(),
                 ino = (attrs["ino"] as Number).toLong(),
                 size = (attrs["size"] as Number).toLong(),
-                mtimeMs = (attrs["lastModifiedTime"] as FileTime).toMillis(),
+                mtimeMs = mtime.toMillis(),
+                mtimeNs = mtime.to(TimeUnit.NANOSECONDS),
+                ctimeNs = (attrs["ctime"] as FileTime).to(TimeUnit.NANOSECONDS),
             )
         }
     }

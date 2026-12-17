@@ -42,6 +42,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileNotFoundException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Collections
 import kotlin.coroutines.cancellation.CancellationException
@@ -75,6 +76,12 @@ class FileScanQueueTest {
     private var listAt: Long? = LIST_AT
     private var version = 7
     private var now = NOW
+
+    /** The wall clock of the racy window: an hour ahead of real time, so a file written by a test is not racy. */
+    private var wall = System.currentTimeMillis() + HOUR_MS
+
+    /** Whether the test's storage counts as an emulated volume (primary shared storage). */
+    private var emulatedVolume = true
     private val published =
         Collections.synchronizedList(mutableListOf<Pair<FileScanResultEntity?, QuarantineEntity?>>())
     private var publishAnswer = Published.POSTED
@@ -131,6 +138,14 @@ class FileScanQueueTest {
             val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             pathOf[pfd] = f
             return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
+        }
+
+        /** What the re-`fstat` after the read reports instead of the file's real identity, if set. */
+        var identityAfter: ((File) -> FileIdentity?)? = null
+
+        override fun identity(file: OpenedFile): FileIdentity? {
+            val f = pathOf.getValue(file.pfd)
+            return identityAfter?.invoke(f) ?: FakeQuarantineFs.identityOf(f)
         }
 
         override suspend fun hash(file: OpenedFile): FileHash {
@@ -260,6 +275,8 @@ class FileScanQueueTest {
         clock = { now },
         dispatcher = dispatcher,
         privateDirs = { listOf(privateDir) },
+        emulated = { emulatedVolume },
+        wallMs = { wall },
     )
 
     private fun file(
@@ -904,6 +921,153 @@ class FileScanQueueTest {
         assertEquals(1, engine.analyses.size)
         assertEquals(1, engine.hashes.size)
         assertEquals(PassResult(1, 0, 0, false), result)
+    }
+
+    // --- What «unchanged» means (CRY-024: device, inode, size, mtime and ctime in ns, emulated volume only) ---
+
+    /** Rewrites [f] in place with [content] (same size) and sets its mtime back: only ctime says it changed. */
+    private fun rewriteKeepingMtime(
+        f: File,
+        content: String,
+    ) {
+        val mtime = Files.getLastModifiedTime(f.toPath())
+        Thread.sleep(SETTLE_MS) // So that the new ctime differs from the old one even on a coarse clock.
+        f.writeText(content)
+        Files.setLastModifiedTime(f.toPath(), mtime)
+    }
+
+    @Test
+    fun same_size_and_restored_mtime_with_a_new_ctime_is_read_again() {
+        val f = file("Download/a.pdf", "first content")
+        scan(f)
+        val before = row(f)!!
+        assertNotNull("a clean read stores the identity", before.ctimeNs)
+
+        rewriteKeepingMtime(f, "other content")
+        assertEquals(before.mtimeNs, FakeQuarantineFs.identityOf(f)?.mtimeNs)
+        assertEquals(before.size, f.length())
+        scan(f)
+
+        assertEquals(2, engine.analyses.size)
+        assertEquals(sha("other content".toByteArray()), row(f)?.sha256)
+    }
+
+    @Test
+    fun another_inode_or_device_is_read_again() {
+        val f = file("Download/a.pdf")
+        scan(f)
+        val stored = row(f)!!
+        for (changed in listOf(stored.copy(ino = stored.ino!! + 1), stored.copy(dev = stored.dev!! + 1))) {
+            results.rows.value += f.path to changed
+            engine.analyses.clear()
+            scan(f)
+            assertEquals("not read again: $changed", 1, engine.analyses.size)
+        }
+        // All five equal: skipped.
+        engine.analyses.clear()
+        engine.hashes.clear()
+        scan(f)
+        assertTrue(engine.hashes.isEmpty())
+    }
+
+    @Test
+    fun a_row_without_identity_is_read_again_once() {
+        // A version-4 row (no dev, inode, mtime or ctime), as the 4 to 5 migration leaves it.
+        val f = file("Download/a.pdf")
+        scan(f)
+        results.rows.value += f.path to row(f)!!.copy(dev = null, ino = null, mtimeNs = null, ctimeNs = null)
+        engine.analyses.clear()
+
+        scan(f)
+        assertEquals(1, engine.analyses.size)
+        assertNotNull(row(f)?.ctimeNs)
+        scan(f)
+        assertEquals("read again once only", 1, engine.analyses.size)
+    }
+
+    @Test
+    fun a_file_written_just_before_its_read_is_read_again_next_pass() {
+        // The racy window: the read starts within 2 s of the file's ctime (the wall clock is now real time).
+        wall = System.currentTimeMillis()
+        val f = file("Download/a.pdf")
+        scan(f)
+        assertNull("a racy row was stored as skippable", row(f)?.ctimeNs)
+        scan(f)
+        assertEquals(2, engine.analyses.size)
+    }
+
+    @Test
+    fun a_file_that_changed_while_it_was_read_is_not_skippable() {
+        val f = file("Download/a.pdf")
+        // The re-fstat after the read differs from the one before it (the file was touched meanwhile).
+        engine.identityAfter = { FakeQuarantineFs.identityOf(it)?.let { id -> id.copy(ctimeNs = id.ctimeNs!! + 1) } }
+        scan(f)
+        assertNull(row(f)?.ctimeNs)
+        engine.identityAfter = null
+        scan(f)
+        assertEquals(2, engine.analyses.size)
+    }
+
+    @Test
+    fun off_an_emulated_volume_a_changed_file_is_hashed_and_analysed_again() {
+        emulatedVolume = false
+        val f = file("Download/a.pdf", "first content")
+        scan(f)
+        // All five stored values would still match a forged file on vfat: never trusted there.
+        rewriteKeepingMtime(f, "other content")
+        val forged = FakeQuarantineFs.identityOf(f)!!
+        val stored = row(f)!!.copy(dev = forged.dev, ino = forged.ino, mtimeNs = forged.mtimeNs)
+        results.rows.value += f.path to stored.copy(ctimeNs = forged.ctimeNs)
+
+        scan(f)
+
+        assertEquals(2, engine.hashes.size)
+        assertEquals(2, engine.analyses.size)
+        assertEquals(sha("other content".toByteArray()), row(f)?.sha256)
+    }
+
+    @Test
+    fun off_an_emulated_volume_the_same_content_is_hashed_but_not_analysed_again() {
+        emulatedVolume = false
+        val f = file("Download/a.pdf")
+        scan(f)
+        val result = scan(f)
+        assertEquals("the hash is always computed again", 2, engine.hashes.size)
+        assertEquals("the analysis of the same content is not", 1, engine.analyses.size)
+        assertEquals(PassResult(1, 0, 0, false), result)
+    }
+
+    @Test
+    fun an_unknown_volume_counts_as_not_emulated() {
+        val f = File("/storage/1234-5678/Download/a.pdf")
+        assertFalse(FileIdentities.emulated(f) { null })
+        assertFalse(FileIdentities.emulated(f) { error("no StorageManager") })
+        assertFalse(FileIdentities.emulated(f) { false })
+        assertTrue(FileIdentities.emulated(f) { true })
+    }
+
+    @Test
+    fun reading_a_row_again_never_moves_a_restored_file_nor_repeats_an_alert() {
+        // The migration's forced read: a restored known match and an alerted (or dismissed) risk.
+        val match = knownMalware("Download/evil.apk")
+        restored.rows[match.path] = RestoredFileEntity(match.path, sha(match), NOW)
+        val risk = file("Download/doc.docm")
+        engine.script["doc.docm"] = mutableListOf(Answer.Risky)
+        scan(match, risk)
+        assertEquals("RISK", row(risk)?.alertedKind)
+        published.clear()
+        for (f in listOf(match, risk)) {
+            results.rows.value += f.path to row(f)!!.copy(dev = null, ino = null, mtimeNs = null, ctimeNs = null)
+        }
+        engine.analyses.clear()
+
+        scan(match, risk)
+
+        assertEquals("both read again", 2, engine.analyses.size)
+        assertTrue(match.exists())
+        assertTrue(quarantined().isEmpty())
+        assertTrue("an alert was posted again: $published", published.isEmpty())
+        assertEquals("RISK", row(risk)?.alertedKind)
     }
 
     @Test
@@ -1564,5 +1728,6 @@ class FileScanQueueTest {
         const val DAY_MS = 24 * HOUR_MS
         val MACRO = FileFinding("office_macro", "word/vbaProject.bin")
         val PARTIAL_NO_LIST = FileStatus.PARTIAL to listOf("no_hash_list")
+        const val SETTLE_MS = 20L
     }
 }

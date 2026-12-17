@@ -133,9 +133,7 @@ class AndroidQuarantineFs(
 
     override fun identity(path: File): FileIdentity? =
         try {
-            val st = Os.stat(path.path)
-            val mtimeMs = st.st_mtim.tv_sec * MS_PER_S + st.st_mtim.tv_nsec / NS_PER_MS
-            FileIdentity(st.st_dev, st.st_ino, st.st_size, mtimeMs)
+            FileIdentities.of(Os.stat(path.path))
         } catch (_: ErrnoException) {
             null
         }
@@ -260,8 +258,6 @@ class AndroidQuarantineFs(
         }
 
     internal companion object {
-        private const val MS_PER_S = 1_000L
-        private const val NS_PER_MS = 1_000_000L
         private const val BUFFER = 64 * 1024
 
         /**

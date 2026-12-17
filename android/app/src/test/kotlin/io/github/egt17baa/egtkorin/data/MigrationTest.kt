@@ -16,7 +16,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * The 1 to 2, 2 to 3 and 3 to 4 migrations, on a real SQLite file created with the DDL Room 2.8.5 generated for
+ * The 1 to 2, 2 to 3, 3 to 4 and 4 to 5 migrations, on a real SQLite file created with the DDL Room 2.8.5 generated for
  * version 1 and the DDL of the later migrations (the schema is not exported, so [OldDatabases] writes it out).
  * Opening it through [AppDatabase.build] makes Room validate the migrated schema against the entities.
  */
@@ -176,7 +176,7 @@ class MigrationTest {
             database.fileScans().setAlerted("/s/b", "KNOWN_MALWARE")
             assertEquals("KNOWN_MALWARE", database.fileScans().get("/s/b")?.alertedKind)
             assertEquals(0, database.fileScans().get("/s/b")?.shortReads)
-            assertEquals(4, database.openHelper.readableDatabase.version)
+            assertEquals(5, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -200,6 +200,44 @@ class MigrationTest {
             database.fileScans().upsert(expected.copy(shortReads = 3))
             assertEquals(3, database.fileScans().get("/s/short")?.shortReads)
             assertEquals(listOf(AllowedDomainEntity("keep.example", 7)), database.allowedDomains().all().first())
-            assertEquals(4, database.openHelper.readableDatabase.version)
+            assertEquals(5, database.openHelper.readableDatabase.version)
+        }
+
+    @Test
+    fun `migration_4_5_adds_the_identity - a version 4 row keeps every column, its mark included, with no identity`() =
+        runBlocking {
+            createVersion(4)
+            OldDatabases.insertVersion4Risk(context, "/s/risk")
+
+            val database = AppDatabase.build(context).also { db = it }
+
+            val expected = fileRow("/s/risk").copy(verdict = FileVerdict.RISK, alertedKind = "RISK")
+            val migrated = database.fileScans().get("/s/risk")
+            assertEquals(expected, migrated)
+            assertNull(migrated?.dev)
+            assertNull(migrated?.ctimeNs)
+            val identified = expected.copy(dev = 1, ino = 2, mtimeNs = 3, ctimeNs = 4)
+            database.fileScans().upsert(identified)
+            assertEquals(identified, database.fileScans().get("/s/risk"))
+            assertEquals(listOf(AllowedDomainEntity("keep.example", 7)), database.allowedDomains().all().first())
+            assertEquals(5, database.openHelper.readableDatabase.version)
+        }
+
+    @Test
+    fun `migration_3_5_runs_both - a version 3 row reaches version 5 with no identity`() =
+        runBlocking {
+            createVersion(3)
+            OldDatabases.insertVersion3ShortRead(context, "/s/short")
+
+            val database = AppDatabase.build(context).also { db = it }
+
+            val migrated = database.fileScans().get("/s/short")
+            assertEquals("unreadable", migrated?.issues?.single())
+            assertEquals(0, migrated?.shortReads)
+            assertNull(migrated?.dev)
+            assertNull(migrated?.ino)
+            assertNull(migrated?.mtimeNs)
+            assertNull(migrated?.ctimeNs)
+            assertEquals(5, database.openHelper.readableDatabase.version)
         }
 }
