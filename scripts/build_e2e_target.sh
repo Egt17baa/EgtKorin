@@ -14,6 +14,10 @@
 # Deja además e2e-decoy.apk (Plan 5b, tarea 28, CRY-017) desde android/e2e-decoy: paquete
 # io.github.egt17baa.e2edecoy, sin permisos ni código, con los filtros de las pantallas del sistema que abre la app;
 # WatchEndToEndTest comprueba que ninguna de ellas se resuelve a ella. Firmada con la misma clave efímera.
+# Deja además e2e-writer.apk (decisiones del director 7 §12.2, R15) desde android/e2e-writer: paquete
+# io.github.egt17baa.e2ewriter, «la otra app» de RealtimeMatrixTest: un proveedor cuyos métodos call() escriben
+# archivos como lo hacen otras apps (directo, renombrado, MediaStore, DownloadManager, carpetas, ráfaga). Compilado
+# contra el android.jar fijado. Firmada con la misma clave efímera; solo se instala en el emulador.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -87,6 +91,16 @@ for hook in crash hang; do
   (cd "$tmp/$hook" && zip -q -X "$tmp/unaligned-$hook.apk" "egtkorin-test-hook-$hook")
   sign "$tmp/unaligned-$hook.apk" "e2e-target-$hook"
 done
+# La app que escribe: su código usa la API de Android (android.jar en el classpath, solo para compilar).
+mkdir "$tmp/writer-classes" "$tmp/writer-dex"
+find "$root/android/e2e-writer/src" -name '*.java' | sort > "$tmp/writer-sources"
+javac -nowarn --release 11 -classpath "$jar" -d "$tmp/writer-classes" @"$tmp/writer-sources"
+find "$tmp/writer-classes" -name '*.class' | sort > "$tmp/writer-class-files"
+"$bt/d8" --release --min-api 34 --lib "$jar" --output "$tmp/writer-dex" @"$tmp/writer-class-files"
+[ -f "$tmp/writer-dex/classes.dex" ] || { echo "d8 no produjo classes.dex (e2e-writer)" >&2; exit 1; }
+"$bt/aapt2" link -I "$jar" --manifest "$root/android/e2e-writer/AndroidManifest.xml" -o "$tmp/unaligned-writer.apk"
+(cd "$tmp/writer-dex" && zip -q -X "$tmp/unaligned-writer.apk" classes.dex)
+sign "$tmp/unaligned-writer.apk" e2e-writer
 # El señuelo: solo el manifiesto (hasCode="false"), sin DEX ni recursos.
 "$bt/aapt2" link -I "$jar" --manifest "$root/android/e2e-decoy/AndroidManifest.xml" -o "$tmp/unaligned-decoy.apk"
 sign "$tmp/unaligned-decoy.apk" e2e-decoy

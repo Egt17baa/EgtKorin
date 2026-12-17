@@ -1,0 +1,985 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.files
+
+import android.app.DownloadManager
+import android.os.Build
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.util.Base64
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import io.github.egt17baa.egtkorin.AppGraph
+import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.filter.E2e
+import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
+import io.github.egt17baa.egtkorin.ui.files.watchText
+import io.github.egt17baa.egtkorin.ui.home.HomeState
+import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestName
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The real-time proof matrix (director decisions 7 §12.2, close item R15; owner: «Has todo lo posible para que esté
+ * protegido "en tiempo real"»): twelve ways a file arrives, each on the real emulator kernel, each written by
+ * **another app** (`e2e-writer.apk`, [E2eWriter]; the shell only where CI must act while the app is dead). «Tiempo
+ * real» may be claimed on an Android version only when every row of its column passes.
+ *
+ * Every row asserts two things: (1) the file is **analysed whole** within the row's bound: a `COMPLETE`
+ * `file_scan_results` row whose SHA-256 and size are those of the bytes written, or, when the installed list knows
+ * EICAR, a quarantine row with that SHA-256 ([seenAt]; a failed, partial or truncated analysis is never seen). The
+ * app's queue reads only the signed lists, so the test cannot give it EICAR without a production change: «in the
+ * quarantine» (§12.2) is proven by `FileScanEndToEndTest` on the same images, and here by the hash (controller
+ * ruling on review I-2, for the director). (2) the module's state is
+ * **truthful**. The claim checked is the one the user sees, [Claim]: the Files tab's watch line says «Tiempo real»
+ * (read from `MainActivity`'s own `HomeViewModel`, through the same predicate the tab draws: REALTIME and not
+ * delayed). The claim must be shown before the arrival (the claim under test); a file missed while it was shown the
+ * whole time is named an Invariant 1 breach; after the arrival it must be shown again within the bound. The burst
+ * (row 8) passes only if the claim drops while files wait, and every file is reached (analysed or in the queue)
+ * before the claim is shown again.
+ *
+ * The run without `-e e2eMatrixPhase` holds rows 1–8, 11 and 12, with both triggers as shipped
+ * (`-e e2eMatrixTriggers both`, the default: the verdict). CI also runs rows 1–7 and 11 with one trigger alone
+ * (`file-observer` or `media-store`, the debug build's `watch-only-*` flags): there a row is a measurement that never
+ * fails, and it says which trigger sees each way of arriving. Rows 9 and 10 run in CI phases around a kill and a
+ * reboot: `kill-prepare` / `kill-check` and `boot-prepare` / `boot-check` (CI writes the file through the writer's
+ * provider with `content call` while the app is dead or just booted, and passes its path, the wall-clock time of the
+ * write, and whether `FileWatchService` came back).
+ *
+ * Each row logs one line `RealtimeMatrixTest row=<n> result=<pass|fail|seen|missed> …` with its trigger
+ * configuration, the time in ms, the bound and the claims it saw; CI builds the per-version table from these lines
+ * (scripts/realtime_matrix.sh).
+ *
+ * Rows that wait for the watch lane's round 3 (§12.3) and may be red until it merges: 11 (the messaging folders are
+ * not watched: `WatchedFolders.MESSAGING` is empty) and, for an arrival that raises no inotify event, the second
+ * trigger on the whole Files collection (`DownloadsObserver` listens to Downloads only). They are not weakened.
+ */
+@RunWith(AndroidJUnit4::class)
+@Suppress("LargeClass", "TooManyFunctions") // One test per row of the matrix, and the steps they share.
+class RealtimeMatrixTest {
+    @get:Rule
+    val testName = TestName()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val graph: AppGraph = (context.applicationContext as EgtKorinApplication).graph
+    private val writer = E2eWriter(context)
+    private val made = mutableListOf<File>()
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private var moduleTurnedOn = false
+    private var homeState: StateFlow<HomeState>? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Before
+    fun setUp() {
+        E2e.log("$TEST start ${testName.methodName}")
+    }
+
+    @After
+    fun tearDown() {
+        try {
+            scope.cancel()
+            if (moduleTurnedOn) {
+                runBlocking { graph.settings.update { it.copy(filesEnabled = false, realtimeWatch = true) } }
+                E2e.waitUntil("the watch let go", STEP_TIMEOUT_MS) {
+                    graph.fileWatch.owner.value
+                        .let { it == null || it == WatchOwner.NONE }
+                }
+            }
+            runBlocking {
+                made.forEach { top ->
+                    val paths =
+                        listOf(top.path) +
+                            graph.db
+                                .fileScans()
+                                .under(top.path)
+                                .map { it.path }
+                    paths.chunked(DELETE_CHUNK).forEach { graph.db.fileScans().delete(it) }
+                    paths.take(DELETE_CHUNK).forEach { graph.fileAlerts.cancel(FileAlerts.pathTag(it)) }
+                    heldUnder(top).forEach {
+                        graph.quarantine.delete(it.id)
+                        graph.fileAlerts.cancel(FileAlerts.quarantineTag(it.id))
+                    }
+                }
+            }
+        } finally {
+            scenario?.close()
+            made.forEach { if (it.exists() && !it.deleteRecursively()) shellScript("rm -rf '${it.path}'") }
+            TRIGGER_FLAGS.forEach { hookFile(it).delete() }
+        }
+    }
+
+    // ---- the rows ----
+
+    /** Row 1: EICAR written straight into `Download` by the other app. */
+    @Test
+    fun row01_direct_write_into_download() =
+        row(1, "direct_write", ROW_BOUND_MS) {
+            startWatch()
+            val name = "Download/${unique(1)}.com"
+            arrive { listOf(track(writer.write(name))) }
+        }
+
+    /** Row 2: written whole under a temporary name (`.crdownload`, skipped by the queue), then renamed (browsers). */
+    @Test
+    fun row02_temporary_name_then_rename() =
+        row(2, "temp_then_rename", ROW_BOUND_MS) {
+            startWatch()
+            val name = "Download/${unique(2)}.com"
+            track(writer.file("$name.crdownload"))
+            arrive { listOf(track(writer.writeRename("$name.crdownload", name))) }
+        }
+
+    /**
+     * Row 3: a real `DownloadManager` download, enqueued by the other app, from a server inside this test on
+     * 127.0.0.1 (no internet). The bound runs from the download's end (`STATUS_SUCCESSFUL`); its own time is logged.
+     */
+    @Test
+    fun row03_download_manager_download() =
+        row(3, "download_manager", ROW_BOUND_MS) {
+            startWatch()
+            val name = "${unique(3)}.com"
+            val file = track(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name))
+            LoopbackHttpServer(E2eSamples.eicar()).use { server ->
+                val enqueued = SystemClock.elapsedRealtime()
+                val id = writer.download(server.url(name), name)
+                var status = 0 to 0
+                E2e.waitUntil("the download $id done", DOWNLOAD_TIMEOUT_MS, POLL_MS, { "status $status" }) {
+                    status = writer.downloadStatus(id)
+                    check(status.first != DownloadManager.STATUS_FAILED) { "download failed, reason ${status.second}" }
+                    status.first == DownloadManager.STATUS_SUCCESSFUL
+                }
+                note("download_ms=${SystemClock.elapsedRealtime() - enqueued} requests=${server.requests.get()}")
+                arrive { listOf(file) }
+            }
+        }
+
+    /** Row 4: inserted through MediaStore's Downloads by the other app and written by its stream (P6-07). */
+    @Test
+    fun row04_media_store_insert_by_another_app() =
+        row(4, "media_store_insert", ROW_BOUND_MS) {
+            startWatch()
+            arrive { listOf(track(writer.mediaStore("${unique(4)}.com", "Download/"))) }
+        }
+
+    /** Row 5: `mkdir` and a file at once (unpacking), at depth 1, and with `mkdirs a/b` at depth 2. */
+    @Test
+    fun row05_mkdir_then_file_depth_1_and_2() =
+        row(5, "mkdir_then_file", ROW_BOUND_MS) {
+            startWatch()
+            val one = "Download/${unique(5)}-d1"
+            val two = "Download/${unique(5)}-d2"
+            track(writer.file(one))
+            track(writer.file(two))
+            arrive {
+                listOf(
+                    writer.write("$one/depth1.com", mkdirs = true),
+                    writer.write("$two/a/b/depth2.com", mkdirs = true),
+                )
+            }
+        }
+
+    /** Row 6: a folder made with three files outside the watch, then moved into `Download` in one rename. */
+    @Test
+    fun row06_folder_moved_in() =
+        row(6, "folder_moved_in", ROW_BOUND_MS) {
+            startWatch()
+            val stage = "${unique(6)}-stage"
+            track(writer.file(stage))
+            val names = listOf("a.com", "b.com", "c.com")
+            names.forEach { writer.write("$stage/in/$it", mkdirs = true) }
+            val target = "Download/${unique(6)}"
+            track(writer.file(target))
+            arrive {
+                writer.move("$stage/in", target)
+                names.map { File(writer.file(target), it) }
+            }
+        }
+
+    /** Row 7: a watched folder deleted and made again at once, then a file in it. */
+    @Test
+    fun row07_folder_deleted_and_recreated() =
+        row(7, "folder_recreated", ROW_BOUND_MS) {
+            startWatch()
+            val relative = "Download/${unique(7)}"
+            val dir = track(writer.mkdirs(relative))
+            awaitWatched(dir)
+            writer.deleteTree(relative)
+            arrive {
+                writer.mkdirs(relative)
+                listOf(writer.write("$relative/after.com"))
+            }
+        }
+
+    /**
+     * Row 8: [BURST] files at once into a watched folder, EICAR last (director decisions 7 §13.1, re-review I-3). It
+     * passes with all three:
+     * - every file analysed whole within [BURST_BOUND_MS];
+     * - no breach of Invariant 1 past the debounce grace ([BurstAccount]: «Tiempo real» shown while a file is neither
+     *   analysed, nor waiting, nor in the queue's hand, on polls [BURST_GRACE_MS] apart; with the queue quiet, with no
+     *   subtraction at all);
+     * - «Tiempo real» back at the end.
+     *
+     * Whether the claim dropped while files waited is logged (`claim_dropped=`), never a failure: a queue that keeps up
+     * loses nothing and may claim «Tiempo real» throughout. So are the largest in-hand count and the polls under a call
+     * that is not a drain batch (`max_in_hand=`, `nondrain_polls=`).
+     */
+    @Test
+    fun row08_burst_of_5000_files() =
+        row(8, "burst_5000", BURST_BOUND_MS) {
+            assumeTrue("the verdict run only (both triggers)", !measuring)
+            startWatch()
+            val relative = "Download/${unique(8)}"
+            val dir = track(writer.mkdirs(relative))
+            awaitWatched(dir)
+            val claims = recordClaims()
+            val start = System.currentTimeMillis()
+            val writeMs = writer.burst(relative, BURST)
+            note("burst_write_ms=$writeMs")
+            val expected = BURST + 1
+            // Files written in the last moments of the burst may still wait their quiet time in the debouncer.
+            val account =
+                BurstAccount(expected, SystemClock.elapsedRealtime() + BURST_GRACE_MS, BURST_GRACE_MS, DRAIN_BATCH)
+            val last = File(dir, "f-last.com")
+            val expectedBy =
+                (0 until BURST).map { "f-%05d.txt".format(Locale.ROOT, it) }.associateWith { expectedOf(File(dir, it)) }
+            var reached = 0
+            var whole = 0
+            try {
+                E2e.waitUntil(
+                    "$expected files of the burst analysed whole, with no breach",
+                    BURST_BOUND_MS,
+                    BURST_POLL_MS,
+                    {
+                        "analysed whole $whole, reached $reached of $expected; ${account.notes()}; " +
+                            "claims ${claims.trail()}"
+                    },
+                ) {
+                    val poll = burstPoll(dir, last, expectedBy)
+                    reached = poll.first.reached
+                    whole = poll.second
+                    account.poll(poll.first)
+                    whole >= expected || account.breach != null
+                }
+            } finally {
+                note(account.notes())
+                note("trace=${tracedUnder(dir)}")
+            }
+            done(System.currentTimeMillis() - start)
+            assertNull("INVARIANT 1: ${account.breach}; claims ${claims.trail()}", account.breach)
+            awaitClaim(true, ROW_BOUND_MS, claims)
+        }
+
+    /**
+     * One poll of row 8, read in [BurstPoll]'s order: the claim, then `waiting`, the progress, the rows. [last] (EICAR)
+     * counts once, by its row or by its quarantine row, never by both (re-review n2). Returns the poll and how many of
+     * the burst's files are analysed whole ([expectedBy]: the others, by name).
+     */
+    private fun burstPoll(
+        dir: File,
+        last: File,
+        expectedBy: Map<String, Expected>,
+    ): Pair<BurstPoll, Int> {
+        val claim = claimNow()
+        val waiting = graph.fileQueue.waiting.value
+        val progress = graph.fileQueue.progress.value
+        val rows = runBlocking { graph.db.fileScans().under(dir.path) }
+        val others = rows.filter { it.path != last.path }
+        val lastReached = rows.any { it.path == last.path } || held(last) != null
+        val reached = others.size + (if (lastReached) 1 else 0)
+        val whole =
+            others.count { r -> expectedBy[File(r.path).name]?.let { complete(r, it) } == true } +
+                (if (seenAt(last) != null) 1 else 0)
+        val at = SystemClock.elapsedRealtime()
+        return BurstPoll(at, claim.shown, waiting, progress.running, progress.done, progress.total, reached) to whole
+    }
+
+    /** Row 11: a file into each messaging folder, made by the test before the watch starts (§12.3). */
+    @Test
+    fun row11_messaging_folders() =
+        row(11, "messaging_folders", ROW_BOUND_MS) {
+            val folders = MESSAGING.map { prepareFolder(it) }
+            startWatch()
+            val coverage = graph.fileWatch.coverage.value
+            val unwatched = folders.filter { it !in coverage.watched || !InotifyProbe.watching(it) }
+            assertTrue(
+                "pending the watch lane (§12.3, WatchedFolders.MESSAGING): messaging folders present but not " +
+                    "watched while the watch reads REALTIME: $unwatched",
+                unwatched.isEmpty(),
+            )
+            arrive { folders.map { writeMessaging(File(it, "${unique(11)}.com")) } }
+        }
+
+    /**
+     * Row 11b (director decisions 7 §15.3): a messaging folder that did not exist is made while «Tiempo real» is
+     * shown, and a file is written into it at once. Row 11 makes its folders before the watch starts; a folder made
+     * after the start is this row. Each file must be analysed whole (exact SHA-256 and size) within [ROW_BOUND_MS],
+     * with the claim truthful throughout ([Row.arrive]), and the watch's offer trace must name the trigger that saw it
+     * (`trace=` on the row's line). A red row goes to the director, not into a change of the watch (§15.3).
+     */
+    @Test
+    fun row11b_messaging_folder_made_while_watching() =
+        row(11, "messaging_folder_made_late", ROW_BOUND_MS, suffix = "b") {
+            // The first folder of each path that an app would make: it must not be there before the row.
+            val roots = MESSAGING.map { writer.file(appRoot(it)) }
+            val there = roots.filter { it.exists() }
+            assertTrue("precondition: messaging folders already there before the row: $there", there.isEmpty())
+            startWatch()
+            val files =
+                arrive {
+                    MESSAGING.map { relative ->
+                        val dir = prepareFolder(relative)
+                        writeMessaging(File(dir, "${unique(11)}.com"))
+                    }
+                }
+            val byPath = offers().groupBy({ it.second }, { it.first })
+            val untraced = files.filter { byPath[it.path].isNullOrEmpty() }
+            assertTrue("no `watch offer:` trace names the trigger of ${untraced.map { it.path }}", untraced.isEmpty())
+        }
+
+    /**
+     * Row 12: [InotifyProbe] — every folder the coverage lists as watched reads watched on the kernel; negative
+     * controls: a folder outside the watch, a folder past the depth of `Download`, and `Download` once real time is
+     * off, all read not watched.
+     */
+    @Test
+    fun row12_inotify_probe_with_negative_control() =
+        row(12, "inotify_probe", PROBE_BOUND_MS) {
+            assumeTrue("the verdict run only (both triggers)", !measuring)
+            startWatch()
+            val downloads = writer.file("Download")
+            val watched = graph.fileWatch.coverage.value.watched
+            assertTrue("Download is in the coverage: $watched", downloads in watched)
+            val notOnKernel = watched.filterNot(InotifyProbe::watching)
+            assertTrue("listed as watched but not on the kernel: $notOnKernel", notOnKernel.isEmpty())
+            val outside = track(writer.mkdirs("${unique(12)}-outside"))
+            val top = "Download/${unique(12)}"
+            track(writer.file(top))
+            val deep = writer.mkdirs("$top/a/b")
+            val depth1 = writer.file(top)
+            val depth2 = writer.file("$top/a")
+            awaitWatched(depth1)
+            awaitWatched(depth2)
+            SystemClock.sleep(SETTLE_MS)
+            assertFalse("negative control: a folder outside the watch reads watched: $outside", watching(outside))
+            assertFalse("negative control: a folder at depth 3 under Download reads watched: $deep", watching(deep))
+            runBlocking { graph.settings.update { it.copy(realtimeWatch = false) } }
+            awaitOwner(WatchOwner.PERIODIC_ONLY)
+            E2e.waitUntil("Download released once real time is off", PROBE_BOUND_MS) { !watching(downloads) }
+            E2e.waitUntil("«Tiempo real» no longer shown once real time is off", PROBE_BOUND_MS) { !claimNow().shown }
+            done(0)
+        }
+
+    // ---- rows 9 and 10: phases around a kill and a reboot ----
+
+    /** Row 9, phase `kill-prepare`: the module on with real time and the filter off; CI then kills the app. */
+    @Test
+    fun row09_prepare() = prepare(PHASE_KILL_PREPARE)
+
+    /**
+     * Row 9, phase `kill-check`: CI killed the main process (`kill -9`, declared) while `FileWatchService` ran, wrote
+     * EICAR through the writer while the app was dead, and saw the service come back. The file must have been
+     * analysed by the restarted watch within [KILL_BOUND_MS] of its write; then the reopened app claims REALTIME and
+     * a new file is seen within [ROW_BOUND_MS].
+     */
+    @Test
+    fun row09_watch_service_killed_and_restarted() = checkAfter(PHASE_KILL_CHECK, 9, "service_killed", KILL_BOUND_MS)
+
+    /** Row 10, phase `boot-prepare`: the module on with real time and the filter off; CI then reboots. */
+    @Test
+    fun row10_prepare() = prepare(PHASE_BOOT_PREPARE)
+
+    /**
+     * Row 10, phase `boot-check`: CI rebooted, wrote EICAR through the writer once the boot completed, and saw
+     * `FileWatchService` start. The file must have been analysed within [BOOT_BOUND_MS] of its write; then the
+     * reopened app claims REALTIME and a new file is seen within [ROW_BOUND_MS].
+     */
+    @Test
+    fun row10_after_reboot() = checkAfter(PHASE_BOOT_CHECK, 10, "after_reboot", BOOT_BOUND_MS)
+
+    private fun prepare(wanted: String) {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $wanted` only", phase() == wanted)
+        assumeTrue("the verdict run only", !measuring)
+        startWatch()
+        // The kill or the reboot follows: the module stays on.
+        moduleTurnedOn = false
+        val watch = graph.fileWatch
+        E2e.log("$TEST phase $wanted: module on, owner ${watch.owner.value}, mode ${watch.mode.value}")
+    }
+
+    private fun checkAfter(
+        wanted: String,
+        number: Int,
+        name: String,
+        boundMs: Long,
+    ) {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $wanted` only", phase() == wanted)
+        row(number, name, boundMs) {
+            moduleTurnedOn = true
+            val args = InstrumentationRegistry.getArguments()
+            val relative = checkNotNull(args.getString(FILE_ARGUMENT)) { "CI passes -e $FILE_ARGUMENT" }
+            val writtenMs = checkNotNull(args.getString(WRITTEN_ARGUMENT)?.toLongOrNull()) { "-e $WRITTEN_ARGUMENT" }
+            val service = args.getString(SERVICE_ARGUMENT)
+            val file = track(writer.file(relative))
+            // Read first: this run's own watch must not be what found it.
+            val seen = seenAt(file)
+            val backAfter = args.getString(SERVICE_SECONDS_ARGUMENT)
+            note("service=$service after_s=$backAfter seen_ms=${seen?.minus(writtenMs)}")
+            assertEquals("FileWatchService came back (CI read it before this run)", "running", service)
+            val state = describe(file)
+            assertNotNull("${file.name}, written while the app was dead or booting, not analysed whole: $state", seen)
+            val ms = checkNotNull(seen) - writtenMs
+            assertTrue("${file.name} analysed $ms ms after its write, bound $boundMs ms", ms in 0..boundMs)
+            done(ms)
+            // The reopened app: its claim, and a new file within the ordinary bound.
+            launchApp()
+            awaitClaim(true, STEP_TIMEOUT_MS, null)
+            awaitQuiet()
+            val after = track(writer.write("Download/${unique(number)}-after.com"))
+            val start = System.currentTimeMillis()
+            val missing = awaitSeen(listOf(after), start, ROW_BOUND_MS)
+            assertTrue("after the restart, ${after.name} was not seen within $ROW_BOUND_MS ms", missing.isEmpty())
+        }
+    }
+
+    // ---- one row ----
+
+    /** What a row knows while it runs: its notes, its time, and the claims it saw. */
+    private inner class Row(
+        val boundMs: Long,
+    ) {
+        val notes = mutableListOf<String>()
+        var ms: Long = -1
+        var claims: ClaimLog? = null
+
+        fun note(text: String) {
+            notes += text
+        }
+
+        fun done(elapsedMs: Long) {
+            ms = elapsedMs
+        }
+
+        /**
+         * The arrival: [action] makes the files arrive and returns them. Each must be seen within [boundMs] of the
+         * action's start, and the watch must read REALTIME again within the bound.
+         */
+        fun arrive(action: () -> List<File>): List<File> {
+            val before = claimNow()
+            assertTrue("«Tiempo real» shown before the arrival: $before", before.shown)
+            val log = recordClaims()
+            val start = System.currentTimeMillis()
+            val files = action()
+            val missing = awaitSeen(files, start, boundMs)
+            note("trace=${traced(files)}")
+            done(files.maxOf { (seenAt(it) ?: Long.MAX_VALUE).coerceAtMost(start + boundMs) - start })
+            if (missing.isNotEmpty()) {
+                val claimed = log.all().all { it.shown }
+                val prefix = if (claimed) "INVARIANT 1: «Tiempo real» shown throughout while " else ""
+                fail(
+                    "$prefix${missing.map { it.path }} not analysed whole within $boundMs ms " +
+                        "(${missing.joinToString("; ", transform = ::describe)}); claims ${log.trail()}",
+                )
+            }
+            awaitClaim(true, boundMs, log)
+            return files
+        }
+
+        fun recordClaims(): ClaimLog = ClaimLog().also { claims = it }
+    }
+
+    /**
+     * Runs row [number] (with [suffix]: row 11b): logs its line, pass or fail (a measurement run logs `seen` or
+     * `missed` and never fails); the failure goes on to JUnit with the same reason.
+     */
+    private fun row(
+        number: Int,
+        name: String,
+        boundMs: Long,
+        suffix: String = "",
+        body: Row.() -> Unit,
+    ) {
+        val label = "$number$suffix"
+        assumeTrue("the run without a phase", phase() == null || number == 9 || number == 10)
+        assertTrue("e2e-writer.apk is installed (CI, scripts/build_e2e_target.sh)", writer.installed())
+        val row = Row(boundMs)
+        val result =
+            try {
+                row.body()
+                if (measuring) "seen" else "pass"
+            } catch (e: AssertionError) {
+                row.note("reason=${e.message?.lineSequence()?.firstOrNull()}")
+                if (!measuring) {
+                    log(label, name, "fail", row)
+                    throw e
+                }
+                "missed"
+            } catch (e: IllegalStateException) {
+                row.note("reason=$e")
+                if (!measuring) {
+                    log(label, name, "fail", row)
+                    throw e
+                }
+                "missed"
+            }
+        log(label, name, result, row)
+    }
+
+    private fun log(
+        label: String,
+        name: String,
+        result: String,
+        row: Row,
+    ) {
+        val line =
+            "$TEST row=$label result=$result name=$name sdk=${Build.VERSION.SDK_INT} triggers=$triggers " +
+                "ms=${row.ms} bound=${row.boundMs} claims=${row.claims?.trail() ?: "-"} ${row.notes.joinToString(" ")}"
+        E2e.log(line)
+        // Review m3: also in the app's own files, which CI reads with run-as after the runs (a long run can push the
+        // line out of logcat). One line per row run; the table takes the last.
+        val rows = File(context.filesDir, ROWS_FILE).also { it.parentFile?.mkdirs() }
+        rows.appendText(line.replace('\n', ' ') + "\n")
+    }
+
+    // ---- the watch ----
+
+    private val triggers: String
+        get() = InstrumentationRegistry.getArguments().getString(TRIGGERS_ARGUMENT) ?: TRIGGERS_BOTH
+
+    private val measuring: Boolean get() = triggers != TRIGGERS_BOTH
+
+    /**
+     * The module on, real time on, the filter off: `FileWatchService` hosts a new watch (real time off and on again
+     * makes one, which reads the trigger flags and the folders that exist now), which must claim REALTIME; then the
+     * queue goes quiet.
+     */
+    private fun startWatch() {
+        assertTrue(
+            "«Acceso a todos los archivos»: `appops set ${context.packageName} MANAGE_EXTERNAL_STORAGE allow`",
+            graph.storageAccess.check(),
+        )
+        launchApp()
+        moduleTurnedOn = true
+        runBlocking { graph.settings.update { it.copy(filesEnabled = true, realtimeWatch = false) } }
+        awaitOwner(WatchOwner.PERIODIC_ONLY)
+        TRIGGER_FLAGS.forEach { hookFile(it).delete() }
+        when (triggers) {
+            TRIGGERS_BOTH -> Unit
+            TRIGGERS_FILE_OBSERVER -> arm(ONLY_FILE_OBSERVER)
+            TRIGGERS_MEDIA_STORE -> arm(ONLY_MEDIA_STORE)
+            else -> fail("-e $TRIGGERS_ARGUMENT: both, file-observer or media-store, not $triggers")
+        }
+        runBlocking { graph.settings.update { it.copy(realtimeWatch = true) } }
+        awaitOwner(WatchOwner.SERVICE)
+        // Without a verified hash list no analysis is complete: no row could be «seen» (review I-2).
+        E2e.waitUntil("a verified hash list installed (the bundled snapshot)", STEP_TIMEOUT_MS) {
+            home().value.files.hashListInstalled
+        }
+        awaitClaim(true, STEP_TIMEOUT_MS, null)
+        // Review m1: the host's start recovery (FileWatchHost.start) runs at once and is not seen from here; its
+        // quiet time passes before the idle window, so that it never counts as a trigger of the arrival.
+        SystemClock.sleep(FileWatchHost.RECOVERY_QUIET_MS)
+        awaitQuiet()
+    }
+
+    /** The home screen's state, from `MainActivity`'s own view model: the state the Files tab draws. */
+    private fun home(): StateFlow<HomeState> {
+        homeState?.let { return it }
+        launchApp()
+        var model: HomeViewModel? = null
+        checkNotNull(scenario).onActivity { model = ViewModelProvider(it)[HomeViewModel::class.java] }
+        return checkNotNull(model).state.also { homeState = it }
+    }
+
+    private fun claimNow(): Claim = Claim.of(home().value.files)
+
+    private fun awaitClaim(
+        shown: Boolean,
+        timeoutMs: Long,
+        log: ClaimLog?,
+    ) {
+        E2e.waitUntil(
+            "the Files tab ${if (shown) "shows" else "does not show"} «Tiempo real» (SDK ${Build.VERSION.SDK_INT}; " +
+                "listed ${RealtimeSupport.MEASURED_SDKS})",
+            timeoutMs,
+            POLL_MS,
+            { "claim ${claimNow()}, coverage ${graph.fileWatch.coverage.value}; ${log?.trail()}" },
+        ) { claimNow().shown == shown }
+    }
+
+    private fun awaitOwner(owner: WatchOwner) {
+        E2e.waitUntil("watch owner $owner (now ${graph.fileWatch.owner.value})", STEP_TIMEOUT_MS) {
+            graph.fileWatch.owner.value == owner
+        }
+    }
+
+    /** The watch has added [dir] (a new folder within depth): the kernel lists it. */
+    private fun awaitWatched(dir: File) {
+        E2e.waitUntil("$dir watched on the kernel", PROBE_BOUND_MS, POLL_MS) { watching(dir) }
+    }
+
+    private fun watching(dir: File): Boolean = InotifyProbe.watching(dir)
+
+    /** Nothing runs: no periodic check now or within a minute, and the queue idle for a while. */
+    private fun awaitQuiet() {
+        E2e.waitUntil("the periodic check not running", QUIET_TIMEOUT_MS) {
+            val info = periodicInfo()
+            val soon = System.currentTimeMillis() + QUIET_MS
+            info == null || (info.state != WorkInfo.State.RUNNING && info.nextScheduleTimeMillis > soon)
+        }
+        var idleSince = SystemClock.elapsedRealtime()
+        E2e.waitUntil("the queue idle", QUIET_TIMEOUT_MS) {
+            if (graph.fileQueue.progress.value != FileScanProgress.IDLE) idleSince = SystemClock.elapsedRealtime()
+            SystemClock.elapsedRealtime() - idleSince >= QUIET_IDLE_MS
+        }
+    }
+
+    private fun periodicInfo(): WorkInfo? =
+        runBlocking {
+            WorkManager
+                .getInstance(context)
+                .getWorkInfosForUniqueWorkFlow(FileScanScheduler.PERIODIC_WORK)
+                .first()
+        }.firstOrNull { !it.state.isFinished }
+
+    private fun launchApp() {
+        if (scenario == null) scenario = ActivityScenario.launch(MainActivity::class.java)
+    }
+
+    // ---- what was seen ----
+
+    /**
+     * When [file] was analysed whole (a `COMPLETE` row with the SHA-256 and the size of the bytes written: its
+     * `scannedAtMs`) or moved (a quarantine row with that SHA-256: its `addedMs`); null otherwise. A failed, partial,
+     * only hashed or truncated analysis is never «seen» (review I-2).
+     */
+    private fun seenAt(file: File): Long? {
+        val want = expectedOf(file)
+        val row = runBlocking { graph.db.fileScans().get(file.path) }
+        if (row != null && complete(row, want)) return row.scannedAtMs
+        return held(file)?.takeIf { it.sha256 == want.sha256 && it.size == want.size }?.addedMs
+    }
+
+    /** The SHA-256 and the size of what the other app wrote into [file]. */
+    private data class Expected(
+        val sha256: String,
+        val size: Long,
+    )
+
+    private fun expectedOf(file: File): Expected {
+        val bytes = E2eWriter.bytesOf(file)
+        return Expected(E2eSamples.sha256Of(bytes), bytes.size.toLong())
+    }
+
+    private fun complete(
+        row: FileScanResultEntity,
+        want: Expected,
+    ): Boolean = row.status == FileStatus.COMPLETE && row.sha256 == want.sha256 && row.size == want.size
+
+    /** What the database holds for [file], for a failure's message. */
+    private fun describe(file: File): String {
+        val row = runBlocking { graph.db.fileScans().get(file.path) }
+        val what =
+            when {
+                row != null -> {
+                    "row ${row.status} ${row.verdict} sha=${row.sha256?.take(SHA_SHOWN)} size=${row.size} " +
+                        "issues=${row.issues}"
+                }
+
+                else -> {
+                    held(file)?.let { "held sha=${it.sha256.take(SHA_SHOWN)}" } ?: "no row"
+                }
+            }
+        return "${file.name}: $what"
+    }
+
+    private fun held(file: File): QuarantineEntity? =
+        runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }
+            .filter { it.originalName == file.name && it.originalDir == file.parent }
+            .maxByOrNull { it.addedMs }
+
+    private fun heldUnder(top: File): List<QuarantineEntity> =
+        runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }.filter {
+            val dir = it.originalDir ?: return@filter false
+            dir == top.path || dir.startsWith(top.path + "/") || File(dir, it.originalName).path == top.path
+        }
+
+    /** Waits until each of [files] is seen at or after [startWallMs], at most [boundMs]; the ones never seen. */
+    private fun awaitSeen(
+        files: List<File>,
+        startWallMs: Long,
+        boundMs: Long,
+    ): List<File> {
+        val deadline = SystemClock.elapsedRealtime() + boundMs
+        var missing = files
+        while (missing.isNotEmpty() && SystemClock.elapsedRealtime() <= deadline) {
+            missing = missing.filter { f -> seenAt(f)?.let { it < startWallMs - CLOCK_SLACK_MS } ?: true }
+            if (missing.isNotEmpty()) SystemClock.sleep(POLL_MS)
+        }
+        return missing
+    }
+
+    // ---- the files ----
+
+    /** A name no earlier run used (rows and files of a failed run are left behind by nothing: [tearDown]). */
+    private fun unique(row: Int): String = "egtkorin-rt-$row-${System.nanoTime()}"
+
+    /** [file] (or the folder) is deleted with its rows and quarantine entries after the test. */
+    private fun track(file: File): File = file.also { made += it }
+
+    private fun relative(file: File): String = file.path.removePrefix(writer.storage.path + "/")
+
+    /** A messaging folder, made by the writer when it is not there (or by the shell if the writer cannot). */
+    private fun prepareFolder(relative: String): File {
+        val dir = writer.file(relative)
+        if (dir.isDirectory) return dir
+        // The top folder the test made, so that the teardown removes only what this test added.
+        val top =
+            generateSequence(dir) { it.parentFile }
+                .takeWhile { it != writer.storage }
+                .last { !it.exists() }
+        track(top)
+        val byWriter = runCatching { writer.mkdirs(relative) }
+        if (byWriter.isFailure) {
+            E2e.log("$TEST the writer could not make $relative (${byWriter.exceptionOrNull()}); the shell makes it")
+            shellScript("mkdir -p '${dir.path}'")
+        }
+        assertTrue("$relative could not be made", dir.isDirectory)
+        return dir
+    }
+
+    /** The first folder of [relative] that its app makes: `Telegram`, or `Android/media/org.telegram.messenger`. */
+    private fun appRoot(relative: String): String =
+        if (relative.startsWith(ANDROID_MEDIA)) {
+            ANDROID_MEDIA + relative.removePrefix(ANDROID_MEDIA).substringBefore('/')
+        } else {
+            relative.substringBefore('/')
+        }
+
+    /**
+     * EICAR into [file] in a messaging folder: by the writer, or by the shell when the writer may not write there
+     * (another app's `Android/media` folder): the row is about the watch, not about who may write where.
+     */
+    private fun writeMessaging(file: File): File {
+        val byWriter = runCatching { writer.write(relative(file)) }
+        if (byWriter.isFailure) {
+            val why = byWriter.exceptionOrNull()
+            E2e.log("$TEST the writer could not write ${file.path} ($why); the shell writes it")
+            val eicar = Base64.encodeToString(E2eSamples.eicar(), Base64.NO_WRAP)
+            shellScript("printf '%s' '$eicar' | base64 -d > '${file.path}'")
+        }
+        assertTrue("${file.path} could not be written", file.isFile)
+        return file
+    }
+
+    // ---- which trigger offered a file: the watch's debug trace (TestHooks.trace, tag EgtKorinE2E) ----
+
+    /** Every accepted offer in the log, as (trigger, path): `watch offer: trigger=… accepted=true path=…`. */
+    private fun offers(): List<Pair<String, String>> {
+        val log = instrumentation.uiAutomation.executeShellCommand("logcat -d -v raw -s $TRACE_TAG:I")
+        val text = ParcelFileDescriptor.AutoCloseInputStream(log).use { it.readBytes().toString(Charsets.UTF_8) }
+        return text
+            .lineSequence()
+            .mapNotNull { OFFER.find(it.trimEnd('\r')) }
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .toList()
+    }
+
+    /** Per file, the triggers whose offer of it was accepted: `a.com:inotify+recovery:mediastore;b.com:none`. */
+    private fun traced(files: List<File>): String {
+        val byPath = offers().groupBy({ it.second }, { it.first })
+        return files.joinToString(";") { f -> "${f.name}:${byPath[f.path]?.distinct()?.joinToString("+") ?: "none"}" }
+    }
+
+    /** How many distinct files under [dir] each trigger offered: `inotify:4990,recovery:start:11` (row 8). */
+    private fun tracedUnder(dir: File): String {
+        val prefix = dir.path + "/"
+        val byTrigger = offers().filter { it.second.startsWith(prefix) }.groupBy({ it.first }, { it.second })
+        if (byTrigger.isEmpty()) return "none"
+        return byTrigger.entries.joinToString(",") { (trigger, paths) -> "$trigger:${paths.distinct().size}" }
+    }
+
+    /** Runs [script] with the shell user's `sh`, fed on its standard input (a path with spaces stays whole). */
+    private fun shellScript(script: String): String {
+        val (out, input) = instrumentation.uiAutomation.executeShellCommandRw("sh")
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write("$script\n".toByteArray()) }
+        return ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    private fun hookFile(name: String): File = File(File(context.filesDir, HOOKS_DIR), name)
+
+    private fun arm(name: String) {
+        val hook = hookFile(name).also { it.parentFile?.mkdirs() }
+        assertTrue("armed $hook", hook.createNewFile() || hook.exists())
+    }
+
+    private fun phase(): String? = InstrumentationRegistry.getArguments().getString(PHASE_ARGUMENT)
+
+    /** Every claim the Files tab's state made since this log was made, with the monotonic time it was seen. */
+    private inner class ClaimLog {
+        private val seen = CopyOnWriteArrayList<Pair<Long, Claim>>()
+
+        init {
+            val state = home()
+            scope.launch(Dispatchers.Unconfined) {
+                state.collect { seen += SystemClock.elapsedRealtime() to Claim.of(it.files) }
+            }
+        }
+
+        fun all(): List<Claim> = seen.map { it.second }
+
+        /** The changes, in order: `TIEMPO_REAL>REALTIME/delayed>TIEMPO_REAL`. */
+        fun trail(): String =
+            all()
+                .map(Claim::toString)
+                .fold(mutableListOf<String>()) { acc, c -> acc.also { if (it.lastOrNull() != c) it += c } }
+                .joinToString(">")
+    }
+
+    /**
+     * What the Files tab's watch line says, from the module state it draws: «Tiempo real» exactly when the tab reaches
+     * the line (module on, state readable, access known and granted: `FilesModuleCard.kt` `FilesModuleCard` and
+     * `AccessAndWatch`), the watch is not delayed (`FilesModuleState.watchDelayed`: behind, or 100 files waiting) and
+     * [watchText] names `files_watch_realtime` ([WatchMode.REALTIME]).
+     */
+    data class Claim(
+        val shown: Boolean,
+        val mode: WatchMode,
+        val delayed: Boolean,
+        val queued: Int,
+    ) {
+        override fun toString(): String =
+            when {
+                shown -> "TIEMPO_REAL"
+                delayed -> "${mode.name}/delayed($queued)"
+                else -> mode.name
+            }
+
+        companion object {
+            fun of(f: FilesModuleState): Claim =
+                Claim(
+                    shown =
+                        f.enabled && !f.unreadable && !f.accessUnknown && f.access && !f.watchDelayed &&
+                            watchText(f) == R.string.files_watch_realtime,
+                    mode = f.watch,
+                    delayed = f.watchDelayed,
+                    queued = f.queued,
+                )
+        }
+    }
+
+    private companion object {
+        const val TEST = "RealtimeMatrixTest"
+        const val PHASE_ARGUMENT = "e2eMatrixPhase"
+        const val TRIGGERS_ARGUMENT = "e2eMatrixTriggers"
+        const val FILE_ARGUMENT = "e2eMatrixFile"
+        const val WRITTEN_ARGUMENT = "e2eMatrixWrittenMs"
+        const val SERVICE_ARGUMENT = "e2eMatrixService"
+        const val SERVICE_SECONDS_ARGUMENT = "e2eMatrixServiceSeconds"
+        const val PHASE_KILL_PREPARE = "kill-prepare"
+        const val PHASE_KILL_CHECK = "kill-check"
+        const val PHASE_BOOT_PREPARE = "boot-prepare"
+        const val PHASE_BOOT_CHECK = "boot-check"
+        const val TRIGGERS_BOTH = "both"
+        const val TRIGGERS_FILE_OBSERVER = "file-observer"
+        const val TRIGGERS_MEDIA_STORE = "media-store"
+        const val HOOKS_DIR = "test-hooks"
+        const val ONLY_FILE_OBSERVER = "watch-only-file-observer"
+        const val ONLY_MEDIA_STORE = "watch-only-media-store"
+
+        /**
+         * The bound of one arrival: from the other app's write to the file's row (CI measured the FileObserver path
+         * at 6.0–6.5 s on every SDK: decisions 6 §15). The same as WatchEndToEndTest's trigger window.
+         */
+        const val ROW_BOUND_MS = 30_000L
+
+        /** The burst: every file offered or reached by a recovery scan, and analysed. */
+        const val BURST_BOUND_MS = 900_000L
+        const val BURST = 5_000
+        const val BURST_POLL_MS = 1_000L
+
+        /** After the burst returns: twice the debouncer's quiet time, for the last files still in it. */
+        const val BURST_GRACE_MS = 2 * FileWatchHost.RECOVERY_QUIET_MS
+
+        /** `FileScanQueue.DRAIN_BATCH` (`FileScanQueue.kt:935`, private): a call with a longer list is not a batch. */
+        const val DRAIN_BATCH = 64
+
+        /** A file written while the app was dead: the sticky restart (CI read 1–10 s) plus its recovery scan. */
+        const val KILL_BOUND_MS = 60_000L
+
+        /** A file written as the boot completes: the boot receiver's start of the service plus its recovery scan. */
+        const val BOOT_BOUND_MS = 120_000L
+
+        /** A new folder within depth is watched (listed on the kernel) within this. */
+        const val PROBE_BOUND_MS = 10_000L
+        const val DOWNLOAD_TIMEOUT_MS = 60_000L
+        const val STEP_TIMEOUT_MS = 60_000L
+        const val QUIET_TIMEOUT_MS = 600_000L
+        const val QUIET_MS = 60_000L
+        const val QUIET_IDLE_MS = 3_000L
+        const val SETTLE_MS = 3_000L
+        const val POLL_MS = 250L
+        const val DELETE_CHUNK = 500
+        const val SHA_SHOWN = 12
+
+        /** The rows' lines, under the app's `filesDir` (scripts/realtime_matrix.sh reads it with run-as). */
+        const val ROWS_FILE = "realtime-matrix/rows.txt"
+
+        /** A row stamped before the arrival is an older one (the wall clock may step by a few ms between reads). */
+        const val CLOCK_SLACK_MS = 1_000L
+
+        val TRIGGER_FLAGS = listOf(ONLY_FILE_OBSERVER, ONLY_MEDIA_STORE)
+
+        /** The watch's offer trace (FileWatchHost, debug only; CI checks it is in no release or prueba DEX). */
+        val OFFER = Regex("""watch offer: trigger=(\S+) accepted=true path=(.+)$""")
+        const val TRACE_TAG = "EgtKorinE2E"
+
+        /**
+         * The messaging folders of §12.3: the four of `WatchedFolders.UNVERIFIED` and WhatsApp Business's. Watching a
+         * folder that exists claims nothing about any app (§12.3); these are where the device list expects them.
+         */
+        const val ANDROID_MEDIA = "Android/media/"
+
+        val MESSAGING =
+            listOf(
+                "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents",
+                "WhatsApp/Media/WhatsApp Documents",
+                "Telegram/Telegram Documents",
+                "Android/media/org.telegram.messenger/Telegram/Telegram Documents",
+                "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Documents",
+            )
+    }
+}

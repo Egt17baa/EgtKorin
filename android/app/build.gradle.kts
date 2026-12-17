@@ -141,6 +141,14 @@ android {
             .jniLibs.directories
             .add(generatedJniLibs.get().asFile.path)
     }
+    // Test code both the JVM tests and the instrumented tests run (R15: row 8's accounting, BurstAccount, is proven on
+    // the JVM before the emulator runs it). Never part of the app.
+    listOf("test", "androidTest").forEach { type ->
+        sourceSets
+            .getByName(type)
+            .kotlin.directories
+            .add("src/sharedTest/kotlin")
+    }
 }
 
 kotlin {
@@ -654,6 +662,7 @@ detekt {
         "src/prueba/kotlin",
         "src/test/kotlin",
         "src/androidTest/kotlin",
+        "src/sharedTest/kotlin",
     )
 }
 
@@ -664,6 +673,11 @@ ktlint {
     version.set(libs.versions.ktlint.get())
     // Room's KSP output (build/generated/ksp) is not our code.
     filter { exclude { it.file.path.contains("${File.separator}build${File.separator}generated${File.separator}") } }
+}
+// The plugin reads each source set's folders when it is made, before src/sharedTest/kotlin is added: its check over
+// the JVM tests also reads that folder.
+tasks.withType<org.jlleitschuh.gradle.ktlint.tasks.BaseKtLintCheckTask>().configureEach {
+    if (name.endsWith("OverTestSourceSet")) source("src/sharedTest/kotlin")
 }
 
 licensee {

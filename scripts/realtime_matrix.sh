@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+# Matriz de prueba del tiempo real (decisiones del director 7 §12.2, cierre R15) en un emulador ya arrancado: instala
+# la app debug, su APK de pruebas y e2e-writer.apk («la otra app»), ejecuta RealtimeMatrixTest y escribe la tabla
+# fila × resultado de esta versión de Android en <salida>/realtime-matrix.md (y en el resumen del job si
+# GITHUB_STEP_SUMMARY existe). Sale con 1 si alguna fila no pasó: «Tiempo real» solo con la columna entera en verde.
+#
+# Orden: (1) filas 1–8, 11 y 12 con los dos disparadores, como se publica (el veredicto); (2) filas 1–7 y 11 con un
+# disparador solo, FileObserver y luego MediaStore (medición: qué disparador ve cada llegada; nunca falla); (3) fila 9:
+# la app con la vigilancia en marcha, el proceso principal matado (kill -9), EICAR escrito por e2e-writer con
+# `content call` mientras tanto, y la comprobación cuando FileWatchService volvió; (4) fila 10: reinicio
+# (svc power reboot), EICAR escrito en cuanto termina el arranque, y la comprobación. Si el emulador no reinicia,
+# la fila 10 queda «owed on device» con el motivo.
+# Uso: scripts/realtime_matrix.sh <directorio-apk-de-gradle> <directorio-e2e-target> <directorio-salida>
+set -euo pipefail
+
+if [ "$#" -ne 3 ]; then
+  echo "uso: $0 <android/app/build/outputs/apk> <salida de build_e2e_target.sh> <salida>" >&2
+  exit 2
+fi
+apks="$1"
+e2e="$2"
+mkdir -p "$3"
+out="$(cd "$3" && pwd)"
+pkg=io.github.egt17baa.egtkorin
+writer=io.github.egt17baa.e2ewriter
+runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+cls="$pkg.files.RealtimeMatrixTest"
+rows_file="$out/rows.txt"
+log="$out/instrument.txt"
+junit_file="$out/junit-unclean.txt"
+: > "$rows_file"
+: > "$log"
+: > "$junit_file"
+
+sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+release="$(adb shell getprop ro.build.version.release | tr -d '\r')"
+echo "real-time matrix on API $sdk (Android $release): $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
+
+# The emulator's data outlives its boots: a clean install, so that nothing an earlier step left (the smoke test's
+# force-realtime flag, its settings and rows) counts here.
+for p in "$pkg.test" "$pkg" "$writer"; do adb uninstall "$p" > /dev/null 2>&1 || true; done
+adb install -r "$apks/debug/app-debug.apk"
+adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
+adb install -r "$e2e/e2e-writer.apk"
+adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
+# The writer writes as another app with «Acceso a todos los archivos» (a messaging app or a file manager).
+adb shell appops set "$writer" MANAGE_EXTERNAL_STORAGE allow
+for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
+
+# run NAME ARGS...: one am instrument; its output to the log, its row lines to rows.txt.
+run() {
+  local name="$1" text
+  shift
+  adb logcat -c || true
+  echo "--- $name"
+  text="$(timeout 2700 adb shell am instrument -w "$@" "$runner" 2>&1 || true)"
+  printf -- '--- %s\n%s\n' "$name" "$text" >> "$log"
+  printf '%s\n' "$text" | tail -n 40
+  # Review m2: a row logged «pass» whose test then failed (its teardown: the watch did not let go, rows left for the
+  # next row) is not a pass. Every run must end «OK (n tests)» with no failure marker, the expected red rows
+  # included: their failure is already a red row.
+  if ! grep -Eq '^OK \([0-9]+ tests?\)' <<<"$text" \
+    || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$text"; then
+    echo "$name" >> "$junit_file"
+  fi
+  { adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE 'RealtimeMatrixTest row=.*' || true; } | tee -a "$rows_file"
+}
+
+# A row that could not run here: its line, with the reason.
+owed() {
+  echo "RealtimeMatrixTest row=$1 result=owed name=$2 sdk=$sdk triggers=both reason=$3" | tee -a "$rows_file"
+}
+
+# FileWatchService in the foreground (its ServiceRecord says isForeground=true), as the smoke test reads it.
+watch_service_up() {
+  local dump
+  dump="$(adb shell dumpsys activity services "$pkg" 2>/dev/null || true)"
+  awk '/\* ServiceRecord\{/ { inside = index($0, "FileWatchService") > 0 }
+    inside && /isForeground=true/ { up = 1 } END { exit !up }' <<<"$dump"
+}
+
+# The device's wall clock in ms (to the second: the bound is then read a little stricter, never looser).
+device_ms() { echo $(( $(adb shell date +%s | tr -d '\r') * 1000 )); }
+
+# write_eicar RELATIVE: EICAR written by e2e-writer (its own process), as CI does while the app is dead or booting.
+write_eicar() {
+  local said
+  said="$(adb shell content call --uri "content://$writer" --method write_eicar --arg "$1" 2>&1 | tr -d '\r')"
+  echo "e2e-writer: $said"
+  grep -q 'ok=true' <<<"$said"
+}
+
+# wait_until_ms MS: sleeps until the device clock passes MS.
+wait_until_ms() {
+  local now
+  now="$(device_ms)"
+  if [ "$now" -lt "$1" ]; then sleep $(( ($1 - now) / 1000 + 1 )); fi
+}
+
+# (1) The verdict: both triggers, as shipped.
+run "rows 1-8, 11, 11b, 12 (both triggers)" -e e2eMatrixTriggers both -e class "$cls"
+# (2) Which trigger sees each arrival (measurement).
+single="$cls#row01_direct_write_into_download,$cls#row02_temporary_name_then_rename"
+single="$single,$cls#row03_download_manager_download,$cls#row04_media_store_insert_by_another_app"
+single="$single,$cls#row05_mkdir_then_file_depth_1_and_2,$cls#row06_folder_moved_in"
+single="$single,$cls#row07_folder_deleted_and_recreated,$cls#row11_messaging_folders"
+single="$single,$cls#row11b_messaging_folder_made_while_watching"
+run "rows 1-7, 11, 11b (FileObserver alone)" -e e2eMatrixTriggers file-observer -e class "$single"
+run "rows 1-7, 11, 11b (MediaStore alone)" -e e2eMatrixTriggers media-store -e class "$single"
+
+# (3) Row 9: the watch service killed, a file while it is down, the service back.
+run "row 9, prepare" -e e2eMatrixPhase kill-prepare -e class "$cls#row09_prepare"
+adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
+up=0
+for _ in $(seq 1 60); do
+  if watch_service_up; then up=1; break; fi
+  sleep 1
+done
+main_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
+if [ "$up" -ne 1 ]; then
+  owed 9 service_killed "FileWatchService_not_in_the_foreground_after_the_app_opened"
+elif ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
+  owed 9 service_killed "the_main_process_is_not_one_pid:$main_pid"
+else
+  adb shell input keyevent KEYCODE_HOME
+  adb shell log -t EgtKorinE2E \
+    "'e2e-declared-fault process=main kind=kill count=1 what=real-time matrix row 9: kill -9 of the main process'"
+  if ! adb shell su 0 kill -9 "$main_pid"; then
+    owed 9 service_killed "su_0_kill_-9_failed_on_this_image"
+  else
+    rel="Download/egtkorin-rt-9-$(date +%s%N).com"
+    written="$(device_ms)"
+    if ! write_eicar "$rel"; then
+      owed 9 service_killed "the_writer_could_not_write_while_the_app_was_dead"
+    else
+      service=absent
+      seconds=none
+      for i in $(seq 1 180); do
+        now_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
+        if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && watch_service_up; then
+          service=running
+          seconds="$i"
+          break
+        fi
+        sleep 1
+      done
+      echo "row 9 on API $sdk: FileWatchService $service (${seconds}s after the kill)"
+      # The row's bound (60 s from the write) is spent before the check: what the restarted watch did is read.
+      wait_until_ms $((written + 62000))
+      run "row 9, check" -e e2eMatrixPhase kill-check -e class "$cls#row09_watch_service_killed_and_restarted" \
+        -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
+        -e e2eMatrixServiceSeconds "$seconds"
+    fi
+  fi
+fi
+
+# (4) Row 10: a reboot, a file as soon as the boot completes, the service started by the boot receiver.
+run "row 10, prepare" -e e2eMatrixPhase boot-prepare -e class "$cls#row10_prepare"
+old_boot_id="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
+adb shell svc power reboot e2e || true
+booted=0
+for _ in $(seq 1 150); do
+  sleep 2
+  if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
+    && boot_id="$(timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r')" \
+    && [ -n "$boot_id" ] && [ "$boot_id" != "$old_boot_id" ]; then
+    booted=1
+    break
+  fi
+done
+if [ "$booted" -ne 1 ]; then
+  owed 10 after_reboot "the_emulator_did_not_reboot_with_svc_power_reboot_(owed_on_device)"
+else
+  for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
+  rel="Download/egtkorin-rt-10-$(date +%s%N).com"
+  written="$(device_ms)"
+  if ! write_eicar "$rel"; then
+    owed 10 after_reboot "the_writer_could_not_write_after_the_boot"
+  else
+    service=absent
+    seconds=none
+    for i in $(seq 1 180); do
+      if watch_service_up; then
+        if [ "$i" -le 60 ]; then service=running; else service=late; fi
+        seconds="$i"
+        break
+      fi
+      sleep 1
+    done
+    echo "row 10 on API $sdk: FileWatchService $service (${seconds}s after the write at boot_completed)"
+    wait_until_ms $((written + 122000))
+    run "row 10, check" -e e2eMatrixPhase boot-check -e class "$cls#row10_after_reboot" \
+      -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
+      -e e2eMatrixServiceSeconds "$seconds"
+  fi
+fi
+
+# The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
+{ adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
+  | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
+# The table: one line per row; the verdict from the run with both triggers. «Trigger (trace)» is which trigger offered
+# each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
+# trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
+# whether the other would have seen the file without it, so those runs stay).
+rows=(1 2 3 4 5 6 7 8 9 10 11 11b 12)
+declare -A names=(
+  [1]="direct write into Download" [2]="temporary name, then rename"
+  [3]="DownloadManager download (loopback server)" [4]="MediaStore insert by another app"
+  [5]="mkdir + file at depth 1 and 2" [6]="folder moved in" [7]="folder deleted and recreated"
+  [8]="burst of 5 000 files" [9]="watch service killed and restarted" [10]="after a reboot"
+  [11]="messaging folders (made before the watch starts)"
+  [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
+)
+declare -A pending=(
+  [8]="until the watch lane's merge (F-1: a debouncer overflow leaves the claim up)"
+  [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
+  [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
+)
+field() { grep -oE "(^| )$1=[^ ]*" <<<"$2" | head -n 1 | cut -d= -f2-; }
+table="$out/realtime-matrix.md"
+green=1
+{
+  echo "### Real-time proof matrix, API $sdk (Android $release) — director decisions 7 §12.2, R15"
+  echo
+  echo "| Row | Arrival | Result | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
+  echo "|---|---|---|---|---|---|---|---|---|"
+  for n in "${rows[@]}"; do
+    line="$({ grep -E "row=$n result=(pass|fail|owed) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
+    result="$(field result "$line")"
+    [ -n "$result" ] || result="not run"
+    [ "$result" = "pass" ] || green=0
+    fo="$({ grep -E "row=$n result=[a-z]+ .*triggers=file-observer" "$rows_file" || true; } | tail -n 1)"
+    ms_="$({ grep -E "row=$n result=[a-z]+ .*triggers=media-store" "$rows_file" || true; } | tail -n 1)"
+    seen=()
+    [ "$(field result "$fo")" = "seen" ] && seen+=("FileObserver")
+    [ "$(field result "$ms_")" = "seen" ] && seen+=("MediaStore")
+    if [ -z "$fo$ms_" ]; then trig="—"; elif [ "${#seen[@]}" -eq 0 ]; then trig="neither alone"
+    else trig="$(IFS=,; echo "${seen[*]}")"; fi
+    # The reason is the rest of the line (it has spaces).
+    reason="$(sed -n 's/.* reason=//p' <<<"$line")"
+    shown="$result"
+    [ -n "$reason" ] && shown="$result: ${reason//|/\\|}"
+    echo "| $n | ${names[$n]} | $shown | $(field ms "$line") | $(field bound "$line") | $(field trace "$line") | $trig |" \
+      "$(field claims "$line") | ${pending[$n]:-} |"
+  done
+  echo
+  if [ -s "$junit_file" ]; then
+    green=0
+    echo "JUnit did not end clean in: $(paste -sd ';' "$junit_file") (instrument.txt)."
+    echo
+  fi
+  if [ "$green" -eq 1 ]; then
+    echo "Column green: «Tiempo real» may be claimed on API $sdk."
+  else
+    echo "Column NOT green: «Tiempo real» may not be claimed on API $sdk (a finding for the watch lane)."
+  fi
+} > "$table"
+cat "$table"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
+if [ "$green" -ne 1 ]; then
+  echo "::error::real-time matrix on API $sdk: not every row passed (table above; rows.txt and instrument.txt)"
+  exit 1
+fi

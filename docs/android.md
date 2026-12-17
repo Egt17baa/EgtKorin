@@ -1121,6 +1121,31 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   baja de donde se paró y el inicio de la pasada es el mismo, y se la ve seguir más allá de ese punto (revisión I3).
   Sin biblioteca de pruebas de WorkManager. El script exige la línea «WatchEndToEndTest passed <prueba>» de las
   catorce e imprime las medidas por API.
+- **`RealtimeMatrixTest`** (`files/`, decisiones del director 7 §12 y §3, cierre R15): la matriz que prueba el
+  «Tiempo real» por versión de Android. Doce filas: escritura directa en Download, nombre temporal y renombrado,
+  descarga real de `DownloadManager` desde un `ServerSocket` de la propia prueba (`LoopbackHttpServer`, 127.0.0.1),
+  inserción en MediaStore, carpeta nueva con ficheros a profundidad 1 y 2, carpeta movida dentro, carpeta borrada y
+  vuelta a crear, ráfaga de 5000 ficheros, servicio matado y vuelto a arrancar, reinicio del sistema, carpetas de
+  WhatsApp, WhatsApp Business y Telegram, e `InotifyProbe` con control negativo; y la fila 11b (decisiones 7 §15.3):
+  con «Tiempo real» en pantalla, una carpeta de mensajería que no existía se crea y se escribe en ella al momento, y
+  la traza `watch offer:` debe nombrar el disparador que vio cada fichero (una 11b roja va al director).
+  «La otra app» es `e2e-writer.apk`
+  (paquete `io.github.egt17baa.e2ewriter`, de `android/e2e-writer`, construido por `scripts/build_e2e_target.sh`): un
+  proveedor sin interfaz con «Acceso a todos los archivos» que escribe como lo haría otra app; solo lo pueden llamar
+  EgtKorin y el shell. Cada fila exige dos cosas: el fichero se ve dentro de su tope (una fila COMPLETA de análisis
+  con el SHA-256 y el tamaño exactos del fichero escrito; una fila fallida o parcial nunca cuenta) y la línea de
+  vigilancia de la pestaña Archivos dice la verdad (se lee del mismo `HomeViewModel.state` que pinta la pantalla:
+  «Tiempo real» solo con `REALTIME` y sin retraso). Una fila falla con «INVARIANT 1» si se pierde un fichero mientras
+  la pantalla decía «Tiempo real» todo el tiempo. La ráfaga (fila 8) pasa con tres cosas: los 5001 ficheros
+  analizados enteros dentro del tope; ninguna brecha pasada la espera del debouncer, es decir, nunca «Tiempo real»
+  mientras un fichero no está analizado, ni esperando en la cola, ni en mano de la cola (`total - done` de la llamada
+  en curso), visto en dos miradas separadas por esa espera y, con la cola en reposo, sin restar nada (`BurstAccount`,
+  probado en la JVM por `BurstAccountTest`); y el «Tiempo real» de vuelta al final. Si el «Tiempo real» cayó o no
+  mientras había ficheros esperando solo se anota (`claim_dropped=`), con el mayor número en mano (`max_in_hand=`) y
+  las miradas bajo una llamada que no es un lote (`nondrain_polls=`). La lleva `scripts/realtime_matrix.sh`: una pasada que da el
+  veredicto, pasadas de medida con un solo disparador (`watch-only-file-observer`, `watch-only-media-store`), el
+  servicio matado con `su 0 kill -9` y el reinicio con `svc power reboot`; una fila que el emulador no puede probar
+  se marca «owed on device» con su motivo. Una pasada cuenta solo si JUnit termina en `OK` sin marcas de fallo.
 - **Reemplazo en segundo plano del escaneo de apps** (decisiones del director 6 §11 y §14, I2; revisiones 27+28 N1,
   N6, N7 y N8): su propio paso de la CI, **fuera de toda instrumentación**. Una prueba instrumentada corre en el
   proceso de la app con la exención de instrumentación (la lanzó el shell), así que Android le deja arrancar un
@@ -2614,7 +2639,10 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   del escaneo de apps, el reinicio sticky (`su 0 kill -9`) y un reinicio del sistema con `svc power reboot` (el lector
   del registro continuo se pone al día, se para y se arranca de nuevo tras él, detrás de la marca de reinicio); la ejecución principal excluye las
   cinco clases. Dos patas más de la matriz, API 35 y 36 (`measure-only`), solo miden los disparadores de
-  `WatchEndToEndTest` y no son checks obligatorios. Antes de cada
+  `WatchEndToEndTest` y no son checks obligatorios. En cada versión, el paso «real-time proof matrix (API …, R15)»
+  corre `RealtimeMatrixTest` con `scripts/realtime_matrix.sh` y deja la tabla fila × resultado en el resumen del job
+  y en el artefacto `realtime-matrix-<api>-<target>` (30 días); como API 35 y 36 no son checks obligatorios, la
+  prueba de cierre de esas versiones se lee en su tabla. Antes de cada
   `adb logcat -c` entre pasos, el registro continuo se pone al día (`clear_log`, menor m2 de la tarea 7). Cada paso
   pasa además la comprobación de fallos de «Comprobación de fallos de cada paso y estrés de primer plano». El
   nombre del job se fija con `name:` para que la clave nueva no cambie
