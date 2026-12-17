@@ -92,11 +92,51 @@ class DangerIds(
     }
 }
 
+/** Where a [DangerLedger] keeps its live ids between processes (re-review andc N2). */
+interface LedgerStore {
+    fun load(): List<Int>
+
+    fun save(ids: List<Int>)
+}
+
+/** A [LedgerStore] in this app's private preferences: at most [MAX_IDS] ids, any it cannot read dropped. */
+internal class PrefsLedgerStore(
+    context: Context,
+) : LedgerStore {
+    private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    @Suppress("TooGenericExceptionCaught") // Unreadable storage: nothing is known, the active list still helps.
+    override fun load(): List<Int> =
+        try {
+            prefs
+                .getString(KEY, "")
+                .orEmpty()
+                .split(',')
+                .mapNotNull(String::toIntOrNull)
+                .takeLast(MAX_IDS)
+        } catch (e: RuntimeException) {
+            safeLog("danger alerts: ledger unreadable", e)
+            emptyList()
+        }
+
+    override fun save(ids: List<Int>) {
+        prefs.edit().putString(KEY, ids.takeLast(MAX_IDS).joinToString(",")).apply()
+    }
+
+    private companion object {
+        const val FILE = "danger_alerts"
+        const val KEY = "live"
+        const val MAX_IDS = 64
+    }
+}
+
 /**
  * The danger alerts this process posted and counts as live, oldest first (review andc I2). The cap on live alerts
  * comes from this record, not from the system's active list, which may lag behind a notify or a cancel or be
  * unreadable: then nothing would be cancelled and a flood could use up Android's 50 notifications per app. The
- * active list only adds alerts an earlier process left ([admit]'s `earlier`), cancelled first.
+ * active list only adds alerts an earlier process left ([admit]'s `earlier`), cancelled first. With a [store] the
+ * record outlives the process (re-review andc N2): after a restart its ids count first, so the cap holds even when
+ * the active list cannot be read.
  *
  * It also limits the heads-up alerts: at most [maxHeadsUp] sound in [windowMs]; the rest join the group silently.
  */
@@ -105,8 +145,10 @@ class DangerLedger(
     private val maxHeadsUp: Int = MAX_HEADS_UP,
     private val windowMs: Long = HEADS_UP_WINDOW_MS,
     private val now: () -> Long = SystemClock::elapsedRealtime,
+    private val store: LedgerStore? = null,
 ) {
     private val live = ArrayDeque<Int>()
+    private var loaded = false
     private val cancelled = ArrayDeque<Int>()
     private val sounded = ArrayDeque<Long>()
     private var burst = 0
@@ -129,6 +171,11 @@ class DangerLedger(
         earlier: List<Int>,
     ): Admission =
         synchronized(this) {
+            // The earlier process's live alerts first (re-review andc N2): the cap holds when the list is unreadable.
+            if (!loaded) {
+                loaded = true
+                store?.load()?.forEach { if (it !in live) live.addLast(it) }
+            }
             val t = now()
             live.remove(id)
             val stale = earlier.filter { it != id && it !in live && it !in cancelled }
@@ -142,6 +189,7 @@ class DangerLedger(
             if (lastPostMs?.let { t - it in 0 until windowMs } != true) burst = 0
             burst++
             lastPostMs = t
+            store?.save(live.toList())
             Admission(cancel, headsUp, burst)
         }
 
@@ -171,7 +219,7 @@ class FilterNotifications internal constructor(
     private val ledger: DangerLedger,
     private val activeDangerIds: (() -> List<Int>)?,
 ) : DangerNotifier {
-    constructor(context: Context) : this(context, sharedLedger, null)
+    constructor(context: Context) : this(context, ledgerFor(context), null)
 
     private val ctx = context.applicationContext
     private val manager = ctx.getSystemService(NotificationManager::class.java)
@@ -411,8 +459,13 @@ class FilterNotifications internal constructor(
         const val MAX_LIVE_DANGER = 5
         private const val MAX_SUMMARY_COUNT = 99
 
-        /** One per process, like [dangerIds]. */
-        private val sharedLedger = DangerLedger()
+        /** One per process, like [dangerIds], kept on disk between processes. */
+        @Volatile private var sharedLedger: DangerLedger? = null
+
+        private fun ledgerFor(context: Context): DangerLedger =
+            sharedLedger ?: synchronized(this) {
+                sharedLedger ?: DangerLedger(store = PrefsLedgerStore(context)).also { sharedLedger = it }
+            }
 
         /**
          * One per process, shared by every [FilterNotifications] instance. Its counter starts at a random

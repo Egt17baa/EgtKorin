@@ -257,4 +257,32 @@ class FilterNotificationsTest {
             assertTrue(alert.text(), alert.text().contains("can't be allowed from here"))
         }
     }
+
+    /**
+     * Re-review andc N2: the ledger outlives the process. After a restart whose first posts cannot read the active
+     * list, the earlier process's live alerts still count: the cap stays at [FilterNotifications.MAX_LIVE_DANGER].
+     */
+    @Test
+    fun `the cap holds across a restart with an unreadable active list`() {
+        val disk =
+            object : LedgerStore {
+                var ids = emptyList<Int>()
+
+                override fun load(): List<Int> = ids
+
+                override fun save(ids: List<Int>) {
+                    this.ids = ids
+                }
+            }
+        val unreadable: () -> List<Int> = { throw SecurityException("unreadable") }
+        val before = FilterNotifications(context, DangerLedger(now = { 0L }, store = disk), unreadable)
+        repeat(FilterNotifications.MAX_LIVE_DANGER) { i -> before.danger("a$i.example", FilterCategory.PHISHING, null) }
+
+        val after = FilterNotifications(context, DangerLedger(now = { 0L }, store = disk), unreadable)
+        repeat(FilterNotifications.MAX_LIVE_DANGER) { i -> after.danger("b$i.example", FilterCategory.PHISHING, null) }
+
+        val live = dangerChildren()
+        assertTrue("${live.size} live alerts", live.size <= FilterNotifications.MAX_LIVE_DANGER)
+        assertTrue(live.any { it.text().contains("b4.example") })
+    }
 }
