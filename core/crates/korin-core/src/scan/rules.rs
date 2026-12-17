@@ -124,32 +124,63 @@ pub(crate) fn is_delim(b: u8) -> bool {
     b.is_ascii_whitespace() || matches!(b, b'/' | b'(' | b'<' | b'[' | b'>' | b']' | b')' | 0)
 }
 
-/// Positions where `needle` occurs in `hay`. Only positions holding the
-/// needle's first byte (`/` for every caller) are compared.
-fn find_all<'a>(hay: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
-    let first = needle.first().copied();
-    let mut i = 0;
-    std::iter::from_fn(move || {
-        let first = first?;
-        while i < hay.len() {
-            let at = i;
-            i += 1;
-            if hay[at] == first && hay[at..].starts_with(needle) {
-                return Some(at);
+/// Bytes at the start of a file where readers look for the `%PDF-` header.
+const PDF_HEADER_WINDOW: usize = 1024;
+
+/// Whether `head` (the first bytes of a file) has the `%PDF-` header within
+/// its first 1024 bytes, where PDF readers accept it (audit M1: not only at
+/// byte 0).
+pub(crate) fn is_pdf(head: &[u8]) -> bool {
+    head[..head.len().min(PDF_HEADER_WINDOW)]
+        .windows(5)
+        .any(|w| w == b"%PDF-")
+}
+
+/// Decoded bytes of a name the JavaScript rule needs: `JavaScript` and one
+/// more.
+const PDF_NAME_DECODED: usize = b"JavaScript".len() + 1;
+/// Raw bytes after `/` the rule reads to decode them (each may be a `#xx`
+/// escape) and see whether the name ends: what a stream must carry from one
+/// block to the next.
+pub(crate) const PDF_NAME_RAW: usize = 1 + 3 * PDF_NAME_DECODED;
+
+/// Whether the name at `/` (at `buf[0]`) is `/JavaScript…` or `/JS`, with
+/// its `#xx` escapes decoded as PDF readers do (audit M1): `/J#61vaScript`
+/// is `/JavaScript`. A name ends at white space or a delimiter; `/JS` must
+/// end there, `/JavaScript` may go on (as the rule always read it).
+pub(crate) fn pdf_name_is_javascript(buf: &[u8]) -> bool {
+    let hex = |b: u8| char::from(b).to_digit(16);
+    let mut name = [0u8; PDF_NAME_DECODED];
+    let mut n = 0;
+    let mut j = 1;
+    while n < PDF_NAME_DECODED {
+        let Some(&b) = buf.get(j) else { break };
+        if is_delim(b) || matches!(b, b'{' | b'}' | b'%') {
+            break;
+        }
+        let escaped = (b == b'#')
+            .then(|| Some(hex(*buf.get(j + 1)?)? * 16 + hex(*buf.get(j + 2)?)?))
+            .flatten();
+        match escaped {
+            Some(v) => {
+                name[n] = u8::try_from(v).unwrap_or(0);
+                j += 3;
+            }
+            None => {
+                name[n] = b;
+                j += 1;
             }
         }
-        None
-    })
+        n += 1;
+    }
+    name[..n].starts_with(b"JavaScript") || &name[..n] == b"JS"
 }
 
 pub(crate) fn pdf_has_javascript(bytes: &[u8]) -> bool {
-    if !bytes.starts_with(b"%PDF-") {
+    if !is_pdf(bytes) {
         return false;
     }
-    if find_all(bytes, b"/JavaScript").next().is_some() {
-        return true;
-    }
-    find_all(bytes, b"/JS").any(|i| bytes.get(i + 3).is_none_or(|&b| is_delim(b)))
+    (0..bytes.len()).any(|i| bytes[i] == b'/' && pdf_name_is_javascript(&bytes[i..]))
 }
 
 /// Executable formats recognised by their headers.

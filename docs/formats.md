@@ -725,11 +725,14 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
 
 **Qué se hace con cada formato.**
 
-- **PDF** (empieza por `%PDF-`): la regla de JavaScript de `korin scan` (`/JavaScript`, o `/JS`
-  seguido de un delimitador o del final) **en flujo**: se lee en bloques de 64 KiB y los últimos 11
-  bytes de cada bloque se vuelven a mirar con el siguiente, así que una palabra partida por el borde de
-  un bloque se encuentra. Un `/JS` dentro de un flujo comprimido no se ve (spec §2: un límite que se
-  dice, no un motivo de incompleto).
+- **PDF** (tiene la cabecera `%PDF-` en sus primeros 1024 bytes, donde la aceptan los lectores, no
+  solo en el byte 0; auditoría M1): la regla de JavaScript de `korin scan` (un nombre `/JavaScript…`,
+  o `/JS` seguido de un delimitador o del final, **con sus escapes `#xx` decodificados**, como los
+  leen los lectores: `/J#61vaScript` y `/#4A#53` cuentan) **en flujo**: se lee en bloques de 64 KiB y
+  los últimos 35 bytes de cada bloque se vuelven a mirar con el siguiente, así que un nombre partido
+  por el borde de un bloque se encuentra. Un `/JS` dentro de un flujo comprimido no se ve (spec §2:
+  un límite que se dice, no un motivo de incompleto). La misma regla vale para una entrada de un
+  comprimido y para `korin scan`.
 - **Solo por hash** (RAR, 7z, gzip, tar, OLE2): `hash_only_format`, tanto el archivo mismo como
   una entrada de un ZIP, APK u Office Open XML a cualquier profundidad (su contenido no se lee;
   auditoría F2). `korin scan` marca `incomplete` en los mismos casos.

@@ -2031,3 +2031,59 @@ fn zip_with_long_tail_is_never_complete() {
     let a = analyze(&clean);
     assert_eq!((a.format, a.issues.is_empty()), (FileFormat::Other, true));
 }
+
+/// Audit M1 (CORE-P24): a PDF whose `%PDF-` header is not at byte 0 but
+/// within the first 1024 bytes (readers accept it) is a PDF; a name
+/// written with `#xx` escapes (`/J#61vaScript`, `/#4AS`) is the name it
+/// decodes to. Both in the file itself, in an entry, and in `scan_bytes`.
+#[test]
+fn pdf_offset_header_and_escaped_names_found() {
+    const BLOCK: usize = 64 * 1024;
+    let hashes = known(&[]);
+    let t = trackers();
+    let pdfs: Vec<Vec<u8>> = vec![
+        b"\n%PDF-1.7\n<< /S /JavaScript /JS (x) >>".to_vec(),
+        [vec![b' '; 1000], b"%PDF-1.7\n/JS (x)".to_vec()].concat(),
+        b"%PDF-1.7\n<< /S /J#61vaScript >>".to_vec(),
+        b"%PDF-1.7\n<< /#4A#53 (x) >>".to_vec(),
+        b"%PDF-1.7\n<< /#4aS(x) >>".to_vec(),
+        b"%PDF-1.7\n<< /#4A#61#76#61#53#63#72#69#70#74 >>".to_vec(),
+    ];
+    for pdf in &pdfs {
+        let case = String::from_utf8_lossy(&pdf[..pdf.len().min(40)]).into_owned();
+        let a = analyze(pdf);
+        assert_eq!(a.format, FileFormat::Pdf, "{case}");
+        assert_eq!(
+            a.findings,
+            vec![finding(FindingCode::PdfJavaScript, "")],
+            "{case}"
+        );
+        let a = analyze(&stored(&[("d.pdf", pdf)]));
+        assert_eq!(
+            a.findings,
+            vec![finding(FindingCode::PdfJavaScript, "d.pdf")],
+            "entry {case}"
+        );
+        let r = scan_bytes("d.bin", pdf, &scan_ctx(&hashes, &t));
+        assert_eq!(r.verdict, Verdict::Risk, "scan_bytes {case}");
+    }
+    // An escaped name split by a block edge is found.
+    for at in BLOCK - 40..BLOCK + 2 {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        pdf.resize(at, b'x');
+        pdf.extend_from_slice(b" /#4A#61#76#61#53#63#72#69#70#74 ");
+        assert_eq!(analyze(&pdf).findings.len(), 1, "at {at}");
+    }
+    // Not JavaScript: other names, escaped or not; a header past 1024 bytes.
+    for pdf in [
+        b"%PDF-1.7 /JSON /#4A#53ON /J#53X".to_vec(),
+        [vec![b' '; 1020], b"%PDF-1.7 /JS (x)".to_vec()].concat(),
+    ] {
+        assert!(analyze(&pdf).findings.is_empty());
+        assert!(
+            scan_bytes("d.bin", &pdf, &scan_ctx(&hashes, &t))
+                .findings
+                .is_empty()
+        );
+    }
+}

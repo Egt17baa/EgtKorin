@@ -30,8 +30,8 @@ use super::archive::{
 use super::axml::{ManifestInfo, parse_axml};
 use super::names::has_direction_controls;
 use super::rules::{
-    ExecKind, MAX_FINDINGS, ends_with_ci, exec_kind, has_double_extension, is_delim, is_native_lib,
-    is_pe, pdf_has_javascript,
+    ExecKind, MAX_FINDINGS, PDF_NAME_RAW, ends_with_ci, exec_kind, has_double_extension,
+    is_native_lib, is_pdf, is_pe, pdf_has_javascript, pdf_name_is_javascript,
 };
 use super::trackers::TrackerDb;
 use crate::hashset::Sha256;
@@ -41,9 +41,10 @@ const MIB: u64 = 1024 * 1024;
 const HEAD_LEN: u64 = 4096;
 /// Bytes of a PDF read between two deadline checks.
 const PDF_BLOCK: u64 = 64 * 1024;
-/// The longest PDF keyword searched: the bytes carried from one block to
-/// the next, so a keyword split by a block boundary is found.
-const PDF_KEEP: usize = b"/JavaScript".len();
+/// The longest raw name the JavaScript rule reads (with `#xx` escapes, and
+/// the byte that ends it): the bytes carried from one block to the next, so
+/// a name split by a block boundary is found.
+const PDF_KEEP: usize = PDF_NAME_RAW + 1;
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 const EMPTY_ZIP_MAGIC: &[u8] = b"PK\x05\x06";
 
@@ -819,6 +820,10 @@ fn sniff(head: &[u8]) -> FileFormat {
         FileFormat::Tar
     } else if head.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
         FileFormat::Ole2
+    } else if is_pdf(head) {
+        // Audit M1: readers take a `%PDF-` header within the first 1024
+        // bytes.
+        FileFormat::Pdf
     } else {
         FileFormat::Other
     }
@@ -852,12 +857,7 @@ fn pdf_stream_has_javascript<R: Read + Seek + ?Sized>(
         } else {
             buf.len().saturating_sub(PDF_KEEP)
         };
-        let hit = (0..decided).any(|i| {
-            buf[i] == b'/'
-                && (buf[i..].starts_with(b"/JavaScript")
-                    || (buf[i..].starts_with(b"/JS")
-                        && buf.get(i + 3).is_none_or(|&b| is_delim(b))))
-        });
+        let hit = (0..decided).any(|i| buf[i] == b'/' && pdf_name_is_javascript(&buf[i..]));
         if hit {
             return Ok(true);
         }
