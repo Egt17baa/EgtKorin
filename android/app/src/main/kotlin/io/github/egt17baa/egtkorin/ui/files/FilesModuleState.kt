@@ -90,8 +90,8 @@ data class FilesModuleState(
     val quarantine: QuarantineUsage = QuarantineUsage.EMPTY,
     /** Three analyzer deaths in a row stopped the last pass (`FileScanQueue.analyzerUnstable`). */
     val analyzerUnstable: Boolean = false,
-    /** A file alert would be shown now (`FileAlerts.canPost`). */
-    val notificationsAllowed: Boolean = true,
+    /** A file alert would be shown now (`FileAlerts.canPost`); false until read (review m1: unknown is not allowed). */
+    val notificationsAllowed: Boolean = false,
     /**
      * The settings, the full scan cursor, the rows, the quarantine or the watch could not be read: nothing is claimed.
      */

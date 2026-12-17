@@ -80,6 +80,7 @@ internal val FILES_PROTECTING =
         hashListInstalled = true,
         lastFullDoneMs = FILES_NOW.wallMs - 86_400_000,
         lastCompleteFullMs = FILES_NOW.wallMs - 86_400_000,
+        notificationsAllowed = true,
         periodicStamp = FILES_CHECKED,
         clock = FILES_NOW,
     )
@@ -274,6 +275,14 @@ class FilesModuleStateTest {
         assertFalse(short.watchDelayed)
         assertFalse(FILES_PROTECTING.copy(watch = WatchMode.PERIODIC, watchBehind = true).watchDelayed)
         assertEquals(R.string.files_card_partial, filesCardText(FILES_PROTECTING.copy(watch = WatchMode.PARTIAL)))
+    }
+
+    /** Review m1: before the notification state is read, it is not «allowed»: the module backs no claim yet. */
+    @Test
+    fun unread_notification_state_is_a_gap() {
+        val unread = FILES_PROTECTING.copy(notificationsAllowed = FilesModuleState().notificationsAllowed)
+        assertFalse(unread.protects)
+        assertEquals(FilesGap.NOTIFICATIONS_OFF, unread.gap)
     }
 
     /**
