@@ -1133,8 +1133,13 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   con el SHA-256 y el tamaño exactos del fichero escrito; una fila fallida o parcial nunca cuenta) y la línea de
   vigilancia de la pestaña Archivos dice la verdad (se lee del mismo `HomeViewModel.state` que pinta la pantalla:
   «Tiempo real» solo con `REALTIME` y sin retraso). Una fila falla con «INVARIANT 1» si se pierde un fichero mientras
-  la pantalla decía «Tiempo real» todo el tiempo; la ráfaga pasa solo si el «Tiempo real» cae mientras hay ficheros
-  esperando y todos se alcanzan antes de que vuelva. La lleva `scripts/realtime_matrix.sh`: una pasada que da el
+  la pantalla decía «Tiempo real» todo el tiempo. La ráfaga (fila 8) pasa con tres cosas: los 5001 ficheros
+  analizados enteros dentro del tope; ninguna brecha pasada la espera del debouncer, es decir, nunca «Tiempo real»
+  mientras un fichero no está analizado, ni esperando en la cola, ni en mano de la cola (`total - done` de la llamada
+  en curso), visto en dos miradas separadas por esa espera y, con la cola en reposo, sin restar nada (`BurstAccount`,
+  probado en la JVM por `BurstAccountTest`); y el «Tiempo real» de vuelta al final. Si el «Tiempo real» cayó o no
+  mientras había ficheros esperando solo se anota (`claim_dropped=`), con el mayor número en mano (`max_in_hand=`) y
+  las miradas bajo una llamada que no es un lote (`nondrain_polls=`). La lleva `scripts/realtime_matrix.sh`: una pasada que da el
   veredicto, pasadas de medida con un solo disparador (`watch-only-file-observer`, `watch-only-media-store`), el
   servicio matado con `su 0 kill -9` y el reinicio con `svc power reboot`; una fila que el emulador no puede probar
   se marca «owed on device» con su motivo. Una pasada cuenta solo si JUnit termina en `OK` sin marcas de fallo.

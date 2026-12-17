@@ -245,9 +245,17 @@ class RealtimeMatrixTest {
         }
 
     /**
-     * Row 8: [BURST] files at once into a watched folder, EICAR last. The watch must read incomplete (never
-     * REALTIME) at some point after the burst starts and before the last file is seen, then complete again; every
-     * file must be offered or reached by a recovery scan within [BURST_BOUND_MS].
+     * Row 8: [BURST] files at once into a watched folder, EICAR last (director decisions 7 §13.1, re-review I-3). It
+     * passes with all three:
+     * - every file analysed whole within [BURST_BOUND_MS];
+     * - no breach of Invariant 1 past the debounce grace ([BurstAccount]: «Tiempo real» shown while a file is neither
+     *   analysed, nor waiting, nor in the queue's hand, on polls [BURST_GRACE_MS] apart; with the queue quiet, with no
+     *   subtraction at all);
+     * - «Tiempo real» back at the end.
+     *
+     * Whether the claim dropped while files waited is logged (`claim_dropped=`), never a failure: a queue that keeps up
+     * loses nothing and may claim «Tiempo real» throughout. So are the largest in-hand count and the polls under a call
+     * that is not a drain batch (`max_in_hand=`, `nondrain_polls=`).
      */
     @Test
     fun row08_burst_of_5000_files() =
@@ -261,45 +269,61 @@ class RealtimeMatrixTest {
             val start = System.currentTimeMillis()
             val writeMs = writer.burst(relative, BURST)
             note("burst_write_ms=$writeMs")
-            // Files written in the last moments of the burst may still wait their quiet time in the debouncer.
-            val checkFrom = SystemClock.elapsedRealtime() + BURST_GRACE_MS
             val expected = BURST + 1
+            // Files written in the last moments of the burst may still wait their quiet time in the debouncer.
+            val account =
+                BurstAccount(expected, SystemClock.elapsedRealtime() + BURST_GRACE_MS, BURST_GRACE_MS, DRAIN_BATCH)
             val last = File(dir, "f-last.com")
-            val names = (0 until BURST).map { "f-%05d.txt".format(Locale.ROOT, it) } + last.name
-            val expectedBy = names.associateWith { expectedOf(File(dir, it)) }
+            val expectedBy =
+                (0 until BURST).map { "f-%05d.txt".format(Locale.ROOT, it) }.associateWith { expectedOf(File(dir, it)) }
             var reached = 0
             var whole = 0
-            var breach: String? = null
-            E2e.waitUntil(
-                "$expected files of the burst seen",
-                BURST_BOUND_MS,
-                BURST_POLL_MS,
-                { "analysed whole $whole, reached $reached of $expected; claims ${claims.trail()}" },
-            ) {
-                // Read in this order: a file moving from the queue to its row is counted twice, never missed.
-                val claim = claimNow()
-                val inQueue = graph.fileQueue.waiting.value
-                val rows = runBlocking { graph.db.fileScans().under(dir.path) }
-                val lastHeld = if (held(last) != null) 1 else 0
-                reached = rows.size + lastHeld
-                whole = rows.count { r -> expectedBy[File(r.path).name]?.let { complete(r, it) } == true } +
-                    (if (seenAt(last) != null && lastHeld == 1) 1 else 0)
-                val outside = expected - reached - inQueue
-                val dropped = claim.shown && outside > 0 && SystemClock.elapsedRealtime() >= checkFrom
-                if (breach == null && dropped) {
-                    breach = "«Tiempo real» shown with $outside files neither analysed nor queued"
+            try {
+                E2e.waitUntil(
+                    "$expected files of the burst analysed whole, with no breach",
+                    BURST_BOUND_MS,
+                    BURST_POLL_MS,
+                    {
+                        "analysed whole $whole, reached $reached of $expected; ${account.notes()}; " +
+                            "claims ${claims.trail()}"
+                    },
+                ) {
+                    val poll = burstPoll(dir, last, expectedBy)
+                    reached = poll.first.reached
+                    whole = poll.second
+                    account.poll(poll.first)
+                    whole >= expected || account.breach != null
                 }
-                whole >= expected
+            } finally {
+                note(account.notes())
             }
-            val caughtUp = SystemClock.elapsedRealtime()
             done(System.currentTimeMillis() - start)
-            assertTrue(
-                "the claim never dropped through a burst of $BURST files: ${claims.trail()}",
-                claims.until(caughtUp).any { !it.shown },
-            )
-            assertNull("INVARIANT 1: $breach; claims ${claims.trail()}", breach)
+            assertNull("INVARIANT 1: ${account.breach}; claims ${claims.trail()}", account.breach)
             awaitClaim(true, ROW_BOUND_MS, claims)
         }
+
+    /**
+     * One poll of row 8, read in [BurstPoll]'s order: the claim, then `waiting`, the progress, the rows. Returns the
+     * poll and how many of the burst's files are analysed whole ([expectedBy]: the others, by name; [last] by
+     * [seenAt]).
+     */
+    private fun burstPoll(
+        dir: File,
+        last: File,
+        expectedBy: Map<String, Expected>,
+    ): Pair<BurstPoll, Int> {
+        val claim = claimNow()
+        val waiting = graph.fileQueue.waiting.value
+        val progress = graph.fileQueue.progress.value
+        val rows = runBlocking { graph.db.fileScans().under(dir.path) }
+        val lastHeld = if (held(last) != null) 1 else 0
+        val reached = rows.size + lastHeld
+        val whole =
+            rows.count { r -> expectedBy[File(r.path).name]?.let { complete(r, it) } == true } +
+                (if (seenAt(last) != null && lastHeld == 1) 1 else 0)
+        val at = SystemClock.elapsedRealtime()
+        return BurstPoll(at, claim.shown, waiting, progress.running, progress.done, progress.total, reached) to whole
+    }
 
     /** Row 11: a file into each messaging folder, made by the test before the watch starts (§12.3). */
     @Test
@@ -769,9 +793,6 @@ class RealtimeMatrixTest {
 
         fun all(): List<Claim> = seen.map { it.second }
 
-        /** The claims seen up to [elapsedMs]. */
-        fun until(elapsedMs: Long): List<Claim> = seen.filter { it.first <= elapsedMs }.map { it.second }
-
         /** The changes, in order: `TIEMPO_REAL>REALTIME/delayed>TIEMPO_REAL`. */
         fun trail(): String =
             all()
@@ -844,6 +865,9 @@ class RealtimeMatrixTest {
 
         /** After the burst returns: twice the debouncer's quiet time, for the last files still in it. */
         const val BURST_GRACE_MS = 2 * FileWatchHost.RECOVERY_QUIET_MS
+
+        /** `FileScanQueue.DRAIN_BATCH` (`FileScanQueue.kt:935`, private): a call with a longer list is not a batch. */
+        const val DRAIN_BATCH = 64
 
         /** A file written while the app was dead: the sticky restart (CI read 1–10 s) plus its recovery scan. */
         const val KILL_BOUND_MS = 60_000L
