@@ -205,7 +205,8 @@ Si sospecha que la clave se ha filtrado (equipo infectado, copia perdida, secret
    `bootstrap`). Sin manifiesto publicado el flujo no publica nada salvo con `bootstrap` (la
    ejecución programada falla hasta entonces). **Riesgo:** esa ejecución no aplica `--previous` ni
    `--min-ratio`, así que no detecta una lista que haya perdido entradas por error; antes de
-   lanzarla, haga un ensayo (`dry_run` marcado) y revise sus listas y el resumen por fuente.
+   lanzarla, haga un ensayo (`dry_run` marcado) y revise sus listas y el resumen por fuente, y revise
+   otra vez lo publicado después (la ejecución con `bootstrap` vuelve a construir; apartado 1.11).
 6. Añada un aviso en `SECURITY.md` (sección «Claves de firma») con la fecha y lo que deben hacer los
    usuarios.
 7. Riesgo específico: con la clave robada se puede firmar un manifiesto con un `generated_at` muy en
@@ -252,7 +253,10 @@ conservan sus listas.
   2. Lance un ensayo (**Actions → lists → Run workflow** con `dry_run` marcado) y revise el resumen
      por fuente y las listas construidas.
   3. Si están bien, lance **Run workflow** marcando `bootstrap` (sin `dry_run`): solo esa ejecución
-     manual publica sin `--previous` ni `--min-ratio`. Revise después la release (apartado 1.7).
+     manual publica sin `--previous` ni `--min-ratio`. **Esa ejecución vuelve a descargar las fuentes y a
+     construir las listas**: lo que publica no es el ensayo que revisó, sino una compilación nueva (las fuentes
+     pueden haber cambiado entre medias). Revise otra vez, después de publicar, la release (apartado 1.7) y el
+     resumen por fuente de esa ejecución; si algo está mal, vuelva a este apartado.
 - **Están los dos pero no verifican** ni con `lists.pub` ni con `lists-previous.pub` (p. ej. firma
   nueva junto al manifiesto viejo): el trabajo `build` falla en el paso `previous manifest` y remite
   aquí. Pasos:
