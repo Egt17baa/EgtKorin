@@ -2089,6 +2089,9 @@ fn text_that_starts_like_a_short_magic_stays_complete() {
         b"ANDROID is spelled in capitals here, and then comes more text\n",
         b"ZOO keepers wrote this line, and it is only plain text, really\n",
         b"SIT! said the trainer to the dog, which sat down on the grass\n",
+        // Review R3: the longer magics need their header fields too.
+        b"ANDROID! shouted the robot, and this text kept going for a while\n",
+        b"StuffIt (c)1997-2001 Aladdin Systems, Inc., http://www.aladdinsys.com/StuffIt/\r\nis quoted here in a plain text note about old Mac archives.\r\n",
     ] {
         let a = analyze(text);
         assert!(
@@ -2140,6 +2143,17 @@ fn unopened_containers_are_partial() {
     };
     let vhd_fixed = trailer(b"conectix", b"\x00\x00\x00\x02\x00\x01\x00\x00");
     let dmg = trailer(b"koly", b"\x00\x00\x00\x04\x00\x00\x02\x00");
+    // Review R3: a boot image header (v0 with its page size, v4 with its
+    // header size) and a StuffIt 5 signature line with its binary header.
+    let mut boot_v0 = b"ANDROID!".to_vec();
+    for v in [0x1000u32, 0x8000, 0x800, 0x0100_0000, 0, 0, 0x100, 2048, 0] {
+        boot_v0.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut boot_v4 = b"ANDROID!".to_vec();
+    for v in [0x1000u32, 0x800, 0, 1584, 0, 0, 0, 0, 4] {
+        boot_v4.extend_from_slice(&v.to_le_bytes());
+    }
+    let stuffit5: &[u8] = b"StuffIt (c)1997-2001 Aladdin Systems, Inc., http://www.aladdinsys.com/StuffIt/\r\n\x1a\x00\x05\x10\x00\x00\x10\x00\x00\x00\x00\x64";
     let cases: Vec<(&str, Vec<u8>)> = vec![
         ("a.bz2", pad(b"BZh91AY&SY")),
         ("a.xz", pad(b"\xfd7zXZ\x00")),
@@ -2176,7 +2190,7 @@ fn unopened_containers_are_partial() {
         ("a.zoo", zoo),
         ("a.arc", pad(b"\x1a\x08PAYLOAD.APK\x00\x00")),
         ("a.sit", pad(b"SIT!\x00\x00\x00\x00\x00\x00rLau")),
-        ("b.sit", pad(b"StuffIt (c)1997-")),
+        ("b.sit", pad(stuffit5)),
         ("a.qcow2", pad(b"QFI\xfb\x00\x00\x00\x03")),
         ("a.vhd", vhd_fixed),
         ("b.vhd", pad(b"conectix\x00\x00\x00\x02\x00\x01\x00\x00")),
@@ -2193,7 +2207,8 @@ fn unopened_containers_are_partial() {
         ),
         ("a.romfs", pad(b"-rom1fs-")),
         ("a.simg", pad(b"\x3a\xff\x26\xed\x01\x00\x00\x00")),
-        ("boot.img", pad(b"ANDROID!")),
+        ("boot.img", pad(&boot_v0)),
+        ("boot_v4.img", pad(&boot_v4)),
         ("vendor_boot.img", pad(b"VNDRBOOT")),
         ("payload.bin", pad(b"CrAU\x00\x00\x00\x00\x00\x00\x00\x02")),
         ("skip.zst", pad(b"\x5a\x2a\x4d\x18\x04\x00\x00\x00")),

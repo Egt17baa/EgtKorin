@@ -823,7 +823,7 @@ pub(crate) fn is_hash_only(bytes: &[u8]) -> bool {
 /// engine does not open (review I2), long or binary enough that text does
 /// not start with them. Shorter or ASCII magics are checked with their
 /// headers in [`is_unopened_container`] (review N3).
-const UNOPENED_MAGICS: [&[u8]; 20] = [
+const UNOPENED_MAGICS: [&[u8]; 19] = [
     b"\xfd7zXZ\x00",         // xz
     b"\x28\xb5\x2f\xfd",     // zstd frame
     b"\x04\x22\x4d\x18",     // lz4 frame
@@ -841,7 +841,6 @@ const UNOPENED_MAGICS: [&[u8]; 20] = [
     // Review N4.
     b"\x89LZO\x00\r\n\x1a\n",  // lzop
     b"\xff\x06\x00\x00sNaPpY", // snappy framed
-    b"StuffIt (c)1997-",       // StuffIt 5
     b"vhdxfile",               // VHDX
     b"-rom1fs-",               // romfs
     b"VNDRBOOT",               // Android vendor boot image
@@ -869,7 +868,7 @@ fn is_unopened_container(head: &[u8]) -> bool {
 
 /// Review N4: archives, disk and file-system images and Android images
 /// whose signature needs a field next to it, or sits past the start
-/// (within the 4 KiB head): ZPAQ, Zoo, ARC, StuffIt, qcow2, a dynamic VHD
+/// (within the 4 KiB head): ZPAQ, Zoo, ARC, StuffIt (1.5 to 4 and 5), qcow2, a dynamic VHD
 /// (its footer copy at 0), VMDK sparse extents, ext2/3/4, EROFS and F2FS
 /// superblocks, cramfs, Android sparse, boot and OTA payload images, zstd
 /// skippable frames.
@@ -891,9 +890,46 @@ fn is_image_or_package(h: &[u8]) -> bool {
         || ((u32_le(h, 0) == Some(0x28CD_3D45) || u32_be(0) == Some(0x28CD_3D45))
             && h.get(16..32) == Some(b"Compressed ROMFS"))
         || (u32_le(h, 0) == Some(0xED26_FF3A) && u16_le(h, 4) == Some(1))
-        || (h.starts_with(b"ANDROID!") && h.len() >= 48)
+        || is_stuffit5(h)
+        || is_boot_image(h)
         || (h.starts_with(b"CrAU") && h.get(4..12).is_some_and(|v| v[..7] == [0; 7] && v[7] <= 2))
         || u32_le(h, 0).is_some_and(|m| m & 0xFFFF_FFF0 == 0x184D_2A50)
+}
+
+/// StuffIt 5 (review R3): the whole signature line, its year as four
+/// digits, then a binary header (a byte that text does not hold, as the
+/// NULs of its sizes) within the next 16 bytes.
+fn is_stuffit5(h: &[u8]) -> bool {
+    const TAIL: &[u8] = b" Aladdin Systems, Inc., http://www.aladdinsys.com/StuffIt/\r\n";
+    h.starts_with(b"StuffIt (c)1997-")
+        && h.get(16..20)
+            .is_some_and(|y| y.iter().all(u8::is_ascii_digit))
+        && h.get(20..20 + TAIL.len()) == Some(TAIL)
+        && h.get(82..98).is_some_and(|b| {
+            b.iter()
+                .any(|&c| c < 0x09 || ((0x0e..0x20).contains(&c) && c != 0x1b) || c == 0x7f)
+        })
+}
+
+/// Android boot image (review R3): `ANDROID!` and the header fields every
+/// version has: a kernel size, a header version up to 4 at 40, and for
+/// versions 0 to 2 a page size that is a power of two from 2 to 64 KiB at
+/// 36, for versions 3 and 4 a header size from 1580 to 4096 at 20 with the
+/// reserved words before 40 zero.
+fn is_boot_image(h: &[u8]) -> bool {
+    if !h.starts_with(b"ANDROID!") || u32_le(h, 8).is_none_or(|k| k == 0) {
+        return false;
+    }
+    match u32_le(h, 40) {
+        Some(0..=2) => {
+            u32_le(h, 36).is_some_and(|p| p.is_power_of_two() && (2048..=65_536).contains(&p))
+        }
+        Some(3 | 4) => {
+            u32_le(h, 20).is_some_and(|n| (1580..=4096).contains(&n))
+                && h.get(24..40).is_some_and(|r| r.iter().all(|&b| b == 0))
+        }
+        _ => false,
+    }
 }
 
 /// ARC: 0x1A, a method from 1 to 20, and a NUL-terminated 8.3 name in the

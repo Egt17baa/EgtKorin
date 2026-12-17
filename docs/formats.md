@@ -775,7 +775,14 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
     (`sparse`), imagen de arranque (`ANDROID!`, `VNDRBOOT`) y `payload.bin` de OTA (`CrAU`).
 
   Las firmas cortas o de texto (bzip2, lzip, xar, cpio, LHA, SquashFS, Zoo, ARC…) se comprueban con su
-  cabecera (revisión N3), para que un texto que empieza por las mismas letras siga completo. **La lista
+  cabecera (revisión N3), para que un texto que empieza por las mismas letras siga completo; también
+  StuffIt 5 (toda la línea de firma y luego una cabecera binaria) y la imagen de arranque `ANDROID!`
+  (tamaño del núcleo, versión de cabecera hasta 4, y el tamaño de página o de cabecera según la versión;
+  revisión R3). Un cpio binario cuyo primer nombre acaba más allá de los primeros 4 KiB cuenta como cpio
+  igual en el análisis de archivo y en `korin scan` (revisión R2). Las firmas que no están al principio
+  se aceptan con un falso positivo pequeño y que solo deja el resultado parcial, nunca completo: el
+  número `0xEF53` de ext2/3/4 en el byte 0x438 con su nivel de revisión hasta 6 coincide por azar en
+  unos 2⁻¹⁶ de los archivos binarios de más de 1 KiB que no lo son. **La lista
   no es cerrada**: un contenedor que el motor no reconoce queda como `other` y su contenido como no
   leído sin aviso. Huecos conocidos: los que no tienen firma (brotli, un flujo zlib o deflate suelto,
   LZ4 en bloque, una imagen de disco en bruto sin sistema de archivos reconocido, un volumen cifrado),
