@@ -303,9 +303,9 @@ class RealtimeMatrixTest {
         }
 
     /**
-     * One poll of row 8, read in [BurstPoll]'s order: the claim, then `waiting`, the progress, the rows. Returns the
-     * poll and how many of the burst's files are analysed whole ([expectedBy]: the others, by name; [last] by
-     * [seenAt]).
+     * One poll of row 8, read in [BurstPoll]'s order: the claim, then `waiting`, the progress, the rows. [last] (EICAR)
+     * counts once, by its row or by its quarantine row, never by both (re-review n2). Returns the poll and how many of
+     * the burst's files are analysed whole ([expectedBy]: the others, by name).
      */
     private fun burstPoll(
         dir: File,
@@ -316,11 +316,12 @@ class RealtimeMatrixTest {
         val waiting = graph.fileQueue.waiting.value
         val progress = graph.fileQueue.progress.value
         val rows = runBlocking { graph.db.fileScans().under(dir.path) }
-        val lastHeld = if (held(last) != null) 1 else 0
-        val reached = rows.size + lastHeld
+        val others = rows.filter { it.path != last.path }
+        val lastReached = rows.any { it.path == last.path } || held(last) != null
+        val reached = others.size + (if (lastReached) 1 else 0)
         val whole =
-            rows.count { r -> expectedBy[File(r.path).name]?.let { complete(r, it) } == true } +
-                (if (seenAt(last) != null && lastHeld == 1) 1 else 0)
+            others.count { r -> expectedBy[File(r.path).name]?.let { complete(r, it) } == true } +
+                (if (seenAt(last) != null) 1 else 0)
         val at = SystemClock.elapsedRealtime()
         return BurstPoll(at, claim.shown, waiting, progress.running, progress.done, progress.total, reached) to whole
     }
