@@ -53,7 +53,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// node naming a missing string, and then (or with an odd layout) its
 /// launcher is unknown. Director ruling b1: a stray ZIP local header in
 /// other data counts only when its name and the record after its data
-/// confirm it.
+/// confirm it, within a search budget that pays for every read.
 pub const ANALYZER_VERSION: u32 = 3;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
