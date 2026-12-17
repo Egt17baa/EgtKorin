@@ -653,7 +653,7 @@ del hilo principal (`SystemScreens`). Una app que declara los mismos filtros nun
 usan `ConfirmedButton`: `Modifier.rejectObscuredTouches()` descarta, antes que el botón, todo toque con
 `FLAG_WINDOW_IS_OBSCURED` o `FLAG_WINDOW_IS_PARTIALLY_OBSCURED` (y uno sin `MotionEvent`), y la acción solo ocurre tras
 una confirmación cuyo botón hace lo mismo. La activación por accesibilidad o teclado no pasa por ahí. Falta la prueba
-con una superposición real (lista manual).
+con una superposición real (lista manual, fila «CRY-020, toque sobre Confío en esta app»).
 
 ### Seguridad: sin puerta de gestión
 
@@ -1281,15 +1281,19 @@ cubren las pruebas JVM de `FilterRunner`.
 
 #### Comprobaciones manuales pendientes
 
-Revisada al empezar el Plan 5b (2026-12-10, tarea 0): ninguna fila tiene resultado (no hay móvil). Una fila que
-llegue con un defecto antes de cerrar el plan se añade como paso, con su prueba, a la tarea dueña del código.
+Completa al cerrar el Plan 5b (2026-12-17, revisión final): ninguna fila tiene resultado (no hay móvil), y la lista
+incluye las nueve comprobaciones de archivos y de proceso aislado que pidió la tarea 29 (rutas reales de WhatsApp,
+Telegram y Signal; tarjeta SD; arranque en varios fabricantes; batería de la vigilancia; CRY-017; CRY-020; proceso
+aislado en arm64; archivos por segundo; desenlazar mata `:analyzer`); un test de `scripts/` comprueba que las nueve
+siguen. Un defecto que salga de una fila va, con su prueba, al plan que la haga
+suya; el comprobante de esta lista para el Plan 6 está en `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`.
 
 Lo que ni la CI ni este entorno pueden ver: no hay más dispositivos que los emuladores x86_64 de la CI, a los que
 solo llegan `am instrument` y el script del job, y una cifra de batería o de CPU de un emulador no dice nada de un
 móvil. Ninguna de estas comprobaciones se hizo en el Plan 5a y ninguna lo bloquea; el código sigue como está, con el
 coste que aceptaron las decisiones que lo eligieron. Es el guion para el agente `tester-android` del complemento
-`android-qa-libre` o para una persona con un móvil (el móvil arm64 real ya estaba pendiente). Si alguna falla, su
-arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué hacer → qué debe verse.
+`android-qa-libre` o para una persona con un móvil. Si alguna falla, su arreglo va en el plan que la haga suya (el
+Plan 6 la recoge antes de la primera release). Una línea por comprobación: qué hacer → qué debe verse.
 
 *Mediciones (solo con un móvil real):*
 
@@ -1381,6 +1385,29 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
   compartido solo con lectura → la copia queda y se pide borrarlo en su app (`SecurityException` del proveedor); (6) un
   proveedor real que no acepta `"wt"` al «Guardar como» → se escribe con `"w"`; (7) una APK de más de 256 MiB → «No se
   pudo analizar» o «Análisis incompleto» sin cierre (tarea 11, preocupación 2).
+- **Rutas reales de WhatsApp, Telegram y Signal** (Plan 5b, tarea 29; `WatchedFolders.UNVERIFIED`): con cada app
+  instalada y un documento recibido por ella (un PDF y una APK de prueba), anotar la carpeta donde queda
+  (`adb shell ls` sobre las rutas de la sección «Qué se vigila») y lanzar «Análisis completo» → el documento sale en
+  la lista de archivos revisados; las rutas que existan se anotan para decidir si se vigilan; las que no existan, se
+  quedan como están.
+- **Tarjeta SD real** (Plan 5b, tarea 29): con una tarjeta SD con un archivo de prueba (EICAR) y otro limpio, lanzar
+  «Análisis completo» → ambos se leen y el de prueba sale como coincidencia; «Mover a cuarentena» del de prueba →
+  se mueve, o dice «no se pudo mover» con el motivo (almacenamiento de solo lectura o sin espacio) y el archivo
+  sigue donde estaba, con «Reintentar» disponible.
+- **Arranque tras reiniciar en varios fabricantes** (Plan 5b, tarea 29): en móviles de al menos tres fabricantes
+  (p. ej. Samsung, Xiaomi y Google), con el módulo encendido, reiniciar sin abrir la app → en unos minutos la
+  vigilancia vuelve a estar «Activa» (`adb shell dumpsys activity services` muestra `FileWatchService`) o la
+  pantalla dice con claridad por qué no (ahorro de batería del fabricante, inicio automático denegado).
+- **Batería de la vigilancia en un día normal** (Plan 5b, tarea 29): con la vigilancia encendida un día entero de
+  uso normal (descargas incluidas) → en Ajustes → Batería EgtKorin queda por debajo de los consumos de las apps de
+  uso diario y no mantiene el móvil despierto de noche (`adb shell dumpsys batterystats`); anotar el porcentaje.
+- **Proceso aislado en un móvil arm64 real** (Plan 5b, tarea 29): en un móvil físico arm64 analizar una APK grande y
+  un archivo comprimido → el análisis termina; `adb shell ps -A | grep :analyzer` muestra el proceso aislado
+  mientras dura y ningún cierre ni `analyzer_died` en el registro.
+- **Desenlazar mata el proceso aislado en un móvil real** (Plan 5b, tarea 29, [B1]): lanzar un análisis, y a mitad
+  pulsar «Pausar» o salir de la cola → `adb shell ps -A | grep :analyzer` deja de mostrar el proceso en unos
+  segundos, sin esperar al vigilante (cierre del enlace, no del tiempo); si sigue vivo pasados 30 s, anotar el
+  fabricante y la versión de Android.
 - **CRY-020, toque sobre «Confío en esta app»:** con una app de prueba (con superposición concedida) que envíe la
   acción `DETAILS` con su propio paquete y pinte una superposición parcial sobre el veredicto → anotar si el toque
   llega a «Confío» y si el toque trae `FLAG_WINDOW_IS_PARTIALLY_OBSCURED`.
@@ -2250,8 +2277,9 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     plano, se registra y sigue sin notificación, como el 5a.
   - **Resultado de una vuelta:** sin módulo o sin acceso no hay nada que hacer (termina); una vuelta parada por tres
     muertes del analizador se reintenta y sigue desde el cursor. `FullScanOutcome.filesPerSecond` se registra en el
-    log; la tarea 28 lo anota en los emuladores como número, no como puerta, y la lista manual (tarea 29) tiene una
-    línea para medirlo en un móvil real.
+    log; la tarea 28 lo anota en los emuladores como número, no como puerta, y la lista manual («Comprobaciones
+    manuales pendientes», la fila «Velocidad y batería del análisis completo de archivos») tiene una línea para
+    medirlo en un móvil real.
 - **Pruebas locales**: `AnalyzerClientTest` (con un `AnalyzerBinder` falso, sin segundo proceso) y
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las
