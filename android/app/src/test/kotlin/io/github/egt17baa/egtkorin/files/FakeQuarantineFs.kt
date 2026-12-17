@@ -121,6 +121,9 @@ class FakeQuarantineFs(
     /** Runs before [createExclusive] creates its file: another writer can take the name here. */
     var beforeCreate: (File) -> Unit = {}
 
+    /** Runs before [identity] reads what a path names: the file can change in place here. */
+    var beforeIdentity: (File) -> Unit = {}
+
     override fun copyToPart(
         from: ParcelFileDescriptor,
         part: File,
@@ -159,6 +162,7 @@ class FakeQuarantineFs(
     }
 
     override fun identity(path: File): FileIdentity? {
+        beforeIdentity(path)
         val id = identityOf(path)
         cutter.step("identity")
         return id

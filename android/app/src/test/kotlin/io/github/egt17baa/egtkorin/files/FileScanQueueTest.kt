@@ -708,8 +708,13 @@ class FileScanQueueTest {
         assertTrue("a changed file was alerted: $published", published.isEmpty())
     }
 
+    /**
+     * Audit C1: a known match that changed again when it was scanned once more is not left pending without a word (an
+     * attacker's file that changes at every move would never be moved nor alerted): it fails its move as `OTHER`
+     * («No se pudo mover. El archivo sigue donde estaba.») and is alerted; the next pass tries again and moves it.
+     */
     @Test
-    fun changed_twice_is_left_for_the_next_pass() {
+    fun changed_twice_is_alerted_and_tried_again_next_pass() {
         val f = knownMalware("Download/evil.apk")
         var n = 0
         // Changes in place every time, to content that is known each time.
@@ -723,13 +728,53 @@ class FileScanQueueTest {
         assertEquals(2, engine.analyses.size)
         assertTrue(f.exists())
         assertTrue(quarantined().isEmpty())
-        // A pending move: known, no failure, never «unchanged».
         assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
-        assertNull(row(f)?.moveFailure)
+        assertEquals(MoveFailure.OTHER, row(f)?.moveFailure)
+        assertEquals(MoveFailure.OTHER, published.single().first?.moveFailure)
+        assertEquals("NOT_MOVED", row(f)?.alertedKind)
         engine.during.remove("evil.apk")
         scan(f)
         assertFalse(f.exists())
         assertEquals(1, quarantined().size)
+    }
+
+    /** Audit C1: a known match that keeps changing is alerted at each pass it could not be moved, never silent. */
+    @Test
+    fun a_known_match_that_always_changes_is_never_left_without_an_alert() {
+        val f = knownMalware("Download/evil.apk")
+        var n = 0
+        engine.during["evil.apk"] = {
+            n++
+            val next = "MALWARE v$n"
+            engine.known += sha(next.toByteArray())
+            f.writeText(next)
+        }
+        repeat(3) { pass ->
+            now += MINUTE_MS
+            scan(f)
+            assertTrue(f.exists())
+            assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+            assertEquals(MoveFailure.OTHER, row(f)?.moveFailure)
+            assertEquals("pass $pass", pass + 1, published.size)
+        }
+    }
+
+    /**
+     * Audit C1: an attacker's `setLastModified` loop changes only the file's times, never its bytes: the same file
+     * (device and inode) with the analysed content is moved.
+     */
+    @Test
+    fun a_known_match_whose_times_change_in_a_loop_is_moved() {
+        val f = knownMalware("Download/evil.apk")
+        var t = f.lastModified()
+        engine.during["evil.apk"] = {
+            t -= 10 * MINUTE_MS
+            check(f.setLastModified(t))
+        }
+        scan(f)
+        assertFalse(f.exists())
+        assertEquals(1, quarantined().size)
+        assertNull(row(f))
     }
 
     // --- The analyzer's deaths ---
@@ -1636,8 +1681,9 @@ class FileScanQueueTest {
         val f = everChangingMatch("Download/evil.apk")
         val q = queue()
         scan(f, q = q)
-        assertEquals("still a pending move", FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
-        assertNull(row(f)?.moveFailure)
+        assertEquals("still a known match", FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        // Audit C1: changed at every move, it is a failed move (alerted), which the queue tries again on its own.
+        assertEquals(MoveFailure.OTHER, row(f)?.moveFailure)
         val hashed = engine.hashes.size
 
         runBlocking { q.scanPaths(emptyList(), ScanCause.WATCH) }

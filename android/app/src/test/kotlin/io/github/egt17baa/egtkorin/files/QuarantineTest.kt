@@ -228,6 +228,40 @@ class QuarantineTest {
             assertNothingInQuarantine()
         }
 
+    /** Audit C1: only the original's times changed since it was opened (a `setLastModified` loop): moved. */
+    @Test
+    fun `original_whose_times_alone_changed_is_moved`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val opened = open(f)
+            check(f.setLastModified(f.lastModified() - 3_600_000L))
+            val q = quarantine()
+            val r = q.move(opened, FileSource.Path(f), sha(CONTENT), QuarantineReason.KNOWN_MALWARE, emptyList())
+            assertTrue("$r", r is MoveResult.Moved)
+            assertFalse(f.exists())
+            assertEquals(1, copiesInQuarantine())
+        }
+
+    /** Audit C1, control: the same file rewritten in place after the copy (other bytes, same size) is not deleted. */
+    @Test
+    fun `original_rewritten_in_place_after_the_copy_is_changed_not_deleted`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val opened = open(f)
+            val other = CONTENT.reversed()
+            fs.beforeIdentity = {
+                if (it == f && f.readText() != other) {
+                    f.writeText(other)
+                    check(f.setLastModified(f.lastModified() - 3_600_000L))
+                }
+            }
+            val q = quarantine()
+            val r = q.move(opened, FileSource.Path(f), sha(CONTENT), QuarantineReason.KNOWN_MALWARE, emptyList())
+            assertEquals(MoveResult.Changed, r)
+            assertEquals(other, f.readText())
+            assertNothingInQuarantine()
+        }
+
     @Test
     fun `disk_full_during_copy_keeps_original_and_reports_no_space`() =
         runBlocking {

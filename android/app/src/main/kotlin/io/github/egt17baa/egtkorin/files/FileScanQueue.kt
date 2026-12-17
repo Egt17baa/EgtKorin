@@ -72,8 +72,9 @@ import java.nio.file.Paths
  *   rule's findings and the hash step's issues, so a name rule that did not run is kept as `engine_unavailable`) ⇒
  *   [FileScanEngine.analyze] ⇒ [FileVerdicts.decide] ⇒ the final row ⇒ for a known match whose path and hash were not
  *   restored by the user, [Quarantine.move]: moved, the path's row goes and the alert goes with the quarantine row;
- *   not moved, `moveFailure` and an alert; changed, the file is scanned once more (once). A risk is alerted and never
- *   moved.
+ *   not moved, `moveFailure` and an alert; changed, the file is scanned once more (once), and changed again is a
+ *   failed move for `OTHER`, alerted and tried again (audit C1: a known match ends moved or alerted). A risk is
+ *   alerted and never moved.
  * - **[D5-M6]** a call stopped because the analyzer was released (the app queue's «Pausar») ends as
  *   `analyzer_unavailable`: such a file is put back, once, at the end of the pass, and if the analyzer is still not
  *   there it keeps its HASHED row (the next pass takes it again); it is never stored as «No se pudo analizar». A
@@ -558,8 +559,8 @@ class FileScanQueue(
      * A known match whose path and hash the user did not restore: stored as a pending move [S9] (no alert: the alert
      * goes with the move's result), then moved. Moved ⇒ the alert of the quarantine row; not moved ⇒ `moveFailure`,
      * one more failed move counted at this content ([FileScanRules.counted]) and its alert, posted again only when
-     * the reason is not [failedBefore]'s (final review I1); changed ⇒ scanned once more if [retryChanged], else left
-     * pending for the next pass.
+     * the reason is not [failedBefore]'s (final review I1); changed ⇒ scanned once more if [retryChanged], else a
+     * failed move for `OTHER`, alerted, that the next passes try again (audit C1).
      */
     @Suppress("LongParameterList") // The file's scan state, passed on as it is.
     private suspend fun moveKnown(
@@ -578,13 +579,14 @@ class FileScanQueue(
             }
 
             is MoveResult.NotMoved -> {
-                val failed = row.copy(moveFailure = moved.why, shortReads = row.shortReads + 1)
-                val again = newContent || (failedBefore != null && failedBefore != moved.why)
-                store(failed, alert = true, newContent = again)
+                storeFailed(row, moved.why, newContent, failedBefore)
             }
 
             MoveResult.Changed -> {
                 if (retryChanged) return rescanChanged(pass, row.path)
+                // Audit C1: changed again when scanned once more. Never left pending without a word (a file that
+                // changes at every move would be neither moved nor alerted): a failed move, alerted and retried.
+                storeFailed(row, MoveFailure.OTHER, newContent, failedBefore)
             }
 
             null -> {
@@ -593,6 +595,22 @@ class FileScanQueue(
         }
         count(pass, row)
         return Outcome.WRITTEN
+    }
+
+    /**
+     * A failed move of the known match [row] for [why]: one more failed move counted at this content
+     * ([FileScanRules.counted]) and its alert, posted again only for [newContent] or a reason other than
+     * [failedBefore]'s.
+     */
+    private suspend fun storeFailed(
+        row: FileScanResultEntity,
+        why: MoveFailure,
+        newContent: Boolean,
+        failedBefore: MoveFailure?,
+    ) {
+        val failed = row.copy(moveFailure = why, shortReads = row.shortReads + 1)
+        val again = newContent || (failedBefore != null && failedBefore != why)
+        store(failed, alert = true, newContent = again)
     }
 
     /** A file that changed before its move: opened and scanned once more, never a third time. */

@@ -391,7 +391,7 @@ class Quarantine(
         TestHooks.point("mid-move-after-q")
         // `<id>.q` holds the analysed bytes and the original is still in its place: now a path goes (a picked
         // document goes afterwards, through its provider, outside the lock: PickedScans.move).
-        val refused = (source as? FileSource.Path)?.let { releasePath(file, it.file) }
+        val refused = (source as? FileSource.Path)?.let { releasePath(file, it.file, sha256) }
         if (refused != null) return abandon(row, refused)
         dao.upsert(row.copy(state = QuarantineState.HELD, size = copied))
         return MoveResult.Moved(id)
@@ -427,14 +427,19 @@ class Quarantine(
         )
     }
 
-    /** Deletes [path] if it still names [file], unchanged; null when it did, or why not. */
+    /**
+     * Deletes [path] if it still names [file], unchanged, or [sameBytes]; null when it did, or why not. Audit C1: a
+     * file whose times alone change (a `setLastModified` loop) would otherwise never be moved.
+     */
     @Suppress("ReturnCount") // Each check that keeps the original ends it.
     private fun releasePath(
         file: OpenedFile,
         path: File,
+        sha256: String,
     ): MoveResult? {
         val opened = file.identity ?: return MoveResult.Changed
-        if (fs.identity(path) != opened) return MoveResult.Changed
+        val now = fs.identity(path)
+        if (now != opened && !sameBytes(opened, now, path, sha256)) return MoveResult.Changed
         return try {
             // False: someone else deleted it in between; the copy is then the only one, which is what a move leaves.
             fs.delete(path)
@@ -442,6 +447,20 @@ class Quarantine(
         } catch (e: IOException) {
             MoveResult.NotMoved(moveFailureOf(e))
         }
+    }
+
+    /**
+     * Whether [path] is still the opened file (device, inode and size of [opened], as [now] says) with the analysed
+     * bytes [sha256], read again from the path: only its times changed. Not the same file, or not readable ⇒ false.
+     */
+    private fun sameBytes(
+        opened: FileIdentity,
+        now: FileIdentity?,
+        path: File,
+        sha256: String,
+    ): Boolean {
+        val sameFile = now != null && now.dev == opened.dev && now.ino == opened.ino && now.size == opened.size
+        return sameFile && fs.hash(path)?.equals(sha256, ignoreCase = true) == true
     }
 
     /**
