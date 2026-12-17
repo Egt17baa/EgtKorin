@@ -165,7 +165,8 @@ class AppAlerts internal constructor(
      * - pending, neither: posted once more, silently ([post] `again`): it may have sounded already; a known-malware
      *   alert sounds again, at most [MAX_SOUNDING_REPOSTS] times (re-review andc m3);
      * - nothing pending, but this kind's alert is up (a mark lost to a restart): POSTED, nothing posted.
-     * Every app alert only alerts once: posting it again while it is up never sounds.
+     * Every app alert only alerts once: posting it again while it is up never sounds. A record stands only for the
+     * alert it was written for: a write that merits a new alert drops it first ([newAlertMerited]).
      */
     private fun postOrConfirm(
         row: AppScanResultEntity,
@@ -242,6 +243,17 @@ class AppAlerts internal constructor(
         packageName: String,
         token: String,
     ): Boolean = port.active().any { it.tag == packageName && it.id == ID_BASE && it.postToken() == token }
+
+    /**
+     * A write found a new alert merited for [packageName]: the record of an earlier alert (confirmed or not) is
+     * dropped, so the publish that follows posts this one, sounding, instead of taking it as shown. Without it, an
+     * earlier alert of the same kind and evidence that was confirmed and is gone (the match left the list and came
+     * back, or another install of the same APK) silenced the new one: an alert lost (invariant 1). No notification
+     * call.
+     */
+    override fun newAlertMerited(packageName: String) {
+        contained("record") { pending.remove(packageName) }
+    }
 
     /** Before [packageName]'s row is deleted: cancels its alert. */
     override fun retire(packageName: String) = cancel(packageName)

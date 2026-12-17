@@ -48,6 +48,13 @@ fun interface AppAlertSink {
 
     /** Told before [packageName]'s row is deleted (the app is gone): its alert is retired first. */
     fun retire(packageName: String) {}
+
+    /**
+     * Told before [publish] when the row just written merits a new alert ([AlertPolicy.decide]: a first match, a new
+     * known hash, a changed signer, another install): whatever was recorded of an earlier alert of [packageName] stands
+     * for that earlier alert only, never for this one.
+     */
+    fun newAlertMerited(packageName: String) {}
 }
 
 /**
@@ -820,13 +827,18 @@ class AppScanner(
                     previous
                         ?.takeIf { sameInstall(it, row) }
                         ?.copy(alertedKind = results.get(previous.packageName)?.alertedKind)
+                val merited = AlertPolicy.decide(before, row, isTrusted) != null
                 val marked = row.copy(alertedKind = AlertPolicy.carriedMark(before, row, isTrusted))
                 results.upsert(marked)
                 // Emulator tests only (debug build): a death here leaves a verdict stored but not alerted.
                 TestHooks.point("after-verdict-write")
                 val action = AlertPolicy.action(marked, isTrusted)
                 val published =
-                    tellAlerts("app scan: alert failed", Published.NOTHING) { alerts.publish(marked, isTrusted) }
+                    tellAlerts("app scan: alert failed", Published.NOTHING) {
+                        // A new alert is posted as one, even if an earlier one of the same evidence was shown.
+                        if (merited) alerts.newAlertMerited(marked.packageName)
+                        alerts.publish(marked, isTrusted)
+                    }
                 when {
                     published == Published.POSTED && action is AlertAction.Post -> {
                         results.setAlerted(marked.packageName, action.kind)
