@@ -1959,7 +1959,11 @@ fn nested_hash_only_formats_are_partial() {
 /// file's own name.
 #[test]
 fn padded_double_extension_in_entry_name() {
-    for n in ["factura.pdf\u{2003}.apk", "factura.pdf .exe", "foto.jpg.apk."] {
+    for n in [
+        "factura.pdf\u{2003}.apk",
+        "factura.pdf .exe",
+        "foto.jpg.apk.",
+    ] {
         let a = analyze(&stored(&[(n, b"x")]));
         assert!(
             a.findings
